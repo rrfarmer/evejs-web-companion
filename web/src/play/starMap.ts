@@ -956,6 +956,12 @@ export class StarMap {
     this.bubbleUniforms.hasHeat.value = texture ? 1 : 0;
   }
 
+  /** COLORCURVE_SECURITY sampled at the system's shown security (round_security_status), as BaseMapFilterScalar does. */
+  private securityColour(systemID: number): [number, number, number] {
+    const [r, g, b] = securityStatusRgb(shownSecurity(this.security.get(systemID) ?? 0));
+    return [r, g, b];
+  }
+
   private activityColor(systemID: number, line = false): [number, number, number] {
     const row = this.activity.get(systemID);
     if (!row) return NEUTRAL;
@@ -974,8 +980,9 @@ export class StarMap {
     }
     const colors = this.starColors, sizes = this.starSizes;
     this.data.systems.forEach(([id, , , , factionID], i) => {
-      const [r, g, b] = mode === "empire" ? starColour(factionID) : this.activityColor(id);
-      const affected = mode === "empire" ? factionID !== 0 : this.activity.has(id);
+      // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC)
+      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? this.securityColour(id) : this.activityColor(id);
+      const affected = mode === "empire" ? factionID !== 0 : mode === "security" ? true : this.activity.has(id);
       colors.setXYZ(i, r, g, b);
       sizes.setX(i, affected ? (mode === "convoys" ? 120 : STAR_SIZE_FACTION) : STAR_SIZE_UNIMPORTANT);
     });
@@ -986,7 +993,7 @@ export class StarMap {
     this.activityLabels = [];
     this.activityPins = [];
     this.activityClusters.clear();
-    if (mode !== "empire") for (const row of this.activity.values()) {
+    if (mode !== "empire" && mode !== "security") for (const row of this.activity.values()) {
       const button = document.createElement("button");
       button.className = "star-map-activity-marker";
       button.dataset.systemId = String(row.systemID);
@@ -1049,7 +1056,7 @@ export class StarMap {
   }
 
   private placeActivityMarkers(project: (at: THREE.Vector3) => { x: number; y: number } | null, w: number, h: number): void {
-    if (this.colorMode === "empire") return;
+    if (this.colorMode === "empire" || this.colorMode === "security") return;
     const eye = this.camera.position;
     const cameraDistance = eye.distanceTo(this.controls.target);
     const zoom = mapZoomValue(cameraDistance, this.controls.minDistance, this.controls.maxDistance);
@@ -1140,7 +1147,8 @@ export class StarMap {
       const v = i * 6 + k;
       const end = k === 2 || k === 4 || k === 5 ? 1 : 0;
       const id = end ? b : a;
-      const rgb = from !== undefined ? secRgb(id) : this.colorMode === "empire" ? look.rgb : this.activityColor(id, true);
+      const rgb = from !== undefined ? secRgb(id) : this.colorMode === "empire" ? look.rgb
+        : this.colorMode === "security" ? this.securityColour(id) : this.activityColor(id, true);
       col[v * 4] = rgb[0]!; col[v * 4 + 1] = rgb[1]!; col[v * 4 + 2] = rgb[2]!;
       dir[v * 4 + 3] = Math.sign(dir[v * 4 + 3]!) * width;
       anim[v * 2] = speed; anim[v * 2 + 1] = scale;

@@ -6470,6 +6470,10 @@
   .fly-map :global(.star-map-filters button) { color: #eee; border: 1px solid #fff4; background: #232525; font: inherit; }
   .fly-map :global(.star-map-filters [role="status"]:empty) { display: none; }
   .fly-map :global(.star-map-filter-legend span) { margin-right: 8px; }
+  .fly-map :global(.star-map-security-legend) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 260px; }
+  .fly-map :global(.star-map-security-legend[hidden]) { display: none; }
+  .fly-map :global(.star-map-security-entry) { display: inline-flex; align-items: center; gap: 3px; }
+  .fly-map :global(.star-map-security-entry)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
   /* MapViewFilterNav: CATEGORY_WIDTH_EXPANDED 88, CATEGORY_HEIGHT_EXPANDED 44, FILTER_SELECTION_WIDTH 600, FILTER_ENTRY_HEIGHT 24 */
   .fly-map :global(.star-map-palette) { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1;
     display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: #ddd; pointer-events: none; }
