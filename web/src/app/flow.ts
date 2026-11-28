@@ -268,7 +268,7 @@ import { SKILL_NOTIFICATION_ROWS, skillNotificationsOf, type SkillNotification }
 import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmentHistory.ts";
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
-import { convoyActivities, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25533,6 +25533,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const graph = await loadRouteGraph();
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
+    // the statistics heatmaps: map.GetHistory(stat, hours), each system with an amount above nought
+    const history = HEATMAP_MODES[mode]?.history;
+    if (history) {
+      const rows = readRowsetRows(await bridgeAsk("map", "GetHistory", [history.stat, history.hours]));
+      const amountOf = (row: Record<string, unknown>) => history.amount === "value1-value2"
+        ? Number(row.value1) - Number(row.value2) : Number(row[history.amount]);
+      const systems = rows.flatMap((row) => {
+        const systemID = Number(row.solarSystemID), count = amountOf(row as Record<string, unknown>);
+        return Number.isSafeInteger(systemID) && systemID > 0 && count > 0 ? [{ systemID, count }] : [];
+      });
+      return { systems, homeSystemID: null };
     }
     // MapFilterStationCount: the map service's station count of each system with stations
     if (mode === "stationcount") {

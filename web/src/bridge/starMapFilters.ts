@@ -10,6 +10,13 @@ export const MAP_COLOR_MODES = {
   avoidance: { label: "UI/Map/MapPallet/cbStarsAdvoidance", fallback: "Avoidance Systems", group: null },
   // MapFilterStationCount (STARMODE_STATIONCOUNT): map.GetStationCount as a heatmap
   stationcount: { label: "UI/Map/MapPallet/cbStarsStationCount", fallback: "Station Count", group: null },
+  // the statistics heatmaps over map.GetHistory (mapFilterJumps, mapFilterKills, mapFilterPodKills, mapFilterFactionKills)
+  jumps1h: { label: "UI/Map/MapPallet/cbStarsJumps", fallback: "Jumps (last hour)", group: null },
+  shipkills1h: { label: "UI/Map/MapPallet/cbStarsDestroyed", fallback: "Ships Destroyed (last hour)", group: null },
+  shipkills24h: { label: "UI/Map/MapPallet/cbStarsDestroyed24H", fallback: "Ships Destroyed (last 24h)", group: null },
+  podkills1h: { label: "UI/Map/MapPallet/cbStarsPoded1H", fallback: "Escape Pods Destroyed (last hour)", group: null },
+  podkills24h: { label: "UI/Map/MapPallet/cbStarsPoded24H", fallback: "Escape Pods Destroyed (last 24h)", group: null },
+  factionkills: { label: "UI/Map/MapPallet/cbStarsNPCDestroyed", fallback: "Pirate and Police Ships Destroyed (last 24h)", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
   phased: { label: "UI/Map/MapPallet/PhasedFields", fallback: "Phased Fields", group: "mining" },
   convoys: { label: "UI/Map/StarModeHandler/VanguardNemesisConvoys", fallback: "Vanguard Nemesis Convoys", group: "npc" },
@@ -19,29 +26,59 @@ export type StarMapActivityMode = Exclude<StarMapColorMode, "empire" | "security
 /** The color modes drawn from the static map alone: nothing is read for them. */
 export const STATIC_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["empire", "security", "region"]);
 
+/** A heatmap filter's class settings (BaseMapFilterHeatmap and its subclass), and where its data comes from. */
+export interface HeatmapSettings {
+  readonly minAmount: number;
+  readonly maxAmount: number;
+  /** use_data_set_min_max_values: the data set's own range narrows the defaults. */
+  readonly useDataSet: boolean;
+  /** SCALING_TYPE_LINEAR or SCALING_TYPE_LOGARITHMIC. */
+  readonly scaling: "linear" | "logarithmic";
+  /** map.GetHistory(stat, hours) and the entry's amount (value1 - value2 is the ship kills' value), where it is read so. */
+  readonly history?: { readonly stat: number; readonly hours: number; readonly amount: "value1" | "value2" | "value3" | "value1-value2" };
+}
+/** Each heatmap mode's settings (mapFilterStationCount, mapFilterJumps, mapFilterKills, mapFilterPodKills, mapFilterFactionKills). */
+export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSettings>>> = {
+  stationcount: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear" },
+  jumps1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 1, hours: 1, amount: "value1" } },
+  shipkills1h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value1-value2" } },
+  shipkills24h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value1-value2" } },
+  podkills1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value3" } },
+  podkills24h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value3" } },
+  factionkills: { minAmount: 1, maxAmount: 20000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value2" } },
+};
+/** mapViewLegendConst scaling_linear and scaling_logarithmic. */
+const SCALING = { linear: (value: number) => value, logarithmic: (value: number) => (value === 1 ? 1 : 1 - 2 ** (-10 * value)) };
+
 /**
- * BaseMapFilterHeatmap._PrepareStandardColorData with its defaults (minAmount 1, maxAmount 100, the data set's own
- * range when use_data_set_min_max_values, linear scaling, COLOR_RANGE_SUNSET): each row's star size factor
- * (filter_utils.GetStarSizeByDataValue: 2 x (STAR_SIZE_FACTOR_BASE 0.2 + x x (STAR_SIZE_FACTOR_MAX 1 - 0.2)), the
- * amount clamped to [min, 1.5 max]) and color, the curve #FFB837 to #FF0000 at (amount - min) / max(1, max - min),
- * or the range's max color above a max below the data's own.
+ * BaseMapFilterHeatmap._PrepareStandardColorData with the filter's default settings and COLOR_RANGE_SUNSET: the range
+ * is the class's minimum and maximum, narrowed to the data set's own where use_data_set_min_max_values; each row's
+ * star size factor is filter_utils.GetStarSizeByDataValue (2 x (STAR_SIZE_FACTOR_BASE 0.2 + scaling(x) x
+ * (STAR_SIZE_FACTOR_MAX 1 - 0.2)), the amount clamped to [min, 1.5 max]) and its color the curve #FFB837 to #FF0000 at
+ * scaling((amount - min) / max(1, max - min)), or the range's min or max color outside a range narrower than the data's.
  */
-export function heatmapRows(rows: readonly StarMapActivity[]): { min: number; max: number; entries: Map<number, { size: number; rgb: [number, number, number] }> } {
+export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapSettings = HEATMAP_MODES.stationcount!): { min: number; max: number; entries: Map<number, { size: number; rgb: [number, number, number] }> } {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
-  if (!rows.length) return { min: 0, max: 0, entries };
+  // no data: the legend keeps the class range (the data set has none to narrow it to)
+  if (!rows.length) return settings.useDataSet ? { min: 0, max: 0, entries } : { min: settings.minAmount, max: settings.maxAmount, entries };
   const amounts = rows.map((row) => row.count);
-  const absMin = Math.min(...amounts), absMax = Math.max(...amounts);
-  const min = Math.max(1, absMin), max = Math.min(100, absMax);
+  // _update_min_max_values: the absolute range becomes the data's, and the setting is kept within it
+  const absMin = settings.useDataSet ? Math.min(...amounts) : settings.minAmount;
+  const absMax = settings.useDataSet ? Math.max(...amounts) : settings.maxAmount;
+  const min = Math.max(settings.minAmount, absMin), max = Math.min(settings.maxAmount, absMax);
+  const scale = SCALING[settings.scaling];
   const low: [number, number, number] = [1, 0xb8 / 255, 0x37 / 255], high: [number, number, number] = [1, 0, 0];
+  const minColor: [number, number, number] = [0x75 / 255, 0x54 / 255, 0x19 / 255];
   const maxColor: [number, number, number] = [0x5c / 255, 0x11 / 255, 0x12 / 255];
   for (const row of rows) {
     const clamped = Math.max(min, Math.min(max * 1.5, row.count));
     const range = max - min;
-    const size = range ? 2 * (0.2 + ((clamped - min) / range) * 0.8) : 2 * 0.5;
+    const size = range ? 2 * (0.2 + scale((clamped - min) / range) * 0.8) : 2 * 0.5;
     let rgb: [number, number, number];
-    if (row.count > max && max !== absMax) rgb = maxColor;
+    if (row.count < min && min !== absMin) rgb = minColor;
+    else if (row.count > max && max !== absMax) rgb = maxColor;
     else {
-      const t = Math.max(0, Math.min(1, max !== 0 ? (row.count - min) / Math.max(1, max - min) : 0));
+      const t = Math.max(0, Math.min(1, max !== 0 ? scale((row.count - min) / Math.max(1, max - min)) : 0));
       rgb = [low[0] + (high[0] - low[0]) * t, low[1] + (high[1] - low[1]) * t, low[2] + (high[2] - low[2]) * t];
     }
     entries.set(row.systemID, { size, rgb });

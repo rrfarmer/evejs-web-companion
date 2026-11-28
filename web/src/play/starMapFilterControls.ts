@@ -1,7 +1,7 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { heatmapRows, MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -185,8 +185,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
-    heatLegend.hidden = mode !== "stationcount" || state === "loading" || state === "error";
-    heatCaption.textContent = word(MAP_COLOR_MODES.stationcount.label, MAP_COLOR_MODES.stationcount.fallback);
+    heatLegend.hidden = !HEATMAP_MODES[mode] || state === "loading" || state === "error";
+    heatCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
     heatMin.textContent = heatRange ? String(heatRange.min) : "";
     heatMax.textContent = heatRange ? String(heatRange.max) : "";
     avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
@@ -231,7 +231,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       } else {
         map.setColorMode(selected, systems, homeSystemID);
       }
-      heatRange = selected === "stationcount" ? heatmapRows(systems) : null;
+      const heatmap = HEATMAP_MODES[selected];
+      heatRange = heatmap ? heatmapRows(systems, heatmap) : null;
       state = systems.length ? "idle" : "empty";
       error = "";
     } catch (cause) {
