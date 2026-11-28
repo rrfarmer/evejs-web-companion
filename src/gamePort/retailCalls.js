@@ -687,6 +687,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "raffleProxy.AwardItem", "raffleProxy.CreateRaffle",
   // Revisions of the gateway contract without the read-only NES catalogue.
   "storeManager.get_categories", "storeManager.get_offers", "storeManager.buy_offer",
+  "FastCheckoutService.IsFastCheckoutEnabledForUser", "FastCheckoutService.GetOffersForUser",
   "ProjectDiscovery.get_player_state",
   "ProjectDiscovery.get_new_task", "ProjectDiscovery.get_data_from_url", "ProjectDiscovery.post_classification",
   "ProjectDiscovery.increase_tutorial_level", "ProjectDiscovery.skip_tutorial",
@@ -3273,6 +3274,8 @@ const RETAIL_CALLS = Object.freeze({
   "account.GetCashBalance": same(`${WALLET_SVC}:41,156-170`, "GetCashBalance(0) for personal wealth; corporate GetCorpWealth sends (1, accountKey=None/explicit key) freshly, separately from its one-minute per-key cache"),
   "storeManager.get_offers": same(`${VGS_CLIENT}:36`, "Reads offers using the in-game store ID"),
   "storeManager.get_categories": same(`${VGS_CLIENT}:45`, "Reads categories using the in-game store ID"),
+  "FastCheckoutService.IsFastCheckoutEnabledForUser": judged("fastcheckout/client/fastCheckoutClientService.py:55", sentWithNothing, "RemoteSvc('FastCheckoutService').IsFastCheckoutEnabledForUser(), nothing sent: whether Buy PLEX opens the in-game checkout."),
+  "FastCheckoutService.GetOffersForUser": judged("fastcheckout/client/fastCheckoutClientService.py:141", sentWithNothing, "RemoteSvc('FastCheckoutService').GetOffersForUser(), nothing sent: the PLEX checkout offers."),
   "storeManager.buy_offer": judged(`${VGS_CLIENT}:61`, (args, kwargs, context) => {
     const [offerID, currency, quantity] = args;
     const names = Object.keys(kwargs).sort().join(",");

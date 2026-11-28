@@ -465,7 +465,7 @@
   <NewEdenStore {store} {flow} categoryRequest={storeCategoryRequest} onBuyPlex={onOpen && (() => onOpen?.("plexCheckout"))}
     openParagonHub={openParagonHub ? () => { onClose?.(); openParagonHub?.(); } : undefined} />
 {:else if tab === "plexCheckout"}
-  <PlexCheckout {flow} onShowStore={onShowPlexOffers} />
+  <PlexCheckout {store} {flow} onShowStore={onShowPlexOffers} onOpenVault={onOpen && (() => onOpen?.("plexVault"))} />
 {:else if tab === "omegaUpsell"}
   <OmegaUpsell {store} {onShowOmegaOffers} />
 {:else if tab === "notepad"}

@@ -17536,6 +17536,1228 @@
      "typeName": "eve_public.entitlement.character.ship.alliancelogo.Identifier"
     }
    ]
+  },
+  "eve_public.payment.Identifier": {
+   "fields": [
+    {
+     "name": "sequential",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.Money": {
+   "fields": [
+    {
+     "name": "currency_code",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "units",
+     "number": 2,
+     "type": 3,
+     "label": 1
+    },
+    {
+     "name": "nanos",
+     "number": 3,
+     "type": 5,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.purchase.BillingAddress": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "zip",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "country_code",
+     "number": 3,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "street_address",
+     "number": 4,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.purchase.Cost": {
+   "fields": [
+    {
+     "name": "catalog_amount_in_cents",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "tax_amount_in_cents",
+     "number": 2,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "total_amount_in_cents",
+     "number": 3,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "tax_rate_points",
+     "number": 4,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "currency",
+     "number": 5,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.purchase.Order": {
+   "fields": [
+    {
+     "name": "offer",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.offer.Identifier"
+    },
+    {
+     "name": "quantity",
+     "number": 2,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "cost",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.Cost"
+    },
+    {
+     "name": "vgs_offer",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.offer.Identifier",
+     "oneof": "offer_specification"
+    },
+    {
+     "name": "targeted_audience_offer",
+     "number": 5,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Identifier",
+     "oneof": "offer_specification"
+    },
+    {
+     "name": "not_present",
+     "number": 6,
+     "type": 8,
+     "label": 1,
+     "oneof": "partner_code_usage"
+    },
+    {
+     "name": "partner_code",
+     "number": 7,
+     "type": 9,
+     "label": 1,
+     "oneof": "partner_code_usage"
+    }
+   ]
+  },
+  "eve_public.payment.purchase.Receipt": {
+   "fields": [
+    {
+     "name": "order",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.Order"
+    },
+    {
+     "name": "payment_identifier",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.Identifier"
+    },
+    {
+     "name": "payment_method",
+     "number": 3,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.payment.Method"
+    },
+    {
+     "name": "description",
+     "number": 4,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "items",
+     "number": 5,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.payment.purchase.Receipt.Item"
+    }
+   ]
+  },
+  "eve_public.payment.purchase.Receipt.Item": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "quantity",
+     "number": 2,
+     "type": 13,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.purchase.api.CostRequest": {
+   "fields": [
+    {
+     "name": "catalog_amount_in_cents",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "currency",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "token",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Identifier",
+     "oneof": "cost_for"
+    },
+    {
+     "name": "billing_address",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.BillingAddress",
+     "oneof": "cost_for"
+    }
+   ]
+  },
+  "eve_public.payment.purchase.api.CostResponse": {
+   "fields": [
+    {
+     "name": "cost",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.Cost"
+    }
+   ]
+  },
+  "eve_public.payment.purchase.api.TokenRequest": {
+   "fields": [
+    {
+     "name": "order",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.Order"
+    },
+    {
+     "name": "token",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Identifier"
+    },
+    {
+     "name": "ip_address",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.IPAddress"
+    }
+   ]
+  },
+  "eve_public.payment.purchase.api.TokenResponse": {
+   "fields": [
+    {
+     "name": "receipt",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.purchase.Receipt"
+    }
+   ]
+  },
+  "eve_public.payment.token.Attributes": {
+   "fields": [
+    {
+     "name": "credit_card",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Attributes.CreditCard",
+     "oneof": "token_type"
+    },
+    {
+     "name": "paypal",
+     "number": 5,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Attributes.PayPal",
+     "oneof": "token_type"
+    }
+   ]
+  },
+  "eve_public.payment.token.Attributes.CreditCard": {
+   "fields": [
+    {
+     "name": "alias",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "expiry",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.token.Attributes.PayPal": {
+   "fields": [
+    {
+     "name": "agreement_id",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.token.Identifier": {
+   "fields": [
+    {
+     "name": "sequential",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.payment.token.api.DisableAllRequest": {
+   "fields": []
+  },
+  "eve_public.payment.token.api.DisableAllResponse": {
+   "fields": []
+  },
+  "eve_public.payment.token.api.GetQuickPayRequest": {
+   "fields": []
+  },
+  "eve_public.payment.token.api.GetQuickPayResponse": {
+   "fields": [
+    {
+     "name": "tokens",
+     "number": 1,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.payment.token.Identifier"
+    }
+   ]
+  },
+  "eve_public.payment.token.api.GetRequest": {
+   "fields": [
+    {
+     "name": "token",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Identifier"
+    }
+   ]
+  },
+  "eve_public.payment.token.api.GetResponse": {
+   "fields": [
+    {
+     "name": "token",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.payment.token.Attributes"
+    }
+   ]
+  },
+  "eve_public.store.Price": {
+   "fields": [
+    {
+     "name": "currency",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "amount_in_cents",
+     "number": 2,
+     "type": 3,
+     "label": 1
+    },
+    {
+     "name": "no_currency_price",
+     "number": 3,
+     "type": 8,
+     "label": 1,
+     "oneof": "currency_option"
+    },
+    {
+     "name": "currency_price",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.Price.Currency",
+     "oneof": "currency_option"
+    },
+    {
+     "name": "no_plex_price",
+     "number": 5,
+     "type": 8,
+     "label": 1,
+     "oneof": "plex_option"
+    },
+    {
+     "name": "plex_price",
+     "number": 6,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.plex.Currency",
+     "oneof": "plex_option"
+    }
+   ]
+  },
+  "eve_public.store.Price.Currency": {
+   "fields": [
+    {
+     "name": "code",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "amount_in_cents",
+     "number": 2,
+     "type": 3,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.category.Attributes": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "no_parent",
+     "number": 2,
+     "type": 8,
+     "label": 1,
+     "oneof": "has_parent"
+    },
+    {
+     "name": "parent",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.category.Identifier",
+     "oneof": "has_parent"
+    },
+    {
+     "name": "no_subcategories",
+     "number": 4,
+     "type": 8,
+     "label": 1,
+     "oneof": "has_subcategories"
+    },
+    {
+     "name": "subcategories",
+     "number": 5,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.category.Attributes.Subcategories",
+     "oneof": "has_subcategories"
+    }
+   ]
+  },
+  "eve_public.store.category.Attributes.Subcategories": {
+   "fields": [
+    {
+     "name": "identifier",
+     "number": 1,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.category.Identifier"
+    }
+   ]
+  },
+  "eve_public.store.category.Identifier": {
+   "fields": [
+    {
+     "name": "sequential",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "catalog",
+     "number": 2,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.store.Catalog"
+    }
+   ]
+  },
+  "eve_public.store.offer.Attributes": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "tags",
+     "number": 2,
+     "type": 9,
+     "label": 3
+    },
+    {
+     "name": "single_purchase",
+     "number": 3,
+     "type": 8,
+     "label": 1
+    },
+    {
+     "name": "targeted",
+     "number": 4,
+     "type": 8,
+     "label": 1
+    },
+    {
+     "name": "no_enddate",
+     "number": 5,
+     "type": 8,
+     "label": 1,
+     "oneof": "has_enddate"
+    },
+    {
+     "name": "end_date",
+     "number": 6,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Timestamp",
+     "oneof": "has_enddate"
+    },
+    {
+     "name": "can_purchase",
+     "number": 7,
+     "type": 8,
+     "label": 1,
+     "oneof": "purchase_limitation"
+    },
+    {
+     "name": "purchase_limited_reason",
+     "number": 8,
+     "type": 9,
+     "label": 1,
+     "oneof": "purchase_limitation"
+    },
+    {
+     "name": "no_schedule",
+     "number": 9,
+     "type": 8,
+     "label": 1,
+     "oneof": "has_schedule"
+    },
+    {
+     "name": "schedule",
+     "number": 10,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.offer.Attributes.Schedule",
+     "oneof": "has_schedule"
+    },
+    {
+     "name": "ui_annotations",
+     "number": 11,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.ui.Annotation"
+    },
+    {
+     "name": "offer_price",
+     "number": 12,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.Price"
+    },
+    {
+     "name": "base_price",
+     "number": 13,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.Price"
+    },
+    {
+     "name": "categories",
+     "number": 14,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.category.Identifier"
+    },
+    {
+     "name": "products",
+     "number": 15,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.offer.Attributes.Product"
+    }
+   ]
+  },
+  "eve_public.store.offer.Attributes.Product": {
+   "fields": [
+    {
+     "name": "product",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.product.Identifier"
+    },
+    {
+     "name": "quantity",
+     "number": 2,
+     "type": 5,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.offer.Attributes.Schedule": {
+   "fields": [
+    {
+     "name": "billing_cycle_duration",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Duration"
+    },
+    {
+     "name": "scheduled_offer",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.offer.Identifier"
+    },
+    {
+     "name": "billing_price",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.Price"
+    },
+    {
+     "name": "monthly_price",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.Price"
+    }
+   ]
+  },
+  "eve_public.store.offer.Identifier": {
+   "fields": [
+    {
+     "name": "store_offer",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.product.Attributes": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "item",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.product.Attributes.EveItem",
+     "oneof": "product_type"
+    },
+    {
+     "name": "blueprint_copy",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.product.Attributes.BlueprintCopy",
+     "oneof": "product_type"
+    },
+    {
+     "name": "plex",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.plex.Currency",
+     "oneof": "product_type"
+    },
+    {
+     "name": "character_transfer",
+     "number": 5,
+     "type": 8,
+     "label": 1,
+     "oneof": "product_type"
+    },
+    {
+     "name": "license",
+     "number": 6,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.product.Attributes.License",
+     "oneof": "product_type"
+    }
+   ]
+  },
+  "eve_public.store.product.Attributes.BlueprintCopy": {
+   "fields": [
+    {
+     "name": "item",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.product.Attributes.EveItem"
+    },
+    {
+     "name": "runs",
+     "number": 2,
+     "type": 13,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.product.Attributes.EveItem": {
+   "fields": [
+    {
+     "name": "type",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.inventory.genericitemtype.Identifier"
+    },
+    {
+     "name": "soulbound",
+     "number": 2,
+     "type": 8,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.product.Attributes.License": {
+   "fields": [
+    {
+     "name": "duration",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Duration"
+    },
+    {
+     "name": "type",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.product.Identifier": {
+   "fields": [
+    {
+     "name": "sequential",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "catalog",
+     "number": 2,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.store.Catalog"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.ImageResource": {
+   "fields": [
+    {
+     "name": "signed_cdn_url",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.LocalizedEntry": {
+   "fields": [
+    {
+     "name": "id",
+     "number": 1,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.Language"
+    },
+    {
+     "name": "text",
+     "number": 2,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.LocalizedText": {
+   "fields": [
+    {
+     "name": "entries",
+     "number": 1,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.LocalizedEntry"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.catalogue.entry.Identifier": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Attributes": {
+   "fields": [
+    {
+     "name": "last_issued",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Timestamp"
+    },
+    {
+     "name": "expiry",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Timestamp"
+    },
+    {
+     "name": "title",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.LocalizedText"
+    },
+    {
+     "name": "description",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.LocalizedText"
+    },
+    {
+     "name": "contents",
+     "number": 5,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.offer.Content"
+    },
+    {
+     "name": "nes_thumbnail",
+     "number": 6,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.ImageResource"
+    },
+    {
+     "name": "price",
+     "number": 7,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Price"
+    },
+    {
+     "name": "no_comparison_price",
+     "number": 8,
+     "type": 8,
+     "label": 1,
+     "oneof": "comparison_price_details"
+    },
+    {
+     "name": "comparison_price",
+     "number": 9,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Price",
+     "oneof": "comparison_price_details"
+    },
+    {
+     "name": "overlays",
+     "number": 10,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.offer.Overlay"
+    },
+    {
+     "name": "notification_types",
+     "number": 11,
+     "type": 14,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.offer.NotificationType"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.BlueprintCopyGrant": {
+   "fields": [
+    {
+     "name": "type_id",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.inventory.genericitemtype.Identifier"
+    },
+    {
+     "name": "runs",
+     "number": 2,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "material_level",
+     "number": 3,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "productivity_level",
+     "number": 4,
+     "type": 13,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Content": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "title",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.LocalizedText"
+    },
+    {
+     "name": "description",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.LocalizedText"
+    },
+    {
+     "name": "granted_products",
+     "number": 4,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.offer.GrantedProduct"
+    },
+    {
+     "name": "quantity",
+     "number": 5,
+     "type": 4,
+     "label": 1
+    },
+    {
+     "name": "thumbnail",
+     "number": 6,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.ImageResource"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.EveItemGrant": {
+   "fields": [
+    {
+     "name": "type_id",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.inventory.genericitemtype.Identifier"
+    },
+    {
+     "name": "soulbound",
+     "number": 2,
+     "type": 8,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.GrantedProduct": {
+   "fields": [
+    {
+     "name": "quantity",
+     "number": 1,
+     "type": 13,
+     "label": 1
+    },
+    {
+     "name": "eve_item",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.EveItemGrant",
+     "oneof": "grant"
+    },
+    {
+     "name": "blueprint_copy",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.BlueprintCopyGrant",
+     "oneof": "grant"
+    },
+    {
+     "name": "licence",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.LicenceGrant",
+     "oneof": "grant"
+    },
+    {
+     "name": "plex",
+     "number": 5,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.PlexGrant",
+     "oneof": "grant"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Identifier": {
+   "fields": [
+    {
+     "name": "user_id",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.user.Identifier"
+    },
+    {
+     "name": "catalogue_entry",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.catalogue.entry.Identifier"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.LicenceGrant": {
+   "fields": [
+    {
+     "name": "entitlement_id",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "licence_days",
+     "number": 2,
+     "type": 13,
+     "label": 1,
+     "oneof": "expiry"
+    },
+    {
+     "name": "fixed_expiry_day",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "google.protobuf.Timestamp",
+     "oneof": "expiry"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Overlay": {
+   "fields": [
+    {
+     "name": "name",
+     "number": 1,
+     "type": 9,
+     "label": 1
+    },
+    {
+     "name": "displayed_text",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.LocalizedText"
+    },
+    {
+     "name": "overlay_type",
+     "number": 3,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.OverlayType"
+    },
+    {
+     "name": "display_type",
+     "number": 4,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.OverlayDisplayType"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.PlexGrant": {
+   "fields": []
+  },
+  "eve_public.store.targetaudience.offer.PlexPrice": {
+   "fields": [
+    {
+     "name": "amount_in_cents",
+     "number": 1,
+     "type": 4,
+     "label": 1
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Price": {
+   "fields": [
+    {
+     "name": "free",
+     "number": 1,
+     "type": 8,
+     "label": 1,
+     "oneof": "price_details"
+    },
+    {
+     "name": "real_money_price",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Price.Payable",
+     "oneof": "price_details"
+    },
+    {
+     "name": "plex_price",
+     "number": 3,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.PlexPrice",
+     "oneof": "price_details"
+    },
+    {
+     "name": "composite_price",
+     "number": 4,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Price.CompositePayable",
+     "oneof": "price_details"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Price.CompositePayable": {
+   "fields": [
+    {
+     "name": "real_money_price",
+     "number": 1,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Price.Payable"
+    },
+    {
+     "name": "plex_price",
+     "number": 2,
+     "type": 11,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.PlexPrice"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.Price.Payable": {
+   "fields": [
+    {
+     "name": "prices",
+     "number": 1,
+     "type": 11,
+     "label": 3,
+     "typeName": "eve_public.store.targetaudience.offer.PriceInCurrency"
+    }
+   ]
+  },
+  "eve_public.store.targetaudience.offer.PriceInCurrency": {
+   "fields": [
+    {
+     "name": "currency",
+     "number": 1,
+     "type": 14,
+     "label": 1,
+     "typeName": "eve_public.store.targetaudience.offer.Currency"
+    },
+    {
+     "name": "amount_in_cents",
+     "number": 2,
+     "type": 4,
+     "label": 1
+    }
+   ]
   }
  },
  "enums": {
@@ -17725,6 +18947,92 @@
     "SELLER_MEMBERSHIP_BRAND_MANAGER": 1,
     "SELLER_MEMBERSHIP_ALLIANCE_MEMBER": 2,
     "SELLER_MEMBERSHIP_NONE": 3
+   }
+  },
+  "eve_public.Language": {
+   "values": {
+    "EN": 0,
+    "ZH": 1,
+    "DE": 2,
+    "FR": 3,
+    "JA": 4,
+    "RU": 5,
+    "KO": 6,
+    "ES": 7
+   }
+  },
+  "eve_public.payment.Method": {
+   "values": {
+    "PM_UNSPECIFIED": 0,
+    "PM_CREDIT_CARD": 1,
+    "PM_DEBIT_CARD": 2,
+    "PM_STEAM_WALLET": 3,
+    "PM_PAYPAL": 4,
+    "PM_DIRECT_DEBIT": 5,
+    "PM_WEB_MONEY": 6,
+    "PM_PAYSAFECARD": 7,
+    "PM_YANDEX": 8,
+    "PM_SOFORT": 9,
+    "PM_IDEAL": 10,
+    "PM_TOKEN": 11,
+    "PM_ALIPAY": 101,
+    "PM_ALIPAY_QR": 102,
+    "PM_WECHAT": 103,
+    "PM_GIFT": 201,
+    "PM_CODE_REDEMPTION": 202,
+    "PM_IN_GAME_CURRENCY": 203,
+    "PM_RECRUITMENT_AWARD": 204,
+    "PM_MEET_AND_GREET": 205,
+    "PM_SURVEY_REWARD": 206,
+    "PM_STEAM": 301,
+    "PM_AMAZON": 302,
+    "PM_TWITCH": 305,
+    "PM_EPICSTORE": 306,
+    "PM_REWARD": 307
+   }
+  },
+  "eve_public.store.Catalog": {
+   "values": {
+    "CATALOG_UNSPECIFIED": 0,
+    "CATALOG_NES": 1,
+    "CATALOG_REAL_MONEY": 2,
+    "CATALOG_ENTITLEMENT": 3,
+    "CATALOG_VANGUARD_REAL_MONEY": 4,
+    "CATALOG_VANGUARD_ENTITLEMENT": 5
+   }
+  },
+  "eve_public.store.targetaudience.offer.Currency": {
+   "values": {
+    "CURRENCY_UNSPECIFIED": 0,
+    "CURRENCY_EUR": 1,
+    "CURRENCY_GBP": 2,
+    "CURRENCY_JPY": 3,
+    "CURRENCY_RUB": 4,
+    "CURRENCY_USD": 5
+   }
+  },
+  "eve_public.store.targetaudience.offer.NotificationType": {
+   "values": {
+    "NOTIFICATIONTYPE_UNSPECIFIED": 0,
+    "NOTIFICATIONTYPE_NOTIFICATION_CENTER": 1,
+    "NOTIFICATIONTYPE_NEOCOM": 2
+   }
+  },
+  "eve_public.store.targetaudience.offer.OverlayDisplayType": {
+   "values": {
+    "OVERLAYDISPLAYTYPE_UNSPECIFIED": 0,
+    "OVERLAYDISPLAYTYPE_BLUE": 1,
+    "OVERLAYDISPLAYTYPE_GREEN": 2,
+    "OVERLAYDISPLAYTYPE_RED": 3,
+    "OVERLAYDISPLAYTYPE_YELLOW": 4
+   }
+  },
+  "eve_public.store.targetaudience.offer.OverlayType": {
+   "values": {
+    "OVERLAYTYPE_UNSPECIFIED": 0,
+    "OVERLAYTYPE_TIMER": 1,
+    "OVERLAYTYPE_PERCENTAGE": 2,
+    "OVERLAYTYPE_TEXT": 3
    }
   }
  }

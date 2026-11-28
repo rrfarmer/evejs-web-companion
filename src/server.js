@@ -16251,6 +16251,10 @@ const PUBLIC_GATEWAY_READS = new Set([
   "eve_public.cosmetic.ship.skin.thirdparty.api.GetRequest",
   "eve_public.ai.assistant.chat.api.QueryRequest",
   "eve_public.plex.vault.api.BalanceRequest",
+  // store/client/payment: PlexPurchaseView's saved quick-pay token and its taxed cost (store_payment_svc.py 87 to 147).
+  "eve_public.payment.token.api.GetQuickPayRequest",
+  "eve_public.payment.token.api.GetRequest",
+  "eve_public.payment.purchase.api.CostRequest",
   "eve_public.plex.vault.transaction.api.GetAllLoggedForUserRequest",
   "eve_public.plex.vault.transaction.api.GetLogRequest",
   "eve_public.plex.vault.transaction.api.GetStatisticsRequest",
@@ -16351,6 +16355,8 @@ const PUBLIC_GATEWAY_READS = new Set([
   "eve_public.career.goal.api.GetAllRequest",
 ]);
 const PUBLIC_GATEWAY_WRITES = new Set([
+  // store_payment_svc.purchase_with_token: PlexPurchaseView.send_purchase_confirmation's fast checkout purchase.
+  "eve_public.payment.purchase.api.TokenRequest",
   "eve_public.cosmetic.ship.logo.DisplayRequest",
   "eve_public.cosmetic.ship.logo.ClearRequest",
   "eve_public.cosmetic.ship.skin.thirdparty.draft.api.DeleteRequest",
