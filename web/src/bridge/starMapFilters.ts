@@ -9,6 +9,9 @@ export const MAP_COLOR_MODES = {
   // MapFilterAvoidance (STARMODE_AVOIDANCE): the pilot's own avoidance list, its constellations and regions as systems
   avoidance: { label: "UI/Map/MapPallet/cbStarsAdvoidance", fallback: "Avoidance Systems", group: null },
   // MapFilterStationCount (STARMODE_STATIONCOUNT): map.GetStationCount as a heatmap
+  // MapFilterNumPilotsInSpace (STARMODE_PLAYERCOUNT) and Docked (STARMODE_PLAYERDOCKED): machoNet cluster statistics
+  pilotsspace: { label: "UI/Map/MapPallet/cbStarsPilots30Min", fallback: "Average Pilots in Space (last 30min)", group: null },
+  pilotsdocked: { label: "UI/Map/MapPallet/cbStarsPilotsDocked", fallback: "Average Docked Pilots (last 30min)", group: null },
   stationcount: { label: "UI/Map/MapPallet/cbStarsStationCount", fallback: "Station Count", group: null },
   // the statistics heatmaps over map.GetHistory (mapFilterJumps, mapFilterKills, mapFilterPodKills, mapFilterFactionKills)
   jumps1h: { label: "UI/Map/MapPallet/cbStarsJumps", fallback: "Jumps (last hour)", group: null },
@@ -84,6 +87,8 @@ export interface HeatmapSettings {
   readonly jobsActivity?: number | null;
   /** the map's static planets: each system's planets of this type (mapViewData planetCountByType). */
   readonly planetType?: number;
+  /** mapSvc.GetInfoOnPilotsBySolarSystemIDs: each system's pilots in space or docked. */
+  readonly pilots?: "space" | "docked";
   /** map.GetStationInfo: each system's stations offering this station service (const.stationService*). */
   readonly stationService?: number;
   /** map.GetIndustryCostModifier(activityID): each system's cost index, a fraction. */
@@ -96,6 +101,9 @@ export interface HeatmapSettings {
 /** Each heatmap mode's settings (mapFilterStationCount, mapFilterJumps, mapFilterKills, mapFilterPodKills, mapFilterFactionKills). */
 export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSettings>>> = {
   stationcount: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear" },
+  // _MapFilterNumPilots: 1 to 500, logarithmic, SUNSET
+  pilotsspace: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", pilots: "space" },
+  pilotsdocked: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", pilots: "docked" },
   jumps1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 1, hours: 1, amount: "value1" } },
   shipkills1h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value1-value2" } },
   shipkills24h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value1-value2" } },

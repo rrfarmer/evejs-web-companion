@@ -1054,6 +1054,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // And the jobs started in each system over the last day, which its jobs filters read
   // (mapFilterJobs24Hours.py: GetIndustryJobsOverLast24Hours(activity_id)).
   "map.GetIndustryJobsOverLast24Hours",
+  // And the pilots in each system, docked and not, which its pilot count filters read
+  // (mapSvc.py 429: ProxySvc('machoNet').GetClusterGameStatisticsForClient('EVE', ({}, {}, 0))).
+  "machoNet.GetClusterGameStatisticsForClient",
   // A mission's objectives and whether the pilot is in its site, which the client's mission objectives tracker asks
   // for each accepted mission (missionObjectivesTracker.py 312 and 320). The gateway's list has none of them.
   "missionTrackerMgr.GetAllMissionObjectives", "missionTrackerMgr.IsInActiveDungeonID",

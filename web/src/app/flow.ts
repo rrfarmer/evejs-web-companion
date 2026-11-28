@@ -25647,6 +25647,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
     }
+    // _MapFilterNumPilots: mapSvc.GetInfoOnPilotsBySolarSystemIDs over machoNet.GetClusterGameStatisticsForClient(EVE,
+    // ({}, {}, 0)): (sol, sta, divisor), keys offset from 30000000; docked sta / divisor, in space (sol - sta) / divisor,
+    // each rounded, and a system kept where the amount is not nought
+    const pilots = HEATMAP_MODES[mode]?.pilots;
+    if (pilots !== undefined) {
+      const answer = await bridgeAsk("machoNet", "GetClusterGameStatisticsForClient", ["EVE", [{ type: "dict", entries: [] }, { type: "dict", entries: [] }, 0]]);
+      const parts = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+      const sol = new Map(readDictPairs(parts[0] as JsonValue).map(([key, value]) => [Number(key), Number(value)]));
+      const sta = new Map(readDictPairs(parts[1] as JsonValue).map(([key, value]) => [Number(key), Number(value)]));
+      const divisor = Number(parts[2]) || 1;
+      const systems = [...sol].flatMap(([key, inSystem]) => {
+        const docked = sta.get(key) ?? 0;
+        const count = Math.round((pilots === "docked" ? docked : inSystem - docked) / divisor);
+        return Number.isSafeInteger(key) && count ? [{ systemID: key + 30000000, count }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
     // MapFilterStationCount: the map service's station count of each system with stations
     if (mode === "stationcount") {
       const answer = await bridgeAsk("map", "GetStationCount", []);
