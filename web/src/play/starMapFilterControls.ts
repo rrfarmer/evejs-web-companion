@@ -21,6 +21,7 @@ const PHASED_HINT = "UI/Map/PhasedFieldPinTooltip";
 const CONVOY_HINT = "UI/Map/StarModeHandler/Hints/VanguardNemesisConvoysTooltip";
 const NO_DATA = "UI/Common/NoDataAvailable";
 const SECURITY_LEGEND = "UI/Map/MapPallet/legendLabelSecurityStatus";
+const AVOIDED = "UI/Map/StarModeHandler/advoidAdvoided", NOT_AVOIDED = "UI/Map/StarModeHandler/advoidNotAdvoided";
 const AGENCY = "UI/Agency/TheAgency";
 const HERE = "UI/Map/StarMap/lblYouAreHere";
 // MapTagConsumer inherits BaseRefreshingContentConsumer's 60-second update interval.
@@ -61,12 +62,23 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     entry.style.setProperty("--swatch", securityStatusColor(level));
     securityLegend.append(entry);
   }
+  // MapFilterAvoidance.GetLegend: Avoided in COLOR_RED, Not avoided in NEUTRAL_COLOR
+  const avoidanceLegend = document.createElement("div");
+  avoidanceLegend.className = "star-map-security-legend star-map-avoidance-legend";
+  const avoidanceCaption = document.createElement("span");
+  const avoided = document.createElement("span"), notAvoided = document.createElement("span");
+  avoided.className = notAvoided.className = "star-map-security-entry";
+  avoided.dataset.entry = "avoided";
+  notAvoided.dataset.entry = "notAvoided";
+  avoided.style.setProperty("--swatch", "rgb(255, 0, 0)");
+  notAvoided.style.setProperty("--swatch", "rgb(128, 128, 128)");
+  avoidanceLegend.append(avoidanceCaption, avoided, notAvoided);
   const status = document.createElement("div");
   status.setAttribute("role", "status");
   const agency = document.createElement("button");
   // agencyNew.contentGroups.contentGroupConst.contentGroupSeasons
   agency.onclick = () => openAgencyGroup(34);
-  controls.append(label, legend, securityLegend, status, agency);
+  controls.append(label, legend, securityLegend, avoidanceLegend, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -165,6 +177,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     for (const { option, definition } of options) option.textContent = word(definition.label, definition.fallback);
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
+    avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
+    avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
+    avoided.textContent = word(AVOIDED, "Avoided");
+    notAvoided.textContent = word(NOT_AVOIDED, "Not avoided");
     securityCaption.textContent = word(SECURITY_LEGEND, "Security Status");
     projected.textContent = word(PROJECTED, "Projected ore anomalies");
     precise.textContent = word(PRECISE, "Known ore anomalies");
@@ -243,7 +259,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
-    ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND]);
+    ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED]);
   function dispose() {
     ++request;
     clearTimeout(refreshTimer);

@@ -981,6 +981,8 @@ export class StarMap {
     const row = this.activity.get(systemID);
     if (!row) return NEUTRAL;
     if (this.colorMode === "ore") return row.dungeonNameIDs ? ORE_PRECISE : ORE_PROJECTED;
+    // MapFilterAvoidance: mapFilterConst COLOR_RED
+    if (this.colorMode === "avoidance") return [1, 0, 0];
     if (this.colorMode === "phased") return PHASED;
     return line ? CONVOY_LINE : CONVOY_STAR;
   }
@@ -1010,7 +1012,7 @@ export class StarMap {
     this.activityLabels = [];
     this.activityPins = [];
     this.activityClusters.clear();
-    if (mode !== "empire" && mode !== "security" && mode !== "region") for (const row of this.activity.values()) {
+    if (mode !== "empire" && mode !== "security" && mode !== "region" && mode !== "avoidance") for (const row of this.activity.values()) {
       const button = document.createElement("button");
       button.className = "star-map-activity-marker";
       button.dataset.systemId = String(row.systemID);
@@ -1073,7 +1075,7 @@ export class StarMap {
   }
 
   private placeActivityMarkers(project: (at: THREE.Vector3) => { x: number; y: number } | null, w: number, h: number): void {
-    if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region") return;
+    if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region" || this.colorMode === "avoidance") return;
     const eye = this.camera.position;
     const cameraDistance = eye.distanceTo(this.controls.target);
     const zoom = mapZoomValue(cameraDistance, this.controls.minDistance, this.controls.maxDistance);

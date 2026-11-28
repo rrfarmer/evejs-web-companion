@@ -6,6 +6,8 @@ export const MAP_COLOR_MODES = {
   security: { label: "UI/Map/MapPallet/cbStarsSecurity", fallback: "Security Status", group: null },
   // MapFilterRegion (STARMODE_REGION): every known system in its region's color
   region: { label: "UI/Map/MapPallet/cbStarsRegion", fallback: "Region", group: null },
+  // MapFilterAvoidance (STARMODE_AVOIDANCE): the pilot's own avoidance list, its constellations and regions as systems
+  avoidance: { label: "UI/Map/MapPallet/cbStarsAdvoidance", fallback: "Avoidance Systems", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
   phased: { label: "UI/Map/MapPallet/PhasedFields", fallback: "Phased Fields", group: "mining" },
   convoys: { label: "UI/Map/StarModeHandler/VanguardNemesisConvoys", fallback: "Vanguard Nemesis Convoys", group: "npc" },

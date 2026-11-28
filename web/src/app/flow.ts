@@ -25527,6 +25527,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function starMapActivity(mode: StarMapActivityMode) {
+    // MapFilterAvoidance: clientPathfinderService.GetExpandedAvoidanceItems, the kept list (autopilot_avoidance2)
+    // with its constellations and regions as their systems, whether or not avoidance is on
+    if (mode === "avoidance") {
+      const graph = await loadRouteGraph();
+      const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
+      return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
     if (mode === "phased") {
       const ids = await api.loadPhasedFieldSystems(callOptions);
       return { systems: ids.map(systemID => ({ systemID, count: 1 })), homeSystemID: null };
