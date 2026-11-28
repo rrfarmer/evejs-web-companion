@@ -109,6 +109,7 @@
   import { LEVEL_BUTTON_HINTS, levelButtonOff, type LevelButtonState } from "../bridge/skillPlanLevelButton.ts";
   import { serveSkillPlanCareerRequest, skillPlanCareerRequests } from "./skillPlanCareerRequests.ts";
   import { CAREER_PATH_INDUSTRIALIST, PLAN_ID_AIR, certifiedPlanUuid, certifiedPlansShown, empireFactions } from "../bridge/certifiedSkillPlans.ts";
+  import { skillCareerPointerName, skillFactionPointerName, skillPlanPointerName } from "../play/uiPointerCatalog.ts";
   import type { CertifiedPlanEntry, CorpPlanEntry, GatewayNotice, SkillPlanLinkFollowed } from "../app/flow.ts";
   import { LINK_DRAG_TYPE, skillPlanUrl } from "../bridge/skillPlanLink.ts";
   import { CORP_PLANS_PER_PAGE, MAX_CORP_PLANS, corpPlanPages, corpPlansFiltered, inPlayerCorporation } from "../bridge/corpSkillPlans.ts";
@@ -1137,7 +1138,7 @@
     {@const shown = plan.progress ? planProgressAt(plan.progress, now) : null}
     <li onmouseenter={(event) => showTip(plan, event)} onmouseleave={() => hideTip(plan)}
       onfocusin={(event) => showTip(plan, event)} onfocusout={() => hideTip(plan)}>
-      <button type="button" class="skill-plan-card" onclick={() => open(plan)} oncontextmenu={(event) => { if (withMenu) openMenu(plan, event); }}>
+      <button type="button" class="skill-plan-card" data-ui-pointer={plan.certified && plan.planID != null ? skillPlanPointerName(plan.planID) : undefined} onclick={() => open(plan)} oncontextmenu={(event) => { if (withMenu) openMenu(plan, event); }}>
         <span class="skill-plan-name">{plan.name}</span>
         {#if read && read.trackedID === plan.id}
           <span class="skill-plan-tracked" title={word("UI/SkillPlan/TrackedSkillPlan")} aria-label={word("UI/SkillPlan/TrackedSkillPlan")}>👁</span>
@@ -1378,7 +1379,7 @@
         {#each certified.careerPaths as career (career.careerPathID)}
           {@const picture = limitedHeight ? null : careerIcon(career.careerPathID, 128)}
           {#if picture === null}
-            <button type="button" role="tab" disabled={!certified.airFinished} aria-selected={careerPathID === career.careerPathID}
+            <button type="button" role="tab" data-ui-pointer={skillCareerPointerName(career.careerPathID)} disabled={!certified.airFinished} aria-selected={careerPathID === career.careerPathID}
               class:selected={careerPathID === career.careerPathID}
               title={certified.airFinished ? message(career.descriptionID) : word("UI/SkillPlan/CareerPathsLockedByAIR")}
               onclick={() => chooseCareer(career.careerPathID)}>{message(career.nameID)}</button>
@@ -1387,7 +1388,7 @@
                  side, 92 selected), the selection highlight (smoke blue, 0.2 selected), the hexagon (0.1; 0.5 hovered,
                  1 selected), the glow (0.2; 0.8 selected), the fixed frame and the 80px icon (white; black selected);
                  under it the career's name and its info icon, the career's description its hint. -->
-            <button type="button" role="tab" class="career-path" disabled={!certified.airFinished} aria-selected={careerPathID === career.careerPathID}
+            <button type="button" role="tab" class="career-path" data-ui-pointer={skillCareerPointerName(career.careerPathID)} disabled={!certified.airFinished} aria-selected={careerPathID === career.careerPathID}
               class:selected={careerPathID === career.careerPathID}
               title={certified.airFinished ? undefined : word("UI/SkillPlan/CareerPathsLockedByAIR")}
               onclick={() => chooseCareer(career.careerPathID)}>
@@ -1421,7 +1422,7 @@
                 {@const icon = factionIcon(faction)}
                 <span class="faction-slot">
                   <span class="faction-line"></span>
-                  <button type="button" role="radio" class="circular" aria-checked={factionID === faction} class:selected={factionID === faction}
+                  <button type="button" role="radio" class="circular" data-ui-pointer={careerPathID !== null ? skillFactionPointerName(careerPathID, faction) : undefined} aria-checked={factionID === faction} class:selected={factionID === faction}
                     title={resolvedName($names.resolved, "faction", faction, "")} aria-label={resolvedName($names.resolved, "faction", faction, String(faction))}
                     onclick={() => { factionID = faction; }}>
                     {@render circularArt(icon, resolvedName($names.resolved, "faction", faction, String(faction)))}

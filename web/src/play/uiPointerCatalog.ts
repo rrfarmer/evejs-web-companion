@@ -256,7 +256,76 @@ export const AGENCY_POINTERS: readonly UiPointerTarget[] = AGENCY_ENTRIES.map(([
   return { name: kind === "tab" ? agencyTabPointerName(id) : agencyCardPointerName(id), label, parent,
     icon: kind === "tab" ? agencyTabIcon : agencyCardIcon };
 });
-export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS];
+// helpPointerSvc._load_skill_plans_pointers: each certified plan (UI/Help/SkillPlansName), its career path
+// (UI/Help/SkillPlansCareer) and its career for a faction (UI/Help/SkillPlansFaction), as the installed 3698585 client
+// listed them (Gridcheck, unit 13905). uniqueNameChains.GetSkillPlanPre: a plan under its faction or else its career,
+// a faction under its career, a career under Certified Plans (unit 13906); a plan with no career has no chain.
+export const skillPlanPointerName = (planID: number): string => `unique_ui_skill_plan_${planID}`;
+export const skillCareerPointerName = (careerPathID: number): string => `unique_ui_skill_career_${careerPathID}`;
+export const skillFactionPointerName = (careerPathID: number, factionID: number): string => `unique_ui_skill_faction_${careerPathID}_${factionID}`;
+const SKILL_PLAN_ENTRIES: readonly (readonly [string, string, string | null])[] = [
+  ["unique_ui_skill_faction_6_500003", "Faction Skill Plans: Amarr Empire - Enforcer", "unique_ui_skill_career_6"],
+  ["unique_ui_skill_faction_4_500003", "Faction Skill Plans: Amarr Empire - Explorer", "unique_ui_skill_career_4"],
+  ["unique_ui_skill_faction_7_500003", "Faction Skill Plans: Amarr Empire - Soldier", "unique_ui_skill_career_7"],
+  ["unique_ui_skill_faction_6_500001", "Faction Skill Plans: Caldari State - Enforcer", "unique_ui_skill_career_6"],
+  ["unique_ui_skill_faction_4_500001", "Faction Skill Plans: Caldari State - Explorer", "unique_ui_skill_career_4"],
+  ["unique_ui_skill_faction_7_500001", "Faction Skill Plans: Caldari State - Soldier", "unique_ui_skill_career_7"],
+  ["unique_ui_skill_faction_6_500004", "Faction Skill Plans: Gallente Federation - Enforcer", "unique_ui_skill_career_6"],
+  ["unique_ui_skill_faction_4_500004", "Faction Skill Plans: Gallente Federation - Explorer", "unique_ui_skill_career_4"],
+  ["unique_ui_skill_faction_7_500004", "Faction Skill Plans: Gallente Federation - Soldier", "unique_ui_skill_career_7"],
+  ["unique_ui_skill_faction_6_500002", "Faction Skill Plans: Minmatar Republic - Enforcer", "unique_ui_skill_career_6"],
+  ["unique_ui_skill_faction_4_500002", "Faction Skill Plans: Minmatar Republic - Explorer", "unique_ui_skill_career_4"],
+  ["unique_ui_skill_faction_7_500002", "Faction Skill Plans: Minmatar Republic - Soldier", "unique_ui_skill_career_7"],
+  ["unique_ui_skill_career_6", "Skill Plan Career: Enforcer", "unique_UI_skillplans_certified_tab"],
+  ["unique_ui_skill_career_4", "Skill Plan Career: Explorer", "unique_UI_skillplans_certified_tab"],
+  ["unique_ui_skill_career_5", "Skill Plan Career: Industrialist", "unique_UI_skillplans_certified_tab"],
+  ["unique_ui_skill_career_7", "Skill Plan Career: Soldier", "unique_UI_skillplans_certified_tab"],
+  ["unique_ui_skill_plan_33", "Skill Plan: AIR", null],
+  ["unique_ui_skill_plan_34", "Skill Plan: AIR Amarr Enforcer", "unique_ui_skill_faction_6_500003"],
+  ["unique_ui_skill_plan_42", "Skill Plan: AIR Amarr Explorer", "unique_ui_skill_faction_4_500003"],
+  ["unique_ui_skill_plan_38", "Skill Plan: AIR Amarr Soldier", "unique_ui_skill_faction_7_500003"],
+  ["unique_ui_skill_plan_35", "Skill Plan: AIR Caldari Enforcer", "unique_ui_skill_faction_6_500001"],
+  ["unique_ui_skill_plan_43", "Skill Plan: AIR Caldari Explorer", "unique_ui_skill_faction_4_500001"],
+  ["unique_ui_skill_plan_39", "Skill Plan: AIR Caldari Soldier", "unique_ui_skill_faction_7_500001"],
+  ["unique_ui_skill_plan_36", "Skill Plan: AIR Gallente Enforcer", "unique_ui_skill_faction_6_500004"],
+  ["unique_ui_skill_plan_44", "Skill Plan: AIR Gallente Explorer", "unique_ui_skill_faction_4_500004"],
+  ["unique_ui_skill_plan_40", "Skill Plan: AIR Gallente Soldier", "unique_ui_skill_faction_7_500004"],
+  ["unique_ui_skill_plan_47", "Skill Plan: AIR Industrialist - Entrepreneur", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_46", "Skill Plan: AIR Industrialist - Producer", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_37", "Skill Plan: AIR Minmatar Enforcer", "unique_ui_skill_faction_6_500002"],
+  ["unique_ui_skill_plan_45", "Skill Plan: AIR Minmatar Explorer", "unique_ui_skill_faction_4_500002"],
+  ["unique_ui_skill_plan_41", "Skill Plan: AIR Minmatar Soldier", "unique_ui_skill_faction_7_500002"],
+  ["unique_ui_skill_plan_26", "Skill Plan: Alpha Miner", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_10", "Skill Plan: Amarr Bounty Hunter", "unique_ui_skill_faction_6_500003"],
+  ["unique_ui_skill_plan_6", "Skill Plan: Amarr Militia Fighter", "unique_ui_skill_faction_7_500003"],
+  ["unique_ui_skill_plan_15", "Skill Plan: Amarr Mission Runner", "unique_ui_skill_faction_6_500003"],
+  ["unique_ui_skill_plan_16", "Skill Plan: Amarr Pirate", "unique_ui_skill_faction_7_500003"],
+  ["unique_ui_skill_plan_19", "Skill Plan: Amarr Treasure Hunter", "unique_ui_skill_faction_4_500003"],
+  ["unique_ui_skill_plan_11", "Skill Plan: Caldari Bounty Hunter", "unique_ui_skill_faction_6_500001"],
+  ["unique_ui_skill_plan_22", "Skill Plan: Caldari Militia Fighter", "unique_ui_skill_faction_7_500001"],
+  ["unique_ui_skill_plan_13", "Skill Plan: Caldari Mission Runner", "unique_ui_skill_faction_6_500001"],
+  ["unique_ui_skill_plan_28", "Skill Plan: Caldari Pirate", "unique_ui_skill_faction_7_500001"],
+  ["unique_ui_skill_plan_21", "Skill Plan: Caldari Treasure Hunter", "unique_ui_skill_faction_4_500001"],
+  ["unique_ui_skill_plan_20", "Skill Plan: Gallente Bounty Hunter", "unique_ui_skill_faction_6_500004"],
+  ["unique_ui_skill_plan_17", "Skill Plan: Gallente Militia Fighter", "unique_ui_skill_faction_7_500004"],
+  ["unique_ui_skill_plan_23", "Skill Plan: Gallente Mission Runner", "unique_ui_skill_faction_6_500004"],
+  ["unique_ui_skill_plan_9", "Skill Plan: Gallente Pirate", "unique_ui_skill_faction_7_500004"],
+  ["unique_ui_skill_plan_8", "Skill Plan: Gallente Treasure Hunter", "unique_ui_skill_faction_4_500004"],
+  ["unique_ui_skill_plan_30", "Skill Plan: Hauler", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_14", "Skill Plan: Manufacturer", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_18", "Skill Plan: Minmatar Bounty Hunter", "unique_ui_skill_faction_6_500002"],
+  ["unique_ui_skill_plan_4", "Skill Plan: Minmatar Militia Fighter", "unique_ui_skill_faction_7_500002"],
+  ["unique_ui_skill_plan_24", "Skill Plan: Minmatar Mission Runner", "unique_ui_skill_faction_6_500002"],
+  ["unique_ui_skill_plan_12", "Skill Plan: Minmatar Pirate", "unique_ui_skill_faction_7_500002"],
+  ["unique_ui_skill_plan_31", "Skill Plan: Minmatar Treasure Hunter", "unique_ui_skill_faction_4_500002"],
+  ["unique_ui_skill_plan_25", "Skill Plan: Omega Miner", "unique_ui_skill_career_5"],
+  ["unique_ui_skill_plan_27", "Skill Plan: Salvager", "unique_ui_skill_career_5"],
+];
+const skillPlanIcon = clientTexture("res:/UI/Texture/classes/HelpPointer/skillCardFlat.png");
+export const SKILL_PLAN_POINTERS: readonly UiPointerTarget[] = SKILL_PLAN_ENTRIES.map(([name, label, parent]) => ({
+  name, label, ...(parent ? { parent } : {}), ...(name.startsWith("unique_ui_skill_plan_") ? { icon: skillPlanIcon } : {}),
+}));
+export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS];
 export const UI_POINTER_BY_NAME = new Map(UI_POINTER_TARGETS.map(target => [target.name, target]));
 export const STATION_POINTER_LINK_LABEL = "UI/Help/PointerWndStationServicesLongName";
 
