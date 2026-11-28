@@ -27637,6 +27637,46 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       "Some of your fitted modules require skills you do not have. Undock anyway?", "yesno", { suppressAnswer: "yes" });
   }
 
+  /** facwarCommon _OCCUPATION_ENEMY_BY_FACTION_ID: Amarr and Minmatar, Caldari and Gallente. */
+  const FW_OCCUPATION_ENEMY: Readonly<Record<number, number>> = { 500003: 500002, 500002: 500003, 500001: 500004, 500004: 500001 };
+
+  /**
+   * The system's occupation state for a militia member where it is a warzone and not a frontline, with its occupier an
+   * occupation enemy of the militia (fwWarzoneSvc.GetLocalOccupationState, IsOccupierEnemyFaction); null otherwise.
+   */
+  async function enemyOccupierHere(): Promise<number | null> {
+    const warFactionID = store.station.get().online?.warFactionID ?? null;
+    if (!warFactionID) return null;
+    const occupation = (await factionWarfareLocal().catch(() => null))?.occupation ?? null;
+    if (!occupation || occupation.adjacency === "FL") return null;
+    return FW_OCCUPATION_ENEMY[warFactionID] === occupation.occupierID ? occupation.occupierID : null;
+  }
+
+  /**
+   * undockQuestions.CheckOkToUndockWhileAttackerInFW (undockingSvc.CheckUndock, before the questions): a militia
+   * member in a warzone system, in a ship other than a capsule, where the occupier is an enemy and the system is not a
+   * frontline, cannot undock: CantUndockWhenAttackerInFw is said and the undock stops.
+   */
+  async function okToUndockWhileAttackerInFW(): Promise<boolean> {
+    if (!store.station.get().online?.warFactionID) return true;
+    if (store.flight.get().status?.shipGroupID === 29) return true;
+    if (await enemyOccupierHere() === null) return true;
+    sayDialog("CantUndockWhenAttackerInFw", { type: "dict", entries: [] },
+      "You cannot undock while your militia's enemy occupies this system.", "notify");
+    return false;
+  }
+
+  /** IsOkToUndockInUnfriendlySpace, its militia part: at a station, an enemy occupier asks AskUndockInEnemySystem. */
+  async function okToUndockInEnemyOccupiedSystem(structureID: number | null): Promise<boolean> {
+    if (structureID !== null) return true;
+    const occupierID = await enemyOccupierHere();
+    if (occupierID === null) return true;
+    await resolveNamesNow([{ kind: "owner", id: occupierID }]).catch(() => {});
+    const occupierName = nameCache.get(nameKey("owner", occupierID)) ?? "";
+    return askDialog("AskUndockInEnemySystem", { type: "dict", entries: [["sovHolderName", occupierName]] },
+      `This system is held by ${occupierName || "an enemy faction"}. Undock anyway?`, "yesno", { suppressAnswer: "yes" });
+  }
+
   /** facwarCommon _ALL_ENEMIES_BY_FACTION_ID: the occupation enemies and the insurgency's pirate enemies. */
   const FW_COMBAT_ENEMIES: Readonly<Record<number, readonly number[]>> = {
     500003: [500002, 500011], 500002: [500003, 500011], 500001: [500004, 500010], 500004: [500001, 500010],
@@ -43244,7 +43284,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // undockQuestions.IsOkToUndock, in the client's order, for the questions the page can answer
       const undockSystem = store.station.get().online?.solarSystemID ?? null;
       const undockStructure = store.station.get().online?.structureID ?? null;
+      if (!await okToUndockWhileAttackerInFW()) return;
       if (!await okToUndockFromUnfriendlyStructure(undockStructure)) return;
+      if (!await okToUndockInEnemyOccupiedSystem(undockStructure)) return;
       if (!await okToUndockInHighSecWhileAtWar(undockSystem)) return;
       if (!await okToUndockWithModulesLackingSkills()) return;
       if (!await okToUndockWithCrimewatchTimers(undockSystem)) return;
