@@ -31,6 +31,8 @@ export function decodeStoreOffers(value: unknown) {
     const plex = storeEntries(readDictEntry(entry, "offerPricings")).find(price => readDictEntry(price, "currency") === "PLX");
     const plexPrice = unwrapReal(readDictEntry(plex, "price"));
     return [{ id, name, description: storeFieldText(entry, "description"), categories, productTypes,
-      plexPrice: plexPrice !== null && plexPrice >= 0 ? plexPrice : null }];
+      plexPrice: plexPrice !== null && plexPrice >= 0 ? plexPrice : null,
+      // vgs/common/utils.py create_offer_from_json: singlePurchase; such an offer is never bought as a gift
+      singlePurchase: readDictEntry(entry, "singlePurchase") === true }];
   });
 }

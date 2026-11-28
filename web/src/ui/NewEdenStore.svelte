@@ -8,6 +8,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { readPlexVaultBalance } from "../bridge/plexVault.ts";
+  import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
 
   type StoreRequest = { tag: "gametime" | "plex" } | { typeID: number };
   let { store, flow, categoryRequest = null, openParagonHub, onBuyPlex }: { store: ClientStore; flow: AppFlow;
@@ -91,9 +92,24 @@
     "UI/VirtualGoodsStore/Purchase/GameTimePurchaseSuccess": "Your game time has been added.",
     "UI/FastCheckout/PLEXPurchaseSuccessSubText": "Your PLEX has been added to your PLEX Vault.",
     "UI/VirtualGoodsStore/ContinueShopping": "Continue Shopping",
+    "UI/VirtualGoodsStore/Buttons/BuyAsGift": "Buy as Gift",
+    "UI/VirtualGoodsStore/Buttons/BuyGift": "Buy Gift",
+    "UI/ActivatePlex/SearchHint": "Search for a character",
+    "UI/VirtualGoodsStore/GiftingSubjectPlaceholder": "Subject",
+    "UI/VirtualGoodsStore/GiftingMessagePlaceholder": "Message",
+    "UI/VirtualGoodsStore/Purchase/NoRecipientErrorBody": "Select a character to receive the gift.",
+    "UI/VirtualGoodsStore/Purchase/GiftingGametimeSuccess": "The game time has been gifted.",
+    "UI/VirtualGoodsStore/Purchase/GiftingSuccessSubtext": "The gift has been sent.",
   };
+  // giftInputPanel.py: MAX_SUBJECT_LENGTH, MAX_MESSAGE_LENGTH, MAX_NAME_LENGTH
+  const MAX_SUBJECT = 78, MAX_MESSAGE = 140, MAX_NAME = 64;
+  const imageServer = flow.imageServer;
+  type Gift = { query: string; matches: readonly { characterID: number; name: string }[]; recipient: { characterID: number; name: string } | null;
+    subject: string; message: string; missing: boolean };
+  let gift = $state<Gift | null>(null);
+  let giftSearch = 0;
   const word = (label: string) => plainText($words.templates[label] || PURCHASE_WORDS[label] || label);
-  let opened = $state<{ offer: Offer; quantity: number; panel: "details" | "processing" | "success" | "failure" } | null>(null);
+  let opened = $state<{ offer: Offer; quantity: number; panel: "details" | "processing" | "success" | "failure"; giftedTo: number | null } | null>(null);
   let vaultCents = $state<bigint | null>(null);
   const tagged = (offer: Offer, tag: string) => offer.categories.some(id => catalogue?.categories.find(row => row.id === id)?.tags.includes(tag));
   const total = $derived(opened && opened.offer.plexPrice !== null ? opened.offer.plexPrice * opened.quantity : null);
@@ -102,7 +118,8 @@
 
   function openOffer(offer: Offer) {
     flow.requestWords(Object.keys(PURCHASE_WORDS));
-    opened = { offer, quantity: 1, panel: "details" };
+    opened = { offer, quantity: 1, panel: "details", giftedTo: null };
+    gift = null;
     vaultCents = null;
     void readPlexVaultBalance(flow.requestOptions()).then(cents => { if (opened?.offer.id === offer.id) vaultCents = cents; }).catch(() => {});
   }
@@ -113,15 +130,43 @@
     opened.quantity = Number.isFinite(value) ? Math.max(1, Math.min(99, value)) : 1;
   }
 
+  // PurchaseDetailsPanel._UpdateGiftButtonState: Buy as Gift when the vault covers the total, the offer is not
+  // single-purchase and a character is selected
+  const canGift = $derived(!!opened && !short && total !== null && vaultCents !== null && !opened.offer.singlePurchase &&
+    !!$station.online?.characterID);
+
+  async function searchRecipients(text: string) {
+    if (!gift) return;
+    gift.query = text;
+    gift.missing = false;
+    const request = ++giftSearch;
+    // GiftingInputPanel.search: nothing under three characters, else searchUtil.SearchCharacters (partial_terms, 0)
+    const found = text.trim().length < 3 ? [] : await flow.searchCharacters(text.trim(), 0).catch(() => []);
+    if (gift && request === giftSearch) gift.matches = found.map(row => ({ characterID: row.characterID, name: row.name }));
+  }
+
+  // GiftingInputPanel.get_message: subject and message joined by a newline, either alone, or empty
+  function giftMessage(held: Gift): string {
+    const subject = held.subject, message = held.message;
+    return subject && message ? `${subject}\n${message}` : subject || message || "";
+  }
+
   async function buy() {
     const held = opened;
     if (!held || held.panel !== "details" || held.offer.plexPrice === null) return;
     const offer = held.offer, quantity = held.quantity;
+    const giving = gift;
+    if (giving && !giving.recipient) {
+      giving.missing = true;
+      return;
+    }
+    const target = giving?.recipient ? { toCharacterID: giving.recipient.characterID, message: giftMessage(giving) } : undefined;
+    held.giftedTo = target?.toCharacterID ?? null;
     held.panel = "processing";
     const started = Date.now();
     let bought = false;
     try {
-      bought = await flow.buyStoreOffer(offer.id, quantity, tagged(offer, "gametime"));
+      bought = await flow.buyStoreOffer(offer.id, quantity, tagged(offer, "gametime"), target);
     } catch {
       bought = false;
     }
@@ -130,9 +175,13 @@
     if (opened === held) held.panel = bought ? "success" : "failure";
   }
 
-  function successLines(offer: Offer): string[] {
+  function successLines(offer: Offer, giftedTo: number | null): string[] {
     const lines: string[] = [];
-    if (tagged(offer, "gametime")) lines.push(word("UI/VirtualGoodsStore/Purchase/GameTimePurchaseSuccess"));
+    // vgsDetailContainer.SwitchToSuccessPanel: a gift's lines replace the game time line
+    if (giftedTo !== null) {
+      if (tagged(offer, "gametime")) lines.push(word("UI/VirtualGoodsStore/Purchase/GiftingGametimeSuccess"));
+      if (offer.productTypes.some(typeID => typeID > 0)) lines.push(word("UI/VirtualGoodsStore/Purchase/GiftingSuccessSubtext"));
+    } else if (tagged(offer, "gametime")) lines.push(word("UI/VirtualGoodsStore/Purchase/GameTimePurchaseSuccess"));
     if (tagged(offer, "plex")) lines.push(word("UI/FastCheckout/PLEXPurchaseSuccessSubText"));
     if (offer.productTypes.some(typeID => typeID > 0)) lines.push(word("UI/VirtualGoodsStore/Purchase/NewPurchaseInstruction"));
     return lines;
@@ -140,6 +189,7 @@
 
   function continueShopping() {
     opened = null;
+    gift = null;
     void load();
   }
 </script>
@@ -176,22 +226,55 @@
   {#if opened}
     {@const offer = opened.offer}
     <section class="offer-detail" aria-label={offer.name} data-offer-detail={offer.id} data-purchase-panel={opened.panel}>
-      {#if opened.panel === "details"}<button type="button" class="minor" onclick={() => (opened = null)}>Back</button>{/if}
+      {#if opened.panel === "details"}<button type="button" class="minor" onclick={() => { if (gift) gift = null; else opened = null; }}>Back</button>{/if}
       <h2>{offer.name}</h2>
       {#if offer.description}<p>{offer.description}</p>{/if}
       {#if opened.panel === "details"}
         <div class="purchase-row">
           <label>{word("UI/Common/Quantity")}
-            <input type="number" min="1" max="99" value={opened.quantity} onchange={(event) => setQuantity(event.currentTarget.value)} />
+            <input type="number" min="1" max="99" value={opened.quantity} disabled={gift !== null} onchange={(event) => setQuantity(event.currentTarget.value)} />
           </label>
           {#if total !== null}<strong class="price">{total.toLocaleString()} PLEX</strong>{/if}
           {#if short}
             <button type="button" disabled={!onBuyPlex} onclick={() => onBuyPlex?.()}>{word("UI/VirtualGoodsStore/BuyAurOnline")}</button>
+          {:else if gift}
+            <button type="button" class="buy-gift" onclick={() => void buy()}>{word("UI/VirtualGoodsStore/Buttons/BuyGift")}</button>
           {:else}
+            {#if canGift}
+              <button type="button" class="buy-as-gift" onclick={() => (gift = { query: "", matches: [], recipient: null, subject: "", message: "", missing: false })}>
+                {word("UI/VirtualGoodsStore/Buttons/BuyAsGift")}</button>
+            {/if}
             <button type="button" disabled={total === null || vaultCents === null} onclick={() => void buy()}>
               {word(total === 0 ? "UI/FastCheckout/AurumSavingsLabel" : "UI/VirtualGoodsStore/OfferDetailBuyNowButton")}</button>
           {/if}
         </div>
+        {#if gift}
+          {@const held = gift}
+          <div class="gift-panel" data-gift-panel>
+            {#if held.recipient}
+              <div class="gift-recipient" data-gift-recipient={held.recipient.characterID}>
+                <img alt="" width="32" height="32" src={portraitUrl($imageServer, held.recipient.characterID, 64) ?? clientTexture(portraitDefaultPath(64))} />
+                <strong>{held.recipient.name}</strong>
+                <button type="button" class="minor" aria-label="Clear" onclick={() => { held.recipient = null; held.matches = []; }}>✕</button>
+              </div>
+            {:else}
+              <input type="search" maxlength={MAX_NAME} placeholder={word("UI/ActivatePlex/SearchHint")} value={held.query}
+                oninput={(event) => void searchRecipients(event.currentTarget.value)} />
+              {#if held.missing}<p role="alert">{word("UI/VirtualGoodsStore/Purchase/NoRecipientErrorBody")}</p>{/if}
+              {#if held.matches.length}
+                <ul class="gift-matches">
+                  {#each held.matches as match (match.characterID)}
+                    <li><button type="button" data-gift-match={match.characterID}
+                      onclick={() => { held.recipient = match; held.query = ""; held.matches = []; held.missing = false; }}>{match.name}</button></li>
+                  {/each}
+                </ul>
+              {/if}
+            {/if}
+            <input type="text" maxlength={MAX_SUBJECT} placeholder={word("UI/VirtualGoodsStore/GiftingSubjectPlaceholder")} bind:value={held.subject} />
+            <textarea maxlength={MAX_MESSAGE} rows="3" placeholder={word("UI/VirtualGoodsStore/GiftingMessagePlaceholder")} bind:value={held.message}></textarea>
+            <span class="gift-counter">{held.message.length}/{MAX_MESSAGE}</span>
+          </div>
+        {/if}
       {:else if opened.panel === "processing"}
         <p role="status">{word("UI/VirtualGoodsStore/Purchase/Processing")}</p>
       {:else}
@@ -199,7 +282,7 @@
           <img src={clientTexture(opened.panel === "success" ? "res:/UI/Texture/vgs/purchase_success_fg.png" : "res:/UI/Texture/vgs/purchase_fail_fg.png")} alt="" width="72" height="64" />
           <strong>{word(opened.panel === "success" ? "UI/VirtualGoodsStore/Purchase/Completed" : "UI/VirtualGoodsStore/Purchase/Failed")}</strong>
           {#if opened.panel === "success"}
-            {#each successLines(offer) as line}<p>{line}</p>{/each}
+            {#each successLines(offer, opened.giftedTo) as line}<p>{line}</p>{/each}
             <button type="button" onclick={continueShopping}>{word("UI/VirtualGoodsStore/ContinueShopping")}</button>
           {:else}
             <p>{word("UI/VirtualGoodsStore/Purchase/FailureReasonUnknown")}</p>
@@ -241,5 +324,9 @@
   .offer-detail > p { margin: 6px 0 12px; }
   .purchase-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .purchase-row input { width: 4em; margin-inline-start: 6px; }
+  .gift-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+  .gift-recipient { display: flex; align-items: center; gap: 8px; }
+  .gift-matches { list-style: none; padding: 0; margin: 0; max-height: 10em; overflow-y: auto; }
+  .gift-counter { align-self: flex-end; opacity: 0.6; font-size: 12px; }
   .purchase-result { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 </style>

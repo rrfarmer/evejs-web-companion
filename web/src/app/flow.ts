@@ -2896,7 +2896,7 @@ export interface AppFlow {
   depositVaultPlex(...request: PlexDepositRequest): Promise<void>;
   readonly plexVaultChanged: ReadableSignal<number>;
   /** Store.BuyOffer (vgs/client/store.py 85): storeManager.buy_offer for PLEX from the session's own character; true when the server answered a purchase. */
-  buyStoreOffer(offerID: number, quantity: number, isGameTime: boolean): Promise<boolean>;
+  buyStoreOffer(offerID: number, quantity: number, isGameTime: boolean, gift?: { readonly toCharacterID: number; readonly message: string }): Promise<boolean>;
   repackageAssets(items: readonly PersonalAssetSelection[]): Promise<void>;
   repackableAssetTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
   marketableInventoryTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
@@ -12721,12 +12721,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return rows;
   }
 
-  async function buyStoreOffer(offerID: number, quantity: number, isGameTime: boolean): Promise<boolean> {
+  async function buyStoreOffer(offerID: number, quantity: number, isGameTime: boolean,
+    gift?: { readonly toCharacterID: number; readonly message: string }): Promise<boolean> {
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) throw new Error("Select a character before buying from the store.");
     // vgsClient.buy_offer: (offer_id, currency, qty, from_character_id=session.charid, to_character_id, message, is_game_time, store_id)
     const answer = await bridgeDo("storeManager", "buy_offer", [offerID, "PLX", quantity], {
-      from_character_id: characterID, to_character_id: null, message: null, is_game_time: isGameTime, store_id: 4,
+      from_character_id: characterID, to_character_id: gift?.toCharacterID ?? null, message: gift?.message ?? null,
+      is_game_time: isGameTime, store_id: 4,
     });
     // vgsClient.buy_offer raises PurchaseFailedError on a falsy answer
     const bought = answer !== null && answer !== undefined && answer !== false;
