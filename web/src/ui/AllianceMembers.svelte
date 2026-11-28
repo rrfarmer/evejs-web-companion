@@ -10,6 +10,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AllianceMember } from "../app/flow.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import type { ContactScope, NamedAddressBook } from "../bridge/contacts.ts";
   import { isNpcOwner } from "../bridge/mail.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { resolvedName } from "../store/names.ts";
@@ -35,21 +36,25 @@
   const M = "UI/Corporations/CorporationWindow/Alliances/Members/";
   const OWNER_LABELS = {
     money: "UI/Commands/GiveMoney",
-    add: "UI/PeopleAndPlaces/AddContact",
-    edit: "UI/PeopleAndPlaces/EditContact",
-    remove: "UI/PeopleAndPlaces/RemoveContact",
     block: "UI/PeopleAndPlaces/BlockContact",
     unblock: "UI/PeopleAndPlaces/UnblockContact",
   } as const;
+  const CONTACT_LABELS = {
+    contact: ["AddContact", "EditContact", "RemoveContact"],
+    corpcontact: ["AddCorpContact", "EditCorpContact", "RemoveCorpContact"],
+    alliancecontact: ["AddAllianceContact", "EditAllianceContact", "RemoveAllianceContact"],
+  } as const satisfies Record<ContactScope, readonly [string, string, string]>;
+  const CONTACT_PREFIX = "UI/PeopleAndPlaces/";
   const LABELS = ["Logo", "ChosenExecutor", "DeclareSupport", "DirectorDeclareWarHint", "NoMembersFound", "QuitAlliance", "KickMember", "PledgeSupportTo",
     "DeclarationExecutorSupport"].map((k) => M + k)
     .concat(["UI/Common/Name", "UI/Corporations/CorporationWindow/Members/Tracking/JoinedColumnHeader", "UI/Common/Secret", "UI/Commands/ShowInfo",
-      "UI/Common/Buttons/OK", "UI/Common/Buttons/Cancel", DATE_LABELS.ll!, ...Object.values(OWNER_LABELS)]);
+      "UI/Common/Buttons/OK", "UI/Common/Buttons/Cancel", DATE_LABELS.ll!, ...Object.values(OWNER_LABELS),
+      ...Object.values(CONTACT_LABELS).flat().map(key => CONTACT_PREFIX + key)]);
   const fill = (label: string, values: Record<string, unknown> = {}) =>
     plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
   const nameOf = (id: number) => resolvedName($names.resolved, "owner", id, "") || resolvedName($names.resolved, "corporation", id, String(id));
   let members = $state<readonly AllianceMember[] | null>(null), error = $state("");
-  let contact = $state.raw<ContactAction | null>(null);
+  let contact = $state.raw<{ action: ContactAction; scope: ContactScope; current: () => void } | null>(null);
   const menu = new ContextMenu();
   let pledging = $state(false), pledgeTo = $state<number | null>(null), busy = $state(false);
   const myCorp = $derived($station.online?.corporationID ?? 0);
@@ -77,8 +82,33 @@
       error = cause instanceof Error ? cause.message : String(cause);
     }
   }
+  function contactEntries(corporationID: number, scope: ContactScope, book: NamedAddressBook | null, current: () => void): ContextEntry[] {
+    if (!book) return [];
+    const listed = book.contacts.some(row => row.contactID === corporationID);
+    const [addLabel, editLabel, removeLabel] = CONTACT_LABELS[scope];
+    const open = (kind: ContactAction["kind"]) => {
+      try {
+        current();
+        contact = { action: { kind, ownerID: corporationID, name: nameOf(corporationID), book }, scope, current };
+      } catch (cause) { ownerActionError(cause); }
+    };
+    return [
+      { label: fill(CONTACT_PREFIX + (listed ? editLabel : addLabel)), run: () => open("manage") },
+      ...(listed ? [{ label: fill(CONTACT_PREFIX + removeLabel), run: () => open("remove") }] : []),
+    ];
+  }
   function memberMenu(event: MouseEvent, corporationID: number): void {
     event.preventDefault();
+    const pilot = station.get().online;
+    if (!pilot) return;
+    const current = () => {
+      const online = station.get().online;
+      if (online?.characterID !== pilot.characterID || online.corporationID !== pilot.corporationID ||
+          online.allianceID !== pilot.allianceID || online.corpRole !== pilot.corpRole) {
+        throw new Error("Alliance member contact access changed.");
+      }
+    };
+    const diplomat = (BigInt(pilot.corpRole ?? "0") & (1n | 17179869184n)) !== 0n;
     const departure = fill(M + (corporationID === myCorp ? "QuitAlliance" : "KickMember"));
     const support = fill(M + "DeclareSupport");
     const playerCorporation = !isNpcOwner(corporationID);
@@ -94,16 +124,17 @@
       { label: support, sub: [{ label: support, run: () => void declare(corporationID) }] },
     ];
     const update = menu.open(event.clientX, event.clientY, [...ownerActions, ...allianceActions]);
-    void flow.addressBook().then(book => {
-      const listed = book.contacts.some(row => row.contactID === corporationID);
+    void Promise.all([
+      flow.addressBook(),
+      diplomat ? flow.addressBook("corpcontact").catch(() => null) : null,
+      diplomat && pilot.allianceID ? flow.saveForAllianceOffered().then(offered => {
+        current();
+        return offered ? flow.addressBook("alliancecontact") : null;
+      }).catch(() => null) : null,
+    ]).then(([book, corporationBook, allianceBook]) => {
+      current();
       const blocked = book.blocked.some(row => row.ownerID === corporationID);
-      const openContact = (kind: ContactAction["kind"]) => {
-        contact = { kind, ownerID: corporationID, name: nameOf(corporationID), book };
-      };
-      const contacts: ContextEntry[] = [
-        { label: fill(listed ? OWNER_LABELS.edit : OWNER_LABELS.add), run: () => openContact("manage") },
-      ];
-      if (listed) contacts.push({ label: fill(OWNER_LABELS.remove), run: () => openContact("remove") });
+      const contacts = contactEntries(corporationID, "contact", book, current);
       if (playerCorporation) {
         const blockAction = {
           label: fill(blocked ? OWNER_LABELS.unblock : OWNER_LABELS.block),
@@ -112,7 +143,9 @@
         if (blocked) contacts.unshift(blockAction);
         else contacts.push(blockAction);
       }
-      update([...ownerActions, ...contacts, ...allianceActions]);
+      update([...ownerActions, ...contacts,
+        ...contactEntries(corporationID, "corpcontact", corporationBook, current),
+        ...contactEntries(corporationID, "alliancecontact", allianceBook, current), ...allianceActions]);
     }).catch(ownerActionError);
   }
   const joined = (t: bigint) => fill(DATE_LABELS.ll!, { datetime: { type: "long", value: t.toString() } });
@@ -124,7 +157,8 @@
   }
 </script>
 
-{#if contact}<ContactActionDialog {store} {flow} action={contact} done={() => { contact = null; }} />{/if}
+{#if contact}<ContactActionDialog {store} {flow} action={contact.action} contactType={contact.scope} current={contact.current}
+  done={() => { contact = null; }} />{/if}
 {#if pledging && members}
   <div class="am-back">
     <div class="am-pledge" role="dialog" aria-modal="true" aria-label={fill(M + "DeclarationExecutorSupport")}>
