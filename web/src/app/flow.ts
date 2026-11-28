@@ -268,6 +268,7 @@ import { SKILL_NOTIFICATION_ROWS, skillNotificationsOf, type SkillNotification }
 import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmentHistory.ts";
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
+import { decodePlanetColonies } from "../bridge/piColonies.ts";
 import { HEATMAP_MODES, convoyActivities, cynoActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
@@ -25533,6 +25534,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const graph = await loadRouteGraph();
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
+    // MapFilterMyColonies: planetSvc.GetMyPlanets (planetMgr.GetPlanetsForChar), each colony counted in its system
+    if (mode === "colonies") {
+      const counts = new Map<number, number>();
+      for (const colony of decodePlanetColonies(await bridgeAsk("planetMgr", "GetPlanetsForChar", []))) {
+        counts.set(colony.solarSystemID, (counts.get(colony.solarSystemID) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
     }
     // MapFilterCynosuralFields: map.GetBeaconCount (a dict of each system's fleet beacons) and
     // structureDirectory.GetSolarSystemsWithBeacons (the systems with a beacon structure)
