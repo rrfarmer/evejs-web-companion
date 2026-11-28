@@ -16,7 +16,7 @@ const { createClientAssets } = require("./clientData/clientAssets");
 const { createEffectiveCatalog } = require("./effectiveCatalog");
 const { createServerSiteNames } = require("./serverSiteNames");
 const { createClientWords } = require("./clientData/clientWords");
-const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems } = require("./clientData/achievementDefinitions");
+const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations } = require("./clientData/achievementDefinitions");
 const { createClientTextures } = require("./clientData/clientTextures");
 const { appearanceWithSkinTone, skinToneCatalog, skinToneID } = require("./clientData/portraitSkinTones");
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
@@ -16495,6 +16495,9 @@ registerDefinitionCatalogue({ route: "/api/client-data/character-title-definitio
   decode: (bytes) => ({ titles: readCharacterTitleDefinitions(bytes) }), code: "CHARACTER_TITLE_DEFINITIONS_UNAVAILABLE" });
 registerDefinitionCatalogue({ route: "/api/map/phased-fields", asset: "mapTags", request: "eve_public.space.api.cdn.GetUpdateRequest",
   payload: { no_local_version_available: true }, decode: readPhasedFieldSystems, code: "MAP_TAGS_UNAVAILABLE" });
+// The map tags' faction warfare system designations (MapFilterSystemDesignations): [system, occupier, adjacency] and the bulwarks.
+registerDefinitionCatalogue({ route: "/api/map/system-designations", asset: "mapTags", request: "eve_public.space.api.cdn.GetUpdateRequest",
+  payload: { no_local_version_available: true }, decode: readSystemDesignations, code: "MAP_TAGS_UNAVAILABLE" });
 app.post("/api/public-gateway/request", requireAuth, async (req, res, next) => {
   try {
     const body = req.body || {};

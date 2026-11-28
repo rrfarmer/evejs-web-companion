@@ -152,4 +152,26 @@ function readPhasedFieldSystems(bytes) {
     .filter(id => id >= 30000000 && id < 40000000) };
 }
 
-module.exports = { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems };
+// The faction warfare system designations from the map tags, as factionwarfare.maptags.client.MapTagDataProvider reads
+// them: each solar system's occupancy tag (tag_names OCCUPANCY_TAG_BY_FACTION) with its adjacency tag (ADJACENCY_TAG_BY_STATE),
+// and the systems with the bulwark tag.
+const OCCUPANCY_TAGS = { "fw_occupancy.minmatar": 500002, "fw_occupancy.amarr": 500003, "fw_occupancy.gallente": 500004,
+  "fw_occupancy.caldari": 500001, "fw_occupancy.angel_cartel": 500011, "fw_occupancy.guristas_pirates": 500010 };
+const ADJACENCY_TAGS = { adjacency_frontline: "FL", adjacency_secondline: "SL", adjacency_backline: "BL" };
+function readSystemDesignations(bytes) {
+  const { root } = openCatalogue(bytes, null, "map tag");
+  const designations = [], bulwarks = [];
+  for (const row of root.list(2, (entry) => ({ id: entry.long(0), tags: entry.texts(1) }))) {
+    if (!(row.id >= 30000000 && row.id <= 39999999)) continue;
+    if (row.tags.includes("bulwark")) bulwarks.push(row.id);
+    for (const [tag, factionID] of Object.entries(OCCUPANCY_TAGS)) {
+      if (!row.tags.includes(tag)) continue;
+      for (const [adjacency, state] of Object.entries(ADJACENCY_TAGS)) {
+        if (row.tags.includes(adjacency)) designations.push([row.id, factionID, state]);
+      }
+    }
+  }
+  return { designations, bulwarks };
+}
+
+module.exports = { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations };

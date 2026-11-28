@@ -2852,6 +2852,15 @@ export async function loadStarMap(options: ApiOptions = {}): Promise<StarMapData
   };
 }
 
+/** GET /api/map/system-designations: the map tags' [system, occupier faction, adjacency FL/SL/BL] and bulwark systems. */
+export async function loadSystemDesignations(options: ApiOptions = {}): Promise<{ readonly designations: readonly (readonly [number, number, string])[]; readonly bulwarks: readonly number[] }> {
+  const data = await getJson("/api/map/system-designations", options);
+  const designations = Array.isArray(data.designations) ? (data.designations as JsonValue[]).filter((row): row is [number, number, string] =>
+    Array.isArray(row) && typeof row[0] === "number" && typeof row[1] === "number" && typeof row[2] === "string") : [];
+  const bulwarks = Array.isArray(data.bulwarks) ? data.bulwarks.filter((id): id is number => typeof id === "number") : [];
+  return { designations, bulwarks };
+}
+
 export async function loadPhasedFieldSystems(options: ApiOptions = {}): Promise<readonly number[]> {
   const { systems } = await getJson("/api/map/phased-fields", options);
   return Array.isArray(systems) ? systems.filter((id): id is number => typeof id === "number") : [];
