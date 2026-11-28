@@ -14,6 +14,9 @@ export const MAP_COLOR_MODES = {
   jumps1h: { label: "UI/Map/MapPallet/cbStarsJumps", fallback: "Jumps (last hour)", group: null },
   shipkills1h: { label: "UI/Map/MapPallet/cbStarsDestroyed", fallback: "Ships Destroyed (last hour)", group: null },
   shipkills24h: { label: "UI/Map/MapPallet/cbStarsDestroyed24H", fallback: "Ships Destroyed (last 24h)", group: null },
+  // MapFilterMilitiaKillsLastHour and Last24Hours: mapHistoryStatFacWarKills (5)
+  militiakills1h: { label: "UI/Map/MapPallet/cbStarsMilitiaDestroyed1H", fallback: "Militia Ships Destroyed (last hour)", group: null },
+  militiakills24h: { label: "UI/Map/MapPallet/cbStarsMilitiaDestroyed24H", fallback: "Militia Ships Destroyed (last 24h)", group: null },
   podkills1h: { label: "UI/Map/MapPallet/cbStarsPoded1H", fallback: "Escape Pods Destroyed (last hour)", group: null },
   podkills24h: { label: "UI/Map/MapPallet/cbStarsPoded24H", fallback: "Escape Pods Destroyed (last 24h)", group: null },
   factionkills: { label: "UI/Map/MapPallet/cbStarsNPCDestroyed", fallback: "Pirate and Police Ships Destroyed (last 24h)", group: null },
@@ -92,6 +95,8 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   jumps1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 1, hours: 1, amount: "value1" } },
   shipkills1h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value1-value2" } },
   shipkills24h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value1-value2" } },
+  militiakills1h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 5, hours: 1, amount: "value1-value2" } },
+  militiakills24h: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", history: { stat: 5, hours: 24, amount: "value1-value2" } },
   podkills1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value3" } },
   podkills24h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value3" } },
   factionkills: { minAmount: 1, maxAmount: 20000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value2" } },
