@@ -1450,7 +1450,8 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
       TakeControl: () => args.length === 1 && isPlayerStructureID(args[0]),
       BoardStructure: () => args.length === 1 && isPlayerStructureID(args[0]),
       EjectFromStructure: () => args.length === 1 && (args[0] === null || strictPositiveID(args[0]) !== null),
-      CharacterHasSetting: () => args.length === 2 && isPlayerStructureID(args[0]) && [17, 36].includes(args[1]),
+      // 17 defense, 36 Moon Drill Details, 19 SETTING_HOUSING_CAN_DOCK (undockQuestions.IsOkToUndockInUnfriendlySpace)
+      CharacterHasSetting: () => args.length === 2 && isPlayerStructureID(args[0]) && [17, 19, 36].includes(args[1]),
       CreateProfile: () => args.length === 2 && profileText(args[0], args[1]),
       UpdateProfile: () => args.length === 3 && strictPositiveID(args[0]) !== null && profileText(args[1], args[2]),
       DuplicateProfile: () => args.length === 1 && strictPositiveID(args[0]) !== null,

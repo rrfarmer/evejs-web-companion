@@ -3527,7 +3527,7 @@ const RETAIL_CALLS = Object.freeze({
   "structureControl.BoardStructure": judged("eve/client/script/ui/services/structure/structureControl.py:52", oneIDAlone("the nearby structure"), "Board the structure from space and take control."),
   "structureControl.EjectFromStructure": same("eve/client/script/ui/services/structure/structureControl.py:87", "Leave direct structure control for the previous ship or a capsule."),
   "structureCargoDelivery.DropOffItems": same("eve/client/script/ui/structure/dropbox/dropboxController.py:117", "Transfer the selected stacks from the active ship into the structure's cargo deposit."),
-  "structureSettings.CharacterHasSetting": same("eve/client/script/ui/services/structure/structureControl.py:91", "Check the pilot's defense or Moon Drill Details permission for a structure."),
+  "structureSettings.CharacterHasSetting": same("eve/client/script/ui/services/structure/structureControl.py:91", "Check the pilot's defense, docking (undockQuestions.py 56) or Moon Drill Details permission for a structure."),
   "structureSettings.CharacterHasService": judged("eve/client/script/ui/structure/structureBrowser/entries/structureEntryMyCorp.py:357",
     (args, kwargs) => args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && args[1] === 14 &&
       Object.keys(kwargs).length === 0 ? {} : { status: "differs", note: "The row checks Moon Drilling service 14 on the selected refinery." },

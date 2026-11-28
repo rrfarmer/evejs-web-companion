@@ -499,6 +499,7 @@ import { abandonmentBasis, COMMAND_CENTER_BAYS, deploymentLocationError, findCom
   localPlanetSurface, OMNIPOTENT, type CommandCenterPlacement, type CommandCenterQuote } from "../bridge/planetDeployment.ts";
 import { exportColonyTemplate, planColonyTemplate, planetCommandCenterType, type ColonyTemplate, type ColonyTemplateRules, type TemplatePlacement, type TemplateRotation } from "../bridge/colonyTemplate.ts";
 import { filetimeToUnixMs, unixMsToFiletime } from "../bridge/activity.ts";
+import { canDockInStructure } from "../bridge/structureDocking.ts";
 import { readWormholePolarization, type WormholePolarization } from "../play/wormholePolarization.ts";
 import { autoTargetBackNow } from "../ui/autoTargetBack.ts";
 import { extractorReroute, factoryInputTypeIDs, type ExtractorReroute } from "../bridge/colonyRoutes.ts";
@@ -27587,6 +27588,35 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return false;
   }
 
+  /**
+   * undockQuestions.IsOkToUndockInUnfriendlySpace, its structure part: unless suppressed, a structure where the pilot
+   * lacks SETTING_HOUSING_CAN_DOCK (19) asks AskUndockInEnemySystem with the structure owner's name, kept answer Yes.
+   */
+  async function okToUndockFromUnfriendlyStructure(structureID: number | null): Promise<boolean> {
+    if (structureID === null) return true;
+    if (unwrapBool(await bridgeAsk("structureSettings", "CharacterHasSetting", [structureID, 19])) === true) return true;
+    const ownerID = (await structureInfo(structureID).catch(() => null))?.ownerID ?? null;
+    if (ownerID !== null) await resolveNamesNow([{ kind: "owner", id: ownerID }]).catch(() => {});
+    const ownerName = ownerID !== null ? nameCache.get(nameKey("owner", ownerID)) ?? "" : "";
+    return askDialog("AskUndockInEnemySystem", { type: "dict", entries: [["sovHolderName", ownerName]] },
+      `You cannot dock here again${ownerName ? ` while ${ownerName} denies you docking` : ""}. Undock anyway?`, "yesno", { suppressAnswer: "yes" });
+  }
+
+  /**
+   * undockQuestions.IsOkToUndockFromStructureInShipThatCannotRedock: in a structure, a ship that CanDock refuses asks
+   * AskUndockWithShipThatCannotDock with the ship's type.
+   */
+  async function okToUndockFromStructureInShipThatCannotRedock(structureID: number | null): Promise<boolean> {
+    if (structureID === null) return true;
+    const status = store.flight.get().status;
+    const shipTypeID = status?.shipTypeID ?? null;
+    const structureTypeID = (await structureInfo(structureID).catch(() => null))?.typeID ?? null;
+    if (shipTypeID === null || structureTypeID === null) return true;
+    if (canDockInStructure(structureTypeID, status?.shipGroupID ?? null)) return true;
+    return askDialog("AskUndockWithShipThatCannotDock", { type: "dict", entries: [["item", shipTypeID]] },
+      "This ship cannot dock in this structure again. Undock anyway?", "yesno");
+  }
+
   /** undockQuestions.IsOkToUndockInHighSecWhileAtWar: in effective high security, at war or in a militia, ask. */
   async function okToUndockInHighSecWhileAtWar(systemID: number | null): Promise<boolean> {
     const security = await undockSecurityClass(systemID);
@@ -43131,8 +43161,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const undockStation = store.station.get().online?.stationID ?? null;
       // undockQuestions.IsOkToUndock, in the client's order, for the questions the page can answer
       const undockSystem = store.station.get().online?.solarSystemID ?? null;
+      const undockStructure = store.station.get().online?.structureID ?? null;
+      if (!await okToUndockFromUnfriendlyStructure(undockStructure)) return;
       if (!await okToUndockInHighSecWhileAtWar(undockSystem)) return;
       if (!await okToUndockWithCrimewatchTimers(undockSystem)) return;
+      if (!await okToUndockFromStructureInShipThatCannotRedock(undockStructure)) return;
       if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
