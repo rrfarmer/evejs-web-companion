@@ -3,6 +3,7 @@ import { helpPointerLinksFromDrop, helpPointerUrl, parseHelpPointerUrl } from ".
 import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { clientTexture } from "../ui/skillGroupIcons.ts";
 import { EVE_MENU, NEOCOM_DEFAULT } from "./neocom.ts";
+import { AGENCY_GROUPS, agencyPath } from "../ui/agencyContentGroups.ts";
 import { CHARACTER_SHEET_POINTERS, CHAT_POINTERS, CONTRACT_POINTERS, CORPORATION_POINTERS, FITTING_POINTERS, FLEET_POINTERS, INDUSTRY_ACTIVITY_POINTERS, INDUSTRY_LOCATION_POINTERS, INDUSTRY_TAB_POINTERS, INVENTORY_POINTERS, LOBBY_POINTERS, MARKET_POINTERS, neocomPointerName, SKILLS_POINTERS, STAR_MAP_POINTERS, STATION_POINTERS, visiblePointerTarget, WALLET_POINTERS, type UiPointerTarget } from "./uiPointer.ts";
 
 const industryParent = neocomPointerName("industry");
@@ -189,7 +190,73 @@ export const INTERFACE_POINTERS: readonly UiPointerTarget[] = [
   { name: MARKET_POINTERS.duration, label: "Market - Sell Order Duration" },
   ...marketQuotePointers,
 ];
-export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...INTERFACE_POINTERS, ...STATION_POINTERS];
+// helpPointerSvc._load_agency_pointers: each available Agency tab (UI/Help/AgencyTabName) and each visible card under it
+// (UI/Help/AgencyCardName), as the installed 3698585 client listed them (Gridcheck, unit 13905). pointerChains
+// FindChainForPointer: the Neocom's Agency button, the tab, then each card down to the one asked for.
+export const agencyTabPointerName = (contentGroupID: number): string => `unique_ui_agency_tab_${contentGroupID}`;
+export const agencyCardPointerName = (contentGroupID: number): string => `unique_ui_agency_card_${contentGroupID}`;
+const AGENCY_ENTRIES: readonly (readonly ["card" | "tab", number, string])[] = [
+  ["card", 37, "Card - Abyssal Deadspace"],
+  ["card", 28, "Card - Agent Finder"],
+  ["card", 40, "Card - Asteroid Belts"],
+  ["card", 89, "Card - Campaigns"],
+  ["card", 21, "Card - Career Agents"],
+  ["card", 84, "Card - Colony Resources"],
+  ["card", 38, "Card - Combat Anomalies"],
+  ["card", 39, "Card - Cosmic Signatures"],
+  ["card", 25, "Card - Distribution Agents"],
+  ["card", 65, "Card - Encounter Surveillance System"],
+  ["card", 33, "Card - Epic Arcs"],
+  ["card", 45, "Card - Escalations"],
+  ["card", 35, "Card - Factional Warfare"],
+  ["card", 47, "Card - Factional Warfare Agents"],
+  ["card", 90, "Card - Factional Warfare Guide"],
+  ["card", 46, "Card - Factional Warfare Systems"],
+  ["card", 44, "Card - Filaments & Weather"],
+  ["card", 41, "Card - Ice Belts"],
+  ["card", 72, "Card - Incursions"],
+  ["card", 79, "Card - Insurgency Systems"],
+  ["card", 27, "Card - Locator Agents"],
+  ["card", 85, "Card - Mercenary Dens"],
+  ["card", 24, "Card - Mining Agents"],
+  ["card", 22, "Card - Mission Agents"],
+  ["card", 48, "Card - Ore Anomalies"],
+  ["card", 71, "Card - Paragon Agents"],
+  ["card", 87, "Card - Phased Fields"],
+  ["card", 81, "Card - Pirate Insurgencies"],
+  ["card", 82, "Card - Pirate Insurgency Guide"],
+  ["card", 73, "Card - Pirate Strongholds"],
+  ["card", 42, "Card - Planetary Industry"],
+  ["card", 86, "Card - Planets"],
+  ["card", 52, "Card - Project Discovery"],
+  ["card", 26, "Card - R&D Agents"],
+  ["card", 68, "Card - Register Fleet"],
+  ["card", 23, "Card - Security Agents"],
+  ["card", 51, "Card - Storyline Agents"],
+  ["card", 63, "Card - Triglavian Space"],
+  ["card", 64, "Card - Triglavian Space Filaments"],
+  ["card", 83, "Card - Zarzakh"],
+  ["tab", 11, "Tab - Agents & Missions"],
+  ["tab", 62, "Tab - Corporation Dashboard"],
+  ["tab", 12, "Tab - Encounters"],
+  ["tab", 13, "Tab - Exploration"],
+  ["tab", 67, "Tab - Fleet up!"],
+  ["tab", 69, "Tab - Help Section"],
+  ["tab", 14, "Tab - Resource Harvesting"],
+  ["tab", 88, "Tab - Theaters of War"],
+];
+const agencyParent = neocomPointerName("agency");
+const agencyTabIcon = clientTexture("res:/UI/Texture/classes/HelpPointer/tabFlat.png");
+const agencyCardIcon = clientTexture("res:/UI/Texture/classes/HelpPointer/agencyCardFlat.png");
+export const AGENCY_POINTERS: readonly UiPointerTarget[] = AGENCY_ENTRIES.map(([kind, id, label]) => {
+  const path = agencyPath(id);
+  const up = path.length >= 2 ? path[path.length - 2] ?? 1 : 1;
+  const parent = kind === "tab" || up === 1 || !AGENCY_GROUPS[up] ? agencyParent
+    : AGENCY_GROUPS[up]!.tab ? agencyTabPointerName(up) : agencyCardPointerName(up);
+  return { name: kind === "tab" ? agencyTabPointerName(id) : agencyCardPointerName(id), label, parent,
+    icon: kind === "tab" ? agencyTabIcon : agencyCardIcon };
+});
+export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS];
 export const UI_POINTER_BY_NAME = new Map(UI_POINTER_TARGETS.map(target => [target.name, target]));
 export const STATION_POINTER_LINK_LABEL = "UI/Help/PointerWndStationServicesLongName";
 

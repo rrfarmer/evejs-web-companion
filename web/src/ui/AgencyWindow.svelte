@@ -26,6 +26,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { AGENCY_GROUPS, AGENCY_TAB_ORDER, AGENCY_WORMHOLE_GROUPS, agencyPath, type AgencyGroup } from "./agencyContentGroups.ts";
   import { agencyRequests, serveAgencyRequest } from "./agencyRequests.ts";
+  import { agencyCardPointerName, agencyTabPointerName } from "../play/uiPointerCatalog.ts";
   import AgentFinder from "./AgentFinder.svelte";
   import AgencyAgentsPage from "./AgencyAgentsPage.svelte";
   import AgencyCareerAgentsPage from "./AgencyCareerAgentsPage.svelte";
@@ -196,7 +197,7 @@
 
 {#snippet card(g: AgencyGroup, kind: "h" | "v" | "home-v", texture: string | null = null)}
   {@const off = disabled(g)}
-  <button type="button" class={`ag-card ag-${kind}`} class:off disabled={off} onclick={() => openGroup(g)} title={ownDisabled(g.id) ? word(DISABLED_HINTS[g.id] ?? null) : word(groupName(g))}>
+  <button type="button" class={`ag-card ag-${kind}`} data-ui-pointer={agencyCardPointerName(g.id)} class:off disabled={off} onclick={() => openGroup(g)} title={ownDisabled(g.id) ? word(DISABLED_HINTS[g.id] ?? null) : word(groupName(g))}>
     {#if texture ?? g.card}<img class="ag-bg" alt="" src={clientTexture((texture ?? g.card)!)} />{/if}
     <span class="ag-title">{word(groupName(g))}</span>
     {#if groupDescription(g)}<span class="ag-desc">{word(groupDescription(g))}</span>{/if}
@@ -210,7 +211,7 @@
     <button type="button" class="ag-nav" disabled={at >= history.length - 1} title={word("UI/Commands/Forward")} onclick={() => (at = Math.min(history.length - 1, at + 1))}>›</button>
     <nav class="ag-tabs">
       {#each tabs as id (id)}
-        <button type="button" class="ag-tab" class:on={id === HOME ? groupID === HOME : path.includes(id)} onclick={() => show(id)}>{word(AGENCY_GROUPS[id]!.name)}</button>
+        <button type="button" class="ag-tab" data-ui-pointer={agencyTabPointerName(id)} class:on={id === HOME ? groupID === HOME : path.includes(id)} onclick={() => show(id)}>{word(AGENCY_GROUPS[id]!.name)}</button>
       {/each}
     </nav>
   </header>
