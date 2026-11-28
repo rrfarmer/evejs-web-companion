@@ -6470,6 +6470,26 @@
   .fly-map :global(.star-map-filters button) { color: #eee; border: 1px solid #fff4; background: #232525; font: inherit; }
   .fly-map :global(.star-map-filters [role="status"]:empty) { display: none; }
   .fly-map :global(.star-map-filter-legend span) { margin-right: 8px; }
+  /* MapViewFilterNav: CATEGORY_WIDTH_EXPANDED 88, CATEGORY_HEIGHT_EXPANDED 44, FILTER_SELECTION_WIDTH 600, FILTER_ENTRY_HEIGHT 24 */
+  .fly-map :global(.star-map-palette) { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: #ddd; pointer-events: none; }
+  .fly-map :global(.star-map-palette > *) { pointer-events: auto; }
+  .fly-map :global(.star-map-palette-categories) { display: flex; align-items: stretch; background: #111d; border: 1px solid #fff3; }
+  .fly-map :global(.star-map-palette-categories button) { width: 88px; height: 44px; color: #ccc; background: transparent; border: 0;
+    font: inherit; cursor: pointer; }
+  .fly-map :global(.star-map-palette-categories button:hover) { background: #ffffff14; }
+  .fly-map :global(.star-map-palette-categories button.opened) { background: #ffffff1f; color: #fff; }
+  .fly-map :global(.star-map-palette-categories button.selected) { box-shadow: inset 0 -2px 0 var(--theme-focus, #58a7bf); }
+  .fly-map :global(.star-map-palette-divider) { width: 1px; background: #fff3; }
+  .fly-map :global(.star-map-palette-filters) { width: 600px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 10px;
+    box-sizing: border-box; background: #111e; border: 1px solid #fff3; }
+  .fly-map :global(.star-map-palette-filters[hidden]) { display: none; }
+  .fly-map :global(.star-map-palette-filters button) { height: 24px; text-align: left; color: #ccc; background: transparent;
+    border: 0; font: inherit; cursor: pointer; padding: 0 6px; }
+  .fly-map :global(.star-map-palette-filters button:hover) { background: #ffffff14; }
+  .fly-map :global(.star-map-palette-filters button.selected) { background: #ffffff24; color: #fff; }
+  .fly-map :global(.star-map-palette-status:empty) { display: none; }
+  .fly-map :global(.star-map-palette-status) { padding: 2px 8px; background: #111d; }
   .fly-map :global(.star-map-filter-legend span::before) { content: ""; display: inline-block; margin-right: 4px;
     width: 8px; height: 8px; background: #305665; }
   .fly-map :global(.star-map-filter-legend .precise::before) { background: #58a7bf; }

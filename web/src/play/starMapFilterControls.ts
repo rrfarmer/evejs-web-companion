@@ -5,6 +5,8 @@ import { MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
 import { STAR_MAP_POINTERS } from "./uiPointer.ts";
+import { MAP_CATEGORY_FILTERS, MAP_CATEGORY_GROUPS, MAP_CATEGORY_LABELS, MAP_CATEGORY_NAMES, MAP_COLOR_MODE_FILTER, MAP_FILTER_COLOR_MODES,
+  MAP_FILTER_NAMES, mapCategoryPointerName, mapFilterPointerName, type MapCategoryID } from "./starMapPalette.ts";
 
 const LABEL = "UI/Map/ColorMapBy";
 const MINING = "UI/Map/MapPallet/categoryMining";
@@ -51,6 +53,85 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   controls.append(label, legend, status, agency);
   map.root.appendChild(controls);
 
+  // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
+  // open category's filters above them (MapViewFilterSelectionPanel, two to a row)
+  const palette = document.createElement("div");
+  palette.className = "star-map-palette";
+  const panel = document.createElement("div");
+  panel.className = "star-map-palette-filters";
+  panel.hidden = true;
+  const nav = document.createElement("div");
+  nav.className = "star-map-palette-categories";
+  const categoryButtons = new Map<MapCategoryID, HTMLButtonElement>();
+  MAP_CATEGORY_GROUPS.forEach((group, index) => {
+    if (index > 0) {
+      const divider = document.createElement("span");
+      divider.className = "star-map-palette-divider";
+      nav.append(divider);
+    }
+    for (const category of group) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.uiPointer = mapCategoryPointerName(category);
+      button.dataset.category = category;
+      button.onclick = () => openCategory(category);
+      nav.append(button);
+      categoryButtons.set(category, button);
+    }
+  });
+  const paletteStatus = document.createElement("div");
+  paletteStatus.className = "star-map-palette-status";
+  paletteStatus.setAttribute("role", "status");
+  palette.append(panel, paletteStatus, nav);
+  map.root.appendChild(palette);
+  let openedCategory: MapCategoryID | null = null;
+  let unavailableFilter: string | null = null;
+  // The favorites are the viewer's own (CATEGORY_FAVORITE_COLOR_MODES); none are kept here yet.
+  const favoriteFilters: readonly string[] = [];
+  function openCategory(category: MapCategoryID): void {
+    // _on_category_clicked: the open category's button closes its panel
+    if (openedCategory === category && !panel.hidden) { panel.hidden = true; openedCategory = null; renderPalette(); return; }
+    openedCategory = category;
+    panel.hidden = false;
+    renderPalette();
+  }
+  function renderPalette(): void {
+    const selected = unavailableFilter ?? MAP_COLOR_MODE_FILTER[mode];
+    for (const [category, button] of categoryButtons) {
+      const name = category === "gm" ? "GM" : MAP_CATEGORY_NAMES[category];
+      button.textContent = word(MAP_CATEGORY_LABELS[category], name);
+      button.classList.toggle("opened", openedCategory === category && !panel.hidden);
+      const filters = category === "favorites" ? favoriteFilters : MAP_CATEGORY_FILTERS[category];
+      button.classList.toggle("selected", filters.includes(selected));
+    }
+    panel.replaceChildren();
+    if (openedCategory !== null) {
+      const filters = openedCategory === "favorites" ? favoriteFilters : MAP_CATEGORY_FILTERS[openedCategory];
+      for (const filter of filters) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.uiPointer = mapFilterPointerName(filter);
+        button.dataset.filter = filter;
+        button.textContent = MAP_FILTER_NAMES[filter] ?? filter;
+        button.classList.toggle("selected", filter === selected);
+        button.onclick = () => chooseFilter(filter);
+        panel.append(button);
+      }
+    }
+    paletteStatus.textContent = unavailableFilter !== null ? word(NO_DATA, "No data available") : "";
+  }
+  function chooseFilter(filter: string): void {
+    const colorMode = MAP_FILTER_COLOR_MODES[filter];
+    if (colorMode) {
+      unavailableFilter = null;
+      setMode(colorMode);
+    } else {
+      // a filter whose data the companion's map does not draw yet says so, and the map keeps its colors
+      unavailableFilter = filter;
+    }
+    renderPalette();
+  }
+
   let mode: StarMapColorMode = "empire";
   let request = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -74,6 +155,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     status.textContent = state === "loading" ? "Loading…" : state === "empty" ? "No matching systems"
       : state === "error" ? word(NO_DATA, "No data available") : "";
     status.title = state === "error" ? error : "";
+    renderPalette();
     map.setLocationHint(word(HERE, "You are here"));
     map.setActivityHints(row => {
       if (mode === "phased") return word(PHASED_HINT, "Phased Field");
@@ -120,6 +202,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   }
   function setMode(next: StarMapColorMode, focus = false) {
     mode = next;
+    unavailableFilter = null;
     select.value = next;
     if (focus) select.focus();
     void refresh();
@@ -142,7 +225,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
-    ...options.map(({ definition }) => definition.label)]);
+    ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS)]);
   function dispose() {
     ++request;
     clearTimeout(refreshTimer);
@@ -150,6 +233,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     stopWords();
     stopStation();
     controls.remove();
+    palette.remove();
   }
   return { setMode, dispose };
 }

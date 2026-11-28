@@ -1,0 +1,97 @@
+// The map palette's filter navigation (mapView/controls/mapViewFilterNav.py, mapView/categories/const.py): the
+// category buttons along the map's foot in the controller's groups, and a category's filter buttons, each with the
+// pointer name helpPointer gives it (pointerConst GetUniqueMapGroupBtn, GetUniqueMapFilter). Names and labels are the
+// installed 3698585 client's own (Gridcheck, unit 13905: GetMapPointersByName, 13 categories and 101 filters).
+import type { StarMapColorMode } from "../bridge/starMapFilters.ts";
+
+export type MapCategoryID = "favorites" | "corporation" | "factional_warfare" | "insurgencies" | "services" | "planets"
+  | "geography" | "statistics" | "industry" | "npc_activity" | "sovereignty" | "personal" | "mining" | "gm";
+
+/** MapViewColorModeController.get_visible_categories: favorites, GROUP_CONTENT, GROUP_STATISTICS (GM for GMs only). */
+export const MAP_CATEGORY_GROUPS: readonly (readonly MapCategoryID[])[] = [
+  ["favorites"],
+  ["corporation", "factional_warfare", "insurgencies", "services", "planets", "mining"],
+  ["geography", "statistics", "industry", "npc_activity", "sovereignty", "personal"],
+];
+
+/** CATEGORY_LABELS. */
+export const MAP_CATEGORY_LABELS: Readonly<Record<MapCategoryID, string>> = {
+  favorites: "UI/Map/MapPallet/categoryFavorites", corporation: "UI/Map/MapPallet/categoryCorporation",
+  factional_warfare: "UI/Map/MapPallet/categoryFW", insurgencies: "UI/Map/MapPallet/insurgencies",
+  services: "UI/Map/MapPallet/categoryServices", planets: "UI/Map/MapPallet/categoryPlanets",
+  geography: "UI/Map/MapPallet/categoryGeography", statistics: "UI/Map/MapPallet/categoryStatistics",
+  industry: "UI/Map/MapPallet/categoryIndustry", npc_activity: "UI/Map/MapPallet/categoryNpcActivity",
+  sovereignty: "UI/Map/MapPallet/categorySovereignty", personal: "UI/Map/MapPallet/cateogryPersonal",
+  gm: "UI/Map/MapPallet/categoryGM", mining: "UI/Map/MapPallet/categoryMining",
+};
+
+/** A color mode as pointerConst names it: a STARMODE number, or (mode, argument) as Python prints the tuple. */
+const mode = (id: number, arg?: number) => (arg === undefined ? String(id) : `(${id}, ${arg})`);
+
+/** CATEGORY_FILTERS: each category's filters in its getter's order. */
+export const MAP_CATEGORY_FILTERS: Readonly<Record<Exclude<MapCategoryID, "favorites">, readonly string[]>> = {
+  corporation: [mode(13), mode(24), mode(25), mode(26), mode(27), mode(33)],
+  // STARMODE_FILTER_FACWAR_ENEMY, then GetOccupierFWFactions (a frozenset: iterated in faction ID order)
+  factional_warfare: [mode(30, -1), mode(30, 500001), mode(30, 500002), mode(30, 500003), mode(30, 500004), mode(31), mode(32), mode(117)],
+  insurgencies: [mode(107), mode(108), mode(109)],
+  services: [mode(69), mode(72), mode(75), mode(77), mode(82), mode(86), mode(83), mode(88)],
+  // planetConst.PLANET_TYPES
+  planets: [11, 2063, 13, 12, 2014, 2015, 2016, 2017, 30889, 73911].map((typeID) => mode(48, typeID)),
+  mining: [mode(111), mode(116), mode(112), mode(113), mode(114), mode(115), mode(118)],
+  geography: [mode(0), mode(1), mode(3), mode(10), mode(22), mode(91), mode(104), mode(105)],
+  statistics: [mode(7), mode(12), mode(4), mode(5), mode(17), mode(6), mode(18), mode(11)],
+  industry: [mode(53), mode(54), mode(55), mode(56), mode(57), mode(59), mode(60), mode(61), mode(62), mode(63), mode(65), mode(90)],
+  npc_activity: [mode(19), mode(29), mode(50), mode(92), mode(93), mode(94), mode(119)],
+  sovereignty: [mode(2), mode(45), mode(36, -3), mode(37), mode(38), mode(39), mode(40), mode(41), mode(42), mode(110)],
+  personal: [mode(16), mode(8), mode(20), mode(47), mode(14), mode(15), mode(49), mode(35), mode(106)],
+  gm: [mode(51), mode(100), mode(101), mode(102), mode(103)],
+};
+
+/** The filters' names as helpPointer labels them ("Map Filter: ..."), from the installed client. */
+export const MAP_FILTER_NAMES: Readonly<Record<string, string>> = {
+  "2": "All Factions and Alliances", "(30, -1)": "All Militias", "(30, 500003)": "Amarr Empire", "103": "Anomalies GM",
+  "33": "Asset Wraps", "12": "Average Docked Pilots (last 30min)", "7": "Average Pilots in Space (last 30min)",
+  "35": "Avoidance Systems", "45": "Based on Standings", "104": "Bounty Payout Adjustment", "118": "Bulwark Mining Sites",
+  "(30, 500001)": "Caldari State", "113": "Class I Ore", "114": "Class II Ore", "115": "Class III Ore", "69": "Clone Bay",
+  "63": "Copy Cost Index", "57": "Copy jobs started (last 24h)", "108": "Corruption", "22": "Cynosural Fields",
+  "29": "DED Agent Site Report", "19": "DED Deadspace Report", "27": "Deliveries", "92": "EDENCOM Fortresses",
+  "93": "EDENCOM Minor Victory Systems", "(36, -3)": "Empire & Pirate Factions", "18": "Escape Pods Destroyed (last 24h)",
+  "6": "Escape Pods Destroyed (last hour)", "(30, 500004)": "Gallente Federation", "100": "Ice Belts GM", "25": "Impounded",
+  "51": "Incursions GM", "39": "Industry Index", "75": "Insurance", "107": "Insurgencies", "105": "Interference",
+  "65": "Invention System Cost Modifier", "59": "Invention jobs started (last 24h)", "53": "Jobs started (last 24h)",
+  "4": "Jumps (last hour)", "60": "Manufacturing Cost Index", "72": "Manufacturing Facilities",
+  "54": "Manufacturing jobs started (last 24h)", "91": "Metaliminal Storms", "38": "Military Index", "86": "Militia Office",
+  "32": "Militia Ships Destroyed (last 24h)", "31": "Militia Ships Destroyed (last hour)", "(30, 500002)": "Minmatar Republic",
+  "16": "My Assets", "15": "My Available Agents", "20": "My Cargo Illegality", "13": "My Corp Members", "14": "My Fleet Members",
+  "106": "My Jump Clones", "49": "My Planetary Industry Colonies", "24": "Offices", "111": "Ore Anomalies",
+  "101": "Ore Anomalies GM", "112": "Ore Distribution", "116": "Phased Fields", "11": "Pirate and Police Ships Destroyed (last 24h)",
+  "(48, 2016)": "Planet (Barren)", "(48, 13)": "Planet (Gas)", "(48, 12)": "Planet (Ice)", "(48, 2015)": "Planet (Lava)",
+  "(48, 2014)": "Planet (Oceanic)", "(48, 2063)": "Planet (Plasma)", "(48, 73911)": "Planet (Scorched Barren)",
+  "(48, 30889)": "Planet (Shattered)", "(48, 2017)": "Planet (Storm)", "(48, 11)": "Planet (Temperate)",
+  "47": "Planet Scan Range", "26": "Property", "110": "Raidable Skyhooks", "90": "Reaction Cost Modifier",
+  "40": "Recent Sovereignty Changes", "3": "Region", "82": "Repair Facilities", "83": "Reprocessing Facilities",
+  "62": "Research Material Efficiency Cost Index", "61": "Research Time Efficiency Cost Index",
+  "56": "Research material efficiency jobs started (last 24h)", "55": "Research time efficiency jobs started (last 24h)",
+  "119": "SARO Black Sites", "50": "Sansha Incursions", "77": "Science Facilities", "88": "Security Offices",
+  "1": "Security Status", "17": "Ships Destroyed (last 24h)", "5": "Ships Destroyed (last hour)", "102": "Signatures GM",
+  "41": "Sovereignty Gain", "42": "Sovereignty Loss", "0": "Star Color", "10": "Station Count", "37": "Strategic Index",
+  "109": "Suppression", "8": "Systems I've Visited", "94": "Triglavian Minor Victory Systems", "117": "Warzone Status",
+};
+
+/** The category names as helpPointer labels them ("Map Filter Category: ..."). */
+export const MAP_CATEGORY_NAMES: Readonly<Record<Exclude<MapCategoryID, "gm">, string>> = {
+  favorites: "Favorites", corporation: "Corporation", factional_warfare: "Factional Warfare", insurgencies: "Insurgencies",
+  services: "Services", planets: "Planets", geography: "Geography", statistics: "Statistics", industry: "Industry",
+  npc_activity: "Activity", sovereignty: "Sovereignty", personal: "Personal", mining: "Mining",
+};
+
+export const mapCategoryPointerName = (category: MapCategoryID): string => `unique_ui_map_cat_btn_${category}`;
+export const mapFilterPointerName = (filter: string): string => `unique_ui_map_filter_btn_${filter}`;
+
+/** The filters the companion's star map draws, by their color mode. */
+export const MAP_FILTER_COLOR_MODES: Readonly<Record<string, StarMapColorMode>> = {
+  "(36, -3)": "empire", "111": "ore", "116": "phased", "119": "convoys",
+};
+export const MAP_COLOR_MODE_FILTER: Readonly<Record<StarMapColorMode, string>> = {
+  empire: "(36, -3)", ore: "111", phased: "116", convoys: "119",
+};

@@ -6,7 +6,7 @@
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { onShortcutsChanged, shortcutOf } from "../play/shortcutKeys.ts";
   import { dragUiPointer, STATION_POINTERS, UI_POINTER_COMMAND, UI_POINTER_DRAG_TYPE, visiblePointerTarget, type UiPointerTarget } from "../play/uiPointer.ts";
-  import { AGENCY_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
+  import { AGENCY_POINTERS, MAP_FILTER_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -17,7 +17,7 @@
     notSet: "UI/Help/ShortcutNotSet", highlights: "UI/Help/PointerWndShowHighlights",
     highlightHint: "UI/Help/PointerWndShowHighlightsDesc", filter: "UI/Inventory/Filter",
     favorites: "UI/HelpPointers/Wnd/FavoriteGroup", neocom: "UI/Help/PointerWndNeocomHeader",
-    interface: "UI/Help/PointerWndUiElements", agency: "UI/Help/PointerAgencyElements", selectedItem: "UI/Help/PointerWndSelectedItemHeader", skillPlans: "UI/Help/PointerWndSkillPlans",
+    interface: "UI/Help/PointerWndUiElements", agency: "UI/Help/PointerAgencyElements", selectedItem: "UI/Help/PointerWndSelectedItemHeader", skillPlans: "UI/Help/PointerWndSkillPlans", mapFilters: "UI/Help/MapFilters",
     station: "UI/Help/PointerWndStationServices", empty: "UI/Common/NothingFound",
     point: "UI/Help/PointerWndPointTo", missing: "UI/Help/PointerWndNotOnScreen",
     add: "UI/HelpPointers/Wnd/AddToFavoriteRoot", remove: "UI/HelpPointers/Wnd/RemoveFromGroup",
@@ -77,6 +77,8 @@
     { id: "station", label: label("station", "Station Services"), entries: STATION_POINTERS },
     // ... then Skill Plans
     { id: "skillPlans", label: label("skillPlans", "Skill Plans"), entries: SKILL_PLAN_POINTERS },
+    // ... then Map Filters
+    { id: "mapFilters", label: label("mapFilters", "Map Filters"), entries: MAP_FILTER_POINTERS },
   ].map(group => ({ ...group, entries: group.entries.filter(matches).sort((a, b) => a.label.localeCompare(b.label)) }))
     .filter(group => group.entries.length > 0));
 

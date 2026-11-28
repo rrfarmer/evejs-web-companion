@@ -4,6 +4,7 @@ import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 import { clientTexture } from "../ui/skillGroupIcons.ts";
 import { EVE_MENU, NEOCOM_DEFAULT } from "./neocom.ts";
 import { AGENCY_GROUPS, agencyPath } from "../ui/agencyContentGroups.ts";
+import { MAP_CATEGORY_FILTERS, MAP_CATEGORY_NAMES, MAP_FILTER_NAMES, mapCategoryPointerName, mapFilterPointerName } from "./starMapPalette.ts";
 import { CHARACTER_SHEET_POINTERS, CHAT_POINTERS, CONTRACT_POINTERS, CORPORATION_POINTERS, FITTING_POINTERS, FLEET_POINTERS, INDUSTRY_ACTIVITY_POINTERS, INDUSTRY_LOCATION_POINTERS, INDUSTRY_TAB_POINTERS, INVENTORY_POINTERS, LOBBY_POINTERS, MARKET_POINTERS, neocomPointerName, SKILLS_POINTERS, STAR_MAP_POINTERS, STATION_POINTERS, visiblePointerTarget, WALLET_POINTERS, type UiPointerTarget } from "./uiPointer.ts";
 
 const industryParent = neocomPointerName("industry");
@@ -380,7 +381,20 @@ export const SELECTED_ITEM_POINTER_BY_ACTION: Readonly<Record<string, string>> =
   moonPoint: "selectedItemMoonminingPoint", orbit: "selectedItemOrbit", planet: "selectedItemViewInPlanetMode",
   track: "selectedItemSetInterest", unlock: "selectedItemUnLockTarget", warp: "selectedItemWarpTo",
 };
-export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...SELECTED_ITEM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS];
+// helpPointerSvc.GetMapPointersByName: the map palette's 13 category buttons and 101 filter buttons, as the installed
+// 3698585 client labels them (Gridcheck, unit 13905); a filter's chain is its category's button, a category's the map.
+export const MAP_FILTER_POINTERS: readonly UiPointerTarget[] = [
+  ...(Object.keys(MAP_CATEGORY_NAMES) as (keyof typeof MAP_CATEGORY_NAMES)[]).map((category) => ({
+    name: mapCategoryPointerName(category), label: `Map Filter Category: ${MAP_CATEGORY_NAMES[category]}`, parent: mapParent,
+  })),
+  ...(Object.entries(MAP_CATEGORY_FILTERS) as [keyof typeof MAP_CATEGORY_FILTERS, readonly string[]][]).flatMap(([category, filters]) =>
+    filters.map((filter) => ({
+      name: mapFilterPointerName(filter), label: `Map Filter: ${MAP_FILTER_NAMES[filter] ?? filter}`,
+      // the GM category's button is shown to GMs alone: its filters chain to the map
+      parent: category === "gm" ? mapParent : mapCategoryPointerName(category),
+    }))),
+];
+export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...SELECTED_ITEM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS, ...MAP_FILTER_POINTERS];
 export const UI_POINTER_BY_NAME = new Map(UI_POINTER_TARGETS.map(target => [target.name, target]));
 export const STATION_POINTER_LINK_LABEL = "UI/Help/PointerWndStationServicesLongName";
 
