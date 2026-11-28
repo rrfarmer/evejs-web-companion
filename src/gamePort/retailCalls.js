@@ -1051,6 +1051,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // Each system's industry cost index for an activity, which the star map's cost index filters read
   // (mapFilterCostIndex.py: GetIndustryCostModifier(activity_id)). The gateway's list has not got it.
   "map.GetIndustryCostModifier",
+  // And the jobs started in each system over the last day, which its jobs filters read
+  // (mapFilterJobs24Hours.py: GetIndustryJobsOverLast24Hours(activity_id)).
+  "map.GetIndustryJobsOverLast24Hours",
   // A mission's objectives and whether the pilot is in its site, which the client's mission objectives tracker asks
   // for each accepted mission (missionObjectivesTracker.py 312 and 320). The gateway's list has none of them.
   "missionTrackerMgr.GetAllMissionObjectives", "missionTrackerMgr.IsInActiveDungeonID",

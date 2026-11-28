@@ -24,6 +24,13 @@ export const MAP_COLOR_MODES = {
   costindex5: { label: "UI/Map/MapPallet/cbStarsByCopyIndustryCostModifier", fallback: "Copy Cost Index", group: null },
   costindex8: { label: "UI/Map/MapPallet/cbStarsByInventionIndustryCostModifier", fallback: "Invention System Cost Modifier", group: null },
   costindex9: { label: "UI/Map/MapPallet/cbStarsByReactionIndustryCostModifier", fallback: "Reaction Cost Modifier", group: null },
+  // the industry jobs heatmaps over map.GetIndustryJobsOverLast24Hours (mapFilterJobs24Hours)
+  jobsall: { label: "UI/Map/MapPallet/cbStarsByJobsStartedLast24Hours", fallback: "Jobs started (last 24h)", group: null },
+  jobs1: { label: "UI/Map/MapPallet/cbStarsByManufacturingJobsStartedLast24Hours", fallback: "Manufacturing jobs started (last 24h)", group: null },
+  jobs3: { label: "UI/Map/MapPallet/cbStarsByResearchTimeJobsStartedLast24Hours", fallback: "Research time efficiency jobs started (last 24h)", group: null },
+  jobs4: { label: "UI/Map/MapPallet/cbStarsByResearchMaterialJobsStartedLast24Hours", fallback: "Research material efficiency jobs started (last 24h)", group: null },
+  jobs5: { label: "UI/Map/MapPallet/cbStarsByCopyJobsStartedLast24Hours", fallback: "Copy jobs started (last 24h)", group: null },
+  jobs8: { label: "UI/Map/MapPallet/cbStarsByInventionJobsStartedLast24Hours", fallback: "Invention jobs started (last 24h)", group: null },
   // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
   visited: { label: "UI/Map/MapPallet/cbStarsIVisited", fallback: "Systems I've Visited", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
@@ -45,6 +52,8 @@ export interface HeatmapSettings {
   readonly scaling: "linear" | "logarithmic";
   /** map.GetHistory(stat, hours) and the entry's amount (value1 - value2 is the ship kills' value), where it is read so. */
   readonly history?: { readonly stat: number; readonly hours: number; readonly amount: "value1" | "value2" | "value3" | "value1-value2" };
+  /** map.GetIndustryJobsOverLast24Hours(activityID, null for every activity): each system's jobs started. */
+  readonly jobsActivity?: number | null;
   /** map.GetIndustryCostModifier(activityID): each system's cost index, a fraction. */
   readonly costIndexActivity?: number;
   /** percentage: the range is in percent and the amounts fractions (the range divided by 100). */
@@ -61,6 +70,13 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   podkills1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value3" } },
   podkills24h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value3" } },
   factionkills: { minAmount: 1, maxAmount: 20000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value2" } },
+  // MapFilterJobs24Hours and its activities: logarithmic, 1 to 1000 (all, manufacturing) or 1 to 500
+  jobsall: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", jobsActivity: null },
+  jobs1: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", jobsActivity: 1 },
+  jobs3: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 3 },
+  jobs4: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 4 },
+  jobs5: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 5 },
+  jobs8: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 8 },
   // _MapFilterCostIndex: 0 to 25 percent, scaling off, the industry activity
   costindex1: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 1 },
   costindex3: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 3 },
