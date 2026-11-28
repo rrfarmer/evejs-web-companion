@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, devIndexActivities, devIndexLevel, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, devIndexActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25556,6 +25556,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         stations.get(systemID)!.add(locationID);
       }
       return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
+    }
+    // MapFilterAllMilitias: fwWarzoneSolarsystem.GetAllWarzonesOccupationStates (by warzone, each system's OccupationState,
+    // its occupierID first) and fwVictoryPointMgr.GetAllVictoryPointStates (each system's VictoryPointState, vpScore first)
+    const militiaFaction = mode === "militias" ? -1 : /^militia\d+$/.test(mode) ? Number(mode.slice(7)) : null;
+    if (militiaFaction !== null) {
+      const [occupations, points] = await Promise.all([
+        bridgeAsk("fwWarzoneSolarsystem", "GetAllWarzonesOccupationStates", []),
+        bridgeAsk("fwVictoryPointMgr", "GetAllVictoryPointStates", []),
+      ]);
+      const objectArg = (value: JsonValue, i: number) => {
+        const header = (value as { header?: unknown } | null)?.header;
+        const args = Array.isArray(header) ? header[1] : null;
+        return Array.isArray(args) ? Number(unwrapLong(args[i] as JsonValue) ?? args[i]) : NaN;
+      };
+      const scores = new Map(readDictPairs(points).map(([id, state]) => [Number(id), objectArg(state as JsonValue, 0)] as const));
+      const systems = readDictPairs(occupations).flatMap(([, zone]) => readDictPairs(zone as JsonValue)).flatMap(([id, state]) => {
+        const systemID = Number(id), occupierID = objectArg(state as JsonValue, 0), score = scores.get(systemID);
+        return Number.isSafeInteger(systemID) && Number.isSafeInteger(occupierID) && score !== undefined && Number.isFinite(score) ? [{ systemID, occupierID, score }] : [];
+      });
+      return { systems: militiaActivities(systems, militiaFaction), homeSystemID: null };
     }
     // _MapFilterDevIndex: sovSvc.GetAllDevelopmentIndicesMapped over devIndexManager.GetAllDevelopmentIndices (rows of
     // solarSystemID, militaryPoints, industrialPoints and claimedFor in days), each system's level of the index

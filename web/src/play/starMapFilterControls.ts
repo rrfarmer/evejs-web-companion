@@ -1,7 +1,7 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -194,7 +194,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     heatLegend.hidden = !(HEATMAP_MODES[mode] || SCALAR_MAP_COLOR_MODES.has(mode)) || entries !== undefined || state === "loading" || state === "error";
     entryLegend.hidden = entries === undefined || state === "loading" || state === "error";
     const entryCaption = document.createElement("span");
-    entryCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
+    const entryTitle = ENTRY_LEGEND_CAPTIONS[mode] ?? MAP_COLOR_MODES[mode];
+    entryCaption.textContent = word(entryTitle.label, entryTitle.fallback);
     entryLegend.replaceChildren(entryCaption, ...(entries ?? []).map((item) => {
       const entry = document.createElement("span");
       entry.className = "star-map-security-entry";

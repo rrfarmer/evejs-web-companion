@@ -68,6 +68,12 @@ export const MAP_COLOR_MODES = {
   devstrategic: { label: "UI/Map/MapPallet/cbStarsByDevIdxStrategic", fallback: "Strategic Index", group: null },
   devmilitary: { label: "UI/Map/MapPallet/cbStarsByDevIdxMilitary", fallback: "Military Index", group: null },
   devindustry: { label: "UI/Map/MapPallet/cbStarsByDevIdxIndustry", fallback: "Industry Index", group: null },
+  // MapFilterAllMilitias (STARMODE_MILITIA, the occupier faction its item, -1 every militia): the warzones' occupied systems
+  militias: { label: "UI/Map/MapPallet/cbModeMilitias", fallback: "All Militias", group: null },
+  militia500003: { label: "", fallback: "Amarr Empire", group: null },
+  militia500001: { label: "", fallback: "Caldari State", group: null },
+  militia500002: { label: "", fallback: "Minmatar Republic", group: null },
+  militia500004: { label: "", fallback: "Gallente Federation", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -323,6 +329,36 @@ ENTRY_LEGENDS.devstrategic = DEV_INDEX_LEGEND;
 ENTRY_LEGENDS.devmilitary = DEV_INDEX_LEGEND;
 ENTRY_LEGENDS.devindustry = DEV_INDEX_LEGEND;
 
+/** enlistmentUtil.GetFactionColor (fwwarzone dashboard FACTION_ID_TO_COLOR, eveColor): each warfare faction's color. */
+export const FW_FACTION_COLORS: Readonly<Record<number, readonly [number, number, number]>> = {
+  500001: [0, 0xac / 255, 0xd1 / 255], 500004: [0x40 / 255, 0xaa / 255, 0x5e / 255], 500002: [0xfe / 255, 0x37 / 255, 0x43 / 255],
+  500003: [0xe7 / 255, 0xb8 / 255, 0x15 / 255], 500011: [1, 0xe1 / 255, 0xb0 / 255], 500010: [0xe5 / 255, 0x45 / 255, 0],
+};
+
+/**
+ * MapFilterAllMilitias: each occupied system of the faction asked (every faction for -1) with a victory point state, its size
+ * factor GetStarSizeByDataValue(score, the occupier's highest score, at least 1) and its occupier's color.
+ */
+export function militiaActivities(systems: readonly { readonly systemID: number; readonly occupierID: number; readonly score: number }[], factionID: number): StarMapActivity[] {
+  const picked = systems.filter((row) => factionID === -1 || row.occupierID === factionID);
+  const most = new Map<number, number>();
+  for (const row of picked) most.set(row.occupierID, Math.max(row.score, most.get(row.occupierID) ?? 1));
+  return picked.flatMap((row) => {
+    const rgb = FW_FACTION_COLORS[row.occupierID];
+    if (!rgb) return [];
+    const max = most.get(row.occupierID) ?? 1;
+    return [{ systemID: row.systemID, count: row.score, entry: { size: 2 * (0.2 + (row.score / max) * 0.8), rgb } }];
+  });
+}
+
+// MapFilterAllMilitias.GetLegend: FWStarHint, then the four empires (every militia) or the one faction
+const MILITIA_FACTIONS: readonly [number, string][] = [[500003, "Amarr Empire"], [500001, "Caldari State"], [500002, "Minmatar Republic"], [500004, "Gallente Federation"]];
+ENTRY_LEGENDS.militias = MILITIA_FACTIONS.map(([id, name]) => ({ label: "", fallback: name, rgb: FW_FACTION_COLORS[id]! }));
+/** An entry legend's own title where it is not the filter's name (AbsoluteLegendDefinition's caption). */
+export const ENTRY_LEGEND_CAPTIONS: Partial<Record<StarMapColorMode, { readonly label: string; readonly fallback: string }>> = { militias: { label: "UI/Map/StarMap/StarMode/FWStarHint", fallback: "Militia occupancy" } };
+for (const [id, name] of MILITIA_FACTIONS) ENTRY_LEGEND_CAPTIONS[`militia${id}` as StarMapColorMode] = ENTRY_LEGEND_CAPTIONS.militias;
+for (const [id, name] of MILITIA_FACTIONS) ENTRY_LEGENDS[`militia${id}` as StarMapColorMode] = [{ label: "", fallback: name, rgb: FW_FACTION_COLORS[id]! }];
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -353,7 +389,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
