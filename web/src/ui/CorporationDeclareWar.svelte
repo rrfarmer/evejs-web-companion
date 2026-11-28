@@ -15,13 +15,16 @@
   //    localized in the client), the start (fighting starts now where a finished war with the defender exists, else a
   //    day on; mutual: WAR_SPOOLUP_HOURS 24 and the invitation's expiry, 7 days), the HQ, the cost.
   // (The side's logos are their names here.)
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, WarableSearch } from "../app/flow.ts";
   import type { CorpWar } from "../bridge/corpWars.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
-  let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose: () => void } = $props();
+  let { store, flow, opponent, onClose }: {
+    store: ClientStore; flow: AppFlow; opponent?: { id: number; name: string }; onClose: () => void;
+  } = $props();
+  const initialOpponent = untrack(() => opponent);
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -47,14 +50,16 @@
   const MUTUAL = 1, AGGRESSIVE = 2, PICK = 1, HQ = 2, COST = 3, SUMMARY = 4;
   const PAGE_NAMES: Record<number, string> = { 1: "DeclareWarPageTypeAndCorp", 2: "DeclareWarPagePickHQ", 3: "DeclareWarPageCost", 4: "DeclareWarPageSummary" };
   // WarDeclareController
-  let warType = $state(AGGRESSIVE), page = $state(PICK), defenderID = $state<number | null>(null), warHQ = $state<number | null>(null);
+  let warType = $state(AGGRESSIVE), page = $state(PICK), defenderID = $state<number | null>(initialOpponent?.id ?? null), warHQ = $state<number | null>(null);
   const attackerID = $station.online?.allianceID ?? $station.online?.corporationID ?? 0;
   const steps = $derived(warType === MUTUAL ? [PICK, SUMMARY] : [PICK, HQ, COST, SUMMARY]);
-  const canContinue = $derived(page === PICK ? defenderID !== null : !(warType === AGGRESSIVE && page === HQ && warHQ === null));
+  const canContinue = $derived(page === PICK ? !busy && defenderID !== null : !(warType === AGGRESSIVE && page === HQ && warHQ === null));
   function next(): void { const i = steps.indexOf(page); page = steps[Math.min(i + 1, steps.length - 1)]!; if (page === HQ) void loadHQs(); if (page === SUMMARY) void loadWars(); }
   function back(): void { const i = steps.indexOf(page); page = steps[Math.max(i - 1, 0)]!; }
   // the opponent search
-  let text = $state(""), exact = $state((() => { try { return localStorage.getItem("evejs.play.declareWar_SearchExactChk") === "true"; } catch { return false; } })());
+  let text = $state(initialOpponent?.name ?? ""), exact = $state(initialOpponent !== undefined || (() => {
+    try { return localStorage.getItem("evejs.play.declareWar_SearchExactChk") === "true"; } catch { return false; }
+  })());
   let found = $state<WarableSearch | null>(null), hint = $state(""), busy = $state(false);
   async function search(): Promise<void> {
     const s = text.trim();
@@ -65,6 +70,10 @@
       hint = found.warable.length ? "" : fill(exact ? "UI/Corporations/CorporationWindow/Standings/ExactCorpOrAllianceNameNotFound" : "UI/Corporations/CorporationWindow/Standings/CorpOrAllianceNameNotFound", "No corporation or alliance named {searchString}", { searchString: s });
       if (!found.warable.length) defenderID = null;
       if (defenderID !== null && !rows.some((r) => r.id === defenderID && !r.disabled)) defenderID = null;
+    } catch (cause) {
+      found = null;
+      defenderID = null;
+      hint = cause instanceof Error ? cause.message : String(cause);
     } finally { busy = false; }
   }
   // GetUnsortedScrollList (+ the non-warable corporations): the selected first, then by name
@@ -105,7 +114,11 @@
       if (ok) onClose();
     } finally { declaring = false; }
   }
-  onMount(() => { flow.requestWords(LABELS); flow.requestNames([{ kind: $station.online?.allianceID ? "alliance" : "corporation", id: attackerID }]); hint = ""; });
+  onMount(() => {
+    flow.requestWords(LABELS);
+    flow.requestNames([{ kind: $station.online?.allianceID ? "alliance" : "corporation", id: attackerID }]);
+    if (initialOpponent) void search();
+  });
   const isk = (n: number) => `${n.toLocaleString("en-US")} ISK`;
 </script>
 
@@ -124,7 +137,7 @@
           <label><input type="checkbox" checked={exact} onchange={() => { exact = !exact; try { localStorage.setItem("evejs.play.declareWar_SearchExactChk", String(exact)); } catch { /* not kept */ } }} />{fill("UI/Corporations/CorporationWindow/Standings/SearchExact", "Exact")}</label>
         </div>
         <div class="dw-list" role="listbox">
-          {#if !found}<p class="dw-hint">{fill(W + "SearchForEntityToWarDeclare", "Search for a corporation or alliance to declare war on")}</p>{:else if hint}<p class="dw-hint">{hint}</p>{/if}
+          {#if hint}<p class="dw-hint">{hint}</p>{:else if !found}<p class="dw-hint">{fill(W + "SearchForEntityToWarDeclare", "Search for a corporation or alliance to declare war on")}</p>{/if}
           {#each rows as r (r.id)}
             <div role="option" tabindex="0" aria-selected={defenderID === r.id} aria-disabled={r.disabled} class:disabled={r.disabled} class:picked={defenderID === r.id}
               title={r.reason} onclick={() => { if (!r.disabled) defenderID = r.id; }} onkeydown={(e) => { if (e.key === "Enter" && !r.disabled) defenderID = r.id; }}>{r.name}</div>

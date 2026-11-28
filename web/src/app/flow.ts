@@ -3531,6 +3531,7 @@ export interface AppFlow {
    * session change 'alliance.addalliance'); true when made. */
   createAlliance(form: { readonly name: string; readonly shortName: string; readonly description: string; readonly url: string }): Promise<boolean>;
   warHistory(): Promise<{ readonly outgoing: readonly PeaceTreaty[]; readonly incoming: readonly PeaceTreaty[]; readonly wars: readonly CorpWar[] }>;
+  allianceMemberWarDeclarationOffered(corporationID: number): Promise<boolean>;
   /** WarDeclarePagePickTypeCorp.SearchForOwner: war.SearchForWarableEntity - lookupSvc.LookupWarableCorporationsOrAlliances
    * (text, exact) and the corporations found by name (partial_terms, or exact_phrase_only) that are not warable, not
    * NPCs and start with the text; with the outgoing peace treaties' owners and the attacker's ongoing opponents. */
@@ -22045,6 +22046,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function recentWars(maxWarID: number, cryForHelp: boolean): Promise<readonly CorpWar[]> {
     const answer = cryForHelp ? await bridgeAsk("warsInfoMgr", "GetWarsRequiringAssistance", []) : await bridgeAsk("warsInfoMgr", "GetTop50", [maxWarID]);
     return warsNamed(decodeWars(answer));
+  }
+  async function allianceMemberWarDeclarationOffered(corporationID: number): Promise<boolean> {
+    const online = store.station.get().online;
+    if (!online?.corporationID || !online.allianceID || corporationID === online.corporationID || isNpcCorporation(corporationID) ||
+        (BigInt(online.corpRole ?? "0") & 1n) === 0n) return false;
+    const scope = captureMemberOperation();
+    const source = await corporationRecords.get(scope.ask, online.corporationID, scope.current, true);
+    const permit = source.fields.allowWar;
+    if (permit !== true && permit !== 1 && unwrapLong(permit) !== 1n) return false;
+    const target = corporationPublicInfoOf(await scope.ask("corpmgr", "GetPublicInfo", [corporationID]));
+    scope.current();
+    return target?.allowWar === true;
   }
   async function searchWarableOwners(text: string, exact: boolean): Promise<WarableSearch> {
     const online = store.station.get().online;
@@ -42421,6 +42434,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     allianceShortNameSuggestions,
     createAlliance,
     searchWarableOwners,
+    allianceMemberWarDeclarationOffered,
     validWarHQs,
     declareWarAgainst,
     sendMutualWarInvite,

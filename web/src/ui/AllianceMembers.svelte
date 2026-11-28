@@ -17,6 +17,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
   import ContactActionDialog from "./ContactActionDialog.svelte";
+  import CorporationDeclareWar from "./CorporationDeclareWar.svelte";
   import type { ContactAction } from "./contactAction.ts";
   import CorpLogo from "./CorpLogo.svelte";
   import OwnerPicture from "./OwnerPicture.svelte";
@@ -38,6 +39,7 @@
     money: "UI/Commands/GiveMoney",
     block: "UI/PeopleAndPlaces/BlockContact",
     unblock: "UI/PeopleAndPlaces/UnblockContact",
+    war: "UI/Corporations/CorporationWindow/Alliances/Rankings/DeclareWar",
   } as const;
   const CONTACT_LABELS = {
     contact: ["AddContact", "EditContact", "RemoveContact"],
@@ -55,6 +57,7 @@
   const nameOf = (id: number) => resolvedName($names.resolved, "owner", id, "") || resolvedName($names.resolved, "corporation", id, String(id));
   let members = $state<readonly AllianceMember[] | null>(null), error = $state("");
   let contact = $state.raw<{ action: ContactAction; scope: ContactScope; current: () => void } | null>(null);
+  let warTarget = $state<{ id: number; name: string } | null>(null);
   const menu = new ContextMenu();
   let pledging = $state(false), pledgeTo = $state<number | null>(null), busy = $state(false);
   const myCorp = $derived($station.online?.corporationID ?? 0);
@@ -131,7 +134,8 @@
         current();
         return offered ? flow.addressBook("alliancecontact") : null;
       }).catch(() => null) : null,
-    ]).then(([book, corporationBook, allianceBook]) => {
+      flow.allianceMemberWarDeclarationOffered(corporationID).catch(() => false),
+    ]).then(([book, corporationBook, allianceBook, warOffered]) => {
       current();
       const blocked = book.blocked.some(row => row.ownerID === corporationID);
       const contacts = contactEntries(corporationID, "contact", book, current);
@@ -145,7 +149,11 @@
       }
       update([...ownerActions, ...contacts,
         ...contactEntries(corporationID, "corpcontact", corporationBook, current),
-        ...contactEntries(corporationID, "alliancecontact", allianceBook, current), ...allianceActions]);
+        ...contactEntries(corporationID, "alliancecontact", allianceBook, current),
+        ...(warOffered ? [{ label: fill(OWNER_LABELS.war), run: () => {
+          try { current(); warTarget = { id: corporationID, name: nameOf(corporationID) }; }
+          catch (cause) { ownerActionError(cause); }
+        } }] : []), ...allianceActions]);
     }).catch(ownerActionError);
   }
   const joined = (t: bigint) => fill(DATE_LABELS.ll!, { datetime: { type: "long", value: t.toString() } });
@@ -159,6 +167,7 @@
 
 {#if contact}<ContactActionDialog {store} {flow} action={contact.action} contactType={contact.scope} current={contact.current}
   done={() => { contact = null; }} />{/if}
+{#if warTarget}<CorporationDeclareWar {store} {flow} opponent={warTarget} onClose={() => { warTarget = null; }} />{/if}
 {#if pledging && members}
   <div class="am-back">
     <div class="am-pledge" role="dialog" aria-modal="true" aria-label={fill(M + "DeclarationExecutorSupport")}>

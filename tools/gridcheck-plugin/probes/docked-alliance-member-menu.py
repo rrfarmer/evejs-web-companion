@@ -2,6 +2,7 @@
 from carbonui.control.contextMenu.menuDataFactory import CreateMenuDataFromRawTuples
 from eve.common.lib import appConst
 from eve.client.script.ui.shared.neocom.corporation.corporationWindow import CorporationWindow, CorpPanel
+from eve.client.script.ui.shared.neocom.corporation.war.warDeclare import WarDeclareWnd
 from eve.client.script.ui.shared.neocom.wallet.transferMoneyWnd import TransferMoneyWnd
 from eveservices.menu import GetMenuService
 from utillib import KeyVal
@@ -42,6 +43,60 @@ def organization_matrix(panel, entry):
             del menu_globals['session']
     return rows
 
+def read_war_actions(panel, target):
+    menu_globals = GetMenuService().GetMenuFromItemIDTypeID.im_func.func_globals
+    had_session = 'session' in menu_globals
+    original_session = menu_globals.get('session')
+    war_permit = sm.GetService('warPermit')
+    source_status = war_permit.GetMyCorpsWarPermitStatus
+    target_status = war_permit.GetWarPermitStatusForCorp
+    label = 'UI/Corporations/CorporationWindow/Alliances/Rankings/DeclareWar'
+
+    def offer(role, corporation):
+        menu_globals['session'] = KeyVal(charid=session.charid, corpid=session.corpid, allianceid=session.allianceid,
+                                         corprole=role, role=session.role)
+        row = KeyVal(sr=KeyVal(node=KeyVal(corporationID=corporation)))
+        menu = CreateMenuDataFromRawTuples(panel.GetMemberMenu(row))
+        return next((entry for entry in menu.GetEntries() if entry is not None and entry.GetActionID() == label), None)
+
+    try:
+        director = appConst.corpRoleDirector
+        checks = {'source_permit': bool(source_status()), 'target_permit': bool(target_status(target)),
+                  'live_permits': offer(director, target) is not None}
+        war_permit.GetMyCorpsWarPermitStatus = lambda: False
+        war_permit.GetWarPermitStatusForCorp = lambda corporation: True
+        checks['without_source_permit'] = offer(director, target) is not None
+        war_permit.GetMyCorpsWarPermitStatus = lambda: True
+        war_permit.GetWarPermitStatusForCorp = lambda corporation: False
+        checks['without_target_permit'] = offer(director, target) is not None
+        war_permit.GetWarPermitStatusForCorp = lambda corporation: True
+        checks['without_director'] = offer(appConst.corpRoleDiplomat, target) is not None
+        checks['own_corporation'] = offer(director, session.corpid) is not None
+        action = offer(director, target)
+        checks['both_permits'] = action is not None
+        if action is not None:
+            if WarDeclareWnd.GetIfOpen() is not None:
+                raise RuntimeError('Close the existing war draft before measuring Declare War')
+            action.ExecuteFunction()
+            draft = WarDeclareWnd.GetIfOpen()
+            if draft is None:
+                raise RuntimeError('Declare War did not open the draft')
+            try:
+                controller = draft.warDeclareController
+                checks['draft'] = {'input': unicode(draft.currentPageUI.inpt.GetValue()),
+                                   'exact': bool(controller.GetExactCheckedValue()), 'defender': controller.GetDefenderID(),
+                                   'attacker': controller.GetAttackerID(), 'war_type': controller.GetWarType()}
+            finally:
+                draft.Close()
+        return checks
+    finally:
+        war_permit.GetMyCorpsWarPermitStatus = source_status
+        war_permit.GetWarPermitStatusForCorp = target_status
+        if had_session:
+            menu_globals['session'] = original_session
+        else:
+            del menu_globals['session']
+
 if session.allianceid is None or (session.stationid is None and session.structureid is None):
     raise RuntimeError('Dock an alliance member before measuring the row menu')
 
@@ -56,6 +111,9 @@ try:
               'station': session.stationid, 'roles': str(session.corprole), 'menu': read_menu(menu)}
     if globals().get('organization_actions', False):
         result['organization_actions'] = organization_matrix(panel, entry)
+    if globals().get('war_target', None):
+        result['war_target'] = int(war_target)
+        result['war_actions'] = read_war_actions(panel, result['war_target'])
     if globals().get('owner_actions', False):
         addressbook = sm.GetService('addressbook')
         is_listed = addressbook.IsInAddressBook
