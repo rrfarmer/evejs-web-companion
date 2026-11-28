@@ -1003,6 +1003,8 @@ export class StarMap {
     this.heat = heatmap ? heatmapRows([...this.activity.values()], heatmap).entries
       : mode === "visited" ? visitedRows([...this.activity.values()])
       : mode === "incursion" ? incursionRows([...this.activity.values()])
+      : [...this.activity.values()].some((row) => row.entry) ? new Map([...this.activity.values()].flatMap((row) =>
+        row.entry ? [[row.systemID, { size: row.entry.size, rgb: [row.entry.rgb[0], row.entry.rgb[1], row.entry.rgb[2]] as [number, number, number] }] as const] : []))
       : SCALAR_MAP_COLOR_MODES.has(mode) ? scalarRows([...this.activity.values()], SCALAR_COLOR_LISTS[mode]) : null;
     this.data.systems.forEach(([id, , , , factionID], i) => {
       // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);

@@ -268,7 +268,7 @@ import { SKILL_NOTIFICATION_ROWS, skillNotificationsOf, type SkillNotification }
 import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmentHistory.ts";
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
-import { HEATMAP_MODES, convoyActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25533,6 +25533,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const graph = await loadRouteGraph();
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
+    // MapFilterCynosuralFields: map.GetBeaconCount (a dict of each system's fleet beacons) and
+    // structureDirectory.GetSolarSystemsWithBeacons (the systems with a beacon structure)
+    if (mode === "cynos") {
+      const [counts, beacons] = await Promise.all([
+        bridgeAsk("map", "GetBeaconCount", []),
+        bridgeAsk("structureDirectory", "GetSolarSystemsWithBeacons", []),
+      ]);
+      const fields = new Map(readDictPairs(counts).map(([id, count]) => [Number(id), Number(count)] as const)
+        .filter(([id, count]) => Number.isSafeInteger(id) && id > 0 && count > 0));
+      const beaconItems = isListValue(beacons) ? beacons.items : Array.isArray(beacons) ? beacons : (beacons as { items?: unknown[] } | null)?.items ?? [];
+      const structures = new Set(beaconItems.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0));
+      return { systems: cynoActivities(fields, structures), homeSystemID: null };
     }
     // MapFilterIncursion: map.GetSystemsInIncursions, rows of locationID, sceneType and templateNameID; scene type
     // staging (4) or incursionStaging (8) is the staging system (talecommon sceneTypesByID)

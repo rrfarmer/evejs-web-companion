@@ -58,6 +58,8 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
+  cynos: { label: "UI/Map/MapPallet/cbStarsCynosuarl", fallback: "Cynosural Fields", group: null },
   // MapFilterIncursion (STARMODE_INCURSION): map.GetSystemsInIncursions, staging and participating systems
   incursion: { label: "UI/Map/MapPallet/cbStarsIncursion", fallback: "Sansha Incursions", group: null },
   // MapFilterMyCorpMembers (STARMODE_FRIENDS_CORP): map.GetMyExtraMapInfo, members by system, a heatmap
@@ -245,6 +247,36 @@ export function incursionRows(rows: readonly StarMapActivity[]): Map<number, { s
   return entries;
 }
 
+/** mapFilterConst COLOR_GREEN, COLOR_ORANGE and COLOR_RED (their rgb). */
+export const COLOR_GREEN = [0.2, 1, 1] as const, COLOR_ORANGE = [1, 0.4, 0] as const, COLOR_RED = [1, 0, 0] as const;
+
+/** The filters whose GetLegend is AbsoluteLegendDefinition entries: each entry's label and color. */
+export const ENTRY_LEGENDS: Partial<Record<StarMapColorMode, readonly { readonly label: string; readonly fallback: string; readonly rgb: readonly [number, number, number] }[]>> = {
+  incursion: [
+    { label: "UI/Map/StarModeHandler/incursionStageing", fallback: "Staging system", rgb: BASE3_COLORRANGE[0] },
+    { label: "UI/Map/StarModeHandler/incursionPraticipant", fallback: "Participating system", rgb: BASE3_COLORRANGE[2] },
+  ],
+  cynos: [
+    { label: "UI/Map/StarModeHandler/cynoActiveFields", fallback: "Active cynosural fields", rgb: COLOR_GREEN },
+    { label: "UI/Map/StarModeHandler/cynoActiveGenerators", fallback: "Active cynosural beacons", rgb: COLOR_ORANGE },
+    { label: "UI/Map/StarModeHandler/cynoActiveFieldsGenerators", fallback: "Active fields and beacons", rgb: COLOR_RED },
+  ],
+};
+
+/**
+ * MapFilterCynosuralFields: a system with fleet beacons (cyno fields) and a beacon structure at SIZE_BOTH_PRESENT 0.75
+ * in COLOR_RED, fields alone at SIZE_MODULE_PRESENT 0.5 in COLOR_GREEN, a beacon structure alone at SIZE_CYNO_PRESENT
+ * 0.5 in COLOR_ORANGE; the amount the fields plus one for a structure.
+ */
+export function cynoActivities(fields: ReadonlyMap<number, number>, structures: ReadonlySet<number>): StarMapActivity[] {
+  return [...new Set([...fields.keys(), ...structures])].flatMap((systemID) => {
+    const modules = fields.get(systemID) ?? 0, structure = structures.has(systemID) ? 1 : 0;
+    const entry = modules > 0 && structure > 0 ? { size: 0.75, rgb: COLOR_RED } : modules > 0 ? { size: 0.5, rgb: COLOR_GREEN }
+      : structure > 0 ? { size: 0.5, rgb: COLOR_ORANGE } : null;
+    return entry ? [{ systemID, count: modules + structure, entry }] : [];
+  });
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -275,7 +307,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
@@ -293,6 +325,8 @@ export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { siz
 export interface StarMapActivity {
   readonly systemID: number;
   readonly count: number;
+  /** A filter's own entry for the system (ConstructEntry: its size factor and color), where the filter makes one. */
+  readonly entry?: { readonly size: number; readonly rgb: readonly [number, number, number] };
   /** Where the row is an incursion system: whether it is the incursion's staging system. */
   readonly staging?: boolean;
   /** The last visit, as a FILETIME, where the row is a visited system. */

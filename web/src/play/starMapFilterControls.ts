@@ -1,7 +1,7 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -74,17 +74,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   avoided.style.setProperty("--swatch", "rgb(255, 0, 0)");
   notAvoided.style.setProperty("--swatch", "rgb(128, 128, 128)");
   avoidanceLegend.append(avoidanceCaption, avoided, notAvoided);
-  // MapFilterIncursion.GetLegend: staging in BASE3_COLORRANGE[0], participant in BASE3_COLORRANGE[-1]
-  const incursionLegend = document.createElement("div");
-  incursionLegend.className = "star-map-security-legend star-map-incursion-legend";
-  const incursionCaption = document.createElement("span");
-  const staging = document.createElement("span"), participant = document.createElement("span");
-  staging.className = participant.className = "star-map-security-entry";
-  staging.dataset.entry = "staging";
-  participant.dataset.entry = "participant";
-  staging.style.setProperty("--swatch", "rgb(255, 247, 188)");
-  participant.style.setProperty("--swatch", "rgb(217, 95, 14)");
-  incursionLegend.append(incursionCaption, staging, participant);
+  // AbsoluteLegendDefinition with entries (MapFilterIncursion, MapFilterCynosuralFields.GetLegend): the name, then each
+  // entry's label beside its color
+  const entryLegend = document.createElement("div");
+  entryLegend.className = "star-map-security-legend star-map-entry-legend";
   const status = document.createElement("div");
   status.setAttribute("role", "status");
   const agency = document.createElement("button");
@@ -96,7 +89,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const heatCaption = document.createElement("span"), heatMin = document.createElement("span"), heatBar = document.createElement("span"), heatMax = document.createElement("span");
   heatBar.className = "star-map-heat-bar";
   heatLegend.append(heatCaption, heatMin, heatBar, heatMax);
-  controls.append(label, legend, securityLegend, avoidanceLegend, incursionLegend, heatLegend, status, agency);
+  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -197,8 +190,18 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
-    heatLegend.hidden = !(HEATMAP_MODES[mode] || SCALAR_MAP_COLOR_MODES.has(mode)) || mode === "incursion" || state === "loading" || state === "error";
-    incursionLegend.hidden = mode !== "incursion" || state === "loading" || state === "error";
+    const entries = ENTRY_LEGENDS[mode];
+    heatLegend.hidden = !(HEATMAP_MODES[mode] || SCALAR_MAP_COLOR_MODES.has(mode)) || entries !== undefined || state === "loading" || state === "error";
+    entryLegend.hidden = entries === undefined || state === "loading" || state === "error";
+    const entryCaption = document.createElement("span");
+    entryCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
+    entryLegend.replaceChildren(entryCaption, ...(entries ?? []).map((item) => {
+      const entry = document.createElement("span");
+      entry.className = "star-map-security-entry";
+      entry.style.setProperty("--swatch", `rgb(${item.rgb.map((c) => Math.round(c * 255)).join(", ")})`);
+      entry.textContent = word(item.label, item.fallback);
+      return entry;
+    }));
     // BaseMapFilter.GetLegend: a scalar filter without its own legend has the name alone (AbsoluteLegendDefinition)
     heatBar.hidden = SCALAR_MAP_COLOR_MODES.has(mode) && mode !== "visited";
     heatCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
@@ -211,9 +214,6 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     heatMax.textContent = heatRange ? (percent ? `${(heatRange.max * 100).toFixed(1)}%` : String(heatRange.max)) : "";
     avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
     avoided.textContent = word(AVOIDED, "Avoided");
-    incursionCaption.textContent = word(MAP_COLOR_MODES.incursion.label, MAP_COLOR_MODES.incursion.fallback);
-    staging.textContent = word("UI/Map/StarModeHandler/incursionStageing", "Staging system");
-    participant.textContent = word("UI/Map/StarModeHandler/incursionPraticipant", "Participating system");
     notAvoided.textContent = word(NOT_AVOIDED, "Not avoided");
     securityCaption.textContent = word(SECURITY_LEGEND, "Security Status");
     projected.textContent = word(PROJECTED, "Projected ore anomalies");
