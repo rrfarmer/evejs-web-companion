@@ -76,6 +76,8 @@ export const MAP_COLOR_MODES = {
   militia500004: { label: "", fallback: "Gallente Federation", group: null },
   // MapFilterSystemDesignations (STARMODE_SYSTEM_DESIGNATIONS): the map tags' frontline, second line, back line and bulwarks
   designations: { label: "UI/Map/MapPallet/cbStarsBySystemDesignation", fallback: "System Designations", group: null },
+  // MapFilterRoamingWeather (STARMODE_ROAMING_WEATHER): map.GetAllRoamingWeatherSystems, the metaliminal storms' systems
+  storms: { label: "UI/Map/MapPallet/cbStarsRoamingWeather", fallback: "Metaliminal Storms", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -398,6 +400,28 @@ ENTRY_LEGENDS.designations = DESIGNATION_COLORS.map(([factionID, state, rgb]) =>
   fallback: `${({ 500003: "Amarr Empire", 500001: "Caldari State", 500004: "Gallente Federation", 500002: "Minmatar Republic" } as Record<number, string>)[factionID]} - ${({ FL: "Frontline", SL: "Command Operations", BL: "Rearguard", bulwark: "Bulwark" } as Record<string, string>)[state]}` }));
 ENTRY_LEGEND_CAPTIONS.designations = { label: "UI/Map/MapPallet/legendLabelSecurityStatus", fallback: "Security Status" };
 
+/** mapFilterConst COLOR_YELLOW (its rgb). */
+export const COLOR_YELLOW = [1, 1, 0] as const;
+
+/**
+ * MapFilterRoamingWeather: each storm system by its scene type, a storm's centre (onionHeadquarters 100) at 2 x
+ * STAR_SIZE_FACTOR_MAX in COLOR_RED, a system one jump out (onionJump1 101) at 1.5 x in COLOR_ORANGE, the rest at 1 x in
+ * COLOR_YELLOW; a system in two storms keeps red over all, and orange over all but a centre.
+ */
+export function stormActivities(rows: readonly { readonly systemID: number; readonly sceneType: number }[]): StarMapActivity[] {
+  const entries = new Map<number, StarMapActivity>();
+  for (const { systemID, sceneType } of rows) {
+    const held = entries.get(systemID)?.entry?.rgb;
+    if (held === COLOR_RED || (held === COLOR_ORANGE && sceneType !== 100)) continue;
+    const entry = sceneType === 100 ? { size: 2, rgb: COLOR_RED } : sceneType === 101 ? { size: 1.5, rgb: COLOR_ORANGE } : { size: 1, rgb: COLOR_YELLOW };
+    entries.set(systemID, { systemID, count: 1, entry });
+  }
+  return [...entries.values()];
+}
+
+// MapFilterRoamingWeather.GetLegend: the name, then one unlabelled gradient yellow, orange, red
+ENTRY_LEGENDS.storms = [COLOR_YELLOW, COLOR_ORANGE, COLOR_RED].map((rgb) => ({ label: "", fallback: "", rgb }));
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -428,7 +452,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

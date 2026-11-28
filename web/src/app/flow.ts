@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, designationActivities, devIndexActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, designationActivities, devIndexActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25556,6 +25556,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         stations.get(systemID)!.add(locationID);
       }
       return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
+    }
+    // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
+    if (mode === "storms") {
+      const rows = readRowsetRows(await bridgeAsk("map", "GetAllRoamingWeatherSystems", [])).flatMap((row) => {
+        const systemID = Number(row.locationID), sceneType = Number(row.sceneType);
+        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, sceneType }] : [];
+      });
+      return { systems: stormActivities(rows), homeSystemID: null };
     }
     // MapFilterSystemDesignations: fwWarzoneSvc.GetMapTagProvider over the map tags (the public gateway's map tags catalogue):
     // the occupied systems by faction and adjacency state, and the bulwark systems by their system's faction
