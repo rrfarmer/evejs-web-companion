@@ -10,6 +10,7 @@
     value = "",
     maxLength = null,
     password = false,
+    prefix = "",
     refusal,
     okWord,
     cancelWord,
@@ -21,6 +22,8 @@
     value?: string;
     maxLength?: number | null;
     password?: boolean;
+    /** PrefixedSingleLineEdit's fixed prefix (NamePopup fixedPrefix): kept at the start of the field, the caret held after it. */
+    prefix?: string;
     /** What an empty name is refused with; null where the check refuses nothing. */
     refusal: string | null;
     okWord: string;
@@ -30,8 +33,26 @@
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  let typed = $state(value);
+  let typed = $state(prefix && !value.startsWith(prefix) ? prefix + value : value);
   let refused = $state("");
+
+  // PrefixedSingleLineEdit.OnNameEditEdited: an edit with the caret inside the prefix puts the prefix back, keeps what
+  // follows the caret without its leading spaces, and moves the caret to the prefix's end.
+  function keepPrefix(event: Event): void {
+    if (!prefix) return;
+    const field = event.currentTarget as HTMLInputElement;
+    const caret = field.selectionStart ?? field.value.length;
+    if (caret >= prefix.length && field.value.startsWith(prefix)) return;
+    typed = prefix + (field.value.length > caret ? field.value.slice(caret).trimStart() : "");
+    field.value = typed;
+    field.setSelectionRange(prefix.length, prefix.length);
+  }
+
+  function holdCaret(event: Event): void {
+    if (!prefix) return;
+    const field = event.currentTarget as HTMLInputElement;
+    if ((field.selectionStart ?? 0) < prefix.length) field.setSelectionRange(prefix.length, Math.max(prefix.length, field.selectionEnd ?? 0));
+  }
 
   function confirm(): void {
     if (password && maxLength !== null) typed = typed.slice(0, maxLength);
@@ -48,7 +69,8 @@
   <form class="controls" onsubmit={(event) => { event.preventDefault(); confirm(); }}>
     <label>
       {label}
-      <input type={password ? "password" : "text"} bind:value={typed} maxlength={maxLength ?? undefined} autocomplete={password ? "off" : undefined} />
+      <input type={password ? "password" : "text"} bind:value={typed} maxlength={maxLength ?? undefined} autocomplete={password ? "off" : undefined}
+        oninput={keepPrefix} onselect={holdCaret} onclick={holdCaret} onkeyup={holdCaret} />
     </label>
     <button type="submit">{okWord}</button>
     <button type="button" class="minor" onclick={oncancel}>{cancelWord}</button>

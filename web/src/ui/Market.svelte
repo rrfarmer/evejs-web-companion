@@ -573,6 +573,8 @@
   let orderMenuRequest = 0;
   let orderBookmark = $state<BookmarkPlace | null>(null);
   let orderHomeStationID = $state<number | null>(null);
+  /** menuFunctions._SetStructureName's NamePopup: the structure, its fixed "<system> - " prefix and the name it starts with. */
+  let orderNaming = $state<{ readonly structureID: number; readonly prefix: string; readonly value: string } | null>(null);
   function closeOrderRowMenu() {
     orderMenuRequest++;
     orderRowMenu.close();
@@ -598,6 +600,9 @@
     home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
     travel: ["UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo", "Broadcast: Travel To"],
     editProfile: ["UI/Commands/EditProfileForStructure", "Edit Profile for Structure"],
+    setName: ["UI/Commands/SetName", "Set Name"],
+    nameCaption: ["UI/Menusvc/SetName", "Set Name"],
+    nameLabel: ["UI/Menusvc/TypeInNewName", "Type in new name"],
   } as const;
   const orderExportWords = [
     "UI/Market/Orders/MyOrders", "UI/Market/Orders/CorporationOrders", "UI/Market/Orders/MyOrderHistory",
@@ -675,30 +680,46 @@
     const route = celestialRouteEntries(id, waypoint, here, flow.waypoints.get());
     const info = typeID === null ? null : { ...orderMenuEntry("info", () => showInfo(place.kind === "system"
       ? { kind: "mapLocation", typeID, itemID: id } : { kind: "spaceObject", typeID, itemID: id })), info: true };
-    if (place.kind === "structure" && info) answer.push(info);
+    // OrderEntry.GetMenu's Location submenu (3698585): Show Info leads for a station and a structure alike
+    if (place.kind !== "system" && info) answer.push(info);
     if (route.setDestination) answer.push(orderMenuEntry("destination", () => flow.setDestination(id)));
     if (route.addWaypoint) answer.push(orderMenuEntry("add", () => flow.addWaypoint(id)));
     if (route.removeWaypoint) answer.push(orderMenuEntry("remove", () => flow.clearWaypoints(id)));
     const deprecated = typeID !== null && isDeprecatedStationType(typeID);
+    const ownStructure = place.structure?.inSpace === true && online != null && place.structure.ownerID === online.corporationID;
+    // celestialCheckers.OfferSetName: the owner corporation's Station Manager (2048) or Director (1), the structure in space
+    const prefixSystem = systemID === null ? "" : resolvedName($names.resolved, "system", systemID, "");
+    if (ownStructure && prefixSystem && (BigInt(online.corpRole ?? "0") & 2049n) !== 0n) {
+      answer.push(orderMenuEntry("setName", () => {
+        orderBookmark = null;
+        orderHomeStationID = null;
+        // deployment.GetStructureNamePrefix: "<solar system> - ", put before a current name that lacks it
+        const prefix = `${prefixSystem} - `;
+        const current = stationName(id);
+        orderNaming = { structureID: id, prefix, value: current.startsWith(prefix) ? current : prefix + current };
+      }));
+    }
+    if (ownStructure && hasMoonStationManagerRole(online!.corpRole) && onOpenStructureProfile) {
+      answer.push(orderMenuEntry("editProfile", () => onOpenStructureProfile(id)));
+    }
     if (typeID !== null && waypoint && !deprecated && store.fleet.get().availability === "ready") {
       answer.push({
         ...orderMenuEntry("travel", () => runOrderLocationAction(() => flow.broadcastTravelToLocation(id, typeID))),
         icon: "res:/UI/Texture/classes/Fleet/Broadcast/16/travelTo.png",
       });
     }
-    if (place.structure?.inSpace && online && place.structure.ownerID === online.corporationID &&
-        hasMoonStationManagerRole(online.corpRole) && onOpenStructureProfile) {
-      answer.push(orderMenuEntry("editProfile", () => onOpenStructureProfile(id)));
-    }
-    const docked = flight?.docked ?? (online?.stationID != null || online?.structureID != null);
-    if (place.kind !== "system" && docked && !deprecated) answer.push(orderMenuEntry("home", () => {
-      orderBookmark = null;
-      orderHomeStationID = id;
-    }));
+    // A station's Save Location precedes Set Home Station in the installed menu (13897)
     if (place.kind !== "structure" && typeID !== null && !deprecated) answer.push(orderMenuEntry("bookmark", () => {
       orderHomeStationID = null;
       flow.requestNames([{ kind: "type", id: typeID }]);
       orderBookmark = { itemID: id, name: () => place.kind === "system" ? systemName(id) : stationName(id), typeName: () => typeName(typeID), askIfKnown: true };
+    }));
+    const docked = flight?.docked ?? (online?.stationID != null || online?.structureID != null);
+    // celestialCheckers.OfferSetHomeStation: a station or an in-space dockable structure, never in a Triglavian system
+    if (place.kind !== "system" && docked && !deprecated && !place.triglavian &&
+        (place.kind !== "structure" || place.structure?.inSpace === true)) answer.push(orderMenuEntry("home", () => {
+      orderBookmark = null;
+      orderHomeStationID = id;
     }));
     if (place.kind === "system" && isWaypointPlace(id)) {
       if (systemID !== null && onShowSystem) answer.push(orderMenuEntry("map", () => onShowSystem?.(systemID)));
@@ -715,7 +736,7 @@
         run: () => { if (avoided) flow.stopAvoidingLocation(id); else flow.avoidLocation(id); },
       });
     }
-    if (place.kind !== "structure" && info) answer.push(info);
+    if (place.kind === "system" && info) answer.push(info);
     return answer;
   }
   async function openOrderRowMenu(order: MarketOwnOrderRow, row: HTMLElement, x: number, y: number) {
@@ -3027,6 +3048,26 @@
 {#if orderHomeStationID !== null}
   {#key orderHomeStationID}
     <HomeStationPanel {store} {flow} targetStationID={orderHomeStationID} onClose={() => orderHomeStationID = null} />
+  {/key}
+{/if}
+{#if orderNaming !== null}
+  {@const held = orderNaming}
+  {#key held.structureID}
+    <NamePopup caption={qbWord(orderMenuWords.nameCaption[0]) || orderMenuWords.nameCaption[1]}
+      label={qbWord(orderMenuWords.nameLabel[0]) || orderMenuWords.nameLabel[1]}
+      value={held.value} prefix={held.prefix} maxLength={32 + held.prefix.length}
+      refusal={null} okWord={qbWord("UI/Common/Buttons/OK")} cancelWord={qbWord("UI/Common/Buttons/Cancel")}
+      onok={(text) => {
+        // _SetStructureName._CheckLen: at least MIN_STRUCTURE_NAME_LEN (3) after the prefix, refused with CharNameTooShort
+        if (text.length - held.prefix.length < 3) {
+          flow.sayDialog("CharNameTooShort", { type: "dict", entries: [] }, "The name is too short.");
+          return;
+        }
+        const structureID = held.structureID;
+        orderNaming = null;
+        runOrderLocationAction(async () => { await flow.renameStructure(structureID, text); });
+      }}
+      oncancel={() => (orderNaming = null)} />
   {/key}
 {/if}
 

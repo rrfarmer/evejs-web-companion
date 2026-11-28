@@ -2844,7 +2844,11 @@ export interface AppFlow {
   marketOrderLocation(stationID: number, systemID: number): Promise<{
     kind: "station" | "structure" | "system"; id: number; systemID: number | null; typeID: number | null;
     structure?: { readonly ownerID: number | null; readonly inSpace: boolean | null };
+    /** idCheckers.IsTriglavianSystem for the venue's system (OfferSetHomeStation refuses it); false where the map has none. */
+    triglavian?: boolean;
   } | null>;
+  /** menuFunctions._SetStructureName: structureDeployment.RenameStructure with the full name, confirmed by the corporation's structure list. */
+  renameStructure(structureID: number, name: string): Promise<string>;
   exportMarketBook(typeID: number): Promise<{ text: string; region: string } | null>;
   marketGroupAsks(scope: MarketGroupScope): Promise<{
     scope: MarketGroupScope;
@@ -12719,14 +12723,51 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (isStation(stationID)) {
       const place = await api.resolveDestination(stationID, callOptions).catch(() => null);
       if (place?.kind === "station") {
-        return { kind: "station", id: stationID, systemID: place.solarSystemID ?? (systemID || null), typeID: place.stationTypeID };
+        const at = place.solarSystemID ?? (systemID || null);
+        return { kind: "station", id: stationID, systemID: at, typeID: place.stationTypeID, triglavian: await triglavianSystem(at) };
       }
     } else if (isPlayerItemID(stationID)) {
       const place = await structureInfo(stationID).catch(() => null);
-      if (place) return { kind: "structure", id: stationID, systemID: place.solarSystemID ?? (systemID || null), typeID: place.typeID,
-        structure: { ownerID: place.ownerID, inSpace: place.inSpace } };
+      if (place) {
+        const at = place.solarSystemID ?? (systemID || null);
+        return { kind: "structure", id: stationID, systemID: at, typeID: place.typeID,
+          structure: { ownerID: place.ownerID, inSpace: place.inSpace }, triglavian: await triglavianSystem(at) };
+      }
     }
     return systemID > 0 ? { kind: "system", id: systemID, systemID, typeID: TYPE_SOLAR_SYSTEM } : null;
+  }
+
+  async function triglavianSystem(systemID: number | null): Promise<boolean> {
+    if (systemID === null) return false;
+    const graph = await loadRouteGraph().catch(() => null);
+    return graph?.isTriglavian?.(systemID) ?? false;
+  }
+
+  async function renameStructure(structureID: number, name: string): Promise<string> {
+    const scope = captureMemberOperation();
+    const allowed = () => {
+      scope.current();
+      // celestialCheckers.OfferSetName: a Station Manager of the owner corporation, or its Director
+      if ((BigInt(store.station.get().online?.corpRole ?? "0") & 2049n) === 0n) throw new Error("Setting a structure name requires a Station Manager.");
+    };
+    allowed();
+    await scope.write("structureDeployment", "RenameStructure", [structureID, name]);
+    allowed();
+    const rows = decodeCorporationStructures(await scope.ask("structureDirectory", "GetCorporationStructures", []));
+    scope.current();
+    const saved = rows.find(row => row.structureID === structureID)?.itemName;
+    // sovPlayerDeployment.normalizeStructureName: line breaks and runs of white space become one space, then trimmed
+    const expected = name.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+    if (saved !== expected) throw new Error("The structure name could not be confirmed.");
+    knownStructures.delete(structureID);
+    const entries: Record<string, string> = {};
+    for (const kind of ["station", "structure", "evelocation"] as const) {
+      const key = nameKey(kind, structureID);
+      nameCache.set(key, saved);
+      entries[key] = saved;
+    }
+    store.apply({ type: "names/resolved", entries });
+    return saved;
   }
 
   async function exportMarketBook(typeID: number): Promise<{ text: string; region: string } | null> {
@@ -42018,6 +42059,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     exportMarketOrders,
     readCorporationMarketOrders,
     marketOrderLocation,
+    renameStructure,
     exportMarketBook,
     marketGroupAsks,
     marketGroupDistances,

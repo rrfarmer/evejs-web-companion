@@ -713,7 +713,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "planetOrbitalRegistryBroker.MachoBindObject",
   "planetOrbitalRegistryBroker.GetSettingsInfo", "planetOrbitalRegistryBroker.UpdateSettings",
   "structureDirectory.GetStructureDescription", "structureDirectory.SetStructureDescription",
-  "structureDeployment.Unanchor", "structureDeployment.CancelUnanchor",
+  "structureDeployment.Unanchor", "structureDeployment.CancelUnanchor", "structureDeployment.RenameStructure",
   "structureVulnerability.UpdateReinforceTimesFromClient",
   "structureProfiles.GetProfiles", "structureProfiles.ChangeProfiles", "structureProfiles.CreateProfile", "structureProfiles.UpdateProfile",
   "structureProfiles.DuplicateProfile", "structureProfiles.DeleteProfile", "structureProfiles.SetDefaultProfile",
@@ -3520,6 +3520,11 @@ const RETAIL_CALLS = Object.freeze({
   "structureDirectory.GetStructureDescription": judged("eve/client/script/ui/structure/structureBrowser/entries/structureEntryMyCorp.py:406", oneIDAlone("the selected structure"), "Read the selected structure's description."),
   "structureDeployment.Unanchor": judged("eve/client/script/ui/services/structure/structureDeployment.py:65", oneIDAlone("the selected structure"), "Schedule decommission after the confirmation."),
   "structureDeployment.CancelUnanchor": judged("eve/client/script/ui/services/structure/structureDeployment.py:69", oneIDAlone("the selected structure"), "Cancel the selected structure's pending decommission."),
+  "structureDeployment.RenameStructure": typing(judged("eve/client/script/ui/services/menuSvcExtras/menuFunctions.py:378",
+    (args, kwargs) => args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 &&
+      typeof args[1] === "string" && args[1].length > 0 && args[1].length <= 256 && Object.keys(kwargs).length === 0
+      ? {} : { status: "differs", note: "Set Name sends the structure and its full name, the fixed solar system prefix included." },
+    "Rename a structure through the owner corporation and Station Manager checks."), [1]),
   "structureVulnerability.UpdateReinforceTimesFromClient": judged("eve/client/script/ui/structure/structureBrowser/reinforcementTimeWnd.py:172",
     (args, kwargs) => {
       const [structures, day, hour] = args;
