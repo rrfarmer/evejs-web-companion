@@ -41,7 +41,7 @@
   import CorporationRoleManagement from "./CorporationRoleManagement.svelte";
   import CorporationAssets from "./CorporationAssets.svelte";
   import CorporationBrand from "./CorporationBrand.svelte";
-  import { getContext, onDestroy } from "svelte";
+  import { getContext, onDestroy, untrack } from "svelte";
   import OwnerPicture from "./OwnerPicture.svelte";
   import CorpLogo from "./CorpLogo.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -68,50 +68,73 @@
   const retail = getContext("retailChrome") === true;
   // svelte-ignore state_referenced_locally
   if (retail) panel = "home";
-  let corpTab = $state<"corp" | "alliance" | "admin">("corp");
+  type CorpTab = "corp" | "alliance" | "admin";
+  let corpTab = $state<CorpTab>("corp");
+  let restoreTab = $state<CorpTab | null>(null);
+  // svelte-ignore state_referenced_locally
+  const station = store.station;
+  const settingsKey = $derived($station.online?.characterID ? `evejs.play.corporationPanels.${$station.online.characterID}` : null);
+  let remembered: Partial<Record<CorpTab, string>> = {};
+  $effect(() => {
+    const key = settingsKey;
+    if (!retail || key === null) return;
+    untrack(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        remembered = saved?.panels && typeof saved.panels === "object" && !Array.isArray(saved.panels) ? saved.panels : {};
+        restoreTab = saved?.tab === "admin" || saved?.tab === "alliance" ? saved.tab : "corp";
+      } catch {
+        remembered = {};
+        restoreTab = "corp";
+      }
+    });
+  });
   let applicationsOpened = $state(false);
   // svelte-ignore state_referenced_locally
   const applicationsRequested = flow.corporationApplicationsRequested;
-  $effect(() => { if ($applicationsRequested > 0) { applicationsOpened = true; panel = "applications"; flow.serveCorporationApplicationsRequest($applicationsRequested); } });
+  $effect(() => { if ($applicationsRequested > 0) { applicationsOpened = true; selectPanel("corp", "applications"); flow.serveCorporationApplicationsRequest($applicationsRequested); } });
   // freelance_signals.on_view_admin_details: the Freelance Jobs panel (which opens the details and serves the request).
   // svelte-ignore state_referenced_locally
   const freelanceRequested = flow.freelanceAdminDetailsRequested;
-  $effect(() => { if ($freelanceRequested) panel = "freelance"; });
+  $effect(() => { if ($freelanceRequested) selectPanel("corp", "freelance"); });
   // corpui.Show(panel) from another window (corporationPanel.ts): the panel asked for, on the corporation's tab.
   const corporationPanelRequests = corporationPanelTarget.requests;
   $effect(() => {
     void $corporationPanelRequests;
     const wanted = corporationPanelTarget.take();
-    if (wanted) { corpTab = "corp"; panel = wanted; }
+    if (wanted) selectPanel("corp", wanted);
   });
   let membersOpened = $state(false);
   let decorationsOpened = $state(false);
-  // svelte-ignore state_referenced_locally
-  const station = store.station;
   const playerCorporation = $derived(($station.online?.corporationID ?? 0) >= 98_000_000);
   $effect(() => { if (!playerCorporation && (panel === "contacts" || panel === "npc" || panel === "members" || panel === "decorations" || panel === "allianceContacts")) { applicationsOpened = true; panel = "applications"; } });
   let administration = $state<CorporationAdministration>({ visible: false, findMembers: false, director: false });
   let administrationError = $state("");
+  let administrationReady = $state(false);
   let administrationRead = 0;
   const administrationAuthority = $derived(`${$station.online?.characterID}:${$station.online?.corporationID}:${$station.online?.corpRole}`);
   const administrationCorporationID = $derived($station.online?.corporationID ?? null);
   $effect(() => {
     void administrationAuthority; const request = ++administrationRead;
     administration = { visible: false, findMembers: false, director: false };
+    administrationReady = false;
     administrationError = "";
     if (administrationCorporationID === null) return;
     const current = () => { if (request !== administrationRead) throw new Error("This corporation window has closed or changed."); };
-    void flow.corporationAdministration(current).then(value => { if (request === administrationRead) administration = value; }, cause => { if (request === administrationRead) administrationError = cause instanceof Error ? cause.message : String(cause); });
+    void flow.corporationAdministration(current).then(value => { if (request === administrationRead) administration = value; }, cause => { if (request === administrationRead) administrationError = cause instanceof Error ? cause.message : String(cause); })
+      .finally(() => { if (request === administrationRead) administrationReady = true; });
   });
   $effect(() => { if (panel === "find" && !administration.findMembers) panel = playerCorporation ? "contacts" : "applications"; });
   onDestroy(() => { administrationRead++; });
   // construct_corporation_panels: the Voting group where corpvotes.CanViewVotes(session.corpid).
   let canViewVotes = $state(false);
+  let votesReady = $state(false);
   $effect(() => {
-    void administrationAuthority; canViewVotes = false;
+    void administrationAuthority; canViewVotes = false; votesReady = false;
     if (administrationCorporationID === null) return;
     const request = administrationRead;
-    void flow.canViewCorporationVotes().then((v) => { if (request === administrationRead) canViewVotes = v; }, () => {});
+    void flow.canViewCorporationVotes().then((v) => { if (request === administrationRead) canViewVotes = v; }, () => {})
+      .finally(() => { if (request === administrationRead) votesReady = true; });
   });
   $effect(() => { if ((panel === "votes" || panel === "sanctionable") && !canViewVotes) panel = playerCorporation ? "contacts" : "applications"; });
   const allianceID = $derived($station.online?.allianceID ?? null);
@@ -223,8 +246,8 @@
   const homeWord = (label: string, own: string): string => { const t = $words.templates[label]; return typeof t === "string" ? t : own; };
   const NOT_BUILT = new Set<string>();
   type NavEntry = { readonly id: typeof panel; readonly label: string; readonly open?: () => void };
-  const corpNav = $derived.by((): readonly { readonly header: string; readonly entries: readonly NavEntry[] }[] => {
-    if (corpTab === "alliance") {
+  function navigation(tab: CorpTab): readonly { readonly header: string; readonly entries: readonly NavEntry[] }[] {
+    if (tab === "alliance") {
       return [
         // construct_alliance_general: My Alliance; with an alliance its Bulletins and Members
         { header: "UI/Generic/General", entries: [{ id: "allianceGeneral", label: "UI/Corporations/BaseCorporationUI/MyAlliance" },
@@ -242,7 +265,7 @@
           ...(stationManagerRole ? [{ id: "allianceSovHubs" as const, label: "UI/Corporations/CorporationWindow/Alliances/SovHubs" }] : [])] }] : []),
       ];
     }
-    if (corpTab === "admin") {
+    if (tab === "admin") {
       return [
         // construct_admin_members_panels: Find Member In Role (a personnel manager's, or one with grantable roles), Auto-Kick
         // Management (a director's); construct_admin_general_panels: Auditing (an auditor's)
@@ -296,12 +319,30 @@
         ...(playerCorporation ? [{ id: "warHistory" as const, label: "UI/Corporations/Wars/WarHistory" }] : []),
       ] },
     ];
-  });
-  function pickTab(tab: "corp" | "alliance" | "admin"): void {
-    corpTab = tab;
-    const first = corpNav[0]?.entries[0];
-    if (first) { first.open?.(); panel = first.id; }
   }
+  const corpNav = $derived(navigation(corpTab));
+  function selectPanel(tab: CorpTab, id: typeof panel): void {
+    restoreTab = null;
+    corpTab = tab;
+    panel = id;
+    if (retail && settingsKey) {
+      remembered[tab] = id;
+      try { localStorage.setItem(settingsKey, JSON.stringify({ tab, panels: remembered })); } catch { /* storage unavailable */ }
+    }
+  }
+  function pickTab(tab: CorpTab): void {
+    const entries = navigation(tab).flatMap(group => group.entries);
+    const fallback = tab === "corp" ? "home" : "allianceGeneral";
+    const entry = entries.find(one => one.id === remembered[tab]) ?? entries.find(one => one.id === fallback) ?? entries[0];
+    if (entry) { entry.open?.(); selectPanel(tab, entry.id); }
+    else if (tab === "admin") pickTab("corp");
+  }
+  $effect(() => {
+    const tab = restoreTab;
+    if (tab === null || (tab === "admin" && !administrationReady)) return;
+    if (tab === "corp" && (remembered.corp === "votes" || remembered.corp === "sanctionable") && !votesReady) return;
+    untrack(() => pickTab(tab === "admin" && !administration.visible ? "corp" : tab));
+  });
   const word = (label: string): string => {
     const template = $words.templates[label];
     return typeof template === "string" ? template : WORDS[label] ?? "";
@@ -331,7 +372,7 @@
         <span class="corp-side-header">{word(group.header)}</span>
         {#each group.entries as entry (entry.id)}
           <button type="button" class="corp-side-entry" data-ui-pointer={panelPointers[entry.id]} class:active={panel === entry.id}
-            onclick={() => { entry.open?.(); panel = entry.id; }}>{word(entry.label)}</button>
+            onclick={() => { entry.open?.(); selectPanel(corpTab, entry.id); }}>{word(entry.label)}</button>
         {/each}
       {/each}
     </nav>
