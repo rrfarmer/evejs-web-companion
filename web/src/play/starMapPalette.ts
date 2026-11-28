@@ -90,8 +90,8 @@ export const mapFilterPointerName = (filter: string): string => `unique_ui_map_f
 
 /** The filters the companion's star map draws, by their color mode. */
 export const MAP_FILTER_COLOR_MODES: Readonly<Record<string, StarMapColorMode>> = {
-  "(36, -3)": "empire", "1": "security", "111": "ore", "116": "phased", "119": "convoys",
+  "(36, -3)": "empire", "1": "security", "3": "region", "111": "ore", "116": "phased", "119": "convoys",
 };
 export const MAP_COLOR_MODE_FILTER: Readonly<Record<StarMapColorMode, string>> = {
-  empire: "(36, -3)", security: "1", ore: "111", phased: "116", convoys: "119",
+  empire: "(36, -3)", security: "1", region: "3", ore: "111", phased: "116", convoys: "119",
 };

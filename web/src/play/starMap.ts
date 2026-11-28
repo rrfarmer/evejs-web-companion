@@ -153,6 +153,12 @@ const CONVOY_LINE = rgb("956bec");
 /** mapViewUtil CAMERA_DISTANCE_SCALING_FACTOR = 1 / SIZE_FACTOR_VALUE; BUBBLE_BASE_SIZE_MULTIPLIER. */
 const CAMERA_DISTANCE_SCALING_FACTOR = 1 / 5000, BUBBLE_BASE_SIZE_MULTIPLIER = 1;
 /** GetBase11ColorByID, for an NPC faction (idCheckers.IsNPC: every factionID); none: NEUTRAL_COLOR. */
+/** mapFilterConst BASE5_COLORRANGE. */
+const BASE5_COLORRANGE: readonly (readonly [number, number, number])[] = [
+  [1.0, 1.0, 0.8313725490196079], [0.996078431372549, 0.8509803921568627, 0.5568627450980392],
+  [0.996078431372549, 0.6, 0.1607843137254902], [0.8509803921568627, 0.37254901960784315, 0.054901960784313725],
+  [0.9, 0.3058823529411765, 0.0235294117647059],
+];
 export function starColour(factionID: number): [number, number, number] {
   if (!factionID) return NEUTRAL;
   return FACTION_COLOR[factionID] ?? BASE11[factionID % 11]!;
@@ -355,6 +361,8 @@ export class StarMap {
   private layoutRequest = 0;
   private starPos: THREE.InstancedBufferAttribute | null = null;
   private starColors: THREE.InstancedBufferAttribute | null = null;
+  /** Each system's region, from the map's own rows. */
+  private readonly regionOf = new Map<number, number>();
   private starSizes: THREE.InstancedBufferAttribute | null = null;
   private colorMode: StarMapColorMode = "empire";
   private readonly activity = new Map<number, StarMapActivity>();
@@ -491,6 +499,7 @@ export class StarMap {
     const names = new Map<number, string>();
     for (const s of data.systems) { names.set(s[0], s[7] ?? ""); if (typeof s[8] === "number") this.security.set(s[0], s[8]); }
     const iPos: number[] = [], iColour: number[] = [], iSize: number[] = [];
+    for (const [id, , , , , regionID] of data.systems) this.regionOf.set(id, regionID);
     for (const [id, x, y, z, factionID, regionID, constellationID] of data.systems) {
       within.set(id, [regionID, constellationID]);
       const p = mapPosition(x, y, z);
@@ -962,6 +971,12 @@ export class StarMap {
     return [r, g, b];
   }
 
+  /** mapFilterConst BASE5_COLORRANGE[regionID % 5], as MapFilterRegion colors a region's systems. */
+  private regionColour(systemID: number): [number, number, number] {
+    const regionID = this.regionOf.get(systemID) ?? 0;
+    return [...BASE5_COLORRANGE[regionID % BASE5_COLORRANGE.length]!] as [number, number, number];
+  }
+
   private activityColor(systemID: number, line = false): [number, number, number] {
     const row = this.activity.get(systemID);
     if (!row) return NEUTRAL;
@@ -980,9 +995,11 @@ export class StarMap {
     }
     const colors = this.starColors, sizes = this.starSizes;
     this.data.systems.forEach(([id, , , , factionID], i) => {
-      // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC)
-      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? this.securityColour(id) : this.activityColor(id);
-      const affected = mode === "empire" ? factionID !== 0 : mode === "security" ? true : this.activity.has(id);
+      // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);
+      // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected
+      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? this.securityColour(id)
+        : mode === "region" ? this.regionColour(id) : this.activityColor(id);
+      const affected = mode === "empire" ? factionID !== 0 : mode === "security" || mode === "region" ? true : this.activity.has(id);
       colors.setXYZ(i, r, g, b);
       sizes.setX(i, affected ? (mode === "convoys" ? 120 : STAR_SIZE_FACTION) : STAR_SIZE_UNIMPORTANT);
     });
@@ -993,7 +1010,7 @@ export class StarMap {
     this.activityLabels = [];
     this.activityPins = [];
     this.activityClusters.clear();
-    if (mode !== "empire" && mode !== "security") for (const row of this.activity.values()) {
+    if (mode !== "empire" && mode !== "security" && mode !== "region") for (const row of this.activity.values()) {
       const button = document.createElement("button");
       button.className = "star-map-activity-marker";
       button.dataset.systemId = String(row.systemID);
@@ -1056,7 +1073,7 @@ export class StarMap {
   }
 
   private placeActivityMarkers(project: (at: THREE.Vector3) => { x: number; y: number } | null, w: number, h: number): void {
-    if (this.colorMode === "empire" || this.colorMode === "security") return;
+    if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region") return;
     const eye = this.camera.position;
     const cameraDistance = eye.distanceTo(this.controls.target);
     const zoom = mapZoomValue(cameraDistance, this.controls.minDistance, this.controls.maxDistance);
@@ -1148,7 +1165,8 @@ export class StarMap {
       const end = k === 2 || k === 4 || k === 5 ? 1 : 0;
       const id = end ? b : a;
       const rgb = from !== undefined ? secRgb(id) : this.colorMode === "empire" ? look.rgb
-        : this.colorMode === "security" ? this.securityColour(id) : this.activityColor(id, true);
+        : this.colorMode === "security" ? this.securityColour(id) : this.colorMode === "region" ? this.regionColour(id)
+        : this.activityColor(id, true);
       col[v * 4] = rgb[0]!; col[v * 4 + 1] = rgb[1]!; col[v * 4 + 2] = rgb[2]!;
       dir[v * 4 + 3] = Math.sign(dir[v * 4 + 3]!) * width;
       anim[v * 2] = speed; anim[v * 2 + 1] = scale;

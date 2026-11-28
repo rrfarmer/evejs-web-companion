@@ -4,14 +4,16 @@ export const MAP_COLOR_MODES = {
   empire: { label: "UI/Map/MapPallet/cbStarsByEmpireFactions", fallback: "Empire Factions", group: null },
   // MapFilterSecurityStatus (STARMODE_SECURITY): every known system by its security, from the static map
   security: { label: "UI/Map/MapPallet/cbStarsSecurity", fallback: "Security Status", group: null },
+  // MapFilterRegion (STARMODE_REGION): every known system in its region's color
+  region: { label: "UI/Map/MapPallet/cbStarsRegion", fallback: "Region", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
   phased: { label: "UI/Map/MapPallet/PhasedFields", fallback: "Phased Fields", group: "mining" },
   convoys: { label: "UI/Map/StarModeHandler/VanguardNemesisConvoys", fallback: "Vanguard Nemesis Convoys", group: "npc" },
 } as const;
 export type StarMapColorMode = keyof typeof MAP_COLOR_MODES;
-export type StarMapActivityMode = Exclude<StarMapColorMode, "empire" | "security">;
+export type StarMapActivityMode = Exclude<StarMapColorMode, "empire" | "security" | "region">;
 /** The color modes drawn from the static map alone: nothing is read for them. */
-export const STATIC_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["empire", "security"]);
+export const STATIC_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["empire", "security", "region"]);
 
 export interface StarMapActivity {
   readonly systemID: number;
