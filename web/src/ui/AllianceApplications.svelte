@@ -9,10 +9,11 @@
   // UpdateApplication(corpID, text, state), then AcceptedApplicationsTake24HoursToBecomeEffective where accepted.
   // Other states read-only, OK. My Applications: View - MyAllianceApplicationWnd (400 x 270: the alliance's logo 64,
   // YourApplicationToJoin, the text read-only, Status), and Delete for a new or rejected one (DeleteAllianceApplication).
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AllianceApplication } from "../app/flow.ts";
   import type { CorpWar } from "../bridge/corpWars.ts";
+  import type { LiveNotification } from "../store/types.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { allianceLogoUrl } from "./ownerImages.ts";
@@ -42,14 +43,44 @@
   let adopting = $state<readonly CorpWar[] | null>(null), busy = $state(false);
   const online = $derived($station.online);
   const director = $derived((BigInt(online?.corpRole ?? "0") & 1n) === 1n);
-  const hint = $derived(!director ? fill(A + "RequireDirectorHint")
-    : tab === "alliance" && !online?.allianceID ? fill(A + "CorporationNotInAlliance", { corpName: resolvedName($names.resolved, "corporation", online?.corporationID ?? 0, "") }) : fill(A + "NoApplicationsFound"));
+  const authority = $derived(`${online?.characterID}:${online?.corporationID}:${online?.allianceID}:${online?.corpRole}`);
+  const corporationID = $derived(online?.corporationID ?? null);
+  const allianceID = $derived(online?.allianceID ?? null);
+  const hint = $derived(tab === "alliance" && allianceID === null
+    ? fill(A + "CorporationNotInAlliance", { corpName: resolvedName($names.resolved, "corporation", corporationID ?? 0, "") })
+    : fill(A + (director ? "NoApplicationsFound" : "RequireDirectorHint")));
+  let applicationRead = 0;
   function load(): void {
+    const request = ++applicationRead;
+    const readAuthority = authority, readTab = tab, readRejected = readTab === "alliance" && showRejected;
+    const current = () => request === applicationRead && readAuthority === authority && readTab === tab &&
+      readRejected === (tab === "alliance" && showRejected);
+    error = "";
     apps = null;
-    if (!director || (tab === "alliance" && !online?.allianceID)) { apps = []; return; }
-    void flow.allianceApplications(tab === "mine", showRejected).then((a) => { apps = a; }, (e) => { error = e instanceof Error ? e.message : String(e); apps = []; });
+    if (!director || (tab === "alliance" && allianceID === null)) { apps = []; return; }
+    void flow.allianceApplications(readTab === "mine", readRejected).then(a => {
+      if (current()) apps = a;
+    }, cause => {
+      if (!current()) return;
+      error = cause instanceof Error ? cause.message : String(cause);
+      apps = [];
+    });
   }
-  onMount(() => { flow.requestWords(LABELS); flow.loadImageServer(); flow.requestNames([{ kind: "corporation", id: online?.corporationID ?? 0 }]); load(); });
+  $effect(() => { viewing = null; menuFor = null; load(); });
+  $effect(() => { if (corporationID) flow.requestNames([{ kind: "corporation", id: corporationID }]); });
+  onMount(() => {
+    flow.requestWords(LABELS);
+    flow.loadImageServer();
+    const latest = (rows: readonly LiveNotification[]) => rows.findLast(notice => notice.method === "OnAllianceApplicationChanged");
+    let observed = latest(store.live.get().notifications);
+    return store.live.subscribe(({ notifications }) => {
+      const notice = latest(notifications);
+      if (notice && notice !== observed && director && (tab === "alliance"
+        ? Number(notice.args[0]) === allianceID : Number(notice.args[1]) === corporationID)) load();
+      observed = notice;
+    });
+  });
+  onDestroy(() => { applicationRead++; });
   const key = (a: AllianceApplication) => `${a.allianceID}:${a.corporationID}`;
   function view(a: AllianceApplication): void { menuFor = null; viewing = a; decision = 2; decisionText = a.applicationText; adopting = null; }
   async function decide(): Promise<void> {
@@ -118,7 +149,7 @@
   </div>
 {/if}
 <div class="aa">
-  {#if tab === "alliance"}<label class="aa-rejected"><input type="checkbox" bind:checked={showRejected} onchange={() => load()} />{fill(A + "ShowRejected")}</label>{/if}
+  {#if tab === "alliance"}<label class="aa-rejected"><input type="checkbox" bind:checked={showRejected} />{fill(A + "ShowRejected")}</label>{/if}
   {#if error}<p class="error">{error}</p>{/if}
   <div class="aa-scroll">
     {#if apps && apps.length}
@@ -139,8 +170,8 @@
     {/if}
   </div>
   <div class="aa-tabs">
-    <button type="button" class:active={tab === "alliance"} onclick={() => { tab = "alliance"; load(); }}>{fill("UI/Corporations/CorporationWindow/Alliances/Alliance")}</button>
-    <button type="button" class:active={tab === "mine"} onclick={() => { tab = "mine"; load(); }}>{fill(A + "MyApplications")}</button>
+    <button type="button" class:active={tab === "alliance"} onclick={() => { tab = "alliance"; }}>{fill("UI/Corporations/CorporationWindow/Alliances/Alliance")}</button>
+    <button type="button" class:active={tab === "mine"} onclick={() => { tab = "mine"; }}>{fill(A + "MyApplications")}</button>
   </div>
 </div>
 
