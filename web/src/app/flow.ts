@@ -27552,6 +27552,32 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const result = await readJournal(bridgeAsk);
     store.apply({ type: "agents/journal", journal: decodeJournal(result) });
   }
+
+  /**
+   * undockQuestions.IsOkToUndockWithMissingCargo and journal.CheckUndock (3698585): unless suppressed, each accepted
+   * mission with an objective.source spot at this station is checked with agents.CheckCourierCargo (the first transport
+   * objective's cargo hasCargo, False without one); the first that lacks it asks CourierUndockMissingCargo, Yes undocking.
+   */
+  async function okToUndockWithMissingCargo(stationID: number): Promise<boolean> {
+    const journal = decodeJournal(await readJournal(bridgeAsk));
+    store.apply({ type: "agents/journal", journal });
+    for (const mission of journal.active) {
+      if (mission.missionState !== AGENT_MISSION_STATE.ACCEPTED || mission.agentID === null) continue;
+      if (!(mission.bookmarks ?? []).some(spot => spot.itemID === stationID && spot.locationType === "objective.source")) continue;
+      const details = decodeJournalMissionDetails(await api.loadJournalMission(mission.agentID, callOptions));
+      const transport = details?.objectives.objectives.find(objective => objective.kind === "transport");
+      const hasCargo = transport?.kind === "transport" ? transport.cargo?.hasCargo === true : false;
+      if (hasCargo) continue;
+      const titleID = mission.missionTitleID;
+      if (typeof mission.missionTitle !== "string" && titleID !== null) await wordsNow([`#${titleID}`]);
+      const template = titleID !== null ? store.words.get().templates[`#${titleID}`] : undefined;
+      const missionName = typeof mission.missionTitle === "string" ? mission.missionTitle
+        : typeof template === "string" ? plainText(template) : "";
+      return askDialog("CourierUndockMissingCargo", { type: "dict", entries: [["missionName", missionName]] },
+        `The cargo for ${missionName || "your courier mission"} is not in your ship. Undock anyway?`, "yesno");
+    }
+    return true;
+  }
   const journalMissionChanged = createSignal<MissionChange | null>(null);
 
   /**
@@ -43040,6 +43066,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // stays docked and nothing is reported as having failed.
       // The page's own call (bridge/placeChanges.ts), under the BFF's keeping of the session change.
       requireAutomationReady();
+      // undockingSvc.ExitDockableLocation: IsOkToUndockWithMissingCargo before the undock call (session.stationid only)
+      const undockStation = store.station.get().online?.stationID ?? null;
+      if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
         await first;
