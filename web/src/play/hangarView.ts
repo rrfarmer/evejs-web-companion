@@ -22,7 +22,7 @@ import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.t
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, type Swing } from "./hangarCamera.ts";
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
 import { modularDock, modularHangar } from "./modularHangar.ts";
-import { capitalHangarShot } from "./capitalHangarCamera.ts";
+import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
 import type { ShipEmblemImages } from "../bridge/shipEmblems.ts";
@@ -108,6 +108,25 @@ export class HangarView {
   /** The camera's zoom limits for the ship shown, and the ship's own measures for its bobbing. */
   private zoom = { near: 10, far: 2050 };
   private capitalCamera = false;
+  /** The capital bay's own camera (ModularHangarCapitalCamera), in client coordinates; null in other hangars. */
+  private capitalOrbit: CapitalHangarOrbit | null = null;
+  private capitalDrag: number | null = null;
+  private lastCapitalStep = 0;
+  /** ModularHangarCapitalCameraController: either button held, a mouse move orbits; any release resets the rotation. */
+  private readonly onCapitalDown = (event: PointerEvent) => {
+    if (!this.capitalOrbit || (event.button !== 0 && event.button !== 2)) return;
+    this.capitalDrag = event.pointerId;
+    this.renderer.domElement.setPointerCapture?.(event.pointerId);
+  };
+  private readonly onCapitalMove = (event: PointerEvent) => {
+    if (!this.capitalOrbit || this.capitalDrag !== event.pointerId || !(event.buttons & 3)) return;
+    this.capitalOrbit.orbit(CAPITAL_ORBIT_MOVE_DIST * event.movementX, CAPITAL_ORBIT_MOVE_DIST * event.movementY);
+  };
+  private readonly onCapitalUp = (event: PointerEvent) => {
+    if (this.capitalDrag !== event.pointerId) return;
+    this.capitalDrag = null;
+    this.capitalOrbit?.release();
+  };
   private swing: Swing = DEFAULT_SWING;
   private ship: { model: THREE.Object3D; customSkin: boolean; restY: number; lookY: number; radius: number; since: number } | null = null;
   private readonly shipEmblems = new ShipEmblemLayer();
@@ -182,6 +201,10 @@ export class HangarView {
     // any touch of the camera stops its animations and starts the idle wait again (Orbit, Zoom: StopHangarEntryAnimation)
     this.controls.addEventListener("start", this.onInput);
     this.renderer.domElement.addEventListener("wheel", this.onInput, { passive: true });
+    this.renderer.domElement.addEventListener("pointerdown", this.onCapitalDown);
+    this.renderer.domElement.addEventListener("pointermove", this.onCapitalMove);
+    this.renderer.domElement.addEventListener("pointerup", this.onCapitalUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.onCapitalUp);
     addEventListener("resize", this.onResize);
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
@@ -296,6 +319,7 @@ export class HangarView {
     const maxCam = (hangar?.userData as { maxCameraDistance?: number[] | null } | undefined)?.maxCameraDistance ?? null;
     this.zoom = zoomLimits(sphere.radius, sphere.centre, maxCam ? Math.hypot(maxCam[0] ?? 0, maxCam[1] ?? 0, maxCam[2] ?? 0) : undefined);
     this.swing = hangarGraphics?.swings?.length ? swingOf(pickDockSwing(hangarGraphics.swings)) : DEFAULT_SWING;
+    this.controls.enabled = !this.capitalCamera;
     this.controls.enableZoom = !this.capitalCamera;
     this.controls.minDistance = this.capitalCamera ? 0 : this.zoom.near;
     this.controls.maxDistance = this.capitalCamera ? Infinity : this.zoom.far;
@@ -320,13 +344,15 @@ export class HangarView {
     this.entryFrom = first ? performance.now() : null;
     this.idle = null;
     this.lastInput = performance.now();
+    this.capitalDrag = null;
     if (this.capitalCamera) {
-      const [eye, target, fov] = capitalHangarShot(hangarGraphics?.modular?.shipGroupID);
-      this.camera.position.set(eye[0], eye[1], -eye[2]);
-      this.controls.target.set(target[0], target[1], -target[2]);
-      this.camera.lookAt(this.controls.target);
-      this.setFov(fov);
-    } else this.place(entryAt(first ? 0 : 1, this.zoom.near, this.zoom.far, this.swing));
+      this.capitalOrbit = new CapitalHangarOrbit(hangarGraphics?.modular?.shipGroupID, [model.position.x, model.position.y, -model.position.z], sphere.radius);
+      this.lastCapitalStep = performance.now();
+      this.placeCapital();
+    } else {
+      this.capitalOrbit = null;
+      this.place(entryAt(first ? 0 : 1, this.zoom.near, this.zoom.far, this.swing));
+    }
     if (hangar) this.probe(this.capitalCamera ? model.position : look);
   }
   private shownBefore = false;
@@ -366,6 +392,15 @@ export class HangarView {
     this.camera.lookAt(t);
     if (at.fov !== undefined) this.setFov(at.fov);
   }
+  /** The capital camera's eye, point of interest and field of view, from client coordinates. */
+  private placeCapital(): void {
+    const orbit = this.capitalOrbit;
+    if (!orbit) return;
+    this.camera.position.set(orbit.eye[0], orbit.eye[1], -orbit.eye[2]);
+    this.controls.target.set(orbit.at[0], orbit.at[1], -orbit.at[2]);
+    this.camera.lookAt(this.controls.target);
+    this.setFov(orbit.fov);
+  }
   private setFov(fov: number): void {
     const deg = THREE.MathUtils.radToDeg(fov);
     if (Math.abs(this.camera.fov - deg) < 1e-3) return;
@@ -381,7 +416,13 @@ export class HangarView {
 
   /** One frame of the camera's own motion and the ship's bobbing. */
   private animate(now: number): void {
-    if (this.capitalCamera) return;
+    if (this.capitalCamera) {
+      const dt = Math.min(0.1, Math.max(0, (now - this.lastCapitalStep) / 1000));
+      this.lastCapitalStep = now;
+      this.capitalOrbit?.step(dt);
+      this.placeCapital();
+      return;
+    }
     if (this.ship) {
       // the ship bobs; the camera, looking at it, moves with it (HangarCamera.Update)
       const bob = bobAt((now - this.ship.since) / 1000, this.ship.radius);
@@ -624,7 +665,7 @@ export class HangarView {
     this.lastImpactAt = now;
     if (this.renderer.domElement.width !== Math.round((this.root.clientWidth || innerWidth) * this.renderer.getPixelRatio())) this.resize();
     this.animate(performance.now());
-    this.controls.update();
+    if (!this.capitalCamera) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
     // the VFX's fade (its PostProcess.fade.intensity binding)
@@ -644,6 +685,10 @@ export class HangarView {
     removeEventListener("resize", this.onResize);
     this.controls.removeEventListener("start", this.onInput);
     this.renderer.domElement.removeEventListener("wheel", this.onInput);
+    this.renderer.domElement.removeEventListener("pointerdown", this.onCapitalDown);
+    this.renderer.domElement.removeEventListener("pointermove", this.onCapitalMove);
+    this.renderer.domElement.removeEventListener("pointerup", this.onCapitalUp);
+    this.renderer.domElement.removeEventListener("pointercancel", this.onCapitalUp);
     this.controls.dispose();
     this.probeTarget?.dispose();
     this.probeEnv?.dispose();

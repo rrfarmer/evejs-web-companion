@@ -43,3 +43,115 @@ export function capitalHangarShot(groupID?: number): Shot {
   const choices = SHOTS[groupID ?? 0];
   return choices?.[Math.floor(Math.random() * choices.length)] ?? [[3150, 2220, 16500], [0, -500, 7500], 1];
 }
+
+/** CAPITAL_CAMERA_DEFAULT_START_POSITION, used as both eye and point of interest where a group has no shots. */
+const DEFAULT_SHOT: Shot = [[3150, 2220, 16500], [0, -500, 7500], 1];
+/** evecamera.ORBIT_MOVE_DIST: a pixel of mouse movement, in Orbit's units. */
+export const CAPITAL_ORBIT_MOVE_DIST = 0.012;
+/** ModularHangarCapitalCamera's minFov and its instance maxFov. */
+const MIN_FOV = 0.3, MAX_FOV = 2.0;
+
+type Vec = [number, number, number];
+const lerp = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const distSq = (a: Vec, b: Vec) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+const normalize = (v: Vec): Vec => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+
+/**
+ * ModularHangarCapitalCamera, in the client's hangar coordinates: the start shot (_configureCameraStartLocations),
+ * Orbit's mapped yaw and pitch about the hull, CapitalOrbitUpdateThread's lerps (0.1 a frame while orbiting, 0.01
+ * while going back to a shot) and ResetRotate's return to the shot nearest where the mouse took it. The thread ends
+ * once eye and point of interest are within sqrt(5) of their targets, and a release then leaves the camera where it is.
+ */
+export class CapitalHangarOrbit {
+  eye: Vec = [0, 0, 0];
+  at: Vec = [0, 0, 0];
+  fov = 1;
+  private orbitTarget: Vec = [0, 0, 0];
+  private poiTarget: Vec = [0, 0, 0];
+  private fovTarget: number | null = null;
+  private fovSpeed = 1.5;
+  private yaw = 0;
+  private pitch = 0;
+  private lerpingIntoPosition = true;
+  private running = false;
+  private readonly shots: readonly Shot[];
+
+  constructor(groupID: number | undefined, private modelPos: Vec, private radius: number) {
+    this.shots = SHOTS[groupID ?? 0] ?? [DEFAULT_SHOT];
+    const [pos, poi, fov] = this.shots[Math.floor(Math.random() * this.shots.length)] ?? DEFAULT_SHOT;
+    // SetShip, then AnimEnterHangar: the eye at the shot at once; the shot's point of interest and field of view
+    this.eye = [...pos]; this.orbitTarget = [...pos];
+    this.at = [...poi]; this.poiTarget = [...poi];
+    this.fov = Math.min(MAX_FOV, Math.max(MIN_FOV, fov));
+  }
+
+  setModel(modelPos: Vec, radius: number): void { this.modelPos = modelPos; this.radius = radius; }
+
+  private setFovTarget(value: number): void {
+    if (this.fov === value) return;
+    this.fovTarget = Math.min(MAX_FOV, Math.max(MIN_FOV, value));
+  }
+
+  /** CalculateOrbitTarget: 1.4 bounding radii plus 500 m out along +z, turned by the mapped yaw and pitch. */
+  private orbitTargetNow(): Vec {
+    const r = this.radius || 5000;
+    const d = 1.4 * r + 500;
+    const n = normalize([0.38 * this.yaw, 0.26 * this.pitch, 1]);
+    // QuaternionRotationArc((0,0,1), n) applied to (0,0,d) is n scaled by d
+    return [this.modelPos[0] + n[0] * d, this.modelPos[1] + n[1] * d, this.modelPos[2] + n[2] * d];
+  }
+
+  /** Orbit(dx, dy) as the controller calls it on a drag with either button, in ORBIT_MOVE_DIST units. */
+  orbit(dx: number, dy: number): void {
+    this.lerpingIntoPosition = false;
+    this.yaw = Math.max(Math.min(this.yaw - dx, 0.5), -1);
+    this.pitch = Math.max(Math.min(this.pitch + dy / 2, 1), -0.5);
+    this.orbitTarget = this.orbitTargetNow();
+    this.poiTarget = [...this.modelPos];
+    this.fovSpeed = 5;
+    this.setFovTarget(1);
+    this.running = true;
+  }
+
+  /** OnGlobalMouseUp: ResetRotate (back to the nearest shot while the orbit thread runs) and ResetFOV (1.0). */
+  release(): void {
+    if (this.running) {
+      const at: Vec = normalize([this.yaw, this.pitch, 0]);
+      let best = 0, closest = 10;
+      this.shots.forEach((shot, i) => {
+        const d = distSq(at, normalize([shot[0][0] - this.modelPos[0], shot[0][1] - this.modelPos[1], 0]));
+        if (d < closest) { closest = d; best = i; }
+      });
+      const [pos, poi, fov] = this.shots[best] ?? DEFAULT_SHOT;
+      this.setFovTarget(fov);
+      this.fovSpeed = 1.5;
+      this.poiTarget = [...poi];
+      this.orbitTarget = [...pos];
+      this.lerpingIntoPosition = true;
+    }
+    this.yaw = 0; this.pitch = 0;
+    this.setFovTarget(1);
+  }
+
+  /** One frame of the update threads; dt in seconds, the client's per-frame lerps taken at 60 frames a second. */
+  step(dt: number): void {
+    if (this.running) {
+      const l = this.lerpingIntoPosition ? 0.01 : 0.1;
+      const k = 1 - Math.pow(1 - l, dt * 60);
+      this.eye = lerp(this.eye, this.orbitTarget, k);
+      if (!this.lerpingIntoPosition) this.poiTarget = [...this.modelPos];
+      this.at = lerp(this.at, this.poiTarget, k);
+      if (distSq(this.at, this.poiTarget) < 5 && distSq(this.eye, this.orbitTarget) < 5) this.running = false;
+    }
+    if (this.fovTarget !== null) {
+      const left = this.fovTarget - this.fov;
+      let move = this.fovSpeed * dt;
+      if (Math.abs(left) < 0.001) move *= 0.001 / Math.abs(left);
+      move = Math.min(move, 1);
+      this.fov += move * left;
+      if (move === 1 || left === 0) this.fovTarget = null;
+    }
+  }
+
+  get rotating(): boolean { return this.running; }
+}
