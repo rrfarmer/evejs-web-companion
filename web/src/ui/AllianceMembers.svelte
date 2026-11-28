@@ -6,10 +6,11 @@
   // Alliance (its own) or Kick Member (another's) - AllComfirmKickSelf / AllComfirmKickMember -, and Declare Support
   // (DeclareExecutorSupport(corpID)). DeclareSupportForm (DeclarationExecutorSupport, 500 wide): PledgeSupportTo, each
   // member corporation as a choice of one group (the own corporation's chosen executor checked); OK declares for it.
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AllianceMember } from "../app/flow.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo } from "./showInfo.ts";
@@ -36,7 +37,8 @@
   const fill = (label: string, values: Record<string, unknown> = {}) =>
     plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
   const nameOf = (id: number) => resolvedName($names.resolved, "owner", id, "") || resolvedName($names.resolved, "corporation", id, String(id));
-  let members = $state<readonly AllianceMember[] | null>(null), error = $state(""), menuFor = $state<number | null>(null);
+  let members = $state<readonly AllianceMember[] | null>(null), error = $state("");
+  const menu = new ContextMenu();
   let pledging = $state(false), pledgeTo = $state<number | null>(null), busy = $state(false);
   const myCorp = $derived($station.online?.corporationID ?? 0);
   const director = $derived((BigInt($station.online?.corpRole ?? "0") & 1n) === 1n);
@@ -44,6 +46,7 @@
     void flow.allianceMembers().then((m) => { members = m; flow.requestCorpLogos(m.map((x) => x.corporationID)); }, (e) => { error = e instanceof Error ? e.message : String(e); members = []; });
   }
   onMount(() => { flow.requestWords(LABELS); flow.loadOwnerLogos(); load(); });
+  onDestroy(() => menu.close());
   async function declare(corporationID: number): Promise<void> {
     if (busy) return;
     busy = true;
@@ -53,6 +56,19 @@
     if (busy) return;
     busy = true;
     try { await flow.deleteAllianceMember(corporationID); } catch (e) { error = e instanceof Error ? e.message : String(e); } finally { busy = false; load(); }
+  }
+  function showMemberInfo(corporationID: number): void {
+    showInfo({ kind: "corporation", corporationID });
+  }
+  function memberMenu(event: MouseEvent, corporationID: number): void {
+    event.preventDefault();
+    const departure = fill(M + (corporationID === myCorp ? "QuitAlliance" : "KickMember"));
+    const support = fill(M + "DeclareSupport");
+    menu.open(event.clientX, event.clientY, [
+      { label: fill("UI/Commands/ShowInfo"), info: true, run: () => showMemberInfo(corporationID) },
+      { label: departure, sub: [{ label: departure, run: () => void remove(corporationID) }] },
+      { label: support, sub: [{ label: support, run: () => void declare(corporationID) }] },
+    ]);
   }
   const joined = (t: bigint) => fill(DATE_LABELS.ll!, { datetime: { type: "long", value: t.toString() } });
   function logoOf(id: number) {
@@ -88,18 +104,12 @@
     {#if members}
       {#each members as m (m.corporationID)}
         {@const l = logoOf(m.corporationID)}
-        <div class="am-row" role="row" tabindex="-1" oncontextmenu={(e) => { e.preventDefault(); menuFor = menuFor === m.corporationID ? null : m.corporationID; }}>
+        <div class="am-row" role="row" tabindex="-1" oncontextmenu={(event) => memberMenu(event, m.corporationID)}
+          ondblclick={() => showMemberInfo(m.corporationID)}>
           <span class="am-logo">{#if l.kind === "corp" && $corpLogoLibrary}<CorpLogo library={$corpLogoLibrary} logo={l.l} name={nameOf(m.corporationID)} />{:else if l.kind === "img"}<OwnerPicture name={nameOf(m.corporationID)} urls={l.url ? [l.url] : []} size={24} />{/if}</span>
           <span>{nameOf(m.corporationID)}</span>
           <span>{m.chosenExecutorID === null ? fill("UI/Common/Secret") : nameOf(m.chosenExecutorID)}</span>
           <span>{joined(m.startDate)}</span>
-          {#if menuFor === m.corporationID}
-            <div class="am-menu" role="menu">
-              <button type="button" role="menuitem" onclick={() => { menuFor = null; showInfo({ kind: "corporation", corporationID: m.corporationID }); }}>{fill("UI/Commands/ShowInfo")}</button>
-              <button type="button" role="menuitem" onclick={() => { menuFor = null; void remove(m.corporationID); }}>{fill(M + (m.corporationID === myCorp ? "QuitAlliance" : "KickMember"))}</button>
-              <button type="button" role="menuitem" onclick={() => { menuFor = null; void declare(m.corporationID); }}>{fill(M + "DeclareSupport")}</button>
-            </div>
-          {/if}
         </div>
       {:else}
         <p class="am-hint">{fill(M + "NoMembersFound")}</p>
@@ -117,8 +127,6 @@
   .am-head { min-height: 20px; font-size: 11px; opacity: 0.7; }
   .am-logo { width: 24px; height: 24px; display: grid; }
   .am-logo :global(.corp-logo) { width: 24px; height: 24px; }
-  .am-menu { position: absolute; left: 40px; top: 24px; z-index: 5; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: rgba(20, 22, 25, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); }
-  .am-menu button { text-align: left; background: none; border: 0; color: inherit; padding: 3px 6px; cursor: pointer; }
   .am-back { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0, 0, 0, 0.35); }
   .am-pledge { width: 500px; display: flex; flex-direction: column; padding: 0 8px 8px; background: #15181b; border: 1px solid rgba(255, 255, 255, 0.15); }
   .am-pledge header { display: flex; justify-content: space-between; padding: 6px 0; font-weight: bold; }
