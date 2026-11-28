@@ -107,6 +107,9 @@
     chatUnread,
     onOpen,
     onClose,
+    onOpenStructureProfile,
+    structureProfileRequest,
+    onStructureProfileRequestTaken,
     registerBeforeClose,
     openParagonHub,
     paragonHubRequest,
@@ -165,6 +168,9 @@
     onOpen?: (tab: TabID, sessionID?: string) => void;
     onClose?: () => void;
     registerBeforeClose?: (guard: () => Promise<boolean>) => () => void;
+    onOpenStructureProfile?: (structureID: number) => void;
+    structureProfileRequest?: number | null;
+    onStructureProfileRequestTaken?: () => void;
     openParagonHub?: (shipTypeID?: number) => void;
     paragonHubRequest?: { shipTypeID?: number } | null;
     onParagonHubRequestTaken?: () => void;
@@ -270,7 +276,8 @@
     onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined}
     onBuyPlex={onBuyPlex ?? (onOpen ? () => onOpen?.("plexCheckout") : undefined)} />
 {:else if tab === "marketOrders"}
-  <Market {store} {flow} ordersOnly {onShowSystem} {onShowMapBrowser} onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
+  <Market {store} {flow} ordersOnly {onShowSystem} {onShowMapBrowser} {onOpenStructureProfile}
+    onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
 {:else if tab === "activity"}
   <Activity {store} {flow} showMail={() => onOpen?.("mail")} openApplications={() => { flow.requestCorporationApplications(); onOpen?.("corporation"); }} />
 {:else if tab === "fleet"}
@@ -325,6 +332,7 @@
   {/if}
 {:else if tab === "structureBrowser"}
   <StructureBrowser {store} {flow} {schedulableRefineryID} {onOpenRefinerySchedule} {onShowSystem} {onShowMapBrowser} {registerBeforeClose}
+    {structureProfileRequest} {onStructureProfileRequestTaken}
     onManageAccessGroups={onOpen ? () => onOpen?.("accessGroups") : undefined} />
 {:else if tab === "accessGroups"}
   <AccessLists {store} {flow} />

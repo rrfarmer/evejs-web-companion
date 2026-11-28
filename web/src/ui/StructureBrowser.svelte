@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
   import { formatInterval, formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -32,13 +32,16 @@
   import { startLinkDrag } from "./linkFollowers.ts";
   import { showInfo } from "./showInfo.ts";
 
-  let { flow, store, schedulableRefineryID = null, onOpenRefinerySchedule, onShowSystem, onShowMapBrowser, onManageAccessGroups, registerBeforeClose }: {
+  let { flow, store, schedulableRefineryID = null, onOpenRefinerySchedule, onShowSystem, onShowMapBrowser, onManageAccessGroups,
+    registerBeforeClose, structureProfileRequest = null, onStructureProfileRequestTaken }: {
     flow: AppFlow; store: ClientStore; schedulableRefineryID?: number | null;
     onOpenRefinerySchedule?: (structureID: number) => Promise<void>;
     onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void;
     onManageAccessGroups?: () => void;
     registerBeforeClose?: (guard: () => Promise<boolean>) => () => void;
+    structureProfileRequest?: number | null;
+    onStructureProfileRequestTaken?: () => void;
   } = $props();
   const station = $derived(store.station);
   const flight = $derived(store.flight);
@@ -342,6 +345,32 @@
   }
 
   $effect(() => registerBeforeClose?.(leaveProfileSettings));
+
+  $effect(() => {
+    const structureID = structureProfileRequest;
+    const here = systemID;
+    const pilot = characterID;
+    if (structureID === null || here === null || pilot === null || !canManage) return;
+    let current = true;
+    void untrack(async () => {
+      try {
+        if (!await leaveProfileSettings() || !current) return;
+        const owned = await flow.loadStructureBrowser(here, true);
+        if (!current) return;
+        const profileID = owned.entries.find(row => row.structureID === structureID)?.owned?.profileID;
+        if (profileID == null || !owned.profiles.has(profileID)) return;
+        settingsDirty = false;
+        profile = profileID;
+        corporationPanel = "settings";
+        tab = "corporation";
+      } catch (cause) {
+        if (current) actionError = panelErrorWords(cause);
+      } finally {
+        if (current) onStructureProfileRequestTaken?.();
+      }
+    });
+    return () => { current = false; };
+  });
 
   async function switchTab(next: typeof tab): Promise<void> {
     if (next === activeTab || !await leaveProfileSettings()) return;

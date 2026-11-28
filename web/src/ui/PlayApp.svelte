@@ -5131,6 +5131,13 @@
     }
   }
 
+  let structureProfileRequest = $state<number | null>(null);
+
+  function openStructureProfile(id: number): void {
+    structureProfileRequest = id;
+    open("structureBrowser");
+  }
+
   onDestroy(() => { view?.dispose(); live?.close(); spaceClaimed?.flow.stopSpacePolling(); });
 </script>
 
@@ -5427,6 +5434,8 @@
               onFleetBroadcast={sendFleetBarBroadcast} {fleetRosterFlat}
               {characterSheetExpanded} onCharacterSheetExpansionChange={setCharacterSheetExpanded}
               onOpen={(t) => open(t)} onClose={() => closePlayWindow(win.id)}
+              onOpenStructureProfile={openStructureProfile} {structureProfileRequest}
+              onStructureProfileRequestTaken={() => (structureProfileRequest = null)}
               {openParagonHub} {paragonHubRequest} onParagonHubRequestTaken={() => (paragonHubRequest = null)}
               registerBeforeClose={win.id === "structureBrowser" || win.id === "shipSkinr" ?
                 guard => registerPlayWindowClose(win.id, guard) : undefined}

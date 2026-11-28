@@ -90,8 +90,9 @@
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { fittedColumnWidth } from "./scrollColumnFit.ts";
+  import { hasMoonStationManagerRole } from "../bridge/moonMining.ts";
 
-  let { store, flow, ordersOnly = false, onOpenOrders, onToggleStore, onOpenIndustry, onBuyPlex, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, ordersOnly = false, onOpenOrders, onToggleStore, onOpenIndustry, onBuyPlex, onShowSystem, onShowMapBrowser, onOpenStructureProfile }: {
     store: ClientStore;
     flow: AppFlow;
     ordersOnly?: boolean;
@@ -101,6 +102,7 @@
     onBuyPlex?: () => void;
     onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void;
+    onOpenStructureProfile?: (structureID: number) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -594,6 +596,8 @@
     map: ["UI/Commands/ShowLocationOnMap", "Show on Map"],
     mapBrowser: ["UI/Inflight/ShowInMapBrowser", "Show in Mapbrowser (Solar System)"],
     home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
+    travel: ["UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo", "Broadcast: Travel To"],
+    editProfile: ["UI/Commands/EditProfileForStructure", "Edit Profile for Structure"],
   } as const;
   const orderExportWords = [
     "UI/Market/Orders/MyOrders", "UI/Market/Orders/CorporationOrders", "UI/Market/Orders/MyOrderHistory",
@@ -654,21 +658,44 @@
     const [path, fallback] = orderMenuWords[key];
     return { path, label: qbWord(path) || fallback, run };
   }
+  function runOrderLocationAction(action: () => Promise<void>): void {
+    void action().catch(cause => {
+      if (cause?.code === "SESSION_REQUEST_RETIRED") return;
+      const note = cause instanceof Error ? cause.message : String(cause);
+      flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", note]] }, note);
+    });
+  }
   function orderLocationActions(place: NonNullable<Awaited<ReturnType<AppFlow["marketOrderLocation"]>>>): ContextEntry[] {
     const { id, typeID, systemID } = place;
     const answer: ContextEntry[] = [];
-    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
-    const route = celestialRouteEntries(id, isWaypointPlace(id, place.kind === "structure"), here, flow.waypoints.get());
+    const flight = store.flight.get().status;
+    const online = store.station.get().online;
+    const here = flight?.solarSystemID ?? online?.solarSystemID ?? null;
+    const waypoint = isWaypointPlace(id, place.kind === "structure");
+    const route = celestialRouteEntries(id, waypoint, here, flow.waypoints.get());
+    const info = typeID === null ? null : { ...orderMenuEntry("info", () => showInfo(place.kind === "system"
+      ? { kind: "mapLocation", typeID, itemID: id } : { kind: "spaceObject", typeID, itemID: id })), info: true };
+    if (place.kind === "structure" && info) answer.push(info);
     if (route.setDestination) answer.push(orderMenuEntry("destination", () => flow.setDestination(id)));
     if (route.addWaypoint) answer.push(orderMenuEntry("add", () => flow.addWaypoint(id)));
     if (route.removeWaypoint) answer.push(orderMenuEntry("remove", () => flow.clearWaypoints(id)));
     const deprecated = typeID !== null && isDeprecatedStationType(typeID);
-    const docked = store.flight.get().status?.docked ?? (store.station.get().online?.stationID != null);
+    if (typeID !== null && waypoint && !deprecated && store.fleet.get().availability === "ready") {
+      answer.push({
+        ...orderMenuEntry("travel", () => runOrderLocationAction(() => flow.broadcastTravelToLocation(id, typeID))),
+        icon: "res:/UI/Texture/classes/Fleet/Broadcast/16/travelTo.png",
+      });
+    }
+    if (place.structure?.inSpace && online && place.structure.ownerID === online.corporationID &&
+        hasMoonStationManagerRole(online.corpRole) && onOpenStructureProfile) {
+      answer.push(orderMenuEntry("editProfile", () => onOpenStructureProfile(id)));
+    }
+    const docked = flight?.docked ?? (online?.stationID != null || online?.structureID != null);
     if (place.kind !== "system" && docked && !deprecated) answer.push(orderMenuEntry("home", () => {
       orderBookmark = null;
       orderHomeStationID = id;
     }));
-    if (typeID !== null && !deprecated) answer.push(orderMenuEntry("bookmark", () => {
+    if (place.kind !== "structure" && typeID !== null && !deprecated) answer.push(orderMenuEntry("bookmark", () => {
       orderHomeStationID = null;
       flow.requestNames([{ kind: "type", id: typeID }]);
       orderBookmark = { itemID: id, name: () => place.kind === "system" ? systemName(id) : stationName(id), typeName: () => typeName(typeID), askIfKnown: true };
@@ -688,8 +715,7 @@
         run: () => { if (avoided) flow.stopAvoidingLocation(id); else flow.avoidLocation(id); },
       });
     }
-    if (typeID !== null) answer.push({ ...orderMenuEntry("info", () => showInfo(place.kind === "system"
-      ? { kind: "mapLocation", typeID, itemID: id } : { kind: "spaceObject", typeID, itemID: id })), info: true });
+    if (place.kind !== "structure" && info) answer.push(info);
     return answer;
   }
   async function openOrderRowMenu(order: MarketOwnOrderRow, row: HTMLElement, x: number, y: number) {
@@ -699,6 +725,7 @@
       flow.typeFacts([order.typeID]).catch(() => null),
       flow.marketOrderLocation(order.stationID, order.solarSystemID),
     ]);
+    const locationActions = place ? orderLocationActions(place) : [];
     if (request !== orderMenuRequest || !row.isConnected) return;
     const entries: (ContextEntry | null)[] = [];
     const typeID = order.typeID;
@@ -719,9 +746,8 @@
     if (type?.categoryID != null && COMPARE_CATEGORIES.includes(type.categoryID)) {
       entries.push(orderMenuEntry("compare", () => compareType(typeID)));
     }
-    if (place) {
-      const sub = orderLocationActions(place);
-      if (sub.length) entries.push(null, { ...orderMenuEntry(place.kind === "system" ? "system" : "location"), sub });
+    if (place && locationActions.length) {
+      entries.push(null, { ...orderMenuEntry(place.kind === "system" ? "system" : "location"), sub: locationActions });
     }
     orderRowMenu.open(x, y, entries);
   }

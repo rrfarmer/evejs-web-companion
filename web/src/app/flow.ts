@@ -2843,6 +2843,7 @@ export interface AppFlow {
   readCorporationMarketOrders(): Promise<readonly MarketOwnOrderRow[]>;
   marketOrderLocation(stationID: number, systemID: number): Promise<{
     kind: "station" | "structure" | "system"; id: number; systemID: number | null; typeID: number | null;
+    structure?: { readonly ownerID: number | null; readonly inSpace: boolean | null };
   } | null>;
   exportMarketBook(typeID: number): Promise<{ text: string; region: string } | null>;
   marketGroupAsks(scope: MarketGroupScope): Promise<{
@@ -12722,7 +12723,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     } else if (isPlayerItemID(stationID)) {
       const place = await structureInfo(stationID).catch(() => null);
-      if (place) return { kind: "structure", id: stationID, systemID: place.solarSystemID ?? (systemID || null), typeID: place.typeID };
+      if (place) return { kind: "structure", id: stationID, systemID: place.solarSystemID ?? (systemID || null), typeID: place.typeID,
+        structure: { ownerID: place.ownerID, inSpace: place.inSpace } };
     }
     return systemID > 0 ? { kind: "system", id: systemID, systemID, typeID: TYPE_SOLAR_SYSTEM } : null;
   }
@@ -34092,7 +34094,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * once for each, by the remote service, and kept): its system and type where it knows one, null where it does not.
    * A read that fails is not kept.
    */
-  const knownStructures = new Map<number, { readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null } | null>();
+  const knownStructures = new Map<number, { readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null; readonly inSpace: boolean | null } | null>();
   async function structureInfo(structureID: number, refresh = false) {
     const kept = knownStructures.get(structureID);
     if (!refresh && kept !== undefined) return kept;
@@ -34101,7 +34103,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const value = Number(readKeyVal(info, key));
       return Number.isSafeInteger(value) && value > 0 ? value : null;
     };
-    const known = info === null || info === undefined ? null : { solarSystemID: idOf("solarSystemID"), typeID: idOf("typeID"), ownerID: idOf("ownerID") };
+    const known = info === null || info === undefined ? null : {
+      solarSystemID: idOf("solarSystemID"), typeID: idOf("typeID"), ownerID: idOf("ownerID"), inSpace: unwrapBool(readKeyVal(info, "inSpace")),
+    };
     knownStructures.set(structureID, known);
     return known;
   }
