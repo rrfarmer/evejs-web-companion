@@ -200,7 +200,8 @@
   }
 
   function canModerate(member: ChatMember): boolean {
-    return /^(player|system|corp)_/.test(active.roomName ?? "") && member.characterID > 1 && member.characterID !== pilotID &&
+    // XmppChannelMenu: in any room, a moderator pilot moderates a member who is no moderator (not the system owner, 1)
+    return !!active.roomName && member.characterID > 1 && member.characterID !== pilotID &&
       member.role !== "moderator" && active.roster.some(row => row.characterID === pilotID && row.role === "moderator");
   }
   const REPORT_SPAM_LABEL = "UI/Chat/ReportIskSpammer";
