@@ -13,7 +13,7 @@ import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { effectObject, effectOutput, effectCurve, type SofChildNode } from "../three/hullChildren.ts";
-import { SHIP_FLOATING_HEIGHT } from "./hangarRegistry.ts";
+import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
@@ -21,7 +21,7 @@ import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, type Swing } from "./hangarCamera.ts";
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
-import { modularDock, modularHangar } from "./modularHangar.ts";
+import { modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
@@ -98,6 +98,13 @@ export class HangarView {
   private readonly studioEnvironment: THREE.Texture | null;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 0);
   private hangar: THREE.Object3D | null = null;
+  /** The dock the active ship stands in, in a modular hangar. */
+  private playerDock: THREE.Object3D | null = null;
+  /** The hangar's other assembled ships (populateDocksWithInventoryShips), and the models placed for them. */
+  private dockedWanted: readonly { readonly itemID: number; readonly typeID: number; readonly groupID: number | null }[] = [];
+  private readonly docked = new THREE.Group();
+  private dockedKey = "";
+  private dockedRun = 0;
   private loadedHangar: string | null = null;
   private readonly studio: THREE.Light[] = [];
   private stopped = false;
@@ -287,6 +294,7 @@ export class HangarView {
       const display = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset?.[0];
       capitalOffset.set(display?.[0] ?? 0, display?.[1] ?? 0, 2 * Math.abs(local.max.z) - (display?.[2] ?? 0));
     }
+    this.playerDock = dock && !this.capitalCamera ? dock : null;
     if (dock) dock.getWorldQuaternion(model.quaternion);
     else model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);
@@ -354,6 +362,52 @@ export class HangarView {
       this.place(entryAt(first ? 0 : 1, this.zoom.near, this.zoom.far, this.swing));
     }
     if (hangar) this.probe(this.capitalCamera ? model.position : look);
+    void this.placeDockedShips();
+  }
+
+  /** The hangar's assembled ships other than the active one (hangarView: singleton ships in the hangar). */
+  setDockedShips(ships: readonly { readonly itemID: number; readonly typeID: number; readonly groupID: number | null }[]): void {
+    this.dockedWanted = ships;
+    void this.placeDockedShips();
+  }
+
+  /**
+   * populateDocksWithInventoryShips: the ships shuffled, sorted by size class; each small or medium one put in a
+   * random free dock of its size (the active ship's dock taken), until none is free. Capitals in a non-capital
+   * hangar go to its capital_ships locator, which these layouts do not carry, so none is shown.
+   */
+  private async placeDockedShips(): Promise<void> {
+    const hangar = this.hangar, playerDock = this.playerDock;
+    const key = hangar && playerDock ? `${this.loadedHangar}|${playerDock.uuid}|${this.dockedWanted.map((s) => s.itemID).join(",")}` : "";
+    if (key === this.dockedKey) return;
+    this.dockedKey = key;
+    const run = ++this.dockedRun;
+    this.docked.clear();
+    if (!hangar || !playerDock) return;
+    if (this.docked.parent !== this.scene) this.scene.add(this.docked);
+    const docks = modularDocks(hangar);
+    const free = { small: docks.small.filter((d) => d !== playerDock), medium: docks.medium.filter((d) => d !== playerDock) };
+    const ships = [...this.dockedWanted];
+    for (let i = ships.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ships[i], ships[j]] = [ships[j]!, ships[i]!]; }
+    const placed: { ship: (typeof ships)[number]; dock: THREE.Object3D }[] = [];
+    for (const size of ["small", "medium"] as const) {
+      for (const ship of ships.filter((s) => upwellDockKind(s.groupID) === size)) {
+        const open = free[size];
+        if (!open.length) break;
+        const dock = open.splice(Math.floor(Math.random() * open.length), 1)[0]!;
+        placed.push({ ship, dock });
+      }
+    }
+    await Promise.all(placed.map(async ({ ship, dock }) => {
+      const model = await typeModel(ship.typeID).catch(() => null);
+      if (!model || run !== this.dockedRun) return;
+      setThrust(model, 0);
+      if (this.dirt !== null) setDirtLevel(model, this.dirt);
+      dock.getWorldQuaternion(model.quaternion);
+      dock.getWorldPosition(model.position);
+      model.userData.dockedItemID = ship.itemID;
+      this.docked.add(model);
+    }));
   }
   private shownBefore = false;
 

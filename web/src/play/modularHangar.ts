@@ -56,6 +56,20 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
   return root;
 }
 
+/**
+ * ModularHangarShipBehaviour._CreateDocks: the layout's dock containers by size, small (small_dock_ships and its
+ * _potato variant) and medium (medium_dock_ships), in layout order.
+ */
+export function modularDocks(hangar: THREE.Object3D): { small: THREE.Object3D[]; medium: THREE.Object3D[] } {
+  const layout = hangar.getObjectByName("Upwell layout");
+  const small: THREE.Object3D[] = [], medium: THREE.Object3D[] = [];
+  layout?.traverse((object) => {
+    if (object.name === "small_dock_ships" || object.name === "small_dock_ships_potato") small.push(object);
+    else if (object.name === "medium_dock_ships") medium.push(object);
+  });
+  return { small, medium };
+}
+
 export function modularDock(hangar: THREE.Object3D, kind: NonNullable<HangarGraphics["modular"]>["dock"]): THREE.Object3D | undefined {
   const layout = hangar.getObjectByName("Upwell layout");
   if (kind === "capital") return layout?.getObjectByName("ship_placement");

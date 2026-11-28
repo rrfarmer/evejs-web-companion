@@ -1392,6 +1392,14 @@
         });
         return () => { stale = true; };
       });
+      // the hangar's other assembled ships, in the modular hangar's free docks (hangarView REPLACE_UPDATE: the
+      // hangar's singleton ships, populateDocksWithInventoryShips)
+      $effect(() => {
+        const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID ?? null;
+        const rows = $inventory?.hangar.rows ?? [];
+        hangar.setDockedShips(rows.filter((r) => r.categoryID === 6 && r.singleton && r.itemID !== shipID)
+          .map((r) => ({ itemID: r.itemID, typeID: r.typeID, groupID: r.groupID })));
+      });
       // its dust: the docked ship's dirt time, asked of the server as the client's hangar asks it
       $effect(() => {
         // (the fitting's active ship: the flight is not read while docked)

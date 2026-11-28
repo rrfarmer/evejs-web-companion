@@ -94,5 +94,13 @@ export function upwellHangarGraphics(structureTypeID: number | null, shipGroupID
   };
 }
 
+/**
+ * modularHangarBehavioursConstants.GetShipSizeClass as populateDocksWithInventoryShips sorts by it: below 2 a small
+ * dock, below 3 a medium dock, else a capital.
+ */
+export function upwellDockKind(shipGroupID: number | null): "small" | "medium" | "capital" {
+  return CAPITAL_SHIPS.has(shipGroupID ?? 0) ? "capital" : MEDIUM_SHIPS.has(shipGroupID ?? 0) ? "medium" : "small";
+}
+
 /** DefaultHangarShipBehaviour.SHIP_FLOATING_HEIGHT: where the ship floats in a hangar without an anchor point. */
 export const SHIP_FLOATING_HEIGHT = 360;
