@@ -120,6 +120,12 @@ export class HangarView {
   private readonly docked = new THREE.Group();
   private dockedKey = "";
   private dockedRun = 0;
+  /** The active ship's item, and each ship's dock in the loaded hangar (a Dock's dockedShipItemID), kept across boards. */
+  private activeItemID: number | null = null;
+  private readonly dockOf = new Map<number, THREE.Object3D>();
+  private dockOfHangar: string | null = null;
+  /** The item the player dock was chosen for: until the newly boarded ship is placed, the docks wait. */
+  private playerDockItem: number | null = null;
   private loadedHangar: string | null = null;
   private readonly studio: THREE.Light[] = [];
   private stopped = false;
@@ -250,7 +256,7 @@ export class HangarView {
     if (hangarGraphics) void hangarColorSet(hangarGraphics.model).then((c) => { if (this.shownHangar === `${hangarGraphics.model}:${hangarGraphics.scene}`) this.hangarColors = c; });
     else this.hangarColors = null;
     const skinKey = skin?.hex ?? (skinMaterialSetID ? String(skinMaterialSetID) : null);
-    if (typeID === this.shownType && hangarKey === this.shownHangar && skinKey === this.shownSkin) return;
+    if (typeID === this.shownType && hangarKey === this.shownHangar && skinKey === this.shownSkin && (!hangarGraphics?.modular || this.playerDockItem === this.activeItemID)) return;
     const request = ++this.showRequest;
     // another ship boarded in the same hangar (hangarView.OnActiveShipChanged, a hangar that is not modular):
     // fadeToFromBlack(True, isQuick=True), the ship replaced 0.2 s on (REPLACE_SWITCHSHIPS)
@@ -298,7 +304,7 @@ export class HangarView {
     }
     // DefaultHangarShipBehaviour.PlaceShip: turned half round about y, its bounding box's bottom on the hangar's anchor
     // point (SHIP_FLOATING_HEIGHT up where the hangar has none), moved by half its bounding sphere's centre.
-    const dock = hangar && hangarGraphics?.modular ? modularDock(hangar, hangarGraphics.modular.dock) : undefined;
+    const dock = hangar && hangarGraphics?.modular ? this.activeDock(hangar, hangarGraphics.modular.dock) : undefined;
     this.capitalCamera = hangarGraphics?.modular?.dock === "capital";
     const lod = model.getObjectByProperty("type", "LOD") as THREE.LOD | undefined;
     const hull = lod?.levels[0]?.object ?? model;
@@ -310,6 +316,7 @@ export class HangarView {
       capitalOffset.set(display?.[0] ?? 0, display?.[1] ?? 0, 2 * Math.abs(local.max.z) - (display?.[2] ?? 0));
     }
     this.playerDock = dock && !this.capitalCamera ? dock : null;
+    this.playerDockItem = this.activeItemID;
     // a small or medium dock: the platform placement and display offsets, turned with the dock
     if (dock && !this.capitalCamera) capitalOffset.copy(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small"));
     if (dock) dock.getWorldQuaternion(model.quaternion);
@@ -383,7 +390,43 @@ export class HangarView {
   }
 
   /** The hangar's assembled ships other than the active one (hangarView: singleton ships in the hangar). */
-  setDockedShips(ships: readonly { readonly itemID: number; readonly typeID: number; readonly groupID: number | null }[]): void {
+  /** The item of the ship about to be shown, so it keeps the dock it stands in. */
+  setActiveShipItem(itemID: number | null): void {
+    this.activeItemID = itemID;
+  }
+
+  /** The docks of the loaded hangar, its assignments forgotten when another hangar was loaded. */
+  private hangarDocks(hangar: THREE.Object3D): { small: THREE.Object3D[]; medium: THREE.Object3D[] } {
+    if (this.dockOfHangar !== this.loadedHangar) { this.dockOf.clear(); this.dockOfHangar = this.loadedHangar; }
+    return modularDocks(hangar);
+  }
+
+  /**
+   * ModularHangarShipBehaviour.PlaceShip's dock for the active ship: the dock it already stands in (_FindPLayerShipInADock),
+   * else a random empty dock of its size class (the first docking a random one), else a random dock of that size.
+   */
+  private activeDock(hangar: THREE.Object3D, kind: "small" | "medium" | "capital"): THREE.Object3D | undefined {
+    if (kind === "capital") return modularDock(hangar, kind);
+    const docks = this.hangarDocks(hangar);
+    const own = docks[kind].length ? docks[kind] : kind === "small" ? docks.medium : docks.small;
+    if (!own.length) return modularDock(hangar, kind);
+    const id = this.activeItemID;
+    const kept = id !== null ? this.dockOf.get(id) : undefined;
+    if (kept && own.includes(kept)) return kept;
+    // the docks of the hangar's other ships (a ship gone from the hangar holds none)
+    const present = new Set(this.dockedWanted.map((s) => s.itemID));
+    const taken = new Set([...this.dockOf].filter(([item]) => item !== id && present.has(item)).map(([, d]) => d));
+    const empty = own.filter((d) => !taken.has(d));
+    const dock = (empty.length ? empty : own)[Math.floor(Math.random() * (empty.length ? empty : own).length)]!;
+    if (id !== null) {
+      for (const [item, d] of this.dockOf) if (d === dock && item !== id) this.dockOf.delete(item);
+      this.dockOf.set(id, dock);
+    }
+    return dock;
+  }
+
+  setDockedShips(ships: readonly { readonly itemID: number; readonly typeID: number; readonly groupID: number | null }[], activeItemID?: number | null): void {
+    if (activeItemID !== undefined) this.activeItemID = activeItemID;
     this.dockedWanted = ships;
     void this.placeDockedShips();
   }
@@ -395,23 +438,33 @@ export class HangarView {
    */
   private async placeDockedShips(): Promise<void> {
     const hangar = this.hangar, playerDock = this.playerDock;
-    const key = hangar && playerDock ? `${this.loadedHangar}|${playerDock.uuid}|${this.dockedWanted.map((s) => s.itemID).join(",")}` : "";
+    const key = hangar && playerDock ? `${this.loadedHangar}|${playerDock.uuid}|${this.dockedWanted.map((s) => `${s.itemID}`).join(",")}` : "";
+    // a ship boarded but not yet placed: its dock is chosen first (show), then the others are laid out
+    if (playerDock && this.playerDockItem !== this.activeItemID) return;
     if (key === this.dockedKey) return;
     this.dockedKey = key;
     const run = ++this.dockedRun;
     this.docked.clear();
     if (!hangar || !playerDock) return;
     if (this.docked.parent !== this.scene) this.scene.add(this.docked);
-    const docks = modularDocks(hangar);
-    const free = { small: docks.small.filter((d) => d !== playerDock), medium: docks.medium.filter((d) => d !== playerDock) };
+    const docks = this.hangarDocks(hangar);
     const ships = [...this.dockedWanted];
     for (let i = ships.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ships[i], ships[j]] = [ships[j]!, ships[i]!]; }
     const placed: { ship: (typeof ships)[number]; dock: THREE.Object3D }[] = [];
+    const used = new Set<THREE.Object3D>([playerDock]);
+    // a ship already standing in a dock of its size stays there
+    for (const ship of ships) {
+      const kept = this.dockOf.get(ship.itemID);
+      const size = upwellDockKind(ship.groupID);
+      if (kept && !used.has(kept) && size !== "capital" && docks[size].includes(kept)) { used.add(kept); placed.push({ ship, dock: kept }); }
+    }
     for (const size of ["small", "medium"] as const) {
-      for (const ship of ships.filter((s) => upwellDockKind(s.groupID) === size)) {
-        const open = free[size];
+      for (const ship of ships.filter((s) => upwellDockKind(s.groupID) === size && !placed.some((p) => p.ship === s))) {
+        const open = docks[size].filter((d) => !used.has(d));
         if (!open.length) break;
-        const dock = open.splice(Math.floor(Math.random() * open.length), 1)[0]!;
+        const dock = open[Math.floor(Math.random() * open.length)]!;
+        used.add(dock);
+        this.dockOf.set(ship.itemID, dock);
         placed.push({ ship, dock });
       }
     }

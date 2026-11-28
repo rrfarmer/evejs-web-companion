@@ -1378,6 +1378,8 @@
         let stale = false;
         void Promise.all([typeData(), firstPartyMaterial]).then(([names, materialSetID]) => {
           if (stale) return;
+          // the ship shown keeps the Upwell dock it already stands in (PlaceShip's _FindPLayerShipInADock)
+          hangar.setActiveShipItem(shipID ?? null);
           if (structureID) {
             const shipGroup = status?.shipGroupID ?? names?.types[String(shipTypeID)]?.[1] ?? null;
             const security = knownSecurity ?? (solarSystemID === null ? null : flow?.systemSecurity(solarSystemID) ?? null);
@@ -1405,7 +1407,7 @@
           void session?.flow.loadInventory().catch(() => {});
         }
         hangar.setDockedShips(rows.filter((r) => r.categoryID === 6 && r.singleton && r.itemID !== shipID)
-          .map((r) => ({ itemID: r.itemID, typeID: r.typeID, groupID: r.groupID })));
+          .map((r) => ({ itemID: r.itemID, typeID: r.typeID, groupID: r.groupID })), shipID);
       });
       // its dust: the docked ship's dirt time, asked of the server as the client's hangar asks it
       $effect(() => {
