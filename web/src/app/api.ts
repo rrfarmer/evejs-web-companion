@@ -4370,7 +4370,7 @@ export async function getAcademyTravelConversation(options: ApiOptions = {}): Pr
 export async function getSystemStations(
   solarSystemID: number,
   options: ApiOptions = {},
-): Promise<{ readonly regionID: number | null; readonly stations: readonly { readonly stationID: number; readonly celestialIndex: number | null; readonly orbitIndex: number | null }[] }> {
+): Promise<{ readonly regionID: number | null; readonly factionID: number | null; readonly stations: readonly { readonly stationID: number; readonly celestialIndex: number | null; readonly orbitIndex: number | null }[] }> {
   const data = await getJson(`/api/map/system-stations/${solarSystemID}`, options);
   const orNull = (value: JsonValue | undefined): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
   const stations = (Array.isArray(data.stations) ? data.stations : []).flatMap((each) => {
@@ -4379,7 +4379,7 @@ export async function getSystemStations(
     const stationID = orNull(row.stationID);
     return stationID === null ? [] : [{ stationID, celestialIndex: orNull(row.celestialIndex), orbitIndex: orNull(row.orbitIndex) }];
   });
-  return { regionID: orNull(data.regionID), stations };
+  return { regionID: orNull(data.regionID), factionID: orNull(data.factionID), stations };
 }
 
 /** A type's facts from the client's types record (GET /api/client-data/type-meta). */

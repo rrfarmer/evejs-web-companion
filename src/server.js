@@ -14116,7 +14116,8 @@ app.get("/api/map/system-stations/:id", requireAuth, async (req, res, next) => {
       return;
     }
     const system = staticData.getSolarSystem(id);
-    res.json({ ok: true, regionID: system && Number(system.regionID) > 0 ? Number(system.regionID) : null, stations: staticData.getSystemStations(id) });
+    res.json({ ok: true, regionID: system && Number(system.regionID) > 0 ? Number(system.regionID) : null,
+      factionID: system && Number(system.factionID) > 0 ? Number(system.factionID) : null, stations: staticData.getSystemStations(id) });
   } catch (error) {
     next(error);
   }

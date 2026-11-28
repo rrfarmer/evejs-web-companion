@@ -27617,6 +27617,88 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       "This ship cannot dock in this structure again. Undock anyway?", "yesno");
   }
 
+  /**
+   * askForUndock.IsOkToBoardWithModulesLackingSkills: unless suppressed, a ship with a fitted module (a module or
+   * structure module in a fitting slot, rigs aside) whose skills the pilot is short of (GetMissingSkills) asks
+   * AskUndockWithModulesLackingSkill, kept answer Yes.
+   */
+  async function okToUndockWithModulesLackingSkills(): Promise<boolean> {
+    const allInfo = store.dogma.get().allInfo;
+    const shipID = store.fitting.get().activeShipID;
+    if (!allInfo || shipID === null) return true;
+    const fitted = allInfo.ships.flatMap((item) => item.typeID !== null && item.flagID !== null && !item.sublocation && Number(item.locationID) === shipID &&
+      (item.categoryID === 7 || item.categoryID === 66) && isFittingFlag(item.flagID) && !(item.flagID >= 92 && item.flagID <= 99) ? [item.typeID] : []);
+    if (!fitted.length) return true;
+    const needs = await api.getRequiredSkills([...new Set(fitted)], callOptions).catch(() => null);
+    if (!needs?.available) return true;
+    const mine = skillLevelsOf(await bridgeAsk("skillHandler", "GetSkills", []));
+    if (!fitted.some((typeID) => (needs.order[typeID] ?? []).length > 0 && missingSkills(typeID, needs.order, mine).size > 0)) return true;
+    return askDialog("AskUndockWithModulesLackingSkill", { type: "dict", entries: [] },
+      "Some of your fitted modules require skills you do not have. Undock anyway?", "yesno", { suppressAnswer: "yes" });
+  }
+
+  /** facwarCommon _ALL_ENEMIES_BY_FACTION_ID: the occupation enemies and the insurgency's pirate enemies. */
+  const FW_COMBAT_ENEMIES: Readonly<Record<number, readonly number[]>> = {
+    500003: [500002, 500011], 500002: [500003, 500011], 500001: [500004, 500010], 500004: [500001, 500010],
+    500011: [500003, 500002], 500010: [500001, 500004],
+  };
+
+  /**
+   * undockQuestions.IsOkToUndockInHighSecIfMilitiaMember: a militia member docked in high security (facWarSvc
+   * CheckForSafeSystem: not low security or lower, an NPC owner with a faction, the system's faction a combat enemy)
+   * is asked FacWarWarningUndock with OK and Cancel.
+   */
+  async function okToUndockInHighSecIfMilitiaMember(stationID: number | null, structureID: number | null, systemID: number | null): Promise<boolean> {
+    const warFactionID = store.station.get().online?.warFactionID ?? null;
+    if (!warFactionID || systemID === null || (stationID === null && structureID === null)) return true;
+    const security = await undockSecurityClass(systemID);
+    if (security === null || security < SECURITY_CLASS.high) return true;
+    const station = stationID !== null ? await api.loadStationStatic(stationID, callOptions).catch(() => null) : null;
+    if (stationID !== null) {
+      if (!station) return true;
+      const ownerID = station.ownerID ?? null;
+      if (ownerID !== null && isNpcCorporation(ownerID) && !(station.ownerFactionID ?? null)) return true;
+    }
+    const systemFactionID = station?.systemFactionID ?? (await api.getSystemStations(systemID, callOptions).catch(() => null))?.factionID ?? null;
+    if (systemFactionID === null || !(FW_COMBAT_ENEMIES[warFactionID] ?? []).includes(systemFactionID)) return true;
+    return askDialog("FacWarWarningUndock", { type: "dict", entries: [] },
+      "You are a militia member undocking in high security space of an enemy faction. Its police will attack you.", "okcancel");
+  }
+
+  /**
+   * undockQuestions.IsOkToUndockStandingsRestriction: at an NPC station, get_station_standings_restriction for docking
+   * (stationServiceDocking 22): the station's owner, then its system's faction, each where the client's table asks a
+   * standing for docking and the pilot's (GetStandingWithSkillBonus, both rounded to two places) is below it; the
+   * error's values fill AskUndockStandingsRestriction, Yes and No.
+   */
+  async function okToUndockStandingsRestriction(stationID: number | null): Promise<boolean> {
+    if (stationID === null) return true;
+    const station = await api.loadStationStatic(stationID, callOptions).catch(() => null);
+    const table = await (stationStandingsRestrictionsRead ??= api.loadStationStandingsRestrictions(callOptions).catch((error: unknown) => { stationStandingsRestrictionsRead = null; throw error; })).catch(() => null);
+    const me = store.station.get().online?.characterID ?? null;
+    if (!station || !table || me === null) return true;
+    const owners = [station.ownerID ?? null, station.systemFactionID ?? null].filter((id): id is number => id !== null && table[String(id)]?.["22"] !== undefined);
+    if (!owners.length) return true;
+    await Promise.all([
+      store.standings.get().char === null ? loadStandings().catch(() => undefined) : Promise.resolve(),
+      store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
+    ]);
+    const standings = new Map((store.standings.get().char ?? []).map((row) => [row.fromID, row.standing]));
+    const levels = new Map((store.skills.get().skills ?? []).map((skill) => [skill.typeID, skill.level]));
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    for (const fromID of owners) {
+      const factionID = fromID >= 500000 && fromID < 1000000 ? fromID : station.ownerFactionID ?? null;
+      const current = round2(standingWithSkillBonus(fromID, factionID, standings, (typeID) => levels.get(typeID) ?? 0));
+      const required = round2(table[String(fromID)]?.["22"] ?? 0);
+      if (current >= required) continue;
+      await resolveNamesNow([{ kind: "owner", id: fromID }]).catch(() => {});
+      const name = nameCache.get(nameKey("owner", fromID)) ?? "";
+      return askDialog("AskUndockStandingsRestriction", { type: "dict", entries: [["from_id", fromID], ["to_id", me], ["current_standing", current], ["required_standing", required]] },
+        `Your standing${name ? ` with ${name}` : ""} (${current}) is below the ${required} this station asks for docking. You will not be able to dock here again. Undock anyway?`, "yesno");
+    }
+    return true;
+  }
+
   /** undockQuestions.IsOkToUndockInHighSecWhileAtWar: in effective high security, at war or in a militia, ask. */
   async function okToUndockInHighSecWhileAtWar(systemID: number | null): Promise<boolean> {
     const security = await undockSecurityClass(systemID);
@@ -43164,8 +43246,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const undockStructure = store.station.get().online?.structureID ?? null;
       if (!await okToUndockFromUnfriendlyStructure(undockStructure)) return;
       if (!await okToUndockInHighSecWhileAtWar(undockSystem)) return;
+      if (!await okToUndockWithModulesLackingSkills()) return;
       if (!await okToUndockWithCrimewatchTimers(undockSystem)) return;
       if (!await okToUndockFromStructureInShipThatCannotRedock(undockStructure)) return;
+      if (!await okToUndockInHighSecIfMilitiaMember(undockStation, undockStructure, undockSystem)) return;
+      if (!await okToUndockStandingsRestriction(undockStation)) return;
       if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
