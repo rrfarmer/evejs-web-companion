@@ -735,6 +735,18 @@
         {/if}
       </div>
     {/each}
+    {#if conversation.adminOptions?.length}
+      <!-- GetAdminHTML: one link after a break, or an ordered list of them -->
+      {#snippet adminLink(option: { readonly actionID: number; readonly text: string })}
+        <a href={`localsvc:method=AgentDoAction&agentID=${conversationOwner}&actionID=${option.actionID}`} class="agent-admin-option"
+          onclick={event => { event.preventDefault(); if (!busy) run(() => flow.chooseAction(conversationOwner as number, { actionID: option.actionID, buttonType: 0, label: plainText(option.text) })); }}><LabelText markup={option.text} /></a>
+      {/snippet}
+      {#if conversation.adminOptions.length === 1}
+        <div class="agent-admin-options">{@render adminLink(conversation.adminOptions[0]!)}</div>
+      {:else}
+        <ol class="agent-admin-options">{#each conversation.adminOptions as option (option.actionID)}<li>{@render adminLink(option)}</li>{/each}</ol>
+      {/if}
+    {/if}
     {#if !standalone}<p class="controls">
       {#each conversation.actions.filter(action => action.buttonType > 0) as action (action.actionID)}
         <button

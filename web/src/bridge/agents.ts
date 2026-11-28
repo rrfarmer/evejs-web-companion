@@ -208,10 +208,14 @@ export function decodeConversation(result: JsonValue): AgentConversation {
     }
   }
   const briefingChoices: AgentBriefingChoice[] = [];
+  // agentDialogueWindow._GetAdminOptions: an action whose data is a string is an administrative link, its text the
+  // string, drawn after everything else (GetAdminHTML).
+  const adminOptions: { readonly actionID: number; readonly text: string }[] = [];
   const actions: AgentAction[] = seqItems(inner[1]).map((entry) => {
     const items = seqItems(entry);
     const actionID = toNumber(items[0]) ?? 0;
     const data = items[1];
+    if (typeof data === "string") adminOptions.push({ actionID, text: data });
     if (dictEntries(data).length > 0) {
       const briefing = readDict(data, "Mission Briefing ID");
       briefingChoices.push({
@@ -236,6 +240,7 @@ export function decodeConversation(result: JsonValue): AgentConversation {
     // (agentDialogueWindow.GetBriefingHTML: type(actionData) == dict).
     specialInteractions: briefingChoices.length > 0,
     ...(briefingChoices.length > 0 ? { briefingChoices } : {}),
+    ...(adminOptions.length > 0 ? { adminOptions } : {}),
     lastActionInfo: {
       missionCompleted: toBoolOrNull(readDict(lastActionInfo, "missionCompleted")),
       missionDeclined: toBoolOrNull(readDict(lastActionInfo, "missionDeclined")),

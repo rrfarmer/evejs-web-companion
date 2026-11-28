@@ -1411,6 +1411,8 @@ export interface AgentConversation {
    */
   readonly specialInteractions?: boolean;
   readonly briefingChoices?: readonly AgentBriefingChoice[];
+  /** The administrative links (agentDialogueWindow._GetAdminOptions: actions whose data is a string), in wire order. */
+  readonly adminOptions?: readonly { readonly actionID: number; readonly text: string }[];
   readonly lastActionInfo: AgentLastActionInfo;
 }
 
