@@ -6472,6 +6472,10 @@
   .fly-map :global(.star-map-filter-legend span) { margin-right: 8px; }
   .fly-map :global(.star-map-security-legend) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 260px; }
   .fly-map :global(.star-map-security-legend[hidden]) { display: none; }
+  /* COLOR_RANGE_SUNSET: #FFB837 to #FF0000 */
+  .fly-map :global(.star-map-heat-legend) { display: flex; align-items: center; gap: 6px; }
+  .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }
+  .fly-map :global(.star-map-heat-bar) { width: 90px; height: 8px; background: linear-gradient(90deg, #ffb837, #ff0000); }
   .fly-map :global(.star-map-security-entry) { display: inline-flex; align-items: center; gap: 3px; }
   .fly-map :global(.star-map-security-entry)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
   /* MapViewFilterNav: CATEGORY_WIDTH_EXPANDED 88, CATEGORY_HEIGHT_EXPANDED 44, FILTER_SELECTION_WIDTH 600, FILTER_ENTRY_HEIGHT 24 */

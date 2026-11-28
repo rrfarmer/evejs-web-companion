@@ -108,7 +108,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
-import type { StarMapActivity, StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { heatmapRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -363,6 +363,8 @@ export class StarMap {
   private starColors: THREE.InstancedBufferAttribute | null = null;
   /** Each system's region, from the map's own rows. */
   private readonly regionOf = new Map<number, number>();
+  /** A heatmap filter's sizes and colors by system (heatmapRows), while one is shown. */
+  private heat: Map<number, { size: number; rgb: [number, number, number] }> | null = null;
   private starSizes: THREE.InstancedBufferAttribute | null = null;
   private colorMode: StarMapColorMode = "empire";
   private readonly activity = new Map<number, StarMapActivity>();
@@ -983,6 +985,7 @@ export class StarMap {
     if (this.colorMode === "ore") return row.dungeonNameIDs ? ORE_PRECISE : ORE_PROJECTED;
     // MapFilterAvoidance: mapFilterConst COLOR_RED
     if (this.colorMode === "avoidance") return [1, 0, 0];
+    if (this.colorMode === "stationcount") return this.heat?.get(systemID)?.rgb ?? NEUTRAL;
     if (this.colorMode === "phased") return PHASED;
     return line ? CONVOY_LINE : CONVOY_STAR;
   }
@@ -996,6 +999,7 @@ export class StarMap {
       if (this.positions.has(row.systemID)) this.activity.set(row.systemID, row);
     }
     const colors = this.starColors, sizes = this.starSizes;
+    this.heat = mode === "stationcount" ? heatmapRows([...this.activity.values()]).entries : null;
     this.data.systems.forEach(([id, , , , factionID], i) => {
       // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);
       // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected
@@ -1003,7 +1007,9 @@ export class StarMap {
         : mode === "region" ? this.regionColour(id) : this.activityColor(id);
       const affected = mode === "empire" ? factionID !== 0 : mode === "security" || mode === "region" ? true : this.activity.has(id);
       colors.setXYZ(i, r, g, b);
-      sizes.setX(i, affected ? (mode === "convoys" ? 120 : STAR_SIZE_FACTION) : STAR_SIZE_UNIMPORTANT);
+      const heat = this.heat?.get(id);
+      // BaseMapFilterHeatmap.GetStarSizeAffected: STAR_SIZE_AFFECTED x the entry's size factor
+      sizes.setX(i, heat ? 60 * heat.size : affected ? (mode === "convoys" ? 120 : STAR_SIZE_FACTION) : STAR_SIZE_UNIMPORTANT);
     });
     colors.needsUpdate = sizes.needsUpdate = true;
     this.lineEnds.forEach((_, i) => this.writeLine(i));
@@ -1012,7 +1018,7 @@ export class StarMap {
     this.activityLabels = [];
     this.activityPins = [];
     this.activityClusters.clear();
-    if (mode !== "empire" && mode !== "security" && mode !== "region" && mode !== "avoidance") for (const row of this.activity.values()) {
+    if (mode !== "empire" && mode !== "security" && mode !== "region" && mode !== "avoidance" && mode !== "stationcount") for (const row of this.activity.values()) {
       const button = document.createElement("button");
       button.className = "star-map-activity-marker";
       button.dataset.systemId = String(row.systemID);
@@ -1075,7 +1081,8 @@ export class StarMap {
   }
 
   private placeActivityMarkers(project: (at: THREE.Vector3) => { x: number; y: number } | null, w: number, h: number): void {
-    if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region" || this.colorMode === "avoidance") return;
+    if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region" || this.colorMode === "avoidance" ||
+      this.colorMode === "stationcount") return;
     const eye = this.camera.position;
     const cameraDistance = eye.distanceTo(this.controls.target);
     const zoom = mapZoomValue(cameraDistance, this.controls.minDistance, this.controls.maxDistance);

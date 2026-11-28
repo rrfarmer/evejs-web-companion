@@ -1,7 +1,7 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { heatmapRows, MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -78,7 +78,13 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const agency = document.createElement("button");
   // agencyNew.contentGroups.contentGroupConst.contentGroupSeasons
   agency.onclick = () => openAgencyGroup(34);
-  controls.append(label, legend, securityLegend, avoidanceLegend, status, agency);
+  // HeatmapLegendDefinition: its label over the color range from the minimum to the maximum
+  const heatLegend = document.createElement("div");
+  heatLegend.className = "star-map-heat-legend";
+  const heatCaption = document.createElement("span"), heatMin = document.createElement("span"), heatBar = document.createElement("span"), heatMax = document.createElement("span");
+  heatBar.className = "star-map-heat-bar";
+  heatLegend.append(heatCaption, heatMin, heatBar, heatMax);
+  controls.append(label, legend, securityLegend, avoidanceLegend, heatLegend, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -161,6 +167,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   }
 
   let mode: StarMapColorMode = "empire";
+  let heatRange: { min: number; max: number } | null = null;
   let request = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let phasedSystems = "";
@@ -178,6 +185,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
+    heatLegend.hidden = mode !== "stationcount" || state === "loading" || state === "error";
+    heatCaption.textContent = word(MAP_COLOR_MODES.stationcount.label, MAP_COLOR_MODES.stationcount.fallback);
+    heatMin.textContent = heatRange ? String(heatRange.min) : "";
+    heatMax.textContent = heatRange ? String(heatRange.max) : "";
     avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
     avoided.textContent = word(AVOIDED, "Avoided");
     notAvoided.textContent = word(NOT_AVOIDED, "Not avoided");
@@ -220,6 +231,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       } else {
         map.setColorMode(selected, systems, homeSystemID);
       }
+      heatRange = selected === "stationcount" ? heatmapRows(systems) : null;
       state = systems.length ? "idle" : "empty";
       error = "";
     } catch (cause) {

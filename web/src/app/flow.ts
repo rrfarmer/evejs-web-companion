@@ -25534,6 +25534,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterStationCount: the map service's station count of each system with stations
+    if (mode === "stationcount") {
+      const answer = await bridgeAsk("map", "GetStationCount", []);
+      const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+      const systems = items.flatMap((pair) => {
+        const parts = isListValue(pair) ? pair.items : Array.isArray(pair) ? pair : (pair as { items?: unknown[] } | null)?.items ?? [];
+        const systemID = Number(parts[0]), count = Number(parts[1]);
+        return Number.isSafeInteger(systemID) && systemID > 0 && count > 0 ? [{ systemID, count }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
     if (mode === "phased") {
       const ids = await api.loadPhasedFieldSystems(callOptions);
       return { systems: ids.map(systemID => ({ systemID, count: 1 })), homeSystemID: null };
