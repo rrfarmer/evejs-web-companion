@@ -25,6 +25,22 @@ try:
     result = {'character': session.charid, 'station': session.stationid, 'corporation': corp,
               'alliance': alliance, 'reopened': window.get_selected_panel_id(),
               'saved': [setting.get() for setting in settings_to_restore]}
+    if globals().get('role_reset', False):
+        ui = sm.GetService('corpui')
+        before = window
+        before.Maximize()
+        change = {'corprole': (session.corprole, 0)}
+        previous_visibility = getattr(ui, 'wasVisible', 0)
+        try:
+            ui.DoSessionChanging(False, session, change)
+            visible = bool(ui.wasVisible)
+            ui.OnSessionChanged(False, session, change)
+            window = CorporationWindow.GetIfOpen()
+            result['role_reset'] = {'was_visible': visible, 'old_destroyed': bool(before.destroyed),
+                                    'replaced': window is not None and window is not before,
+                                    'panel': window.get_selected_panel_id() if window is not None else None}
+        finally:
+            ui.wasVisible = previous_visibility
 finally:
     if window is not None and not window.destroyed:
         window.Close()

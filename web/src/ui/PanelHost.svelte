@@ -424,7 +424,10 @@
   <CharacterSheet {store} {flow} expanded={characterSheetExpanded} onExpansionChange={onCharacterSheetExpansionChange}
     {vaultStoreActions} />
 {:else if tab === "corporation"}
-  <CorporationWindow {store} {flow} openMail={() => onOpen?.("mail")} openWatchlist={() => onOpen?.("watchlist")} openPaintTool={() => onOpen?.("paintTool")} />
+  {@const pilot = $stationSlice.online}
+  {#key `${pilot?.characterID}:${pilot?.corporationID}:${pilot?.allianceID}:${pilot?.corpRole}`}
+    <CorporationWindow {store} {flow} openMail={() => onOpen?.("mail")} openWatchlist={() => onOpen?.("watchlist")} openPaintTool={() => onOpen?.("paintTool")} />
+  {/key}
 {:else if tab === "memberDetails"}
   {#key $memberDetails?.characterID}<CorporationMemberDetails {store} {flow} {onClose} />{/key}
 {:else if tab === "medalDesigner"}
