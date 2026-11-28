@@ -25527,6 +25527,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return convoyActivities(results);
   }
 
+  const CORP_ASSET_SCALARS: Partial<Record<StarMapActivityMode, string>> = { corpimpounded: "impounded", corpproperty: "property", corpdeliveries: "deliveries", corpwraps: "assetwraps" };
   async function starMapActivity(mode: StarMapActivityMode) {
     // MapFilterAvoidance: clientPathfinderService.GetExpandedAvoidanceItems, the kept list (autopilot_avoidance2)
     // with its constellations and regions as their systems, whether or not avoidance is on
@@ -25534,6 +25535,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const graph = await loadRouteGraph();
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
+    // _MapFilterCorpAssets and MapFilterCorpOffices: corpmgr.GetAssetInventory(session.corpid, which), each system its
+    // count of stations (the rows grouped by system, then by locationID); a row's system is its station's
+    // (GetStationStaticInfo; the locationID itself where it is no station), the offices' their solarsystemID
+    const corpWhich = HEATMAP_MODES[mode]?.corpAssets ?? CORP_ASSET_SCALARS[mode];
+    if (corpWhich !== undefined) {
+      const corporationID = store.station.get().online?.corporationID ?? null;
+      if (corporationID === null) throw new Error("The pilot's corporation is not known.");
+      const answer = await bridgeAsk("corpmgr", "GetAssetInventory", [corporationID, corpWhich]);
+      const rows = answer && typeof answer === "object" && !Array.isArray(answer) && "list" in answer && Array.isArray(answer.list) ? answer.list as readonly JsonValue[] : readRowsetRows(answer) as readonly JsonValue[];
+      const stationSystems = new Map<number, number>();
+      if (corpWhich !== "offices" && rows.length) for (const row of readRowsetRows(await bridgeAsk("map", "GetStationInfo", []))) stationSystems.set(Number(row.stationID), Number(row.solarSystemID));
+      const stations = new Map<number, Set<number>>();
+      for (const row of rows) {
+        const locationID = Number(unwrapLong(readRowField(row, "locationID")) ?? readRowField(row, "locationID"));
+        const systemID = corpWhich === "offices" ? Number(unwrapLong(readRowField(row, "solarsystemID")) ?? readRowField(row, "solarsystemID")) : stationSystems.get(locationID) ?? locationID;
+        if (!Number.isSafeInteger(systemID) || systemID <= 0) continue;
+        if (!stations.has(systemID)) stations.set(systemID, new Set());
+        stations.get(systemID)!.add(locationID);
+      }
+      return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
     }
     // MapFilterMyColonies: planetSvc.GetMyPlanets (planetMgr.GetPlanetsForChar), each colony counted in its system
     if (mode === "colonies") {

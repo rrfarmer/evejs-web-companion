@@ -58,6 +58,12 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // the corporation asset filters over corpmgr.GetAssetInventory(corpid, which) (mapFilterCorpAssets)
+  corpoffices: { label: "UI/Map/MapPallet/cbStarsCorpOffices", fallback: "Offices", group: null },
+  corpimpounded: { label: "UI/Map/MapPallet/cbStarsCorpImpounded", fallback: "Impounded", group: null },
+  corpproperty: { label: "UI/Map/MapPallet/cbStarsCorpProperty", fallback: "Property", group: null },
+  corpdeliveries: { label: "UI/Map/MapPallet/cbStarsCorpDeliveries", fallback: "Deliveries", group: null },
+  corpwraps: { label: "UI/Corporations/Assets/AssetSafety", fallback: "Asset Safety", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -99,6 +105,8 @@ export interface HeatmapSettings {
   readonly jobsActivity?: number | null;
   /** the map's static planets: each system's planets of this type (mapViewData planetCountByType). */
   readonly planetType?: number;
+  /** corpmgr.GetAssetInventory(corpid, which): each system's stations holding the corporation's things of the kind. */
+  readonly corpAssets?: string;
   /** map.GetMyExtraMapInfo: each solar system's corporation members (rows of characterID and locationID). */
   readonly corpMembers?: boolean;
   /** mapSvc.GetInfoOnPilotsBySolarSystemIDs: each system's pilots in space or docked. */
@@ -117,6 +125,8 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   stationcount: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear" },
   // _MapFilterNumPilots: 1 to 500, logarithmic, SUNSET
   pilotsspace: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", pilots: "space" },
+  // MapFilterCorpOffices: 1 to 50, linear
+  corpoffices: { minAmount: 1, maxAmount: 50, useDataSet: false, scaling: "linear", corpAssets: "offices" },
   // MapFilterMyCorpMembers: 1 to 500, logarithmic
   corpmembers: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", corpMembers: true },
   pilotsdocked: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", pilots: "docked" },
@@ -309,7 +319,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
