@@ -84,6 +84,21 @@ export type ShipDamageState = readonly [number, number, number];
 
 /** How many of a hangar's point lights are lit (the nearest to the ship): three's forward renderer pays for each. */
 
+/**
+ * ModularHangarShipBehaviour.GetShipOffset and _ConfigureShipTransform's display offset, in the ship's dock frame as
+ * the scene has it (client z mirrored): the platform placement offset of its size class from the hull's local box
+ * (height |min x|, width |min z| in client axes) plus the hull's one display_offset locator, where it has exactly one.
+ */
+function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium"): THREE.Vector3 {
+  const local = new THREE.Box3().setFromObject(hull);
+  const height = Math.abs(local.min.x), width = Math.abs(local.max.z);
+  // SMALL_PLATFORM_SHIP_PLACEMENT_OFFSET (0, 0.5, 0, 0.75), MEDIUM_PLATFORM_SHIP_PLACEMENT_OFFSET (-100, 0.6, 120, 1)
+  const [z0, zw, y0, yh] = kind === "small" ? [0, 0.5, 0, 0.75] : [-100, 0.6, 120, 1];
+  const set = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset;
+  const display = set?.length === 1 ? set[0] : undefined;
+  return new THREE.Vector3(display?.[0] ?? 0, y0 + yh * height + (display?.[1] ?? 0), -(z0 + zw * width + (display?.[2] ?? 0)));
+}
+
 export class HangarView {
   readonly root = document.createElement("div");
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -295,6 +310,8 @@ export class HangarView {
       capitalOffset.set(display?.[0] ?? 0, display?.[1] ?? 0, 2 * Math.abs(local.max.z) - (display?.[2] ?? 0));
     }
     this.playerDock = dock && !this.capitalCamera ? dock : null;
+    // a small or medium dock: the platform placement and display offsets, turned with the dock
+    if (dock && !this.capitalCamera) capitalOffset.copy(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small"));
     if (dock) dock.getWorldQuaternion(model.quaternion);
     else model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);
@@ -403,8 +420,10 @@ export class HangarView {
       if (!model || run !== this.dockedRun) return;
       setThrust(model, 0);
       if (this.dirt !== null) setDirtLevel(model, this.dirt);
+      const lod = model.getObjectByProperty("type", "LOD") as THREE.LOD | undefined;
+      const offset = dockShipOffset(model, lod?.levels[0]?.object ?? model, upwellDockKind(ship.groupID) === "medium" ? "medium" : "small");
       dock.getWorldQuaternion(model.quaternion);
-      dock.getWorldPosition(model.position);
+      dock.getWorldPosition(model.position).add(offset.applyQuaternion(model.quaternion));
       model.userData.dockedItemID = ship.itemID;
       this.docked.add(model);
     }));

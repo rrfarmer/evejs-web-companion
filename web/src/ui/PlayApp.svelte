@@ -1394,9 +1394,16 @@
       });
       // the hangar's other assembled ships, in the modular hangar's free docks (hangarView REPLACE_UPDATE: the
       // hangar's singleton ships, populateDocksWithInventoryShips)
+      let dockedInventoryAsked: number | null = null;
       $effect(() => {
         const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID ?? null;
         const rows = $inventory?.hangar.rows ?? [];
+        // the client's hangar reads its inventory cache: docked at a structure, the hangar is read once if unread
+        const structureID = $station?.online?.structureID ?? null;
+        if (structureID !== null && dockedInventoryAsked !== structureID && (!$inventory?.loaded || $inventory?.structureID !== structureID)) {
+          dockedInventoryAsked = structureID;
+          void session?.flow.loadInventory().catch(() => {});
+        }
         hangar.setDockedShips(rows.filter((r) => r.categoryID === 6 && r.singleton && r.itemID !== shipID)
           .map((r) => ({ itemID: r.itemID, typeID: r.typeID, groupID: r.groupID })));
       });
