@@ -257,7 +257,7 @@ import {
   type AssetSearchNames,
   type AssetSearchOption,
 } from "../bridge/assetSearch.ts";
-import { isLowSecOrLower, shownSecurity, type SecurityClass } from "../bridge/systemSecurity.ts";
+import { isLowSecOrLower, pseudoSecurity, securityClass, SECURITY_CLASS, shownSecurity, type SecurityClass } from "../bridge/systemSecurity.ts";
 import { duelChallengeOf, startDuelChallenge, respondToDuelChallenge, type DuelInvitation } from "../bridge/duel.ts";
 import { failsTheReading, failureCode, type Ask } from "../bridge/ask.ts";
 import { createCameraTaskReporter, type CameraTaskEvent } from "../bridge/cameraTasks.ts";
@@ -498,7 +498,7 @@ import { COMMAND_CENTER_UPGRADES_SKILL, type CommandCenterUpgradeQuote } from ".
 import { abandonmentBasis, COMMAND_CENTER_BAYS, deploymentLocationError, findCommandCenterSource, INTERPLANETARY_CONSOLIDATION,
   localPlanetSurface, OMNIPOTENT, type CommandCenterPlacement, type CommandCenterQuote } from "../bridge/planetDeployment.ts";
 import { exportColonyTemplate, planColonyTemplate, planetCommandCenterType, type ColonyTemplate, type ColonyTemplateRules, type TemplatePlacement, type TemplateRotation } from "../bridge/colonyTemplate.ts";
-import { filetimeToUnixMs } from "../bridge/activity.ts";
+import { filetimeToUnixMs, unixMsToFiletime } from "../bridge/activity.ts";
 import { readWormholePolarization, type WormholePolarization } from "../play/wormholePolarization.ts";
 import { autoTargetBackNow } from "../ui/autoTargetBack.ts";
 import { extractorReroute, factoryInputTypeIDs, type ExtractorReroute } from "../bridge/colonyRoutes.ts";
@@ -27558,6 +27558,67 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * mission with an objective.source spot at this station is checked with agents.CheckCourierCargo (the first transport
    * objective's cargo hasCargo, False without one); the first that lacks it asks CourierUndockMissingCargo, Yes undocking.
    */
+  /** securitySvc.get_modified_security_class for the system (the level it was made with: no server modification is known). */
+  async function undockSecurityClass(systemID: number | null): Promise<number | null> {
+    if (systemID === null) return null;
+    const level = (await loadRouteGraph().catch(() => null))?.security(systemID) ?? null;
+    return level === null ? null : securityClass(pseudoSecurity(level));
+  }
+
+  /**
+   * war_cso.IsPlayerCurrentlyAtWarOrInFW: a militia member, or the alliance (else the corporation) in a war of
+   * warRegistry.GetWars that is past its spool-up and not finished (an ally only while its own row is active).
+   */
+  async function playerAtWarOrInFW(): Promise<boolean> {
+    const online = store.station.get().online;
+    if (online?.warFactionID) return true;
+    const ownerID = online?.allianceID || online?.corporationID;
+    if (!ownerID) return false;
+    const now = unixMsToFiletime(serverNow());
+    for (const war of decodeWars(await bridgeAsk("warRegistry", "GetWars", [ownerID]))) {
+      if (war.timeStarted !== null && now < war.timeStarted) continue;
+      if (war.timeFinished !== null && war.timeFinished < now) continue;
+      if (ownerID !== war.declaredByID && ownerID !== war.againstID) {
+        const ally = war.allies.find(row => row.allyID === ownerID);
+        if (ally && ((ally.timeStarted !== null && ally.timeStarted > now) || (ally.timeFinished !== null && ally.timeFinished < now))) continue;
+      }
+      if (war.timeFinished === null || (war.timeStarted !== null && war.timeStarted < now && now < war.timeFinished)) return true;
+    }
+    return false;
+  }
+
+  /** undockQuestions.IsOkToUndockInHighSecWhileAtWar: in effective high security, at war or in a militia, ask. */
+  async function okToUndockInHighSecWhileAtWar(systemID: number | null): Promise<boolean> {
+    const security = await undockSecurityClass(systemID);
+    if (security === null || security < SECURITY_CLASS.high) return true;
+    if (!await playerAtWarOrInFW()) return true;
+    return askDialog("AskUndockInHighSecWhileAtWar", { type: "dict", entries: [] },
+      "You are at war. Are you sure you want to undock into high security space?", "yesno");
+  }
+
+  /**
+   * undockQuestions.IsOkToUndockWithCrimewatchTimers: a criminal (the system's criminal flags) in high security is
+   * asked UndockCriminalConfirm; otherwise, in low security or higher, any engagement asks UndockAggressionConfirm,
+   * whose kept answer is Yes.
+   */
+  async function okToUndockWithCrimewatchTimers(systemID: number | null): Promise<boolean> {
+    const security = await undockSecurityClass(systemID);
+    if (security === null) return true;
+    await loadCrimewatch().catch(() => {});
+    const states = store.flight.get().crimewatch?.states ?? null;
+    const me = store.station.get().online?.characterID ?? null;
+    if (!states || me === null) return true;
+    if (states.criminals.members.some(id => Number(id) === me) && security >= SECURITY_CLASS.high) {
+      return askDialog("UndockCriminalConfirm", { type: "dict", entries: [] },
+        "You are a criminal. Undocking into high security space will make you a target. Undock anyway?", "yesno");
+    }
+    if (security >= SECURITY_CLASS.low && states.engagements.length) {
+      return askDialog("UndockAggressionConfirm", { type: "dict", entries: [] },
+        "You are engaged with other pilots. Undock anyway?", "yesno", { suppressAnswer: "yes" });
+    }
+    return true;
+  }
+
   async function okToUndockWithMissingCargo(stationID: number): Promise<boolean> {
     const journal = decodeJournal(await readJournal(bridgeAsk));
     store.apply({ type: "agents/journal", journal });
@@ -43068,6 +43129,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       requireAutomationReady();
       // undockingSvc.ExitDockableLocation: IsOkToUndockWithMissingCargo before the undock call (session.stationid only)
       const undockStation = store.station.get().online?.stationID ?? null;
+      // undockQuestions.IsOkToUndock, in the client's order, for the questions the page can answer
+      const undockSystem = store.station.get().online?.solarSystemID ?? null;
+      if (!await okToUndockInHighSecWhileAtWar(undockSystem)) return;
+      if (!await okToUndockWithCrimewatchTimers(undockSystem)) return;
       if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
