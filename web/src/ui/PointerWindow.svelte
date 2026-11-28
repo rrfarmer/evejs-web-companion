@@ -6,7 +6,7 @@
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { onShortcutsChanged, shortcutOf } from "../play/shortcutKeys.ts";
   import { dragUiPointer, STATION_POINTERS, UI_POINTER_COMMAND, UI_POINTER_DRAG_TYPE, visiblePointerTarget, type UiPointerTarget } from "../play/uiPointer.ts";
-  import { AGENCY_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
+  import { AGENCY_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { portal } from "./portal.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -17,7 +17,7 @@
     notSet: "UI/Help/ShortcutNotSet", highlights: "UI/Help/PointerWndShowHighlights",
     highlightHint: "UI/Help/PointerWndShowHighlightsDesc", filter: "UI/Inventory/Filter",
     favorites: "UI/HelpPointers/Wnd/FavoriteGroup", neocom: "UI/Help/PointerWndNeocomHeader",
-    interface: "UI/Help/PointerWndUiElements", agency: "UI/Help/PointerAgencyElements", skillPlans: "UI/Help/PointerWndSkillPlans",
+    interface: "UI/Help/PointerWndUiElements", agency: "UI/Help/PointerAgencyElements", selectedItem: "UI/Help/PointerWndSelectedItemHeader", skillPlans: "UI/Help/PointerWndSkillPlans",
     station: "UI/Help/PointerWndStationServices", empty: "UI/Common/NothingFound",
     point: "UI/Help/PointerWndPointTo", missing: "UI/Help/PointerWndNotOnScreen",
     add: "UI/HelpPointers/Wnd/AddToFavoriteRoot", remove: "UI/HelpPointers/Wnd/RemoveFromGroup",
@@ -70,6 +70,7 @@
   const showFavorites = $derived(!needle || rootEntries.length > 0 || folders.length > 0);
   const groups = $derived([
     { id: "neocom", label: label("neocom", "Neocom"), entries: NEOCOM_POINTERS },
+    { id: "selectedItem", label: label("selectedItem", "Selected Item"), entries: SELECTED_ITEM_POINTERS },
     { id: "interface", label: label("interface", "User Interface Elements"), entries: INTERFACE_POINTERS },
     // pointerToolUtil.GetFilteredScrollList: the Agency group follows User Interface Elements
     { id: "agency", label: label("agency", "Agency"), entries: AGENCY_POINTERS },

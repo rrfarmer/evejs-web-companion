@@ -325,7 +325,62 @@ const skillPlanIcon = clientTexture("res:/UI/Texture/classes/HelpPointer/skillCa
 export const SKILL_PLAN_POINTERS: readonly UiPointerTarget[] = SKILL_PLAN_ENTRIES.map(([name, label, parent]) => ({
   name, label, ...(parent ? { parent } : {}), ...(name.startsWith("unique_ui_skill_plan_") ? { icon: skillPlanIcon } : {}),
 }));
-export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS];
+// helpPointerSvc action pointers (GetActionLabelPathsByElementName): every Selected Item button, listed docked or in
+// space, as the installed 3698585 client listed them (Gridcheck, unit 13905). They have no chain.
+const SELECTED_ITEM_ENTRIES: readonly (readonly [string, string])[] = [
+  ["selectedItemOpenCargo", "Access"],
+  ["selectedItemAccessCustomOffice", "Access Customs Office"],
+  ["selectedConfigureMercenaryDen", "Access Mercenary Den"],
+  ["selectedItemAccessOrbitalSkyhookOffice", "Access Orbital Skyhook Office"],
+  ["selectedItemActivateTraceGate", "Activate Gate"],
+  ["selectedItemActivateGate", "Activate Gate"],
+  ["selectedItemAlignTo", "Align to"],
+  ["selectedItemApproach", "Approach"],
+  ["selectedItemBoardShip", "Board Ship"],
+  ["selectedItemBoardStructure", "Board Structure"],
+  ["selectedItemDock", "Dock"],
+  ["selectedItemOpenSovHubConfigWindow", "Edit Structure and Upgrades"],
+  ["selectedItemEngageTarget", "Engage Target"],
+  ["selectedItemEnterWormhole", "Enter Wormhole"],
+  ["selectedItemExitPlanetMode", "Exit Planetary Industry"],
+  ["selectedItemJump", "Jump"],
+  ["selectedItemJumpThroughToSystem", "Jump Through"],
+  ["selectedItemKeepAtRange", "Keep at Range"],
+  ["selectedItemLaunchDrones", "Launch Drones"],
+  ["selectedItemLockTarget", "Lock Target"],
+  ["selectedItemResetCamera", "Look At My Ship"],
+  ["selectedItemLookAt", "Look at"],
+  ["selectedItemMine", "Mine"],
+  ["selectedItemAccessDropbox", "Open Cargo Deposit"],
+  ["selectedItemOpenMoonMaterialBay", "Open Moon Material Bay"],
+  ["selectedItemOrbit", "Orbit"],
+  ["selectedItemReadNews", "Read News"],
+  ["selectedItemReturnAndOrbit", "Return and Orbit"],
+  ["selectedItemReturnToDroneBay", "Return to Drone Bay"],
+  ["selectedItemSalvage", "Salvage"],
+  ["selectedItemScoopToDroneBay", "Scoop to Drone Bay"],
+  ["selectedItemShowInfo", "Show Info"],
+  ["selectedItemStartConversation", "Start Conversation"],
+  ["selectedItemTowableStartTow", "Start Guidance"],
+  ["selectedItemTowableStopTow", "Stop Guidance"],
+  ["selectedItemSetInterest", "Track"],
+  ["selectedItemUnLockTarget", "Unlock Target"],
+  ["selectedItemViewInPlanetMode", "View Planetary Industry"],
+  ["selectedItemMoonminingPoint", "Warp to Mining Point Within {...}"],
+  ["selectedItemWarpTo", "Warp to Within"],
+  ["selectedItemShipcasterJump", "{...}"],
+];
+export const SELECTED_ITEM_POINTERS: readonly UiPointerTarget[] = SELECTED_ITEM_ENTRIES.map(([name, label]) => ({ name, label }));
+/** The Selected Item window's buttons by the page's action key: their native element names. */
+export const SELECTED_ITEM_POINTER_BY_ACTION: Readonly<Record<string, string>> = {
+  activateGate: "selectedItemActivateGate", align: "selectedItemAlignTo", approach: "selectedItemApproach",
+  board: "selectedItemBoardShip", cargo: "selectedItemOpenCargo", dock: "selectedItemDock",
+  enterWormhole: "selectedItemEnterWormhole", info: "selectedItemShowInfo", jump: "selectedItemJump",
+  keep: "selectedItemKeepAtRange", lock: "selectedItemLockTarget", look: "selectedItemLookAt",
+  moonPoint: "selectedItemMoonminingPoint", orbit: "selectedItemOrbit", planet: "selectedItemViewInPlanetMode",
+  track: "selectedItemSetInterest", unlock: "selectedItemUnLockTarget", warp: "selectedItemWarpTo",
+};
+export const UI_POINTER_TARGETS = [...NEOCOM_POINTERS, ...SELECTED_ITEM_POINTERS, ...INTERFACE_POINTERS, ...AGENCY_POINTERS, ...STATION_POINTERS, ...SKILL_PLAN_POINTERS];
 export const UI_POINTER_BY_NAME = new Map(UI_POINTER_TARGETS.map(target => [target.name, target]));
 export const STATION_POINTER_LINK_LABEL = "UI/Help/PointerWndStationServicesLongName";
 

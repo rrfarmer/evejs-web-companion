@@ -82,6 +82,7 @@ const CMD_BY_ACTION: Readonly<Record<string, string>> = { info: "CmdShowItemInfo
 import { buildTurrets, slotOfFlag, turretModelInfo, turretSetCount, type HullTurretData, type TurretFit, type TurretRig, type TurretSetState } from "../three/turretModel.ts";
 import type { DamageRouting, MiningState, ShipWarp, SpaceSnapshot, SurveyResult } from "../store/types.ts";
 import { WarpPlanetCrossings } from "./warpPlanetCrossings.ts";
+import { SELECTED_ITEM_POINTER_BY_ACTION } from "./uiPointerCatalog.ts";
 import { healthNotificationSettings, HEALTH_NOTIFICATIONS } from "../store/notifySettings.ts";
 import { ALERT_ANIMATION_MS, ALERT_DURATION_MS, CAPACITOR, HULL, activeAlertLevel, capacitorAlerting, capacitorChanged, damageStateChanged, initialShipAlertState, isLevelActive } from "../ui/shipAlert.ts";
 import { LocationBanner, DEPLETION_COLORS, DEPLETION_FORMATTED_LABEL, DEPLETION_LABELS, PLANET_TYPE_LABELS, beltOriginalCounts, depletionStatus, dungeonOriginalCounts, locationNameParts, RESOURCE_HARVESTING_ARCHETYPES } from "./locationBanner.ts";
@@ -3079,6 +3080,8 @@ export class SpaceView {
         b.addEventListener("mouseenter", () => tooltipDue(b, () => showLabelShortcutTooltip(b, a.title, shortcutOf((a.key === "warp" && a.disabledReason ? "" : CMD_BY_ACTION[a.key]) ?? ""), a.disabledReason ? [a.disabledReason] : [], "top", true)));
         b.addEventListener("mouseleave", hideLabelShortcutTooltip);
         b.setAttribute("aria-label", a.title);
+        const pointerName = SELECTED_ITEM_POINTER_BY_ACTION[a.key];
+        if (pointerName) b.dataset.uiPointer = pointerName;
         b.disabled = a.disabled ?? false;
         b.innerHTML = `<img src="${a.icon}" alt="">`;
         b.addEventListener("click", () => void this.act(a.title, a.run).then(() => this.refreshTargets()));
