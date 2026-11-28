@@ -58,6 +58,8 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // MapFilterMyAgents (STARMODE_FRIENDS_AGENT): the agents the pilot can use, by count, red to yellow to green
+  agents: { label: "UI/Map/MapPallet/cbStarsMyAgents", fallback: "My Available Agents", group: null },
   // MapFilterJumpClones (STARMODE_JUMP_CLONES): the pilot's jump clones in stations and structures, by count
   jumpclones: { label: "UI/Map/MapPallet/cbStarsMyJumpClones", fallback: "My Jump Clones", group: null },
   // MapFilterMyAssets (STARMODE_ASSETS): the pilot's stations with things (invCache ListStations), by item count
@@ -199,7 +201,7 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
  * between the data's least and most (filter_utils.GetStarSizeByDataValue, 2 x 0.5 where they are one), and its color
  * at amount / most on INTENSITY_COLORRANGE (1, 0.7, 0) to (1, 0, 0).
  */
-export function scalarRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
+export function scalarRows(rows: readonly StarMapActivity[], colors: readonly (readonly [number, number, number])[] = INTENSITY_COLORRANGE): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
   if (!rows.length) return entries;
   const amounts = rows.map((row) => row.count);
@@ -207,13 +209,46 @@ export function scalarRows(rows: readonly StarMapActivity[]): Map<number, { size
   for (const row of rows) {
     const size = range ? 2 * (0.2 + ((row.count - least) / range) * 0.8) : 2 * 0.5;
     const t = most !== 0 ? row.count / most : 0;
-    entries.set(row.systemID, { size, rgb: [1, 0.7 * (1 - t), 0] });
+    entries.set(row.systemID, { size, rgb: colorCurveAt(colors, t) });
   }
   return entries;
 }
 
+/** mapFilterConst INTENSITY_COLORRANGE and MIN_MAX_COLORRANGE (their rgb). */
+export const INTENSITY_COLORRANGE = [[1, 0.7, 0], [1, 0, 0]] as const;
+export const MIN_MAX_COLORRANGE = [[1, 0, 0], [1, 1, 0], [0, 1, 0]] as const;
+
+/** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
+function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
+  const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
+  const i = Math.min(colors.length - 2, Math.floor(t)), f = t - i;
+  const a = colors[i]!, b = colors[i + 1]!;
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+/** Each scalar filter's color list (BaseMapFilterColorRange._GetDefaultColorList, MapFilterMyAgents' own). */
+export const SCALAR_COLOR_LISTS: Partial<Record<StarMapColorMode, readonly (readonly [number, number, number])[]>> = { agents: MIN_MAX_COLORRANGE };
+
+/**
+ * eveCfg.CanUseAgent as the map's agents filter asks it (noL1Check, the pilot's skills): fac, coc and cac the
+ * faction's, corporation's and agent's standings toward the pilot (rank x 10, 0 where there is none), each raised by
+ * its standingUtil.GetStandingBonus (the skill's level x 0.4) where that is above nought.
+ */
+export function mapCanUseAgent(level: number, agentTypeID: number, standings: readonly [number, number, number], bonusOf: (standing: number) => number): boolean {
+  const AURA = 11, RESEARCH = 4;
+  if (agentTypeID === AURA) return true;
+  if (level === 1 && agentTypeID !== RESEARCH) return true;
+  const m = (level - 1) * 2 - 1;
+  const [fac, coc, cac] = standings.map((standing) => {
+    const bonus = bonusOf(standing);
+    return bonus > 0 ? (1 - (1 - standing / 10) * (1 - bonus / 10)) * 10 : standing;
+  }) as [number, number, number];
+  if (Math.max(fac, coc, cac) >= m && Math.min(fac, coc, cac) > -2) return !(agentTypeID === RESEARCH && coc < m - 2);
+  return false;
+}
+
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

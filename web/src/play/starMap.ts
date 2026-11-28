@@ -108,7 +108,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
-import { HEATMAP_MODES, SCALAR_MAP_COLOR_MODES, heatmapRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, SCALAR_COLOR_LISTS, SCALAR_MAP_COLOR_MODES, heatmapRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -1002,7 +1002,7 @@ export class StarMap {
     const heatmap = HEATMAP_MODES[mode];
     this.heat = heatmap ? heatmapRows([...this.activity.values()], heatmap).entries
       : mode === "visited" ? visitedRows([...this.activity.values()])
-      : SCALAR_MAP_COLOR_MODES.has(mode) ? scalarRows([...this.activity.values()]) : null;
+      : SCALAR_MAP_COLOR_MODES.has(mode) ? scalarRows([...this.activity.values()], SCALAR_COLOR_LISTS[mode]) : null;
     this.data.systems.forEach(([id, , , , factionID], i) => {
       // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);
       // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected

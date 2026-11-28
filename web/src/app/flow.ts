@@ -268,7 +268,7 @@ import { SKILL_NOTIFICATION_ROWS, skillNotificationsOf, type SkillNotification }
 import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmentHistory.ts";
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
-import { HEATMAP_MODES, convoyActivities, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -452,7 +452,7 @@ import { RESOURCE_ORDER, SITE_TRACKERS, agencyFactionWarfareSystems as factionWa
 import { essBeacon, essDetails, essSettings, essSystems, filterEssSystems, type AgencyEssFilters, type AgencyEssSystem, type EssDetails, type EssLocation, type EssSettings, type EssSystem } from "../bridge/agencyEss.ts";
 import { AGENT_FACTIONS, agencyAgents as pickAgencyAgents, standingWithSkillBonus, suggestedCareerAgents, type AgencyAgent, type AgencyAgentFilters, type AgencyCareerAgent, type AgencyStorylineAgent } from "../bridge/agencyAgents.ts";
 import { canUseAgentAtLevel, decodeEpicArcChapterTitles, decodeEpicArcStatus, epicArcViews, type EpicArcSource, type EpicArcView } from "../bridge/epicArcs.ts";
-import { effectiveStandingWithAgent } from "../bridge/effectiveStanding.ts";
+import { effectiveStandingWithAgent, standingBonusSkill } from "../bridge/effectiveStanding.ts";
 import type { DungeonData } from "./api.ts";
 import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialog, isAcademyTravelDecline } from "../bridge/academyShipNotices.ts";
 import { EXORDIUM_REGION, academyFit, academyPlanRequirements, academyStandardType, academyStandardTypes, academyStateOf, academyTutorialLocked, type AcademyCatalogue, type AcademyOffer, type AcademyShipState } from "../bridge/academyShips.ts";
@@ -25533,6 +25533,38 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const graph = await loadRouteGraph();
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
+    }
+    // MapFilterMyAgents: the agents service's agents (agentMgr.GetAgents, each with its station's system and its
+    // corporation's faction) of the basic, research and factional warfare types the pilot can use (eveCfg.CanUseAgent over
+    // map.GetMyExtraMapInfoAgents' standings, rank x 10), a factional warfare agent only of the pilot's war faction, those
+    // in a station counted per system
+    if (mode === "agents") {
+      const [table, places, extra] = await Promise.all([
+        agentsKnown(),
+        agentPlacesHeld ? Promise.resolve(agentPlacesHeld) : api.loadAgentPlaces(callOptions),
+        bridgeAsk("map", "GetMyExtraMapInfoAgents", []).then(readRowsetRows),
+        store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
+      ]);
+      agentPlacesHeld ??= places;
+      if (!places) throw new Error("The agents' places could not be read.");
+      const standing = new Map(extra.map((row) => [Number(row.fromID), Number(unwrapReal(row.rank as JsonValue) ?? row.rank) * 10]));
+      const levels = new Map((store.skills.get().skills ?? []).map((skill) => [skill.typeID, skill.level]));
+      const warFactionID = store.station.get().online?.warFactionID ?? null;
+      const counts = new Map<number, number>();
+      for (const row of table) {
+        if (row.stationID === null || row.level === null || row.agentTypeID === null) continue;
+        if (![2, 4, 9].includes(row.agentTypeID)) continue;
+        const place = places.stations[String(row.stationID)];
+        if (!place) continue;
+        const corporationID = row.corporationID ?? place[1];
+        const factionID = corporationID !== null ? places.factions[String(corporationID)] ?? null : null;
+        if (row.agentTypeID === 9 && factionID !== warFactionID) continue;
+        const of = (id: number | null) => (id === null ? 0 : standing.get(id) ?? 0);
+        const bonusOf = (value: number) => { const skill = standingBonusSkill(factionID, value); return skill === null ? 0 : (levels.get(skill) ?? 0) * 0.4; };
+        if (!mapCanUseAgent(row.level, row.agentTypeID, [of(factionID), of(corporationID), of(row.agentID)], bonusOf)) continue;
+        counts.set(place[0], (counts.get(place[0]) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
     }
     // MapFilterJumpClones: maputils.GetJumpClonesBySystemID, the clones (clonejump.GetClones) in a station (its system
     // from cfg.stations) or a structure (structureDirectory.GetStructureInfo), counted per system
