@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, devIndexActivities, devIndexLevel, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25556,6 +25556,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         stations.get(systemID)!.add(locationID);
       }
       return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
+    }
+    // _MapFilterDevIndex: sovSvc.GetAllDevelopmentIndicesMapped over devIndexManager.GetAllDevelopmentIndices (rows of
+    // solarSystemID, militaryPoints, industrialPoints and claimedFor in days), each system's level of the index
+    if (mode === "devstrategic" || mode === "devmilitary" || mode === "devindustry") {
+      const levels = new Map<number, number>();
+      // (a list of KeyVals, each the system's solarSystemID, militaryPoints, industrialPoints and claimedFor)
+      const answer = await bridgeAsk("devIndexManager", "GetAllDevelopmentIndices", []);
+      const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+      for (const item of items) {
+        const field = (key: string) => Number(unwrapReal(readKeyVal(item, key)) ?? unwrapLong(readKeyVal(item, key)) ?? readKeyVal(item, key));
+        const systemID = field("solarSystemID");
+        const value = mode === "devstrategic" ? field("claimedFor") * 86400 : field(mode === "devmilitary" ? "militaryPoints" : "industrialPoints");
+        if (Number.isSafeInteger(systemID) && systemID > 0 && Number.isFinite(value)) levels.set(systemID, devIndexLevel(value, mode === "devstrategic"));
+      }
+      return { systems: devIndexActivities(levels), homeSystemID: null };
     }
     // MapFilterMyColonies: planetSvc.GetMyPlanets (planetMgr.GetPlanetsForChar), each colony counted in its system
     if (mode === "colonies") {

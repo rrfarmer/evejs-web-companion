@@ -64,6 +64,10 @@ export const MAP_COLOR_MODES = {
   corpproperty: { label: "UI/Map/MapPallet/cbStarsCorpProperty", fallback: "Property", group: null },
   corpdeliveries: { label: "UI/Map/MapPallet/cbStarsCorpDeliveries", fallback: "Deliveries", group: null },
   corpwraps: { label: "UI/Corporations/Assets/AssetSafety", fallback: "Asset Safety", group: null },
+  // the development index filters over devIndexManager.GetAllDevelopmentIndices (mapFilterDevIndex)
+  devstrategic: { label: "UI/Map/MapPallet/cbStarsByDevIdxStrategic", fallback: "Strategic Index", group: null },
+  devmilitary: { label: "UI/Map/MapPallet/cbStarsByDevIdxMilitary", fallback: "Military Index", group: null },
+  devindustry: { label: "UI/Map/MapPallet/cbStarsByDevIdxIndustry", fallback: "Industry Index", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -289,6 +293,36 @@ export function cynoActivities(fields: ReadonlyMap<number, number>, structures: 
   });
 }
 
+/**
+ * sovSvc.GetIndexLevel: a military or industrial index against devIndexUtil.GetDevIndexLevels' level ceilings (each level
+ * devIndexDecayRate 100000 x devIndexDecayTime 96 wide, six of them), the strategic index (claimedFor days in seconds)
+ * against GetTimeIndexLevels (7, 21, 35, 65 and 100 days); at or past the last ceiling level 5.
+ */
+export function devIndexLevel(value: number, strategic: boolean): number {
+  const levels = strategic ? [7, 21, 35, 65, 100].map((days) => days * 86400) : [1, 2, 3, 4, 5, 6].map((n) => n * 100000 * 96);
+  if (value >= levels[levels.length - 1]!) return 5;
+  const level = levels.findIndex((ceiling) => value < ceiling);
+  return level < 0 ? 5 : level;
+}
+
+/**
+ * _MapFilterDevIndex: each system at an index level above nought, its size factor GetStarSizeByDataValue(level - 1, 4)
+ * and its color at (level - 1) / 4 on the scalar curve (INTENSITY_COLORRANGE).
+ */
+export function devIndexActivities(levels: ReadonlyMap<number, number>): StarMapActivity[] {
+  return [...levels].flatMap(([systemID, level]) => {
+    if (level <= 0) return [];
+    const x = (level - 1) / 4;
+    return [{ systemID, count: level, entry: { size: 2 * (0.2 + x * 0.8), rgb: colorCurveAt(INTENSITY_COLORRANGE, x) } }];
+  });
+}
+
+/** _MapFilterDevIndex.GetLegend: 5 to 1, each at its place on the curve. */
+const DEV_INDEX_LEGEND = [5, 4, 3, 2, 1].map((level) => ({ label: "", fallback: String(level), rgb: colorCurveAt(INTENSITY_COLORRANGE, (level - 1) / 4) }));
+ENTRY_LEGENDS.devstrategic = DEV_INDEX_LEGEND;
+ENTRY_LEGENDS.devmilitary = DEV_INDEX_LEGEND;
+ENTRY_LEGENDS.devindustry = DEV_INDEX_LEGEND;
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -319,7 +353,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
