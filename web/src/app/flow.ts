@@ -25534,6 +25534,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterMyCorpMembers: map.GetMyExtraMapInfo, each member whose locationID is a solar system (idCheckers.IsSolarSystem)
+    if (HEATMAP_MODES[mode]?.corpMembers) {
+      const counts = new Map<number, number>();
+      for (const row of readRowsetRows(await bridgeAsk("map", "GetMyExtraMapInfo", []))) {
+        const locationID = Number(row.locationID);
+        if (locationID >= 30000000 && locationID <= 39999999) counts.set(locationID, (counts.get(locationID) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+    }
+    // MapFilterMyFleetMembers: fleetSvc.GetFleetComposition (None with no fleet), each member counted in its system
+    if (mode === "fleet") {
+      const fleet = decodeFleetCenter(await api.loadBoundFleet(callOptions)).fleet;
+      const counts = new Map<number, number>();
+      if (fleet.composition.error === null) for (const entry of fleet.composition.value) {
+        const systemID = Number(entry.solarSystemID);
+        if (Number.isSafeInteger(systemID) && systemID > 0) counts.set(systemID, (counts.get(systemID) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+    }
     // MapFilterMyAgents: the agents service's agents (agentMgr.GetAgents, each with its station's system and its
     // corporation's faction) of the basic, research and factional warfare types the pilot can use (eveCfg.CanUseAgent over
     // map.GetMyExtraMapInfoAgents' standings, rank x 10), a factional warfare agent only of the pilot's war faction, those
