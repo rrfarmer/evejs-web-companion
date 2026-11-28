@@ -58,6 +58,8 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // MapFilterIncursion (STARMODE_INCURSION): map.GetSystemsInIncursions, staging and participating systems
+  incursion: { label: "UI/Map/MapPallet/cbStarsIncursion", fallback: "Sansha Incursions", group: null },
   // MapFilterMyCorpMembers (STARMODE_FRIENDS_CORP): map.GetMyExtraMapInfo, members by system, a heatmap
   corpmembers: { label: "UI/Map/MapPallet/cbStarsCorpMembers", fallback: "My Corp Members", group: null },
   // MapFilterMyFleetMembers (STARMODE_FRIENDS_FLEET): the fleet composition by system
@@ -226,6 +228,23 @@ export function scalarRows(rows: readonly StarMapActivity[], colors: readonly (r
 export const INTENSITY_COLORRANGE = [[1, 0.7, 0], [1, 0, 0]] as const;
 export const MIN_MAX_COLORRANGE = [[1, 0, 0], [1, 1, 0], [0, 1, 0]] as const;
 
+/** mapFilterConst BASE3_COLORRANGE (its rgb): MapFilterIncursion colors staging with the first, participants the last. */
+export const BASE3_COLORRANGE = [[1, 0.9686274509803922, 0.7372549019607844], [0.996078431372549, 0.7686274509803922, 0.30980392156862746],
+  [0.8509803921568627, 0.37254901960784315, 0.054901960784313725]] as const;
+
+/**
+ * MapFilterIncursion.GetColorAndHintForIncursionSystem: a staging system (scene type staging or incursionStaging) at
+ * size factor 3 x STAR_SIZE_FACTOR_MAX in BASE3_COLORRANGE[0], every other system of the incursion at 1.5 x in [-1].
+ */
+export function incursionRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
+  const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
+  for (const row of rows) {
+    const color = row.staging ? BASE3_COLORRANGE[0] : BASE3_COLORRANGE[2];
+    entries.set(row.systemID, { size: row.staging ? 3 : 1.5, rgb: [color[0], color[1], color[2]] });
+  }
+  return entries;
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -256,7 +275,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
@@ -274,6 +293,8 @@ export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { siz
 export interface StarMapActivity {
   readonly systemID: number;
   readonly count: number;
+  /** Where the row is an incursion system: whether it is the incursion's staging system. */
+  readonly staging?: boolean;
   /** The last visit, as a FILETIME, where the row is a visited system. */
   readonly lastDateTime?: bigint;
   /** Null for a projected count. Exact sites keep their dungeon-name message IDs. */

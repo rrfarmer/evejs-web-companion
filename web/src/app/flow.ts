@@ -25534,6 +25534,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterIncursion: map.GetSystemsInIncursions, rows of locationID, sceneType and templateNameID; scene type
+    // staging (4) or incursionStaging (8) is the staging system (talecommon sceneTypesByID)
+    if (mode === "incursion") {
+      const systems = readRowsetRows(await bridgeAsk("map", "GetSystemsInIncursions", [])).flatMap((row) => {
+        const systemID = Number(row.locationID), sceneType = Number(row.sceneType);
+        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, count: 1, staging: sceneType === 4 || sceneType === 8 }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
     // MapFilterMyCorpMembers: map.GetMyExtraMapInfo, each member whose locationID is a solar system (idCheckers.IsSolarSystem)
     if (HEATMAP_MODES[mode]?.corpMembers) {
       const counts = new Map<number, number>();
