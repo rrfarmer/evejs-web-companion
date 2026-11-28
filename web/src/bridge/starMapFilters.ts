@@ -31,6 +31,17 @@ export const MAP_COLOR_MODES = {
   jobs4: { label: "UI/Map/MapPallet/cbStarsByResearchMaterialJobsStartedLast24Hours", fallback: "Research material efficiency jobs started (last 24h)", group: null },
   jobs5: { label: "UI/Map/MapPallet/cbStarsByCopyJobsStartedLast24Hours", fallback: "Copy jobs started (last 24h)", group: null },
   jobs8: { label: "UI/Map/MapPallet/cbStarsByInventionJobsStartedLast24Hours", fallback: "Invention jobs started (last 24h)", group: null },
+  // MapFilterPlanets (STARMODE_PLANETTYPE, the planet type its item): each system's planets of the type
+  planet11: { label: "", fallback: "Planet (Temperate)", group: null },
+  planet2063: { label: "", fallback: "Planet (Plasma)", group: null },
+  planet13: { label: "", fallback: "Planet (Gas)", group: null },
+  planet12: { label: "", fallback: "Planet (Ice)", group: null },
+  planet2014: { label: "", fallback: "Planet (Oceanic)", group: null },
+  planet2015: { label: "", fallback: "Planet (Lava)", group: null },
+  planet2016: { label: "", fallback: "Planet (Barren)", group: null },
+  planet2017: { label: "", fallback: "Planet (Storm)", group: null },
+  planet30889: { label: "", fallback: "Planet (Shattered)", group: null },
+  planet73911: { label: "", fallback: "Planet (Scorched Barren)", group: null },
   // the station service heatmaps over map.GetStationInfo (mapFilterServices _MapFilterService)
   svccloning: { label: "UI/Map/MapPallet/cbStarsClone", fallback: "Clone Bay", group: null },
   svcfactory: { label: "UI/Map/MapPallet/cbStarsFactory", fallback: "Manufacturing Facilities", group: null },
@@ -64,6 +75,8 @@ export interface HeatmapSettings {
   readonly history?: { readonly stat: number; readonly hours: number; readonly amount: "value1" | "value2" | "value3" | "value1-value2" };
   /** map.GetIndustryJobsOverLast24Hours(activityID, null for every activity): each system's jobs started. */
   readonly jobsActivity?: number | null;
+  /** the map's static planets: each system's planets of this type (mapViewData planetCountByType). */
+  readonly planetType?: number;
   /** map.GetStationInfo: each system's stations offering this station service (const.stationService*). */
   readonly stationService?: number;
   /** map.GetIndustryCostModifier(activityID): each system's cost index, a fraction. */
@@ -89,6 +102,17 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   jobs4: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 4 },
   jobs5: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 5 },
   jobs8: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 8 },
+  // MapFilterPlanets: the base heatmap's 1 to 100, narrowed to the data set, linear
+  planet11: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 11 },
+  planet2063: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 2063 },
+  planet13: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 13 },
+  planet12: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 12 },
+  planet2014: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 2014 },
+  planet2015: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 2015 },
+  planet2016: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 2016 },
+  planet2017: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 2017 },
+  planet30889: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 30889 },
+  planet73911: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", planetType: 73911 },
   // _MapFilterService: the base heatmap's 1 to 100, narrowed to the data set (use_data_set_min_max_values), linear
   svccloning: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 10 },
   svcfactory: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 14 },

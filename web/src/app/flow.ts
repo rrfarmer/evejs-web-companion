@@ -1025,7 +1025,7 @@ import {
   type SystemGraph,
 } from "../nav/routeSolver.ts";
 import { systemGraphOnce } from "../nav/systemGraphKept.ts";
-import { autopilotDistances, autopilotJumpCounts, autopilotMap, autopilotPath, type AutopilotMap, type AutopilotRouteType, type AutopilotSettings } from "../nav/autopilotRoute.ts";
+import { autopilotDistances, isKnownSpaceSystem, autopilotJumpCounts, autopilotMap, autopilotPath, type AutopilotMap, type AutopilotRouteType, type AutopilotSettings } from "../nav/autopilotRoute.ts";
 import { availableJumpGateJumps, type JumpGateJump } from "../nav/jumpGates.ts";
 import { decodeCharacterStructureDirectory, decodeCorporationStructures, decodeJumpBridgesWithMyAccess, decodeStructureMapData, decodeStructureProfileNames, decodeStructureProfiles, encodeStructureDescription, MAX_STRUCTURE_DESCRIPTION_LENGTH, type StructureBrowserDirectory } from "../bridge/structures.ts";
 import { decodeProfileSettingRows, profileSettingSignature, PROFILE_SETTING_CATEGORIES, type ProfileSettingRow } from "../bridge/structureProfileSettings.ts";
@@ -25573,6 +25573,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = rows.flatMap((row) => {
         const systemID = Number(row.solarSystemID), count = amountOf(row as Record<string, unknown>);
         return Number.isSafeInteger(systemID) && systemID > 0 && count > 0 ? [{ systemID, count }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
+    // MapFilterPlanets: each known-space system's planets of the type (mapViewData planetCountByType), static data
+    const planetType = HEATMAP_MODES[mode]?.planetType;
+    if (planetType !== undefined) {
+      const bySystem = await api.loadSystemPlanets(callOptions);
+      if (!bySystem) throw new Error("The map's planets could not be read.");
+      const systems = Object.entries(bySystem).flatMap(([id, rows]) => {
+        // GetKnownUniverseSolarSystems: known space only (idCheckers.IsKnownSpaceSystem), not the wormholes
+        const systemID = Number(id), count = rows.filter((row) => row[1] === planetType).length;
+        return Number.isSafeInteger(systemID) && isKnownSpaceSystem(systemID) && count > 0 ? [{ systemID, count }] : [];
       });
       return { systems, homeSystemID: null };
     }
