@@ -250,8 +250,10 @@
           ...(auditorRole ? [{ id: "auditing" as const, label: "UI/Corporations/BaseCorporationUI/Auditing" }] : []),
           ...(accountantRole ? [{ id: "assets" as const, label: "UI/Corporations/BaseCorporationUI/Assets" }] : []),
           ...(brandManagerRole ? [{ id: "brand" as const, label: "UI/Corporations/BaseCorporationUI/BrandManagement" }] : [])] }] : []),
-        // construct_admin_recruitment_panels: Corporation Advertisements, for whoever sees the tab
-        { header: "UI/Corporations/BaseCorporationUI/Recruitment", entries: [{ id: "recruitAds" as const, label: "UI/Corporations/CorporationWindow/Recruitment/CorporationAds" }, { id: "recruitApplications" as const, label: "UI/Corporations/CorpApplications/ApplicationsToCorp" }] },
+        // Recruitment uses the same Personnel Manager or grantable-role gate as Find Member in Role.
+        ...(administration.findMembers ? [{ header: "UI/Corporations/BaseCorporationUI/Recruitment", entries: [
+          { id: "recruitAds" as const, label: "UI/Corporations/CorporationWindow/Recruitment/CorporationAds" },
+          { id: "recruitApplications" as const, label: "UI/Corporations/CorpApplications/ApplicationsToCorp" }] }] : []),
         // construct_admin_wars_panels: a director's - Mutual War Invites
         // construct_admin_wars_panels: Mutual War Invites and Direct Enlistment, a director's (PANEL_ACCESS_ROLES).
         ...(administration.director ? [{ header: "UI/Corporations/BaseCorporationUI/Wars", entries: [{ id: "mutualWarInvites" as const, label: "UI/Corporations/Wars/MutualWarInvitesTab" },
