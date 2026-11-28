@@ -55,6 +55,8 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // MapFilterMyAssets (STARMODE_ASSETS): the pilot's stations with things (invCache ListStations), by item count
+  assets: { label: "UI/Map/MapPallet/cbStarsMyAssets", fallback: "My Assets", group: null },
   // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
   visited: { label: "UI/Map/MapPallet/cbStarsIVisited", fallback: "Systems I've Visited", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
@@ -182,6 +184,27 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
  * place in that order over the count (BaseMapFilterColorRange's default INTENSITY_COLORRANGE, (1, 0.7, 0) to (1, 0, 0),
  * keyed linearly), its size factor GetStarSizeByDataValue(visits, the most visits) = 2 x (0.2 + visits / most x 0.8).
  */
+/**
+ * BaseMapFilterScalar._PrepareStandardColorData: each system's size factor 2 x (0.2 + x 0.8) with x its amount
+ * between the data's least and most (filter_utils.GetStarSizeByDataValue, 2 x 0.5 where they are one), and its color
+ * at amount / most on INTENSITY_COLORRANGE (1, 0.7, 0) to (1, 0, 0).
+ */
+export function scalarRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
+  const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
+  if (!rows.length) return entries;
+  const amounts = rows.map((row) => row.count);
+  const most = Math.max(...amounts), least = Math.min(...amounts), range = most - least;
+  for (const row of rows) {
+    const size = range ? 2 * (0.2 + ((row.count - least) / range) * 0.8) : 2 * 0.5;
+    const t = most !== 0 ? row.count / most : 0;
+    entries.set(row.systemID, { size, rgb: [1, 0.7 * (1 - t), 0] });
+  }
+  return entries;
+}
+
+/** The scalar filters drawn through starMap.heat without a heatmap's settings. */
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets"]);
+
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
   const sorted = [...rows].sort((a, b) => ((a.lastDateTime ?? 0n) < (b.lastDateTime ?? 0n) ? -1 : (a.lastDateTime ?? 0n) > (b.lastDateTime ?? 0n) ? 1 : a.systemID - b.systemID));

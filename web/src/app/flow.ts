@@ -25534,6 +25534,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterMyAssets: assets.GetAll('allitems'), the pilot's stations with things (ListStations), each system's
+    // item count summed over its stations (_PrepareStandardColorData amountKey 'itemCount')
+    if (mode === "assets") {
+      const read = await readAssetStations(bridgeAsk);
+      const counts = new Map<number, number>();
+      for (const station of read.stations) counts.set(station.solarSystemID, (counts.get(station.solarSystemID) ?? 0) + station.itemCount);
+      return { systems: [...counts].filter(([, count]) => count > 0).map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+    }
     // MapFilterVisited: map.GetSolarSystemVisits, the pilot's visits with their last time
     if (mode === "visited") {
       const rows = readRowsetRows(await bridgeAsk("map", "GetSolarSystemVisits", []));

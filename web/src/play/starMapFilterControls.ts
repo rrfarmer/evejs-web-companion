@@ -1,7 +1,7 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -186,7 +186,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
-    heatLegend.hidden = !(HEATMAP_MODES[mode] || mode === "visited") || state === "loading" || state === "error";
+    heatLegend.hidden = !(HEATMAP_MODES[mode] || SCALAR_MAP_COLOR_MODES.has(mode)) || state === "loading" || state === "error";
+    // BaseMapFilter.GetLegend: a scalar filter without its own legend has the name alone (AbsoluteLegendDefinition)
+    heatBar.hidden = SCALAR_MAP_COLOR_MODES.has(mode) && mode !== "visited";
     heatCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
     // MapFilterVisited.GetLegend: a gradient entry legendVisitedFrequency over INTENSITY_COLORRANGE
     heatBar.classList.toggle("intensity", mode === "visited");
@@ -240,7 +242,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       const heatmap = HEATMAP_MODES[selected];
       heatRange = heatmap ? heatmapRows(systems, heatmap) : null;
       // the visited legend is the gradient alone, with its frequency label
-      if (selected === "visited") heatRange = null;
+      if (SCALAR_MAP_COLOR_MODES.has(selected)) heatRange = null;
       state = systems.length ? "idle" : "empty";
       error = "";
     } catch (cause) {

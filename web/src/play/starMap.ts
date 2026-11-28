@@ -108,7 +108,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
-import { HEATMAP_MODES, heatmapRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, SCALAR_MAP_COLOR_MODES, heatmapRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -985,7 +985,7 @@ export class StarMap {
     if (this.colorMode === "ore") return row.dungeonNameIDs ? ORE_PRECISE : ORE_PROJECTED;
     // MapFilterAvoidance: mapFilterConst COLOR_RED
     if (this.colorMode === "avoidance") return [1, 0, 0];
-    if (HEATMAP_MODES[this.colorMode] || this.colorMode === "visited") return this.heat?.get(systemID)?.rgb ?? NEUTRAL;
+    if (HEATMAP_MODES[this.colorMode] || SCALAR_MAP_COLOR_MODES.has(this.colorMode)) return this.heat?.get(systemID)?.rgb ?? NEUTRAL;
     if (this.colorMode === "phased") return PHASED;
     return line ? CONVOY_LINE : CONVOY_STAR;
   }
@@ -1001,7 +1001,8 @@ export class StarMap {
     const colors = this.starColors, sizes = this.starSizes;
     const heatmap = HEATMAP_MODES[mode];
     this.heat = heatmap ? heatmapRows([...this.activity.values()], heatmap).entries
-      : mode === "visited" ? visitedRows([...this.activity.values()]) : null;
+      : mode === "visited" ? visitedRows([...this.activity.values()])
+      : SCALAR_MAP_COLOR_MODES.has(mode) ? scalarRows([...this.activity.values()]) : null;
     this.data.systems.forEach(([id, , , , factionID], i) => {
       // MapFilterSecurityStatus: COLORCURVE_SECURITY at the rounded security, every system affected (ALL_SEC);
       // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected
@@ -1020,7 +1021,7 @@ export class StarMap {
     this.activityLabels = [];
     this.activityPins = [];
     this.activityClusters.clear();
-    if (mode !== "empire" && mode !== "security" && mode !== "region" && mode !== "avoidance" && mode !== "visited" && !HEATMAP_MODES[mode]) for (const row of this.activity.values()) {
+    if (mode !== "empire" && mode !== "security" && mode !== "region" && mode !== "avoidance" && !SCALAR_MAP_COLOR_MODES.has(mode) && !HEATMAP_MODES[mode]) for (const row of this.activity.values()) {
       const button = document.createElement("button");
       button.className = "star-map-activity-marker";
       button.dataset.systemId = String(row.systemID);
@@ -1084,7 +1085,7 @@ export class StarMap {
 
   private placeActivityMarkers(project: (at: THREE.Vector3) => { x: number; y: number } | null, w: number, h: number): void {
     if (this.colorMode === "empire" || this.colorMode === "security" || this.colorMode === "region" || this.colorMode === "avoidance" ||
-      HEATMAP_MODES[this.colorMode] || this.colorMode === "visited") return;
+      HEATMAP_MODES[this.colorMode] || SCALAR_MAP_COLOR_MODES.has(this.colorMode)) return;
     const eye = this.camera.position;
     const cameraDistance = eye.distanceTo(this.controls.target);
     const zoom = mapZoomValue(cameraDistance, this.controls.minDistance, this.controls.maxDistance);
