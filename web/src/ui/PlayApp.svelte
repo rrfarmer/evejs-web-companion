@@ -6044,7 +6044,7 @@
   .fly-windows :global(.corp-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; font-size: 13px;
     color: rgba(255, 255, 255, 0.6); cursor: pointer; }
   .fly-windows :global(.corp-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.85); }
-  .fly-windows :global(.corp-retail .corp-window) { grid-template-columns: 240px minmax(0, 1fr); }
+  .fly-windows :global(.corp-retail .corp-window) { grid-template-columns: var(--corporation-sidebar-width, 240px) minmax(0, 1fr); }
   .fly-windows :global(.corp-side) { display: flex; flex-direction: column; border-right: 1px solid rgba(255, 255, 255, 0.08); padding-right: 4px; }
   .fly-windows :global(.corp-side-header) { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.45); padding: 10px 8px 4px; }
   .fly-windows :global(.corp-side-entry) { text-align: left; background: none; border: 0; border-left: 2px solid transparent; padding: 6px 10px; font-size: 13px;

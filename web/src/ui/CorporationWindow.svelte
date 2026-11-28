@@ -74,6 +74,38 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   const settingsKey = $derived($station.online?.characterID ? `evejs.play.corporationPanels.${$station.online.characterID}` : null);
+  let sidebarPinned = $state(true);
+  let sidebarOpen = $state(false);
+  const sidebarExpanded = $derived(sidebarPinned || sidebarOpen);
+  function leaveSidebarFocus(event: FocusEvent): void {
+    const sidebar = (event.currentTarget as HTMLElement).closest(".corp-side");
+    if (!(event.relatedTarget instanceof Node) || !sidebar?.contains(event.relatedTarget)) sidebarOpen = false;
+  }
+  function toggleSidebar(): void {
+    sidebarPinned = !sidebarPinned;
+    sidebarOpen = false;
+    if (settingsKey) {
+      try { localStorage.setItem(`${settingsKey}.sidebarPinned`, String(sidebarPinned)); } catch { /* storage unavailable */ }
+    }
+  }
+  $effect(() => {
+    const key = settingsKey;
+    try { sidebarPinned = key === null || localStorage.getItem(`${key}.sidebarPinned`) !== "false"; }
+    catch { sidebarPinned = true; }
+  });
+  const sidebarIcons: Record<typeof panel, string> = {
+    projects: "projects", freelance: "freelance_projects", home: "info", kills: "category_icons/destroy_capsuleer",
+    bulletins: "bulletins", recruitSearch: "search", applications: "application", members: "people", decorations: "medal",
+    contacts: "corporation_contact", npc: "category_icons/lp", votes: "vote", sanctionable: "sanctionable_actions",
+    wars: "category_icons/ongoing_conflicts", warInfo: "law_of_war", warHistory: "category_icons/theaters_of_war",
+    allianceGeneral: "info", allianceBulletins: "bulletins", allianceMembers: "people", allianceContacts: "corporation_contact",
+    allianceApplications: "application", allianceRankings: "list_view", allianceSovereignty: "sovereignity",
+    allianceSovHubs: "sovereignity", allianceSystems: "category_icons/solar_system", find: "find_member_in_role",
+    roleManagement: "role_management", autoKicks: "auto_removal", titles: "titles", auditing: "audit", assets: "inventory",
+    brand: "medal", recruitAds: "star", recruitApplications: "application", mutualWarInvites: "sword",
+    directEnlistment: "category_icons/factional_warfare",
+  };
+  const sidebarIcon = (icon: string) => clientTexture(`res:/UI/Texture/eveicon/${icon.includes("/") ? icon : `system_icons/${icon}`}_16px.png`);
   let remembered: Partial<Record<CorpTab, string>> = {};
   $effect(() => {
     const key = settingsKey;
@@ -364,17 +396,30 @@
     <h2 class="panel-title">{word("UI/Corporations/BaseCorporationUI/Corporation")}</h2>
   </header>
   {/if}
-  <div class="corp-window">
+  <div class="corp-window" class:corp-unpinned={retail && !sidebarPinned}>
     {#if creatingCorp}<CorporationCreate {store} {flow} onClose={() => (creatingCorp = false)} />{/if}
     {#if retail}
-    <nav class="corp-side">
+    <nav class="corp-side" class:corp-overlay={!sidebarPinned && sidebarExpanded} class:corp-compact={!sidebarExpanded}
+      aria-label="Corporation navigation" onpointerenter={() => { sidebarOpen = true; }} onpointerleave={() => { sidebarOpen = false; }}>
+      <div class="corp-side-links">
       {#each corpNav as group (group.header)}
         <span class="corp-side-header">{word(group.header)}</span>
         {#each group.entries as entry (entry.id)}
           <button type="button" class="corp-side-entry" data-ui-pointer={panelPointers[entry.id]} class:active={panel === entry.id}
-            onclick={() => { entry.open?.(); selectPanel(corpTab, entry.id); }}>{word(entry.label)}</button>
+            aria-label={word(entry.label)} title={sidebarExpanded ? undefined : word(entry.label)}
+            onfocus={() => { sidebarOpen = true; }} onblur={leaveSidebarFocus}
+            onclick={() => { entry.open?.(); selectPanel(corpTab, entry.id); sidebarOpen = false; }}>
+            <img src={sidebarIcon(sidebarIcons[entry.id])} width="16" height="16" alt="" />
+            <span>{word(entry.label)}</span>
+          </button>
         {/each}
       {/each}
+      </div>
+      <button type="button" class="corp-side-toggle" aria-label="Keep navigation expanded" aria-pressed={sidebarPinned}
+        onfocus={() => { sidebarOpen = true; }} onblur={leaveSidebarFocus}
+        title={sidebarPinned ? "Collapse navigation" : "Keep navigation expanded"} onclick={toggleSidebar}>
+        <img src={sidebarIcon(sidebarPinned ? "chevron_left" : "chevron_right")} width="16" height="16" alt="" />
+      </button>
     </nav>
     {:else}
     <!-- The Standings node has the corporation Contacts form and NPC Standings panel. -->
@@ -506,6 +551,17 @@
     grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
     gap: 0.75rem;
   }
+  .corp-unpinned { --corporation-sidebar-width: 58px; }
+  .corp-unpinned .corp-panel { grid-column: 2; }
+  .corp-side-links { display: flex; flex-direction: column; overflow: auto; min-height: 0; flex: 1; }
+  .corp-overlay { position: absolute; inset: 0 auto 0 0; width: 240px; z-index: 2; box-sizing: border-box; background: var(--color-bg, #151b20); }
+  .corp-side-entry { display: flex; align-items: center; gap: 8px; }
+  .corp-side-entry img { flex: none; }
+  .corp-compact .corp-side-header, .corp-compact .corp-side-entry span { display: none; }
+  .corp-compact .corp-side-entry { justify-content: center; }
+  .corp-side-toggle { align-self: flex-end; height: 32px; width: 32px; background: none; border: 0; cursor: pointer; }
+  .corp-side-toggle:hover { background: rgba(255, 255, 255, 0.08); }
+  .corp-compact .corp-side-toggle { opacity: 0; }
   @media (max-width: 720px) {
     .corp-window {
       grid-template-columns: minmax(0, 1fr);
