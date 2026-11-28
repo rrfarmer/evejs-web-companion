@@ -39,12 +39,15 @@
   const generalForm = $props.id();
   const proxyRoom = $derived(/^corp_\d+$/.test(room) ? "corp" : /^fleet_\d+$/.test(room) ? "fleet" :
     /^alliance_\d+$/.test(room) ? "alliance" : null);
+  // ChannelSettingsDlg: the access-list tabs are a player or system room's; any other room has General alone
+  const privateRoom = $derived(/^private_\d+_\d+$/.test(room));
+  const generalOnly = $derived(proxyRoom !== null || privateRoom);
 
   onMount(() => {
     let mounted = true;
     dialog.showModal();
     flow.requestWords(Object.values(paths));
-    void flow.chatDirectoryChannelSettings(room, undefined, !proxyRoom && flow.conversations.canRecoverChannelOwnership()).then(settings => {
+    void flow.chatDirectoryChannelSettings(room, undefined, !generalOnly && flow.conversations.canRecoverChannelOwnership()).then(settings => {
       if (!mounted) return;
       current = settings;
       name = settings.name;
@@ -99,7 +102,7 @@
   {#if current}
     <nav class="channel-tabs" aria-label="Channel settings">
       <button type="button" aria-pressed={tab === "general"} disabled={pending || changingAccess} onclick={() => { tab = "general"; }}>{label("general", "General")}</button>
-      {#if !proxyRoom}
+      {#if !generalOnly}
       <button type="button" aria-pressed={tab === "allowed"} disabled={pending || changingAccess} onclick={() => { tab = "allowed"; }}>{label("allowed", "Allowed")}</button>
       <button type="button" aria-pressed={tab === "blocked"} disabled={pending || changingAccess} onclick={() => { tab = "blocked"; }}>{label("blocked", "Blocked")}</button>
       <button type="button" aria-pressed={tab === "muted"} disabled={pending || changingAccess} onclick={() => { tab = "muted"; }}>{label("muted", "Muted")}</button>

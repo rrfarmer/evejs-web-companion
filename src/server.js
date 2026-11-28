@@ -9954,7 +9954,11 @@ app.get("/api/bridge/chat/:roomName/settings/availability", requireAuth, async (
   try {
     context.assertCurrent();
     const room = req.params.roomName;
-    const available = await (room.startsWith("fleet_") ? context.canManageFleetChat(room) : context.canManageOrganizationChat(room));
+    const privateRoom = /^private_\d+_\d+$/.test(room);
+    const session = privateRoom ? heldChatSession(held) : null;
+    if (privateRoom && !session) return chatUnavailable(res);
+    const available = await (privateRoom ? session.privateChannelSettingsAvailable(room, context)
+      : room.startsWith("fleet_") ? context.canManageFleetChat(room) : context.canManageOrganizationChat(room));
     context.assertCurrent();
     res.json({ ok: true, available });
   } catch (error) { next(error); }

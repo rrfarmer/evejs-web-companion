@@ -167,7 +167,9 @@
     const x = pointer?.clientX ?? bounds.left, y = pointer?.clientY ?? bounds.bottom;
     const proxyControlled = (channel === "corp" || channel === "fleet" || channel === "alliance") &&
       Boolean(room?.startsWith(`${channel}_`));
-    if (!room || (!proxyControlled && !/^(?:player_\d+|system_\d+(?:_\d+)+)$/.test(room))) {
+    // _should_show_channel_settings_option: a private conversation's owner or operator has Settings too
+    const privateRoom = Boolean(room && /^private_\d+_\d+$/.test(room));
+    if (!room || (!proxyControlled && !privateRoom && !/^(?:player_\d+|system_\d+(?:_\d+)+)$/.test(room))) {
       channelMenu.open(x, y, entries);
       return;
     }
@@ -183,12 +185,12 @@
       },
     };
     const requestedPilot = pilotID;
-    if (!proxyControlled && flow.conversations.canOpenElevatedChannelSettings()) {
+    if (!proxyControlled && !privateRoom && flow.conversations.canOpenElevatedChannelSettings()) {
       channelMenu.open(x, y, [settings, ...entries]);
       return;
     }
     const update = channelMenu.open(x, y, entries);
-    const eligible = proxyControlled ? flow.proxyChatSettingsAvailable(room) : flow.readChatChannelDirectory(null).then(rows => {
+    const eligible = proxyControlled || privateRoom ? flow.proxyChatSettingsAvailable(room) : flow.readChatChannelDirectory(null).then(rows => {
       const affiliation = rows.find(row => row.roomName === room)?.affiliation;
       return affiliation === "owner" || affiliation === "admin";
     });

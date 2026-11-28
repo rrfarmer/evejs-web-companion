@@ -43761,7 +43761,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const scope = captureMemberOperation();
       const settings = await api.chatChannelSettings(room, change ?? null, scope.options, open);
       scope.current();
-      if (change) conversations.updateDirectoryChannelTitle(room, settings.name);
+      if (change && !/^private_\d+_\d+$/.test(room)) conversations.updateDirectoryChannelTitle(room, settings.name);
       return settings;
     },
     async proxyChatSettingsAvailable(room) {

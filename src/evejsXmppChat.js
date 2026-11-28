@@ -1931,6 +1931,35 @@ class XmppChatSession {
     return null;
   }
 
+  /**
+   * XmppChatWindow._should_show_channel_settings_option: outside Corp and Alliance, Settings is for an owner or operator
+   * of the room (IsOwnerOrOperatorOfChannel: the owner or admin affiliation lists). EveJS lists both participants of a
+   * private conversation as admins. ChannelSettingsDlg shows a private room's General tab only, named by GetDisplayName
+   * (the room's disco#info identity).
+   */
+  async managedPrivateChannel(roomName, context) {
+    const refused = () => new XmppChatError("Join a channel you own or operate to open Settings.", { code: "CHAT_SETTINGS_REFUSED", statusCode: 403 });
+    const joined = this.rooms.get(roomName);
+    if (!joined?.roomName || joined.pending) throw refused();
+    const affiliation = await this.systemChannelAffiliation(roomName, context);
+    if (!["owner", "admin"].includes(affiliation) || this.rooms.get(roomName) !== joined) throw refused();
+    const info = await this.roomInfo(roomName, context);
+    this.assertChatCurrent(context);
+    if (this.rooms.get(roomName) !== joined) throw refused();
+    return { name: info.name || roomName, affiliation };
+  }
+
+  async privateChannelSettingsAvailable(roomName, context = {}) {
+    if (typeof roomName !== "string" || !/^private_\d+_\d+$/.test(roomName)) return false;
+    try {
+      await this.managedPrivateChannel(roomName, context);
+      return true;
+    } catch (error) {
+      if (error?.code === "CHAT_SETTINGS_REFUSED") return false;
+      throw error;
+    }
+  }
+
   async managedDirectoryChannel(roomName, context, viewOnlyAllowed = false) {
     if (typeof roomName !== "string" || !/^(?:player_\d+|system_\d+(?:_\d+)+)$/.test(roomName)) {
       throw new XmppChatError("Choose a player or system chat channel.", { code: "INVALID_CHANNEL", statusCode: 400 });
@@ -1962,7 +1991,9 @@ class XmppChatSession {
     if (/^fleet_\d+$/.test(roomName)) return this.fleetChannelSettings(roomName, context);
     const corporation = /^corp_\d+$/.test(roomName);
     const organization = corporation || /^alliance_\d+$/.test(roomName);
-    const channel = organization ? await this.managedOrganizationChannel(roomName, context) : await this.managedDirectoryChannel(roomName, context, true);
+    const channel = organization ? await this.managedOrganizationChannel(roomName, context)
+      : /^private_\d+_\d+$/.test(roomName) ? await this.managedPrivateChannel(roomName, context)
+        : await this.managedDirectoryChannel(roomName, context, true);
     const settings = { name: channel.name, motd: this.roomSubjects.get(roomName) || "", owner: channel.affiliation === "owner",
       access: null, passwordProtected: false };
     if (channel.viewOnly) return { ...settings, viewOnly: true };
