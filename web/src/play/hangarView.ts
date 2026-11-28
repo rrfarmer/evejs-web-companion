@@ -21,7 +21,8 @@ import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, type Swing } from "./hangarCamera.ts";
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
-import { modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
+import { dockFlightPoints, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
+import { DockFlight } from "./dockFlight.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
@@ -89,13 +90,13 @@ export type ShipDamageState = readonly [number, number, number];
  * the scene has it (client z mirrored): the platform placement offset of its size class from the hull's local box
  * (height |min x|, width |min z| in client axes) plus the hull's one display_offset locator, where it has exactly one.
  */
-function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium"): THREE.Vector3 {
+function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium", withDisplay = true): THREE.Vector3 {
   const local = new THREE.Box3().setFromObject(hull);
   const height = Math.abs(local.min.x), width = Math.abs(local.max.z);
   // SMALL_PLATFORM_SHIP_PLACEMENT_OFFSET (0, 0.5, 0, 0.75), MEDIUM_PLATFORM_SHIP_PLACEMENT_OFFSET (-100, 0.6, 120, 1)
   const [z0, zw, y0, yh] = kind === "small" ? [0, 0.5, 0, 0.75] : [-100, 0.6, 120, 1];
   const set = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset;
-  const display = set?.length === 1 ? set[0] : undefined;
+  const display = withDisplay && set?.length === 1 ? set[0] : undefined;
   return new THREE.Vector3(display?.[0] ?? 0, y0 + yh * height + (display?.[1] ?? 0), -(z0 + zw * width + (display?.[2] ?? 0)));
 }
 
@@ -126,6 +127,9 @@ export class HangarView {
   private dockOfHangar: string | null = null;
   /** The item the player dock was chosen for: until the newly boarded ship is placed, the docks wait. */
   private playerDockItem: number | null = null;
+  /** The camera's flight from the old dock to the new one, while it runs. */
+  private flight: DockFlight | null = null;
+  private lastFlightStep = 0;
   private loadedHangar: string | null = null;
   private readonly studio: THREE.Light[] = [];
   private stopped = false;
@@ -315,6 +319,10 @@ export class HangarView {
       const display = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset?.[0];
       capitalOffset.set(display?.[0] ?? 0, display?.[1] ?? 0, 2 * Math.abs(local.max.z) - (display?.[2] ?? 0));
     }
+    // a board in the same hangar from one dock to another: the camera flies (SetFlightPath), from where it is
+    const flightFrom = !loadHangar && this.playerDock && dock && !this.capitalCamera && this.playerDock !== dock && this.ship
+      ? { dock: this.playerDock, eye: this.camera.position.clone(), at: this.controls.target.clone() } : null;
+    this.flight = null;
     this.playerDock = dock && !this.capitalCamera ? dock : null;
     this.playerDockItem = this.activeItemID;
     // a small or medium dock: the platform placement and display offsets, turned with the dock
@@ -384,6 +392,22 @@ export class HangarView {
     } else {
       this.capitalOrbit = null;
       this.place(entryAt(first ? 0 : 1, this.zoom.near, this.zoom.far, this.swing));
+      const from = flightFrom && hangar && dock ? dockFlightPoints(hangar, flightFrom.dock) : null;
+      const to = from && hangar && dock ? dockFlightPoints(hangar, dock) : null;
+      if (flightFrom && from && to && dock) {
+        // the new dock's ship point: the dock with the platform offset, as SetFlightPath is given it
+        const rest = this.camera.position.clone(), focal = this.controls.target.clone();
+        const ellipsoid = (model.userData.shapeEllipsoid as { radius?: number[] } | null | undefined)?.radius ?? null;
+        const swapRadius = ellipsoid?.length ? Math.max(...ellipsoid) : sphere.radius;
+        this.flight = new DockFlight(flightFrom.eye, flightFrom.at,
+          { exit1: from.cameraExit, hallway1: from.hallway, hallway2: to.hallway, exit2: to.cameraExit, dock: dock.getWorldPosition(new THREE.Vector3()).add(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small", false).applyQuaternion(model.quaternion)) },
+          flightFrom.at, focal, swapRadius, () => rest);
+        this.lastFlightStep = performance.now();
+        this.controls.enabled = false;
+        this.camera.position.copy(this.flight.eye);
+        this.camera.lookAt(this.flight.at);
+        this.setFov(1);
+      }
     }
     if (hangar) this.probe(this.capitalCamera ? model.position : look);
     void this.placeDockedShips();
@@ -542,6 +566,18 @@ export class HangarView {
 
   /** One frame of the camera's own motion and the ship's bobbing. */
   private animate(now: number): void {
+    if (this.flight) {
+      const dt = Math.min(0.1, Math.max(0, (now - this.lastFlightStep) / 1000));
+      this.lastFlightStep = now;
+      this.flight.step(dt);
+      this.camera.position.copy(this.flight.eye);
+      this.camera.lookAt(this.flight.at);
+      if (this.flight.done) {
+        this.flight = null;
+        this.controls.enabled = true;
+        this.lastInput = now;
+      } else return;
+    }
     if (this.capitalCamera) {
       const dt = Math.min(0.1, Math.max(0, (now - this.lastCapitalStep) / 1000));
       this.lastCapitalStep = now;
@@ -791,7 +827,7 @@ export class HangarView {
     this.lastImpactAt = now;
     if (this.renderer.domElement.width !== Math.round((this.root.clientWidth || innerWidth) * this.renderer.getPixelRatio())) this.resize();
     this.animate(performance.now());
-    if (!this.capitalCamera) this.controls.update();
+    if (!this.capitalCamera && !this.flight) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
     // the VFX's fade (its PostProcess.fade.intensity binding)

@@ -20,5 +20,38 @@ export function hangarLayout(sof, graphic) {
     }));
   const root = graphic.sofHullName;
   const capital = transforms(root, "ship_placement")[0];
-  return { root, parts: parts(root, names), ...(capital ? { capital: pose(capital) } : {}) };
+  // the locator sets the dock flight reads (ModularHangarShipBehaviour._CreateDocks: exits, camera transition points,
+  // the hallway path), as positions in the hangar model
+  const pathSets = ["small_dock_exit_points", "medium_dock_exit_points", "small_dock_camera_transition_points",
+    "medium_dock_camera_transition_points", "hallway_path"];
+  // Each set as the assembled hangar model has it: the root's and every placed part's locators, through the parts'
+  // placement transforms (position, rotation, scaling), in the hangar model's frame.
+  const rotate = ([x, y, z], [qx, qy, qz, qw]) => {
+    const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+    return [x + qw * tx + (qy * tz - qz * ty), y + qw * ty + (qz * tx - qx * tz), z + qw * tz + (qx * ty - qy * tx)];
+  };
+  const multiply = ([ax, ay, az, aw], [bx, by, bz, bw]) => [
+    aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+  const apply = (frame, point) => {
+    const scaled = point.map((v, i) => v * frame.scale[i]);
+    const turned = rotate(scaled, frame.rotation);
+    return turned.map((v, i) => v + frame.position[i]);
+  };
+  const paths = Object.fromEntries(pathSets.map(name => [name, []]));
+  const collect = (hull, frame, layoutNames) => {
+    for (const name of pathSets) for (const locator of transforms(hull, name)) paths[name].push(apply(frame, locator.position ?? [0, 0, 0]));
+    for (const layoutName of layoutNames) for (const placement of layouts.get(layoutName)?.placements ?? []) {
+      const { descriptor, distributionConditions, locatorSetName } = placement;
+      if (!descriptor?.hull || distributionConditions?.some(condition =>
+        condition.type !== "EveSOFDataHullExtensionPlacementDistributionMapGraphicSettings" || condition.displayFilter !== 0)) continue;
+      for (const locator of transforms(hull, locatorSetName)) {
+        const [position, rotation, scaling] = pose(locator);
+        const child = { position: apply(frame, position), rotation: multiply(frame.rotation, rotation), scale: scaling.map((v, i) => v * frame.scale[i]) };
+        collect(descriptor.hull, child, descriptor.layout ? [descriptor.layout] : []);
+      }
+    }
+  };
+  collect(root, { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, names);
+  return { root, parts: parts(root, names), ...(capital ? { capital: pose(capital) } : {}), paths };
 }

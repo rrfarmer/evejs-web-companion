@@ -4,7 +4,7 @@ import type { HangarGraphics } from "./hangarRegistry.ts";
 
 type Pose = [number[], number[], number[]];
 interface Part { name: string; hull: string; pose: Pose; background?: boolean; children?: Part[] }
-interface Layout { root: string; parts: Part[]; capital?: Pose }
+interface Layout { root: string; parts: Part[]; capital?: Pose; paths?: Record<string, number[][]> }
 
 function applyPose(object: THREE.Object3D, [[x, y, z], [qx, qy, qz, qw], scale]: Pose): void {
   // Extracted geometry mirrors Z. Reflect both the locator position and rotation into that coordinate system.
@@ -53,6 +53,8 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
     layout.add(dock);
   }
   root.add(layout);
+  // the exit, camera transition and hallway points of the assembled hangar, for the flight between docks
+  root.userData.dockPaths = hangarLayout.paths ?? null;
   return root;
 }
 
@@ -68,6 +70,22 @@ export function modularDocks(hangar: THREE.Object3D): { small: THREE.Object3D[];
     else if (object.name === "medium_dock_ships") medium.push(object);
   });
   return { small, medium };
+}
+
+/**
+ * ModularHangarShipBehaviour._CreateDocks: a dock's camera exit point (the camera transition point of its size nearest
+ * the dock) and hallway point (the hallway point nearest that), in the scene's coordinates; null without the paths.
+ */
+export function dockFlightPoints(hangar: THREE.Object3D, dock: THREE.Object3D): { cameraExit: THREE.Vector3; hallway: THREE.Vector3 } | null {
+  const paths = hangar.userData.dockPaths as Record<string, number[][]> | null | undefined;
+  const size = dock.name.startsWith("medium") ? "medium" : "small";
+  const toScene = (p: number[]) => new THREE.Vector3(p[0] ?? 0, p[1] ?? 0, -(p[2] ?? 0));
+  const nearest = (set: number[][] | undefined, to: THREE.Vector3) => (set ?? []).map(toScene)
+    .reduce<THREE.Vector3 | null>((best, p) => (!best || p.distanceToSquared(to) < best.distanceToSquared(to) ? p : best), null);
+  const at = dock.getWorldPosition(new THREE.Vector3());
+  const cameraExit = nearest(paths?.[`${size}_dock_camera_transition_points`], at);
+  const hallway = cameraExit ? nearest(paths?.hallway_path, cameraExit) : null;
+  return cameraExit && hallway ? { cameraExit, hallway } : null;
 }
 
 export function modularDock(hangar: THREE.Object3D, kind: NonNullable<HangarGraphics["modular"]>["dock"]): THREE.Object3D | undefined {
