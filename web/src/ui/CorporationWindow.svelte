@@ -124,7 +124,11 @@
   const projectManagerRole = $derived((BigInt($station.online?.corpRole ?? "0") & (1n | 1152921504606846976n)) !== 0n);
   const stationManagerRole = $derived((BigInt($station.online?.corpRole ?? "0") & 2048n) !== 0n);
   const brandManagerRole = $derived((BigInt($station.online?.corpRole ?? "0") & 34359738368n) !== 0n);
-  $effect(() => { if (panel === "allianceContacts" && allianceID === null) panel = "contacts"; });
+  $effect(() => {
+    if (allianceID !== null) return;
+    if (panel === "allianceContacts") panel = "contacts";
+    if (panel === "allianceMembers") panel = "allianceGeneral";
+  });
   // svelte-ignore state_referenced_locally
   const words = store.words;
   /** The window's names, with the page's own words where the install's are not had (corpPanelConst NAME_BY_PANEL_ID). */

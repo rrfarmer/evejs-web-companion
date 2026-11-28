@@ -62,11 +62,37 @@
   let pledging = $state(false), pledgeTo = $state<number | null>(null), busy = $state(false);
   const myCorp = $derived($station.online?.corporationID ?? 0);
   const director = $derived((BigInt($station.online?.corpRole ?? "0") & 1n) === 1n);
+  const allianceID = $derived($station.online?.allianceID ?? null);
+  let memberRead = 0;
   function load(): void {
-    void flow.allianceMembers().then((m) => { members = m; flow.requestCorpLogos(m.map((x) => x.corporationID)); }, (e) => { error = e instanceof Error ? e.message : String(e); members = []; });
+    const request = ++memberRead;
+    const alliance = station.get().online?.allianceID;
+    if (!alliance) return;
+    const current = () => request === memberRead && station.get().online?.allianceID === alliance;
+    void flow.allianceMembers().then(m => {
+      if (!current()) return;
+      members = m;
+      flow.requestCorpLogos(m.map(member => member.corporationID));
+    }, cause => {
+      if (!current()) return;
+      ownerActionError(cause);
+      members = [];
+    });
   }
-  onMount(() => { flow.requestWords(LABELS); flow.loadOwnerLogos(); load(); });
-  onDestroy(() => menu.close());
+  $effect(() => { void allianceID; members = null; load(); });
+  onMount(() => {
+    flow.requestWords(LABELS);
+    flow.loadOwnerLogos();
+    const latest = (notifications: ReturnType<typeof store.live.get>["notifications"]) => notifications.findLast(notice =>
+      notice.method === "OnAllianceMemberChanged" && Number(notice.args[0]) === station.get().online?.allianceID);
+    let observed = latest(store.live.get().notifications);
+    return store.live.subscribe(({ notifications }) => {
+      const notice = latest(notifications);
+      if (notice && notice !== observed) load();
+      observed = notice;
+    });
+  });
+  onDestroy(() => { memberRead++; menu.close(); });
   async function declare(corporationID: number): Promise<void> {
     if (busy) return;
     busy = true;
