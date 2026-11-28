@@ -31,6 +31,16 @@ export const MAP_COLOR_MODES = {
   jobs4: { label: "UI/Map/MapPallet/cbStarsByResearchMaterialJobsStartedLast24Hours", fallback: "Research material efficiency jobs started (last 24h)", group: null },
   jobs5: { label: "UI/Map/MapPallet/cbStarsByCopyJobsStartedLast24Hours", fallback: "Copy jobs started (last 24h)", group: null },
   jobs8: { label: "UI/Map/MapPallet/cbStarsByInventionJobsStartedLast24Hours", fallback: "Invention jobs started (last 24h)", group: null },
+  // the station service heatmaps over map.GetStationInfo (mapFilterServices _MapFilterService)
+  svccloning: { label: "UI/Map/MapPallet/cbStarsClone", fallback: "Clone Bay", group: null },
+  svcfactory: { label: "UI/Map/MapPallet/cbStarsFactory", fallback: "Manufacturing Facilities", group: null },
+  svcfitting: { label: "UI/Map/MapPallet/cbStarsFitting", fallback: "Fitting", group: null },
+  svcinsurance: { label: "UI/Map/MapPallet/cbStarsInsurance", fallback: "Insurance", group: null },
+  svclaboratory: { label: "UI/Map/MapPallet/cbStarsLaboratory", fallback: "Science Facilities", group: null },
+  svcrepair: { label: "UI/Map/MapPallet/cbStarsRepair", fallback: "Repair Facilities", group: null },
+  svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
+  svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
+  svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
   // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
   visited: { label: "UI/Map/MapPallet/cbStarsIVisited", fallback: "Systems I've Visited", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
@@ -54,6 +64,8 @@ export interface HeatmapSettings {
   readonly history?: { readonly stat: number; readonly hours: number; readonly amount: "value1" | "value2" | "value3" | "value1-value2" };
   /** map.GetIndustryJobsOverLast24Hours(activityID, null for every activity): each system's jobs started. */
   readonly jobsActivity?: number | null;
+  /** map.GetStationInfo: each system's stations offering this station service (const.stationService*). */
+  readonly stationService?: number;
   /** map.GetIndustryCostModifier(activityID): each system's cost index, a fraction. */
   readonly costIndexActivity?: number;
   /** percentage: the range is in percent and the amounts fractions (the range divided by 100). */
@@ -77,6 +89,16 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   jobs4: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 4 },
   jobs5: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 5 },
   jobs8: { minAmount: 1, maxAmount: 500, useDataSet: false, scaling: "logarithmic", jobsActivity: 8 },
+  // _MapFilterService: the base heatmap's 1 to 100, narrowed to the data set (use_data_set_min_max_values), linear
+  svccloning: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 10 },
+  svcfactory: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 14 },
+  svcfitting: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 17 },
+  svcinsurance: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 21 },
+  svclaboratory: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 15 },
+  svcrepair: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 13 },
+  svcnavy: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 26 },
+  svcreprocessing: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 5 },
+  svcsecurity: { minAmount: 1, maxAmount: 100, useDataSet: true, scaling: "linear", stationService: 27 },
   // _MapFilterCostIndex: 0 to 25 percent, scaling off, the industry activity
   costindex1: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 1 },
   costindex3: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 3 },

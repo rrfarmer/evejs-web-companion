@@ -14888,6 +14888,24 @@ app.get("/api/client-data/owner-logos", requireAuth, async (req, res, next) => {
   }
 });
 
+// Each station operation's services, from the client's own built data (evestations/data.py
+// get_station_services_for_operation: the stationOperations table's services), by the operation, for the map's
+// station service filters (mapFilterServices.py service_in_station_operation). `available` is false where the table
+// could not be read.
+app.get("/api/client-data/station-operation-services", requireAuth, async (req, res, next) => {
+  try {
+    const table = await clientBuiltData.table("stationOperations");
+    const services = {};
+    for (const [operationID, row] of Object.entries(table || {})) {
+      if (!Array.isArray(row?.services)) continue;
+      services[operationID] = row.services.map(Number).filter(id => Number.isSafeInteger(id) && id > 0);
+    }
+    res.json({ ok: true, available: Boolean(table), services });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/api/client-data/corporation-factions", requireAuth, async (req, res, next) => {
   try {
     const table = await clientBuiltData.table("npcCorporations");

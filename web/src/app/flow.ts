@@ -25576,6 +25576,36 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return { systems, homeSystemID: null };
     }
+    // _MapFilterService: map.GetStationInfo's stations offering the service, counted per system (_IsServiceAvailable)
+    const stationService = HEATMAP_MODES[mode]?.stationService;
+    if (stationService !== undefined) {
+      const [rows, operations, corporations, graph] = await Promise.all([
+        bridgeAsk("map", "GetStationInfo", []).then(readRowsetRows),
+        api.loadStationOperationServices(callOptions),
+        stationService === 26 ? api.loadCorporationFactions(callOptions) : Promise.resolve(null),
+        stationService === 13 || stationService === 27 ? loadRouteGraph() : Promise.resolve(null),
+      ]);
+      if (!operations.available) throw new Error("The client's station operations could not be read.");
+      // the war factions (facwarCommon _ALL_WARFARE_FACTIONS: the four empires, the Guristas and the Angel Cartel)
+      const warFactions = new Set([500001, 500002, 500003, 500004, 500010, 500011]);
+      const counts = new Map<number, number>();
+      for (const row of rows) {
+        const stationID = Number(row.stationID), systemID = Number(row.solarSystemID);
+        const ownerID = Number(row.ownerID), operationID = row.operationID == null ? null : Number(row.operationID);
+        if (!Number.isSafeInteger(stationID) || !Number.isSafeInteger(systemID) || systemID <= 0) continue;
+        const level = graph?.security(systemID) ?? null;
+        // structuresCommon.IsRepairServiceAvailable: every station of a high security system repairs
+        const repairsHere = stationService === 13 && level !== null && securityClass(level) >= SECURITY_CLASS.high;
+        if (!repairsHere) {
+          if (operationID === null || !(operations.services[String(operationID)] ?? []).includes(stationService)) continue;
+          if (stationService === 26 && !warFactions.has(corporations?.factions[String(ownerID)] ?? 0)) continue;
+          // securityOfficeSvc.CanAccessServiceInStation: CONCORD or DED stations in low security systems
+          if (stationService === 27 && !([1000125, 1000137].includes(ownerID) && level !== null && securityClass(level) === SECURITY_CLASS.low)) continue;
+        }
+        counts.set(systemID, (counts.get(systemID) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+    }
     // MapFilterStationCount: the map service's station count of each system with stations
     if (mode === "stationcount") {
       const answer = await bridgeAsk("map", "GetStationCount", []);

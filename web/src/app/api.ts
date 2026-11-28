@@ -1857,6 +1857,20 @@ export async function loadCorporationFactions(options: ApiOptions = {}): Promise
   return { available: data.available === true, factions };
 }
 
+/**
+ * Each station operation's services, from the client's own built data (evestations get_station_services_for_operation),
+ * by the operation. `available` is false where the table could not be read.
+ */
+export async function loadStationOperationServices(options: ApiOptions = {}): Promise<{ readonly available: boolean; readonly services: Readonly<Record<string, readonly number[]>> }> {
+  const data = await getJson("/api/client-data/station-operation-services", options);
+  const raw = typeof data.services === "object" && data.services !== null && !Array.isArray(data.services) ? (data.services as Record<string, JsonValue>) : {};
+  const services: Record<string, number[]> = {};
+  for (const [operationID, ids] of Object.entries(raw)) {
+    if (Array.isArray(ids)) services[operationID] = ids.filter((id): id is number => typeof id === "number");
+  }
+  return { available: data.available === true, services };
+}
+
 /** How the client words each kind of notification, as its own code answers (null where it cannot be read). */
 export async function loadNotificationFormats(options: ApiOptions = {}): Promise<unknown> {
   const data = await getJson("/api/client-data/notification-formats", options);
