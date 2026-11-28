@@ -13152,12 +13152,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  async function assertVaultPlexMarketAccess(stationID: number): Promise<void> {
+    if (dockedStructureID() === stationID &&
+        unwrapBool(await bridgeAsk("structureSettings", "CharacterHasService", [stationID, 5])) !== true) {
+      throw new Error("Market access is unavailable at this structure.");
+    }
+  }
+
   async function openVaultPlexSale(): Promise<void> {
     const stationID = dockedNow();
     if (stationID === null || assetSaleAskedSignal.get() !== null) return;
     const n = ++assetSaleRevision;
     const current = callOptions.captureRequestGuard!();
-    const [cents, reads] = await Promise.all([readPlexVaultBalance(callOptions), readMarket(PLEX_TYPE_ID)]);
+    const [cents, reads] = await Promise.all([
+      readPlexVaultBalance(callOptions), readMarket(PLEX_TYPE_ID), assertVaultPlexMarketAccess(stationID),
+    ]);
     current();
     if (dockedNow() !== stationID || n !== assetSaleRevision) return;
     const balance = Number(cents / 100n);
@@ -13414,6 +13423,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         } else if (quote.brokersFeeRate !== feeRate) {
           throw new Error("The market broker fee has changed. Reopen Sell Items to review it.");
         }
+        await assertVaultPlexMarketAccess(asked.stationID);
+        current();
+        if (dockedNow() !== asked.stationID) throw new Error("Dock at the location where you opened this PLEX sale.");
         sent = true;
         const itemID = await withdrawPlexForSale(asked.stationID, line.quantity);
         current();
