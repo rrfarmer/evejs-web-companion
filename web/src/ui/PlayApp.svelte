@@ -6476,6 +6476,8 @@
   .fly-map :global(.star-map-heat-legend) { display: flex; align-items: center; gap: 6px; }
   .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }
   .fly-map :global(.star-map-heat-bar) { width: 90px; height: 8px; background: linear-gradient(90deg, #ffb837, #ff0000); }
+  /* INTENSITY_COLORRANGE: (1, 0.7, 0, 0.5) to (1, 0, 0, 1) */
+  .fly-map :global(.star-map-heat-bar.intensity) { background: linear-gradient(90deg, rgba(255, 179, 0, 0.5), #ff0000); }
   .fly-map :global(.star-map-security-entry) { display: inline-flex; align-items: center; gap: 3px; }
   .fly-map :global(.star-map-security-entry)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
   /* MapViewFilterNav: CATEGORY_WIDTH_EXPANDED 88, CATEGORY_HEIGHT_EXPANDED 44, FILTER_SELECTION_WIDTH 600, FILTER_ENTRY_HEIGHT 24 */

@@ -25534,6 +25534,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterVisited: map.GetSolarSystemVisits, the pilot's visits with their last time
+    if (mode === "visited") {
+      const rows = readRowsetRows(await bridgeAsk("map", "GetSolarSystemVisits", []));
+      const systems = rows.flatMap((row) => {
+        const systemID = Number(row.solarSystemID), count = Number(row.visits);
+        const last = unwrapLong((row as Record<string, JsonValue>).lastDateTime) ?? 0n;
+        return Number.isSafeInteger(systemID) && systemID > 0 && count > 0 ? [{ systemID, count, lastDateTime: last }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
     // the statistics heatmaps: map.GetHistory(stat, hours), each system with an amount above nought
     const history = HEATMAP_MODES[mode]?.history;
     if (history) {

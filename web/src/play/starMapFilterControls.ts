@@ -22,6 +22,7 @@ const CONVOY_HINT = "UI/Map/StarModeHandler/Hints/VanguardNemesisConvoysTooltip"
 const NO_DATA = "UI/Common/NoDataAvailable";
 const SECURITY_LEGEND = "UI/Map/MapPallet/legendLabelSecurityStatus";
 const AVOIDED = "UI/Map/StarModeHandler/advoidAdvoided", NOT_AVOIDED = "UI/Map/StarModeHandler/advoidNotAdvoided";
+const VISITED_FREQUENCY = "UI/Map/MapPallet/legendVisitedFrequency";
 const AGENCY = "UI/Agency/TheAgency";
 const HERE = "UI/Map/StarMap/lblYouAreHere";
 // MapTagConsumer inherits BaseRefreshingContentConsumer's 60-second update interval.
@@ -185,8 +186,11 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
-    heatLegend.hidden = !HEATMAP_MODES[mode] || state === "loading" || state === "error";
+    heatLegend.hidden = !(HEATMAP_MODES[mode] || mode === "visited") || state === "loading" || state === "error";
     heatCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
+    // MapFilterVisited.GetLegend: a gradient entry legendVisitedFrequency over INTENSITY_COLORRANGE
+    heatBar.classList.toggle("intensity", mode === "visited");
+    heatBar.title = mode === "visited" ? word(VISITED_FREQUENCY, "Visit frequency") : "";
     heatMin.textContent = heatRange ? String(heatRange.min) : "";
     heatMax.textContent = heatRange ? String(heatRange.max) : "";
     avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
@@ -233,6 +237,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       }
       const heatmap = HEATMAP_MODES[selected];
       heatRange = heatmap ? heatmapRows(systems, heatmap) : null;
+      // the visited legend is the gradient alone, with its frequency label
+      if (selected === "visited") heatRange = null;
       state = systems.length ? "idle" : "empty";
       error = "";
     } catch (cause) {
@@ -272,7 +278,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
-    ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED]);
+    ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED, VISITED_FREQUENCY]);
   function dispose() {
     ++request;
     clearTimeout(refreshTimer);

@@ -17,6 +17,8 @@ export const MAP_COLOR_MODES = {
   podkills1h: { label: "UI/Map/MapPallet/cbStarsPoded1H", fallback: "Escape Pods Destroyed (last hour)", group: null },
   podkills24h: { label: "UI/Map/MapPallet/cbStarsPoded24H", fallback: "Escape Pods Destroyed (last 24h)", group: null },
   factionkills: { label: "UI/Map/MapPallet/cbStarsNPCDestroyed", fallback: "Pirate and Police Ships Destroyed (last 24h)", group: null },
+  // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
+  visited: { label: "UI/Map/MapPallet/cbStarsIVisited", fallback: "Systems I've Visited", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
   phased: { label: "UI/Map/MapPallet/PhasedFields", fallback: "Phased Fields", group: "mining" },
   convoys: { label: "UI/Map/StarModeHandler/VanguardNemesisConvoys", fallback: "Vanguard Nemesis Convoys", group: "npc" },
@@ -86,9 +88,29 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
   return { min, max, entries };
 }
 
+/**
+ * MapFilterVisited._ConstructDataBySolarSystemID: the visits sorted by their last time; each system's color value its
+ * place in that order over the count (BaseMapFilterColorRange's default INTENSITY_COLORRANGE, (1, 0.7, 0) to (1, 0, 0),
+ * keyed linearly), its size factor GetStarSizeByDataValue(visits, the most visits) = 2 x (0.2 + visits / most x 0.8).
+ */
+export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
+  const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
+  const sorted = [...rows].sort((a, b) => ((a.lastDateTime ?? 0n) < (b.lastDateTime ?? 0n) ? -1 : (a.lastDateTime ?? 0n) > (b.lastDateTime ?? 0n) ? 1 : a.systemID - b.systemID));
+  const most = Math.max(0, ...rows.map((row) => row.count));
+  const divisor = sorted.length ? 1 / sorted.length : 1;
+  sorted.forEach((row, i) => {
+    const t = i * divisor;
+    const size = most ? 2 * (0.2 + (row.count / most) * 0.8) : 2 * 0.5;
+    entries.set(row.systemID, { size, rgb: [1, 0.7 * (1 - t), 0] });
+  });
+  return entries;
+}
+
 export interface StarMapActivity {
   readonly systemID: number;
   readonly count: number;
+  /** The last visit, as a FILETIME, where the row is a visited system. */
+  readonly lastDateTime?: bigint;
   /** Null for a projected count. Exact sites keep their dungeon-name message IDs. */
   readonly dungeonNameIDs?: readonly number[] | null;
 }
