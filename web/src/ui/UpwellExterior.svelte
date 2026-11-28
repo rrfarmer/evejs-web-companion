@@ -18,6 +18,9 @@
   let error = $state("");
   let modelCount = $state(0);
   let cameraRange = $state(0);
+  /** The grid reads made while the view is open, and the nearby objects shown, by item (for the live checks). */
+  let gridReads = $state(0);
+  let nearIDs = $state("");
 
   onMount(() => {
     let renderer: THREE.WebGLRenderer;
@@ -139,13 +142,67 @@
         .sort((a, b) => a.position.lengthSq() - b.position.lengthSq());
       const star = sceneRows.find(({ row }) => row.kind === "sun");
       if (star && star.position.lengthSq()) sun.position.copy(star.position).normalize();
-      const near = sceneRows.filter(({ row, position }) =>
+      const nearOf = (rows: typeof sceneRows) => rows.filter(({ row, position }) =>
         ["ship", "structure", "station", "stargate"].includes(row.kind ?? "") && position.lengthSq() < 250000 ** 2).slice(0, 16);
+      const near = nearOf(sceneRows);
       const bodies = sceneRows.filter(({ row }) => row.kind === "planet" || row.kind === "moon").slice(0, 4);
       if (star) bodies.push(star);
       const settings = await systemCelestials(snapshot.solarSystemID);
       if (closed) return;
-      for (const { row, position } of [...near, ...bodies]) {
+      // The nearby ships and structures by item: the grid goes on while the view is open (the exterior is the
+      // client's live ballpark), so each read moves them, adds what came and takes away what left.
+      const shown = new Map<number, { object: THREE.Object3D | null; typeID: number; position: THREE.Vector3 }>();
+      const showNear = (rows: typeof sceneRows) => {
+        const seen = new Set<number>();
+        for (const { row, position } of rows) {
+          if (row.typeID === null) continue;
+          seen.add(row.itemID);
+          const held = shown.get(row.itemID);
+          if (held && held.typeID === row.typeID) {
+            held.position.copy(position);
+            held.object?.position.copy(position);
+            continue;
+          }
+          if (held?.object) { scene.remove(held.object); modelCount--; }
+          const entry = { object: null as THREE.Object3D | null, typeID: row.typeID, position: position.clone() };
+          shown.set(row.itemID, entry);
+          void typeModel(row.typeID).then(object => {
+            if (!object || closed || shown.get(row.itemID) !== entry) return;
+            entry.object = object;
+            object.position.copy(entry.position);
+            object.userData.itemID = row.itemID;
+            scene.add(object);
+            modelCount++;
+            draw();
+          }).catch(() => {});
+        }
+        for (const [itemID, entry] of shown) {
+          if (seen.has(itemID)) continue;
+          if (entry.object) { scene.remove(entry.object); modelCount--; }
+          shown.delete(itemID);
+        }
+        nearIDs = [...shown.keys()].sort((a, b) => a - b).join(",");
+        draw();
+      };
+      showNear(near);
+      const refresh = async () => {
+        if (closed) return;
+        try {
+          const raw = await getDockedStructureGrid(flow.requestOptions());
+          if (closed || readPlainJsonField(raw, "structureID") !== structureID) return;
+          gridReads++;
+          const next = decodeSpaceSnapshot(raw);
+          const origin = next.entities.find(row => row.itemID === structureID);
+          if (!next.stateValid || !origin) return;
+          showNear(nearOf(next.entities.filter(row => row.itemID !== structureID && row.typeID && row.geometryAvailable)
+            .map(row => ({ row, position: offset(row, origin) }))
+            .sort((a, b) => a.position.lengthSq() - b.position.lengthSq())));
+        } catch { /* the next read tries again */ }
+      };
+      // once a second, as the page reads space (Destiny's 1 Hz tick)
+      const timer = setInterval(() => { void refresh(); }, 1000);
+      controller.signal.addEventListener("abort", () => clearInterval(timer));
+      for (const { row, position } of bodies) {
         if (row.typeID === null) continue;
         const kind = row.kind ?? "";
         const isCelestial = celestialTypes.has(kind);
@@ -186,7 +243,7 @@
 </script>
 
 <section class="upwell-exterior" data-view-state={state} data-structure={structureID} data-models={modelCount}
-  data-camera-range={cameraRange} aria-label="Structure exterior">
+  data-camera-range={cameraRange} data-grid-reads={gridReads} data-near={nearIDs} aria-label="Structure exterior">
   <div class="exterior-canvas" bind:this={host}></div>
   {#if state === "loading"}<p role="status">Loading structure exterior…</p>{/if}
   {#if state === "error"}<p role="alert">{error}</p>{/if}
