@@ -462,7 +462,7 @@
 {:else if tab === "auraGuidance"}
   <AuraGuidance {store} {flow} />
 {:else if tab === "newEdenStore"}
-  <NewEdenStore {store} {flow} categoryRequest={storeCategoryRequest}
+  <NewEdenStore {store} {flow} categoryRequest={storeCategoryRequest} onBuyPlex={onOpen && (() => onOpen?.("plexCheckout"))}
     openParagonHub={openParagonHub ? () => { onClose?.(); openParagonHub?.(); } : undefined} />
 {:else if tab === "plexCheckout"}
   <PlexCheckout {flow} onShowStore={onShowPlexOffers} />

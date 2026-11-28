@@ -7,10 +7,11 @@
   import { isListValue, readDictEntry } from "../bridge/wire.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { readPlexVaultBalance } from "../bridge/plexVault.ts";
 
   type StoreRequest = { tag: "gametime" | "plex" } | { typeID: number };
-  let { store, flow, categoryRequest = null, openParagonHub }: { store: ClientStore; flow: AppFlow;
-    categoryRequest?: StoreRequest | null; openParagonHub?: () => void } = $props();
+  let { store, flow, categoryRequest = null, openParagonHub, onBuyPlex }: { store: ClientStore; flow: AppFlow;
+    categoryRequest?: StoreRequest | null; openParagonHub?: () => void; onBuyPlex?: () => void } = $props();
   const words = $derived(store.words);
   const station = $derived(store.station);
   const ribbon = "UI/VirtualGoodsStore/SKINR/Ribbon";
@@ -73,6 +74,74 @@
   }
 
   onMount(() => { void load(); });
+
+  // vgsDetailContainer and PurchaseDetailsPanel: an opened offer, its quantity (QUANTITY_MIN 1 to QUANTITY_MAX 99), and
+  // the bottom panel it shows: details, Processing, Completed or Failed.
+  type Offer = ReturnType<typeof decodeStoreOffers>[number];
+  const PURCHASE_WORDS: Record<string, string> = {
+    "UI/VirtualGoodsStore/OfferDetailBuyNowButton": "Buy Now",
+    "UI/VirtualGoodsStore/BuyAurOnline": "Buy PLEX",
+    "UI/FastCheckout/AurumSavingsLabel": "Free",
+    "UI/Common/Quantity": "Quantity",
+    "UI/VirtualGoodsStore/Purchase/Processing": "Processing",
+    "UI/VirtualGoodsStore/Purchase/Completed": "Purchase Completed",
+    "UI/VirtualGoodsStore/Purchase/Failed": "Purchase Failed",
+    "UI/VirtualGoodsStore/Purchase/FailureReasonUnknown": "Unknown failure reason",
+    "UI/VirtualGoodsStore/Purchase/NewPurchaseInstruction": "Your new items are in the redeeming queue.",
+    "UI/VirtualGoodsStore/Purchase/GameTimePurchaseSuccess": "Your game time has been added.",
+    "UI/FastCheckout/PLEXPurchaseSuccessSubText": "Your PLEX has been added to your PLEX Vault.",
+    "UI/VirtualGoodsStore/ContinueShopping": "Continue Shopping",
+  };
+  const word = (label: string) => plainText($words.templates[label] || PURCHASE_WORDS[label] || label);
+  let opened = $state<{ offer: Offer; quantity: number; panel: "details" | "processing" | "success" | "failure" } | null>(null);
+  let vaultCents = $state<bigint | null>(null);
+  const tagged = (offer: Offer, tag: string) => offer.categories.some(id => catalogue?.categories.find(row => row.id === id)?.tags.includes(tag));
+  const total = $derived(opened && opened.offer.plexPrice !== null ? opened.offer.plexPrice * opened.quantity : null);
+  // _GetButtonFuncTextAndColor: too little PLEX in the vault offers Buy PLEX; a free offer its own word; else Buy Now
+  const short = $derived(total !== null && vaultCents !== null && vaultCents < BigInt(Math.round(total * 100)));
+
+  function openOffer(offer: Offer) {
+    flow.requestWords(Object.keys(PURCHASE_WORDS));
+    opened = { offer, quantity: 1, panel: "details" };
+    vaultCents = null;
+    void readPlexVaultBalance(flow.requestOptions()).then(cents => { if (opened?.offer.id === offer.id) vaultCents = cents; }).catch(() => {});
+  }
+
+  function setQuantity(text: string) {
+    if (!opened) return;
+    const value = Number.parseInt(text, 10);
+    opened.quantity = Number.isFinite(value) ? Math.max(1, Math.min(99, value)) : 1;
+  }
+
+  async function buy() {
+    const held = opened;
+    if (!held || held.panel !== "details" || held.offer.plexPrice === null) return;
+    const offer = held.offer, quantity = held.quantity;
+    held.panel = "processing";
+    const started = Date.now();
+    let bought = false;
+    try {
+      bought = await flow.buyStoreOffer(offer.id, quantity, tagged(offer, "gametime"));
+    } catch {
+      bought = false;
+    }
+    // vgsUiController.BuyOffer: the progress panel stays at least MINIMUM_PROGRESS_DISPLAY_TIME (1.2 s)
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, started + 1200 - Date.now())));
+    if (opened === held) held.panel = bought ? "success" : "failure";
+  }
+
+  function successLines(offer: Offer): string[] {
+    const lines: string[] = [];
+    if (tagged(offer, "gametime")) lines.push(word("UI/VirtualGoodsStore/Purchase/GameTimePurchaseSuccess"));
+    if (tagged(offer, "plex")) lines.push(word("UI/FastCheckout/PLEXPurchaseSuccessSubText"));
+    if (offer.productTypes.some(typeID => typeID > 0)) lines.push(word("UI/VirtualGoodsStore/Purchase/NewPurchaseInstruction"));
+    return lines;
+  }
+
+  function continueShopping() {
+    opened = null;
+    void load();
+  }
 </script>
 
 <div class="new-eden-store" data-store-product={selectedProduct}>
@@ -104,14 +173,54 @@
       selectedProduct !== null ? "No offers for this item are available." :
         selectedCategory === null ? "No offers are available from this server." : "No offers in this category."}</p>
   {/if}
+  {#if opened}
+    {@const offer = opened.offer}
+    <section class="offer-detail" aria-label={offer.name} data-offer-detail={offer.id} data-purchase-panel={opened.panel}>
+      {#if opened.panel === "details"}<button type="button" class="minor" onclick={() => (opened = null)}>Back</button>{/if}
+      <h2>{offer.name}</h2>
+      {#if offer.description}<p>{offer.description}</p>{/if}
+      {#if opened.panel === "details"}
+        <div class="purchase-row">
+          <label>{word("UI/Common/Quantity")}
+            <input type="number" min="1" max="99" value={opened.quantity} onchange={(event) => setQuantity(event.currentTarget.value)} />
+          </label>
+          {#if total !== null}<strong class="price">{total.toLocaleString()} PLEX</strong>{/if}
+          {#if short}
+            <button type="button" disabled={!onBuyPlex} onclick={() => onBuyPlex?.()}>{word("UI/VirtualGoodsStore/BuyAurOnline")}</button>
+          {:else}
+            <button type="button" disabled={total === null || vaultCents === null} onclick={() => void buy()}>
+              {word(total === 0 ? "UI/FastCheckout/AurumSavingsLabel" : "UI/VirtualGoodsStore/OfferDetailBuyNowButton")}</button>
+          {/if}
+        </div>
+      {:else if opened.panel === "processing"}
+        <p role="status">{word("UI/VirtualGoodsStore/Purchase/Processing")}</p>
+      {:else}
+        <div class="purchase-result" role="status">
+          <img src={clientTexture(opened.panel === "success" ? "res:/UI/Texture/vgs/purchase_success_fg.png" : "res:/UI/Texture/vgs/purchase_fail_fg.png")} alt="" width="72" height="64" />
+          <strong>{word(opened.panel === "success" ? "UI/VirtualGoodsStore/Purchase/Completed" : "UI/VirtualGoodsStore/Purchase/Failed")}</strong>
+          {#if opened.panel === "success"}
+            {#each successLines(offer) as line}<p>{line}</p>{/each}
+            <button type="button" onclick={continueShopping}>{word("UI/VirtualGoodsStore/ContinueShopping")}</button>
+          {:else}
+            <p>{word("UI/VirtualGoodsStore/Purchase/FailureReasonUnknown")}</p>
+            <button type="button" class="minor" onclick={() => (opened = null)}>Close</button>
+          {/if}
+        </div>
+      {/if}
+    </section>
+  {:else}
   <ul class="offers" aria-label="Store offers">
     {#each offers as offer (offer.id)}
       <li data-offer-id={offer.id}>
-        <h2>{offer.name}</h2>
-        {#if offer.description}<p>{offer.description}</p>{/if}
+        <button type="button" class="offer-open" onclick={() => openOffer(offer)}>
+          <h2>{offer.name}</h2>
+          {#if offer.description}<p>{offer.description}</p>{/if}
+          {#if offer.plexPrice !== null}<span class="price">{offer.plexPrice.toLocaleString()} PLEX</span>{/if}
+        </button>
       </li>
     {/each}
   </ul>
+  {/if}
 </div>
 
 <style>
@@ -126,4 +235,11 @@
   h2 { font-size: 1rem; margin: 0; }
   li p { margin: 6px 0 0; }
   [role="alert"] { color: #fc9c95; }
+  .offer-open { display: block; width: 100%; text-align: start; background: none; border: none; padding: 0; color: inherit; }
+  .price { display: block; margin-top: 6px; }
+  .offer-detail { padding: 12px; border: 1px solid var(--line, #39444b); }
+  .offer-detail > p { margin: 6px 0 12px; }
+  .purchase-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .purchase-row input { width: 4em; margin-inline-start: 6px; }
+  .purchase-result { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 </style>

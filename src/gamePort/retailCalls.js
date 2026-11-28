@@ -686,7 +686,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "raffleProxy.SubscribeToRaffle", "raffleProxy.UnsubscribeFromRaffle", "raffleProxy.BuyTicket", "raffleProxy.BuyRandomTickets",
   "raffleProxy.AwardItem", "raffleProxy.CreateRaffle",
   // Revisions of the gateway contract without the read-only NES catalogue.
-  "storeManager.get_categories", "storeManager.get_offers",
+  "storeManager.get_categories", "storeManager.get_offers", "storeManager.buy_offer",
   "ProjectDiscovery.get_player_state",
   "ProjectDiscovery.get_new_task", "ProjectDiscovery.get_data_from_url", "ProjectDiscovery.post_classification",
   "ProjectDiscovery.increase_tutorial_level", "ProjectDiscovery.skip_tutorial",
@@ -3273,6 +3273,18 @@ const RETAIL_CALLS = Object.freeze({
   "account.GetCashBalance": same(`${WALLET_SVC}:41,156-170`, "GetCashBalance(0) for personal wealth; corporate GetCorpWealth sends (1, accountKey=None/explicit key) freshly, separately from its one-minute per-key cache"),
   "storeManager.get_offers": same(`${VGS_CLIENT}:36`, "Reads offers using the in-game store ID"),
   "storeManager.get_categories": same(`${VGS_CLIENT}:45`, "Reads categories using the in-game store ID"),
+  "storeManager.buy_offer": judged(`${VGS_CLIENT}:61`, (args, kwargs, context) => {
+    const [offerID, currency, quantity] = args;
+    const names = Object.keys(kwargs).sort().join(",");
+    const target = kwargs.to_character_id;
+    return args.length === 3 && Number.isSafeInteger(offerID) && offerID > 0 && currency === "PLX" &&
+      Number.isSafeInteger(quantity) && quantity >= 1 && quantity <= 99 &&
+      names === "from_character_id,is_game_time,message,store_id,to_character_id" &&
+      context.characterID != null && Number(kwargs.from_character_id) === Number(context.characterID) &&
+      (target === null || (Number.isSafeInteger(target) && target > 0)) &&
+      (kwargs.message === null || typeof kwargs.message === "string") && typeof kwargs.is_game_time === "boolean" && kwargs.store_id === 4
+      ? {} : { status: "differs", note: "Store.BuyOffer sends the offer, PLX and a quantity of 1 to 99, from the session's own character, the gift target and message or None, is_game_time and the in-game store ID." };
+  }, "Buy a New Eden Store offer with the session character's PLEX."),
   "ProjectDiscovery.get_player_state": judged("projectdiscovery/client/ui/projectdiscoverywindow.py", sentWithNothing, "Reads the active pilot's project progress."),
   "ProjectDiscovery.get_new_task": same("projectdiscovery/client/projects/covid/gameplaymodes/tutorial/tutorialproject.py:63", "Requests the active sample, with tutorial keywords for a named lesson."),
   "ProjectDiscovery.get_data_from_url": same("projectdiscovery/client/projects/covid/gameplaymodes/covidproject.py", "Reads the active local sample's points by its issued resource URL."),
