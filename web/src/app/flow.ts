@@ -25534,6 +25534,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = [...new Set(avoidanceItems(autopilotSettings()).flatMap((id) => graph.systemsIn?.(id) ?? [id]))];
       return { systems: systems.map((systemID) => ({ systemID, count: 1 })), homeSystemID: null };
     }
+    // MapFilterJumpClones: maputils.GetJumpClonesBySystemID, the clones (clonejump.GetClones) in a station (its system
+    // from cfg.stations) or a structure (structureDirectory.GetStructureInfo), counted per system
+    if (mode === "jumpclones") {
+      const clones = (await loadJumpClones()).clones;
+      const stationIDs = clones.filter((clone) => jumpCloneLocationKind(clone.locationID) === "station");
+      const stationSystems = new Map<number, number>();
+      if (stationIDs.length) for (const row of readRowsetRows(await bridgeAsk("map", "GetStationInfo", []))) {
+        stationSystems.set(Number(row.stationID), Number(row.solarSystemID));
+      }
+      const counts = new Map<number, number>();
+      for (const clone of clones) {
+        let systemID: number | null = null;
+        if (jumpCloneLocationKind(clone.locationID) === "station") systemID = stationSystems.get(clone.locationID) ?? null;
+        else {
+          const info = await bridgeAsk("structureDirectory", "GetStructureInfo", [clone.locationID]).catch(() => null);
+          systemID = info ? Number(unwrapLong(readKeyVal(info, "solarSystemID")) ?? readKeyVal(info, "solarSystemID")) || null : null;
+        }
+        if (systemID && Number.isSafeInteger(systemID)) counts.set(systemID, (counts.get(systemID) ?? 0) + 1);
+      }
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+    }
     // MapFilterMyAssets: assets.GetAll('allitems'), the pilot's stations with things (ListStations), each system's
     // item count summed over its stations (_PrepareStandardColorData amountKey 'itemCount')
     if (mode === "assets") {

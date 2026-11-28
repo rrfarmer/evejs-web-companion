@@ -55,6 +55,8 @@ export const MAP_COLOR_MODES = {
   svcnavy: { label: "UI/Map/MapPallet/cbStarsMilitia", fallback: "Militia Office", group: null },
   svcreprocessing: { label: "UI/Map/MapPallet/cbStarsRefinery", fallback: "Reprocessing Plant", group: null },
   svcsecurity: { label: "UI/Map/MapPallet/StarmodeSecurityOffices", fallback: "Security Offices", group: null },
+  // MapFilterJumpClones (STARMODE_JUMP_CLONES): the pilot's jump clones in stations and structures, by count
+  jumpclones: { label: "UI/Map/MapPallet/cbStarsMyJumpClones", fallback: "My Jump Clones", group: null },
   // MapFilterMyAssets (STARMODE_ASSETS): the pilot's stations with things (invCache ListStations), by item count
   assets: { label: "UI/Map/MapPallet/cbStarsMyAssets", fallback: "My Assets", group: null },
   // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
@@ -203,7 +205,7 @@ export function scalarRows(rows: readonly StarMapActivity[]): Map<number, { size
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
