@@ -17,6 +17,13 @@ export const MAP_COLOR_MODES = {
   podkills1h: { label: "UI/Map/MapPallet/cbStarsPoded1H", fallback: "Escape Pods Destroyed (last hour)", group: null },
   podkills24h: { label: "UI/Map/MapPallet/cbStarsPoded24H", fallback: "Escape Pods Destroyed (last 24h)", group: null },
   factionkills: { label: "UI/Map/MapPallet/cbStarsNPCDestroyed", fallback: "Pirate and Police Ships Destroyed (last 24h)", group: null },
+  // the industry cost index heatmaps over map.GetIndustryCostModifier (mapFilterCostIndex)
+  costindex1: { label: "UI/Map/MapPallet/cbStarsByManufacturingIndustryCostModifier", fallback: "Manufacturing Cost Index", group: null },
+  costindex3: { label: "UI/Map/MapPallet/cbStarsByResearchTimeIndustryCostModifier", fallback: "Research Time Efficiency Cost Index", group: null },
+  costindex4: { label: "UI/Map/MapPallet/cbStarsByResearchMaterialIndustryCostModifier", fallback: "Research Material Efficiency Cost Index", group: null },
+  costindex5: { label: "UI/Map/MapPallet/cbStarsByCopyIndustryCostModifier", fallback: "Copy Cost Index", group: null },
+  costindex8: { label: "UI/Map/MapPallet/cbStarsByInventionIndustryCostModifier", fallback: "Invention System Cost Modifier", group: null },
+  costindex9: { label: "UI/Map/MapPallet/cbStarsByReactionIndustryCostModifier", fallback: "Reaction Cost Modifier", group: null },
   // MapFilterVisited (STARMODE_VISITED): map.GetSolarSystemVisits
   visited: { label: "UI/Map/MapPallet/cbStarsIVisited", fallback: "Systems I've Visited", group: null },
   ore: { label: "UI/Map/MapPallet/cbOreAnomalies", fallback: "Ore Anomalies", group: "mining" },
@@ -38,6 +45,12 @@ export interface HeatmapSettings {
   readonly scaling: "linear" | "logarithmic";
   /** map.GetHistory(stat, hours) and the entry's amount (value1 - value2 is the ship kills' value), where it is read so. */
   readonly history?: { readonly stat: number; readonly hours: number; readonly amount: "value1" | "value2" | "value3" | "value1-value2" };
+  /** map.GetIndustryCostModifier(activityID): each system's cost index, a fraction. */
+  readonly costIndexActivity?: number;
+  /** percentage: the range is in percent and the amounts fractions (the range divided by 100). */
+  readonly percentage?: boolean;
+  /** default_scaling_enabled False: every system the fixed size factor 0.5. */
+  readonly fixedSize?: boolean;
 }
 /** Each heatmap mode's settings (mapFilterStationCount, mapFilterJumps, mapFilterKills, mapFilterPodKills, mapFilterFactionKills). */
 export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSettings>>> = {
@@ -48,6 +61,13 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   podkills1h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 1, amount: "value3" } },
   podkills24h: { minAmount: 1, maxAmount: 1000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value3" } },
   factionkills: { minAmount: 1, maxAmount: 20000, useDataSet: false, scaling: "logarithmic", history: { stat: 3, hours: 24, amount: "value2" } },
+  // _MapFilterCostIndex: 0 to 25 percent, scaling off, the industry activity
+  costindex1: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 1 },
+  costindex3: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 3 },
+  costindex4: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 4 },
+  costindex5: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 5 },
+  costindex8: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 8 },
+  costindex9: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 9 },
 };
 /** mapViewLegendConst scaling_linear and scaling_logarithmic. */
 const SCALING = { linear: (value: number) => value, logarithmic: (value: number) => (value === 1 ? 1 : 1 - 2 ** (-10 * value)) };
@@ -67,7 +87,9 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
   // _update_min_max_values: the absolute range becomes the data's, and the setting is kept within it
   const absMin = settings.useDataSet ? Math.min(...amounts) : settings.minAmount;
   const absMax = settings.useDataSet ? Math.max(...amounts) : settings.maxAmount;
-  const min = Math.max(settings.minAmount, absMin), max = Math.min(settings.maxAmount, absMax);
+  let min = Math.max(settings.minAmount, absMin), max = Math.min(settings.maxAmount, absMax);
+  // percentage: the amounts are fractions, so the range is taken out of percent (abs_* stay as they are)
+  if (settings.percentage) { min /= 100; max /= 100; }
   const scale = SCALING[settings.scaling];
   const low: [number, number, number] = [1, 0xb8 / 255, 0x37 / 255], high: [number, number, number] = [1, 0, 0];
   const minColor: [number, number, number] = [0x75 / 255, 0x54 / 255, 0x19 / 255];
@@ -75,7 +97,7 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
   for (const row of rows) {
     const clamped = Math.max(min, Math.min(max * 1.5, row.count));
     const range = max - min;
-    const size = range ? 2 * (0.2 + scale((clamped - min) / range) * 0.8) : 2 * 0.5;
+    const size = settings.fixedSize ? 0.5 : range ? 2 * (0.2 + scale((clamped - min) / range) * 0.8) : 2 * 0.5;
     let rgb: [number, number, number];
     if (row.count < min && min !== absMin) rgb = minColor;
     else if (row.count > max && max !== absMax) rgb = maxColor;

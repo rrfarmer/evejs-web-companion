@@ -25544,6 +25544,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return { systems, homeSystemID: null };
     }
+    // the industry cost indices: map.GetIndustryCostModifier(activityID), each system's index as a fraction
+    const costIndexActivity = HEATMAP_MODES[mode]?.costIndexActivity;
+    if (costIndexActivity !== undefined) {
+      const answer = await bridgeAsk("map", "GetIndustryCostModifier", [costIndexActivity]);
+      const systems = readDictPairs(answer).flatMap(([id, value]) => {
+        const systemID = Number(id), count = Number(unwrapReal(value as JsonValue) ?? value);
+        return Number.isSafeInteger(systemID) && systemID > 0 && Number.isFinite(count) ? [{ systemID, count }] : [];
+      });
+      return { systems, homeSystemID: null };
+    }
     // the statistics heatmaps: map.GetHistory(stat, hours), each system with an amount above nought
     const history = HEATMAP_MODES[mode]?.history;
     if (history) {

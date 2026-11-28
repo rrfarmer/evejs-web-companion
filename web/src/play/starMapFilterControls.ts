@@ -191,8 +191,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     // MapFilterVisited.GetLegend: a gradient entry legendVisitedFrequency over INTENSITY_COLORRANGE
     heatBar.classList.toggle("intensity", mode === "visited");
     heatBar.title = mode === "visited" ? word(VISITED_FREQUENCY, "Visit frequency") : "";
-    heatMin.textContent = heatRange ? String(heatRange.min) : "";
-    heatMax.textContent = heatRange ? String(heatRange.max) : "";
+    // a percentage filter's range in percent (_MapFilterCostIndex.FmtAmount: AmountPercentage1Decimal)
+    const percent = HEATMAP_MODES[mode]?.percentage === true;
+    heatMin.textContent = heatRange ? (percent ? `${(heatRange.min * 100).toFixed(1)}%` : String(heatRange.min)) : "";
+    heatMax.textContent = heatRange ? (percent ? `${(heatRange.max * 100).toFixed(1)}%` : String(heatRange.max)) : "";
     avoidanceCaption.textContent = word(MAP_COLOR_MODES.avoidance.label, MAP_COLOR_MODES.avoidance.fallback);
     avoided.textContent = word(AVOIDED, "Avoided");
     notAvoided.textContent = word(NOT_AVOIDED, "Not avoided");

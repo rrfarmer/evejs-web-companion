@@ -1048,6 +1048,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // service asks for the autopilot's avoidance ticks (mapSvc.py 501 to 513) and which a Tranquility client asks as it
   // logs in. The gateway's list has the map service's history and none of these.
   "map.GetTriglavianMinorVictorySystems", "map.GetEdencomFortressSystems", "map.GetEdencomMinorVictorySystems",
+  // Each system's industry cost index for an activity, which the star map's cost index filters read
+  // (mapFilterCostIndex.py: GetIndustryCostModifier(activity_id)). The gateway's list has not got it.
+  "map.GetIndustryCostModifier",
   // A mission's objectives and whether the pilot is in its site, which the client's mission objectives tracker asks
   // for each accepted mission (missionObjectivesTracker.py 312 and 320). The gateway's list has none of them.
   "missionTrackerMgr.GetAllMissionObjectives", "missionTrackerMgr.IsInActiveDungeonID",
