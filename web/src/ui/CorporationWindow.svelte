@@ -55,7 +55,10 @@
 
   let { store, flow, openMail, openWatchlist, openPaintTool }: { store: ClientStore; flow: AppFlow; openMail?: () => void; openWatchlist?: () => void; openPaintTool?: () => void } = $props();
 
-  let panel = $state<"contacts" | "npc" | "members" | "decorations" | "allianceContacts" | "applications" | "find" | "home" | "kills" | "recruitSearch" | "wars" | "warInfo" | "bulletins" | "allianceGeneral" | "recruitAds" | "recruitApplications" | "warHistory" | "mutualWarInvites" | "allianceBulletins" | "allianceMembers" | "allianceApplications" | "allianceRankings" | "autoKicks" | "auditing" | "titles" | "roleManagement" | "assets" | "brand" | "votes" | "sanctionable" | "projects" | "freelance" | "directEnlistment" | "allianceSovereignty" | "allianceSystems" | "allianceSovHubs">("contacts");
+  let panel = $state<"contacts" | "npc" | "members" | "decorations" | "allianceContacts" | "applications" | "find" | "home" | "kills" | "recruitSearch" | "wars" | "warInfo" | "bulletins" | "allianceGeneral" | "recruitAds" | "recruitApplications" | "warHistory" | "mutualWarInvites" | "allianceBulletins" | "allianceMembers" | "allianceApplications" | "allianceRankings" | "autoKicks" | "auditing" | "titles" | "roleManagement" | "assets" | "brand" | "votes" | "sanctionable" | "projects" | "freelance" | "directEnlistment" | "allianceSovereignty" | "allianceSystems" | "allianceSovHubs" | "adminMembers" | "adminGeneral">("contacts");
+  // corporationWindow.reconstruct_side_navigation: a group node with no children is drawn as an entry of its own. Its
+  // panel is never built, so choosing it hides every panel and nothing remembers it (on_tree_node_selected).
+  const EMPTY_PANELS = new Set<string>(["adminMembers", "adminGeneral"]);
   const panelPointers: Partial<Record<typeof panel, string>> = CORPORATION_POINTERS;
   /**
    * On the play page the window as CorporationWindow lays it out (800 x 832, min 700 x 832): the header's tabs -
@@ -104,6 +107,7 @@
     roleManagement: "role_management", autoKicks: "auto_removal", titles: "titles", auditing: "audit", assets: "inventory",
     brand: "medal", recruitAds: "star", recruitApplications: "application", mutualWarInvites: "sword",
     directEnlistment: "category_icons/factional_warfare",
+    adminMembers: "corporation_management", adminGeneral: "corporation_management",
   };
   const sidebarIcon = (icon: string) => clientTexture(`res:/UI/Texture/eveicon/${icon.includes("/") ? icon : `system_icons/${icon}`}_16px.png`);
   let remembered: Partial<Record<CorpTab, string>> = {};
@@ -278,7 +282,10 @@
   const homeWord = (label: string, own: string): string => { const t = $words.templates[label]; return typeof t === "string" ? t : own; };
   const NOT_BUILT = new Set<string>();
   type NavEntry = { readonly id: typeof panel; readonly label: string; readonly open?: () => void };
-  function navigation(tab: CorpTab): readonly { readonly header: string; readonly entries: readonly NavEntry[] }[] {
+  type NavGroup = { readonly header: string; readonly entries: readonly NavEntry[]; readonly flat?: boolean };
+  // A childless group node: its own entry, under no header
+  const flatGroup = (id: typeof panel, label: string): NavGroup => ({ header: `flat:${id}`, entries: [{ id, label }], flat: true });
+  function navigation(tab: CorpTab): readonly NavGroup[] {
     if (tab === "alliance") {
       return [
         // construct_alliance_general: My Alliance; with an alliance its Bulletins and Members
@@ -299,12 +306,16 @@
     }
     if (tab === "admin") {
       return [
-        // construct_admin_members_panels: Find Member In Role (a personnel manager's, or one with grantable roles), Auto-Kick
-        // Management (a director's); construct_admin_general_panels: Auditing (an auditor's)
+        // construct_admin_members_panels: always the Members node; Find Member In Role (a personnel manager's, or one with
+        // grantable roles), Auto-Kick Management (a director's). Without either it is the childless Members entry.
+        ...(!administration.findMembers && !administration.director ? [flatGroup("adminMembers", "UI/Corporations/BaseCorporationUI/Members")] : []),
         ...(administration.findMembers || administration.director ? [{ header: "UI/Corporations/BaseCorporationUI/Members", entries: [
           ...(administration.findMembers ? [{ id: "find" as const, label: "UI/Corporations/BaseCorporationUI/FindMemberInRole" }, { id: "roleManagement" as const, label: "UI/Corporations/BaseCorporationUI/RoleManagement" }] : []),
           ...(administration.director ? [{ id: "autoKicks" as const, label: "UI/Corporations/BaseCorporationUI/AutoKickManagement" }, { id: "titles" as const, label: "UI/Corporations/BaseCorporationUI/TitleManagement" }] : [])] }] : []),
-        // construct_admin_general_panels: Auditing (an auditor's), Assets (an accountant's: CorpAccounts)
+        // construct_administration_panels: the General node for an auditor, accountant, station manager or brand manager;
+        // a station manager alone has the childless General entry. construct_admin_general_panels: Auditing (an
+        // auditor's), Assets (an accountant's: CorpAccounts), Brand Management (a brand manager's)
+        ...(stationManagerRole && !auditorRole && !accountantRole && !brandManagerRole ? [flatGroup("adminGeneral", "UI/Generic/General")] : []),
         ...(auditorRole || accountantRole || brandManagerRole ? [{ header: "UI/Generic/General", entries: [
           ...(auditorRole ? [{ id: "auditing" as const, label: "UI/Corporations/BaseCorporationUI/Auditing" }] : []),
           ...(accountantRole ? [{ id: "assets" as const, label: "UI/Corporations/BaseCorporationUI/Assets" }] : []),
@@ -357,13 +368,15 @@
     restoreTab = null;
     corpTab = tab;
     panel = id;
+    if (EMPTY_PANELS.has(id)) return;
     if (retail && settingsKey) {
       remembered[tab] = id;
       try { localStorage.setItem(settingsKey, JSON.stringify({ tab, panels: remembered })); } catch { /* storage unavailable */ }
     }
   }
   function pickTab(tab: CorpTab): void {
-    const entries = navigation(tab).flatMap(group => group.entries);
+    // get_first_panel_id: the first node with a built panel
+    const entries = navigation(tab).flatMap(group => group.entries).filter(one => !EMPTY_PANELS.has(one.id));
     const fallback = tab === "corp" ? "home" : "allianceGeneral";
     const entry = entries.find(one => one.id === remembered[tab]) ?? entries.find(one => one.id === fallback) ?? entries[0];
     if (entry) { entry.open?.(); selectPanel(tab, entry.id); }
@@ -403,7 +416,7 @@
       aria-label="Corporation navigation" onpointerenter={() => { sidebarOpen = true; }} onpointerleave={() => { sidebarOpen = false; }}>
       <div class="corp-side-links">
       {#each corpNav as group (group.header)}
-        <span class="corp-side-header">{word(group.header)}</span>
+        {#if !group.flat}<span class="corp-side-header">{word(group.header)}</span>{/if}
         {#each group.entries as entry (entry.id)}
           <button type="button" class="corp-side-entry" data-ui-pointer={panelPointers[entry.id]} class:active={panel === entry.id}
             aria-label={word(entry.label)} title={sidebarExpanded ? undefined : word(entry.label)}
