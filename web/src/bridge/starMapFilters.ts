@@ -108,6 +108,8 @@ export const MAP_COLOR_MODES = {
   oreavail: { label: "UI/Map/MapPallet/cbOreAvailability", fallback: "Ore Availability", group: null },
   // MapFilterPIScanRange (STARMODE_PISCANRANGE 47): the systems in planet scan range of the pilot's
   piscan: { label: "UI/Map/MapPallet/cbStarsPIScanRange", fallback: "Planet Scan Range", group: null },
+  // MapFilterCargoIllegality (STARMODE_CARGOILLEGALITY 20): in 3698585 it never draws a system (see flow.starMapActivity)
+  cargoillegal: { label: "UI/Map/MapPallet/cbStarsCargoLeagal", fallback: "My Cargo Illegality", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -744,7 +746,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

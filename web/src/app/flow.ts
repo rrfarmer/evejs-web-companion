@@ -25679,6 +25679,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const [stars, skills] = await Promise.all([api.loadStarMap(callOptions), bridgeAsk("skillHandler", "GetSkills", [])]);
       return { systems: planetScanActivities(stars.systems, fromSystemID, effectiveSkillLevel(skills, 13279)), homeSystemID: null };
     }
+    // MapFilterCargoIllegality._ConstructDataBySolarSystemID (3698585, bytecode checked: STORE_FAST system_dict at 698)
+    // assigns each illegal system's ConstructEntry to system_dict itself, not system_dict[solarSystemID]. With no
+    // illegal cargo it answers {} and no system is affected; with any, dataBySolarSystemID is one FilterData instance and
+    // IsAffected's "solarSystemID in" raises TypeError (the client's Python 2.7: "argument of type 'instance' is not
+    // iterable"), so no system is drawn either way.
+    if (mode === "cargoillegal") return { systems: [], homeSystemID: null };
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
       const rows = readRowsetRows(await bridgeAsk("map", "GetAllRoamingWeatherSystems", [])).flatMap((row) => {
