@@ -125,6 +125,8 @@ export const MAP_COLOR_MODES = {
   cynos: { label: "UI/Map/MapPallet/cbStarsCynosuarl", fallback: "Cynosural Fields", group: null },
   // MapFilterIncursion (STARMODE_INCURSION): map.GetSystemsInIncursions, staging and participating systems
   incursion: { label: "UI/Map/MapPallet/cbStarsIncursion", fallback: "Sansha Incursions", group: null },
+  // STARMODE_INCURSIONGM (51, the GM category): mapViewColorHandler.ColorStarsByIncursionsGM over map.GetSystemsInIncursions
+  incursiongm: { label: "UI/Map/MapPallet/cbStarsIncursionGM", fallback: "Incursions GM", group: null },
   // MapFilterMyCorpMembers (STARMODE_FRIENDS_CORP): map.GetMyExtraMapInfo, members by system, a heatmap
   corpmembers: { label: "UI/Map/MapPallet/cbStarsCorpMembers", fallback: "My Corp Members", group: null },
   // MapFilterMyFleetMembers (STARMODE_FRIENDS_FLEET): the fleet composition by system
@@ -555,6 +557,36 @@ ENTRY_LEGEND_CAPTIONS.designations = { label: "UI/Map/MapPallet/legendLabelSecur
 
 /** mapFilterConst COLOR_YELLOW (its rgb). */
 export const COLOR_YELLOW = [1, 1, 0] as const;
+/** mapFilterConst COLOR_WHITE, COLOR_GRAY and COLOR_PURPLE (their rgb). */
+export const COLOR_WHITE = [1, 1, 1] as const, COLOR_GRAY = [0.5, 0.5, 0.5] as const, COLOR_PURPLE = [0.5, 0.25, 0.75] as const;
+
+/**
+ * mapViewColorHandler.GetColorAndHintForIncursionSystemGm (1030 to 1048), by the system's tale scene type
+ * (talecommon/const.py: headquarters 1, assault 2, vanguard 3, staging 4, incursionStaging 8, the light, medium and
+ * heavy infestations 9 to 11, incursionFinalEncounter 12): its size (STAR_SIZE_FACTOR_MAX 1.0), colour and the
+ * client's own English word for the hint, after the distribution's name; null for any other scene type (no entry).
+ */
+export function incursionGmEntry(sceneType: number): { readonly size: number; readonly rgb: readonly [number, number, number]; readonly word: string } | null {
+  if (sceneType === 4) return { size: 1, rgb: COLOR_GREEN, word: "Staging" };
+  if (sceneType === 3) return { size: 0.5, rgb: COLOR_YELLOW, word: "Vanguard" };
+  if (sceneType === 2) return { size: 0.5, rgb: COLOR_ORANGE, word: "Assault" };
+  if (sceneType === 1) return { size: 0.5, rgb: COLOR_RED, word: "HeadQuarters" };
+  if (sceneType === 8 || sceneType === 9) return { size: 0.75, rgb: COLOR_WHITE, word: "Staging" };
+  if (sceneType === 10 || sceneType === 11) return { size: 0.5, rgb: COLOR_GRAY, word: "Incursion Spread" };
+  if (sceneType === 12) return { size: 0.5, rgb: COLOR_PURPLE, word: "Incursion Final Encounter" };
+  return null;
+}
+// ColorStarsByIncursionsGM's legend: staging, vanguard, assault and HQ by their labels, staging again in white, and its
+// two English entries
+ENTRY_LEGENDS.incursiongm = [
+  { label: "UI/Map/StarModeHandler/incursionStageing", fallback: "Staging system", rgb: COLOR_GREEN },
+  { label: "UI/Map/StarModeHandler/incursionVanguard", fallback: "Vanguard system", rgb: COLOR_YELLOW },
+  { label: "UI/Map/StarModeHandler/incursionAssault", fallback: "Assault system", rgb: COLOR_ORANGE },
+  { label: "UI/Map/StarModeHandler/incursionHQ", fallback: "Headquarter system", rgb: COLOR_RED },
+  { label: "UI/Map/StarModeHandler/incursionStageing", fallback: "Staging system", rgb: COLOR_WHITE },
+  { label: "", fallback: "Incursion Spread", rgb: COLOR_GRAY },
+  { label: "", fallback: "Incursion Final Encounter", rgb: COLOR_PURPLE },
+];
 
 /**
  * MapFilterRoamingWeather: each storm system by its scene type, a storm's centre (onionHeadquarters 100) at 2 x
@@ -980,7 +1012,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "orelow", "oremid", "orehigh", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "incursiongm", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "orelow", "oremid", "orehigh", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
@@ -1000,6 +1032,8 @@ export interface StarMapActivity {
   readonly count: number;
   /** A filter's own entry for the system (ConstructEntry: its size factor and color), where the filter makes one. */
   readonly entry?: { readonly size: number; readonly rgb: readonly [number, number, number] };
+  /** Where the row is an incursion system: its tale scene type (talecommon/const.py sceneTypesByID). */
+  readonly sceneType?: number;
   /** Where the row is an incursion system: whether it is the incursion's staging system. */
   readonly staging?: boolean;
   /** Where the row is an incursion system: its tale template's name message ID (the distribution's name). */

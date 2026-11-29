@@ -61,6 +61,8 @@ const DEV_INDEX_NAMES: Partial<Record<string, { label: string; fallback: string 
   devindustry: { label: "UI/Map/StarMap/Industry", fallback: "Industry" },
 };
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
+import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
+import { incursionGmEntry } from "../bridge/starMapFilters.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
 import { playUiEvent } from "./uiAudio.ts";
@@ -713,6 +715,12 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     categoryButtons.get("favorites")!.hidden = !favoriteFilters.length;
     if (dividers[0]) dividers[0].hidden = !favoriteFilters.length;
     for (const [category, button] of categoryButtons) {
+      // category_setting_listener._get_categories: the GM category only for a session with ROLE_GML
+      if (category === "gm") {
+        button.hidden = !sessionHasRole(session.store.station.get().online?.role, ROLE_GML);
+        // the divider before the GM group goes with it
+        if (dividers[MAP_CATEGORY_GROUPS.length - 2]) dividers[MAP_CATEGORY_GROUPS.length - 2]!.hidden = button.hidden;
+      }
       const name = category === "gm" ? "GM" : MAP_CATEGORY_NAMES[category];
       button.textContent = word(MAP_CATEGORY_LABELS[category], name);
       button.classList.toggle("opened", openedCategory === category && !panel.hidden);
@@ -1074,6 +1082,14 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       if (mode === "storms") return word(STORM_HINT, "Metaliminal storm");
       // MapFilterIncursion.GetColorAndHintForIncursionSystem: the distribution's name (GetByMessageID(templateNameID)) on its
       // own line where there is one, then incursionStageing for a staging system, else incursionPraticipant
+      // GetColorAndHintForIncursionSystemGm: the distribution's name on its own line, then the client's own English
+      // word for the scene type (Staging, Vanguard, Assault, HeadQuarters, Incursion Spread, Incursion Final Encounter)
+      if (mode === "incursiongm") {
+        if (row.nameID !== undefined) session.flow.requestWords([`#${row.nameID}`]);
+        const distributionName = row.nameID === undefined ? "" : word(`#${row.nameID}`, "");
+        const kind = row.sceneType === undefined ? "" : incursionGmEntry(row.sceneType)?.word ?? "";
+        return distributionName ? `${distributionName}<br>${kind}` : kind;
+      }
       if (mode === "incursion") {
         if (row.nameID !== undefined) session.flow.requestWords([`#${row.nameID}`]);
         const distributionName = row.nameID === undefined ? "" : word(`#${row.nameID}`, "");

@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, oreGroupActivities, ORE_CLASS_OF_MODE, selectedOreType, BORDER_ORES, RARE_ORE_LOCATION_LISTS, factionSovActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, oreGroupActivities, ORE_CLASS_OF_MODE, selectedOreType, BORDER_ORES, RARE_ORE_LOCATION_LISTS, factionSovActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, incursionGmEntry, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { addRelevanceScores } from "../ui/jobBoardRelevanceProfile.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
@@ -25834,9 +25834,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // MapFilterIncursion: map.GetSystemsInIncursions, rows of locationID, sceneType and templateNameID; scene type
     // staging (4) or incursionStaging (8) is the staging system (talecommon sceneTypesByID)
-    if (mode === "incursion") {
-      const systems = readRowsetRows(await bridgeAsk("map", "GetSystemsInIncursions", [])).flatMap((row) => {
+    if (mode === "incursion" || mode === "incursiongm") {
+      const systems = readRowsetRows(await bridgeAsk("map", "GetSystemsInIncursions", [])).flatMap((row): StarMapActivity[] => {
         const systemID = Number(row.locationID), sceneType = Number(row.sceneType), nameID = Number(row.templateNameID);
+        // ColorStarsByIncursionsGM: each system's entry by its scene type (incursionGmEntry); a scene type it has no
+        // entry for is left out
+        if (mode === "incursiongm") {
+          const gm = Number.isSafeInteger(systemID) && systemID > 0 ? incursionGmEntry(sceneType) : null;
+          return gm ? [{ systemID, count: 1, sceneType, entry: { size: gm.size, rgb: gm.rgb },
+            ...(Number.isSafeInteger(nameID) && nameID > 0 ? { nameID } : {}) }] : [];
+        }
         // the tale template's distribution name (GetByMessageID(templateNameID)) leads the system's hint
         return Number.isSafeInteger(systemID) && systemID > 0
           ? [{ systemID, count: 1, staging: sceneType === 4 || sceneType === 8, ...(Number.isSafeInteger(nameID) && nameID > 0 ? { nameID } : {}) }] : [];
