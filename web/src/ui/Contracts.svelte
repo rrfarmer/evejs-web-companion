@@ -1313,6 +1313,29 @@
     return searchFound.entries.filter((entry) => !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
   });
   const searchFilteredOut = $derived(searchFound ? searchFound.entries.length - shownSearchEntries.length : 0);
+  /**
+   * ignoreListWnd.IgnoreListWindow (contracts.OpenIgnoreList): caption UI/Contracts/ContractsWindow/IgnoreList, the
+   * IgnoreHeader line, a scroll of the ignored owners by name (User entries; NoIgnored as its hint while there are
+   * none), a double-click taking one off (DblClickEntry), and Close. Drawn here over the contracts window, as the bid
+   * window is; its window icon (GetContractIcon(conTypeNothing)) is not. The start page's entry (contractPanels.py 152
+   * to 157: ui_38_16_208, small) is UI/Contracts/ContractsService/Ignoring with IngoringDesc, its link OpenIgnoreList.
+   */
+  const IGNORE_WORDS = ["UI/Contracts/ContractsWindow/IgnoreList", "UI/Contracts/ContractsWindow/IgnoreHeader",
+    "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
+  $effect(() => { flow.requestWords(IGNORE_WORDS); });
+  let ignoreListOpen = $state(false);
+  $effect(() => {
+    if (ignoreListOpen && ignoreList.length) flow.requestNames(ignoreList.map((id) => ({ kind: "owner" as const, id })));
+  });
+  function openIgnoreList(): void {
+    ignoreList = readIgnoreList();
+    ignoreListOpen = true;
+  }
+  function removeIgnore(ownerID: number): void {
+    const list = readIgnoreList().filter((id) => id !== ownerID);
+    try { localStorage.setItem(IGNORE_KEY, JSON.stringify(list)); } catch { /* storage refused */ }
+    ignoreList = list;
+  }
   type HistoryEntry = { contractID: number; solarSystemID: number; title: string };
   const HISTORY_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_history`;
   const HISTORY_ICON = clientTexture("res:/ui/Texture/Icons/77_32_49.png");
@@ -1905,6 +1928,13 @@
           {#if e.text}<p class="con-start-text">{e.text}</p>{/if}
         </div>
       {/each}
+      {#if ignoreList.length > 0}
+        <div class="con-start-entry small" data-contract-start-ignore={ignoreList.length}>
+          <img alt="" src={CONTRACT_INFO_ICON} width="16" height="16" />
+          <button type="button" class="con-start-head" onclick={openIgnoreList}>{titleWord("UI/Contracts/ContractsService/Ignoring", { numIssuers: ignoreList.length }) || `Ignoring ${ignoreList.length} issuers`}</button>
+          <p class="con-start-text">{titleWord("UI/Contracts/ContractsService/IngoringDesc", { numIssuers: 1000 })}</p>
+        </div>
+      {/if}
       {#if openCreateContract}
         <p class="controls"><button type="button" data-contract-create style="min-width: 84px" onclick={() => openCreateContract?.()}>{titleWord("UI/Inventory/ItemActions/CreateContract") || "Create Contract"}</button></p>
       {/if}
@@ -2674,5 +2704,23 @@
         </div>
       {/if}
     </section>
+  {/if}
+  {#if ignoreListOpen}
+    <div data-contract-ignore-list style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
+      <div role="dialog" aria-label={titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"} style="min-width: 200px; min-height: 200px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
+        <header style="font-weight: bold">{titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"}</header>
+        <p data-ignore-header style="margin: 0; text-align: center">{titleWord("UI/Contracts/ContractsWindow/IgnoreHeader")}</p>
+        <ul style="flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.1)">
+          {#each ignoreList as ownerID (ownerID)}
+            <li data-ignore-owner={ownerID} ondblclick={() => removeIgnore(ownerID)} style="padding: 2px 4px; cursor: default">{ownerName(ownerID)}</li>
+          {:else}
+            <li data-ignore-none style="padding: 8px; text-align: center; opacity: 0.6">{titleWord("UI/Contracts/ContractEntry/NoIgnored") || "You are not ignoring anyone"}</li>
+          {/each}
+        </ul>
+        <footer style="display: flex; justify-content: center">
+          <button type="button" data-ignore-close style="min-width: 81px" onclick={() => { ignoreListOpen = false; }}>{titleWord("UI/Generic/Close") || "Close"}</button>
+        </footer>
+      </div>
+    </div>
   {/if}
 </section>
