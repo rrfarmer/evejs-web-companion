@@ -5,6 +5,7 @@ import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_C
 import { nameKey } from "../store/names.ts";
 import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
 import { SECURITY_LEVELS, type SecurityLevel } from "../bridge/starMapFilters.ts";
+import { HEATMAP_COLOR_RANGES, HEATMAP_SCALINGS, heatmapColorRange, type HeatmapUserSettings } from "../bridge/starMapFilters.ts";
 import { SECURITY_STATUS_COLORS } from "../bridge/systemSecurity.ts";
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
@@ -86,6 +87,9 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 const PHASED_REFRESH_MS = 60_000;
 
 const MAX_FAVORITES = "UI/Map/MapUtils/maxFavoritesReachedError";
+const FILTER_SETTINGS_HEADER = "UI/Map/MapPallet/settingPanelHeader", FILTER_SETTINGS_RANGE = "UI/Map/MapPallet/settingPanelCurrentDataRange";
+const FILTER_SETTINGS_COLOR_RANGE = "UI/Map/MapPallet/settingPanelColorRangeHeader", FILTER_SETTINGS_SCALING = "UI/Map/MapPallet/settingSectionScaling";
+const FILTER_SETTINGS_SIZE = "UI/Map/MapPallet/settingEnableSizeScaling", FILTER_SETTINGS_CANCEL = "UI/Common/Buttons/Cancel", FILTER_SETTINGS_APPLY = "UI/Map/MapPallet/settingButtonApply";
 const SECURITY_PANEL_HEADER = "UI/Map/Filters/Security/panelHeaderTitle", SECURITY_PANEL_DESCRIPTION = "UI/Map/Filters/Security/panelHeaderDescription";
 const SECURITY_RANGE_UNCLASSIFIED = "UI/Map/Filters/Security/secRangeUnclassified", SECURITY_RANGE_MAX_TO_MIN = "UI/Map/Filters/Security/secRangeMaxToMin";
 const SECURITY_STARTER_HUB = "UI/Map/Filters/Security/SetDestinationToStarterHub";
@@ -153,7 +157,151 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   heatLegend.className = "star-map-heat-legend";
   const heatCaption = document.createElement("span"), heatMin = document.createElement("span"), heatBar = document.createElement("span"), heatMax = document.createElement("span");
   heatBar.className = "star-map-heat-bar";
-  heatLegend.append(heatCaption, heatMin, heatBar, heatMax);
+  // MapViewLegend: the tune button (eveicon.tune) of a filter with has_filter_settings opens the FilterSettingsPanel
+  const heatSettingsButton = document.createElement("button");
+  heatSettingsButton.type = "button";
+  heatSettingsButton.className = "star-map-heat-settings";
+  heatSettingsButton.dataset.filterSettings = "open";
+  const tune = document.createElement("img");
+  tune.alt = "";
+  tune.src = "/client-res/ui/texture/eveicon/system_icons/tune_16px.png";
+  heatSettingsButton.append(tune);
+  heatLegend.append(heatCaption, heatMin, heatBar, heatMax, heatSettingsButton);
+  // mapFilterSettings: each filter's settings (settings.char.ui mapView_filter_<id>_<key>; here the page's storage per
+  // character, by filter)
+  const FILTER_SETTINGS_KEY = "evejs.starMap.filterSettings";
+  const filterSettingsKey = () => `${FILTER_SETTINGS_KEY}.${session.store.station.get().online?.characterID ?? 0}`;
+  const readFilterSettings = (): Record<string, HeatmapUserSettings> => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(filterSettingsKey()) ?? "{}") as unknown;
+      return stored && typeof stored === "object" && !Array.isArray(stored) ? stored as Record<string, HeatmapUserSettings> : {};
+    } catch { return {}; }
+  };
+  map.heatmapSettings = (each) => readFilterSettings()[each] ?? {};
+  // FilterSettingsPanel (controls/mapViewFilterSettingsPanel.py): settingPanelHeader, the filter's name,
+  // settingPanelCurrentDataRange (range_min and range_max, shown where both are), the min and max inputs (each with
+  // its color range end; _on_input_changed keeps them within the absolute range, min below max, else resets), the six
+  // color ranges three to a row (ColorRangeEntry: both ends' swatches and the name; the selected at 0.4 white),
+  // settingSectionScaling's Linear / Logarithmic / Exponential, settingEnableSizeScaling, and Cancel / Apply (Apply
+  // stores what changed, set_filter_settings, and the filter is drawn again). The range slider is not ported.
+  const settingsPanel = document.createElement("div");
+  settingsPanel.className = "star-map-filter-settings";
+  settingsPanel.hidden = true;
+  let draft: { minAmount: number; maxAmount: number; colorRange: number; scaling: NonNullable<HeatmapUserSettings["scaling"]>; scalingEnabled: boolean } | null = null;
+  let draftAbs = { min: 1, max: 100 };
+  function openFilterSettings(): void {
+    const heatmap = HEATMAP_MODES[mode];
+    if (!heatmap) return;
+    const own = readFilterSettings()[mode] ?? {};
+    draftAbs = { min: heatData?.absMin ?? heatmap.minAmount, max: heatData?.absMax ?? heatmap.maxAmount };
+    draft = {
+      minAmount: Math.max(own.minAmount ?? heatmap.minAmount, draftAbs.min), maxAmount: Math.min(own.maxAmount ?? heatmap.maxAmount, draftAbs.max),
+      colorRange: heatmapColorRange(own.colorRange).id, scaling: own.scaling ?? heatmap.scaling,
+      scalingEnabled: own.scalingEnabled ?? heatmap.fixedSize !== true,
+    };
+    settingsPanel.hidden = false;
+    renderFilterSettings();
+  }
+  heatSettingsButton.onclick = () => (settingsPanel.hidden ? openFilterSettings() : (settingsPanel.hidden = true));
+  const rgbCss = (rgb: readonly number[]) => `rgb(${rgb.map((c) => Math.round(c * 255)).join(", ")})`;
+  function renderFilterSettings(): void {
+    if (!draft || settingsPanel.hidden) return;
+    const d = draft;
+    const range = heatmapColorRange(d.colorRange);
+    const header = document.createElement("div"), name = document.createElement("div"), dataRange = document.createElement("div");
+    header.className = "star-map-ore-description";
+    header.textContent = word(FILTER_SETTINGS_HEADER, "Filter Settings");
+    name.className = "star-map-ore-header";
+    name.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
+    dataRange.className = "star-map-ore-description";
+    dataRange.dataset.filterSettings = "range";
+    const hasRange = Boolean(heatData?.rangeMin) && Boolean(heatData?.rangeMax);
+    dataRange.hidden = !hasRange;
+    if (hasRange) dataRange.textContent = word(FILTER_SETTINGS_RANGE, "", { min: Math.trunc(heatData!.rangeMin!), max: Math.trunc(heatData!.rangeMax!) });
+    const values = document.createElement("div");
+    values.className = "star-map-filter-values";
+    const input = (key: "minAmount" | "maxAmount", color: readonly number[]) => {
+      const box = document.createElement("label"), swatch = document.createElement("span"), field = document.createElement("input");
+      swatch.className = "star-map-filter-swatch";
+      swatch.style.background = rgbCss(color);
+      field.type = "number";
+      field.step = "1";
+      field.value = String(Math.trunc(d[key]));
+      field.dataset.filterSettings = key === "minAmount" ? "min" : "max";
+      const changed = () => {
+        const low = Math.trunc(Number((settingsPanel.querySelector('[data-filter-settings="min"]') as HTMLInputElement).value));
+        const high = Math.trunc(Number((settingsPanel.querySelector('[data-filter-settings="max"]') as HTMLInputElement).value));
+        if (Number.isFinite(low) && Number.isFinite(high)) {
+          const min = Math.max(low, draftAbs.min), max = Math.min(high, draftAbs.max);
+          if (min < max) { d.minAmount = min; d.maxAmount = max; }
+        }
+        renderFilterSettings();
+      };
+      field.onchange = changed;
+      field.onkeydown = (event) => { if (event.key === "Enter") changed(); };
+      box.append(...(key === "minAmount" ? [swatch, field] : [field, swatch]));
+      return box;
+    };
+    values.append(input("minAmount", range.stops[0]!), input("maxAmount", range.stops[range.stops.length - 1]!));
+    const rangeHeader = document.createElement("div");
+    rangeHeader.className = "star-map-ore-description";
+    rangeHeader.textContent = word(FILTER_SETTINGS_COLOR_RANGE, "Color Range");
+    const picker = document.createElement("div");
+    picker.className = "star-map-filter-ranges";
+    for (const each of HEATMAP_COLOR_RANGES) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.colorRange = String(each.id);
+      button.classList.toggle("selected", each.id === d.colorRange);
+      const first = document.createElement("span"), last = document.createElement("span"), label = document.createElement("span");
+      first.className = last.className = "star-map-filter-swatch";
+      first.style.background = rgbCss(each.stops[0]!);
+      last.style.background = rgbCss(each.stops[each.stops.length - 1]!);
+      label.textContent = word(each.name, each.fallback);
+      button.append(first, last, label);
+      button.onclick = () => { d.colorRange = each.id; renderFilterSettings(); };
+      picker.append(button);
+    }
+    const scalingHeader = document.createElement("div");
+    scalingHeader.className = "star-map-ore-description";
+    scalingHeader.textContent = word(FILTER_SETTINGS_SCALING, "Scaling");
+    const scaling = document.createElement("select");
+    scaling.dataset.filterSettings = "scaling";
+    for (const each of HEATMAP_SCALINGS) {
+      const option = document.createElement("option");
+      option.value = each.scaling;
+      option.textContent = word(each.label, each.fallback);
+      option.selected = each.scaling === d.scaling;
+      scaling.append(option);
+    }
+    scaling.onchange = () => { d.scaling = scaling.value as typeof d.scaling; };
+    const sizeBox = document.createElement("label"), size = document.createElement("input"), sizeText = document.createElement("span");
+    size.type = "checkbox";
+    size.checked = d.scalingEnabled;
+    size.dataset.filterSettings = "size";
+    size.onchange = () => { d.scalingEnabled = size.checked; };
+    sizeText.textContent = word(FILTER_SETTINGS_SIZE, "Enable size scaling");
+    sizeBox.append(size, sizeText);
+    const buttons = document.createElement("div");
+    buttons.className = "star-map-filter-buttons";
+    const cancel = document.createElement("button"), apply = document.createElement("button");
+    cancel.type = apply.type = "button";
+    cancel.dataset.filterSettings = "cancel";
+    apply.dataset.filterSettings = "apply";
+    cancel.textContent = word(FILTER_SETTINGS_CANCEL, "Cancel");
+    apply.textContent = word(FILTER_SETTINGS_APPLY, "Apply");
+    cancel.onclick = () => { settingsPanel.hidden = true; };
+    apply.onclick = () => {
+      // _on_apply_clicked: set_filter_settings with the panel's values, then filter_setting_updated draws it again
+      const all = readFilterSettings();
+      all[mode] = { ...(all[mode] ?? {}), minAmount: d.minAmount, maxAmount: d.maxAmount, colorRange: d.colorRange, scaling: d.scaling, scalingEnabled: d.scalingEnabled };
+      try { localStorage.setItem(filterSettingsKey(), JSON.stringify(all)); } catch { /* a convenience */ }
+      settingsPanel.hidden = true;
+      void refresh();
+    };
+    buttons.append(cancel, apply);
+    settingsPanel.replaceChildren(header, name, dataRange, values, rangeHeader, picker, scalingHeader, scaling, sizeBox, buttons);
+  }
   // OreAvailabilityWidget (mapView/sidePanel/widgets/ore_availability/widget.py), the group filters' side panel: the
   // class's header and description, its ore types two to a row, the selected ore's name, and update_warning's warning
   // (the price, variants and reprocessing sections are not drawn here)
@@ -381,7 +529,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   const miningLedger = panelButton("mining", () => openLedger());
   miningLedger.button.dataset.orePanel = "ledger";
   orePanel.append(orePanelHeader, orePanelDescription, oreGroups, oreSeparator, miningJobInfo, miningJobs.button, miningLedgerInfo, miningLedger.button);
-  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, orePanel, securityPanel, status, agency);
+  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, settingsPanel, oreWidget, orePanel, securityPanel, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -526,6 +674,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
 
   let mode: StarMapColorMode = "empire";
   let heatRange: { min: number; max: number } | null = null;
+  let heatData: ReturnType<typeof heatmapRows> | null = null;
   let request = 0;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let phasedSystems = "";
@@ -564,6 +713,11 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     }));
     // BaseMapFilter.GetLegend: a scalar filter without its own legend has the name alone (AbsoluteLegendDefinition)
     heatBar.hidden = SCALAR_MAP_COLOR_MODES.has(mode) && mode !== "visited";
+    // the tune button only for a heatmap filter (BaseMapFilterHeatmap.has_filter_settings); its color range on the bar
+    heatSettingsButton.hidden = !HEATMAP_MODES[mode];
+    if (!HEATMAP_MODES[mode]) settingsPanel.hidden = true;
+    const ownRange = HEATMAP_MODES[mode] ? heatmapColorRange(readFilterSettings()[mode]?.colorRange) : null;
+    heatBar.style.background = ownRange ? `linear-gradient(90deg, ${ownRange.stops.map(rgbCss).join(", ")})` : "";
     heatCaption.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
     // MapFilterVisited.GetLegend: a gradient entry legendVisitedFrequency over INTENSITY_COLORRANGE
     heatBar.classList.toggle("intensity", mode === "visited");
@@ -853,7 +1007,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
         map.setColorMode(selected, systems, homeSystemID);
       }
       const heatmap = HEATMAP_MODES[selected];
-      heatRange = heatmap ? heatmapRows(systems, heatmap) : null;
+      heatData = heatmap ? heatmapRows(systems, heatmap, readFilterSettings()[selected] ?? {}) : null;
+      heatRange = heatData;
       // the visited legend is the gradient alone, with its frequency label
       if (SCALAR_MAP_COLOR_MODES.has(selected)) heatRange = null;
       state = systems.length ? "idle" : "empty";
@@ -909,6 +1064,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
   session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE]);
+  session.flow.requestWords([FILTER_SETTINGS_HEADER, FILTER_SETTINGS_RANGE, FILTER_SETTINGS_COLOR_RANGE, FILTER_SETTINGS_SCALING, FILTER_SETTINGS_SIZE,
+    FILTER_SETTINGS_CANCEL, FILTER_SETTINGS_APPLY, ...HEATMAP_COLOR_RANGES.map((each) => each.name), ...HEATMAP_SCALINGS.map((each) => each.label)]);
   session.flow.requestWords([SECURITY_PANEL_HEADER, SECURITY_PANEL_DESCRIPTION, SECURITY_RANGE_UNCLASSIFIED, SECURITY_RANGE_MAX_TO_MIN, SECURITY_STARTER_HUB,
     ...SECURITY_LEVELS.flatMap((level) => [level.title, ...(level.description ? [level.description] : [])])]);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,

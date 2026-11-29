@@ -110,6 +110,7 @@ import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
 import { HEATMAP_MODES, SCALAR_COLOR_LISTS, starColour, sunColor, SCALAR_MAP_COLOR_MODES, heatmapRows, incursionRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { securityLevelColors, type SecurityLevel } from "../bridge/starMapFilters.ts";
+import type { HeatmapUserSettings } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -1030,6 +1031,8 @@ export class StarMap {
     return line ? CONVOY_LINE : CONVOY_STAR;
   }
 
+  /** Each heatmap filter's own settings (mapFilterSettings, the FilterSettingsPanel's), read as the filter is drawn. */
+  heatmapSettings: (mode: StarMapColorMode) => HeatmapUserSettings = () => ({});
   /** SystemSecurityFilterController's selected level (the Security Status filter's side panel); ALL_SEC colors all. */
   securityLevel: SecurityLevel["id"] = "all_sec";
   /** set_security_level: the Security Status filter drawn again for the level. */
@@ -1053,7 +1056,7 @@ export class StarMap {
     }
     const colors = this.starColors, sizes = this.starSizes;
     const heatmap = HEATMAP_MODES[mode];
-    this.heat = heatmap ? heatmapRows([...this.activity.values()], heatmap).entries
+    this.heat = heatmap ? heatmapRows([...this.activity.values()], heatmap, this.heatmapSettings(mode)).entries
       : mode === "visited" ? visitedRows([...this.activity.values()])
       : mode === "incursion" ? incursionRows([...this.activity.values()])
       : [...this.activity.values()].some((row) => row.entry) ? new Map([...this.activity.values()].flatMap((row) =>

@@ -6518,6 +6518,25 @@
   .fly-map :global(.star-map-ore-warning) { opacity: 0.8; }
   .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }
   .fly-map :global(.star-map-heat-bar) { width: 90px; height: 8px; background: linear-gradient(90deg, #ffb837, #ff0000); }
+  .fly-map :global(.star-map-heat-settings) { width: 16px; height: 16px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .fly-map :global(.star-map-heat-settings[hidden]) { display: none; }
+  .fly-map :global(.star-map-heat-settings img) { width: 16px; height: 16px; }
+  /* FilterSettingsPanel: 360 wide, 16 padding, black at 0.9 under a THEME_FOCUSDARK top line */
+  .fly-map :global(.star-map-filter-settings) { display: flex; flex-direction: column; gap: 6px; width: 328px; padding: 16px;
+    background: rgba(0, 0, 0, 0.9); border-top: 1px solid var(--theme-focus-dark, #305665); }
+  .fly-map :global(.star-map-filter-settings[hidden]) { display: none; }
+  .fly-map :global(.star-map-filter-settings [hidden]) { display: none; }
+  .fly-map :global(.star-map-filter-values) { display: flex; justify-content: space-between; }
+  .fly-map :global(.star-map-filter-values label) { display: flex; align-items: center; gap: 4px; }
+  .fly-map :global(.star-map-filter-values input) { width: 62px; }
+  .fly-map :global(.star-map-filter-swatch) { display: inline-block; width: 16px; height: 16px; flex: none; }
+  .fly-map :global(.star-map-filter-ranges) { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .fly-map :global(.star-map-filter-ranges button) { display: flex; align-items: center; gap: 4px; padding: 4px; margin: 1px 0; border: 0;
+    background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  .fly-map :global(.star-map-filter-ranges button:hover) { background: rgba(255, 255, 255, 0.2); }
+  .fly-map :global(.star-map-filter-ranges button.selected) { background: rgba(255, 255, 255, 0.4); }
+  .fly-map :global(.star-map-filter-settings select) { width: 174px; height: 32px; }
+  .fly-map :global(.star-map-filter-buttons) { display: flex; justify-content: flex-end; gap: 8px; padding-top: 24px; }
   /* INTENSITY_COLORRANGE: (1, 0.7, 0, 0.5) to (1, 0, 0, 1) */
   .fly-map :global(.star-map-heat-bar.intensity) { background: linear-gradient(90deg, rgba(255, 179, 0, 0.5), #ff0000); }
   .fly-map :global(.star-map-security-entry) { display: inline-flex; align-items: center; gap: 3px; }

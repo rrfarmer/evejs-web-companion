@@ -286,7 +286,39 @@ export const HEATMAP_MODES: Readonly<Partial<Record<StarMapColorMode, HeatmapSet
   costindex9: { minAmount: 0, maxAmount: 25, useDataSet: false, scaling: "linear", percentage: true, fixedSize: true, costIndexActivity: 9 },
 };
 /** mapViewLegendConst scaling_linear and scaling_logarithmic. */
-const SCALING = { linear: (value: number) => value, logarithmic: (value: number) => (value === 1 ? 1 : 1 - 2 ** (-10 * value)) };
+// mapViewLegendConst SCALING_METHOD_BY_TYPE: scaling_linear, scaling_logarithmic, scaling_ease_in_exponential (base 2)
+const SCALING = { linear: (value: number) => value, logarithmic: (value: number) => (value === 1 ? 1 : 1 - 2 ** (-10 * value)),
+  exponential: (value: number) => (2 ** value - 1) / (2 - 1) };
+export type HeatmapScaling = keyof typeof SCALING;
+/** SCALING_TYPE_LINEAR 1, SCALING_TYPE_LOGARITHMIC 2, SCALING_TYPE_EXPONENTIAL 3 (the settings panel's options). */
+export const HEATMAP_SCALINGS: readonly { readonly id: number; readonly scaling: HeatmapScaling; readonly label: string; readonly fallback: string }[] = [
+  { id: 1, scaling: "linear", label: "UI/Map/MapPallet/settingScalingLinear", fallback: "Linear" },
+  { id: 2, scaling: "logarithmic", label: "UI/Map/MapPallet/settingScalingLogarithmic", fallback: "Logarithmic" },
+  { id: 3, scaling: "exponential", label: "UI/Map/MapPallet/settingScalingExponential", fallback: "Exponential" },
+];
+/** A heatmap filter's own settings (mapFilterSettings: minAmount, maxAmount, colorRange, scalingType, scalingEnabled),
+ * each the filter's default where unset. */
+export interface HeatmapUserSettings {
+  readonly minAmount?: number;
+  readonly maxAmount?: number;
+  readonly colorRange?: number;
+  readonly scaling?: HeatmapScaling;
+  readonly scalingEnabled?: boolean;
+}
+const heatHexRgb = (hex: string): [number, number, number] => { const n = parseInt(hex.slice(-6), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+/** mapViewLegendConst HEATMAP_RANGE_BY_ID (the colors' rgb; Color.HextoRGBA takes the last six digits) and HEATMAP_NAMES_BY_ID. */
+export const HEATMAP_COLOR_RANGES: readonly { readonly id: number; readonly name: string; readonly fallback: string; readonly stops: readonly (readonly [number, number, number])[]; readonly minColor: readonly [number, number, number]; readonly maxColor: readonly [number, number, number] }[] = [
+  { id: 1, name: "UI/Map/MapPallet/settingColorRangeSunset", fallback: "Sunset", stops: ["#FFB837", "#FF0000"].map(heatHexRgb), minColor: heatHexRgb("#755419"), maxColor: heatHexRgb("#5C1112") },
+  { id: 2, name: "UI/Map/MapPallet/settingColorRangeNeon", fallback: "Neon", stops: ["#FF4BED", "#7CA3F4", "#0DFFEB"].map(heatHexRgb), minColor: heatHexRgb("#5E2E70"), maxColor: heatHexRgb("#28605B") },
+  { id: 3, name: "UI/Map/MapPallet/settingColorRangeJester", fallback: "Jester", stops: ["#8A37FF", "#27B982", "#2EE960"].map(heatHexRgb), minColor: heatHexRgb("#4f2787"), maxColor: heatHexRgb("#104C1F") },
+  { id: 4, name: "UI/Map/MapPallet/settingColorRangeDeuter", fallback: "Deuter", stops: ["#00B2FF", "#FF0026"].map(heatHexRgb), minColor: heatHexRgb("#0F3C4F"), maxColor: heatHexRgb("#5D0714") },
+  { id: 5, name: "UI/Map/MapPallet/settingColorRangePhoton", fallback: "Photon", stops: ["#1D3C50", "#58A7BF", "#FFFFFF"].map(heatHexRgb), minColor: heatHexRgb("#7C7C7C"), maxColor: heatHexRgb("#1E343D") },
+  { id: 6, name: "UI/Map/MapPallet/settingColorRangeViridis", fallback: "Viridis", stops: ["#006245", "#6FB80D", "#F8E41C"].map(heatHexRgb), minColor: heatHexRgb("#15332A"), maxColor: heatHexRgb("#635E29") },
+];
+/** get_heatmap_color_range_by_id: the range, Sunset for an unknown one. */
+export function heatmapColorRange(id: number | undefined): (typeof HEATMAP_COLOR_RANGES)[number] {
+  return HEATMAP_COLOR_RANGES.find((range) => range.id === id) ?? HEATMAP_COLOR_RANGES[0]!;
+}
 
 /**
  * BaseMapFilterHeatmap._PrepareStandardColorData with the filter's default settings and COLOR_RANGE_SUNSET: the range
@@ -295,7 +327,7 @@ const SCALING = { linear: (value: number) => value, logarithmic: (value: number)
  * (STAR_SIZE_FACTOR_MAX 1 - 0.2)), the amount clamped to [min, 1.5 max]) and its color the curve #FFB837 to #FF0000 at
  * scaling((amount - min) / max(1, max - min)), or the range's min or max color outside a range narrower than the data's.
  */
-export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapSettings = HEATMAP_MODES.stationcount!): { min: number; max: number; entries: Map<number, { size: number; rgb: [number, number, number] }> } {
+export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapSettings = HEATMAP_MODES.stationcount!, user: HeatmapUserSettings = {}): { min: number; max: number; entries: Map<number, { size: number; rgb: [number, number, number] }>; absMin?: number; absMax?: number; rangeMin?: number; rangeMax?: number } {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
   // no data: the legend keeps the class range (the data set has none to narrow it to)
   if (!rows.length) return settings.useDataSet ? { min: 0, max: 0, entries } : { min: settings.minAmount, max: settings.maxAmount, entries };
@@ -303,27 +335,31 @@ export function heatmapRows(rows: readonly StarMapActivity[], settings: HeatmapS
   // _update_min_max_values: the absolute range becomes the data's, and the setting is kept within it
   const absMin = settings.useDataSet ? Math.min(...amounts) : settings.minAmount;
   const absMax = settings.useDataSet ? Math.max(...amounts) : settings.maxAmount;
-  let min = Math.max(settings.minAmount, absMin), max = Math.min(settings.maxAmount, absMax);
+  // the filter's own minAmount and maxAmount (the settings panel's), kept within the absolute range
+  let min = Math.max(user.minAmount ?? settings.minAmount, absMin), max = Math.min(user.maxAmount ?? settings.maxAmount, absMax);
+  // range_min and range_max: the data's (in percent for a percentage filter)
+  const rangeMin = Math.min(...amounts) * (settings.percentage ? 100 : 1), rangeMax = Math.max(...amounts) * (settings.percentage ? 100 : 1);
   // percentage: the amounts are fractions, so the range is taken out of percent (abs_* stay as they are)
   if (settings.percentage) { min /= 100; max /= 100; }
-  const scale = SCALING[settings.scaling];
-  const low: [number, number, number] = [1, 0xb8 / 255, 0x37 / 255], high: [number, number, number] = [1, 0, 0];
-  const minColor: [number, number, number] = [0x75 / 255, 0x54 / 255, 0x19 / 255];
-  const maxColor: [number, number, number] = [0x5c / 255, 0x11 / 255, 0x12 / 255];
+  const scale = SCALING[user.scaling ?? settings.scaling];
+  // the filter's color range (colorRange, default COLOR_RANGE_SUNSET) and size scaling (scalingEnabled)
+  const colorRange = heatmapColorRange(user.colorRange);
+  const fixedSize = user.scalingEnabled === undefined ? settings.fixedSize === true : !user.scalingEnabled;
+  const minColor = [...colorRange.minColor] as [number, number, number], maxColor = [...colorRange.maxColor] as [number, number, number];
   for (const row of rows) {
     const clamped = Math.max(min, Math.min(max * 1.5, row.count));
     const range = max - min;
-    const size = settings.fixedSize ? 0.5 : range ? 2 * (0.2 + scale((clamped - min) / range) * 0.8) : 2 * 0.5;
+    const size = fixedSize ? 0.5 : range ? 2 * (0.2 + scale((clamped - min) / range) * 0.8) : 2 * 0.5;
     let rgb: [number, number, number];
     if (row.count < min && min !== absMin) rgb = minColor;
     else if (row.count > max && max !== absMax) rgb = maxColor;
     else {
       const t = Math.max(0, Math.min(1, max !== 0 ? scale((row.count - min) / Math.max(1, max - min)) : 0));
-      rgb = [low[0] + (high[0] - low[0]) * t, low[1] + (high[1] - low[1]) * t, low[2] + (high[2] - low[2]) * t];
+      rgb = colorCurveAt(colorRange.stops, t);
     }
     entries.set(row.systemID, { size, rgb });
   }
-  return { min, max, entries };
+  return { min, max, entries, absMin, absMax, rangeMin, rangeMax };
 }
 
 /**
