@@ -328,6 +328,12 @@
     if (!w.minimized) focusJournal(w);
     else if (activeWinKey === w.id) activeWinKey = null;
   }
+  // mapViewUtil.OpenMap(interestID, starColorMode): the star map on that filter, the location in its view (the Journal's
+  // incursion report buttons)
+  setContext("openStarMapOn", (locationID: number, mode: StarMapColorMode) => {
+    toggleStarMap(true, mode);
+    showLocationOnMap(locationID, true);
+  });
   setContext("openJournalMission", (flow: AppFlow, agentID: number) => {
     if (session?.flow !== flow) return;
     const existing = journalPopups.find(w => w.agentID === agentID);

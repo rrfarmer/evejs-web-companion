@@ -9,9 +9,13 @@
   // its colour, the system, ReportRowNumJumps or ReportRowSystemUnreachable), the final encounter's mothership at the
   // right, and the delayed reward's loyalty points (NumberLoyaltyPointsAcronym, 18 px; its hint LoyaltyPointsWin).
   // SortIncursionGlobalReport: REPORT_SORT_PARAMETERS (constellation name, LP descending, jumps, influence descending,
-  // the staging system's name, security descending). Not here: the aggressor's 64 px logo, the corporation map, star
-  // map, autopilot and LP log buttons.
-  import { onMount } from "svelte";
+  // the staging system's name, security descending). The row's aggressor logo (eveIcon.GetLogoIcon, 64 px, padded 8; its
+  // hint FactionStagingRuler) and its buttons at BUTTON_OFFSET 295 (icon 44): the corporation map (OpenMap on the
+  // constellation with STARMODE_FRIENDS_CORP), the star map (STARMODE_INCURSION) and the autopilot (starmap.SetWaypoint of
+  // the staging system, clearOtherWaypoints) along the bottom, the loyalty points 50 further on along the top. Not here:
+  // the LP log button and view (IncursionTab.LPLog).
+  import { getContext, onMount } from "svelte";
+  import type { StarMapColorMode } from "../bridge/starMapFilters.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AgencyIncursion } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
@@ -27,6 +31,10 @@
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const station = store.station;
+  // svelte-ignore state_referenced_locally
+  const ownerLogos = flow.ownerLogos;
+  onMount(() => flow.loadOwnerLogos());
+  const openStarMapOn = getContext<((locationID: number, mode: StarMapColorMode) => void) | undefined>("openStarMapOn");
   const J = "UI/Incursion/Journal/";
   const SORTS = [
     { label: "UI/Common/Constellation", own: "Constellation", by: 0 },
@@ -40,6 +48,7 @@
   $effect(() => {
     flow.requestWords([...SORTS.map((s) => s.label), "UI/Common/SortBy", J + "RefreshGlobalReport", J + "ReportRowHeader", J + "ReportRowBody",
       J + "ReportRowNumJumps", J + "ReportRowSystemUnreachable", J + "NumberLoyaltyPointsAcronym", J + "LoyaltyPointsWin", ...STATE_WORDS,
+      J + "FactionStagingRuler", J + "ShowActiveCorpMembersInMap", J + "ShowOnStarMap", J + "StagingAsAutopilotDestination",
       "UI/Incursion/HUD/IncursionFinalEncounterReportHint", "UI/Incursion/HUD/NoIncursionFinalEncounterHint"]);
   });
   const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, kind, id, "");
@@ -109,7 +118,11 @@
     {@const sys = i.report.stagingSolarSystemID}
     {@const influence = decayedInfluence(i.report.influence, now)}
     {@const secColor = i.security === null ? "" : securityStatusColor(i.security)}
+    {@const faction = i.report.aggressorFactionID}
+    {@const logo = faction ? $ownerLogos?.factions[faction] : undefined}
     <div class="ir-row" data-incursion-report-row={i.constellationID}>
+      <div class="ir-faction">{#if faction && logo}<img alt="" data-incursion-report-logo={faction} src={clientTexture(logo)}
+        title={word(J + "FactionStagingRuler", "", { faction: nameOf("owner", faction) })} />{/if}</div>
       <div class="ir-middle">
         <div class="ir-head">{word(J + "ReportRowHeader", i.constellationID ? nameOf("constellation", i.constellationID) : "", { constellation: i.constellationID ?? 0 })}</div>
         <div class="ir-small ir-state">{word(STATE_WORDS[i.report.state] ?? STATE_WORDS[2]!, "")}</div>
@@ -123,6 +136,12 @@
           title={word("UI/Incursion/HUD/" + (i.report.hasFinalEncounter ? "IncursionFinalEncounterReportHint" : "NoIncursionFinalEncounterHint"), "")}
           src={clientTexture("res:/UI/Texture/classes/Incursions/iconMothership.png")} />
       </div>
+      <button type="button" class="ir-btn" style:left="295px" data-incursion-report-button="corpmap" title={word(J + "ShowActiveCorpMembersInMap", "")}
+        onclick={() => { if (i.constellationID) openStarMapOn?.(i.constellationID, "corpmembers"); }}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/corpmap.png")} /></button>
+      <button type="button" class="ir-btn" style:left="345px" data-incursion-report-button="map" title={word(J + "ShowOnStarMap", "")}
+        onclick={() => { if (i.constellationID) openStarMapOn?.(i.constellationID, "incursion"); }}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/map.png")} /></button>
+      <button type="button" class="ir-btn" style:left="395px" data-incursion-report-button="autopilot" title={word(J + "StagingAsAutopilotDestination", "")}
+        onclick={() => flow.setDestination(sys)}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/ships.png")} /></button>
       <div class="ir-lp" data-incursion-report-lp title={word(J + "LoyaltyPointsWin", "")}>{word(J + "NumberLoyaltyPointsAcronym", `${lp.toLocaleString("en-US")} LP`, { points: lp.toLocaleString("en-US") })}</div>
     </div>
   {/each}
@@ -134,7 +153,11 @@
   .ir-filter small { font-size: 10px; opacity: 0.6; }
   .ir-refresh { all: unset; cursor: pointer; width: 24px; height: 24px; }
   .ir-refresh img { width: 24px; height: 24px; }
-  .ir-row { position: relative; display: flex; min-height: 114px; border-bottom: 1px solid rgb(255 255 255 / 0.1); padding-left: 80px; }
+  .ir-row { position: relative; display: flex; min-height: 114px; border-bottom: 1px solid rgb(255 255 255 / 0.1); }
+  .ir-faction { width: 64px; height: 64px; padding: 8px; flex: none; }
+  .ir-faction img { width: 64px; height: 64px; display: block; }
+  .ir-btn { all: unset; cursor: pointer; position: absolute; bottom: 8px; width: 44px; height: 44px; }
+  .ir-btn img { width: 44px; height: 44px; display: block; }
   .ir-middle { position: relative; width: 200px; padding-top: 8px; overflow: hidden; }
   .ir-head { font-size: 20px; color: rgb(255 255 255 / 0.9); }
   .ir-small { font-size: 13px; color: rgb(255 255 255 / 0.7); }
@@ -144,5 +167,5 @@
   .ir-knob { width: 1px; background: rgb(128 128 128); }
   .ir-red { flex: 1; background: rgb(255 0 0 / 0.25); }
   .ir-final { position: absolute; right: 3px; top: 11px; width: 32px; height: 32px; }
-  .ir-lp { margin: 12px 0 0 95px; width: 105px; text-align: right; font-size: 18px; }
+  .ir-lp { position: absolute; left: 345px; top: 8px; width: 105px; height: 44px; padding: 4px; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-end; font-size: 18px; }
 </style>
