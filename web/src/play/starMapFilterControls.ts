@@ -6,6 +6,7 @@ import { nameKey } from "../store/names.ts";
 import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
+import { typePictureUrl } from "../ui/typeIcons.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
@@ -181,7 +182,17 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     const volume = volumes.volumes[typeID];
     return unit !== null && volume ? unit / volume : null;
   }
-  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, orePriceText, oreDetails, oreWarningText);
+  // SectionSelectedOre: icon_cont (the ItemIcon) beside info_cont (the type link, then the price)
+  const oreSelectedRow = document.createElement("div"), oreSelectedInfo = document.createElement("div");
+  const oreIcon = document.createElement("img");
+  oreSelectedRow.className = "star-map-ore-selected-row";
+  oreIcon.className = "star-map-ore-icon";
+  oreIcon.alt = "";
+  oreIcon.width = 60;
+  oreIcon.height = 60;
+  oreSelectedInfo.append(oreSelected, orePriceText);
+  oreSelectedRow.append(oreIcon, oreSelectedInfo);
+  oreWidget.append(oreHeader, oreDescription, oreList, oreSelectedRow, oreDetails, oreWarningText);
   // ore_availability const HEADERS (the filters' names) and DESCRIPTIONS
   const ORE_DESCRIPTIONS: Record<OreClass, string> = { low_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionLow", mid_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionMid", high_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionHigh" };
   const ORE_WARNINGS = ["UI/Map/MapPallet/spOreWarningPochven", "UI/Map/MapPallet/spOreWarningProspectingArray", "UI/Map/MapPallet/spOreWarningAnomalies", "UI/Map/MapPallet/spOreWarningWormholes"];
@@ -340,6 +351,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         return button;
       }));
       oreSelected.textContent = oreName(selectedOre);
+      // widget.py SectionSelectedOre: ItemIcon(typeID = the ore, 60 x 60); set_selected's icon.SetTypeID(ore)
+      const oreIconUrl = typePictureUrl(selectedOre);
+      if (oreIconUrl && oreIcon.dataset.typeId !== String(selectedOre)) { oreIcon.dataset.typeId = String(selectedOre); oreIcon.src = oreIconUrl; }
       // widget.py SectionSelectedOre.set_selected: get_volume_est_price(ore) or 999, as spPricePerm3 (isk = FmtISK)
       if (!orePrices.has(selectedOre) && !orePricesAsked.has(selectedOre)) {
         orePricesAsked.add(selectedOre);
