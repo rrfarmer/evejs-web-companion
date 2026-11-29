@@ -56,6 +56,7 @@
   // to a name-derived tile whenever the icon cache has no entry (or no cache).
   import { formatIsk } from "./isk.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
@@ -132,6 +133,11 @@
    * The kinds of work a blueprint can be put to, as names the player can read: those its type has a recipe for
    * that are for the blueprint as it is, an original or a copy (activityIsFor).
    */
+  /** GetIconByType's blueprint style: a reaction formula's (its definition reacts), else a copy's or an original's. */
+  function blueprintStyle(typeID: number, original: boolean, activity?: string | null): "original" | "copy" | "reaction" {
+    if (activity === "reaction" || $industry.definitions[typeID]?.recipes.some((recipe) => recipe.activity === "reaction")) return "reaction";
+    return original ? "original" : "copy";
+  }
   function blueprintActivities(blueprint: BlueprintDraft): readonly IndustryActivity[] {
     const definition = $industry.definitions[blueprint.typeID];
     return definition
@@ -2356,7 +2362,7 @@
             {/if}
           {/if}
           {#if startingBlueprint}
-            <span class="ind-cv-icon"><TypeIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" /></span>
+            <span class="ind-cv-icon"><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
             {#if runsRemainingCaption}
               <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
@@ -2520,7 +2526,7 @@
               </td>
               <td>x {job.runs}</td>
               <td class="ic">{#if act}<img class="ind-act" alt="" title={industryWord(act.label) || ACTIVITY_LABELS[act.id]} src={`/client-res/ui/texture/classes/industry/${act.icon}.png`} />{/if}</td>
-              <td><span class="ind-bp-name"><TypeIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} />{typeName(job.blueprintTypeID)}</span></td>
+              <td><span class="ind-bp-name"><BlueprintIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} style={blueprintStyle(job.blueprintTypeID, !job.blueprintCopy, job.activity)} />{typeName(job.blueprintTypeID)}</span></td>
               <td class="r" data-job-jumps={job.jobID}>
                 {#if jobJumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
@@ -2715,7 +2721,7 @@
                  button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
             <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={inView} data-blueprint-row={b.itemID} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
-              <td><span class="ind-bp-name"><TypeIcon typeID={b.typeID} name={typeName(b.typeID)} />{typeName(b.typeID)}</span></td>
+              <td><span class="ind-bp-name"><BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
               <td>{#if b.original}<img class="ind-inf" alt="∞" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{b.runs}{/if}</td>
@@ -2767,7 +2773,7 @@
               <tr class={startingBlueprint?.itemID === blueprint.itemID ? "self" : ""}>
                 <td data-label="Blueprint">
                   <span class="cell-item">
-                    <TypeIcon typeID={blueprint.typeID} name={typeName(blueprint.typeID)} />
+                    <BlueprintIcon typeID={blueprint.typeID} name={typeName(blueprint.typeID)} style={blueprintStyle(blueprint.typeID, blueprint.original)} />
                     {typeName(blueprint.typeID)}
                   </span>
                   {#if blueprint.jobID !== null}
