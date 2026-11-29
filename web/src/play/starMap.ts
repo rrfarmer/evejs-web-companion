@@ -745,6 +745,7 @@ export class StarMap {
   /** The active filter's hint for a system (BaseMapFilter.GetSystemHint), shown under the hovered system's label. */
   setSystemHint(hint: (systemID: number) => string | null): void {
     this.systemHint = hint;
+    this.updateSelectedExtra();
     const label = this.hoverLabel?.el.querySelector("span");
     if (label && this.hoverID !== null) label.textContent = this.hoverSystemText(this.hoverID);
   }
@@ -1292,6 +1293,28 @@ export class StarMap {
       this.markers.appendChild(el);
       this.labels.push({ id, at, el, selected: id === systemID });
     }
+    this.updateSelectedExtra();
+  }
+
+  private recordsHint: (count: number) => string = (count) => `${count} records found`;
+  /** The NumRecordsFound words (UI/Map/ColorModeHandler/NumRecordsFound with count). */
+  setRecordsHint(hint: (count: number) => string): void { this.recordsHint = hint; this.updateSelectedExtra(); }
+  /**
+   * MapMarkerSolarSystem.GetExtraInfoText for the selected (not hovered) system: the filter's hint under its label, and
+   * where it has several <br> lines NumRecordsFound with their count; no jump count (that is the hovered system's).
+   */
+  private updateSelectedExtra(): void {
+    const label = this.labels.find((l) => l.selected);
+    if (!label) return;
+    label.el.querySelector(".star-map-selected-extra")?.remove();
+    const hint = this.systemHint(label.id);
+    if (!hint) return;
+    const lines = hint.split("<br>");
+    const extra = document.createElement("div");
+    extra.className = "star-map-selected-extra";
+    extra.style.cssText = "white-space:pre;font-weight:400;";
+    extra.textContent = lines.length > 1 ? this.recordsHint(lines.length) : hint;
+    label.el.appendChild(extra);
   }
 
   private updateMyLocation(): void {

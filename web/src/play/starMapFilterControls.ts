@@ -9,6 +9,7 @@ const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HIN
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
 const ANOMALIES_HINT = "UI/Map/FoundInAnomaliesMapTooltip", SCAN_HINT = "UI/Map/StarModeHandler/scanHintDistance";
 const BULWARK_HINT = "UI/Map/MapPallet/filterBulwarkMiningSiteHint", JUMPS_HINT = "UI/Fleet/FleetRegistry/NumberOfJumps";
+const RECORDS_HINT = "UI/Map/ColorModeHandler/NumRecordsFound";
 const HISTORY_HINTS: Partial<Record<string, { label: string; fallback: (count: number, hours: number) => string }>> = {
   jumps1h: { label: "UI/Map/ColorModeHandler/JumpsLastHour", fallback: (count) => `${count} jumps in the last hour` },
   shipkills1h: { label: "UI/Map/ColorModeHandler/KillsShipsInLast", fallback: (count, hours) => `${count} ships destroyed in the last ${hours} hours` },
@@ -296,6 +297,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     renderPalette();
     map.setLocationHint(word(HERE, "You are here"));
     map.setJumpsHint((numJumps) => word(JUMPS_HINT, `${numJumps} jumps`, { numJumps }));
+    map.setRecordsHint((count) => word(RECORDS_HINT, `${count} records found`, { count }));
     // each filter's GetSystemHint (BaseMapFilterScalar: the hintFunc its ConstructEntry carries)
     map.setSystemHint((systemID) => {
       const facts = map.systemFacts(systemID);
@@ -422,7 +424,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([JUMPS_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([JUMPS_HINT, RECORDS_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);
