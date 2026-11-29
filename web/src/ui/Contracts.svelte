@@ -879,13 +879,15 @@
    * contract has a start station and Drop-off Station where its end station is another (contractentry.py 76 to 81), each
    * the station's CelestialMenu as a submenu - here its route entries, as the Industry window's Facility submenu has
    * them (nav/waypoints celestialRouteEntries: Set Destination, Add Waypoint or Remove Waypoint); not the rest of the
-   * station's celestial menu. Not here: Dismiss / Get Items / Get Money of the requires-attention view, Ignore From
-   * This Issuer, Forget Contract, and several rows' menu.
+   * station's celestial menu. Ignore From This Issuer for another's contract (addIgnore). Not here: Dismiss / Get Items /
+   * Get Money of the requires-attention view, Forget Contract, the ignore list window (OpenIgnoreList), and several
+   * rows' menu.
    */
   const rowMenu = new ContextMenu();
   const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
     "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails", "UI/Contracts/ContractEntry/PickupStation",
-    "UI/Contracts/ContractEntry/DropOffStation", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint"];
+    "UI/Contracts/ContractEntry/DropOffStation", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint",
+    "UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "UI/Contracts/ContractsSearch/ContractsFilteredOut"];
   function stationRouteMenu(placeID: number): ContextEntry[] {
     const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID),
       hereSystem ?? $station.online?.solarSystemID ?? null, flow.waypoints.get());
@@ -909,6 +911,8 @@
     if (c.type === 2 && c.issuerID !== me && c.status === 0 && (c.dateExpired ?? 0n) > wallclockFiletime()) {
       entries.push({ label: say("UI/Contracts/ContractEntry/PlaceBid", "Place Bid"), run: () => void (async () => { await flow.openContract(c.contractID); if (await checkEndpointAccess(c.startStationID)) openBidForm(); })() });
     }
+    // canIgnore is True for every row the page lists (only the ignore list window's own rows say otherwise).
+    if (c.issuerID !== me) entries.push({ label: say("UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "Ignore From This Issuer"), run: () => addIgnore(c) });
     if (typeID && c.type !== 3) {
       const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
       entries.push(null, { label: say("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) });
@@ -1271,6 +1275,44 @@
    * PreviouslyViewedContracts, a submenu of the history newest first, each opening its contract (SelectHistory ->
    * ShowContract); a contract that is no longer found is removed (Init's HistoryRemove).
    */
+  /**
+   * The contracts service's ignore list (contracts.py AddIgnore, 841 to 850): settings.user.ui 'contracts_ignorelist', an
+   * owner put last unless it is on it, ConIgnoreListFull at MAX_IGNORED (1000); the row menu's Ignore From This Issuer
+   * (contractentry.AddIgnore) gives the issuer, or the issuer's corporation for a corporation's contract. The search
+   * (contractsearch.py 1518 to 1531) leaves out a contract whose issuer or issuer's corporation is on it while
+   * 'contracts_search_client_excludeignore' is on (default 1 - the page draws no checkbox for it), and its found line
+   * then adds ContractsFilteredOut.
+   */
+  const IGNORE_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`;
+  const EXCLUDE_IGNORE_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_search_client_excludeignore`;
+  function readIgnoreList(): number[] {
+    try {
+      const raw = JSON.parse(localStorage.getItem(IGNORE_KEY) ?? "[]");
+      return Array.isArray(raw) ? raw.filter((id) => Number.isSafeInteger(id)) : [];
+    } catch { return []; }
+  }
+  let ignoreList = $state.raw<readonly number[]>(readIgnoreList());
+  function excludeIgnored(): boolean {
+    try { const raw = localStorage.getItem(EXCLUDE_IGNORE_KEY); return raw === null ? true : JSON.parse(raw) !== 0 && JSON.parse(raw) !== false; } catch { return true; }
+  }
+  function addIgnore(c: ContractRow): void {
+    const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
+    const list = readIgnoreList();
+    if (list.length >= 1000) {
+      flow.sayDialog("ConIgnoreListFull", { type: "dict", entries: [["n", 1000]] }, "Your ignore list is full (1000).");
+      return;
+    }
+    if (!list.includes(issuerID)) list.push(issuerID);
+    try { localStorage.setItem(IGNORE_KEY, JSON.stringify(list)); } catch { /* storage refused */ }
+    ignoreList = list;
+  }
+  const shownSearchEntries = $derived.by(() => {
+    if (!searchFound) return [];
+    if (!excludeIgnored() || ignoreList.length === 0) return searchFound.entries;
+    const ignored = new Set(ignoreList);
+    return searchFound.entries.filter((entry) => !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
+  });
+  const searchFilteredOut = $derived(searchFound ? searchFound.entries.length - shownSearchEntries.length : 0);
   type HistoryEntry = { contractID: number; solarSystemID: number; title: string };
   const HISTORY_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_history`;
   const HISTORY_ICON = clientTexture("res:/ui/Texture/Icons/77_32_49.png");
@@ -2114,7 +2156,7 @@
       <div class="con-search-right">
         <p class="con-found">
           {#if searching}Searching for contracts…
-          {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFound.numFound }) || `${searchFound.numFound} contracts found`}
+          {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFound.numFound }) || `${searchFound.numFound} contracts found`}{#if searchFilteredOut}<span data-contract-filtered-out={searchFilteredOut}>{titleWord("UI/Contracts/ContractsSearch/ContractsFilteredOut", { numFilteredOut: searchFilteredOut }) || `(${searchFilteredOut} filtered out)`}</span>{/if}
           {:else if !error}{titleWord("UI/Contracts/ContractsSearch/NoSearch") || "No search made"}{/if}
         </p>
         <div class="con-scroll">
@@ -2133,8 +2175,8 @@
               <th>{titleWord("UI/Contracts/ContractsSearch/columnCreated") || "Created"}</th>
             </tr></thead>
             <tbody>
-              {#if searchFound && searchFound.entries.length > 0}
-                {#each searchFound.entries as entry (entry.contract.contractID)}
+              {#if searchFound && shownSearchEntries.length > 0}
+                {#each shownSearchEntries as entry (entry.contract.contractID)}
                   <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details"
                     oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
@@ -2182,7 +2224,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each searchFound.entries as entry (entry.contract.contractID)}
+            {#each shownSearchEntries as entry (entry.contract.contractID)}
               <tr>
                 <td data-label="Contract">{searchLabel(entry)}</td>
                 <td data-label="Where">{systemName(entry.contract.startSolarSystemID)}</td>
