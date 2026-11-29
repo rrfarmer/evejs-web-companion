@@ -101,6 +101,11 @@ export async function acceptContract(act: Ask, contractID: number, forCorp: bool
  * contracts.ContractsSvc.DeleteContract (contracts.py 446): contractProxy.DeleteContract(contractID), true when the contract
  * was deleted (the service then scatters OnDeleteContracts).
  */
+/** contractentry._ExpireContract (168): contractProxy.GM_ExpireContract(contractID), a GM's 'Expire now'. */
+export async function gmExpireContract(act: Ask, contractID: number): Promise<boolean> {
+  return (await act("contractProxy", "GM_ExpireContract", [contractID])) === true;
+}
+
 export async function deleteContract(act: Ask, contractID: number): Promise<boolean> {
   return (await act("contractProxy", "DeleteContract", [contractID])) === true;
 }

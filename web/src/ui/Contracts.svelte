@@ -48,6 +48,7 @@
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails } from "./marketDetails.ts";
+  import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
@@ -869,6 +870,44 @@
   const CONTRACT_INFO_ICON = clientTexture("res:/ui/Texture/Icons/38_16_208.png");
   const itemMenu = new ContextMenu();
   onDestroy(() => itemMenu.close());
+  /**
+   * contractentry.ContractEntry.GetMenu, one row: View Contract; Place Bid for another's outstanding, unexpired auction;
+   * Show Info and View Market Details of the row's one type where it has one and is no courier; a line; Delete for the
+   * pilot's own; for a session with ROLE_GML 'GM - contractID: <id>', 'GM - issuerID: <id>' (each copied to the
+   * clipboard) and 'GM - Expire now' (contractProxy.GM_ExpireContract). Not here: the pick-up and drop-off station
+   * submenus (the route cell's own menus stand in), Dismiss / Get Items / Get Money of the requires-attention view,
+   * Ignore From This Issuer, Forget Contract, and several rows' menu.
+   */
+  const rowMenu = new ContextMenu();
+  const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
+    "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails"];
+  $effect(() => { flow.requestWords(ROW_MENU_WORDS); });
+  async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null): Promise<void> {
+    event.preventDefault();
+    const x = event.clientX, y = event.clientY;
+    const me = $station.online?.characterID ?? -1;
+    const say = (label: string, own: string) => listWord(label, own);
+    const entries: (ContextEntry | null)[] = [{ label: say("UI/Contracts/ContractEntry/ViewContract", "View Contract"), run: () => open(c.contractID) }];
+    if (c.type === 2 && c.issuerID !== me && c.status === 0 && (c.dateExpired ?? 0n) > wallclockFiletime()) {
+      entries.push({ label: say("UI/Contracts/ContractEntry/PlaceBid", "Place Bid"), run: () => void (async () => { await flow.openContract(c.contractID); if (await checkEndpointAccess(c.startStationID)) openBidForm(); })() });
+    }
+    if (typeID && c.type !== 3) {
+      const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+      entries.push(null, { label: say("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) });
+      if (facts?.marketGroupID != null) entries.push({ label: say("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"), run: () => showMarketDetails(typeID) });
+    }
+    entries.push(null);
+    if (c.issuerID === me) {
+      entries.push({ label: say("UI/Contracts/ContractEntry/Delete", "Delete"), run: () => void (async () => { await flow.openContract(c.contractID); await deleteAsTheClientAsks(); })() });
+    }
+    if (sessionHasRole($station.online?.role, ROLE_GML)) {
+      entries.push({ label: `GM - contractID: ${c.contractID}`, run: () => void navigator.clipboard?.writeText(String(c.contractID)).catch(() => {}) });
+      entries.push({ label: `GM - issuerID: ${c.issuerID}`, run: () => void navigator.clipboard?.writeText(String(c.issuerID)).catch(() => {}) });
+      entries.push({ label: "GM - Expire now", run: () => void run(async () => { await flow.gmExpireContract(c.contractID); }) });
+    }
+    while (entries.length && entries[entries.length - 1] === null) entries.pop();
+    rowMenu.open(x, y, entries);
+  }
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -1392,6 +1431,8 @@
   $effect(() => { flow.requestWords(CONTRACT_BUTTON_WORDS); });
   let buttonClock = $state(Date.now());
   $effect(() => { const timer = setInterval(() => { buttonClock = Date.now(); }, 30_000); return () => clearInterval(timer); });
+  // The window reads the clock as it draws (contractsDetailsWnd.Init): a contract read again is judged at that moment.
+  $effect(() => { void $contracts.detail; buttonClock = Date.now(); });
   const detailButtons = $derived.by((): ContractButton[] => {
     const detail = $contracts.detail;
     if (!detail) return [];
@@ -1844,7 +1885,7 @@
           </thead>
           <tbody>
             {#each $contracts.browse as row (row.contractID)}
-              <tr>
+              <tr data-contract-row={row.contractID} oncontextmenu={(e) => void openContractMenu(e, row)}>
                 <td data-label="Issued by">{personName(row.issuerID)}</td>
                 {@render routeCell(row, true)}
                 <td class="num" data-label="Pays">{formatIsk(row.reward)}</td>
@@ -2076,7 +2117,8 @@
             <tbody>
               {#if searchFound && searchFound.entries.length > 0}
                 {#each searchFound.entries as entry (entry.contract.contractID)}
-                  <tr ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details">
+                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details"
+                    oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
                       <td>{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
                       <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
@@ -2180,7 +2222,7 @@
         </tr></thead>
         <tbody>
           {#each myRows as row (row.contractID)}
-            <tr ondblclick={() => open(row.contractID)} title="Double-click for the contract's details">
+            <tr data-contract-row={row.contractID} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void openContractMenu(e, row)}>
               <td>{row.title || contractTypeLabel(row.type)}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{row.forCorp ? ownerName(row.issuerCorpID) : personName(row.issuerID)}</td>
               <td>{row.assigneeID ? personName(row.assigneeID) : row.acceptorID ? personName(row.acceptorID) : "—"}</td>
@@ -2290,7 +2332,7 @@
           </thead>
           <tbody>
             {#each mineRows as row (row.contractID)}
-              <tr>
+              <tr data-contract-row={row.contractID} oncontextmenu={(e) => void openContractMenu(e, row)}>
                 <td data-label="Kind">{contractTypeLabel(row.type)}</td>
                 {#if mineView === "assigned"}
                   <td data-label="Issued by">{personName(row.issuerID)}</td>

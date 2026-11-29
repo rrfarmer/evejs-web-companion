@@ -445,7 +445,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -4003,6 +4003,8 @@ export interface AppFlow {
   finishAuction(contractID: number, isIssuer: boolean): Promise<boolean>;
   /** Place Bid after the bid window and ConConfirmPlaceBid: contractProxy.PlaceBid(contractID, bid, forCorp), then the lists and the details read again when it went through. */
   placeBid(contractID: number, bid: number, forCorp: boolean): Promise<boolean>;
+  /** A contract row's 'GM - Expire now': contractProxy.GM_ExpireContract, then the lists read again. */
+  gmExpireContract(contractID: number): Promise<boolean>;
   /**
    * Load the Personal Assets panel: every station holding this character's
    * items, and every NAME those need. READS ONLY — the bound global-assets
@@ -28095,6 +28097,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  async function gmExpireContract(contractID: number): Promise<boolean> {
+    const expired = await gmExpireContractCall(bridgeDo, contractID);
+    await loadContracts(store.contracts.get().page).catch(() => {});
+    if (store.contracts.get().detail?.contract.contractID === contractID) await openContract(contractID).catch(() => {});
+    return expired;
+  }
+
   async function placeBid(contractID: number, bid: number, forCorp: boolean): Promise<boolean> {
     const placed = await placeBidCall(bridgeDo, contractID, bid, forCorp);
     if (placed) {
@@ -44087,6 +44096,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     endContract,
     finishAuction,
     placeBid,
+    gmExpireContract,
     loadPersonalAssets,
     searchPersonalAssets,
     openAssetStation,

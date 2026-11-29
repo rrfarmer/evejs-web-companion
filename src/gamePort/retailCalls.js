@@ -3168,6 +3168,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().FinishAuction(contractID, isIssuer): the details window's Get Money (True) and Get Items (False) of an expired auction with bids (contractsDetailsWnd.py 588 to 606), asked nothing first; the window is read again after."),
   "contractProxy.PlaceBid": judged(`${CONTRACTS_SVC}:668`, oneBid,
     "GetContractProxySvc().PlaceBid(contractID, bid, forCorp): the details window's Place Bid (contractsDetailsWnd.py 608) once the bid window (contracts.py PlaceBid's HybridWnd biddingOnContract) is OKed and ConConfirmPlaceBid is answered Yes (DoPlaceBid); ConBidTooLow asks again."),
+  "contractProxy.GM_ExpireContract": judged("eve/client/script/ui/shared/neocom/contracts/contractentry.py:168", oneContract,
+    "sm.ProxySvc('contractProxy').GM_ExpireContract(contractID): a contract row's 'GM - Expire now' (ContractEntry.GetMenu, for a session with ROLE_GML), the one contract's ID."),
   "contractProxy.CreateContract": judged(`${CONTRACTS_SVC}:556`, oneContractStruct,
     "GetContractProxySvc().CreateContract(contractInfo, confirm=confirm): the create contract window's Finish (createContractWnd CreateContract 856 to 923) once ConConfirmCreateContract is answered Yes; contractInfo a ContractStruct (contracts/contractStruct.py: contractType, isPrivate, assignedToID, minutesExpire, numDays, startStationID, destinationID, price, reward, collateral, title, description, itemList, startStationDivision, requestItemTypeList, forCorp, multiContract). It answers the new contracts' IDs."),
   "contractProxy.GetContract": judged(
