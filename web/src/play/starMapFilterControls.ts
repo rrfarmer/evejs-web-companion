@@ -3,7 +3,8 @@ import { formatTemplate, plainText, type TemplateArguments } from "../bridge/cli
 import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { nameKey } from "../store/names.ts";
-import { DESIGNATION_WORDS, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
@@ -25,6 +26,8 @@ const INTERFERENCE_BAND_WORDS = {
 };
 const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
 const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
+const ORE_VARIANTS_LABEL = "UI/Map/MapPallet/spSectionVariants", ORE_REPROCESSING_LABEL = "UI/Map/MapPallet/spSectionReprocessing";
+const ORE_REPROCESSING_UNIT = "UI/Map/MapPallet/spSectionReprocessingUnit";
 const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
@@ -146,7 +149,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   oreList.className = "star-map-ore-list";
   oreSelected.className = "star-map-ore-selected";
   oreWarningText.className = "star-map-ore-warning";
-  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, oreWarningText);
+  const oreDetails = document.createElement("div");
+  oreDetails.className = "star-map-ore-details";
+  const oreMaterials = new Map<number, readonly (readonly [number, number])[]>(), oreMaterialsAsked = new Set<number>();
+  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, oreDetails, oreWarningText);
   // ore_availability const HEADERS (the filters' names) and DESCRIPTIONS
   const ORE_DESCRIPTIONS: Record<OreClass, string> = { low_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionLow", mid_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionMid", high_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionHigh" };
   const ORE_WARNINGS = ["UI/Map/MapPallet/spOreWarningPochven", "UI/Map/MapPallet/spOreWarningProspectingArray", "UI/Map/MapPallet/spOreWarningAnomalies", "UI/Map/MapPallet/spOreWarningWormholes"];
@@ -305,6 +311,25 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         return button;
       }));
       oreSelected.textContent = oreName(selectedOre);
+      // details.py SectionVariants: each variant (ORE_VARIANTS_BY_BASE_TYPE) and +5% x its place; SectionReprocessing:
+      // each material of get_type_materials_by_id and spSectionReprocessingUnit (num = its quantity)
+      const variants = ORE_VARIANTS_BY_BASE_TYPE[selectedOre] ?? [];
+      session.flow.requestNames(variants.map((id) => ({ kind: "type" as const, id })));
+      const variantsTitle = document.createElement("div"), variantsList = document.createElement("div");
+      variantsTitle.className = "star-map-ore-section-title";
+      variantsTitle.textContent = word(ORE_VARIANTS_LABEL, "Variants");
+      variantsList.replaceChildren(...variants.map((id, i) => { const line = document.createElement("div"); line.className = "star-map-ore-line"; line.dataset.variantType = String(id); line.textContent = `${oreName(id)}  +${5 + i * 5}%`; return line; }));
+      const materials = oreMaterials.get(selectedOre);
+      if (materials === undefined && !oreMaterialsAsked.has(selectedOre)) {
+        oreMaterialsAsked.add(selectedOre);
+        void api.loadTypeMaterials([selectedOre]).then((got) => { oreMaterials.set(selectedOre, got[String(selectedOre)] ?? []); render(); }).catch(() => {});
+      }
+      session.flow.requestNames((materials ?? []).map(([id]) => ({ kind: "type" as const, id })));
+      const materialsTitle = document.createElement("div"), materialsList = document.createElement("div");
+      materialsTitle.className = "star-map-ore-section-title";
+      materialsTitle.textContent = word(ORE_REPROCESSING_LABEL, "Reprocessing");
+      materialsList.replaceChildren(...(materials ?? []).map(([id, num]) => { const line = document.createElement("div"); line.className = "star-map-ore-line"; line.dataset.materialType = String(id); line.textContent = `${oreName(id)}  ${word(ORE_REPROCESSING_UNIT, `${num} units`, { num })}`; return line; }));
+      oreDetails.replaceChildren(variantsTitle, variantsList, materialsTitle, materialsList);
       const warning = oreWarning(selectedOre);
       oreWarningText.hidden = warning === null;
       oreWarningText.textContent = warning ? word(warning.label, warning.fallback) : "";
@@ -549,7 +574,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
+  session.flow.requestWords([ORE_VARIANTS_LABEL, ORE_REPROCESSING_LABEL, ORE_REPROCESSING_UNIT, INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
     ...Object.values(INTERFERENCE_BAND_WORDS).map((band) => band.label), STAGE_LABEL, MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);

@@ -16093,6 +16093,23 @@ app.get("/api/client-data/type-attributes", requireAuth, async (req, res, next) 
 //                  itemAttributeFactory go by (stackable, dataType, defaultValue, highIsGood, the cap and floor
 //                  attributes, whether it is a charged one), and the cap and floor attributes' own records
 let academyTypeIDs;
+// evetypes get_type_materials_by_id: each type's reprocessing materials (typeMaterials.fsdbinary), for the star map's
+// ore availability widget (SectionReprocessing). ?types=id,id (at most 64).
+app.get("/api/client-data/type-materials", requireAuth, async (req, res, next) => {
+  try {
+    const wanted = String((req.query && req.query.types) || "").split(",").map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 64);
+    const rows = wanted.length ? await dogmaBuiltData().rows("typeMaterials", wanted) : {};
+    const materials = {};
+    for (const typeID of wanted) {
+      const row = rows && rows[String(typeID)];
+      materials[typeID] = (row && Array.isArray(row.materials) ? row.materials : [])
+        .map((material) => [Number(material.materialTypeID), Number(material.quantity)])
+        .filter(([id, quantity]) => Number.isSafeInteger(id) && id > 0 && Number.isFinite(quantity));
+    }
+    res.json({ ok: true, available: Boolean(rows), materials });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
   try {
     const listed = (name, most) => {

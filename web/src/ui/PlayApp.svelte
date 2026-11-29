@@ -6482,6 +6482,8 @@
   .fly-map :global(.star-map-ore-list button) { background: rgba(255, 255, 255, 0.1); border: 0; color: inherit; padding: 4px; cursor: pointer; }
   .fly-map :global(.star-map-ore-list button[aria-pressed="true"]) { background: rgba(255, 255, 255, 0.3); }
   .fly-map :global(.star-map-ore-selected) { font-weight: 600; }
+  .fly-map :global(.star-map-ore-section-title) { font-weight: 600; opacity: 0.85; margin-top: 4px; }
+  .fly-map :global(.star-map-ore-line) { white-space: pre; }
   .fly-map :global(.star-map-ore-warning) { opacity: 0.8; }
   .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }
   .fly-map :global(.star-map-heat-bar) { width: 90px; height: 8px; background: linear-gradient(90deg, #ffb837, #ff0000); }

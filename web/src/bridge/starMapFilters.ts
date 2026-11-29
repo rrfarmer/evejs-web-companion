@@ -796,6 +796,16 @@ export function factionSovActivities(systems: readonly (readonly [number, number
   });
 }
 
+/** mining.client.ore_const ORE_VARIANTS_BY_BASE_TYPE: each base ore's variants, in order (SectionVariants: +5%, +10%, ...). */
+export const ORE_VARIANTS_BY_BASE_TYPE: Readonly<Record<number, readonly number[]>> = {
+  1230: [17470, 17471, 46689], 1228: [17463, 17464, 46687], 1224: [17459, 17460, 46686], 18: [17455, 17456, 46685],
+  1227: [17867, 17868, 46684], 20: [17452, 17453, 46683], 1226: [17448, 17449, 46682], 1231: [17444, 17445, 46681],
+  21: [17440, 17441, 46680], 1229: [17865, 17866, 46679], 1232: [17436, 17437, 46675], 19: [17466, 17467, 46688],
+  1225: [17432, 17433, 46677], 1223: [17428, 17429, 46676], 22: [17425, 17426, 46678], 52316: [56627, 56628],
+  11396: [17869, 17870], 74533: [74534, 74535, 74536], 74529: [74530, 74531, 74532], 74521: [74522, 74523, 74524],
+  74525: [74526, 74527, 74528], 52315: [56629, 56630], 52306: [56625, 56626], 81975: [81976, 81977, 81978],
+  82163: [82164, 82165, 82166], 81900: [81901, 81902, 81903], 82016: [82017, 82018, 82019], 82205: [82206, 82207, 82208],
+};
 /** mining.client.ore_const (appConst type IDs): each class's ore base types, in the widget's order. */
 export type OreClass = "low_class" | "mid_class" | "high_class";
 export const ORE_TYPE_IDS_BY_CLASS: Readonly<Record<OreClass, readonly number[]>> = {

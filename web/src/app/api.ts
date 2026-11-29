@@ -6315,6 +6315,13 @@ export async function loadEpicArcs(options: ApiOptions = {}): Promise<{ readonly
 }
 
 /** GET /api/client-data/career-agents: the schools' career agents, the career divisions' messages, the career plans' names. */
+/** GET /api/client-data/type-materials: each type's reprocessing materials, [materialTypeID, quantity] (get_type_materials_by_id). */
+export async function loadTypeMaterials(typeIDs: readonly number[], options: ApiOptions = {}): Promise<Readonly<Record<string, readonly (readonly [number, number])[]>>> {
+  const data = await getJson(`/api/client-data/type-materials?types=${typeIDs.join(",")}`, options);
+  const raw = typeof data.materials === "object" && data.materials !== null && !Array.isArray(data.materials) ? data.materials as Record<string, unknown> : {};
+  return Object.fromEntries(Object.entries(raw).map(([id, list]) => [id, Array.isArray(list) ? list.filter((pair): pair is [number, number] => Array.isArray(pair) && pair.length === 2) : []]));
+}
+
 /** GET /api/client-data/npc-divisions: each NPC corporation division's name message ID (get_division_name). */
 export async function loadNpcDivisionNames(options: ApiOptions = {}): Promise<Readonly<Record<string, number>> | null> {
   const data = await getJson("/api/client-data/npc-divisions", options);
