@@ -98,6 +98,14 @@ export async function acceptContract(act: Ask, contractID: number, forCorp: bool
 }
 
 /**
+ * contracts.ContractsSvc.DeleteContract (contracts.py 446): contractProxy.DeleteContract(contractID), true when the contract
+ * was deleted (the service then scatters OnDeleteContracts).
+ */
+export async function deleteContract(act: Ask, contractID: number): Promise<boolean> {
+  return (await act("contractProxy", "DeleteContract", [contractID])) === true;
+}
+
+/**
  * DeleteMultipleContracts ack: the handler returns [deleted, failed] id lists.
  * ⚠ NEVER fired live — this shape is an educated guess.
  */

@@ -228,6 +228,10 @@ const oneSafetyLevel = (args, kwargs) => (args.length === 1 && [0, 1, 2].include
 const oneContractForWhom = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && typeof args[1] === "boolean" && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the one contract and says whether it is taken on for the corporation, and nothing else: AcceptContract(contractID, forCorp)." });
+/** contracts.DeleteContract (446): the one contract's ID, a whole number above nought, and nothing else. */
+const oneContract = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
+  ? {}
+  : { status: "differs", note: "The client names the one contract to delete, and nothing else: DeleteContract(contractID)." });
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3137,6 +3141,8 @@ const RETAIL_CALLS = Object.freeze({
   "skillHandler.GetSkillQueueAndFreePoints": same("eve/client/script/ui/services/skillQueueSvc.py:117", "GetSkillHandler().GetSkillQueueAndFreePoints(), no arguments: the queue service's priming (PrimeSkillQueue), asked once; the queue is kept, and kept right by the server's notices"),
   "contractProxy.AcceptContract": judged(`${CONTRACTS_SVC}:422`, oneContractForWhom,
     "GetContractProxySvc().AcceptContract(contractID, forCorp): the contract and whether it is taken on for the corporation, from the details window's two buttons (contractsDetailsWnd.py 516, 528) once the service has asked the pilot (contracts.py 345 to 420). It answers the contract's row. Recorded on Tranquility with (contractID, False), answering a DBRow."),
+  "contractProxy.DeleteContract": judged(`${CONTRACTS_SVC}:446`, oneContract,
+    "GetContractProxySvc().DeleteContract(contractID): the details window's Delete (contractsDetailsWnd.py 555) once the service has asked ConConfirmDeleteContract of an unexpired contract that is not rejected (contracts.py 433 to 443); OnDeleteContracts is scattered when it answers true."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),

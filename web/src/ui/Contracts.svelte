@@ -1202,6 +1202,21 @@
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
+    else if (which === "delete") void deleteAsTheClientAsks();
+  }
+  /**
+   * contracts.ContractsSvc.DeleteContract: an unexpired contract that is not rejected asks ConConfirmDeleteContract
+   * (contractname, GetContractTitle) YESNO first, and is left on No; then contractProxy.DeleteContract and the window closed.
+   */
+  async function deleteAsTheClientAsks(): Promise<void> {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const c = detail.contract;
+    if ((c.dateExpired ?? -1n) >= wallclockFiletime() && c.status !== 6) {
+      const values = { contractname: contractTitle(c, detail.items, titleWord) };
+      if (!(await flow.askClientDialogWith("ConConfirmDeleteContract", values, "Are you sure you want to delete this contract?").catch(() => false))) return;
+    }
+    await run(async () => { if (!(await flow.deleteContract(c.contractID))) throw new Error("The contract was not deleted."); });
   }
 
   /** True while THIS contract's accept is in flight. */
@@ -2140,8 +2155,8 @@
             data-contract-button={which}
             data-contract-accept={which === "accept" ? "" : undefined}
             style="min-width: 84px"
-            disabled={which === "close" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
-            title={which === "close" || which === "accept" ? undefined : "Not yet available here"}
+            disabled={which === "close" || which === "delete" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
+            title={which === "close" || which === "accept" || which === "delete" ? undefined : "Not yet available here"}
             onclick={() => pressContractButton(which)}
           >
             {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}

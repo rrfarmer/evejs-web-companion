@@ -444,7 +444,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContract as deleteContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -3956,6 +3956,8 @@ export interface AppFlow {
    * every count in the summary, and only the server knows all of that.
    */
   acceptContract(contractID: number): Promise<void>;
+  /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
+  deleteContract(contractID: number): Promise<boolean>;
   /**
    * Load the Personal Assets panel: every station holding this character's
    * items, and every NAME those need. READS ONLY — the bound global-assets
@@ -27890,6 +27892,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     store.apply({ type: "contracts/detail", detail: null });
   }
 
+  async function deleteContract(contractID: number): Promise<boolean> {
+    const deleted = await deleteContractCall(bridgeDo, contractID);
+    if (deleted) {
+      closeContract();
+      await loadContracts(store.contracts.get().page).catch(() => {});
+    }
+    return deleted;
+  }
+
   async function acceptContract(contractID: number): Promise<void> {
     store.apply({ type: "contracts/accepting", contractID });
     let accepted: number;
@@ -43860,6 +43871,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     searchContracts,
     closeContract,
     acceptContract,
+    deleteContract,
     loadPersonalAssets,
     searchPersonalAssets,
     openAssetStation,
