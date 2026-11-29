@@ -182,3 +182,64 @@ test("each table is read on its own, by its own loader, and reading one reads no
   assert.deepEqual(await data.lookup("npcCorporationDivisions", 22), { available: true, row: { nameID: 900109 } });
   assert.equal(runs.length, 2);
 });
+
+// The rows read by the keys asked for (typeDogma, types, typeMaterials: too big to read whole) from a made-up index.
+const ROWS_INDEX = [
+  "res:/staticdata/typedogma.fsdbinary,aa/aa01_typedogma,ffff,10,5",
+  "res:/staticdata/types.fsdbinary,bb/bb01_types,ffff,10,5",
+  "",
+].join("\n");
+
+test("the client's index is read once, whatever is read from it and however often", async () => {
+  const { data, read } = client({ index: ROWS_INDEX, printed: JSON.stringify({ 587: { mass: 1 } }) });
+  await data.rows("typeDogma", [587]);
+  await data.rows("types", [587]);
+  await data.rows("typeDogma", [588]);
+  assert.equal(read.length, 1);
+});
+
+test("rows a Python that is not there cannot read are not asked of it again, nor is the index read again", async () => {
+  const spawnFailed = new Error("The client's typeDogmaLoader could not be run: spawn python ENOENT");
+  const { data, runs, read, errors } = client({ index: ROWS_INDEX, fails: spawnFailed });
+  // A fight's worth of asking: the same rows and others, again and again.
+  for (let at = 0; at < 20; at += 1) assert.equal(await data.rows("typeDogma", [587, 600 + at]), null);
+  assert.equal(runs.length, 1);
+  assert.equal(read.length, 1);
+  assert.deepEqual(errors, [spawnFailed.message]);
+  assert.equal(data.status().tables.typeDogma.error, spawnFailed.message);
+  // Each table fails on its own: another is still tried, once.
+  assert.equal(await data.rows("types", [587]), null);
+  assert.equal(await data.rows("types", [587]), null);
+  assert.equal(runs.length, 2);
+  assert.equal(read.length, 1);
+});
+
+test("rows of a file the index has not, or with no index at all, are not looked for again", async () => {
+  const without = client({ index: ROWS_INDEX });
+  for (let at = 0; at < 5; at += 1) assert.equal(await without.data.rows("typeMaterials", [34]), null);
+  assert.deepEqual(without.runs, []);
+  assert.equal(without.errors.length, 1);
+  assert.match(without.errors[0], /index has no res:\/staticdata\/typematerials\.fsdbinary/);
+
+  const none = client({ index: null });
+  for (let at = 0; at < 5; at += 1) assert.equal(await none.data.rows("typeDogma", [587]), null);
+  assert.equal(none.read.length, 1);
+  assert.equal(none.errors.length, 1);
+});
+
+test("rows whose loader was stopped for its time are asked for again, and read when it finishes", async () => {
+  let runs = 0;
+  const data = createClientBuiltData({
+    clientRoot: ROOT,
+    readFile: () => ROWS_INDEX,
+    async run() {
+      runs += 1;
+      if (runs === 1) throw Object.assign(new Error("The client's typeDogmaLoader could not be run: timed out"), { transient: true });
+      return JSON.stringify({ 587: { mass: 1 } });
+    },
+  });
+  assert.equal(await data.rows("typeDogma", [587]), null);
+  assert.deepEqual(await data.rows("typeDogma", [587]), { 587: { mass: 1 } });
+  assert.deepEqual(await data.rows("typeDogma", [587]), { 587: { mass: 1 } });
+  assert.equal(runs, 2);
+});
