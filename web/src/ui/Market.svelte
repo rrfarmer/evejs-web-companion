@@ -841,7 +841,7 @@
         tab = "book";
         if (wanted.buy) {
           detailTab = "marketdata";
-          startDraft("buy", true);
+          startDraft("buy", true, wanted.quantity);
         }
       }
     });
@@ -1364,7 +1364,7 @@
     return chosenStack !== null && Number(draft.quantity) <= chosenStack.quantity;
   });
 
-  function startDraft(side: MarketSide, quickBuy = false): void {
+  function startDraft(side: MarketSide, quickBuy = false, quantity?: number): void {
     const stationID = $market.structureID ?? $market.stationID;
     const suggested = quickBuy
       ? bestPrices({ sells: $market.sells.filter(row => row.stationID === stationID), buys: [] }).bestSell
@@ -1375,7 +1375,7 @@
       side,
       price: suggested ?? "",
       // A sell defaults to the whole stack; a buy to one unit.
-      quantity: stack ? String(stack.quantity) : "1",
+      quantity: stack ? String(stack.quantity) : String(quantity ?? 1),
       durationDays: quickBuy ? 0 : 30,
     };
     confirming = false;

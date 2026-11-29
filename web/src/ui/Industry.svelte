@@ -59,7 +59,7 @@
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
-  import { showMarketDetails } from "./marketDetails.ts";
+  import { buyMarketType, showMarketDetails } from "./marketDetails.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
@@ -1469,6 +1469,35 @@
     }
     groupMenu.open(x, y, entries);
   }
+  /**
+   * material.MaterialBase.GetMenu: UI/Inventory/ItemActions/BuyThisType first (menusvc.QuickBuy(typeID, missing):
+   * marketutils.Buy of the missing quantity), then GetMenuFromItemIDTypeID(None, typeID, includeMarketDetails=True) -
+   * the type's abstract menu, here as the job row's: Show Info, View Market Details where it has a market group, Find
+   * in Contracts and Find Personal Assets where it is published.
+   */
+  onMount(() => { if (retail) flow.requestWords(["UI/Inventory/ItemActions/BuyThisType"]); });
+  async function openMaterialMenu(event: MouseEvent, m: { typeID: number; need: number; have: number | null }): Promise<void> {
+    event.preventDefault();
+    materialTip = null;
+    const x = event.clientX, y = event.clientY;
+    const typeID = m.typeID;
+    const missing = Math.max(0, m.need - (m.have ?? 0));
+    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    const entries: (ContextEntry | null)[] = [
+      { label: menuWord("UI/Inventory/ItemActions/BuyThisType", "Buy This Type"), run: () => buyMarketType(typeID, missing) },
+      { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) },
+    ];
+    if (facts?.marketGroupID != null) {
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"),
+        path: "UI/Inventory/ItemActions/ViewTypesMarketDetails", run: () => showMarketDetails(typeID) });
+    }
+    if (facts?.published === true) {
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts"), run: () => findInContracts(typeID) });
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/FindPersonalAssets", "Find Personal Assets"),
+        run: () => findInPersonalAssets(assetSearchTextForType(industryWord("UI/Inventory/AssetSearch/KeywordTypeExact"), typeName(typeID))) });
+    }
+    groupMenu.open(x, y, entries);
+  }
   let groupTip = $state<{ top: number; left: number; only?: number } | null>(null);
   function openOneGroupTip(event: MouseEvent, id: number): void {
     openGroupTip(event);
@@ -2027,7 +2056,7 @@
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
-                  role="group" data-job-material={m.typeID} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)}>
+                  role="group" data-job-material={m.typeID} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
                   <small>{materialAmount(m.need)}</small>

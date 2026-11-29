@@ -13,9 +13,9 @@ export interface MarketDetailsTarget {
   readonly typeID: ReadableSignal<number | null>;
   /** How many times the market details have been asked for. */
   readonly requests: ReadableSignal<number>;
-  ask(typeID: number, buy?: boolean): void;
+  ask(typeID: number, buy?: boolean, quantity?: number): void;
   /** The type asked for and not yet taken by the market window, which takes it; null where there is none. */
-  take(): { readonly typeID: number; readonly buy: boolean } | null;
+  take(): { readonly typeID: number; readonly buy: boolean; readonly quantity?: number } | null;
 }
 
 export function createMarketDetailsTarget(): MarketDetailsTarget {
@@ -25,8 +25,8 @@ export function createMarketDetailsTarget(): MarketDetailsTarget {
   return {
     typeID: readonlySignal(typeID),
     requests: readonlySignal(requests),
-    ask(next, buy = false) {
-      pending = { typeID: next, buy };
+    ask(next, buy = false, quantity) {
+      pending = quantity !== undefined ? { typeID: next, buy, quantity } : { typeID: next, buy };
       typeID.set(next);
       requests.update((count) => count + 1);
     },
@@ -45,7 +45,7 @@ export function showMarketDetails(typeID: number): void {
   marketDetailsTarget.ask(typeID);
 }
 
-/** menusvc.QuickBuy opens a one-unit buy draft. */
-export function buyMarketType(typeID: number): void {
-  marketDetailsTarget.ask(typeID, true);
+/** menusvc.QuickBuy(typeID, quantity=1): marketutils.Buy, a buy draft of that many (one unless told). */
+export function buyMarketType(typeID: number, quantity?: number): void {
+  marketDetailsTarget.ask(typeID, true, quantity !== undefined && quantity > 0 ? Math.trunc(quantity) : undefined);
 }
