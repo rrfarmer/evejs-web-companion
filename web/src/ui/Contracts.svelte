@@ -1292,8 +1292,20 @@
     } catch { return []; }
   }
   let ignoreList = $state.raw<readonly number[]>(readIgnoreList());
-  function excludeIgnored(): boolean {
+  function readExcludeIgnored(): boolean {
     try { const raw = localStorage.getItem(EXCLUDE_IGNORE_KEY); return raw === null ? true : JSON.parse(raw) !== 0 && JSON.parse(raw) !== false; } catch { return true; }
+  }
+  /**
+   * ReconstructBottomFilters' fltClientExcludeIgnore (contractsearch.py 349): Checkbox ExcludeIgnored with settingsKey
+   * 'contracts_search_client_excludeignore', checked by its setting (default 1); FilterCheckBoxChange renders the page
+   * again (RenderPage), so the shown rows follow at once without a new search. The grid's other filters (Exclude No
+   * Gate-to-Gate Jumps, Maximum Jumps, Max Route, Only Current Security) are not drawn.
+   */
+  let excludeIgnoredOn = $state(readExcludeIgnored());
+  const excludeIgnored = () => excludeIgnoredOn;
+  function setExcludeIgnored(on: boolean): void {
+    excludeIgnoredOn = on;
+    try { localStorage.setItem(EXCLUDE_IGNORE_KEY, on ? "1" : "0"); } catch { /* storage refused */ }
   }
   function addIgnore(c: ContractRow): void {
     const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
@@ -1308,8 +1320,11 @@
   }
   const shownSearchEntries = $derived.by(() => {
     if (!searchFound) return [];
-    if (!excludeIgnored() || ignoreList.length === 0) return searchFound.entries;
-    const ignored = new Set(ignoreList);
+    // RenderPage reads settings.user.ui's list each time it draws; the page's copy is a cue to draw again.
+    void ignoreList;
+    const list = readIgnoreList();
+    if (!excludeIgnored() || list.length === 0) return searchFound.entries;
+    const ignored = new Set(list);
     return searchFound.entries.filter((entry) => !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
   });
   const searchFilteredOut = $derived(searchFound ? searchFound.entries.length - shownSearchEntries.length : 0);
@@ -1321,7 +1336,7 @@
    * to 157: ui_38_16_208, small) is UI/Contracts/ContractsService/Ignoring with IngoringDesc, its link OpenIgnoreList.
    */
   const IGNORE_WORDS = ["UI/Contracts/ContractsWindow/IgnoreList", "UI/Contracts/ContractsWindow/IgnoreHeader",
-    "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
+    "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsSearch/ExcludeIgnored", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
   $effect(() => { flow.requestWords(IGNORE_WORDS); });
   let ignoreListOpen = $state(false);
   $effect(() => {
@@ -2169,6 +2184,10 @@
             </div>
           </fieldset>
         {/if}
+        <div class="con-client-filters" data-contract-client-filters>
+          <label><input type="checkbox" data-contract-exclude-ignored checked={excludeIgnoredOn}
+            onchange={(event) => setExcludeIgnored(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/ExcludeIgnored") || "Exclude Ignored"}</label>
+        </div>
         {#if placeChoices && (placeChoices.endpoint === "start" ? startPicker : courier && advanced)}
           <div class="con-place-choices" aria-label={titleWord(SEARCH_WORDS.selectLocation) || "Select Location"}>
             {#each placeChoices.places as place (place.id)}
