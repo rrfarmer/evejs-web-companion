@@ -1478,6 +1478,31 @@
     const text = `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
     return { text, color: amount - 1 < 0 ? "#8dc169" : amount - 1 > 0 ? "#ff454b" : "#808080" };
   }
+  /**
+   * The SubmitButton's errors (submitButton.py: GetColor COLOR_RED (0.3, 0, 0) while the job has errors,
+   * UpdateIsEnabledByState disabled; LoadTooltipPanel SubmitButtonTooltipPanel: the errors by their value, each an
+   * AddErrorRow - GetErrorLabel's words in an ErrorFrame, padded 8 / 4 - 4 apart). Those the page can tell, in Error's
+   * order: SLOTS_FULL 31 (UI/Industry/Errors/SlotsFull), FACILITY_DISTANCE 32 (FacilityDistance) and FACILITY_ACTIVITY 33
+   * (FacilityActivity: Job.validate, the activity not among the facility's activities).
+   */
+  const facilityLacksActivity = $derived.by(() => {
+    if (!startingBlueprint || !chosenActivity || chosenFacilityID === null) return false;
+    const facility = $industry.facilities.find((row) => row.facilityID === chosenFacilityID);
+    return facility !== undefined && !facility.activities.includes(chosenActivity);
+  });
+  const JOB_ERROR_WORDS: readonly (readonly [string, string])[] = [
+    ["UI/Industry/Errors/SlotsFull", "All of your job slots of this kind are in use."],
+    ["UI/Industry/Errors/FacilityDistance", "The facility is out of your control range."],
+    ["UI/Industry/Errors/FacilityActivity", "The facility cannot do this activity."],
+  ];
+  onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
+  const jobErrors = $derived([slotsFull, facilityTooFar, facilityLacksActivity].flatMap((on, at) => (on ? [JOB_ERROR_WORDS[at]!] : [])));
+  let submitTip = $state<{ top: number; left: number } | null>(null);
+  function openSubmitTip(event: MouseEvent): void {
+    if (!jobErrors.length) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    submitTip = { top: Math.round(box.bottom + 4), left: Math.round(box.right - 260) };
+  }
   function openSummaryTip(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     summaryTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
@@ -1778,7 +1803,13 @@
         {/each}
       </div>
       {#if startingBlueprint}
-        <button type="button" class="ind-js-submit" style={`--job: ${viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen}
+        <span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>
+        {#if submitTip && jobErrors.length}
+          <div class="ind-summary-tip ind-submit-tip" role="tooltip" use:portal style:top={`${submitTip.top}px`} style:left={`${submitTip.left}px`} data-job-errors-tip>
+            {#each jobErrors as [label, own] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, {}, own)}</p>{/each}
+          </div>
+        {/if}
+        <button type="button" class="ind-js-submit" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
           title={typePreview || efficiencyOpen ? previewModeHint : confirming ? "" : "Waiting for the job's preview"}
           onclick={confirmInstall}>{industryWord("UI/Industry/Start") || "Start"}</button>
       {/if}

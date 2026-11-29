@@ -6063,6 +6063,13 @@
   .fly-windows :global(.ind-js-submit) { position: absolute; right: 7px; top: 50%; width: 120px; height: 30px; margin-top: -15px; font-size: 13px;
     color: #fff; background: color-mix(in srgb, var(--job) 50%, transparent); border: 1px solid var(--job); cursor: pointer; }
   .fly-windows :global(.ind-js-submit:disabled) { opacity: 0.45; cursor: default; }
+  /* A job with errors: COLOR_RED at full, the button disabled; the hover area over it (a disabled button takes no pointer). */
+  .fly-windows :global(.ind-js-submit.errors) { background: #4d0000; opacity: 1; }
+  .fly-windows :global(.ind-js-submit-hover) { position: absolute; right: 7px; top: 50%; width: 120px; height: 30px; margin-top: -15px; z-index: 1; }
+  :global(.ind-submit-tip) { width: 260px; display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; }
+  :global(.ind-submit-tip .ind-error-row) { position: relative; margin: 0; padding: 4px 8px; }
+  :global(.ind-submit-tip .ind-error-row)::before { content: ""; position: absolute; inset: 0; background: #ff4600; opacity: 0.3;
+    -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat; mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat; }
   /* The job's choices: the optional material's place, the panels (OptionalItemTooltipPanel, OutcomeTooltipPanel), the
      Runs per Copy edit, the Facility box in preview mode, the chosen facility's row */
   .fly-windows :global(.ind-cv-mat.optional) { border: 0; padding: 0; cursor: pointer; }
