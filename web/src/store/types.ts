@@ -1283,6 +1283,10 @@ export interface ContractItemRow {
   readonly materialLevel?: number;
   readonly productivityLevel?: number;
   readonly licensedProductionRunsRemaining?: number;
+  /** The row's own item, the item it is fitted in or held by (0 / absent for none), and its flag there. */
+  readonly itemID?: number;
+  readonly parentID?: number;
+  readonly flagID?: number;
 }
 
 /** One contract in full: the row, its items, and its route endpoints. */

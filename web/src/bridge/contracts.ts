@@ -244,6 +244,9 @@ function decodeItemRow(row: JsonValue): ContractItemRow | null {
     ...(readRowField(row, "materialLevel") != null ? { materialLevel: toNumber(readRowField(row, "materialLevel")) } : {}),
     ...(readRowField(row, "productivityLevel") != null ? { productivityLevel: toNumber(readRowField(row, "productivityLevel")) } : {}),
     ...(readRowField(row, "licensedProductionRunsRemaining") != null ? { licensedProductionRunsRemaining: toNumber(readRowField(row, "licensedProductionRunsRemaining")) } : {}),
+    ...(toNumber(readRowField(row, "itemID")) > 0 ? { itemID: toNumber(readRowField(row, "itemID")) } : {}),
+    ...(toNumber(readRowField(row, "parentID")) > 0 ? { parentID: toNumber(readRowField(row, "parentID")) } : {}),
+    ...(toNumber(readRowField(row, "flagID")) > 0 ? { flagID: toNumber(readRowField(row, "flagID")) } : {}),
   };
 }
 

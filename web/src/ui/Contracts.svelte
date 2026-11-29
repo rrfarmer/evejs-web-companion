@@ -49,6 +49,7 @@
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { containerFlagLabel } from "../bridge/containerContents.ts";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import { isSessionLost } from "../app/flow.ts";
@@ -723,7 +724,11 @@
   });
   function itemDetails(item: ContractItemRow, finished: boolean): string {
     void contractIconRev;
-    if (contractIconFacts.get(item.typeID)?.categoryID !== 9) return "";
+    if (contractIconFacts.get(item.typeID)?.categoryID !== 9) {
+      // elif item.flagID: eveCfg.GetShipFlagLocationName - where a fitted item sits.
+      const flag = item.flagID ? containerFlagLabel(item.flagID) : undefined;
+      return flag ? listWord(flag[0], flag[1]) : "";
+    }
     const me = item.materialLevel ?? 0, te = item.productivityLevel ?? 0;
     if (item.copy) {
       return finished ? listWord("UI/Contracts/ContractsService/BlueprintCopy", "Blueprint Copy")
@@ -746,7 +751,20 @@
         ? [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false }]
         : [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false },
           { title: listWord(pay.label, pay.own), color: pay.color, inCrate: false, forceList: true }];
+    // InsertItemList's order: each item with no parent, then the items whose parentID is its itemID; then any child
+    // whose parent is not in the list. A child row is at sublevel 1 (Item entry: 16 px in, its label after a space).
+    const ordered = (items: readonly ContractItemRow[]): { item: ContractItemRow; sublevel: number }[] => {
+      const parents = items.filter((item) => !item.parentID), children = items.filter((item) => item.parentID);
+      const out: { item: ContractItemRow; sublevel: number }[] = [];
+      for (const parent of parents) {
+        out.push({ item: parent, sublevel: 0 });
+        for (const child of children) if (parent.itemID !== undefined && child.parentID === parent.itemID) out.push({ item: child, sublevel: 1 });
+      }
+      for (const child of children) if (!out.some((row) => row.item === child)) out.push({ item: child, sublevel: 1 });
+      return out;
+    };
     return lists.map((list) => ({ ...list, items: detail.items.filter((item) => item.inCrate === list.inCrate) }))
+      .map((list) => ({ ...list, rows: ordered(list.items) }))
       .filter((list) => list.items.length > 0);
   });
   /**
@@ -1577,9 +1595,9 @@
                   </tr>
                 </thead>
                 <tbody>
-                  {#each list.items as item, index (`${item.typeID}-${index}`)}
-                    <tr oncontextmenu={(e) => void openItemMenu(e, item)}>
-                      <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
+                  {#each list.rows as { item, sublevel }, index (`${item.typeID}-${index}`)}
+                    <tr oncontextmenu={(e) => void openItemMenu(e, item)} data-contract-sublevel={sublevel}>
+                      <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" style:padding-left={sublevel ? `${16 * sublevel}px` : undefined} data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
                       <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
                       <td>{groupNameOf(item.typeID)}</td>
                       {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}</td>{/if}
