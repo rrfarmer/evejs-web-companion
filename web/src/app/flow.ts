@@ -3904,6 +3904,8 @@ export interface AppFlow {
    * row's fields), with each type's volume and packaged volume.
    */
   contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
+  /** contracts.GetItemsInContainer(stationID, containerID, False, flagHangar): the items in one of the pilot's ships or containers there, by type name. */
+  contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
@@ -27523,7 +27525,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const answer = await bridgeAsk("contractProxy", "GetItemsInDockableLocation", [locationID, false]);
     const header = (answer as { header?: JsonValue[] } | null)?.header;
     const args = Array.isArray(header) ? header[1] : null;
-    const list = Array.isArray(args) ? args[0] : null;
+    return contractItemRows(Array.isArray(args) ? args[0] ?? null : null);
+  }
+
+  async function contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
+    const rows = await contractItemRows(await bridgeAsk("contractProxy", "GetItemsInContainer", [stationID, containerID, false, 4]));
+    await resolveNamesNow([...new Set(rows.map((row) => row.typeID))].map((id) => ({ kind: "type" as const, id })));
+    const resolved = store.names.get().resolved;
+    const named = (typeID: number) => String(resolved[nameKey("type", typeID)] ?? "");
+    return [...rows].sort((a, b) => named(a.typeID).localeCompare(named(b.typeID)));
+  }
+
+  // A list of the contract service's inventory packed rows (each row's fields), with GetItemVolume's volume.
+  async function contractItemRows(list: JsonValue | null): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
     const items = isListValue(list) ? list.items : Array.isArray(list) ? list : [];
     const rows = items.flatMap((row) => {
       const f = (row as { fields?: Record<string, JsonValue> } | null)?.fields;
@@ -43481,6 +43495,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     numOutstandingContracts,
     contractStations,
     contractItemsAt,
+    contractItemsInContainer,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,

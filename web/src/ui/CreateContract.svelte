@@ -45,6 +45,8 @@
     volume: "UI/Common/Volume", details: "UI/Common/Details", noItems: "UI/Contracts/ContractsWindow/NoItemsFound",
     gettingItems: "UI/Contracts/ContractsWindow/GettingItems", pickStation: "UI/Search/SelectStation",
     selectAll: "UI/Common/SelectAll", deselectAll: "UI/Common/DeselectAll",
+    selectStart: "UI/Contracts/ContractsService/UserErrorSelectStartingPointForContract",
+    selectItems: "UI/Contracts/ContractsService/UserErrorSelectItemsForContract",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -205,11 +207,49 @@
     return true;
   }
 
+  /**
+   * FinishStep1 (the pilot's own items, no fitted-ship contract): a capsule refuses (ConIllegalType); the active ship
+   * refuses (ConCannotTradeCurrentShip); a ship or container with things in it (contracts.GetItemsInContainer, flagHangar)
+   * asks ConNonEmptyShip or ConNonEmptyContainer2 (container its type, items their names joined by ', ', volume theirs) -
+   * YESNO, Yes suppressible, stopping on No; a courier over const_conCourierMaxVolume 1200000 m³ refuses
+   * (ConExceedsMaxVolume max, vol) and over const_conCourierWarningVolume 20000 m³ asks ConNeedFreighter (vol); no start
+   * station says UserErrorSelectStartingPointForContract, a courier or auction with no items
+   * UserErrorSelectItemsForContract. Not here: the insured ship questions (insurance.GetContractForShip) and LockItems.
+   */
+  async function finishStep1(): Promise<boolean> {
+    const picked = chosenItems;
+    for (const item of picked) {
+      if (item.groupID === 29) { flow.sayDialog("ConIllegalType", null, "That item cannot be put in a contract."); return false; }
+      if (item.itemID === shipID) { flow.sayDialog("ConCannotTradeCurrentShip", null, "You cannot trade the ship you are flying."); return false; }
+      const isContainer = item.categoryID === 6 || [12, 340, 448, 649].includes(item.groupID);
+      if (isContainer) {
+        const inside = await flow.contractItemsInContainer(startStation, item.itemID).catch(() => []);
+        if (inside.length) {
+          const itemsText = inside.map((row) => nameOf("type", row.typeID, String(row.typeID))).join(", ");
+          const volume = inside.reduce((sum, row) => sum + (row.volume ?? 0), 0);
+          const dialog = item.categoryID === 6 ? "ConNonEmptyShip" : "ConNonEmptyContainer2";
+          if (!(await flow.askClientDialogWith(dialog, { container: item.typeID, items: itemsText, volume }, `It still holds ${itemsText}. Go on?`, true).catch(() => false))) return false;
+        }
+      }
+    }
+    if (type === 3) {
+      const volume = picked.reduce((sum, item) => sum + (item.volume ?? 0), 0);
+      if (volume > 1_200_000) {
+        flow.sayDialog("ConExceedsMaxVolume", { type: "dict", entries: [["max", 1_200_000], ["vol", volume]] }, "The package is too large for a courier contract.");
+        return false;
+      }
+      if (volume > 20_000 && !(await flow.askClientDialogWith("ConNeedFreighter", { vol: volume }, "This package needs a freighter. Go on?", true).catch(() => false))) return false;
+    }
+    if (!startStation) { info(word(WORD.selectStart, "Select a starting point for the contract.")); return false; }
+    if ((type === 3 || type === 2) && picked.length === 0) { info(word(WORD.selectItems, "Select the items for the contract.")); return false; }
+    return true;
+  }
+
   async function next(): Promise<void> {
-    if (page !== 0 || busy) return;
+    if (page > 1 || busy) return;
     busy = true;
     try {
-      if (await finishPage0()) page = 1;
+      if (page === 0 ? await finishPage0() : await finishStep1()) page += 1;
     } finally {
       busy = false;
     }
@@ -297,7 +337,7 @@
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
     {/if}
-    <button type="button" data-create-contract-button="next" disabled={busy || page !== 0} title={page !== 0 ? "Not yet available here" : undefined}
+    <button type="button" data-create-contract-button="next" disabled={busy || page > 1} title={page > 1 ? "Not yet available here" : undefined}
       onclick={() => void next()}>{word(WORD.next, "Next")}</button>
   </footer>
 </div>
