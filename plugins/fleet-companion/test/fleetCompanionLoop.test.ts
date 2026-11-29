@@ -4909,7 +4909,7 @@ test("an armour-tanked ship does not run away over an empty shield", () => {
 test("the hurt layer's own repairer comes on the tick after the warp is sent", () => {
   const hurt = fleeObs({ health: 0.05, shieldRatio: 0.05, armorRatio: 0.2, hullRatio: 1 });
   const warp = decideCompanionAction(ARMOUR_TANKED, hurt);
-  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001, range: 0 });
   const repair = decideCompanionAction(ARMOUR_TANKED, hurt, warp.memory);
   assert.deepEqual(repair.action, { kind: "activate", moduleID: ARMOR_REPAIRER, targetID: 0 });
   assert.equal(repair.phase, "Tanking up");
@@ -5216,7 +5216,7 @@ test("a ship already below its floor warps before it lights a hardener", () => {
     request,
     fleeObs({ health: 0.056, hostileOnGrid: true, snapshot: gridWithStationAndActive([]) }),
   );
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(decision.phase, "Getting clear");
   assert.equal(decision.trace?.health?.code, "flee-leaving");
 });
@@ -5231,7 +5231,7 @@ test("a warp that did not take is retried between hardeners, not instead of them
   const harden = decideCompanionAction(request, hurt([]), warp.memory);
   assert.deepEqual(harden.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
   const again = decideCompanionAction(request, hurt([HARDENER_1]), harden.memory);
-  assert.deepEqual(again.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(again.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 test("below the floor the drone recall goes out before a hardener, and the wait is the hardener's", () => {
@@ -5247,7 +5247,7 @@ test("below the floor the drone recall goes out before a hardener, and the wait 
     fleeObs({ health: 0.25, hostileOnGrid: true, myDroneIDs: [], snapshot: gridWithStationAndActive([HARDENER_1]) }),
     harden.memory,
   );
-  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 test("above the floor the tank still goes up first", () => {
