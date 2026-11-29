@@ -6,6 +6,7 @@ import { nameKey } from "../store/names.ts";
 import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
 import { SECURITY_LEVELS, type SecurityLevel } from "../bridge/starMapFilters.ts";
 import { HEATMAP_COLOR_RANGES, HEATMAP_SCALINGS, heatmapColorRange, type HeatmapUserSettings } from "../bridge/starMapFilters.ts";
+import { clientTexture } from "../ui/skillGroupIcons.ts";
 import { SECURITY_STATUS_COLORS } from "../bridge/systemSecurity.ts";
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
@@ -243,6 +244,95 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       return box;
     };
     values.append(input("minAmount", range.stops[0]!), input("maxAmount", range.stops[range.stops.length - 1]!));
+    // RangeSlider (LEGENDWIDTH 328, ADJUSTER_WIDTH 16, MIN_COLOR_RANGE 26): the 10 high bar (0.2 grey) with the color
+    // range's gradient between the two values, the left and right carets under it in their spacers, the gradient
+    // itself dragged to move both; set_value_range places them from the values' ratios, _update_color_ramp gives the
+    // ratios back (low / 327 and high / 327, high 1 above 0.95) and _on_value_range_slider_changed the values
+    const WIDTH = 328, CARET = 16, MIN_RANGE = 26;
+    const span = Math.max(1, draftAbs.max - draftAbs.min);
+    let leftW = Math.trunc(((d.minAmount - draftAbs.min) / span) * WIDTH) + CARET;
+    let centerW = Math.trunc(((d.maxAmount - draftAbs.min) / span) * WIDTH) - leftW - CARET;
+    const slider = document.createElement("div");
+    slider.className = "star-map-filter-slider";
+    slider.dataset.filterSettings = "slider";
+    const bar = document.createElement("div"), fill = document.createElement("div"), carets = document.createElement("div");
+    bar.className = "star-map-filter-slider-bar";
+    fill.className = "star-map-filter-slider-fill";
+    fill.dataset.filterSettings = "slider-fill";
+    fill.style.background = `linear-gradient(90deg, ${range.stops.map(rgbCss).join(", ")})`;
+    bar.append(fill);
+    carets.className = "star-map-filter-slider-carets";
+    const caret = (side: "left" | "right") => {
+      const element = document.createElement("img");
+      element.alt = "";
+      element.className = "star-map-filter-slider-caret";
+      element.dataset.filterSettings = `slider-${side}`;
+      element.src = clientTexture(`res:/UI/Texture/classes/MapView/Legend/range_caret_${side}.png`);
+      element.draggable = false;
+      return element;
+    };
+    const leftCaret = caret("left"), rightCaret = caret("right");
+    carets.append(leftCaret, rightCaret);
+    slider.append(bar, carets);
+    const place = (report: boolean) => {
+      const low = leftW - CARET, high = low + centerW + CARET * 2;
+      const lowFloat = low / (WIDTH - 1);
+      let highFloat = high / (WIDTH - 1);
+      fill.style.left = `${lowFloat * WIDTH}px`;
+      fill.style.right = `${Math.max(0, (1 - highFloat) * WIDTH)}px`;
+      leftCaret.style.left = `${leftW - CARET}px`;
+      rightCaret.style.left = `${leftW + centerW}px`;
+      if (!report) return;
+      if (highFloat > 0.95) highFloat = 1;
+      if (highFloat === 0) highFloat = 0.01;
+      d.minAmount = draftAbs.min + lowFloat * (draftAbs.max - draftAbs.min);
+      d.maxAmount = draftAbs.min + highFloat * (draftAbs.max - draftAbs.min);
+      (values.querySelector('[data-filter-settings="min"]') as HTMLInputElement).value = String(Math.trunc(d.minAmount));
+      (values.querySelector('[data-filter-settings="max"]') as HTMLInputElement).value = String(Math.trunc(d.maxAmount));
+    };
+    // OnAdjustMouseMove (each caret) and OnMoveRange (the gradient): the spacers by the pointer's movement, kept apart
+    const moves: Record<"left" | "right" | "range", (dx: number) => void> = {
+      right: (dx) => {
+        centerW += dx;
+        const position = centerW + leftW - CARET;
+        if (position > WIDTH - CARET * 2) centerW = WIDTH - leftW - CARET;
+        else if (centerW < MIN_RANGE) centerW = MIN_RANGE;
+      },
+      left: (dx) => {
+        let width = leftW;
+        if (centerW - dx < MIN_RANGE) dx = centerW - MIN_RANGE;
+        width += dx;
+        width = Math.min(Math.max(width, CARET), WIDTH - MIN_RANGE - CARET);
+        dx = width - leftW;
+        leftW = width;
+        centerW -= dx;
+      },
+      range: (dx) => {
+        leftW += dx;
+        const position = centerW + leftW - CARET;
+        if (position > WIDTH - CARET * 2) leftW = WIDTH - centerW - CARET;
+        else if (leftW < CARET) leftW = CARET;
+      },
+    };
+    const drag = (element: HTMLElement, kind: "left" | "right" | "range") => {
+      element.onpointerdown = (event) => {
+        if (event.button !== 0) return;
+        element.setPointerCapture?.(event.pointerId);
+        let lastX = event.clientX;
+        element.onpointermove = (move) => {
+          const dx = Math.round(move.clientX - lastX);
+          if (!dx) return;
+          lastX += dx;
+          moves[kind](dx);
+          place(true);
+        };
+        element.onpointerup = () => { element.onpointermove = null; element.onpointerup = null; place(true); };
+      };
+    };
+    drag(leftCaret, "left");
+    drag(rightCaret, "right");
+    drag(fill, "range");
+    place(false);
     const rangeHeader = document.createElement("div");
     rangeHeader.className = "star-map-ore-description";
     rangeHeader.textContent = word(FILTER_SETTINGS_COLOR_RANGE, "Color Range");
@@ -300,7 +390,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       void refresh();
     };
     buttons.append(cancel, apply);
-    settingsPanel.replaceChildren(header, name, dataRange, values, rangeHeader, picker, scalingHeader, scaling, sizeBox, buttons);
+    settingsPanel.replaceChildren(header, name, dataRange, values, slider, rangeHeader, picker, scalingHeader, scaling, sizeBox, buttons);
   }
   // OreAvailabilityWidget (mapView/sidePanel/widgets/ore_availability/widget.py), the group filters' side panel: the
   // class's header and description, its ore types two to a row, the selected ore's name, and update_warning's warning

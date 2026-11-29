@@ -6530,6 +6530,13 @@
   .fly-map :global(.star-map-filter-values label) { display: flex; align-items: center; gap: 4px; }
   .fly-map :global(.star-map-filter-values input) { width: 62px; }
   .fly-map :global(.star-map-filter-swatch) { display: inline-block; width: 16px; height: 16px; flex: none; }
+  /* RangeSlider: the 328 wide, 10 high bar at 0.2 grey, the gradient between the values, 16 px caret spacers under it */
+  .fly-map :global(.star-map-filter-slider) { width: 328px; padding-top: 16px; user-select: none; touch-action: none; }
+  .fly-map :global(.star-map-filter-slider-bar) { position: relative; height: 10px; background: rgb(51, 51, 51); }
+  .fly-map :global(.star-map-filter-slider-fill) { position: absolute; top: 0; bottom: 0; cursor: grab; }
+  .fly-map :global(.star-map-filter-slider-carets) { position: relative; height: 16px; }
+  .fly-map :global(.star-map-filter-slider-caret) { position: absolute; top: 0; width: 16px; height: 16px; object-fit: none; object-position: center top; cursor: ew-resize; }
+  .fly-map :global(.star-map-filter-slider-caret:hover) { opacity: 0.75; }
   .fly-map :global(.star-map-filter-ranges) { display: grid; grid-template-columns: repeat(3, 1fr); }
   .fly-map :global(.star-map-filter-ranges button) { display: flex; align-items: center; gap: 4px; padding: 4px; margin: 1px 0; border: 0;
     background: transparent; color: inherit; font: inherit; cursor: pointer; }
