@@ -1212,6 +1212,29 @@ test("a drone's notice of its own goes to the pilot's park, as michelle sends it
   assert.deepEqual([space.park.stateByDroneID.size, state.errors], [1, []]);
 });
 
+test("a drone's activity that comes inside a ballpark update is kept and let go, as michelle's Park applies it", async () => {
+  // Since v261028.1 the server queues OnDroneActivityChange into the ballpark update beside the drone's state
+  // (droneRuntime.js queueDroneGameplayEvent), as (droneID, activityID, activity), with nulls when the drone is idle.
+  const { session, space, state } = handTicked();
+  session.attributes = { charid: 90000001, shipid: BigInt(undock.shipID) };
+  await space.start();
+  for (const update of destinyUpdates(undock).slice(0, 5)) space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: update.entries }, update.waitForBubble] });
+  state.tick();
+  const drone = 9000000000201n;
+  const entry = (funcName, args) => [space.park.currentTime, [Buffer.from(funcName), args]];
+  space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: [
+    entry("OnDroneStateChange", [drone, 90000001, BigInt(undock.shipID), 1, 2454, 90000001, 9000000000301n]),
+    entry("OnDroneActivityChange", [drone, 3, "attacking"]),
+  ] }, false] });
+  state.tick();
+  assert.deepEqual([space.park.stateByDroneID.get(9000000000201)?.activityState, space.park.activityByDrone.get(9000000000201)], [1, ["attacking", 3]]);
+  space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: [entry("OnDroneActivityChange", [drone, null, null])] }, false] });
+  state.tick();
+  assert.equal(space.park.activityByDrone.has(9000000000201), false);
+  // Neither entry is passed over as one the park cannot apply.
+  assert.deepEqual(state.errors, []);
+});
+
 test("a wreck's and a can's row carry the corporation and the loot rights their slim item names, as the client's HaveLootRight reads them", () => {
   const park = undockedPark();
   const slim = (fields) => new Map(Object.entries(fields));
