@@ -78,6 +78,10 @@ export const MAP_COLOR_MODES = {
   designations: { label: "UI/Map/MapPallet/cbStarsBySystemDesignation", fallback: "System Designations", group: null },
   // MapFilterRoamingWeather (STARMODE_ROAMING_WEATHER): map.GetAllRoamingWeatherSystems, the metaliminal storms' systems
   storms: { label: "UI/Map/MapPallet/cbStarsRoamingWeather", fallback: "Metaliminal Storms", group: null },
+  // the EDENCOM and Triglavian binary filters over the map service's system lists (mapFilterEDENCOMFortress etc.)
+  edencomfortress: { label: "UI/Map/StarModeHandler/EDENCOMFortresses", fallback: "EDENCOM Fortresses", group: null },
+  edencomvictories: { label: "UI/Map/StarModeHandler/EDENCOMMinorVictories", fallback: "EDENCOM Minor Victories", group: null },
+  trigvictories: { label: "UI/Map/StarModeHandler/TriglavianMinorVictories", fallback: "Triglavian Minor Victories", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -452,7 +456,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

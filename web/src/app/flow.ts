@@ -25557,6 +25557,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
     }
+    // MapFilterEDENCOMFortress, MapFilterEDENCOMMinorVictories, MapFilterTriglavianMinorVictories (BaseMapFilterBinary):
+    // the map service's list of systems, each at STAR_SIZE_AFFECTED x 2 in BaseMapFilter.color (Color.RED)
+    const binaryCall = ({ edencomfortress: "GetEdencomFortressSystems", edencomvictories: "GetEdencomMinorVictorySystems",
+      trigvictories: "GetTriglavianMinorVictorySystems" } as Partial<Record<StarMapActivityMode, string>>)[mode];
+    if (binaryCall !== undefined) {
+      const systems = systemIDsIn(await bridgeAsk("map", binaryCall, [])).map((systemID) => ({ systemID, count: 1, entry: { size: 2, rgb: [1, 0, 0] as const } }));
+      return { systems, homeSystemID: null };
+    }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
       const rows = readRowsetRows(await bridgeAsk("map", "GetAllRoamingWeatherSystems", [])).flatMap((row) => {
