@@ -53,6 +53,12 @@
     startingBid: "UI/Contracts/ContractsWindow/StartingBid", buyoutOptional: "UI/Contracts/ContractsWindow/BuyoutPriceOptional",
     auctionTime: "UI/Contracts/ContractsWindow/AuctionTime", quantityDays: "UI/Contracts/ContractsService/QuantityDays",
     quantityWeeks: "UI/Contracts/ContractsService/QuantityWeeks",
+    titleTooLong: "UI/Contracts/ContractsService/UserErrorContractTitleTooLong",
+    minimumBid: "UI/Contracts/ContractsWindow/ErrorMinimumBidTooLow",
+    bidOverBuyout: "UI/Contracts/ContractsService/UserErrorCannotSpecifyBidOverBuyout",
+    giveAndReceive: "UI/Contracts/ContractsService/UserErrorCannotGiveAndReceiveISK",
+    requestNotMet: "UI/Contracts/ContractsService/UserErrorExchangeContractRequestNotMet",
+    oneSided: "UI/Contracts/ContractsService/UserErrorCannotCreateOneSidedExchangeContract",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -287,11 +293,44 @@
     return true;
   }
 
+  /**
+   * FinishStep2 for an item exchange and an auction: the amounts made whole numbers; a description over MAX_TITLE_LENGTH 50
+   * refuses (UserErrorContractTitleTooLong); an auction's starting bid under const_conBidMinimum 1,000,000 when public
+   * (ErrorMinimumBidTooLow) or over a buyout it has (UserErrorCannotSpecifyBidOverBuyout); an item exchange giving and
+   * receiving ISK both (UserErrorCannotGiveAndReceiveISK), one for nobody in particular asking under MIN_CONTRACT_MONEY
+   * 1,000 with no items asked (UserErrorExchangeContractRequestNotMet), or asking something for nothing
+   * (UserErrorCannotCreateOneSidedExchangeContract). Then the confirmation step, and BuildPage3 keeps the expiration
+   * (settings.char.ui contracts_expiretime_<type>). Not here: bannedwords.check_words_allowed on the description, the
+   * requested items (none can be added yet: reqItems is always empty) and the courier's checks.
+   */
+  function finishStep2(): boolean {
+    const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
+    price = String(p); reward = String(r); collateral = String(c);
+    if (description.length > 50) {
+      info(word(WORD.titleTooLong, `The description is ${description.length} letters long; the most is 50.`, { length: description.length, maxLength: 50 }));
+      return false;
+    }
+    const assigneeID = avail === 0 ? null : assignee?.id ?? null;
+    if (type === 2) {
+      if (p < 1_000_000 && avail === 0) { info(word(WORD.minimumBid, "The starting bid is too low.", { minimumBid: 1_000_000 })); return false; }
+      if (p > c && c > 0) { info(word(WORD.bidOverBuyout, "The starting bid cannot be over the buyout price.")); return false; }
+    } else if (type === 1) {
+      if (p !== 0 && r !== 0) { info(word(WORD.giveAndReceive, "You cannot both give and receive ISK.")); return false; }
+      if (!assigneeID && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
+      if (!assigneeID && p > 0 && chosenItems.length === 0 && r === 0) { info(word(WORD.oneSided, "You cannot ask for something for nothing.")); return false; }
+    } else {
+      return false;
+    }
+    localStorage.setItem(`${settingPrefix}expiretime_${type}`, String(expireTime));
+    return true;
+  }
+
   async function next(): Promise<void> {
-    if (page > 1 || busy) return;
+    if (page > 2 || busy) return;
+    if (page === 2 && type === 3) return;
     busy = true;
     try {
-      if (page === 0 ? await finishPage0() : await finishStep1()) page += 1;
+      if (page === 0 ? await finishPage0() : page === 1 ? await finishStep1() : finishStep2()) page += 1;
     } finally {
       busy = false;
     }
@@ -396,7 +435,7 @@
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
     {/if}
-    <button type="button" data-create-contract-button="next" disabled={busy || page > 1} title={page > 1 ? "Not yet available here" : undefined}
+    <button type="button" data-create-contract-button="next" disabled={busy || page > 2 || (page === 2 && type === 3)} title={page > 2 || (page === 2 && type === 3) ? "Not yet available here" : undefined}
       onclick={() => void next()}>{word(WORD.next, "Next")}</button>
   </footer>
 </div>
