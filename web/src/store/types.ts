@@ -1297,6 +1297,8 @@ export interface ContractItemRow {
 export interface ContractDetail {
   readonly contract: ContractRow;
   readonly items: readonly ContractItemRow[];
+  /** An auction's bids, the highest first (the detail's bids rows: bidderID, amount); absent where it has none. */
+  readonly bids?: readonly { readonly bidderID: number; readonly amount: string }[];
   readonly startSolarSystemID: number;
   readonly endSolarSystemID: number;
 }

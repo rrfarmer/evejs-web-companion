@@ -839,7 +839,7 @@
    * corporation for a corporation contract, a Show Info link; Availability - PrivateWithLink of the assignee, or
    * ContractsService/RegionInfo (Common/LocationTypes/Region, the start region; the CurrentRegion / OtherRegion mark is
    * not drawn - the page keeps no session region); Contractor - the acceptor where there is one and the contract is not
-   * in progress, or the pilot or the corporation is a party; Status in bold, red where failed (conStatusFailed 6);
+   * in progress, or the pilot or the corporation is a party; Status in bold, red where failed (conStatusFailed 7);
    * Location - StationLinkWithDot (the start system's security dot), then CurrentStation, or CurrentSystem, and
    * NumJumpsAway; DateIssued (FmtDate 'ss') unless an outstanding auction someone else issued; then CompleteBefore
    * (dateAccepted + numDays days; red within an hour: Overdue or TimeLeftWithoutLabelVerbose) for one in progress,
@@ -896,7 +896,7 @@
         link: () => showInfo(acceptor === myCorp ? { kind: "corporation", corporationID: acceptor } : { kind: "character", characterID: acceptor }) });
     }
     rows.push({ key: "status", label: listWord("UI/Contracts/ContractsWindow/Status", "Status"), value: contractStatusLabel(c.status),
-      bold: c.status === 6, color: c.status === 6 ? "#ff0000" : undefined });
+      bold: c.status === 7, color: c.status === 7 ? "#ff0000" : undefined });
     const lines: string[] = [];
     if (c.startStationID && hereStation !== null && c.startStationID === hereStation) lines.push(listWord("UI/Generic/CurrentStation", "Current Station"));
     else if (c.startSolarSystemID && hereSystem !== null && c.startSolarSystemID === hereSystem) lines.push(listWord("UI/Generic/CurrentSystem", "Current System"));
@@ -1027,6 +1027,66 @@
     const sec = c.endSolarSystemID ? flow.systemSecurity(c.endSolarSystemID) : null;
     rows.push({ key: "destination", label: listWord("UI/Common/Destination", "Destination"), value: c.endStationID ? stationName(c.endStationID) : "",
       dot: sec !== null ? { text: shownSecurity(sec).toFixed(1), color: securityStatusColor(shownSecurity(sec)) } : undefined, lines });
+    return rows;
+  });
+  /**
+   * contractsDetailsWnd.py, conTypeAuction: StartingBid (FmtISKWithDescription of the price), BuyoutPrice (of the
+   * collateral, or NoneParen), CurrentBid (BidsSoFar - the highest bid and how many - or ContractEntry/NoBids), TimeLeft
+   * (ConFmtDate to dateExpired while outstanding, else ContractsWindow/Finished); then, unless cancelled (5), a blank
+   * label row: the pilot the high bidder - YouWon / YouAreHighBidder, the corporation - YourCorpWon / YourCorpHighBidder,
+   * bold in COL_GET; else the first lower bid that is the pilot's or the corporation's - YouLost / YouHaveBeenOutBid,
+   * YourCorpLost / YourCorpWasOutBid, bold in COL_PAY; and, expired with bids, the winner (ShowInfoLinkWithMore,
+   * WonThisAuction).
+   */
+  const AUCTION_WORDS = ["UI/Contracts/ContractsWindow/StartingBid", "UI/Contracts/ContractsWindow/BuyoutPrice",
+    "UI/Contracts/ContractsWindow/CurrentBid", "UI/Contracts/ContractsWindow/BidsSoFar", "UI/Contracts/ContractEntry/NoBids",
+    "UI/Contracts/ContractsWindow/Finished", "UI/Contracts/ContractsWindow/YouWon", "UI/Contracts/ContractsWindow/YouAreHighBidder",
+    "UI/Contracts/ContractsWindow/YourCorpWon", "UI/Contracts/ContractsWindow/YourCorpHighBidder", "UI/Contracts/ContractsWindow/YouLost",
+    "UI/Contracts/ContractsWindow/YouHaveBeenOutBid", "UI/Contracts/ContractsWindow/YourCorpLost", "UI/Contracts/ContractsWindow/YourCorpWasOutBid",
+    "UI/Contracts/ContractsWindow/WonThisAuction"];
+  $effect(() => { flow.requestWords(AUCTION_WORDS); });
+  $effect(() => {
+    const bidders = [...new Set(($contracts.detail?.bids ?? []).map((bid) => bid.bidderID))];
+    if (bidders.length) flow.requestNames(bidders.map((id) => ({ kind: "owner" as const, id })));
+  });
+  const auctionRows = $derived.by(() => {
+    const detail = $contracts.detail;
+    const c = detail?.contract;
+    if (!detail || !c || c.type !== 2) return [];
+    const bids = detail.bids ?? [];
+    const me = $station.online?.characterID ?? -1, myCorp = $station.online?.corporationID ?? -1;
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void }[] = [];
+    rows.push({ key: "starting", label: listWord("UI/Contracts/ContractsWindow/StartingBid", "Starting Bid"), value: iskWithDescription(c.price) });
+    rows.push({ key: "buyout", label: listWord("UI/Contracts/ContractsWindow/BuyoutPrice", "Buyout Price"),
+      value: Number(c.collateral ?? 0) > 0 ? iskWithDescription(c.collateral) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") });
+    rows.push({ key: "current", label: listWord("UI/Contracts/ContractsWindow/CurrentBid", "Current Bid"),
+      value: bids.length ? listWord("UI/Contracts/ContractsWindow/BidsSoFar", `${iskWithDescription(bids[0]!.amount)} (${bids.length} bids so far)`, { numISK: iskWithDescription(bids[0]!.amount), numBids: bids.length }) : listWord("UI/Contracts/ContractEntry/NoBids", "No bids") });
+    const nowMs = Date.now();
+    const expiresMs = c.dateExpired !== null ? Number(c.dateExpired / 10000n - 11644473600000n) : 0;
+    rows.push({ key: "timeleft", label: listWord("UI/Contracts/ContractsWindow/TimeLeft", "Time Left"),
+      value: c.status === 0 && expiresMs > nowMs ? spanText(expiresMs - nowMs) : listWord("UI/Contracts/ContractsWindow/Finished", "Finished") });
+    const expired = expiresMs < nowMs;
+    if (c.status !== 5) {
+      const high = bids[0]?.bidderID ?? null;
+      if (high !== null && high === me) {
+        rows.push({ key: "standing", label: "", value: expired ? listWord("UI/Contracts/ContractsWindow/YouWon", "You won") : listWord("UI/Contracts/ContractsWindow/YouAreHighBidder", "You are the highest bidder"), color: "#00bb00", bold: true });
+      } else if (high !== null && high === myCorp) {
+        rows.push({ key: "standing", label: "", value: expired ? listWord("UI/Contracts/ContractsWindow/YourCorpWon", "Your corporation won") : listWord("UI/Contracts/ContractsWindow/YourCorpHighBidder", "Your corporation is the highest bidder"), color: "#00bb00", bold: true });
+      } else {
+        // (The client's loop breaks at the first lower bid, whoever made it: only the second bid is ever looked at.)
+        const second = bids[1];
+        if (second && second.bidderID === me) {
+          rows.push({ key: "standing", label: "", value: expired ? listWord("UI/Contracts/ContractsWindow/YouLost", "You lost") : listWord("UI/Contracts/ContractsWindow/YouHaveBeenOutBid", "You have been outbid"), color: "#cc2222", bold: true });
+        } else if (second && second.bidderID === myCorp) {
+          rows.push({ key: "standing", label: "", value: expired ? listWord("UI/Contracts/ContractsWindow/YourCorpLost", "Your corporation lost") : listWord("UI/Contracts/ContractsWindow/YourCorpWasOutBid", "Your corporation was outbid"), color: "#cc2222", bold: true });
+        }
+        if (expired && high !== null) {
+          const winner = high;
+          rows.push({ key: "winner", label: "", value: `${ownerName(winner)} ${listWord("UI/Contracts/ContractsWindow/WonThisAuction", "won this auction")}`,
+            link: () => showInfo({ kind: "character", characterID: winner }) });
+        }
+      }
+    }
     return rows;
   });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
@@ -1739,7 +1799,7 @@
                 <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line (line)}<br /><span style="color: var(--text, inherit)">{line}</span>{/each}</td>
               </tr>
             {/each}
-            {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3}
+            {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3 && $contracts.detail.contract.type !== 2}
             {#if $contracts.detail.contract.endStationID > 0}
               <tr>
                 <th>Deliver to</th>
@@ -1774,6 +1834,15 @@
           </tbody>
         </table>
       </div>
+      {#if auctionRows.length}
+        <table class="guests" data-contract-auction>
+          <tbody>
+            {#each auctionRows as row (row.key)}
+              <tr data-auction-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.link}<button type="button" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
       {#if courierRows.length}
         <table class="guests" data-contract-courier>
           <tbody>

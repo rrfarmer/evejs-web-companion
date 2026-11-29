@@ -365,9 +365,14 @@ export function decodeContractDetail(result: JsonValue): ContractDetail | null {
       items.push(decoded);
     }
   }
+  const bids = listItems(readKeyVal(result, "bids")).flatMap((row) => {
+    const bidderID = toNumber(readRowField(row, "bidderID"));
+    return bidderID > 0 ? [{ bidderID, amount: toAmount(readRowField(row, "amount")) ?? "0" }] : [];
+  });
   return {
     contract,
     items,
+    ...(bids.length ? { bids } : {}),
     startSolarSystemID: toNumber(readKeyVal(result, "startSolarSystemID")),
     endSolarSystemID: toNumber(readKeyVal(result, "endSolarSystemID")),
   };
