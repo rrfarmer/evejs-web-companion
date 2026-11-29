@@ -59,6 +59,7 @@ const DEV_INDEX_NAMES: Partial<Record<string, { label: string; fallback: string 
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
+import { playUiEvent } from "./uiAudio.ts";
 import { STAR_MAP_POINTERS } from "./uiPointer.ts";
 import { MAP_CATEGORY_FILTERS, MAP_CATEGORY_GROUPS, MAP_CATEGORY_LABELS, MAP_CATEGORY_NAMES, MAP_COLOR_MODE_FILTER, MAP_FILTER_COLOR_MODES,
   MAP_FILTER_NAMES, mapCategoryPointerName, mapFilterPointerName, type MapCategoryID } from "./starMapPalette.ts";
@@ -82,6 +83,9 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 // MapTagConsumer inherits BaseRefreshingContentConsumer's 60-second update interval.
 const PHASED_REFRESH_MS = 60_000;
 
+const MAX_FAVORITES = "UI/Map/MapUtils/maxFavoritesReachedError";
+const REMOVE_FAVORITE = "UI/Fitting/FittingWindow/RemoveFromFavorites";
+const ADD_FAVORITE = "UI/HelpPointers/Wnd/AddToFavoriteRoot";
 export function mountStarMapFilterControls(map: StarMap, session: Session, openLedger: () => void = () => {}) {
   const controls = document.createElement("div");
   controls.className = "star-map-filters";
@@ -291,11 +295,14 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   const nav = document.createElement("div");
   nav.className = "star-map-palette-categories";
   const categoryButtons = new Map<MapCategoryID, HTMLButtonElement>();
+  // the divider after each group; the favorites group's (the first) shows only while there are favorites
+  const dividers: HTMLSpanElement[] = [];
   MAP_CATEGORY_GROUPS.forEach((group, index) => {
     if (index > 0) {
       const divider = document.createElement("span");
       divider.className = "star-map-palette-divider";
       nav.append(divider);
+      dividers.push(divider);
     }
     for (const category of group) {
       const button = document.createElement("button");
@@ -303,6 +310,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       button.dataset.uiPointer = mapCategoryPointerName(category);
       button.dataset.category = category;
       button.onclick = () => openCategory(category);
+      // FavoritesCategory.OnMouseEnter: the updated indicator a new favorite lit fades out
+      if (category === "favorites") button.addEventListener("mouseenter", () => button.classList.remove("updated"));
       nav.append(button);
       categoryButtons.set(category, button);
     }
@@ -314,8 +323,43 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   map.root.appendChild(palette);
   let openedCategory: MapCategoryID | null = null;
   let unavailableFilter: string | null = null;
-  // The favorites are the viewer's own (CATEGORY_FAVORITE_COLOR_MODES); none are kept here yet.
-  const favoriteFilters: readonly string[] = [];
+  // MapViewColorModeController's favorites: the map view setting CATEGORY_FAVORITE_COLOR_MODES (settings.char.ui,
+  // here the page's storage per character), in the order added, at most 12
+  const FAVORITES_KEY = "evejs.starMap.favoriteColorModes";
+  const favoritesKey = () => `${FAVORITES_KEY}.${session.store.station.get().online?.characterID ?? 0}`;
+  const readFavorites = (): string[] => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(favoritesKey()) ?? "[]") as unknown;
+      return Array.isArray(stored) ? stored.filter((filter): filter is string => typeof filter === "string" && filter in MAP_FILTER_NAMES) : [];
+    } catch { return []; }
+  };
+  let favoriteFilters: string[] = readFavorites();
+  const saveFavorites = () => { try { localStorage.setItem(favoritesKey(), JSON.stringify(favoriteFilters)); } catch { /* a convenience */ } };
+  // toggle_favorite_color_mode: remove (map_fav_off_play) or add (map_fav_on_play; at 12 already,
+  // message_player(maxFavoritesReachedError) and nothing added)
+  function toggleFavorite(filter: string): void {
+    if (favoriteFilters.includes(filter)) {
+      void playUiEvent("map_fav_off_play");
+      favoriteFilters = favoriteFilters.filter((other) => other !== filter);
+      saveFavorites();
+      // MapViewFilterNav._on_favorite_removed: no favorites left, the category goes (here its open panel with it)
+      if (!favoriteFilters.length && openedCategory === "favorites") { panel.hidden = true; openedCategory = null; }
+    } else {
+      if (favoriteFilters.length >= 12) {
+        const text = word(MAX_FAVORITES, "You have reached the maximum number of favorites.");
+        // message_player(flash_existing=True): the message already up is not said again
+        const shown = [...document.querySelectorAll<HTMLElement>('[data-dialog="CustomInfo"]')].some((dialog) => dialog.innerText.includes(text));
+        if (!shown) session.flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", text]] }, text);
+        return;
+      }
+      void playUiEvent("map_fav_on_play");
+      favoriteFilters = [...favoriteFilters, filter];
+      saveFavorites();
+      // FavoritesCategory._on_favorite_added: the category's updated indicator, until the pointer is over it
+      categoryButtons.get("favorites")?.classList.add("updated");
+    }
+    renderPalette();
+  }
   function openCategory(category: MapCategoryID): void {
     // _on_category_clicked: the open category's button closes its panel
     if (openedCategory === category && !panel.hidden) { panel.hidden = true; openedCategory = null; renderPalette(); return; }
@@ -325,6 +369,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   }
   function renderPalette(): void {
     const selected = unavailableFilter ?? MAP_COLOR_MODE_FILTER[mode];
+    // get_visible_categories: the favorites category only while there are favorites
+    categoryButtons.get("favorites")!.hidden = !favoriteFilters.length;
+    if (dividers[0]) dividers[0].hidden = !favoriteFilters.length;
     for (const [category, button] of categoryButtons) {
       const name = category === "gm" ? "GM" : MAP_CATEGORY_NAMES[category];
       button.textContent = word(MAP_CATEGORY_LABELS[category], name);
@@ -336,6 +383,10 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     if (openedCategory !== null) {
       const filters = openedCategory === "favorites" ? favoriteFilters : MAP_CATEGORY_FILTERS[openedCategory];
       for (const filter of filters) {
+        // FilterSelectionEntry: the filter's name and, on the right, its favorite button (eveicon.star for a
+        // favorite, always shown; else star_hollow, shown while the pointer is over the entry)
+        const entry = document.createElement("div");
+        entry.className = "star-map-filter-entry";
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.uiPointer = mapFilterPointerName(filter);
@@ -343,7 +394,21 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
         button.textContent = MAP_FILTER_NAMES[filter] ?? filter;
         button.classList.toggle("selected", filter === selected);
         button.onclick = () => chooseFilter(filter);
-        panel.append(button);
+        const isFavorite = favoriteFilters.includes(filter);
+        const favorite = document.createElement("button");
+        favorite.type = "button";
+        favorite.className = "star-map-favorite";
+        favorite.dataset.favorite = filter;
+        favorite.classList.toggle("on", isFavorite);
+        // _update_favorite_state: RemoveFromFavorites / AddToFavoriteRoot
+        favorite.title = isFavorite ? word(REMOVE_FAVORITE, "Remove from favorites") : word(ADD_FAVORITE, "Add to favorites");
+        const star = document.createElement("img");
+        star.alt = "";
+        star.src = `/client-res/ui/texture/eveicon/system_icons/${isFavorite ? "star" : "star_hollow"}_16px.png`;
+        favorite.append(star);
+        favorite.onclick = () => toggleFavorite(filter);
+        entry.append(button, favorite);
+        panel.append(entry);
       }
     }
     paletteStatus.textContent = unavailableFilter !== null ? word(NO_DATA, "No data available") : "";
@@ -735,6 +800,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   session.flow.requestWords([...new Set([...legendItems.flatMap((item) => [item.label, item.then?.label ?? ""]),
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
+  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE]);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
     ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED, VISITED_FREQUENCY]);
   function dispose() {

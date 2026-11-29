@@ -6526,6 +6526,13 @@
     border: 0; font: inherit; cursor: pointer; padding: 0 6px; }
   .fly-map :global(.star-map-palette-filters button:hover) { background: #ffffff14; }
   .fly-map :global(.star-map-palette-filters button.selected) { background: #ffffff24; color: #fff; }
+  .fly-map :global(.star-map-filter-entry) { display: flex; min-width: 0; }
+  .fly-map :global(.star-map-filter-entry > [data-filter]) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .fly-map :global(.star-map-palette-filters button.star-map-favorite) { flex: 0 0 32px; padding: 0 0 0 6px; text-align: center; opacity: 0; }
+  .fly-map :global(.star-map-favorite img) { width: 16px; height: 16px; vertical-align: middle; }
+  .fly-map :global(.star-map-palette-filters .star-map-filter-entry:hover button.star-map-favorite), .fly-map :global(.star-map-palette-filters button.star-map-favorite.on) { opacity: 1; }
+  .fly-map :global(.star-map-palette-categories button[hidden]), .fly-map :global(.star-map-palette-divider[hidden]) { display: none; }
+  .fly-map :global(.star-map-palette-categories button.updated) { box-shadow: inset 0 2px 0 var(--theme-focus, #58a7bf); }
   .fly-map :global(.star-map-palette-status:empty) { display: none; }
   .fly-map :global(.star-map-palette-status) { padding: 2px 8px; background: #111d; }
   .fly-map :global(.star-map-filter-legend span::before) { content: ""; display: inline-block; margin-right: 4px;
