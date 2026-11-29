@@ -6059,6 +6059,12 @@
   .fly-windows :global(.ind-js-acts button:disabled) { cursor: default; }
   .fly-windows :global(.ind-js-acts button:disabled img) { opacity: 0.2; }
   .fly-windows :global(.ind-js-acts button.sel) { background: var(--sel); }
+  /* ActivityToggleButtonGroupButton's ErrorFrame (an activity the job's facility does not do): hatchPattern in the activity's colour at brightness 0.75, padded 2, under the icon. */
+  .fly-windows :global(.ind-js-acts button.unsupported) { position: relative; }
+  .fly-windows :global(.ind-js-acts button.unsupported)::before { content: ""; position: absolute; inset: 2px; pointer-events: none; background: var(--act-error);
+    -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat; mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat;
+    animation: ind-cv-error-wave 3s ease-in-out infinite; }
+  .fly-windows :global(.ind-js-acts button img) { position: relative; }
   .fly-windows :global(.ind-js-acts img) { width: 26px; height: 26px; }
   .fly-windows :global(.ind-js-submit) { position: absolute; right: 7px; top: 50%; width: 120px; height: 30px; margin-top: -15px; font-size: 13px;
     color: #fff; background: color-mix(in srgb, var(--job) 50%, transparent); border: 1px solid var(--job); cursor: pointer; }

@@ -1485,6 +1485,28 @@
    * order: SLOTS_FULL 31 (UI/Industry/Errors/SlotsFull), FACILITY_DISTANCE 32 (FacilityDistance) and FACILITY_ACTIVITY 33
    * (FacilityActivity: Job.validate, the activity not among the facility's activities).
    */
+  /**
+   * The strip's activity toggles against the job's facility (activitySelectionButtons.ActivitySelectionButtons
+   * UpdateState: each button whose activity is not among jobData.facility.activities ShowErrorFrame, an enabled one
+   * only; the frame the activity's colour at brightness 0.5 then 0.75, padded 2; GetHint '<b>name</b><br>hint' and,
+   * with the frame shown, UI/Industry/ActivityNotSupported in COLOR_NOTREADY).
+   */
+  const chosenFacilityRow = $derived(chosenFacilityID === null ? null : $industry.facilities.find((row) => row.facilityID === chosenFacilityID) ?? null);
+  const ACTIVITY_ERROR_COLORS: Readonly<Record<string, string>> = { manufacturing: "#bf7300", reaction: "#0fbfa8" };
+  const ACTIVITY_HINTS: Readonly<Record<string, string>> = {
+    manufacturing: "UI/Industry/ActivityHintManufacturing", copying: "UI/Industry/ActivityHintCopying",
+    research_material: "UI/Industry/ActivityHintMaterialEfficiencyResearch", research_time: "UI/Industry/ActivityHintTimeEfficiencyResearch",
+    invention: "UI/Industry/ActivityHintInvention", reaction: "UI/Industry/ActivityHintReaction",
+  };
+  onMount(() => { if (retail) flow.requestWords([...Object.values(ACTIVITY_HINTS), "UI/Industry/ActivityNotSupported"]); });
+  function activityUnsupported(activity: string): boolean {
+    return chosenFacilityRow !== null && !chosenFacilityRow.activities.includes(activity as never);
+  }
+  function activityHint(activity: string, label: string, own: string, unsupported: boolean): string {
+    const lines = [industryWord(label) || own, summaryWord(ACTIVITY_HINTS[activity] ?? "", {}, "")].filter(Boolean);
+    if (unsupported) lines.push(summaryWord("UI/Industry/ActivityNotSupported", {}, "This facility does not support this activity"));
+    return lines.join("\n");
+  }
   const facilityLacksActivity = $derived.by(() => {
     if (!startingBlueprint || !chosenActivity || chosenFacilityID === null) return false;
     const facility = $industry.facilities.find((row) => row.facilityID === chosenFacilityID);
@@ -1795,8 +1817,10 @@
       <div class="ind-js-acts">
         {#each CLIENT_ACTIVITIES as a (a.id)}
           {@const on = startingBlueprint !== null && blueprintActivities(startingBlueprint).includes(a.id)}
-          <button type="button" class:sel={on && chosenActivity === a.id} disabled={!on || busy} data-ui-pointer={a.id === "reaction" ? undefined : INDUSTRY_ACTIVITY_POINTERS[a.id]}
-            style={`--sel: ${ACTIVITY_DIM[a.id] ?? "#1a3a5b"}`} title={industryWord(a.label) || ACTIVITY_LABELS[a.id]}
+          {@const unsupported = on && activityUnsupported(a.id)}
+          <button type="button" class:sel={on && chosenActivity === a.id} class:unsupported disabled={!on || busy} data-ui-pointer={a.id === "reaction" ? undefined : INDUSTRY_ACTIVITY_POINTERS[a.id]}
+            data-activity-unsupported={unsupported || undefined}
+            style={`--sel: ${ACTIVITY_DIM[a.id] ?? "#1a3a5b"}; --act-error: ${ACTIVITY_ERROR_COLORS[a.id] ?? "#3678bf"}`} title={activityHint(a.id, a.label, ACTIVITY_LABELS[a.id] ?? a.id, unsupported)}
             onclick={() => { if (startingBlueprint) chooseBlueprintActivity(startingBlueprint, a.id); }}>
             <img alt="" src={`/client-res/ui/texture/classes/industry/activity/${ACTIVITY_LARGE[a.id]}.png`} />
           </button>
