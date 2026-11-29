@@ -34,6 +34,11 @@
   // jumpClonesPanel JumpClone.name: its own name, else default_name (DefaultCloneName with the four-character identity
   // random.Random(clone_id) draws)
   const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
+  const SET_NAME = "UI/Menusvc/SetName", TYPE_NEW_NAME = "UI/Menusvc/TypeInNewName";
+  const word = (key: string, fallback: string) => {
+    const template = $words.templates[key];
+    return typeof template === "string" ? plainText(formatTemplate(template, {}, { nameOf: () => "" })) : fallback;
+  };
   const cloneName = (row: JumpClone) => {
     if (row.name) return row.name;
     const identity = defaultCloneIdentity(row.id);
@@ -117,7 +122,7 @@
   }
 
   const refresh = () => run(async () => { cloneState = await flow.loadJumpClones(); });
-  onMount(() => { flow.requestWords([DEFAULT_CLONE_NAME]); void refresh(); });
+  onMount(() => { flow.requestWords([DEFAULT_CLONE_NAME, SET_NAME, TYPE_NEW_NAME]); void refresh(); });
 </script>
 
 <section class="jump-clones" data-window="jumpClones" aria-label="Jump Clones" aria-busy={busy}>
@@ -134,7 +139,8 @@
       {#if review.kind === "install"}
         <strong>Install a jump clone here for {isk(review.price)}?</strong>
       {:else if review.kind === "rename"}
-        <label>Clone name <input type="text" maxlength="100" bind:value={newName} /></label>
+        <strong>{word(SET_NAME, "Set Name")}</strong>
+        <label>{word(TYPE_NEW_NAME, "Type in new name")} <input type="text" maxlength="100" bind:value={newName} /></label>
       {:else if review.kind === "jump"}
         <strong>Jump to {cloneName(review.quote.clone)} at {label(review.quote.clone)} for {isk(review.quote.price)}?</strong>
         {#if review.quote.leavesShip}<span>You will leave your current ship at this dock and jump from your capsule.</span>{/if}
@@ -164,7 +170,7 @@
           <button type="button" disabled={busy || review !== null || !dockedAt || (remaining > 0 && row.locationID !== dockedAt)}
             onclick={() => run(async () => { review = { kind: "jump", quote: await flow.quoteCloneJump(row) }; })}>Jump</button>
           <button type="button" disabled={busy || review !== null}
-            onclick={() => { newName = row.name; review = { kind: "rename", clone: row }; }}>Rename</button>
+            onclick={() => { newName = cloneName(row); review = { kind: "rename", clone: row }; }}>Rename</button>
           <button type="button" disabled={busy || review !== null} onclick={() => (review = { kind: "destroy", clone: row })}>Destroy</button>
         </div>
       </article>
