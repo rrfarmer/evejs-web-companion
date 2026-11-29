@@ -49,7 +49,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import type { ContractRow } from "../store/types.ts";
+  import type { ContractItemRow, ContractRow } from "../store/types.ts";
   import { resolvedName } from "../store/names.ts";
   import { SECURITY_CLASS } from "../bridge/systemSecurity.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
@@ -681,6 +681,68 @@
     const facts = contractIconFacts.get(typeID);
     return facts ? blueprintIconStyle(facts.categoryID, facts.groupID, copy) : null;
   }
+  /**
+   * contractsDetailsWnd.ContractDetailsWindow.InsertItemList: for an item exchange the items handed over under
+   * UI/Contracts/ContractsWindow/YouWillGet (BuyerWillGet for the issuer) in COL_GET 0xff00bb00, then those asked for
+   * under YouWillPay (BuyerWillPay) in COL_PAY 0xffcc2222; an auction's handed-over items alone under YouWillGet; a
+   * courier's under BorrowedItems. A list of one item that is not the asked-for one (forceList) is drawn alone: the
+   * 64 px icon, NameXQuantity, CategoryAndGroup and its details; else a scroll of Name, Qty (ItemQuantityShort), Type
+   * (the group), Category, Details - the asked-for list only Name, Qty and Type. A blueprint's details are
+   * UI/VirtualGoodsStore/BlueprintCopy (runs, ME, TE) or OriginalBlueprint (ME, TE), or ContractsService/BlueprintCopy /
+   * BlueprintOriginal once the contract is finished (conStatusFinished 4, conStatusFinishedContractor 3).
+   */
+  const ITEM_LIST_WORDS = ["UI/Contracts/ContractsWindow/YouWillGet", "UI/Contracts/ContractsWindow/BuyerWillGet",
+    "UI/Contracts/ContractsWindow/YouWillPay", "UI/Contracts/ContractsWindow/BuyerWillPay", "UI/Contracts/ContractsWindow/BorrowedItems",
+    "UI/Contracts/ContractsWindow/Name", "UI/Inventory/ItemQuantityShort", "UI/Common/Type", "UI/Common/Category", "UI/Common/Details",
+    "UI/VirtualGoodsStore/BlueprintCopy", "UI/VirtualGoodsStore/OriginalBlueprint", "UI/Contracts/ContractsService/BlueprintCopy",
+    "UI/Contracts/ContractsService/BlueprintOriginal", "UI/Contracts/ContractsService/NameXQuantity", "UI/Contracts/ContractEntry/CategoryAndGroup"];
+  $effect(() => { flow.requestWords(ITEM_LIST_WORDS); });
+  function listWord(label: string, own: string, args: Record<string, string | number> = {}): string {
+    const template = $words.templates[label];
+    return typeof template === "string"
+      ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => kind === "type" ? itemName(id) : "" }))
+      : own;
+  }
+  // (The names cache keys typeGroup and typeCategory by the TYPE: the name of that type's group or category.)
+  function groupNameOf(typeID: number): string {
+    return resolvedName($names.resolved, "typeGroup", typeID, "");
+  }
+  function categoryNameOf(typeID: number): string {
+    return resolvedName($names.resolved, "typeCategory", typeID, "");
+  }
+  $effect(() => {
+    const typeIDs = [...new Set(($contracts.detail?.items ?? []).map((item) => item.typeID))];
+    if (typeIDs.length) flow.requestNames(typeIDs.flatMap((id) => [{ kind: "typeGroup" as const, id }, { kind: "typeCategory" as const, id }]));
+  });
+  function itemDetails(item: ContractItemRow, finished: boolean): string {
+    void contractIconRev;
+    if (contractIconFacts.get(item.typeID)?.categoryID !== 9) return "";
+    const me = item.materialLevel ?? 0, te = item.productivityLevel ?? 0;
+    if (item.copy) {
+      return finished ? listWord("UI/Contracts/ContractsService/BlueprintCopy", "Blueprint Copy")
+        : listWord("UI/VirtualGoodsStore/BlueprintCopy", `Blueprint Copy (${item.licensedProductionRunsRemaining ?? 0} runs, ME ${me}, TE ${te})`,
+          { runs: item.licensedProductionRunsRemaining ?? 0, materialLevel: me, productivityLevel: te });
+    }
+    return finished ? listWord("UI/Contracts/ContractsService/BlueprintOriginal", "Original")
+      : listWord("UI/VirtualGoodsStore/OriginalBlueprint", `Original (ME ${me}, TE ${te})`, { materialLevel: me, productivityLevel: te });
+  }
+  const itemLists = $derived.by(() => {
+    const detail = $contracts.detail;
+    if (!detail) return [];
+    const c = detail.contract;
+    const mine = c.issuerID === ($station.online?.characterID ?? -1);
+    const get = { label: mine ? "UI/Contracts/ContractsWindow/BuyerWillGet" : "UI/Contracts/ContractsWindow/YouWillGet", own: mine ? "Buyer will get" : "You will get", color: "#00bb00" };
+    const pay = { label: mine ? "UI/Contracts/ContractsWindow/BuyerWillPay" : "UI/Contracts/ContractsWindow/YouWillPay", own: mine ? "Buyer will pay" : "You will pay", color: "#cc2222" };
+    const lists = c.type === 3
+      ? [{ title: listWord("UI/Contracts/ContractsWindow/BorrowedItems", "Borrowed items"), color: null, inCrate: true, forceList: false }]
+      : c.type === 2
+        ? [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false }]
+        : [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false },
+          { title: listWord(pay.label, pay.own), color: pay.color, inCrate: false, forceList: true }];
+    return lists.map((list) => ({ ...list, items: detail.items.filter((item) => item.inCrate === list.inCrate) }))
+      .filter((list) => list.items.length > 0);
+  });
+  const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
   }
@@ -1452,32 +1514,44 @@
         <p class="note">{$contracts.detail.contract.description}</p>
       {/if}
 
-      {#if $contracts.detail.items.length > 0}
-        <h3>What is in it</h3>
-        <div class="table-wrap overflow-x-auto">
-          <table class="guests reflow">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th class="num">How many</th>
-                <th>Which way</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each $contracts.detail.items as item, index (`${item.typeID}-${index}`)}
-                <tr>
-                  <td data-label="Item"><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
-                  <td class="num" data-label="How many">{item.quantity}</td>
-                  <!-- inCrate distinguishes what is being handed over from what
-                       is being asked for — a gift from a trade. -->
-                  <td data-label="Which way">
-                    {item.inCrate ? "Being handed over" : "Being asked for"}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
+      {#if itemLists.length > 0}
+        {#each itemLists as list (list.inCrate)}
+          <h3 data-contract-list={list.inCrate ? "get" : "pay"} style:color={list.color}>{list.title}</h3>
+          {#if list.items.length === 1 && !list.forceList}
+            {@const item = list.items[0]!}
+            <div class="contract-single" data-contract-item={item.typeID} data-contract-single style="display: flex; gap: 8px; align-items: flex-start">
+              {#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" />{/if}
+              <div>
+                <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b></p>
+                <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
+                <p data-contract-details>{itemDetails(item, contractFinished)}</p>
+              </div>
+            </div>
+          {:else}
+            <div class="table-wrap overflow-x-auto">
+              <table class="guests reflow">
+                <thead>
+                  <tr>
+                    <th>{listWord("UI/Contracts/ContractsWindow/Name", "Name")}</th>
+                    <th class="num">{listWord("UI/Inventory/ItemQuantityShort", "Qty")}</th>
+                    <th>{listWord("UI/Common/Type", "Type")}</th>
+                    {#if !list.forceList}<th>{listWord("UI/Common/Category", "Category")}</th><th>{listWord("UI/Common/Details", "Details")}</th>{/if}
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each list.items as item, index (`${item.typeID}-${index}`)}
+                    <tr>
+                      <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
+                      <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
+                      <td>{groupNameOf(item.typeID)}</td>
+                      {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}</td>{/if}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+        {/each}
       {:else}
         <p class="note">This contract lists no items.</p>
       {/if}

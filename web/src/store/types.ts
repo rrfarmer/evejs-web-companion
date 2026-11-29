@@ -1279,6 +1279,10 @@ export interface ContractItemRow {
   readonly inCrate: boolean;
   /** The item row's `copy` == 1 (contractsDetailsWnd.py: a blueprint copy, drawn with isCopy). */
   readonly copy?: true;
+  /** A blueprint's materialLevel, productivityLevel and licensedProductionRunsRemaining, where the row gives them. */
+  readonly materialLevel?: number;
+  readonly productivityLevel?: number;
+  readonly licensedProductionRunsRemaining?: number;
 }
 
 /** One contract in full: the row, its items, and its route endpoints. */

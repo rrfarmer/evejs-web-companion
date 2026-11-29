@@ -241,6 +241,9 @@ function decodeItemRow(row: JsonValue): ContractItemRow | null {
     // ASKED FOR — the difference between a gift and a trade.
     inCrate: readRowField(row, "inCrate") === true,
     ...(toNumber(readRowField(row, "copy")) === 1 || readRowField(row, "copy") === true ? { copy: true as const } : {}),
+    ...(readRowField(row, "materialLevel") != null ? { materialLevel: toNumber(readRowField(row, "materialLevel")) } : {}),
+    ...(readRowField(row, "productivityLevel") != null ? { productivityLevel: toNumber(readRowField(row, "productivityLevel")) } : {}),
+    ...(readRowField(row, "licensedProductionRunsRemaining") != null ? { licensedProductionRunsRemaining: toNumber(readRowField(row, "licensedProductionRunsRemaining")) } : {}),
   };
 }
 
