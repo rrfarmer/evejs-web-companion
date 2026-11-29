@@ -36,7 +36,7 @@ import { REPAIR_CAP_FLOOR } from "../../../web/src/plugin-api/flying.ts";
 // it is a `MacroDecider` over the DSL's own step/memory types, and reaching for
 // it would couple this file to the editor it exists not to be part of. These
 // three names live in `autopilotLoop.ts`, which the DSL does not own.
-import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
+import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, MENU_WARP_RANGE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
 // The kill-order authority (rung 7, "obeying the fleet"). Imported rather than
 // re-derived for the same reason the get-safe helpers above are: one answer to
 // "where does this tag rank", shared with the combat priority list.
@@ -756,6 +756,13 @@ export interface CompanionFlee {
    */
   readonly recoverBest?: number;
   readonly recoverBestAtMs?: number;
+  /**
+   * Set once this flee's first warp, dock or approach has gone out ahead of the
+   * tank-up rung. From then on tank-up ranks above the flee again, so a warp
+   * that did not take (a scram) is re-sent between hardeners rather than
+   * instead of them. See `fleeFirstCall`.
+   */
+  readonly leaveCalled?: true;
 
   // ── the `SafetyRun` contract ────────────────────────────────────────
   readonly safeSpotWarpIssued: boolean;
@@ -1161,8 +1168,14 @@ export type FleetCompanionAction =
    * (`kind: "sun"`) reached by the ordinary warp call — so there is no separate
    * action for it, and the `warpToBookmark` kind that used to serve that case is
    * gone. See `sunOnGrid`.
+   *
+   * `range` is where the warp STOPS, in metres, and picks the call. With one,
+   * it is the menu's `CmdWarpToStuff("item", id)` at that range, the call a
+   * pilot's own Dock makes. Without, it is the client's autopilot's
+   * `CmdWarpToStuffAutopilot`, which this server stops
+   * `AUTOPILOT_WARP_STOPS_SHORT_M` short.
    */
-  | { readonly kind: "warp"; readonly targetID: number }
+  | { readonly kind: "warp"; readonly targetID: number; readonly range?: number }
   /**
    * Obeying the fleet (rung e2): warp to a FLEET MEMBER, named by character id
    * rather than by anything on this grid.
@@ -2870,6 +2883,29 @@ function noteSay(line: string): void {
   }
 }
 
+/**
+ * Everything the trace holds right now, and a function that puts it back. For a
+ * rung run ahead of its place and then dropped (`fleeFirstCall`), so the
+ * sentences it noted are not said twice when it runs again in its place.
+ */
+function traceSavepoint(): () => void {
+  const held = collecting;
+  if (held === null) {
+    return () => {};
+  }
+  const slots = { ...held.slots };
+  const notice = held.notice;
+  const said = held.say.length;
+  return () => {
+    for (const key of Object.keys(held.slots) as (keyof TraceSlots)[]) {
+      delete held.slots[key];
+    }
+    Object.assign(held.slots, slots);
+    held.notice = notice;
+    held.say.length = said;
+  };
+}
+
 function noteNotice(sentence: string): void {
   if (collecting !== null && sentence !== "") {
     collecting.notice = collecting.notice === null ? sentence : `${collecting.notice} ${sentence}`;
@@ -3223,6 +3259,13 @@ function decideCompanionStep(
     supply: memory.supply,
     rearm: memory.rearm,
   };
+
+  // Rung 5 ahead of rung 3, once per flee: the call that gets a hurt ship out.
+  // See `fleeFirstCall`.
+  const fleeCall = fleeFirstCall(request, obs, supervised, nowMs);
+  if (fleeCall !== null) {
+    return fleeCall;
+  }
 
   // Rung 3: tank up. Threaded even when it has nothing to do this tick —
   // `tankedUp.memory` may have forgotten a finished stand-down record on a
@@ -4044,8 +4087,17 @@ function runToSafety(
     measurement,
   );
   if (target !== null) {
-    // The companion's warp is the client's autopilot's own call, and the floor is that call's.
-    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, AUTOPILOT_WARP_STOPS_SHORT_M, mem.closingOnAtMs, nowMs);
+    // ⚠ THIS WARP IS A DOCK'S, SO IT IS THE MENU'S AT NOUGHT, NOT THE AUTOPILOT'S.
+    // A retail pilot's Dock from warp range is `NavigateSystemTo`, which warps
+    // with `WarpToItem(warpRange=const.minWarpEndDistance)`, nought
+    // (autopilot.py `__NavigateSystemTo`), and this server lands a station warp
+    // at the station's radius plus that range plus twice the ship's: inside the
+    // 2,500 m docking radius. The autopilot's own call, which the companion's
+    // travel and `WarpTo` orders keep, stops ten kilometres short. A fleeing
+    // ship took that and then flew the last 10 km in under fire, about 37 s
+    // with its armour going (seen twice on 2026-11-29). The floor is the menu
+    // warp's too, as it is for a pilot's own Dock (autopilotLoop.ts).
+    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, MENU_WARP_RANGE_M, mem.closingOnAtMs, nowMs);
     if (step === null || step.kind === "arrive") {
       return {
         action: { kind: "dock", stationID: target.itemID },
@@ -4066,7 +4118,7 @@ function runToSafety(
       };
     }
     return {
-      action: { kind: "warp", targetID: target.itemID },
+      action: { kind: "warp", targetID: target.itemID, range: MENU_WARP_RANGE_M },
       phase: leg.phase,
       why: "Warping to the nearest station.",
       memory: mem,
@@ -7422,6 +7474,69 @@ function flyTheFlee(
 }
 
 /**
+ * The flee's first call to leave, ahead of tank-up, props and tackle-tag; null
+ * when the ladder should run in its usual order.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion restarted on a hostile grid with its
+ * armour at 6% against a flee floor of 30% spent five seconds switching on two
+ * hardeners and a repairer, one per tick, before the flee rung below them got a
+ * tick and sent the warp. Tank-up sits above the flee so a ship running away
+ * keeps hardening (`decideCompanionAction`'s header), and that holds while the
+ * flee is WAITING. But every module it lights ahead of the first warp is a tick
+ * the align has not started, and a ship already below its floor needs the align
+ * more than the resists.
+ *
+ * So below the floor the flee is decided first, and a real call -- the drone
+ * recall, the warp, the dock, the approach to the station -- goes out at once.
+ * The recall stays ahead of the warp exactly as `recallBeforeLeaving` rules it,
+ * including leaving the drones when the tank will not last the wait. A wait
+ * (for the drones, for the station to come in range) is dropped here and the
+ * ladder runs as before, so tank-up gets those ticks, which is the old order.
+ *
+ * ⚠ ONCE PER FLEE FOR THE WARP, DOCK OR APPROACH (`leaveCalled`). A warp to a
+ * station is re-sent every tick until it starts; a scrammed ship whose warp is
+ * refused would otherwise send it for ever and never light a hardener. After
+ * the first one the old order is back, so a refused warp is retried between
+ * modules. The recall needs no latch: the leg sends it once and then waits.
+ *
+ * ⚠ NOT FOR AN ORDERED REPAIR TRIP, which is not running from damage, and not
+ * once the flee has arrived: the return leg is not urgent.
+ *
+ * Everything this tick noted in the trace is put back when the answer is
+ * dropped, because the flee runs again in its own place below.
+ */
+function fleeFirstCall(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): CompanionDecision | null {
+  const running = memory.flee;
+  if (running !== null) {
+    // A warp to the sun already recorded is a call to leave already sent.
+    if (running.arrivedSafe || running.ordered === true || running.leaveCalled === true || running.safeSpotWarpIssued) {
+      return null;
+    }
+  } else {
+    const health = tankHealth(request, obs);
+    if (health === null || health >= request.fleeHealthFloor) {
+      return null;
+    }
+  }
+  const restore = traceSavepoint();
+  const fled = decideFlee(request, obs, memory, nowMs).decision;
+  const flee = fled?.memory.flee ?? null;
+  if (fled === null || fled.action.kind === "wait" || flee === null || flee.ordered === true || flee.arrivedSafe) {
+    restore();
+    return null;
+  }
+  if (fled.action.kind === "recallDrones") {
+    return fled;
+  }
+  return { ...fled, memory: { ...fled.memory, flee: { ...flee, leaveCalled: true } } };
+}
+
+/**
  * A flee's waiting tick spent switching off what the fight had running: the
  * tracking computer and sensor booster rung 8a lit, and the drone assist module
  * (omni tracking link) rung 6 lit. Null when there is nothing to stop, or the
@@ -10486,16 +10601,20 @@ function decideDroneSizeSwitch(
   if (snapshot === null || target === null) {
     return null;
   }
+  const measurement = measureSpace(snapshot);
   const verdict = sizeSwitchVerdict({
     flightTypeIDs: flightIDs.map((id) => entityOnGrid(id, snapshot.entities)?.typeID ?? null),
     bay: obs.combatDroneStacks ?? null,
     facts: obs.droneFactsByTypeID ?? new Map(),
     limits: obs.droneLimits ?? null,
-    target: sizingTargetFacts(target, obs, measureSpace(snapshot)),
+    target: sizingTargetFacts(target, obs, measurement),
     remainingEhp: remainingHitPoints(target, obs),
     lastSwitchAtMs: memory.droneSizeSwitchAtMs,
     nowMs,
     bigDrones: bigDroneRuleFor(obs, [target]),
+    otherHostiles: snapshot.entities
+      .filter((entity) => isHostile(entity) && entity.itemID !== target.itemID)
+      .map((entity) => sizingTargetFacts(entity, obs, measurement)),
   });
   if (verdict === null || !verdict.switch) {
     return null;
@@ -11801,6 +11920,8 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
    * of every list from then on (`withoutModules`). Reset by `start()`.
    */
   let passiveModuleIDs: ReadonlySet<number> = new Set();
+  /** The modules a `deactivate` has been sent for and not yet answered; see the tick's own note. */
+  const deactivationsInFlight = new Set<number>();
 
   function report(tickSeq?: number): void {
     const progress = snapshot();
@@ -12054,7 +12175,28 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
       report(tickSeq);
       return { kind: "wait" };
     }
-    if (decision.action.kind !== "wait") {
+    if (decision.action.kind === "deactivate") {
+      // ⚠ A DEACTIVATE IS SENT, NOT WAITED ON. The server answers it when the
+      // module's cycle ends, and the tick used to wait for that answer: seen live
+      // 2026-11-29, a drone tracking module took 25.6 s to answer while the armour
+      // went from whole to gone, with no repairer started and no flee looked at
+      // until the ship had seconds left. The game client's own Deactivate blocks
+      // only the tasklet that asked (godma.py, Deactivate, which marks the effect
+      // `isDeactivating`) and the rest of the client goes on. Every rung that
+      // stops a module reads the rack on later ticks, so nothing here needs the
+      // answer to decide; one in flight per module keeps a rung that still sees
+      // it running from sending the same stop again every tick.
+      const moduleID = decision.action.moduleID;
+      if (!deactivationsInFlight.has(moduleID)) {
+        deactivationsInFlight.add(moduleID);
+        recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
+        const seq = tickSeq;
+        void deps.issue(decision.action).then(
+          () => recorder.result(true, undefined, { seq }),
+          (error: unknown) => recorder.result(false, error, { seq, verdict: companionVerdict(error) }),
+        ).finally(() => deactivationsInFlight.delete(moduleID));
+      }
+    } else if (decision.action.kind !== "wait") {
       recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
       try {
         await deps.issue(decision.action);

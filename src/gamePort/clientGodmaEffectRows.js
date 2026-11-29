@@ -34,11 +34,6 @@ function createClientGodmaEffectRows({ runtime, owner, module, assertCurrent }) 
     }
     return numeric(record);
   }
-  function snapshot(container) {
-    const keys = module.getAttr("native_keys").call(container), result = [];
-    for (let i = 0, n = keys.getAttr("__len__").call().scalar; i < n; i++) result.push(keys.getItem(index(i)));
-    return result;
-  }
   return Object.freeze({
     forManager(scope) {
       const manager = scope.manager;
@@ -60,11 +55,29 @@ function createClientGodmaEffectRows({ runtime, owner, module, assertCurrent }) 
         current();
         return project(manager.getAttr("GetEffect").call(lookup(item), Buffer.from(name, "utf8")));
       }
-      function* entries(item) {
+      function* wrappers(item) {
         const outer = field("effectsByItemEffect"), id = lookup(item);
         if (!contains(outer, id)) return;
         const table = outer.getItem(id);
-        for (const name of snapshot(table)) { current(); yield project(table.getItem(name)); }
+        const names = module.getAttr("native_keys").call(table);
+        for (let i = 0, n = names.getAttr("__len__").call().scalar; i < n; i++) {
+          current();
+          yield table.getItem(names.getItem(index(i)));
+        }
+      }
+      function* entries(item) {
+        for (const wrapper of wrappers(item)) yield project(wrapper);
+      }
+      function numericField(wrapper, name) {
+        current();
+        return wrapper.getAttr(name).scalar;
+      }
+      function* activeCategories(item, excludedEffectID) {
+        for (const wrapper of wrappers(item)) {
+          if (wrapper.kind === "NoneType" || !numericField(wrapper, "isActive")) continue;
+          if (Number(numericField(wrapper, "effectID")) === excludedEffectID) continue;
+          yield numericField(wrapper, "effectCategory");
+        }
       }
       function byID(item, effectID) {
         for (const row of entries(item)) if (Number(row.effectID) === Number(effectID)) return row;
@@ -81,7 +94,7 @@ function createClientGodmaEffectRows({ runtime, owner, module, assertCurrent }) 
         return true;
       }
       return Object.freeze({
-        get, byID, entries,
+        get, byID, entries, activeCategories,
         has(item) { return contains(field("effectsByItemEffect"), lookup(item)); },
         refresh(item, type, info, doUpdate, callbacks, options) {
           current();
