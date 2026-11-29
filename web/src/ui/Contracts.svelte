@@ -40,6 +40,9 @@
     type ContractSearchEntry,
   } from "../bridge/contracts.ts";
   import { contractsSearchTarget, type RelatedSearch } from "./contractsSearch.ts";
+  import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
+  import { isCharacterOwner } from "../bridge/ownerInfo.ts";
+  import { isCorporationOwner } from "../bridge/mail.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -377,6 +380,17 @@
   let issuerChoices = $state.raw<readonly { readonly id: number; readonly name: string }[] | null>(null);
   const ISSUER_WORDS = ["UI/Search/NoGroupFoundWith", "UI/Search/ManyGroupsFoundWith", "UI/Search/GenericSelection", "UI/Common/Owner", "UI/Common/Owners"];
   $effect(() => { flow.requestWords(ISSUER_WORDS); });
+  /**
+   * contractsearch.OnDropIssuer: a dragged user entry (a pilot's row from chat, contacts, mail or the notepad: the page's
+   * character drag) whose ID is a character or a corporation puts its name in the field and keeps its ID.
+   */
+  function dropIssuer(event: DragEvent): void {
+    const id = droppedCharacter(event);
+    if (id === null || !(isCharacterOwner(id) || isCorporationOwner(id))) return;
+    event.preventDefault();
+    const name = event.dataTransfer?.getData("text/plain")?.trim() || ownerName(id);
+    setIssuer({ id, name });
+  }
   async function parseIssuers(): Promise<boolean> {
     const name = issuerText.trim();
     if (!name) return false;
@@ -1938,7 +1952,9 @@
           <input type="search" data-contract-search-issuer aria-label={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"}
             placeholder={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"} value={issuerText}
             oninput={(event) => { issuerText = event.currentTarget.value; issuerChoices = null; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }}
-            onkeydown={(event) => { if (event.key === "Enter" && issuerText.trim()) { event.preventDefault(); void run(async () => { await parseIssuers(); }); } }} />
+            onkeydown={(event) => { if (event.key === "Enter" && issuerText.trim()) { event.preventDefault(); void run(async () => { await parseIssuers(); }); } }}
+            ondragover={(event) => { if (event.dataTransfer?.types.includes(CHARACTER_DRAG_MIME)) event.preventDefault(); }}
+            ondrop={(event) => dropIssuer(event)} />
           {#if issuerChoices}
             <div data-issuer-choices>
               <p>{listWord("UI/Search/ManyGroupsFoundWith", `${issuerChoices.length} found`, { itemCount: issuerChoices.length, groupNames: listWord("UI/Common/Owners", "Owners"), searchTerm: issuerText.trim() })}</p>
