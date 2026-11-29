@@ -227,6 +227,13 @@ export interface JobReckoning {
    * time was not reckoned.
    */
   readonly timeModifiers: readonly TimeModifierRow[] | null;
+  /**
+   * The materials' modifiers as the client's job lists them for the material groups' tooltip (JobMixin.GetModifiers(
+   * MaterialModifier), by reference, multiplied): a manufacturing job's blueprint material efficiency (BLUEPRINT 1,
+   * 1 - ME / 100) and the facility's material modifiers that hold to the product (FACILITY 5, RIG 11, HULL 12). Null
+   * where the facility was not had.
+   */
+  readonly materialModifiers?: readonly TimeModifierRow[] | null;
   /** JobMixin.GetTimeSkillTypes: the work's time skills, then a manufacturing job's required skills with a time per level. */
   readonly timeSkills: readonly number[] | null;
   /**
@@ -449,6 +456,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
         return actual < level ? [{ typeID, level, actual }] : [];
       });
     const materials = manufacturing && job.materialEfficiency === null ? null : reckonedMaterials(job, kind, activity, row, productType, licensedRuns);
+    const materialModifiers = row ? reckonedMaterialModifiers(job, kind, row, productType) : null;
     if (!row || standing === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
 
     // The cost, the tax and what it costs to start, off the price table: none of them without one.
@@ -532,7 +540,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
         total: fee.total,
       };
     }
-    return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost, tax, fee, licensedRuns, mostRuns, costBreakdown };
+    return { timeSeconds, timeModifiers, materialModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost, tax, fee, licensedRuns, mostRuns, costBreakdown };
   }
 
   /** The service a structure would do the work by, as the client's activity asks for it (activity.py 54 to 57). */
@@ -612,6 +620,17 @@ export function createJobReckoner(reads: JobReckoningReads) {
         return { seconds: manufacturingJobSeconds({ ...timedBy, runs: job.runs, skills: timed, timeEfficiency: job.timeEfficiency }), mostRuns: null, ...listed };
       }
     }
+  }
+
+  /** JobMixin.GetModifiers(MaterialModifier): the job's material modifiers by reference, multiplied (see JobReckoning). */
+  function reckonedMaterialModifiers(job: IndustryJob, kind: Kind, row: unknown, productType: ProductType | null): TimeModifierRow[] {
+    const byReference = new Map<number, number>();
+    const add = (reference: number, amount: number) => byReference.set(reference, (byReference.get(reference) ?? 1) * amount);
+    if (job.activity === "manufacturing" && job.materialEfficiency) add(REFERENCE_BLUEPRINT, 1 - job.materialEfficiency / 100);
+    for (const modifier of facilityMaterialModifiers(row, kind.activityID)) {
+      if (typeof modifier[0] === "number" && modifierMatchesProduct(modifier, productType)) add(positive(modifier[4]) ?? REFERENCE_FACILITY, modifier[0]);
+    }
+    return [...byReference].sort(([a], [b]) => a - b).map(([reference, amount]) => ({ reference, amount }));
   }
 
   /** The job's materials, through the facility's material modifiers (none of a facility that is not had). */

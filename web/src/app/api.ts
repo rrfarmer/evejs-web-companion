@@ -1170,6 +1170,8 @@ export interface IndustryJobRequest {
 export interface IndustryPreviewResult {
   /** The time's modifiers by reference and the work's time skills, as the page reckoned the time (bridge/industryJobReckoning.ts); null where it was not. */
   readonly timeModifiers?: readonly { readonly reference: number; readonly amount: number }[] | null;
+  /** The materials' modifiers by reference (JobReckoning.materialModifiers). */
+  readonly materialModifiers?: readonly { readonly reference: number; readonly amount: number }[] | null;
   readonly timeSkills?: readonly number[] | null;
   /** The work's required skills the pilot is short of (Job.validate MISSING_SKILL); null where not read. */
   readonly missingSkills?: readonly { readonly typeID: number; readonly level: number; readonly actual: number }[] | null;

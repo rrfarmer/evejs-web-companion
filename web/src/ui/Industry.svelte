@@ -290,6 +290,7 @@
   let reckonedRequiredSkills = $state.raw<IndustryPreviewResult["requiredSkills"]>(null);
   // The reckoned time's modifiers and time skills, for the duration's tooltip (TimeContainerTooltipPanel).
   let reckonedTimeModifiers = $state.raw<IndustryPreviewResult["timeModifiers"]>(null);
+  let reckonedMaterialModifiers = $state.raw<IndustryPreviewResult["materialModifiers"]>(null);
   let reckonedTimeSkills = $state.raw<IndustryPreviewResult["timeSkills"]>(null);
   /** What the job costs to start, as the preview reckoned it; null where it reckoned none. */
   let reckonedFee = $state<IndustryJobFee | null>(null);
@@ -451,7 +452,7 @@
     availableMaterials = null;
     previewMonitorID = null;
     reckonedSeconds = null;
-    reckonedTimeModifiers = null; reckonedTimeSkills = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null; reckonedMaterialModifiers = null;
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
@@ -491,7 +492,7 @@
     availableMaterials = null;
     previewMonitorID = null;
     reckonedSeconds = null;
-    reckonedTimeModifiers = null; reckonedTimeSkills = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null; reckonedMaterialModifiers = null;
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
@@ -565,6 +566,7 @@
       previewedAtTelling = tellingsAsAsked;
       reckonedSeconds = previewed.timeSeconds;
       reckonedTimeModifiers = previewed.timeModifiers ?? null; reckonedTimeSkills = previewed.timeSkills ?? null;
+      reckonedMaterialModifiers = previewed.materialModifiers ?? null;
       reckonedFee = previewed.fee;
       reckonedCost = previewed.costBreakdown ?? null;
       reckonedMissingSkills = previewed.missingSkills ?? null;
@@ -1283,6 +1285,62 @@
    * has GetPackagedVolume, BlueprintMixin has not), AddVolumeRow: UI/Common/Volume in grey, UI/Inventory/
    * ContainerCapacity of the packaged volume x quantity.
    */
+  /**
+   * materialGroups.MaterialGroups.DrawBigConnectorCircle: the MaterialGroupDashedCircle (radius RADIUS_CONNECTOR_LARGE
+   * 18, line 3, one segment a group) left of the centre by BIGCIRCLE_OFFSET 100 (its left at centre - 118, its top at
+   * the centre's y + 1 - 18); UpdateState(GetNumGroupsReady, IsAllGroupsReady): every segment at OPACITY_LINES 0.3 when
+   * all are ready, else a ready group's at OPACITY_SEGMENTINCOMPLETE 0.1 and the rest at 0.3, in COLOR_READY or
+   * COLOR_NOTREADY (IndustryLineTrace.GetLineColor); the 20 px icon Input/circleReady or circleNotReady; segments start
+   * at the bottom (t + pi / 2) and fade at their ends. Its LoadTooltipPanel -> MaterialGroupTooltipPanel (margin 8,
+   * two columns): each group - AddMaterialGroupRow (the 12 px group icon in COLOR_FRAME, its LABEL_BY_INDUSTRYGROUP
+   * caption, padded 5 below), its materials with a type by name as AddItemRow and 10 below, or UI/Industry/
+   * NoItemSelected; then AddPriceRow and AddVolumeRow of the totals (each material's average price and packaged volume
+   * x quantity) and AddJobModifierRows(MaterialModifier): ModifierMaterialCaption and each modifier's name and
+   * percentage. (The lines from the groups to the circle and on to the centre are not drawn.)
+   */
+  const GROUP_LABELS: Readonly<Record<number, readonly [string, string]>> = { 1: ["UI/Industry/GroupMineral", "Minerals"],
+    2: ["UI/Industry/GroupMaterial", "Materials"], 3: ["UI/Industry/GroupPI", "Planetary materials"], 4: ["UI/Industry/GroupSalvage", "Salvage"],
+    5: ["UI/Industry/GroupReaction", "Reaction materials"], 6: ["UI/Industry/GroupComponent", "Components"], 8: ["UI/Industry/GroupDecryptor", "Decryptors"],
+    9: ["UI/Industry/GroupDataInterface", "Data interfaces"], 10: ["UI/Industry/GroupDatacore", "Datacores"], 11: ["UI/Industry/GroupItem", "Items"],
+    12: ["UI/Industry/GroupDataInterface", "Data interfaces"], 13: ["UI/Industry/GroupOptionalItem", "Optional items"] };
+  const GROUP_TIP_WORDS = [...Object.values(GROUP_LABELS).map(([label]) => label), "UI/Industry/NoItemSelected", "UI/Industry/BlueprintMaterialEfficiency"];
+  onMount(() => { if (retail) flow.requestWords(GROUP_TIP_WORDS); });
+  const groupReadiness = $derived.by(() => {
+    const ready = inputGroups.groups.map((g) => g.id === 13 || g.lines.every((m) => m.have === null || !m.short));
+    return { ready, count: ready.filter(Boolean).length, all: ready.every(Boolean) };
+  });
+  const connectorSegments = $derived.by(() => {
+    const n = inputGroups.groups.length;
+    if (!n) return [];
+    const r = 16.5, step = (2 * Math.PI) / n, trim = n > 1 ? step * 0.12 : 0;
+    return Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * 2 * Math.PI + Math.PI / 2 + trim, b = a + step - 2 * trim;
+      const p = (t: number) => `${(18 + r * Math.cos(t)).toFixed(2)} ${(18 + r * Math.sin(t)).toFixed(2)}`;
+      const opacity = groupReadiness.all ? 0.3 : i < groupReadiness.count ? 0.1 : 0.3;
+      return { d: n === 1 ? `M ${p(a)} A ${r} ${r} 0 1 1 ${p(a + Math.PI)} A ${r} ${r} 0 1 1 ${p(a)}` : `M ${p(a)} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${p(b)}`, opacity };
+    });
+  });
+  let groupTip = $state<{ top: number; left: number } | null>(null);
+  let groupVolumes = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  function openGroupTip(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    groupTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    if (materialPrices === null) void flow.cfgAveragePrices().then((prices) => { materialPrices = prices; }).catch(() => {});
+    const wanted = [...new Set(inputGroups.groups.flatMap((g) => g.lines.map((m) => m.typeID)).filter((id) => id > 0 && !groupVolumes.has(id)))];
+    if (wanted.length) {
+      void Promise.all(wanted.map(async (id) => [id, await flow.typePackagedVolume(id).catch(() => null)] as const))
+        .then((pairs) => { groupVolumes = new Map([...groupVolumes, ...pairs]); });
+    }
+  }
+  const groupTipTotals = $derived.by(() => {
+    let price = 0, volume = 0;
+    for (const g of inputGroups.groups) for (const m of g.lines) {
+      if (!m.typeID) continue;
+      price += (materialPrices?.get(m.typeID) ?? 0) * m.need;
+      volume += (groupVolumes.get(m.typeID) ?? 0) * m.need;
+    }
+    return { price, volume };
+  });
   const OUTCOME_TIP_WORDS = ["UI/Common/Volume", "UI/Inventory/ContainerCapacity"];
   onMount(() => { if (retail) flow.requestWords(OUTCOME_TIP_WORDS); });
   let outcomeTip = $state<{ top: number; left: number } | null>(null);
@@ -1729,7 +1787,7 @@
     viewPanel = null;
     confirming = false;
     reckonedSeconds = null;
-    reckonedTimeModifiers = null; reckonedTimeSkills = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null; reckonedMaterialModifiers = null;
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
@@ -1834,6 +1892,43 @@
             </div>
           {/if}
         </div>
+        {#if startingBlueprint && inputGroups.groups.length}
+          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={openGroupTip} onmouseleave={() => (groupTip = null)}>
+            <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+              {#each connectorSegments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={groupReadiness.all ? "rgb(51, 114, 182)" : "rgb(255, 70, 0)"} stroke-opacity={segment.opacity} />{/each}
+            </svg>
+            <img alt="" src={`/client-res/ui/texture/classes/industry/input/${groupReadiness.all ? "circleready" : "circlenotready"}.png`} />
+          </div>
+          {#if groupTip}
+            <div class="ind-summary-tip ind-mat-tip ind-group-tip" role="tooltip" use:portal style:top={`${groupTip.top}px`} style:left={`${groupTip.left}px`} data-material-groups-tip>
+              {#each inputGroups.groups as g (g.id)}
+                {@const listed = g.lines.filter((m) => m.typeID > 0).sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID)))}
+                <span class="group" data-material-group={g.id}><img alt="" src={`/client-res/ui/texture/classes/industry/groups/${IND_GROUP_ICON[g.id]}.png`} />{summaryWord(GROUP_LABELS[g.id]?.[0] ?? "", {}, GROUP_LABELS[g.id]?.[1] ?? "")}</span>
+                {#if listed.length}
+                  {#each listed as m (m.typeID)}
+                    <span class="item"><span class="name"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} />{typeName(m.typeID)}</span>
+                      <span class="qty" style:color={m.short && m.have !== null ? "rgb(255, 70, 0)" : "rgb(51, 114, 182)"}>{m.have !== null ? m.have.toLocaleString("en-US") : "-"} / {m.need.toLocaleString("en-US")}</span></span>
+                  {/each}
+                  <span class="gap10"></span>
+                {:else}
+                  <span class="none">{industryWord("UI/Industry/NoItemSelected") || "No item selected"}</span>
+                {/if}
+              {/each}
+              <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-groups-price>{iskWithFractions(groupTipTotals.price)}</span></span>
+              <span class="price"><span class="grey">{industryWord("UI/Common/Volume") || "Volume"}</span><span data-groups-volume>{summaryWord("UI/Inventory/ContainerCapacity", { capacity: groupTipTotals.volume }, `${groupTipTotals.volume.toLocaleString("en-US")} m3`)}</span></span>
+              {#if reckonedMaterialModifiers?.length}
+                <p class="ind-tip-caption">{summaryWord("UI/Industry/ModifierMaterialCaption", {}, "Material modifiers")}</p>
+                <dl>
+                  {#each reckonedMaterialModifiers as modifier (modifier.reference)}
+                    {@const shown = modifierPercent(modifier.amount)}
+                    {@const name = modifier.reference === 1 ? ["UI/Industry/BlueprintMaterialEfficiency", "Blueprint material efficiency"] : MODIFIER_NAMES[modifier.reference] ?? ["", String(modifier.reference)]}
+                    <dt>{summaryWord(name[0]!, {}, name[1]!)}</dt><dd style:color={shown.color}>{shown.text}</dd>
+                  {/each}
+                </dl>
+              {/if}
+            </div>
+          {/if}
+        {/if}
         {#if viewPanel === "optional"}
           <div class="ind-cv-panel opt">
             <p>{industryWord("UI/Industry/SelectOptionalMaterial") || "Select optional material"}</p>
