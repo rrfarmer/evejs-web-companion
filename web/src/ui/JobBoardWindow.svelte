@@ -190,7 +190,13 @@
     for (const id of systems) flow.requestNames([{ kind: "system", id }]);
     if (hereSystem !== null && systems.length) flow.requestAutopilotJumps(hereSystem, systems);
   });
-  const goalInfo = (g: CorporationGoal): JobSortInfo => ({ key: `goal:${g.goalID}`, title: g.name, systemName: "", jumps: 0.5, expiry: g.due ?? null });
+  // CorporationGoal.get_closest_solar_system_id (_update_closest_location): the closest of the solar_system parameter's
+  // locations (get_closest_solarsystem_in_locations_from), none without one (0.5 jumps)
+  const goalInfo = (g: CorporationGoal): JobSortInfo => {
+    const locations = g.locations ?? [];
+    const system = locations.length && systemParents ? closestSolarSystem(hereSystem, locations, systemParents, (id) => (id === hereSystem ? 0 : $names.autopilotJumps?.[`${hereSystem}:${id}`] ?? null)) : null;
+    return { key: `goal:${g.goalID}`, title: g.name, systemName: systemName(system), jumps: !locations.length ? 0.5 : jumpsTo(system), expiry: g.due ?? null };
+  };
   // FreelanceJob.solar_system_id = _update_closest_solar_system: get_closest_solarsystem_in_locations_from(the pilot's
   // system, project.get_location_ids()) - the contribution method's location parameters' systems once committed (the
   // DeliverItem stations: NPC stations' systems from api.loadAgentPlaces; a structure's is not known here), else the
@@ -209,14 +215,15 @@
     return { key: `job:${j.project.projectID}`, title: j.project.name, systemName: systemName(system), jumps: system === null && !projectLocations(j).length ? 0.5 : jumpsTo(system), expiry: null };
   };
   $effect(() => {
-    if (tab !== "browse" || !board?.browse.length || placesAsked) return;
+    if (tab !== "browse" || !(board?.browse.length || goalLists.browse.some((g) => g.locations?.length)) || placesAsked) return;
     placesAsked = true;
     void api.loadStarMap().then((map) => { systemParents = new Map(map.systems.map((row) => [row[0], [row[6], row[5]] as const])); }).catch(() => {});
     void api.loadAgentPlaces().then((places) => { stationSystems = places?.stations ?? {}; }).catch(() => {});
   });
   $effect(() => {
-    if (tab !== "browse" || !systemParents || hereSystem === null || !board) return;
-    const systems = board.browse.flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!));
+    if (tab !== "browse" || !systemParents || hereSystem === null || (!board && !goalLists.browse.length)) return;
+    const systems = [...(board?.browse ?? []).flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!)),
+      ...goalLists.browse.flatMap((g) => locationSolarSystems(g.locations ?? [], systemParents!))];
     if (systems.length) flow.requestAutopilotJumps(hereSystem, systems.slice(0, 500));
   });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];

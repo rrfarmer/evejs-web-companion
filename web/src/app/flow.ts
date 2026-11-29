@@ -608,6 +608,9 @@ export interface CorporationGoal {
   readonly due: number | null; readonly careerPath: number | null; readonly methodID: string | null;
   readonly amountPerUnit: number | null; readonly participationLimit: number | null; readonly coverageLimit: number | null;
   readonly myProgress: number; readonly myUnclaimed: number;
+  /** The contribution method's solar_system parameter (CorporationGoal.get_location_ids): its systems, constellations
+   * and regions as the configuration's location matcher or sets hold them; empty for any. */
+  readonly locations: readonly number[];
 }
 export interface CorporationGoals {
   readonly active: readonly CorporationGoal[] | null; readonly inactive: readonly CorporationGoal[] | null;
@@ -23907,6 +23910,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
       return out;
     };
+    // The configuration's location parameter as goalConfiguration writes it: solar_system { match_value { sequential } }
+    // or { sets { systems: [{ solar_system | constellation | region: { sequential } }] } }, found wherever the method's
+    // own fields hold it
+    const goalLocations = (config: Record<string, unknown>): number[] => {
+      const out = new Set<number>();
+      const walk = (value: unknown, key: string | null): void => {
+        if (Array.isArray(value)) { for (const v of value) walk(v, key); return; }
+        if (!value || typeof value !== "object") return;
+        const o = value as Record<string, unknown>;
+        if ((key === "solar_system" || key === "constellation" || key === "region") && o.sequential !== undefined) { const id = int(o.sequential); if (id > 0) out.add(id); return; }
+        if (key === "solar_system" && o.match_value && typeof o.match_value === "object") { const id = int(record(o.match_value).sequential); if (id > 0) out.add(id); return; }
+        for (const [k, v] of Object.entries(o)) walk(v, k === "systems" ? key ?? "systems" : k);
+      };
+      walk(config, null);
+      return [...out];
+    };
     const goal = async (goalID: string): Promise<CorporationGoal | null> => {
       const a = await ask("eve_public.goal.api.GetRequest", { goal: { uuid: bytesFromUuid(goalID) } });
       if (a.statusCode !== 200) return null;
@@ -23925,6 +23944,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         participationLimit: g.unlimited !== undefined || g.limit === undefined ? null : int(g.limit),
         coverageLimit: g.contribution_unlimited !== undefined || g.contribution_limit === undefined ? null : int(g.contribution_limit),
         myProgress: int(s.progress), myUnclaimed: earnings.length ? int(record(record(earnings[0]).quantity).total) : 0,
+        locations: goalLocations(config),
       };
     };
     const canAuthor = (BigInt(online.corpRole ?? "0") & (1n | 1152921504606846976n)) !== 0n;
