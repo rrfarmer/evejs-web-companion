@@ -467,9 +467,8 @@ test("a pending recovery never holds a logout", async () => {
   assert.equal(out.response.status, 200, JSON.stringify(out.payload));
 });
 
-test("operation-owned drone recovery acknowledges an empty flight without an unrelated location sample", async () => {
+test("hosted drone recovery acknowledges an empty flight without an unrelated location sample", async () => {
   const { baseUrl } = await startTestServer({ botHost: {
-    operationForClaim: () => ({ operationID: "owned-operation", operationRole: "MINER" }),
     claimedBy: () => null, authorizesClaim: () => true, listAll: () => [],
     activeCharacterIDs: () => [], sampleAllVitals: async () => {}, stopAll: async () => {},
   } });
