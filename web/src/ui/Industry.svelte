@@ -1002,6 +1002,25 @@
       selectedJobIDs = new Set([jobID]);
     }
     lastSelectedJobID = jobID;
+    const first = shownJobs.find((job) => selectedJobIDs.has(job.jobID));
+    if (first) showJobInView(first);
+  }
+  /**
+   * OnScrollSelectionChange passes the first selected job to the window (industryWnd.OnJobSelected): a delivered,
+   * cancelled or reverted job (status above STATUS_COMPLETED) is made again as a new job (industrySvc.RecreateJob:
+   * its blueprint, activity, facility, runs and product), any other is the job itself with its blueprint
+   * (JobDataWithBlueprint); the view shows it, and the blueprint browser marks the blueprint and activity
+   * (UpdateBlueprintBrowserActivitySelected). The page has one draft for both, from the blueprint's own row; a
+   * blueprint the page does not list (RecreateJob's GetBlueprintType copy) leaves the view as it is.
+   */
+  function showJobInView(job: IndustryJobRow): void {
+    const blueprint = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
+    if (!blueprint || !job.activity) return;
+    startJobFor(blueprint);
+    chosenActivity = job.activity;
+    chosenFacilityID = job.facilityID;
+    chosenRuns = Math.max(1, job.runs);
+    if (job.productTypeID) chosenProductTypeID = job.productTypeID;
   }
   /** UpdateDeliverButtons: Deliver All Jobs shows while a listed job is ready, Deliver Selected while a selected one is. */
   const selectedReadyJobs = $derived(readyJobs.filter((job) => selectedJobIDs.has(job.jobID)));
