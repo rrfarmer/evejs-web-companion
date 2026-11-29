@@ -36,10 +36,16 @@ const { Ballpark, DSTLOCALBALLS } = require("./ballpark");
 
 /** Park.__init__: handled here, in Python on the client, rather than by the simulation. */
 const LOCAL_ACTIONS = new Set(["AddBalls", "AddBalls2", "RemoveBalls", "SetState", "RemoveBall", "TerminalPlayDestructionEffect"]);
-/** Applied at once and in order, without moving the simulation to the entry's tick. */
+/**
+ * Applied at once and in order, without moving the simulation to the entry's tick.
+ *
+ * OnDroneActivityChange is one too: the server queues it into the ballpark update with the drone's state
+ * (droneRuntime.js queueDroneGameplayEvent), and what michelle's Park does with it (1520) touches no ball.
+ */
 const NON_DESTINY_CRITICAL = new Set([
   "OnDamageStateChange", "OnSpecialFX", "OnFleetDamageStateChange", "OnShipStateUpdate", "OnSlimItemChange",
-  "OnDroneStateChange", "OnSovereigntyChanged", "OnDbuffUpdated", "OnClientControllerEvent", "OnDotVictimUpdated",
+  "OnDroneStateChange", "OnDroneActivityChange", "OnSovereigntyChanged", "OnDbuffUpdated", "OnClientControllerEvent",
+  "OnDotVictimUpdated",
 ]);
 
 /** destructionEffect/destructionType.py. */
@@ -489,6 +495,7 @@ class Park {
     if (funcName === "OnDamageStateChange" || funcName === "OnFleetDamageStateChange") this._damage(ballId(args[0]), args[1]);
     if (funcName === "OnSlimItemChange") this.slimItems.set(ballId(args[0]), fieldsOf(args[1]));
     if (funcName === "OnDroneStateChange") this.OnDroneStateChange(...items(args));
+    if (funcName === "OnDroneActivityChange") this.OnDroneActivityChange(...items(args));
   }
 
   /**
