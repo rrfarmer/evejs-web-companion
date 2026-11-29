@@ -890,6 +890,24 @@
    * Security, Facility, Output Location, Install Date, End Date; Deliver Selected / Deliver All Jobs at the bottom.
    */
   let jobStatus = $state<"active" | "running" | "ready" | "paused" | "history">("active");
+  /**
+   * The status combo's choice is kept (OnStatusCombo: settings.user.ui IndustryJobBrowserStatus, by browserJobs.py's
+   * own STATUS_* values; UpdateStatusCombo restores it, All Active Jobs by default). The activity combo's prefsKey=
+   * never reaches carbonui's Combo, which reads only 'prefskey', so its choice is not kept: All Activities on each open.
+   */
+  const JOB_STATUS_SETTING = { active: 2, running: 4, ready: 3, paused: 5, history: 1 } as const;
+  const jobStatusKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryJobBrowserStatus`);
+  $effect(() => {
+    let saved = NaN;
+    try { saved = Number(localStorage.getItem(jobStatusKey)); } catch { /* default */ }
+    const found = (Object.keys(JOB_STATUS_SETTING) as (keyof typeof JOB_STATUS_SETTING)[]).find((key) => JOB_STATUS_SETTING[key] === saved);
+    jobStatus = found ?? "active";
+  });
+  function saveJobStatus(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value as keyof typeof JOB_STATUS_SETTING;
+    if (!(value in JOB_STATUS_SETTING)) return;
+    try { localStorage.setItem(jobStatusKey, String(JOB_STATUS_SETTING[value])); } catch { /* keep it for the window */ }
+  }
   let jobActivity = $state<IndustryActivity | "">("");
   let jobFilter = $state("");
   const filteredJobs = $derived.by(() => $industry.jobs.filter((job) => {
@@ -1430,14 +1448,14 @@
   <section class="ind-jobs ind-jobs-client">
     <div class="ind-fac-top">
       <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
-      <select bind:value={jobStatus}>
+      <select bind:value={jobStatus} onchange={saveJobStatus} data-job-status>
         <option value="active">{industryWord("UI/Industry/StatusAllActiveJobs") || "All Active Jobs"}</option>
         <option value="running">{industryWord("UI/Industry/StatusInProgress") || "In Progress"}</option>
         <option value="ready">{industryWord("UI/Industry/StatusReady") || "Ready"}</option>
         <option value="paused">{industryWord("UI/Industry/StatusHalted") || "Halted"}</option>
         <option value="history">{industryWord("UI/Industry/StatusHistory") || "History"}</option>
       </select>
-      <select bind:value={jobActivity}>
+      <select bind:value={jobActivity} data-job-activity>
         <option value="">{industryWord("UI/Industry/AllActivities") || "All Activities"}</option>
         {#each CLIENT_ACTIVITIES as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
       </select>
