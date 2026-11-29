@@ -5,7 +5,9 @@
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import type { DungeonOpportunityIdentity } from "../bridge/dungeonJobs.ts";
 
-export interface JobBoardRequest { readonly n: number; readonly projectID: string | null; readonly corporationID: number | null; readonly page: "browse" | "active"; readonly dungeon?: DungeonOpportunityIdentity; readonly mercenaryOperationID?: string }
+export interface JobBoardRequest { readonly n: number; readonly projectID: string | null; readonly corporationID: number | null; readonly page: "browse" | "active"; readonly dungeon?: DungeonOpportunityIdentity; readonly mercenaryOperationID?: string;
+  /** open_browse_page(content_tag_id): the browse page filtered to the tag (FilteredPageController.set_content_tags). */
+  readonly contentTag?: string }
 const request = createSignal<JobBoardRequest | null>(null);
 let serial = 0;
 export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonlySignal(request);
@@ -14,6 +16,10 @@ export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonly
  * page where asked. */
 export function openJobBoard(projectID: string | null = null, corporationID: number | null = null, page: "browse" | "active" = "browse"): void {
   request.set({ n: ++serial, projectID, corporationID, page });
+}
+/** get_job_board_service().open_browse_page(content_tag_id): the browse page with the tag as its filter. */
+export function openJobBoardBrowse(contentTag: string): void {
+  request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", contentTag });
 }
 export function openDungeonJob(dungeon: DungeonOpportunityIdentity): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "active", dungeon });

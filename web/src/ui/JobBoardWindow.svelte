@@ -61,6 +61,8 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
+  import { agentMissionContentTags, checkContentTags, contributionContentTags } from "../bridge/jobBoardTags.ts";
+  import * as api from "../app/api.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
   let { store, flow, openCorporation, showAgents, onShowSystem, onShowMapBrowser }: {
@@ -113,7 +115,42 @@
   let operationID = $state<string | null>(null);
   let operationsRevision = $state(0);
   let completedPage = $state.raw<{ operation: MercenaryDenActivity; name: string; characterID: number } | null>(null);
-  const shownOperations = $derived(tab === "browse" ? operations ?? [] : []);
+  // The browse page's content tag filter (FilteredPageController.content_tag_ids; open_browse_page(content_tag_id) sets
+  // it), each job kept by check_content_tags against its kind's _get_content_tag_ids (bridge/jobBoardTags.ts). A filter
+  // chip per tag (PageFilters._update_filter_chips: ContentTagChip selected, its click removes the tag).
+  let contentTagFilter = $state.raw<readonly string[]>([]);
+  let tagInfo = $state.raw<Readonly<Record<string, { readonly title: number | null; readonly icon: string | null } | null>>>({});
+  let methodTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
+  let missionTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
+  const missionTagsAsked = new Set<number>();
+  let methodTagsAsked = false;
+  const filtering = $derived(tab === "browse" && contentTagFilter.length > 0);
+  const keep = (tags: readonly string[]) => !filtering || checkContentTags(contentTagFilter, tags);
+  const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
+  $effect(() => {
+    if (!contentTagFilter.length) return;
+    const ids = contentTagFilter.filter((id) => !(id in tagInfo));
+    if (ids.length) void api.loadContentTags(ids).then((got) => {
+      tagInfo = { ...tagInfo, ...got };
+      flow.requestWords(Object.values(got).flatMap((tag) => tag?.title ? ["#" + tag.title] : []));
+    }).catch(() => {});
+    if (!methodTagsAsked) {
+      methodTagsAsked = true;
+      void flow.freelanceCreation().then((creation) => { methodTags = new Map(creation.methods.map((m) => [m.name, m.contentTags])); }).catch(() => { methodTags = new Map(); });
+    }
+  });
+  $effect(() => {
+    if (!contentTagFilter.length) return;
+    for (const m of missions.browse) {
+      const id = m.missionID;
+      if (id === null || missionTagsAsked.has(id)) continue;
+      missionTagsAsked.add(id);
+      void api.loadClientMission(id).then((record) => { missionTags = new Map(missionTags).set(id, agentMissionContentTags(record)); })
+        .catch(() => { missionTags = new Map(missionTags).set(id, agentMissionContentTags(null)); });
+    }
+  });
+  const tagTitle = (id: string) => { const title = tagInfo[id]?.title; return (title ? word("#" + title) : "") || id; };
+  const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter(() => keep(["feature_mercenary_tactical_ops"])) : []);
   const completed = $derived(completedPage?.operation.id === operationID && completedPage?.characterID === $station.online?.characterID
     ? completedPage : null);
   const operationOpen = $derived(completed?.operation ?? operations?.find(operation => operation.id === operationID) ?? null);
@@ -143,7 +180,7 @@
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter((d) => !dailyExpired(d) && (!dailyDone(d) || dailyCanClaim(d))), active: own.filter((d) => d.current > 0 && !dailyDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "browse" ? dailyLists.browse : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method)))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
   let epic = $state<EpicArcsRead | null>(null), openArc = $state<number | null>(null);
@@ -157,7 +194,7 @@
     const arcs = epic?.arcs ?? [];
     return { browse: arcs.filter((a) => a.state === ARC_AVAILABLE || a.state === ARC_STARTED || a.replayable), active: arcs.filter((a) => a.state === ARC_STARTED) };
   });
-  const shownArcs = $derived(tab === "browse" ? epicLists.browse : tab === "active" ? epicLists.active : []);
+  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter(() => keep(["feature_epic_arcs"])) : tab === "active" ? epicLists.active : []);
   const arcOpen = $derived(openArc === null ? null : epic?.arcs.find((a) => a.epicArcID === openArc) ?? null);
   // The dungeons (features/dungeons: the combat anomalies', ore anomalies', ice belts', Homefront operations' and
   // cosmic signatures' providers, DungeonJob; a signature never in Browse): in
@@ -169,7 +206,7 @@
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
   const activeDungeons = $derived(dungeons.filter((d) => d.active || ("targetID" in d && d.kind !== "signature" && trackedDungeonIDs.has(dungeonJobID(d)))));
-  const shownDungeons = $derived(tab === "browse" ? dungeons.filter((d) => d.kind !== "signature" && (!("canBrowse" in d) || d.canBrowse)) : tab === "active" ? activeDungeons : []);
+  const shownDungeons = $derived(tab === "browse" ? dungeons.filter((d) => d.kind !== "signature" && (!("canBrowse" in d) || d.canBrowse) && keep((d.data?.contentTags ?? []).map((tag) => tag.id))) : tab === "active" ? activeDungeons : []);
   const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
   $effect(() => {
     void $trackedJobsChanged;
@@ -220,7 +257,7 @@
     const all = [...active, ...(goals?.inactive ?? [])];
     return { browse: active.filter(canContribute), active: active.filter((g) => g.myProgress > 0 && canContribute(g)), unclaimed: all.filter((g) => g.myUnclaimed > 0) };
   });
-  const shownGoals = $derived(tab === "browse" ? goalLists.browse : tab === "active" ? goalLists.active : goalLists.unclaimed);
+  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter((g) => keep(contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
   const goalOpen = $derived(openGoal === null ? null : [...(goals?.active ?? []), ...(goals?.inactive ?? [])].find((g) => g.goalID === openGoal) ?? null);
   // svelte-ignore state_referenced_locally
   const agentsStore = store.agents;
@@ -234,7 +271,7 @@
     return { browse: all.filter((m) => (m.missionState === 1 || m.missionState === 2) && !missionExpired(m)),
       active: all.filter(m => m.missionState === 2 || isAgentMissionTracked($station.online?.characterID ?? null, m)) };
   });
-  const shownMissions = $derived(tab === "browse" ? missions.browse : tab === "active" ? missions.active : []);
+  const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])) : tab === "active" ? missions.active : []);
   async function openMissionPage(agentID: number): Promise<void> { openMission = agentID; open = null; await flow.openMissionDetails(agentID); }
   onMount(() => {
     flow.requestWords(LABELS);
@@ -257,7 +294,7 @@
     });
     return () => { stop(); clearTimeout(dailyRefreshTimer); ++dailyRead; };
   });
-  const jobs = $derived(board ? (tab === "browse" ? board.browse : tab === "active" ? board.active : board.unclaimed) : []);
+  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))) : tab === "active" ? board.active : board.unclaimed) : []);
   const activeCount = $derived((board?.active.length ?? 0) + missions.active.length + goalLists.active.length + dailyLists.active.length + epicLists.active.length + activeDungeons.length + (militia === null ? 0 : 1));
   const shownMilitia = $derived(tab === "active" ? militia : null);
   const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length + dailyLists.unclaimed.length);
@@ -280,6 +317,8 @@
     }
     operationID = null;
     openDungeon = r.dungeon ?? null;
+    // open_browse_page(content_tag_id): the browse page's filter becomes the tag (set_page_arguments -> set_filters)
+    if (r.contentTag) contentTagFilter = [r.contentTag];
     if (r.projectID) { tab = "browse"; open = r.projectID; openCorp = r.corporationID; } else { tab = r.page; open = null; }
   });
   async function closeJob(p: FreelanceProject): Promise<void> {
@@ -339,6 +378,8 @@
           {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimAll()}>{word(O + "ClaimAll")}</button>{/if}
         </div>
       {/if}
+      {#if filtering}<div class="jb-chips">{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip" data-content-tag={tag}
+          onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}</div>{/if}
       {#if tab === "browse" && seasonVisible}
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
@@ -398,6 +439,8 @@
   .jb-goal { display: flex; flex-direction: column; height: 100%; }
   .jb-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
   .jb-hint { text-align: center; opacity: 0.65; }
+  .jb-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .jb-chip { border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.1); color: inherit; padding: 2px 8px; cursor: pointer; }
   .jb { position: relative; }
   .jb-notice { color: #d4534f; }
   .jb-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-left: 4px solid var(--theme-focus, #58a6dc); background: rgba(255, 255, 255, 0.04); }

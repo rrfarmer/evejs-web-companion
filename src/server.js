@@ -15462,6 +15462,21 @@ app.get("/api/client-data/asteroid-belts", requireAuth, async (req, res, next) =
   } catch (error) { next(error); }
 });
 
+// contentTags.fsdbinary: each asked tag's title message, type and eveicon texture (16 px), for the job board's filter
+// chips (ContentTagChip). ?ids=tag,tag (at most 32).
+app.get("/api/client-data/content-tags", requireAuth, async (req, res, next) => {
+  try {
+    const wanted = String((req.query && req.query.ids) || "").split(",").filter((id) => /^[a-z0-9_]+$/.test(id)).slice(0, 32);
+    const tags = await clientBuiltData.table("contentTags").catch(() => null);
+    const out = {};
+    for (const id of wanted) {
+      const tag = tags && tags[id];
+      out[id] = tag ? { title: tag.title ?? null, type: tag.contentTagType ?? null, icon: eveiconTexture(tag.icon) } : null;
+    }
+    res.json({ ok: true, available: tags !== null, tags: out });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/client-data/epic-arcs", requireAuth, async (req, res, next) => {
   try {
     const [table, tags] = await Promise.all([clientBuiltData.table("epicArcs"), clientBuiltData.table("contentTags").catch(() => null)]);

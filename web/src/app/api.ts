@@ -1819,6 +1819,13 @@ export async function loadMissionObjectives(agentID: number, options: ApiOptions
   return data.objective ?? null;
 }
 
+/** GET /api/client-data/content-tags?ids=: each content tag's title message, type and 16 px eveicon texture (null for one not found). */
+export async function loadContentTags(ids: readonly string[], options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly title: number | null; readonly type: string | null; readonly icon: string | null } | null>>> {
+  if (!ids.length) return {};
+  const data = await getJson(`/api/client-data/content-tags?ids=${ids.join(",")}`, options);
+  return data.tags && typeof data.tags === "object" && !Array.isArray(data.tags) ? data.tags as Record<string, { title: number | null; type: string | null; icon: string | null } | null> : {};
+}
+
 /** The retail client's own record of a mission; null when the BFF cannot read the client's data, or the client has no such mission. */
 export async function loadClientMission(missionID: number, options: ApiOptions = {}): Promise<JsonValue> {
   const data = await getJson(`/api/client-data/missions/${missionID}`, options);

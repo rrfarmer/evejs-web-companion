@@ -7,7 +7,7 @@ import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from ".
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
 import { typePictureUrl } from "../ui/typeIcons.ts";
-import { openJobBoard } from "../ui/jobBoardRequests.ts";
+import { openJobBoardBrowse } from "../ui/jobBoardRequests.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
@@ -273,7 +273,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   };
   const miningJobInfo = document.createElement("div"), miningLedgerInfo = document.createElement("div");
   miningJobInfo.className = miningLedgerInfo.className = "star-map-ore-cta";
-  const miningJobs = panelButton("opportunities_board", () => openJobBoard());
+  const miningJobs = panelButton("opportunities_board", () => openJobBoardBrowse("activity_mining"));
   miningJobs.button.dataset.orePanel = "jobs";
   const miningLedger = panelButton("mining", () => openLedger());
   miningLedger.button.dataset.orePanel = "ledger";
