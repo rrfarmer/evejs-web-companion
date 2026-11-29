@@ -1377,24 +1377,10 @@
   const openContractRow = $derived($contracts.detail?.contract ?? null);
 
   /**
-   * Can the open contract be taken on?
-   *
-   * Decided from WHERE it came from, never from a guess at who this character
-   * is: the board holds contracts anyone may take, and the offered-to-you list
-   * holds the ones reserved for this character. A contract reached from
-   * "waiting" or "taken on" is the player's own business and gets no button.
-   * The server guards this too — it refuses a contract you may not accept, and
-   * your own unassigned one outright — so this decides only what to OFFER,
-   * never what is allowed.
+   * Can the open contract be taken on? As contractsDetailsWnd decides it: Accept is among its buttons (outstanding,
+   * unexpired, and not the pilot's own unless it is assigned to the pilot - contractDetailsButtons), wherever the
+   * contract was opened from (the board, a search, a link, the history). The server guards this too.
    */
-  const canAccept = $derived(
-    openContractRow !== null &&
-      openContractRow.status === CONTRACT_STATUS_OUTSTANDING &&
-      openContractRow.acceptorID === null &&
-      [...$contracts.browse, ...$contracts.assigned].some(
-        (row) => row.contractID === openContractRow.contractID,
-      ),
-  );
 
   /**
    * The details window's buttons (contractsDetailsWnd.py Init's AddButton calls by status and party, Close last), in the
@@ -1417,6 +1403,7 @@
       isContractMgr: false,
     }, wallclockFiletime(buttonClock));
   });
+  const canAccept = $derived(openContractRow !== null && detailButtons.includes("accept"));
   const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems", "placeBid"]);
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
