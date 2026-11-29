@@ -42944,7 +42944,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const available = kept && said !== null && said.monitorID === monitored.monitorID ? said.available : monitored.available;
       // (An invention's empty optional place is nothing taken, and is not listed.)
       const listed = own?.materials ? Object.fromEntries(Object.entries(own.materials).filter(([name]) => name !== NO_OPTIONAL_MATERIAL)) : null;
-      return { available, timeSeconds: own?.timeSeconds ?? null, fee: own?.fee ?? null, materials: listed, monitorID: monitored.monitorID, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null };
+      return { available, timeSeconds: own?.timeSeconds ?? null, fee: own?.fee ?? null, materials: listed, monitorID: monitored.monitorID, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, costBreakdown: own?.costBreakdown ?? null };
     },
     async estimateIndustryJob(request) {
       const own = await reckonedHere(request);

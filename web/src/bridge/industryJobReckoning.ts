@@ -229,12 +229,39 @@ export interface JobReckoning {
   readonly timeModifiers: readonly TimeModifierRow[] | null;
   /** JobMixin.GetTimeSkillTypes: the work's time skills, then a manufacturing job's required skills with a time per level. */
   readonly timeSkills: readonly number[] | null;
+  /** What the job costs to start, as the cost's tooltip lays it out (CostContainerTooltipPanel); null where the fee was not reckoned. */
+  readonly costBreakdown?: JobCostBreakdown | null;
+}
+
+/**
+ * CostContainerTooltipPanel's figures: the base (base_cost, rounded), the share of the estimated item value a copy or an
+ * invention is of (industry.COST_PERCENTAGE), the facility's system cost index for the work, the cost's multiplying
+ * modifiers by reference (GetModifiers(CostModifier) not additive, SYSTEM and CLONE_STATE left out: the blueprint
+ * type's multiplier, the facility's, the faction's where it is not 1), the gross cost (GetCostWithoutAlphaTax), the
+ * facility's tax rate and tax, an alpha clone's tax (base_cost x (CLONE_STATE_INDUSTRY_TAX - 1)), the SCC's ratio and
+ * surcharge, the security tax and what it all comes to.
+ */
+export interface JobCostBreakdown {
+  readonly base: number;
+  readonly costPercentage: number | null;
+  readonly systemIndex: number;
+  readonly modifiers: readonly TimeModifierRow[];
+  readonly gross: number;
+  readonly taxRate: number | null;
+  readonly tax: number;
+  readonly alphaTax: number | null;
+  readonly sccRatio: number;
+  readonly sccSurcharge: number;
+  readonly securityTax: number;
+  readonly total: number;
 }
 
 /** One reference's time modifier: its amount (1 is none; GetAsPercentage is (amount - 1) x 100). */
 export interface TimeModifierRow { readonly reference: number; readonly amount: number }
 /** industry.Reference. */
-export const REFERENCE_BLUEPRINT = 1, REFERENCE_FACILITY = 5, REFERENCE_SKILLS = 6;
+export const REFERENCE_BLUEPRINT = 1, REFERENCE_FACILITY = 5, REFERENCE_SKILLS = 6, REFERENCE_FACTION = 9, REFERENCE_SYSTEM = 4;
+/** industry.COST_PERCENTAGE, clonegrade.CLONE_STATE_INDUSTRY_TAX and industry.SCC_SURCHARGE_RATE (industryReckonings.mjs keeps them too). */
+const COST_PERCENTAGE = 0.02, ALPHA_INDUSTRY_TAX = 1.0025, SCC_SURCHARGE_RATE = 0.04;
 /** GetTimeSkillTypes' own skills: Industry 3380, Advanced Industry 3388, Science 3402, Research 3403, Metallurgy 3409. */
 const TIME_SKILLS: Readonly<Record<JobActivity, readonly number[]>> = Object.freeze({
   manufacturing: [3380, 3388], copying: [3402, 3388], research_time: [3403, 3388], research_material: [3409, 3388],
@@ -447,7 +474,47 @@ export function createJobReckoner(reads: JobReckoningReads) {
     const securities = systemID === null ? null : await orNone(() => reads.security([systemID]));
     const security = securities === null || systemID === null ? null : securities[systemID] ?? null;
     const fee = feeOf(job.activity, based, { cost, tax, sccTaxModifier: charges.sccTaxModifier, security });
-    return { timeSeconds, timeModifiers, timeSkills, materials, cost, tax, fee, licensedRuns, mostRuns };
+    // The tooltip's parts: the base and the gross by the same reckoning, the first through no modifier, the second
+    // through all but an alpha clone's.
+    let costBreakdown: JobCostBreakdown | null = null;
+    const neutral = { blueprintAmount: null, alpha: false, faction: 1, system: 0, facilityModifiers: [] as FacilityModifier[], productType };
+    const baseCost = fee === null ? null : costOf(job.activity, based, neutral);
+    const gross = fee === null || multipliers === null ? null : costOf(job.activity, based, {
+      blueprintAmount: multiplier === undefined ? null : multiplier, alpha: false, faction, system,
+      facilityModifiers: facilityCostModifiers(row, kind.activityID), productType,
+    });
+    if (fee !== null && baseCost !== null && gross !== null && charges.sccTaxModifier !== null) {
+      const byReference = new Map<number, number>();
+      const add = (reference: number, amount: number) => byReference.set(reference, (byReference.get(reference) ?? 1) * amount);
+      if (multiplier !== undefined) add(REFERENCE_BLUEPRINT, multiplier);
+      if (faction !== null && faction !== 1) add(REFERENCE_FACTION, faction);
+      // FacilityMixin.GetCostIndex: the facility's SYSTEM modifier for the work (globalModifiers' system where it is not
+      // 0 or 1, or the activity's own modifier of that reference), 0 where it has none; _FilterModifiers leaves it out
+      // of the cost's modifiers.
+      let systemIndex = system !== null && system !== 0 && system !== 1 ? system : 0;
+      for (const modifier of facilityCostModifiers(row, kind.activityID)) {
+        if (typeof modifier[0] !== "number" || !modifierMatchesProduct(modifier, productType)) continue;
+        const reference = positive(modifier[4]) ?? REFERENCE_FACILITY;
+        if (reference === REFERENCE_SYSTEM) systemIndex = modifier[0];
+        else add(reference, modifier[0]);
+      }
+      const research = job.activity === "research_time" || job.activity === "research_material";
+      costBreakdown = {
+        base: baseCost,
+        costPercentage: job.activity === "copying" || job.activity === "invention" ? COST_PERCENTAGE : null,
+        systemIndex,
+        modifiers: [...byReference].sort(([a], [b]) => a - b).map(([reference, amount]) => ({ reference, amount })),
+        gross,
+        taxRate: facilityTaxRate(row, serviceOf(job.activity, kind.activityID, madeType)),
+        tax: fee.tax,
+        alphaTax: cloneGrade === 0 ? baseCost * (ALPHA_INDUSTRY_TAX - 1) : null,
+        sccRatio: Math.max(0, SCC_SURCHARGE_RATE * charges.sccTaxModifier) * (research ? 0.5 : 1),
+        sccSurcharge: fee.sccSurcharge,
+        securityTax: fee.securityTax,
+        total: fee.total,
+      };
+    }
+    return { timeSeconds, timeModifiers, timeSkills, materials, cost, tax, fee, licensedRuns, mostRuns, costBreakdown };
   }
 
   /** The service a structure would do the work by, as the client's activity asks for it (activity.py 54 to 57). */

@@ -284,6 +284,8 @@
   const placeHas = $derived(placeHasNow(availableMaterials, previewMonitorID, previewedAtTelling, $industry.materialsSaid));
   /** The seconds the job will take, as the preview reckoned them; null where it reckoned none. */
   let reckonedSeconds = $state<number | null>(null);
+  // The reckoned fee's parts, for the cost's tooltip (CostContainerTooltipPanel).
+  let reckonedCost = $state.raw<IndustryPreviewResult["costBreakdown"]>(null);
   // The reckoned time's modifiers and time skills, for the duration's tooltip (TimeContainerTooltipPanel).
   let reckonedTimeModifiers = $state.raw<IndustryPreviewResult["timeModifiers"]>(null);
   let reckonedTimeSkills = $state.raw<IndustryPreviewResult["timeSkills"]>(null);
@@ -449,6 +451,7 @@
     reckonedSeconds = null;
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
+    reckonedCost = null;
     reckonedMaterials = null;
     chosenRuns = 1;
     chosenLicensedRuns = mostLicensedRuns(blueprint);
@@ -486,6 +489,7 @@
     reckonedSeconds = null;
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
+    reckonedCost = null;
     reckonedMaterials = null;
     confirming = false;
   }
@@ -556,6 +560,7 @@
       reckonedSeconds = previewed.timeSeconds;
       reckonedTimeModifiers = previewed.timeModifiers ?? null; reckonedTimeSkills = previewed.timeSkills ?? null;
       reckonedFee = previewed.fee;
+      reckonedCost = previewed.costBreakdown ?? null;
       reckonedMaterials = previewed.materials;
       confirming = true;
     });
@@ -1384,6 +1389,90 @@
     const skills = shownTimeSkills ?? [];
     if (skills.length) void flow.industrySkillBars(skills).then((bars) => { timeTipBars = bars; }).catch(() => {});
   }
+  /**
+   * The job cost's tooltip (CostContainer.LoadTooltipPanel, CostContainerTooltipPanel; three columns: name, percentage,
+   * amount). GetHeaderAndAbbreviation: manufacturing UI/Industry/EstimatedItemValue (numRuns) with PercentageOfEIV, a
+   * research ProcessTimeValue with PercentageOfPTV, a copy or an invention HeaderPercentageOfEIV with PercentageOfPEIV
+   * (and above it the estimated item value, the base over COST_PERCENTAGE, with the share '%.1f%%' as PercentageOfEIV),
+   * any other BaseItemCost. Then the base, 10 down the JobGrossCost band (white at 0.1), the system cost index ('%.2f%%')
+   * and its share of the base; where the cost has multiplying modifiers, 14 down CostBonuses (the index's share times
+   * their product less one; GetAmountTextAndColor: + and DANGER_RED above 0, SUCCESS_GREEN below) and each modifier
+   * 20 in, in its colour; 14 down TotalJobGrossCost (FmtISK to 1 place, HIGHLIGHT); the Taxes band; FacilityTax ('+%.2f%%'
+   * in DANGER_RED), AlphaCloneTax, SccSurcharge and IndustrySecurityTax where there are any, each with its share;
+   * TotalTaxes; and the JobCost band (SMOKE_BLUE) with the total, large and bold.
+   */
+  const COST_WORDS = ["UI/Industry/EstimatedItemValue", "UI/Industry/PercentageOfEIV", "UI/Industry/ProcessTimeValue", "UI/Industry/PercentageOfPTV",
+    "UI/Industry/HeaderPercentageOfEIV", "UI/Industry/PercentageOfPEIV", "UI/Industry/BaseItemCost", "UI/Industry/JobGrossCost", "UI/Industry/SystemCostIndex",
+    "UI/Industry/CostBonuses", "UI/Industry/TotalJobGrossCost", "UI/Industry/Taxes", "UI/Industry/FacilityTax", "UI/Industry/AlphaCloneTax",
+    "UI/Industry/SccSurcharge", "UI/Industry/IndustrySecurityTax", "UI/Industry/TotalTaxes", "UI/Industry/BlueprintCostModifier"];
+  onMount(() => { if (retail) flow.requestWords(COST_WORDS); });
+  let costTip = $state<{ top: number; left: number } | null>(null);
+  function openCostTip(event: MouseEvent): void {
+    if (!startingBlueprint || !reckonedCost) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    costTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+  }
+  type CostLine = { kind: "row" | "band" | "total" | "gap"; left?: string; mid?: string; right?: string; color?: string; indent?: boolean; height?: number; strong?: boolean };
+  const RED = "#ff454b", GREEN = "#8dc169";
+  function signedIsk(amount: number): { text: string; color: string | undefined } {
+    const text = formatIsk(String(Math.round(Math.abs(amount)) * Math.sign(amount)));
+    return amount > 0 ? { text: `+${text}`, color: RED } : amount < 0 ? { text, color: GREEN } : { text, color: undefined };
+  }
+  const costLines = $derived.by((): CostLine[] => {
+    const c = reckonedCost;
+    if (!c || !chosenActivity) return [];
+    const activity = chosenActivity;
+    const [header, abbr] = activity === "manufacturing" ? [summaryWord("UI/Industry/EstimatedItemValue", { numRuns: chosenRuns }, `Estimated item value (${chosenRuns} runs)`), "UI/Industry/PercentageOfEIV"]
+      : activity === "research_time" || activity === "research_material" ? [summaryWord("UI/Industry/ProcessTimeValue", {}, "Process time value"), "UI/Industry/PercentageOfPTV"]
+        : activity === "copying" || activity === "invention" ? [summaryWord("UI/Industry/HeaderPercentageOfEIV", {}, "Percentage of estimated item value"), "UI/Industry/PercentageOfPEIV"]
+          : [summaryWord("UI/Industry/BaseItemCost", {}, "Base item cost"), ""];
+    const share = (percentage: string) => (abbr ? summaryWord(abbr, { percentage, startColorTag: "" }, percentage) : percentage);
+    const out: CostLine[] = [];
+    let percText = "";
+    if (c.costPercentage) {
+      percText = summaryWord("UI/Industry/PercentageOfEIV", { percentage: `${(c.costPercentage * 100).toFixed(1)}%`, startColorTag: "" }, `${(c.costPercentage * 100).toFixed(1)}%`);
+      out.push({ kind: "row", left: summaryWord("UI/Industry/EstimatedItemValue", { numRuns: chosenRuns }, "Estimated item value"), right: formatIsk(String(Math.round(c.base / c.costPercentage))) }, { kind: "gap", height: 10 });
+    }
+    out.push({ kind: "row", left: header, mid: percText, right: formatIsk(String(c.base)) }, { kind: "gap", height: 10 });
+    out.push({ kind: "band", left: summaryWord("UI/Industry/JobGrossCost", {}, "Job gross cost") }, { kind: "gap", height: 10 });
+    const indexCost = c.systemIndex * c.base;
+    out.push({ kind: "row", left: summaryWord("UI/Industry/SystemCostIndex", {}, "System cost index"), mid: share(`${(c.systemIndex * 100).toFixed(2)}%`), right: formatIsk(String(Math.round(indexCost))) });
+    if (c.modifiers.length) {
+      const product = c.modifiers.reduce((all, modifier) => all * modifier.amount, 1);
+      const bonus = signedIsk(indexCost * (product - 1));
+      out.push({ kind: "gap", height: 14 }, { kind: "row", left: summaryWord("UI/Industry/CostBonuses", {}, "Cost bonuses"), right: bonus.text, color: bonus.color });
+      for (const modifier of c.modifiers) {
+        const shown = modifierPercent(modifier.amount);
+        const name = modifier.reference === 1 ? ["UI/Industry/BlueprintCostModifier", "Blueprint cost modifier"] as const : MODIFIER_NAMES[modifier.reference] ?? ["", String(modifier.reference)] as const;
+        out.push({ kind: "row", left: summaryWord(name[0], {}, name[1]), mid: shown.text, color: shown.color, indent: true }, { kind: "gap", height: 2 });
+      }
+    }
+    out.push({ kind: "gap", height: 14 }, { kind: "row", left: summaryWord("UI/Industry/TotalJobGrossCost", {}, "Total job gross cost"), right: formatIsk(c.gross.toFixed(1)), strong: true });
+    out.push({ kind: "gap", height: 10 }, { kind: "band", left: summaryWord("UI/Industry/Taxes", {}, "Taxes") }, { kind: "gap", height: 10 });
+    let taxes = c.tax;
+    if (c.taxRate) {
+      const amount = signedIsk(c.tax);
+      out.push({ kind: "row", left: summaryWord("UI/Industry/FacilityTax", {}, "Facility tax"), mid: share(`+${(c.taxRate * 100).toFixed(2)}%`), right: amount.text, color: amount.color }, { kind: "gap", height: 10 });
+    }
+    if (c.alphaTax !== null) {
+      taxes += c.alphaTax;
+      const amount = signedIsk(c.alphaTax);
+      out.push({ kind: "row", left: summaryWord("UI/Industry/AlphaCloneTax", {}, "Alpha clone tax"), mid: share("+0.25%"), right: amount.text, color: amount.color }, { kind: "gap", height: 10 });
+    }
+    if (c.sccSurcharge) {
+      taxes += c.sccSurcharge;
+      const amount = signedIsk(c.sccSurcharge);
+      out.push({ kind: "row", left: summaryWord("UI/Industry/SccSurcharge", {}, "SCC surcharge"), mid: share(`+${(c.sccRatio * 100).toFixed(2)}%`), right: amount.text, color: amount.color }, { kind: "gap", height: 10 });
+    }
+    if (c.securityTax) {
+      taxes += c.securityTax;
+      const amount = signedIsk(c.securityTax);
+      out.push({ kind: "row", left: summaryWord("UI/Industry/IndustrySecurityTax", {}, "Industry security tax"), mid: share("+5.00%"), right: amount.text, color: amount.color }, { kind: "gap", height: 10 });
+    }
+    out.push({ kind: "row", left: summaryWord("UI/Industry/TotalTaxes", {}, "Total taxes"), right: formatIsk(String(Math.round(taxes))), strong: true }, { kind: "gap", height: 6 });
+    out.push({ kind: "total", left: industryWord("UI/Industry/JobCost") || "Job Cost", right: formatIsk(String(c.total)) });
+    return out;
+  });
   function modifierPercent(amount: number): { text: string; color: string } {
     const percent = (amount - 1) * 100;
     const text = `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
@@ -1410,6 +1499,7 @@
     reckonedSeconds = null;
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
+    reckonedCost = null;
     reckonedMaterials = null;
     if (!cannotAsk) askToConfirm();
   }
@@ -1573,7 +1663,17 @@
                 {/if}
               </div>
             {/if}
-            <div><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            <div role="group" data-job-cost onmouseenter={openCostTip} onmouseleave={() => (costTip = null)}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            {#if costTip && costLines.length}
+              <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip>
+                {#each costLines as line, at (at)}
+                  {#if line.kind === "gap"}<span class="gap" style:height={`${line.height}px`}></span>
+                  {:else if line.kind === "band"}<span class="band" data-cost-band>{line.left}</span>
+                  {:else if line.kind === "total"}<span class="total" data-cost-total><span>{line.left}</span><b>{line.right}</b></span>
+                  {:else}<span class="row" class:indent={line.indent} class:strong={line.strong} style:color={line.color} data-cost-row><span>{line.left}</span><span class="mid">{line.mid ?? ""}</span><span class="amt">{line.right ?? ""}</span></span>{/if}
+                {/each}
+              </div>
+            {/if}
           </div>
         </div>
         <div class="ind-cv-circle"><span class="border"></span></div>

@@ -6043,6 +6043,16 @@
   :global(.ind-time-tip dl) { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 2px; margin: 0 0 6px; }
   :global(.ind-time-tip dt), :global(.ind-time-tip dd) { margin: 0; }
   :global(.ind-time-tip dd) { text-align: right; }
+  /* CostContainerTooltipPanel: rows of name, share and amount (labels 4 in, the share 10 either side); the bands white at 0.1 and, for the total, SMOKE_BLUE with the total large and bold. */
+  :global(.ind-cost-tip) { width: auto; min-width: 300px; max-width: 420px; display: flex; flex-direction: column; }
+  :global(.ind-cost-tip .row) { display: grid; grid-template-columns: 1fr auto auto; padding: 0 4px 1px; }
+  :global(.ind-cost-tip .row .mid) { padding: 0 10px; }
+  :global(.ind-cost-tip .row.indent) { padding-left: 20px; }
+  :global(.ind-cost-tip .row.strong) { color: #fff; font-weight: 600; }
+  :global(.ind-cost-tip .gap) { display: block; }
+  :global(.ind-cost-tip .band) { display: block; padding: 5px 4px; background: rgba(255, 255, 255, 0.1); }
+  :global(.ind-cost-tip .total) { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; padding: 6px 4px; background: rgba(66, 94, 120, 0.85); }
+  :global(.ind-cost-tip .total b) { font-size: 18px; }
   .fly-windows :global(.ind-js-acts) { position: absolute; left: 50%; top: 50%; width: 248px; height: 38px; margin: -19px 0 0 -124px; display: flex; }
   .fly-windows :global(.ind-js-acts button) { flex: 1; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1); margin-left: -1px; padding: 0; cursor: pointer; }
