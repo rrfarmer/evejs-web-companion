@@ -13,6 +13,8 @@
   // would make a player check every other number by hand.
   import { onMount } from "svelte";
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import CorpLogo from "./CorpLogo.svelte";
   import InfoFreelanceProjects from "./InfoFreelanceProjects.svelte";
   import InfoNpcCorporationStations from "./InfoNpcCorporationStations.svelte";
@@ -207,6 +209,21 @@
     else flow.requestIndustryBlueprintPreview(typeID, footerFacts?.categoryID !== 34);
     onOpenIndustry?.();
   }
+  /**
+   * The header icon of a blueprint (infoContentBase's main icon is an ItemIcon, loaded with the item's copy state):
+   * evePhotosvc.GetIconByType's BP_ORIGINAL / BP_COPY / BP_REACTION frame (ui/blueprintIconStyle.ts). The copy state is
+   * the held blueprint's (store.industry's rows, then the hangar's blueprintCopy) for an item; a type alone is an original.
+   */
+  const pilotIndustry = pilotStore.industry;
+  const pilotInventory = pilotStore.inventory;
+  const headBlueprintStyle = $derived.by(() => {
+    if (headFacts === null || headFacts.typeID !== typeID || $subject?.kind !== "type") return null;
+    const itemID = $subject.itemID;
+    const held = itemID ? $pilotIndustry.blueprints.find((row) => row.itemID === itemID) : undefined;
+    const row = itemID ? $pilotInventory.hangar.rows.find((r) => r.itemID === itemID) : undefined;
+    const copy = $subject.blueprintCopy === true || (held ? !held.original : row?.blueprintCopy === true);
+    return blueprintIconStyle(headFacts.categoryID, headFacts.groupID, copy);
+  });
   const headTech = $derived(headFacts !== null && headFacts.typeID === typeID ? techLevelIcon(headFacts.metaGroupID) : null);
   // 3698585 type group 1408: Custom gate 1 (unpublished) and Ansiblex Jump Bridge.
   const jumpBridge = $derived(typeID === 35837 || typeID === 35841);
@@ -1477,12 +1494,14 @@
         <TypeIcon typeID={null} name={title} size="lg" imageUrl={clientTexture(`res:/UI/Texture/Medals/Ranks/${$subject.factionID}_${$subject.rank}.png`)} />
       {:else}
       <span class="info-head-icon">
+      {#if headBlueprintStyle && typeID !== null}<BlueprintIcon {typeID} name={title} size="lg" style={headBlueprintStyle} />{:else}
       <TypeIcon
         {typeID}
         name={title}
         size="lg"
         imageUrl={$subject.kind === "faction" ? ownerLogoUrl($subject.factionID) : $subject.kind === "corporation" ? ownerLogoUrl($subject.corporationID) : $subject.kind === "alliance" ? ownerLogoUrl($subject.allianceID) : null}
         fallbackText={corporationRead?.info.tickerName || allianceRead?.shortName || ($subject.kind === "faction" || $subject.kind === "character" ? null : abbreviate(title))} />
+      {/if}
       {#if headTech}<img class="info-head-tech" alt="" title={headTech.hint} src={clientTexture(headTech.path)} />{/if}
       </span>
       {/if}

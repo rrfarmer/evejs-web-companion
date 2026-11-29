@@ -1516,7 +1516,8 @@
   });
   function clickOutcome(): void {
     if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
-    showInfo({ kind: "type", typeID: outcome.typeID });
+    // GetBpData: a blueprint product's copy (copying and invention make copies), passed as abstractinfo.
+    showInfo(chosenActivity === "copying" || chosenActivity === "invention" ? { kind: "type", typeID: outcome.typeID, blueprintCopy: true } : { kind: "type", typeID: outcome.typeID });
     void playUiEvent("ui_button_soft4_play");
   }
   async function openOutcomeMenu(event: MouseEvent): Promise<void> {
