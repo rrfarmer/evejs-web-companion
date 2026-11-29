@@ -877,7 +877,7 @@
     const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void; lines?: string[]; dot?: { text: string; color: string } }[] = [];
     rows.push({ key: "info", label: listWord("UI/Contracts/ContractsWindow/InfoByIssuer", "Info by Issuer"),
       value: c.title ? listWord("UI/Contracts/ContractsWindow/ContractDescription", c.title, { description: c.title }) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)"), color: "#999999" });
-    rows.push({ key: "type", label: listWord("UI/Common/Type", "Type"), value: contractTypeLabel(c.type) });
+    rows.push({ key: "type", label: listWord("UI/Common/Type", "Type"), value: clientTypeText(c.type) });
     const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
     rows.push({ key: "issuer", label: listWord("UI/Contracts/ContractsWindow/IssuedBy", "Issued By"), value: ownerName(issuerID),
       link: () => showInfo(c.forCorp ? { kind: "corporation", corporationID: issuerID } : { kind: "character", characterID: issuerID }) });
@@ -895,7 +895,7 @@
       rows.push({ key: "contractor", label: listWord("UI/Contracts/ContractsWindow/Contractor", "Contractor"), value: ownerName(acceptor),
         link: () => showInfo(acceptor === myCorp ? { kind: "corporation", corporationID: acceptor } : { kind: "character", characterID: acceptor }) });
     }
-    rows.push({ key: "status", label: listWord("UI/Contracts/ContractsWindow/Status", "Status"), value: contractStatusLabel(c.status),
+    rows.push({ key: "status", label: listWord("UI/Contracts/ContractsWindow/Status", "Status"), value: clientStatusText(c.status),
       bold: c.status === 7, color: c.status === 7 ? "#ff0000" : undefined });
     const lines: string[] = [];
     if (c.startStationID && hereStation !== null && c.startStationID === hereStation) lines.push(listWord("UI/Generic/CurrentStation", "Current Station"));
@@ -1088,6 +1088,33 @@
       }
     }
     return rows;
+  });
+  /**
+   * contractsDetailsWnd.ContractDetailsWindow.Init's top: ContractDraggableIcon (64 x 64 at 0, 11) of GetContractIcon(type)
+   * (res:/ui/Texture/WindowIcons/contracts, contractItemExchange, contractAuction, contractCourier) and an EveLabelLarge
+   * 70 in of UI/Contracts/ContractsService/ContractTitleAndType (contractscommon.GetContractTitle, GetContractTypeText).
+   */
+  /** contractscommon.GetContractTypeText and GetContractStatusText: the client's words for a kind and a status (the page's own where unread). */
+  const TYPE_WORDS: Readonly<Record<number, string>> = { 1: "UI/Contracts/ContractsWindow/ItemExchange", 2: "UI/Contracts/ContractsWindow/Auction", 3: "UI/Contracts/ContractsWindow/Courier", 4: "UI/Contracts/ContractsWindow/Loan" };
+  const STATUS_WORDS: Readonly<Record<number, string>> = { 0: "UI/Contracts/ContractsWindow/Outstanding", 1: "UI/Contracts/ContractsWindow/InProgress",
+    2: "UI/Contracts/ContractsWindow/ItemsNotYetClaimed", 3: "UI/Contracts/ContractsWindow/UnclaimedBySeller", 4: "UI/Contracts/ContractsWindow/Finished",
+    5: "UI/Contracts/ContractsWindow/Cancelled", 6: "UI/Contracts/ContractsWindow/Rejected", 7: "UI/Contracts/ContractsWindow/Failed",
+    8: "UI/Contracts/ContractsWindow/Deleted", 9: "UI/Contracts/ContractsWindow/Reversal" };
+  $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/ContractTitleAndType", ...Object.values(TYPE_WORDS), ...Object.values(STATUS_WORDS), "UI/Contracts/ContractsWindow/QuestionMark", "UI/Common/Unknown"]); });
+  function clientTypeText(type: number): string {
+    return TYPE_WORDS[type] ? listWord(TYPE_WORDS[type]!, contractTypeLabel(type)) : listWord("UI/Common/Unknown", contractTypeLabel(type));
+  }
+  function clientStatusText(status: number): string {
+    return STATUS_WORDS[status] ? listWord(STATUS_WORDS[status]!, contractStatusLabel(status)) : listWord("UI/Contracts/ContractsWindow/QuestionMark", contractStatusLabel(status));
+  }
+  const CONTRACT_ICONS: Readonly<Record<number, string>> = { 1: "contractitemexchange", 2: "contractauction", 3: "contractcourier" };
+  const detailHeader = $derived.by(() => {
+    const detail = $contracts.detail;
+    if (!detail) return null;
+    const title = contractTitle(detail.contract, detail.items, titleWord);
+    const type = clientTypeText(detail.contract.type);
+    return { icon: `/client-res/ui/texture/windowicons/${CONTRACT_ICONS[detail.contract.type] ?? "contracts"}.png`,
+      text: listWord("UI/Contracts/ContractsService/ContractTitleAndType", `${title} (${type})`, { contractTitle: title, contractType: type }) };
   });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
@@ -1789,7 +1816,7 @@
 
   {#if $contracts.detail !== null}
     <section class="bulk">
-      <h2>{$contracts.detail.contract.title || contractTypeLabel($contracts.detail.contract.type)}</h2>
+      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon />{detailHeader.text}{/if}</h2>
       <div class="table-wrap overflow-x-auto">
         <table class="guests" data-contract-basic-info>
           <tbody>
