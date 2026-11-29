@@ -286,6 +286,7 @@
   let reckonedSeconds = $state<number | null>(null);
   // The reckoned fee's parts, for the cost's tooltip (CostContainerTooltipPanel).
   let reckonedCost = $state.raw<IndustryPreviewResult["costBreakdown"]>(null);
+  let reckonedMissingSkills = $state.raw<IndustryPreviewResult["missingSkills"]>(null);
   // The reckoned time's modifiers and time skills, for the duration's tooltip (TimeContainerTooltipPanel).
   let reckonedTimeModifiers = $state.raw<IndustryPreviewResult["timeModifiers"]>(null);
   let reckonedTimeSkills = $state.raw<IndustryPreviewResult["timeSkills"]>(null);
@@ -452,6 +453,7 @@
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedCost = null;
+    reckonedMissingSkills = null;
     reckonedMaterials = null;
     chosenRuns = 1;
     chosenLicensedRuns = mostLicensedRuns(blueprint);
@@ -490,6 +492,7 @@
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedCost = null;
+    reckonedMissingSkills = null;
     reckonedMaterials = null;
     confirming = false;
   }
@@ -561,6 +564,7 @@
       reckonedTimeModifiers = previewed.timeModifiers ?? null; reckonedTimeSkills = previewed.timeSkills ?? null;
       reckonedFee = previewed.fee;
       reckonedCost = previewed.costBreakdown ?? null;
+      reckonedMissingSkills = previewed.missingSkills ?? null;
       reckonedMaterials = previewed.materials;
       confirming = true;
     });
@@ -1512,13 +1516,24 @@
     const facility = $industry.facilities.find((row) => row.facilityID === chosenFacilityID);
     return facility !== undefined && !facility.activities.includes(chosenActivity);
   });
-  const JOB_ERROR_WORDS: readonly (readonly [string, string])[] = [
+  /**
+   * And MISSING_SKILL 30 (a required skill below its level: the reckoning's missingSkills, the efficiency preview's while
+   * it is open) and RUN_LENGTH 38 (the job's time less one run's past industry.MAX_RUN_LENGTH, 2592000 s:
+   * UI/Industry/Errors/RunLength with numDays 30), by Error's value: 30, 31, 32, 33, 38.
+   */
+  const MAX_RUN_LENGTH = 2592000;
+  const JOB_ERROR_WORDS: readonly (readonly [string, string, Readonly<Record<string, number>>?])[] = [
+    ["UI/Industry/Errors/MissingSkill", "You are missing skills required for this job."],
     ["UI/Industry/Errors/SlotsFull", "All of your job slots of this kind are in use."],
     ["UI/Industry/Errors/FacilityDistance", "The facility is out of your control range."],
     ["UI/Industry/Errors/FacilityActivity", "The facility cannot do this activity."],
+    ["UI/Industry/Errors/RunLength", "A job can not be longer than 30 days.", { numDays: MAX_RUN_LENGTH / 86400 }],
   ];
   onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
-  const jobErrors = $derived([slotsFull, facilityTooFar, facilityLacksActivity].flatMap((on, at) => (on ? [JOB_ERROR_WORDS[at]!] : [])));
+  const shownMissingSkills = $derived(timePreview ? efficiencyQuote?.missingSkills ?? null : reckonedMissingSkills);
+  const runTooLong = $derived(!!startingBlueprint && chosenRuns > 0 && duration - duration / chosenRuns > MAX_RUN_LENGTH);
+  const jobErrors = $derived([!!startingBlueprint && (shownMissingSkills?.length ?? 0) > 0, slotsFull, facilityTooFar, facilityLacksActivity, runTooLong]
+    .flatMap((on, at) => (on ? [JOB_ERROR_WORDS[at]!] : [])));
   let submitTip = $state<{ top: number; left: number } | null>(null);
   function openSubmitTip(event: MouseEvent): void {
     if (!jobErrors.length) return;
@@ -1547,6 +1562,7 @@
     reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedCost = null;
+    reckonedMissingSkills = null;
     reckonedMaterials = null;
     if (!cannotAsk) askToConfirm();
   }
@@ -1830,7 +1846,7 @@
         <span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>
         {#if submitTip && jobErrors.length}
           <div class="ind-summary-tip ind-submit-tip" role="tooltip" use:portal style:top={`${submitTip.top}px`} style:left={`${submitTip.left}px`} data-job-errors-tip>
-            {#each jobErrors as [label, own] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, {}, own)}</p>{/each}
+            {#each jobErrors as [label, own, args] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, args ?? {}, own)}</p>{/each}
           </div>
         {/if}
         <button type="button" class="ind-js-submit" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
