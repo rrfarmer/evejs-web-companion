@@ -13,6 +13,7 @@ import { isHostile } from "../../../web/src/plugin-api/flying.ts";
 /** The readout words, plain ASCII. */
 export const MWD_STAYS_OFF_WHY = "Hostiles on grid: the microwarpdrive stays off (it blooms the signature).";
 export const MISSILE_ORBIT_WHY = "Missile rats here: keeping the afterburner on while orbiting.";
+export const PROPS_IN_WARP_WHY = "Aligning or in warp: the prop mod does not help. Standing the prop mod down.";
 
 /**
  * How far past the follow range the commander has to get before a companion

@@ -10306,6 +10306,34 @@ test("low capacitor refuses a travel burn and stands a lit one down; props on is
   assert.deepEqual(held.action, LIGHT_AB);
 });
 
+test("aligning or in warp stands a lit prop mod down once; props on and a flee keep it", () => {
+  const warping = (active: readonly number[] | null) => {
+    const grid = gridInMode("WARP", active ?? []);
+    return obs({
+      inWarp: true,
+      snapshot: { ...grid, ship: { ...grid.ship!, activeModuleIDs: active } } as unknown as SpaceSnapshot,
+    });
+  };
+  const stop = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), holdingFormation);
+  assert.deepEqual(stop.action, STOP_AB);
+  assert.equal(stop.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // Once: the next mid-warp tick waits for the cycle to end.
+  const again = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), stop.memory);
+  assert.equal(again.phase, "In warp");
+  // Nothing lit, or the rack unreadable: the plain warp wait.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([]), holdingFormation).phase, "In warp");
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping(null), holdingFormation).phase, "In warp");
+  // `props on` is the commander's word.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]),
+    { ...holdingFormation, propsHeld: true });
+  assert.equal(held.phase, "In warp");
+  // A flee keeps its afterburner until it has arrived.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), fleeing()).phase, "In warp");
+  // And after landing the latch clears like any other stop once the module reads off.
+  const landed = follow(followGrid({ metres: 2_500 }), stop.memory);
+  assert.equal(landed.memory.propsStoppingID, null);
+});
+
 test("`props off` still beats a commander pulling away", () => {
   const decision = follow(followGrid({ metres: 20_000, lit: true }), holdingFormation, {
     chatMessages: [chatLine("props off", HUMAN)],

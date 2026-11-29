@@ -82,6 +82,7 @@ import {
   type KeepUp,
   MWD_STAYS_OFF_WHY,
   orbitingAgainstMissiles,
+  PROPS_IN_WARP_WHY,
   propsBecause,
   propsLightWhy,
   propsOnThisGrid,
@@ -3050,6 +3051,14 @@ function decideCompanionStep(
     if (next.lockGaveUpOn.length > 0 || next.lockRefusedFor !== null ||
       next.lockPending !== null || next.preLocked.length > 0) {
       next = { ...next, lockGaveUpOn: [], lockRefusedFor: null, lockRefusals: 0, lockPending: null, preLocked: [] };
+    }
+    // ⚠ AND THE ONE THING A WARP STILL ISSUES: a prop mod stood down.
+    // `inWarp` is the WARP mode, which the server sets from the start of the
+    // align, so without this a burner lit before a fleet warp ran through the
+    // whole align and warp (seen live 2026-11-29). See `propsStandDownInWarp`.
+    const warpStandDown = propsStandDownInWarp(request, obs, next);
+    if (warpStandDown !== null) {
+      return warpStandDown;
     }
     return waiting(
       "In warp",
@@ -7902,9 +7911,11 @@ function decideLooting(
  * ⚠ ORBIT IS DELIBERATELY NOT HERE. A ship holding an orbit has arrived; it is
  * circling, not closing, and a prop mod lit for the whole of a standing orbit
  * burns capacitor for nothing. STOP and FIELD are not movement at all, and WARP
- * is movement a prop mod cannot help with -- the server stops one on entering
- * warp, and the ladder never reaches this rung mid-warp anyway because rung 1
- * yields first.
+ * is movement a prop mod cannot help with. The server does NOT stop one on
+ * entering warp (seen live 2026-11-29: afterburners cycling through the align
+ * and the warp), and the ladder never reaches this rung mid-warp because rung 1
+ * yields first, so the rung 1 yield stands it down itself
+ * (`propsStandDownInWarp`).
  */
 const CLOSING_SHIP_MODES: readonly string[] = ["GOTO", "FOLLOW"];
 
@@ -8003,6 +8014,45 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
   return memory.followAnchorID !== null
     && memory.lootApproaching === null
     && !memory.salvageApproachIssued;
+}
+
+/**
+ * The deactivate for a prop mod still cycling while the ship aligns or warps,
+ * or null when there is none to send.
+ *
+ * ⚠ A PROP MOD DOES NOTHING FOR AN ALIGN OR A WARP, AND THESE FITS PAY FOR IT
+ * IN CAPACITOR. Align time is mass and agility alone: the warp starts at 75 per
+ * cent of top speed, and a prop mod raises the top speed it is measured against,
+ * so the align takes as long either way. Warp speed ignores it. So a burner
+ * still lit when the ship enters WARP mode is stood down, once (the same
+ * `propsStoppingID` latch the rung uses; the rung clears it after landing). The
+ * server takes a Deactivate mid-warp and stops the module at its cycle's end
+ * (eve.js `deactivatePropulsionModule`; nothing there reads the warp).
+ *
+ * ⚠ NOT FOR `props on`, AND NOT DURING A FLEE. `props on` is the commander's
+ * standing word. A flee keeps its afterburner until it has arrived (withheld
+ * "leaving" in `decidePropulsion`): aligning under fire, speed is what missiles
+ * read. An unreadable rack sends nothing.
+ */
+function propsStandDownInWarp(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): CompanionDecision | null {
+  if (memory.propsHeld === true || (memory.flee !== null && !memory.flee.arrivedSafe)) {
+    return null;
+  }
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const lit = rack === null ? null : request.propulsionModules.find((module) => rack.includes(module.itemID)) ?? null;
+  if (lit === null || memory.propsStoppingID === lit.itemID) {
+    return null;
+  }
+  return {
+    action: { kind: "deactivate", moduleID: lit.itemID, typeID: lit.typeID },
+    phase: "Propulsion",
+    why: PROPS_IN_WARP_WHY,
+    memory: { ...memory, propsStoppingID: lit.itemID },
+  };
 }
 
 /**
