@@ -1060,6 +1060,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // And each system's bounty output, which its Dynamic Bounty filter reads
   // (mapFilterDynamicBounty.py: RemoteSvc('dynamicResourceCacheMgr').GetDBSMapData()).
   "dynamicResourceCacheMgr.GetDBSMapData",
+  // And each system's interference band, which its Interference filter reads (mapFilterInterference.py:
+  // solarsystemInterferenceSvc.GetAllInterferenceBands, RemoteSvc('solarsystemInterferenceMgr').GetAllInterferenceBands()).
+  "solarsystemInterferenceMgr.GetAllInterferenceBands",
   // A mission's objectives and whether the pilot is in its site, which the client's mission objectives tracker asks
   // for each accepted mission (missionObjectivesTracker.py 312 and 320). The gateway's list has none of them.
   "missionTrackerMgr.GetAllMissionObjectives", "missionTrackerMgr.IsInActiveDungeonID",

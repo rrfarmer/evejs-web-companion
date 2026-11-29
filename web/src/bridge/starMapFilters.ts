@@ -88,6 +88,8 @@ export const MAP_COLOR_MODES = {
   suppression: { label: "UI/Map/MapPallet/suppression", fallback: "Suppression", group: null },
   // MapFilterDynamicBounty (STARMODE_DYNAMIC_BOUNTY): dynamicResourceCacheMgr.GetDBSMapData against its settings
   bounty: { label: "UI/Map/MapPallet/cbDynamicBounty", fallback: "Dynamic Bounty", group: null },
+  // MapFilterInterference (STARMODE_SYSTEM_INTERFERENCE): solarsystemInterferenceMgr.GetAllInterferenceBands
+  interference: { label: "UI/Map/MapPallet/SolarSystemInterference", fallback: "Interference", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -491,6 +493,15 @@ export function bountyActivities(outputs: ReadonlyMap<number, number>, min: numb
   });
 }
 
+/** mapFilterInterference _GetValueForInterferenceBand: the bands low, medium and high (solarsysteminterference const L, M, H). */
+export const INTERFERENCE_BAND_VALUES: Readonly<Record<string, number>> = { L: 1, M: 50, H: 100 };
+// MapFilterInterference.GetLegend: High at 1.0, Medium at 0.5, Low at 0.01 on the scalar curve (INTENSITY_COLORRANGE)
+ENTRY_LEGENDS.interference = [
+  { label: "UI/InfoWindow/InterferenceHigh", fallback: "High", rgb: colorCurveAt(INTENSITY_COLORRANGE, 1) },
+  { label: "UI/InfoWindow/InterferenceMedium", fallback: "Medium", rgb: colorCurveAt(INTENSITY_COLORRANGE, 0.5) },
+  { label: "UI/InfoWindow/InterferenceLow", fallback: "Low", rgb: colorCurveAt(INTENSITY_COLORRANGE, 0.01) },
+];
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -526,7 +537,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

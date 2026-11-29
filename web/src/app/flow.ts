@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, bountyActivities, designationActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, bountyActivities, designationActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25596,6 +25596,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return Number.isSafeInteger(systemID) && systemID > 0 && Number.isFinite(output) ? [[systemID, output] as const] : [];
       }));
       return { systems: bountyActivities(outputs, min, max, eq), homeSystemID: null };
+    }
+    // MapFilterInterference: solarsystemInterferenceSvc.GetAllInterferenceBands (solarsystemInterferenceMgr: each system's
+    // band), every band but none as its placeholder value on _PrepareStandardColorData
+    if (mode === "interference") {
+      const systems = readDictPairs(await bridgeAsk("solarsystemInterferenceMgr", "GetAllInterferenceBands", [])).flatMap(([id, band]) => {
+        const systemID = Number(id), value = INTERFERENCE_BAND_VALUES[String(band)];
+        return Number.isSafeInteger(systemID) && systemID > 0 && value !== undefined ? [{ systemID, count: value }] : [];
+      });
+      return { systems, homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
