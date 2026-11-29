@@ -88,6 +88,7 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 const PHASED_REFRESH_MS = 60_000;
 
 const MAX_FAVORITES = "UI/Map/MapUtils/maxFavoritesReachedError";
+const SOV_GAINED_HINT = "UI/Map/StarModeHandler/sovereigntySovGained", SOV_LOST_HINT = "UI/Map/StarModeHandler/sovereigntySovLost";
 const FILTER_SETTINGS_HEADER = "UI/Map/MapPallet/settingPanelHeader", FILTER_SETTINGS_RANGE = "UI/Map/MapPallet/settingPanelCurrentDataRange";
 const FILTER_SETTINGS_COLOR_RANGE = "UI/Map/MapPallet/settingPanelColorRangeHeader", FILTER_SETTINGS_SCALING = "UI/Map/MapPallet/settingSectionScaling";
 const FILTER_SETTINGS_SIZE = "UI/Map/MapPallet/settingEnableSizeScaling", FILTER_SETTINGS_CANCEL = "UI/Common/Buttons/Cancel", FILTER_SETTINGS_APPLY = "UI/Map/MapPallet/settingButtonApply";
@@ -1041,6 +1042,15 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
         const interference = word(band.label, band.fallback);
         return word(INTERFERENCE_HINT, `Interference: ${interference}`, { interference });
       }
+      // _MapFilterSovChanges hintFunc: the system's GetSovChangeList comments <br> apart, each sovereigntySovGained with
+      // {owner} or sovereigntySovLost with {oldOwner} (the owner's name; natively a showinfo link)
+      if ((mode === "sovchange" || mode === "sovgain" || mode === "sovloss") && row.sovChanges?.length) return row.sovChanges.map((change) => {
+        const known = session.store.names.get().resolved[nameKey("owner", change.ownerID)];
+        if (known === undefined) session.flow.requestNames([{ kind: "owner", id: change.ownerID }]);
+        const name = known ?? String(change.ownerID);
+        return change.gained ? word(SOV_GAINED_HINT, `Gained by ${name}`, { owner: name, oldOwner: "" })
+          : word(SOV_LOST_HINT, `Lost by ${name}`, { owner: "", oldOwner: name });
+      }).join("<br>");
       // MapFilterRoamingWeather: roamingWeather
       if (mode === "storms") return word(STORM_HINT, "Metaliminal storm");
       // MapFilterIncursion.GetColorAndHintForIncursionSystem: the distribution's name (GetByMessageID(templateNameID)) on its
@@ -1153,7 +1163,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   session.flow.requestWords([...new Set([...legendItems.flatMap((item) => [item.label, item.then?.label ?? ""]),
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
-  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE]);
+  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE, SOV_GAINED_HINT, SOV_LOST_HINT]);
   session.flow.requestWords([FILTER_SETTINGS_HEADER, FILTER_SETTINGS_RANGE, FILTER_SETTINGS_COLOR_RANGE, FILTER_SETTINGS_SCALING, FILTER_SETTINGS_SIZE,
     FILTER_SETTINGS_CANCEL, FILTER_SETTINGS_APPLY, ...HEATMAP_COLOR_RANGES.map((each) => each.name), ...HEATMAP_SCALINGS.map((each) => each.label)]);
   session.flow.requestWords([SECURITY_PANEL_HEADER, SECURITY_PANEL_DESCRIPTION, SECURITY_RANGE_UNCLASSIFIED, SECURITY_RANGE_MAX_TO_MIN, SECURITY_STARTER_HUB,

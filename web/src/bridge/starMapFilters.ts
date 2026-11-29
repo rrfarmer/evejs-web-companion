@@ -657,15 +657,22 @@ export const SOV_CHANGE_MODES = { sovchange: 15, sovgain: 1, sovloss: 2 } as con
  * loss [0], every change [1]).
  */
 export function sovChangeActivities(rows: readonly { readonly systemID: number; readonly ownerID: number | null; readonly oldOwnerID: number | null; readonly stationID: number | null }[], mode: number): StarMapActivity[] {
-  const counts = new Map<number, number>();
+  // each system's changes in the activity's order: a gain (sovereigntySovGained, its new owner) where the mode has the
+  // gain bit and the row an owner, else a loss (sovereigntySovLost, its old owner) where it has the loss bit
+  const changes = new Map<number, { readonly gained: boolean; readonly ownerID: number }[]>();
   for (const row of rows) {
     if (row.stationID !== null) continue;
-    const counted = ((mode & 1) && row.ownerID !== null) || ((mode & 2) && row.oldOwnerID !== null);
-    if (counted) counts.set(row.systemID, (counts.get(row.systemID) ?? 0) + 1);
+    const change = (mode & 1) && row.ownerID !== null ? { gained: true, ownerID: row.ownerID }
+      : (mode & 2) && row.oldOwnerID !== null ? { gained: false, ownerID: row.oldOwnerID } : null;
+    if (!change) continue;
+    const list = changes.get(row.systemID) ?? [];
+    list.push(change);
+    changes.set(row.systemID, list);
   }
-  const most = Math.max(0, ...counts.values());
+  const most = Math.max(0, ...[...changes.values()].map((list) => list.length));
   const rgb = mode === 1 ? NEG_NEU_POS_3RANGE[2] : mode === 2 ? NEG_NEU_POS_3RANGE[0] : NEG_NEU_POS_3RANGE[1];
-  return [...counts].map(([systemID, count]) => ({ systemID, count, entry: { size: most ? 2 * (0.2 + (count / most) * 0.8) : 2 * 0.5, rgb } }));
+  return [...changes].map(([systemID, list]) => ({ systemID, count: list.length, sovChanges: list,
+    entry: { size: most ? 2 * (0.2 + (list.length / most) * 0.8) : 2 * 0.5, rgb } }));
 }
 // the legends: every change with sovereigntySovChanges in [1]; gain and loss one unlabelled entry in their color
 ENTRY_LEGENDS.sovchange = [{ label: "UI/Map/StarModeHandler/sovereigntySovChanges", fallback: "Sovereignty changes", rgb: NEG_NEU_POS_3RANGE[1] }];
@@ -997,6 +1004,8 @@ export interface StarMapActivity {
   readonly staging?: boolean;
   /** Where the row is an incursion system: its tale template's name message ID (the distribution's name). */
   readonly nameID?: number;
+  /** _MapFilterSovChanges: the system's recent sovereignty changes, each a gain (its new owner) or a loss (its old owner). */
+  readonly sovChanges?: readonly { readonly gained: boolean; readonly ownerID: number }[];
   /** The last visit, as a FILETIME, where the row is a visited system. */
   readonly lastDateTime?: bigint;
   /** Null for a projected count. Exact sites keep their dungeon-name message IDs. */
