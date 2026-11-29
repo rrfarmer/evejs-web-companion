@@ -51,6 +51,7 @@
     IndustryJobStatus,
   } from "../store/types.ts";
   import { nameKey, resolvedName } from "../store/names.ts";
+  import { playUiEvent } from "../play/uiAudio.ts";
   // R27 — the shared item icon: one cached picture per thing, falling back
   // to a name-derived tile whenever the icon cache has no entry (or no cache).
   import { formatIsk } from "./isk.ts";
@@ -562,12 +563,31 @@
         ...productForJob,
         ...researchOf(blueprint),
       });
+      // submitButton.ClickFunc: ind_jobStarted once InstallJob has gone through (a refusal raises before it)
+      if (!store.industry.get().actionError) void playUiEvent("ind_jobStarted");
       closeStartJob();
     });
   }
 
+  // JobEntry.OnDeliverBtn and submitButton.ClickFunc: CompleteJob, then ind_jobDelivered (a refusal raises before it)
   function deliver(jobID: number): void {
-    void run(() => flow.deliverIndustryJob(jobID));
+    void run(async () => {
+      await flow.deliverIndustryJob(jobID);
+      if (!store.industry.get().actionError) void playUiEvent("ind_jobDelivered");
+    });
+  }
+
+  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Each job's
+  // CompleteJob in turn within one action here (the page's run() takes one action at a time, so delivering each
+  // through deliver() went no further than the first); a refusal stops the rest and plays nothing.
+  function deliverAll(jobIDs: readonly number[]): void {
+    void run(async () => {
+      for (const jobID of jobIDs) {
+        await flow.deliverIndustryJob(jobID);
+        if (store.industry.get().actionError) return;
+      }
+      if (jobIDs.length) void playUiEvent("ind_jobDelivered");
+    });
   }
 
   function cancelJob(jobID: number): void {
@@ -1381,7 +1401,7 @@
       </table>
     </div>
     <div class="ind-jobs-bottom">
-      <button type="button" disabled={busy || readyJobs.length === 0} onclick={() => { for (const job of readyJobs) deliver(job.jobID); }}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
+      <button type="button" disabled={busy || readyJobs.length === 0} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
     </div>
   </section>
   {:else}
