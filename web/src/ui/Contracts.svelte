@@ -181,7 +181,9 @@
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
     "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
     "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
-    "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore"];
+    "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore", "UI/Contracts/ContractsSearch/comboAll", "UI/Contracts/ContractsSearch/comboSellContracts",
+    "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
+    "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -435,6 +437,22 @@
     null: localStorage.getItem(searchPref + "security.null") !== "false",
   });
   let priceEnabled = $state(localStorage.getItem(searchPref + "priceEnabled") !== "false");
+  /**
+   * The advanced options' Contract Type combo (contractsearch.py ConstructContractTypeCombo 515 to 517, CONTRACT_TYPE_OPTIONS
+   * 49 to 59; settings.user.ui 'contracts_search_contractOptions'): All, Sell Contracts 2, Want To Buy 3, Auctions 1 and
+   * Exclude Want To Buy 4. The search (1349 to 1368) asks an auction search for 1; an item exchange with a minimum
+   * price of 1 and excludeTrade for 2; an item exchange with a maximum price of 0 for 3; both kinds with a minimum of 1
+   * and excludeTrade for 4. RenderPage (1494 to 1497) draws an auction search's rows by ContractEntrySearchAuction.
+   */
+  const CONTRACT_TYPE_OPTIONS = [
+    { value: 0, label: "UI/Contracts/ContractsSearch/comboAll", own: "All" },
+    { value: 2, label: "UI/Contracts/ContractsSearch/comboSellContracts", own: "Sell Contracts" },
+    { value: 3, label: "UI/Contracts/ContractsSearch/comboWantToBuy", own: "Want To Buy" },
+    { value: 1, label: "UI/Contracts/ContractsSearch/combo", own: "Auctions" },
+    { value: 4, label: "UI/Contracts/ContractsSearch/comboExcluedWantToBuy", own: "Exclude Want To Buy" },
+  ] as const;
+  let contractOption = $state(Number(localStorage.getItem(searchPref + "contractOptions") ?? 0) || 0);
+  let searchedAuction = $state(false);
   let minimum = $state<number | undefined>(savedPrice("minPrice"));
   let maximum = $state<number | undefined>(savedPrice("maxPrice"));
   let categoryChoice = $state(localStorage.getItem(searchPref + "category") ?? "");
@@ -712,8 +730,16 @@
     const typedItem = retail && !courier ? (itemText || (typeID === null ? "" : itemName(typeID))).trim() : "";
     if (courier && advanced) localStorage.setItem(searchPref + "dropoff", JSON.stringify(dropoff ? [dropoff] : []));
     const usePrice = retail && advanced && !courier && priceEnabled;
-    const minPrice = usePrice ? asPrice(minimum) : null;
-    const maxPrice = usePrice ? asPrice(maximum) : null;
+    let minPrice = usePrice ? asPrice(minimum) : null;
+    let maxPrice = usePrice ? asPrice(maximum) : null;
+    const option = advanced && !courier ? contractOption : 0;
+    let searchContractType: number | null = null;
+    let excludeTrade: boolean | null = null;
+    if (option === 1) searchContractType = 2;
+    else if (option === 2) { searchContractType = 1; if (!minPrice) minPrice = 1; excludeTrade = true; }
+    else if (option === 3) { searchContractType = 1; if (!maxPrice) maxPrice = 0; }
+    else if (option === 4) { searchContractType = 10; if (!minPrice) minPrice = 1; excludeTrade = true; }
+    searchedAuction = searchContractType === 2;
     const selectedSecurity = SECURITY_FILTERS.filter(filter => securityChecked[filter.key]);
     const securityClasses = advanced && selectedSecurity.length > 0 && selectedSecurity.length < SECURITY_FILTERS.length
       ? selectedSecurity.reverse().flatMap(filter => [...filter.classes])
@@ -763,7 +789,7 @@
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
         const result = await flow.searchContracts({ typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
-          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null });
+          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade });
         if (sequence === searchSequence) searchFound = result;
       } catch (cause) {
         if (sequence === searchSequence) throw cause;
@@ -1186,7 +1212,10 @@
   type SearchSortValue = string | number | readonly (string | number)[];
   const searchHeaders = $derived(courier
     ? [SEARCH_WORDS.pickup, SEARCH_WORDS.dropoff, SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route]
+    : searchedAuction ? [SEARCH_WORDS.contract, SEARCH_WORDS.location, "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids"]
     : [SEARCH_WORDS.contract, SEARCH_WORDS.location, SEARCH_WORDS.price]);
+  /** GetCurrentBid (contractscommon.py 164 to 168): the highest bid, else the starting price. */
+  const currentBid = (entry: ContractSearchEntry): number => Number(entry.bids[0]?.amount ?? entry.contract.price ?? 0);
   function searchSortValue(entry: ContractSearchEntry, label: string): SearchSortValue {
     const c = entry.contract, id = c.contractID;
     switch (label) {
@@ -1199,6 +1228,9 @@
       case SEARCH_WORDS.collateral: return [Number(c.collateral ?? 0), id];
       case SEARCH_WORDS.route: return [searchRoute(c) ?? -1, id];
       case "UI/Contracts/ContractsSearch/columnJumps": return [searchJumps(c) ?? -1, id];
+      case "UI/Contracts/ContractsSearch/columnCurrentBid": return [currentBid(entry), id];
+      case "UI/Contracts/ContractsSearch/columnBuyOut": return Number(c.collateral ?? 0);
+      case "UI/Contracts/ContractsSearch/columnBids": return entry.numBids;
       case "UI/Contracts/ContractsSearch/columnTimeLeft": return [Number(c.dateExpired ?? 0n), id];
       case SEARCH_WORDS.issuer: return (c.forCorp ? ownerName(c.issuerCorpID) : personName(c.issuerID)).toLowerCase();
       default: return Number(c.dateIssued ?? 0n);
@@ -2494,6 +2526,13 @@
           {advanced ? titleWord(SEARCH_WORDS.less) || "Show Fewer Options" : titleWord(SEARCH_WORDS.more) || "Show More Options"}
         </button>
         {#if advanced}
+          {#if !courier}
+            <label class="con-location-scope">{titleWord("UI/Contracts/ContractsWindow/ContractType") || "Contract Type"}
+              <select data-contract-search-type value={contractOption} onchange={(event) => { contractOption = Number(event.currentTarget.value); localStorage.setItem(searchPref + "contractOptions", String(contractOption)); }}>
+                {#each CONTRACT_TYPE_OPTIONS as o (o.value)}<option value={o.value}>{titleWord(o.label) || o.own}</option>{/each}
+              </select>
+            </label>
+          {/if}
           <input type="search" data-contract-search-issuer aria-label={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"}
             placeholder={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"} value={issuerText}
             oninput={(event) => { issuerText = event.currentTarget.value; issuerChoices = null; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }}
@@ -2658,6 +2697,11 @@
                       <td>{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
                       <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
                       <td class="r">{formatIsk(entry.contract.collateral)}</td><td class="r">{routeLength(entry.contract)?.text ?? "—"}</td>
+                    {:else if searchedAuction}
+                      <td>{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
+                      <td class="r" data-contract-current-bid>{iskWithDescription(String(currentBid(entry)))}</td>
+                      <td class="r" data-contract-buyout>{Number(entry.contract.collateral ?? 0) > 0 ? iskWithDescription(String(entry.contract.collateral)) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)")}</td>
+                      <td class="r" data-contract-bids>{entry.numBids}</td>
                     {:else}
                       <td>{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
                       <td class="r">{formatIsk(entry.contract.price)}</td>
@@ -2669,7 +2713,7 @@
                   </tr>
                 {/each}
               {:else if searchFound}
-                <tr><td colspan={courier ? 10 : 7} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
+                <tr><td colspan={courier ? 10 : searchedAuction ? 9 : 7} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
               {/if}
             </tbody>
           </table>

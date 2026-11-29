@@ -263,6 +263,8 @@ export interface ContractSearchEntry {
   readonly contract: ContractRow;
   readonly items: readonly ContractItemRow[];
   readonly numBids: number;
+  /** The entry's bids, highest first (GetCurrentBid reads bids[0].amount). */
+  readonly bids: readonly { readonly bidderID: number; readonly amount: string }[];
 }
 
 /**
@@ -280,7 +282,11 @@ export function decodeContractSearchEntries(result: JsonValue): { readonly entri
       const decoded = decodeItemRow(row);
       if (decoded) items.push(decoded);
     }
-    entries.push({ contract, items, numBids: toNumber(readKeyVal(entry, "numBids")) });
+    const bids = listItems(readKeyVal(entry, "bids")).flatMap((row) => {
+      const bidderID = toNumber(readRowField(row, "bidderID"));
+      return bidderID > 0 ? [{ bidderID, amount: toAmount(readRowField(row, "amount")) ?? "0" }] : [];
+    });
+    entries.push({ contract, items, numBids: toNumber(readKeyVal(entry, "numBids")), bids });
   }
   return { entries, numFound: toNumber(readKeyVal(result, "numFound")) };
 }

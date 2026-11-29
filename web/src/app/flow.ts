@@ -3982,6 +3982,9 @@ export interface AppFlow {
     readonly typeID?: number | null;
     /** The search's Issuer field (contractsearch fltIssuerID): an owner ID, or null. */
     readonly issuerID?: number | null;
+    /** The Contract Type combo's (contractsearch.py 1349 to 1368): conTypeAuction 2 or conTypeItemExchange 1 in place of 10, and excludeTrade. */
+    readonly contractType?: number | null;
+    readonly excludeTrade?: boolean | null;
     readonly itemTypeIDs?: readonly number[] | null;
     readonly itemTypeName?: string | null;
     readonly minPrice?: number | null;
@@ -28005,7 +28008,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function searchContracts({
     typeID = null, minPrice = null, maxPrice = null, securityClasses = null, locationID = null, endLocationID = null, courier = false,
     itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
-    availability = CONTRACT_AVAILABILITY.public, issuerID = null,
+    availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null,
   }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
@@ -28014,7 +28017,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       itemTypeName: courier ? null : typeName,
       itemCategoryID: courier ? null : itemCategoryID,
       itemGroupID: courier ? null : itemGroupID,
-      contractType: courier ? 3 : 10,
+      contractType: courier ? 3 : contractType ?? 10,
       securityClasses,
       locationID,
       endLocationID: courier ? endLocationID : null,
@@ -28027,7 +28030,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       maxCollateral: null,
       minVolume: null,
       maxVolume: null,
-      excludeTrade: null,
+      excludeTrade: courier ? null : excludeTrade,
       excludeMultiple: courier ? null : false,
       excludeNoBuyout: null,
       availability,
