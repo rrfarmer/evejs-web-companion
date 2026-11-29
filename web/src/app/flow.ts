@@ -444,7 +444,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContract as deleteContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -3958,6 +3958,8 @@ export interface AppFlow {
   acceptContract(contractID: number): Promise<void>;
   /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
   deleteContract(contractID: number): Promise<boolean>;
+  /** Reject (6), Complete (4) or Fail (7) after the button's question: contractProxy.CompleteContract(contractID, status), then the lists and the details read again (the window's Init). */
+  endContract(contractID: number, status: 4 | 6 | 7): Promise<boolean>;
   /**
    * Load the Personal Assets panel: every station holding this character's
    * items, and every NAME those need. READS ONLY — the bound global-assets
@@ -27901,6 +27903,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return deleted;
   }
 
+  async function endContract(contractID: number, status: 4 | 6 | 7): Promise<boolean> {
+    const done = await endContractCall(bridgeDo, contractID, status);
+    if (done) {
+      await loadContracts(store.contracts.get().page).catch(() => {});
+      await openContract(contractID).catch(() => {});
+    }
+    return done;
+  }
+
   async function acceptContract(contractID: number): Promise<void> {
     store.apply({ type: "contracts/accepting", contractID });
     let accepted: number;
@@ -43872,6 +43883,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeContract,
     acceptContract,
     deleteContract,
+    endContract,
     loadPersonalAssets,
     searchPersonalAssets,
     openAssetStation,

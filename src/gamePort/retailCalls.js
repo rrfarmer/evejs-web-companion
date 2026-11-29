@@ -232,6 +232,10 @@ const oneContractForWhom = (args, kwargs) => (args.length === 2 && Number.isSafe
 const oneContract = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the one contract to delete, and nothing else: DeleteContract(contractID)." });
+/** contracts.CompleteContract / RejectContract / FailContract (483, 547, 517): the contract's ID and the status it ends in, conStatusFinished 4, conStatusRejected 6 or conStatusFailed 7; nothing else. */
+const oneContractEnding = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && [4, 6, 7].includes(args[1]) && Object.keys(kwargs).length === 0
+  ? {}
+  : { status: "differs", note: "The client names the one contract and the status it ends in (4 finished, 6 rejected, 7 failed), and nothing else: CompleteContract(contractID, status)." });
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3143,6 +3147,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().AcceptContract(contractID, forCorp): the contract and whether it is taken on for the corporation, from the details window's two buttons (contractsDetailsWnd.py 516, 528) once the service has asked the pilot (contracts.py 345 to 420). It answers the contract's row. Recorded on Tranquility with (contractID, False), answering a DBRow."),
   "contractProxy.DeleteContract": judged(`${CONTRACTS_SVC}:446`, oneContract,
     "GetContractProxySvc().DeleteContract(contractID): the details window's Delete (contractsDetailsWnd.py 555) once the service has asked ConConfirmDeleteContract of an unexpired contract that is not rejected (contracts.py 433 to 443); OnDeleteContracts is scattered when it answers true."),
+  "contractProxy.CompleteContract": judged(`${CONTRACTS_SVC}:547`, oneContractEnding,
+    "GetContractProxySvc().CompleteContract(contractID, status): the details window's Reject (contracts.py 525 to 547, conStatusRejected, after ConConfirmRejectContract / ...Corp / ...Alliance), Complete (483, conStatusFinished, after ConConfirmComplete) and Fail (517, conStatusFailed, after ConConfirmFailContract*)."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),

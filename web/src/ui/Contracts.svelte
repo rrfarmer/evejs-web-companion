@@ -1203,6 +1203,32 @@
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
     else if (which === "delete") void deleteAsTheClientAsks();
+    else if (which === "reject") void rejectAsTheClientAsks();
+  }
+  /**
+   * contracts.ContractsSvc.RejectContract: ConConfirmRejectContract where the contract is assigned to the pilot,
+   * ...RejectContractCorp to its corporation, ...RejectContractAlliance to its alliance, else UserError ConNotYourContract;
+   * contractname (GetContractTitle) and issuer (the issuer's name, its corporation's for a corp contract), YESNO with Yes
+   * suppressible; then CompleteContract(contractID, conStatusRejected) and the window read again.
+   */
+  async function rejectAsTheClientAsks(): Promise<void> {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const c = detail.contract;
+    const online = $station.online;
+    const dialog = c.assigneeID === online?.characterID ? "ConConfirmRejectContract"
+      : c.assigneeID === online?.corporationID ? "ConConfirmRejectContractCorp"
+      : online?.allianceID && c.assigneeID === online.allianceID ? "ConConfirmRejectContractAlliance" : null;
+    if (!dialog) {
+      void flow.askClientDialogWith("ConNotYourContract", {}, "This contract is not yours to reject.").catch(() => false);
+      return;
+    }
+    const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
+    flow.requestNames([{ kind: "owner", id: issuerID }]);
+    await new Promise((done) => setTimeout(done, 300));
+    const values = { contractname: contractTitle(c, detail.items, titleWord), issuer: ownerName(issuerID) };
+    if (!(await flow.askClientDialogWith(dialog, values, "Reject this contract?", true).catch(() => false))) return;
+    await run(async () => { if (!(await flow.endContract(c.contractID, 6))) throw new Error("The contract was not rejected."); });
   }
   /**
    * contracts.ContractsSvc.DeleteContract: an unexpired contract that is not rejected asks ConConfirmDeleteContract
@@ -2155,8 +2181,8 @@
             data-contract-button={which}
             data-contract-accept={which === "accept" ? "" : undefined}
             style="min-width: 84px"
-            disabled={which === "close" || which === "delete" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
-            title={which === "close" || which === "accept" || which === "delete" ? undefined : "Not yet available here"}
+            disabled={which === "close" || which === "delete" || which === "reject" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
+            title={which === "close" || which === "accept" || which === "delete" || which === "reject" ? undefined : "Not yet available here"}
             onclick={() => pressContractButton(which)}
           >
             {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}

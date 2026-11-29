@@ -106,6 +106,14 @@ export async function deleteContract(act: Ask, contractID: number): Promise<bool
 }
 
 /**
+ * contracts.ContractsSvc.RejectContract / CompleteContract / FailContract: contractProxy.CompleteContract(contractID, status)
+ * with conStatusRejected 6, conStatusFinished 4 or conStatusFailed 7; true when it went through.
+ */
+export async function endContract(act: Ask, contractID: number, status: 4 | 6 | 7): Promise<boolean> {
+  return (await act("contractProxy", "CompleteContract", [contractID, status])) === true;
+}
+
+/**
  * DeleteMultipleContracts ack: the handler returns [deleted, failed] id lists.
  * ⚠ NEVER fired live — this shape is an educated guess.
  */
