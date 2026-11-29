@@ -181,7 +181,7 @@
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
     "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
     "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
-    "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter"];
+    "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -204,7 +204,55 @@
     if (myStatus !== "bidOnBy") return;
     void flow.contractMyBids(false).then((rows) => { myBids = rows; }).catch(() => { myBids = []; });
   });
+  /**
+   * The Owner field (contractPanels.py 236 to 245; GetOwnerID 440 to 452): a text field, settings.char.ui
+   * 'mycontracts_filter_owner' (the pilot's name at first), whose combo offers the pilot's name and the corporation's; the
+   * pilot's name is the pilot, the corporation's the corporation, any other name an exact owner search (searchOld.Search
+   * categoryOwner, hideNPC, exact - here flow.searchPlayerOwners with exact matching, the first owner it finds). For an owner
+   * other than the pilot the lists are read for that owner: GetContractListForOwner(ownerID, status) for Outstanding, In
+   * Progress and Finished; Requires Attention GetMyExpiredContractList(True)'s list (myCorp); Bid On By GetMyBids(True).
+   */
+  const OWNER_KEY = `evejs.char.${$station.online?.characterID ?? 0}.mycontracts_filter_owner`;
+  let ownerText = $state((() => { try { return localStorage.getItem(OWNER_KEY) ?? ""; } catch { return ""; } })());
+  let ownerID = $state<number | null>(null);
+  let ownerError = $state("");
+  const meID = $derived($station.online?.characterID ?? null);
+  const myCorpID = $derived($station.online?.corporationID ?? null);
+  const meName = $derived(meID ? ownerName(meID) : "");
+  const corpName = $derived(myCorpID ? ownerName(myCorpID) : "");
+  $effect(() => { const ids = [meID, myCorpID].filter((id): id is number => !!id); if (ids.length) flow.requestNames(ids.map((id) => ({ kind: "owner" as const, id }))); });
+  async function resolveOwner(text: string): Promise<number | null> {
+    const name = text.trim();
+    if (name === "" || name === meName) return meID;
+    if (name === corpName) return myCorpID;
+    if (name.length < 3) return null;
+    const found = await flow.searchPlayerOwners(name, 1).catch(() => []);
+    return found.find((owner) => owner.name.toLowerCase() === name.toLowerCase())?.id ?? found[0]?.id ?? null;
+  }
+  function setOwnerText(text: string): void {
+    ownerText = text;
+    try { localStorage.setItem(OWNER_KEY, text); } catch { /* storage refused */ }
+    ownerAsked += 1;
+  }
+  let ownerAsked = $state(0);
+  let ownerRows = $state.raw<readonly ContractRow[]>([]);
+  const ownerIsMe = $derived(ownerID === null || ownerID === meID);
+  $effect(() => {
+    void ownerAsked;
+    const text = ownerText;
+    void resolveOwner(text).then((id) => { ownerID = id; ownerError = id === null && text.trim() !== "" ? (titleWord("UI/Contracts/ContractEntry/NoContractsFound") || "No contracts found") : ""; }).catch(() => {});
+  });
+  $effect(() => {
+    void ownerAsked; void myBidsAsked;
+    const id = ownerID, status = myStatus;
+    if (id === null || id === meID) return;
+    const forCorp = id === myCorpID;
+    const read = status === "attention" ? flow.contractExpiredList(true) : status === "bidOnBy" ? flow.contractMyBids(forCorp)
+      : flow.contractListForOwner(id, status === "outstanding" ? 0 : status === "inProgress" ? 1 : 4);
+    void read.then((rows) => { ownerRows = rows; }).catch(() => { ownerRows = []; });
+  });
   const myRows = $derived.by(() => {
+    if (!ownerIsMe) return myType === null ? ownerRows : ownerRows.filter((r) => r.type === myType);
     const rows = myStatus === "outstanding"
       ? [...(myAction !== "by" ? $contracts.assigned : []), ...(myAction !== "to" ? $contracts.outstanding : [])]
       : myStatus === "inProgress" ? $contracts.accepted : myStatus === "attention" ? $contracts.expired : myStatus === "bidOnBy" ? myBids : $contracts.finished;
@@ -2489,6 +2537,10 @@
           <option value="by">{titleWord("UI/Contracts/ContractsWindow/IssuedBy") || "Issued By"}</option>
           <option value="to">{titleWord("UI/Contracts/ContractsWindow/IssuedTo") || "Issued To"}</option>
         </select>
+      </label>
+      <label>{titleWord("UI/Contracts/ContractsWindow/Owner") || "Owner"}
+        <input data-contract-owner list="contract-owner-choices" value={ownerText || meName} onchange={(event) => setOwnerText(event.currentTarget.value)} />
+        <datalist id="contract-owner-choices"><option value={meName}></option><option value={corpName}></option></datalist>
       </label>
       <label>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}
         <select bind:value={myStatus}>

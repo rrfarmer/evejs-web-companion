@@ -3923,6 +3923,13 @@ export interface AppFlow {
   dockableSolarSystem(locationID: number): Promise<number | null>;
   /** contracts.GetMyBids(forCorp).list: the auctions the pilot (or its corporation) bid on, as contractProxy.GetMyBids gives them. */
   contractMyBids(forCorp: boolean): Promise<readonly ContractRow[]>;
+  /**
+   * My Contracts for an owner the Owner field names (contractPanels._GetContractsToShow): GetContractListForOwner(ownerID,
+   * status, None, None, num=100, startContractID=None) for Outstanding 0, In Progress 1 and Finished 4.
+   */
+  contractListForOwner(ownerID: number, status: number): Promise<readonly ContractRow[]>;
+  /** contracts.GetMyExpiredContractList's myCorp (True) or mySelf (False): GetMyExpiredContractList(forCorp). */
+  contractExpiredList(forCorp: boolean): Promise<readonly ContractRow[]>;
   /** securitySvc.get_modified_security_class of each system (as undock reckons it); null where the map has no level. */
   systemSecurityClasses(systemIDs: readonly number[]): Promise<ReadonlyMap<number, number | null>>;
   /**
@@ -43604,6 +43611,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     dockableSolarSystem,
     async contractMyBids(forCorp) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetMyBids", [forCorp]));
+    },
+    async contractListForOwner(ownerID, status) {
+      return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID: null }));
+    },
+    async contractExpiredList(forCorp) {
+      return decodeContractList(await bridgeAsk("contractProxy", "GetMyExpiredContractList", [forCorp]));
     },
     async systemSecurityClasses(systemIDs) {
       const graph = await loadRouteGraph().catch(() => null);
