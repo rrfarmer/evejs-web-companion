@@ -30,9 +30,12 @@
   // journal.ShowIncursionTab (the incursion info panel's title link): the window opened with no tab selected
   // (skipAutoSelect) and the incursions' global report in its scroll; the Agent Missions tab brings the missions back
   let incursionReport = $state(false);
+  // the request's serial: each title click is ShowIncursionTab again (its kept flag read anew)
+  let incursionRequest = $state(0);
   $effect(() => untrack(() => journalRequests.subscribe((request) => {
     if (!request) return;
     incursionReport = true;
+    incursionRequest = request.n;
     serveJournalRequest(request.n);
   })));
   const openJournalMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalMission");
@@ -115,7 +118,7 @@
 <section class="agent-journal" aria-label={plainText(word(labels.tab, "Agent Missions"))}>
   <button type="button" class="journal-tab" class:unselected={incursionReport} data-journal-tab="agent_missions" onclick={() => (incursionReport = false)}>{plainText(word(labels.tab, "Agent Missions"))}</button>
   {#if incursionReport}
-    <IncursionReport {store} {flow} />
+    <IncursionReport {store} {flow} request={incursionRequest} />
   {:else}
   {#if failure}
     <p role="alert">{failure} <button type="button" onclick={() => run(() => flow.loadJournal())}>Retry</button></p>

@@ -14,7 +14,7 @@
   // constellation with STARMODE_FRIENDS_CORP), the star map (STARMODE_INCURSION) and the autopilot (starmap.SetWaypoint of
   // the staging system, clearOtherWaypoints) along the bottom, the loyalty points 50 further on along the top. Not here:
   // the LP log button and view (IncursionTab.LPLog).
-  import { getContext, onMount } from "svelte";
+  import { getContext, onMount, untrack } from "svelte";
   import type { StarMapColorMode } from "../bridge/starMapFilters.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AgencyIncursion } from "../app/flow.ts";
@@ -25,7 +25,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import WalletIncursionLog from "./WalletIncursionLog.svelte";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, request = 0 }: { store: ClientStore; flow: AppFlow; request?: number } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -73,7 +73,23 @@
 
   // The lpButton (lpstore.png along the top at BUTTON_OFFSET; ViewLoyaltyPointLog): ShowIncursionTab(flag=LPLog,
   // taleID, constellationID) - the Journal's LP log in the report's place, loaded at once for that incursion
-  let lpLog = $state<{ readonly tale: number; readonly name: string } | null>(null);
+  let lpLog = $state<{ readonly tale: number; readonly name: string } | "plain" | null>(null);
+  // ShowIncursionTab keeps its flag (settings.char.ui journalIncursionTab: GlobalReport 0 by default, LPLog 2), and the
+  // title link passes none, so it opens the view last shown: the LP log without a tale shows its Load hint
+  // (incursionLPLogData None) where the window has read none
+  const tabKey = $derived(`evejs.char.${$station.online?.characterID ?? 0}.journalIncursionTab`);
+  function keepTab(flag: 0 | 2): void {
+    try { localStorage.setItem(tabKey, String(flag)); } catch { /* keep it for the window */ }
+  }
+  $effect(() => {
+    if (!request) return;
+    // only the request is tracked (tabKey reads the station store, which every station write would wake)
+    untrack(() => {
+      let saved = 0;
+      try { saved = Number(localStorage.getItem(tabKey)) || 0; } catch { /* the report */ }
+      lpLog = saved === 2 ? "plain" : null;
+    });
+  });
   type Row = { readonly incursion: AgencyIncursion; readonly lp: number };
   let rows = $state<readonly Row[] | null>(null);
   let failed = $state(false);
@@ -108,7 +124,7 @@
 </script>
 
 {#if lpLog}
-  <WalletIncursionLog {flow} {store} active={true} preset={lpLog} />
+  <WalletIncursionLog {flow} {store} active={true} preset={lpLog === "plain" ? null : lpLog} />
 {:else}
 <section class="ir">
   <div class="ir-filter">
@@ -116,7 +132,7 @@
       <select data-incursion-report-sort value={String(sortBy)} onchange={(e) => chooseSort((e.currentTarget as HTMLSelectElement).value)}>
         {#each SORTS as s (s.by)}<option value={String(s.by)}>{word(s.label, s.own)}</option>{/each}
       </select></label>
-    <button type="button" class="ir-refresh" data-incursion-report-refresh title={word(J + "RefreshGlobalReport", "Refresh")} onclick={() => void load()}>
+    <button type="button" class="ir-refresh" data-incursion-report-refresh title={word(J + "RefreshGlobalReport", "Refresh")} onclick={() => { keepTab(0); void load(); }}>
       <img alt="" src={clientTexture("res:/UI/Texture/Icons/105_32_22.png")} /></button>
   </div>
   {#if failed}<p role="alert">The incursions could not be read.</p>
@@ -144,7 +160,7 @@
           src={clientTexture("res:/UI/Texture/classes/Incursions/iconMothership.png")} />
       </div>
       <button type="button" class="ir-btn top" style:left="295px" data-incursion-report-button="lplog" title={word(J + "ViewLoyaltyPointLog", "")}
-        onclick={() => (lpLog = { tale: i.report.taleID, name: i.constellationID ? nameOf("constellation", i.constellationID) : "" })}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/lpstore.png")} /></button>
+        onclick={() => { keepTab(2); lpLog = { tale: i.report.taleID, name: i.constellationID ? nameOf("constellation", i.constellationID) : "" }; }}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/lpstore.png")} /></button>
       <button type="button" class="ir-btn" style:left="295px" data-incursion-report-button="corpmap" title={word(J + "ShowActiveCorpMembersInMap", "")}
         onclick={() => { if (i.constellationID) openStarMapOn?.(i.constellationID, "corpmembers"); }}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/corpmap.png")} /></button>
       <button type="button" class="ir-btn" style:left="345px" data-incursion-report-button="map" title={word(J + "ShowOnStarMap", "")}
