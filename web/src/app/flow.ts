@@ -3912,6 +3912,16 @@ export interface AppFlow {
    * its portion size times the quantity, summed and RoundISK'd; 0 where nothing is priced (the client says ConNoEstPrice).
    */
   contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number>;
+  /**
+   * contracts.CreateContract(ContractStruct(...)): the create contract window's Finish - contractProxy.CreateContract with
+   * the struct (keys in Python's dict order) and confirm None; the new contracts' IDs, the lists read again.
+   */
+  createContract(info: {
+    readonly contractType: number; readonly assignedToID: number; readonly minutesExpire: number; readonly numDays: number;
+    readonly startStationID: number; readonly destinationID: number; readonly price: number; readonly reward: number;
+    readonly collateral: number; readonly title: string; readonly description: string;
+    readonly itemList: readonly (readonly [number, number])[]; readonly requestItemTypeList: readonly (readonly [number, number])[];
+  }): Promise<readonly number[]>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
@@ -27559,6 +27569,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  async function createContract(info: Parameters<AppFlow["createContract"]>[0]): Promise<readonly number[]> {
+    const fields: Record<string, JsonValue> = {
+      contractType: info.contractType, isPrivate: info.assignedToID > 0, assignedToID: info.assignedToID, minutesExpire: info.minutesExpire,
+      numDays: info.numDays, startStationID: info.startStationID, destinationID: info.destinationID, price: info.price, reward: info.reward,
+      collateral: info.collateral, title: info.title, description: info.description,
+      itemList: { type: "list", items: info.itemList.map(([itemID, quantity]) => ({ type: "list", items: [itemID, quantity] })) } as unknown as JsonValue,
+      startStationDivision: 4,
+      requestItemTypeList: { type: "list", items: info.requestItemTypeList.map(([typeID, quantity]) => ({ type: "list", items: [typeID, quantity] })) } as unknown as JsonValue,
+      forCorp: false, multiContract: false,
+    };
+    const struct = { type: "object", name: "contracts.contractStruct.ContractStruct", args: { type: "dict", entries: strDictOrder(Object.keys(fields)).map((key) => [key, fields[key]!]) } } as unknown as JsonValue;
+    const answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: null });
+    const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+    const ids = items.map((item) => Number(unwrapLong(item as JsonValue) ?? item)).filter((id) => Number.isSafeInteger(id) && id > 0);
+    await loadContracts(store.contracts.get().page).catch(() => {});
+    return ids;
+  }
+
   async function contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number> {
     const types = [...new Set(items.map((item) => item.typeID))];
     if (!types.length) return 0;
@@ -43516,6 +43544,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     contractItemsAt,
     contractItemsInContainer,
     contractEstPrice,
+    createContract,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,

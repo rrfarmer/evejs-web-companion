@@ -59,11 +59,22 @@
     giveAndReceive: "UI/Contracts/ContractsService/UserErrorCannotGiveAndReceiveISK",
     requestNotMet: "UI/Contracts/ContractsService/UserErrorExchangeContractRequestNotMet",
     oneSided: "UI/Contracts/ContractsService/UserErrorCannotCreateOneSidedExchangeContract",
+    finish: "UI/Contracts/ContractsWindow/Finish", descriptionRow: "UI/Contracts/ContractsWindow/Description", noneParen: "UI/Contracts/ContractEntry/NoneParen",
+    regionName: "UI/Contracts/ContractsService/RegionName", location: "UI/Contracts/ContractsWindow/Location",
+    timeLeft: "UI/Contracts/ContractsService/TimeLeftWithoutCaption", salesTax: "UI/Contracts/ContractsWindow/SalesTax",
+    brokersFee: "UI/Contracts/ContractsWindow/BrokersFee", deposit: "UI/Contracts/ContractsWindow/Deposit",
+    iskPercent: "UI/Contracts/ContractsService/ISKFollowedByPercent", iskMinimum: "UI/Contracts/ContractsService/ISKMinimumQuantity",
+    percentOfSales: "UI/Contracts/ContractsService/PercentOfSalesPriceAtTax", buyoutPrice: "UI/Contracts/ContractsWindow/BuyoutPrice",
+    itemsForSale: "UI/Contracts/ContractEntry/ItemsForSale", itemsRequired: "UI/Contracts/ContractEntry/ItemsRequired",
+    nameXQuantity: "UI/Contracts/ContractsService/NameXQuantity", typeExchange: "UI/Contracts/ContractsWindow/ItemExchange",
+    typeAuction: "UI/Contracts/ContractsWindow/Auction", typeCourier: "UI/Contracts/ContractsWindow/Courier",
+    thousands: "UI/Contracts/Util/AmountInThousandsDetailed", millions: "UI/Contracts/Util/AmountInMillionDetailed",
+    billions: "UI/Contracts/Util/AmountInBillionsDetailed", trillions: "UI/Contracts/Util/AmountInTrillionsDetailed",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
   const word = (key: string, fallback: string, values: Record<string, string | number> = {}): string =>
-    plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) || fallback;
+    plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") || resolvedName($names.resolved, "evelocation", id, "") })) || fallback;
 
   // const.conTypeItemExchange 1, conTypeAuction 2, conTypeCourier 3; the options in BuildPage0's order.
   const TYPES = [[2, WORD.auction, "Auction"], [3, WORD.courier, "Courier"], [1, WORD.itemExchange, "Item Exchange"]] as const;
@@ -325,8 +336,128 @@
     return true;
   }
 
+  /**
+   * The fourth step (BuildPage3 / WriteConfirm): the table of Contract Type, Description (or NoneParen), Availability
+   * (Public with RegionName of the start, or Private and the assignee), Location, Expiration (TimeLeftWithoutCaption),
+   * then GetPaymentRows' Sales Tax, Broker's Fee and Deposit, a line, and an item exchange's I Will Pay, I Will Receive,
+   * Items For Sale (NameXQuantity each) and Items Required, or an auction's Starting Bid, Buyout Price and Items For
+   * Sale; Next reads Finish. The fees are contractscommon.CalcContractFees with the pilot's Broker Relations (3446) and
+   * Accounting (16622) levels: sales tax const_conSalesTax 1% less 0.1% an Accounting level times the cost multiplier
+   * (courier 0.1), at least 10,000 and at most 1,000,000,000 x (1 - 0.1 x Accounting); broker's fee 0.4% less 0.02% a
+   * Broker Relations level, plus 0.05% a day past the first, at least 10,000, at most 100,000,000 x (1 - 0.05 x Broker
+   * Relations), times 1 + 0.05 a day past the first; the deposit 1% x the multiplier, at least 100,000 (10,000 for a
+   * courier), at most 100,000,000, for a public contract only; a private one pays the minimum broker's fee and no tax or
+   * deposit. Not here: the faction warfare fee adjustment (GetAdjustedFeePercentage) and child items of containers.
+   */
+  const confirmTime = $derived(page === 3 ? Date.now() : 0);
+  let startRegion = $state.raw<{ id: number; name: string } | null>(null);
+  $effect(() => {
+    if (page !== 3 || !startStation) return;
+    const station = startStation;
+    void flow.structureInfo(station).catch(() => null).then(async (structure) => {
+      // The start station's system: a structure's from the structure directory, the docked station's from the session, else the map's parents.
+      const systemID = structure?.solarSystemID ?? (station === here ? $flight.status?.solarSystemID ?? null : null)
+        ?? (await flow.mapLocationShowInfo(station).catch(() => null))?.parents.find((p) => p.typeID === 5)?.itemID ?? null;
+      const info = systemID ? await flow.mapLocationShowInfo(systemID).catch(() => null) : null;
+      const region = info?.parents.find((p) => p.typeID === 3);
+      if (region) flow.requestNames([{ kind: "evelocation", id: region.itemID }]);
+      startRegion = region ? { id: region.itemID, name: region.name } : null;
+    });
+  });
+  function fmtIsk(value: number): string { return `${Math.round(value).toLocaleString("en-US")} ISK`; }
+  function iskWithDescription(value: number): string {
+    const whole = fmtIsk(value), abs = Math.abs(value);
+    const step: [number, number, string, string] | null = abs >= 1e12 ? [1e10, 1e12, WORD.trillions, "trillion"] : abs >= 1e9 ? [1e7, 1e9, WORD.billions, "billion"]
+      : abs >= 1e6 ? [1e4, 1e6, WORD.millions, "million"] : abs >= 1e4 ? [10, 1e3, WORD.thousands, "thousand"] : null;
+    if (!step) return whole;
+    const amount = Math.trunc(value / step[0]) / 100;
+    return word(step[2], `${whole} (${amount.toFixed(2)} ${step[3]})`, { iskAmount: whole, amount });
+  }
+  function contractFees(p: number, r: number, days: number) {
+    const base = Math.max(p, r), extraDays = Math.trunc(days) - 1, mult = type === 3 ? 0.1 : 1;
+    const accounting = level(16622), broker = level(3446);
+    const tax = (0.01 - accounting * 0.001) * mult;
+    const taxAmt = Math.trunc(Math.min(Math.max(base * tax, 10000), 1_000_000_000 * (1 - accounting * 0.1)));
+    let fee = (0.004 - broker * 0.0002) * mult;
+    const feeAmt = Math.trunc(Math.min(Math.max(base * fee, 10000), 100_000_000 * (1 - broker * 0.05))) * (1 + extraDays * 0.05);
+    fee += extraDays * 0.0005;
+    const depositPct = 0.01 * mult, minDeposit = type === 3 ? 10000 : 100000;
+    const depositAmt = avail === 0 ? Math.trunc(Math.min(Math.max(base * depositPct, minDeposit), 100_000_000)) : 0;
+    return { tax, taxAmt, fee, feeAmt, depositPct: avail === 0 ? depositPct : 0, depositAmt, minDeposit, accounting };
+  }
+  const percent = (fraction: number) => (fraction * 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const confirmRows = $derived.by((): (readonly [string, string] | null)[] => {
+    if (page !== 3) return [];
+    const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
+    const typeText = type === 1 ? word(WORD.typeExchange, "Item Exchange") : type === 2 ? word(WORD.typeAuction, "Auction") : word(WORD.typeCourier, "Courier");
+    const availText = avail > 0 ? `${word(WORD.private, "Private")} (${assignee?.name || nameOf("evelocation", assignee?.id ?? 0, "")})`
+      : word(WORD.public, "Public") + (startRegion ? word(WORD.regionName, ` (${startRegion.name})`, { region: startRegion.id }) : "");
+    const expireAt = new Date(confirmTime + expireTime * 60000), pad = (n: number) => String(n).padStart(2, "0");
+    const at = `${expireAt.getUTCFullYear()}.${pad(expireAt.getUTCMonth() + 1)}.${pad(expireAt.getUTCDate())} ${pad(expireAt.getUTCHours())}:${pad(expireAt.getUTCMinutes())}`;
+    const span = expireOptions.find((o) => o.value === expireTime)?.text ?? "";
+    const rows: (readonly [string, string] | null)[] = [
+      [word(WORD.contractType, "Contract Type"), typeText],
+      [word(WORD.descriptionRow, "Description"), description || word(WORD.noneParen, "(None)")],
+      [word(WORD.availability, "Availability"), availText],
+      [word(WORD.location, "Location"), nameOf("evelocation", startStation, String(startStation))],
+      [word(WORD.expiration, "Expiration"), word(WORD.timeLeft, `${span} (${at})`, { timeLeft: at, expireTime: span })],
+    ];
+    const fees = contractFees(p, r, expireTime / 1440);
+    if (avail > 0) {
+      rows.push([word(WORD.salesTax, "Sales Tax"), word(WORD.noneParen, "(None)")], [word(WORD.brokersFee, "Broker's Fee"), fmtIsk(10000)], [word(WORD.deposit, "Deposit"), fmtIsk(0)]);
+    } else {
+      let taxText = word(WORD.iskPercent, `${fmtIsk(fees.taxAmt)} (${percent(fees.tax)}%)`, { numISK: fmtIsk(fees.taxAmt), percentage: fees.tax * 100 });
+      if (type === 2) {
+        const top = contractFees(c < p ? 10_000_000_000_000 : c, r, expireTime / 1440);
+        taxText = word(WORD.percentOfSales, `${percent(0.01 - fees.accounting * 0.001)}% of the sales price, at most ${iskWithDescription(top.taxAmt)}`, { percent: 100 * (0.01 - fees.accounting * 0.001), formattedISKWithUnits: iskWithDescription(top.taxAmt) });
+      }
+      const feeText = fees.feeAmt === 10000 ? word(WORD.iskMinimum, `${fmtIsk(fees.feeAmt)} (minimum)`, { numISK: fmtIsk(fees.feeAmt) })
+        : word(WORD.iskPercent, `${fmtIsk(fees.feeAmt)} (${percent(fees.fee)}%)`, { numISK: fmtIsk(fees.feeAmt), percentage: fees.fee * 100 });
+      const depositText = fees.depositAmt === fees.minDeposit ? word(WORD.iskMinimum, `${fmtIsk(fees.depositAmt)} (minimum)`, { numISK: fmtIsk(fees.depositAmt) })
+        : word(WORD.iskPercent, `${fmtIsk(fees.depositAmt)} (${percent(fees.depositPct)}%)`, { numISK: fmtIsk(fees.depositAmt), percentage: fees.depositPct * 100 });
+      rows.push([word(WORD.salesTax, "Sales Tax"), taxText], [word(WORD.brokersFee, "Broker's Fee"), feeText], [word(WORD.deposit, "Deposit"), depositText]);
+    }
+    rows.push(null);
+    const forSale = chosenItems.map((item) => word(WORD.nameXQuantity, `${nameOf("type", item.typeID, "")} x ${item.stacksize.toLocaleString("en-US")}`, { typeID: item.typeID, quantity: item.stacksize.toLocaleString("en-US") })).join("\n");
+    if (type === 1) {
+      rows.push([word(WORD.iWillPay, "I will pay"), iskWithDescription(r)], [word(WORD.iWillReceive, "I will receive"), iskWithDescription(p)],
+        [word(WORD.itemsForSale, "Items For Sale"), forSale], [word(WORD.itemsRequired, "Items Required"), ""]);
+    } else if (type === 2) {
+      rows.push([word(WORD.startingBid, "Starting Bid"), iskWithDescription(p)], [word(WORD.buyoutPrice, "Buyout Price"), c > 0 ? iskWithDescription(c) : word(WORD.noneParen, "(None)")],
+        [word(WORD.itemsForSale, "Items For Sale"), forSale]);
+    }
+    return rows;
+  });
+
+  /**
+   * OnStepChange past the last step: ConConfirmCreateContract YESNO with Yes suppressible, then CreateContract - the
+   * ContractStruct (assignedToID the assignee for a private one, minutesExpire, numDays, startStationID, price, reward,
+   * collateral, title the description, description '', itemList [itemID, quantity] each, startStationDivision flagHangar 4,
+   * requestItemTypeList, forCorp False, multiContract False) - then ShowCreatedContracts: the first new contract opened in
+   * the contracts window and this window closed. Not here: ConAskRemoveToHangar on NotEnoughCargoSpace.
+   */
+  async function finish(): Promise<void> {
+    if (!(await flow.askClientDialogWith("ConConfirmCreateContract", {}, "Create this contract?", true).catch(() => false))) return;
+    const ids = await flow.createContract({
+      contractType: type, assignedToID: avail === 0 ? 0 : assignee?.id ?? 0, minutesExpire: expireTime, numDays: 0,
+      startStationID: startStation, destinationID: 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
+      collateral: Math.trunc(amount(collateral)), title: description, description: "",
+      itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: [],
+    });
+    if (ids.length) {
+      await flow.openContract(ids[0]!).catch(() => {});
+      onClose?.();
+    }
+  }
+
   async function next(): Promise<void> {
-    if (page > 2 || busy) return;
+    if (busy) return;
+    if (page === 3) {
+      busy = true;
+      try { await finish(); } catch (cause) { info(cause instanceof Error ? cause.message : String(cause)); } finally { busy = false; }
+      return;
+    }
+    if (page > 2) return;
     if (page === 2 && type === 3) return;
     busy = true;
     try {
@@ -412,6 +543,20 @@
       <p class="cc-volume" data-create-contract-volume style={chosenItems.length > 500 ? "color: red" : undefined}>
         {word(WORD.numberOfWithVolume, `${chosenItems.length} items, ${chosenVolume} m³`, { number: chosenItems.length, volume: chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 }) })}</p>
     </div>
+  {:else if page === 3}
+    <div class="cc-form" data-create-contract-confirm>
+      <table class="cc-confirm">
+        <tbody>
+          {#each confirmRows as row, index (index)}
+            {#if row === null}
+              <tr><td colspan="2"><hr /></td></tr>
+            {:else}
+              <tr data-create-contract-row><th>{row[0]}</th><td style="white-space: pre-line">{row[1]}</td></tr>
+            {/if}
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {:else if page === 2 && (type === 1 || type === 2)}
     <div class="cc-form cc-options" data-create-contract-options>
       {#if type === 1}
@@ -435,8 +580,8 @@
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
     {/if}
-    <button type="button" data-create-contract-button="next" disabled={busy || page > 2 || (page === 2 && type === 3)} title={page > 2 || (page === 2 && type === 3) ? "Not yet available here" : undefined}
-      onclick={() => void next()}>{word(WORD.next, "Next")}</button>
+    <button type="button" data-create-contract-button="next" disabled={busy || (page === 2 && type === 3)} title={page === 2 && type === 3 ? "Not yet available here" : undefined}
+      onclick={() => void next()}>{page === 3 ? word(WORD.finish, "Finish") : word(WORD.next, "Next")}</button>
   </footer>
 </div>
 
@@ -458,6 +603,9 @@
   .cc-hint { opacity: 0.6; text-align: center; }
   .cc-volume { margin-top: auto; text-align: right; padding: 0 6px; }
   .cc-options { gap: 8px; padding-top: 8px; }
+  .cc-confirm { width: 98%; border-collapse: collapse; }
+  .cc-confirm th { width: 100px; text-align: left; vertical-align: top; font-weight: bold; padding: 1px 4px 1px 0; }
+  .cc-confirm hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); }
   .cc-options label > span { display: inline-block; width: 150px; }
   .cc-options .cc-check { padding-top: 10px; }
   .cc-buttons button { min-width: 84px; }

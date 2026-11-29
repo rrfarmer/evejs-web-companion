@@ -244,6 +244,10 @@ const oneAuctionClaim = (args, kwargs) => (args.length === 2 && Number.isSafeInt
 const oneBid = (args, kwargs) => (args.length === 3 && Number.isSafeInteger(args[0]) && args[0] > 0 && Number.isSafeInteger(args[1]) && args[1] > 0 && args[1] <= 10_000_000_000_000 && typeof args[2] === "boolean" && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the one auction, a whole ISK bid and whether it is for the corporation, and nothing else: PlaceBid(contractID, bid, forCorp)." });
+/** contracts.CreateContract (556): one contracts.contractStruct.ContractStruct, and the confirm keyword (None, or CREATECONTRACT_CONFIRM_CHARGESTOHANGAR 1). */
+const oneContractStruct = (args, kwargs) => (args.length === 1 && args[0] !== null && typeof args[0] === "object" && Object.keys(kwargs).every((key) => key === "confirm")
+  ? {}
+  : { status: "differs", note: "The client sends the one ContractStruct of the create contract window, with only its confirm keyword: CreateContract(contractInfo, confirm=None)." });
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3164,6 +3168,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().FinishAuction(contractID, isIssuer): the details window's Get Money (True) and Get Items (False) of an expired auction with bids (contractsDetailsWnd.py 588 to 606), asked nothing first; the window is read again after."),
   "contractProxy.PlaceBid": judged(`${CONTRACTS_SVC}:668`, oneBid,
     "GetContractProxySvc().PlaceBid(contractID, bid, forCorp): the details window's Place Bid (contractsDetailsWnd.py 608) once the bid window (contracts.py PlaceBid's HybridWnd biddingOnContract) is OKed and ConConfirmPlaceBid is answered Yes (DoPlaceBid); ConBidTooLow asks again."),
+  "contractProxy.CreateContract": judged(`${CONTRACTS_SVC}:556`, oneContractStruct,
+    "GetContractProxySvc().CreateContract(contractInfo, confirm=confirm): the create contract window's Finish (createContractWnd CreateContract 856 to 923) once ConConfirmCreateContract is answered Yes; contractInfo a ContractStruct (contracts/contractStruct.py: contractType, isPrivate, assignedToID, minutesExpire, numDays, startStationID, destinationID, price, reward, collateral, title, description, itemList, startStationDivision, requestItemTypeList, forCorp, multiContract). It answers the new contracts' IDs."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),
