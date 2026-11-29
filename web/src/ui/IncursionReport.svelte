@@ -23,6 +23,7 @@
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { decayedInfluence } from "../bridge/incursion.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import WalletIncursionLog from "./WalletIncursionLog.svelte";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   // svelte-ignore state_referenced_locally
@@ -48,7 +49,7 @@
   $effect(() => {
     flow.requestWords([...SORTS.map((s) => s.label), "UI/Common/SortBy", J + "RefreshGlobalReport", J + "ReportRowHeader", J + "ReportRowBody",
       J + "ReportRowNumJumps", J + "ReportRowSystemUnreachable", J + "NumberLoyaltyPointsAcronym", J + "LoyaltyPointsWin", ...STATE_WORDS,
-      J + "FactionStagingRuler", J + "ShowActiveCorpMembersInMap", J + "ShowOnStarMap", J + "StagingAsAutopilotDestination",
+      J + "FactionStagingRuler", J + "ShowActiveCorpMembersInMap", J + "ShowOnStarMap", J + "StagingAsAutopilotDestination", J + "ViewLoyaltyPointLog",
       "UI/Incursion/HUD/IncursionFinalEncounterReportHint", "UI/Incursion/HUD/NoIncursionFinalEncounterHint"]);
   });
   const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, kind, id, "");
@@ -70,6 +71,9 @@
     try { localStorage.setItem(sortKey, String(sortBy)); } catch { /* keep it for the window */ }
   }
 
+  // The lpButton (lpstore.png along the top at BUTTON_OFFSET; ViewLoyaltyPointLog): ShowIncursionTab(flag=LPLog,
+  // taleID, constellationID) - the Journal's LP log in the report's place, loaded at once for that incursion
+  let lpLog = $state<{ readonly tale: number; readonly name: string } | null>(null);
   type Row = { readonly incursion: AgencyIncursion; readonly lp: number };
   let rows = $state<readonly Row[] | null>(null);
   let failed = $state(false);
@@ -103,6 +107,9 @@
   });
 </script>
 
+{#if lpLog}
+  <WalletIncursionLog {flow} {store} active={true} preset={lpLog} />
+{:else}
 <section class="ir">
   <div class="ir-filter">
     <label><small>{word("UI/Common/SortBy", "Sort By")}</small>
@@ -136,6 +143,8 @@
           title={word("UI/Incursion/HUD/" + (i.report.hasFinalEncounter ? "IncursionFinalEncounterReportHint" : "NoIncursionFinalEncounterHint"), "")}
           src={clientTexture("res:/UI/Texture/classes/Incursions/iconMothership.png")} />
       </div>
+      <button type="button" class="ir-btn top" style:left="295px" data-incursion-report-button="lplog" title={word(J + "ViewLoyaltyPointLog", "")}
+        onclick={() => (lpLog = { tale: i.report.taleID, name: i.constellationID ? nameOf("constellation", i.constellationID) : "" })}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/lpstore.png")} /></button>
       <button type="button" class="ir-btn" style:left="295px" data-incursion-report-button="corpmap" title={word(J + "ShowActiveCorpMembersInMap", "")}
         onclick={() => { if (i.constellationID) openStarMapOn?.(i.constellationID, "corpmembers"); }}><img alt="" src={clientTexture("res:/ui/Texture/WindowIcons/corpmap.png")} /></button>
       <button type="button" class="ir-btn" style:left="345px" data-incursion-report-button="map" title={word(J + "ShowOnStarMap", "")}
@@ -146,6 +155,7 @@
     </div>
   {/each}
 </section>
+{/if}
 
 <style>
   .ir-filter { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; padding: 0 4px 6px; }
@@ -158,6 +168,7 @@
   .ir-faction img { width: 64px; height: 64px; display: block; }
   .ir-btn { all: unset; cursor: pointer; position: absolute; bottom: 8px; width: 44px; height: 44px; }
   .ir-btn img { width: 44px; height: 44px; display: block; }
+  .ir-btn.top { bottom: auto; top: 8px; }
   .ir-middle { position: relative; width: 200px; padding-top: 8px; overflow: hidden; }
   .ir-head { font-size: 20px; color: rgb(255 255 255 / 0.9); }
   .ir-small { font-size: 13px; color: rgb(255 255 255 / 0.7); }

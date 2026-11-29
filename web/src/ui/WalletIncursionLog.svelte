@@ -8,7 +8,11 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
 
-  let { flow, store, active }: { flow: AppFlow; store: ClientStore; active: boolean } = $props();
+  // preset: the Journal's LP log opened from an incursion report row (journal.ShowIncursionTab(flag=LPLog, taleID,
+  // constellationID): LoadIncursionLPLog at once, the incursion filter on that tale, its constellation's name among the
+  // choices where the log has no row of it)
+  let { flow, store, active, preset = null }: { flow: AppFlow; store: ClientStore; active: boolean;
+    preset?: { readonly tale: number; readonly name: string } | null } = $props();
   const words = $derived(store.words);
   const names = $derived(store.names);
   const journal = "UI/Incursion/Journal/";
@@ -125,6 +129,12 @@
     }
   });
 
+  $effect(() => {
+    const asked = preset;
+    if (!asked) return;
+    untrack(() => { tale = asked.tale; void load(); });
+  });
+
   async function load() {
     if (loading) return;
     loading = true;
@@ -147,6 +157,7 @@
           if (row.tale && name) choices.set(row.tale, name);
         }
       }
+      if (preset && preset.tale && !choices.has(preset.tale) && preset.name) choices.set(preset.tale, preset.name);
       rows = data;
       tales = choices;
       if (tale && !choices.has(tale)) tale = 0;
