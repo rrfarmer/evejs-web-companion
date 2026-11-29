@@ -11163,7 +11163,7 @@ test("sizing: a frigate with only heavies aboard gets no drones at all", () => {
 test("sizing: a battleship with only battleships on grid gets the heavies", () => {
   const decision = decideCompanionAction(REQUEST, battleshipObs(false));
   assert.equal(decision.action.kind, "launchDrones");
-  assert.equal((decision.action as { droneItemIDs: number[] }).droneItemIDs[0], SZ_HEAVY_STACK);
+  assert.equal((decision.action as { readonly droneItemIDs: readonly number[] }).droneItemIDs[0], SZ_HEAVY_STACK);
 });
 
 test("sizing: a battleship with a frigate on grid gets the lights", () => {
@@ -11178,7 +11178,7 @@ test("sizing: a battleship with a frigate on grid gets the lights", () => {
 test("sizing: a battleship whose group has not resolved does not get the heavies", () => {
   const decision = decideCompanionAction(REQUEST, battleshipObs(false, { targetGroupNames: null }));
   assert.equal(decision.action.kind, "launchDrones");
-  assert.ok(!(decision.action as { droneItemIDs: number[] }).droneItemIDs.includes(SZ_HEAVY_STACK));
+  assert.ok(!(decision.action as { readonly droneItemIDs: readonly number[] }).droneItemIDs.includes(SZ_HEAVY_STACK));
 });
 
 test("sizing: heavies out on a frigate come home even with nothing else aboard", () => {
