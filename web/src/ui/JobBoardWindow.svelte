@@ -157,16 +157,38 @@
   // The job's title, system name, jumps (BaseJob.get_jumps_away: 0.5 without a system; the page knows the count only
   // for dungeon sites) and expiration, per kind
   const systemName = (id: number | null | undefined) => (id ? nameAny("system", id) : "");
+  // BaseJob.jumps = get_jumps_away(session.solarsystemid2): 0.5 without a system, else
+  // clientPathfinderService.GetAutopilotJumpCount (flow.requestAutopilotJumps works it out the same way, into
+  // names.autopilotJumps "from:to"); the pilot's own system is 0
+  const hereSystem = $derived($flight.status?.solarSystemID ?? null);
+  const jumpsTo = (system: number | null | undefined): number | null => {
+    if (!system) return 0.5;
+    if (hereSystem === null) return null;
+    if (system === hereSystem) return 0;
+    return $names.autopilotJumps?.[`${hereSystem}:${system}`] ?? null;
+  };
+  // AgentMissionJob / EpicArcJob.solar_system_id: the agent's (the arc's active agent's) system
+  const agentSystem = (agentID: number | null | undefined) => (agentID ? $agentsStore.agentSolarSystems[agentID] ?? null : null);
   const missionExpiry = (m: JournalMission) => (m.expirationTime && /^\d+$/.test(m.expirationTime) ? Number((BigInt(m.expirationTime) - 116_444_736_000_000_000n) / 10_000n) : null);
   const arcInfo = (a: { epicArcID: number; nameID: number | null; activeAgentID?: number | null }): JobSortInfo => {
-    const system = a.activeAgentID ? $agentsStore.agentSolarSystems[a.activeAgentID] ?? null : null;
-    return { key: `arc:${a.epicArcID}`, title: a.nameID ? word(`#${a.nameID}`) : "", systemName: systemName(system), jumps: system ? null : 0.5, expiry: null };
+    const system = agentSystem(a.activeAgentID);
+    return { key: `arc:${a.epicArcID}`, title: a.nameID ? word(`#${a.nameID}`) : "", systemName: systemName(system), jumps: jumpsTo(system), expiry: null };
   };
-  const missionInfo = (m: JournalMission): JobSortInfo => ({ key: `mission:${m.agentID}`, title: m.missionTitle || (m.missionTitleID ? word(`#${m.missionTitleID}`) : ""), systemName: "", jumps: null, expiry: missionExpiry(m) });
+  const missionInfo = (m: JournalMission): JobSortInfo => { const system = agentSystem(m.agentID);
+    return { key: `mission:${m.agentID}`, title: m.missionTitle || (m.missionTitleID ? word(`#${m.missionTitleID}`) : ""), systemName: systemName(system), jumps: jumpsTo(system), expiry: missionExpiry(m) }; };
   const dailyInfo = (d: DailyGoal): JobSortInfo => ({ key: `daily:${d.goalID}`, title: d.nameID ? word(`#${d.nameID}`) : "", systemName: "", jumps: 0.5, expiry: d.activeUntilMs ?? null });
   const dungeonInfo = (d: DungeonJob): JobSortInfo => { const nameID = ("nameID" in d ? d.nameID : null) ?? d.data?.nameID ?? null;
     return { key: `dungeon:${d.kind}:${d.instanceID}`, title: nameID ? word(`#${nameID}`) : "", systemName: systemName(d.solarSystemID), jumps: d.jumps, expiry: null }; };
-  const operationInfo = (o: MercenaryDenActivity): JobSortInfo => ({ key: `op:${o.id}`, title: operationName(o), systemName: systemName(o.solarSystemID), jumps: null, expiry: o.expiresAt ?? null });
+  const operationInfo = (o: MercenaryDenActivity): JobSortInfo => ({ key: `op:${o.id}`, title: operationName(o), systemName: systemName(o.solarSystemID), jumps: jumpsTo(o.solarSystemID), expiry: o.expiresAt ?? null });
+  // The systems the browse page's jobs are in: their agents' systems asked, then the jump counts to them
+  $effect(() => {
+    if (tab !== "browse") return;
+    for (const m of missions.browse) if (m.agentID) flow.requestAgentSolarSystem(m.agentID);
+    const systems = [...missions.browse.map((m) => agentSystem(m.agentID)), ...epicLists.browse.map((a) => agentSystem(a.activeAgentID)), ...(operations ?? []).map((o) => o.solarSystemID)]
+      .filter((id): id is number => typeof id === "number" && id > 0);
+    for (const id of systems) flow.requestNames([{ kind: "system", id }]);
+    if (hereSystem !== null && systems.length) flow.requestAutopilotJumps(hereSystem, systems);
+  });
   const goalInfo = (g: CorporationGoal): JobSortInfo => ({ key: `goal:${g.goalID}`, title: g.name, systemName: "", jumps: 0.5, expiry: g.due ?? null });
   const projectInfo = (j: { project: FreelanceProject }): JobSortInfo => ({ key: `job:${j.project.projectID}`, title: j.project.name, systemName: "", jumps: 0.5, expiry: null });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
