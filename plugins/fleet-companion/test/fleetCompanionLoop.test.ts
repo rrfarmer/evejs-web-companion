@@ -4884,17 +4884,18 @@ test("an armour-tanked ship does not run away over an empty shield", () => {
   assert.equal(decision.memory.flee, null);
 });
 
-// ⚠ THE REPAIRER COMES FIRST, AND THAT IS THE ASKED-FOR ORDER. Rung 3 sits
-// above the flee, so the first tick of a hurt layer switches its own repairer
-// on ("turning on armor repair") and the door is only reached once that is
-// already cycling and the layer is still going.
-test("the hurt layer's own repairer is reached for before the door is", () => {
-  const decision = decideCompanionAction(
-    ARMOUR_TANKED,
-    fleeObs({ health: 0.05, shieldRatio: 0.05, armorRatio: 0.2, hullRatio: 1 }),
-  );
-  assert.deepEqual(decision.action, { kind: "activate", moduleID: ARMOR_REPAIRER, targetID: 0 });
-  assert.equal(decision.phase, "Tanking up");
+// ⚠ ONCE THE TANK ITSELF IS BELOW THE FLOOR, THE WARP GOES FIRST. The report
+// above asked for the repairer while the shield empties and for leaving once
+// the armour went below the line. With the armour already under it, the first
+// tick sends the warp (`fleeFirstCall`, seen live 2026-11-29: five seconds of
+// modules before the warp at 6% armour) and the repairer takes the next one.
+test("the hurt layer's own repairer comes on the tick after the warp is sent", () => {
+  const hurt = fleeObs({ health: 0.05, shieldRatio: 0.05, armorRatio: 0.2, hullRatio: 1 });
+  const warp = decideCompanionAction(ARMOUR_TANKED, hurt);
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001 });
+  const repair = decideCompanionAction(ARMOUR_TANKED, hurt, warp.memory);
+  assert.deepEqual(repair.action, { kind: "activate", moduleID: ARMOR_REPAIRER, targetID: 0 });
+  assert.equal(repair.phase, "Tanking up");
 });
 
 /** The same grid, with one of this ship's own modules already cycling. */
@@ -5179,6 +5180,66 @@ test("a fleeing ship still lights an idle hardener first", () => {
   );
   assert.deepEqual(decision.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
   assert.equal(decision.phase, "Tanking up");
+});
+
+// Seen live 2026-11-29: a companion restarted at 6% armour on a hostile grid
+// lit two hardeners and a repairer, one per tick, before the flee got a tick to
+// send its warp. Below the floor the first call to leave goes out first; the
+// hardeners take the ticks after it. See `fleeFirstCall`.
+
+/** A station 200 km off and a rack the snapshot can read. */
+function gridWithStationAndActive(activeModuleIDs: readonly number[]): SpaceSnapshot {
+  const grid = gridWithStation(200_000);
+  return { ...grid, ship: { ...grid.ship, activeModuleIDs } } as unknown as SpaceSnapshot;
+}
+
+test("a ship already below its floor warps before it lights a hardener", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const decision = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.056, hostileOnGrid: true, snapshot: gridWithStationAndActive([]) }),
+  );
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.equal(decision.phase, "Getting clear");
+  assert.equal(decision.trace?.health?.code, "flee-leaving");
+});
+
+test("a warp that did not take is retried between hardeners, not instead of them", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const hurt = (active: readonly number[]) =>
+    fleeObs({ health: 0.056, hostileOnGrid: true, snapshot: gridWithStationAndActive(active) });
+  const warp = decideCompanionAction(request, hurt([]));
+  assert.equal(warp.action.kind, "warp");
+  // Still on grid next tick (a scram, say): the hardener gets this one.
+  const harden = decideCompanionAction(request, hurt([]), warp.memory);
+  assert.deepEqual(harden.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  const again = decideCompanionAction(request, hurt([HARDENER_1]), harden.memory);
+  assert.deepEqual(again.action, { kind: "warp", targetID: 60000001 });
+});
+
+test("below the floor the drone recall goes out before a hardener, and the wait is the hardener's", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const hurt = fleeObs({ health: 0.25, hostileOnGrid: true, myDroneIDs: [DRONE_A], snapshot: gridWithStationAndActive([]) });
+  const recall = decideCompanionAction(request, hurt);
+  assert.deepEqual(recall.action, { kind: "recallDrones", droneIDs: [DRONE_A] });
+  const harden = decideCompanionAction(request, hurt, recall.memory);
+  assert.deepEqual(harden.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  // Drones home: the warp goes out ahead of anything else.
+  const warp = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.25, hostileOnGrid: true, myDroneIDs: [], snapshot: gridWithStationAndActive([HARDENER_1]) }),
+    harden.memory,
+  );
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001 });
+});
+
+test("above the floor the tank still goes up first", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const decision = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.9, hostileOnGrid: true, snapshot: gridWithStationAndActive([]) }),
+  );
+  assert.deepEqual(decision.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
 });
 
 // --- the drones come home, and do not go back out -----------------------------

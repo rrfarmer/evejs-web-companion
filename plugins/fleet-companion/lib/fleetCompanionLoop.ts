@@ -756,6 +756,13 @@ export interface CompanionFlee {
    */
   readonly recoverBest?: number;
   readonly recoverBestAtMs?: number;
+  /**
+   * Set once this flee's first warp, dock or approach has gone out ahead of the
+   * tank-up rung. From then on tank-up ranks above the flee again, so a warp
+   * that did not take (a scram) is re-sent between hardeners rather than
+   * instead of them. See `fleeFirstCall`.
+   */
+  readonly leaveCalled?: true;
 
   // ── the `SafetyRun` contract ────────────────────────────────────────
   readonly safeSpotWarpIssued: boolean;
@@ -2870,6 +2877,29 @@ function noteSay(line: string): void {
   }
 }
 
+/**
+ * Everything the trace holds right now, and a function that puts it back. For a
+ * rung run ahead of its place and then dropped (`fleeFirstCall`), so the
+ * sentences it noted are not said twice when it runs again in its place.
+ */
+function traceSavepoint(): () => void {
+  const held = collecting;
+  if (held === null) {
+    return () => {};
+  }
+  const slots = { ...held.slots };
+  const notice = held.notice;
+  const said = held.say.length;
+  return () => {
+    for (const key of Object.keys(held.slots) as (keyof TraceSlots)[]) {
+      delete held.slots[key];
+    }
+    Object.assign(held.slots, slots);
+    held.notice = notice;
+    held.say.length = said;
+  };
+}
+
 function noteNotice(sentence: string): void {
   if (collecting !== null && sentence !== "") {
     collecting.notice = collecting.notice === null ? sentence : `${collecting.notice} ${sentence}`;
@@ -3223,6 +3253,13 @@ function decideCompanionStep(
     supply: memory.supply,
     rearm: memory.rearm,
   };
+
+  // Rung 5 ahead of rung 3, once per flee: the call that gets a hurt ship out.
+  // See `fleeFirstCall`.
+  const fleeCall = fleeFirstCall(request, obs, supervised, nowMs);
+  if (fleeCall !== null) {
+    return fleeCall;
+  }
 
   // Rung 3: tank up. Threaded even when it has nothing to do this tick —
   // `tankedUp.memory` may have forgotten a finished stand-down record on a
@@ -7419,6 +7456,69 @@ function flyTheFlee(
   // and got nothing from, and leaving the latch would park this rung on a
   // condition that cannot change until the ship is somewhere else.
   return { decision: null, memory: { ...mem, flee: null, fleeTripsSpent: mem.fleeTripsSpent - 1 } };
+}
+
+/**
+ * The flee's first call to leave, ahead of tank-up, props and tackle-tag; null
+ * when the ladder should run in its usual order.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion restarted on a hostile grid with its
+ * armour at 6% against a flee floor of 30% spent five seconds switching on two
+ * hardeners and a repairer, one per tick, before the flee rung below them got a
+ * tick and sent the warp. Tank-up sits above the flee so a ship running away
+ * keeps hardening (`decideCompanionAction`'s header), and that holds while the
+ * flee is WAITING. But every module it lights ahead of the first warp is a tick
+ * the align has not started, and a ship already below its floor needs the align
+ * more than the resists.
+ *
+ * So below the floor the flee is decided first, and a real call -- the drone
+ * recall, the warp, the dock, the approach to the station -- goes out at once.
+ * The recall stays ahead of the warp exactly as `recallBeforeLeaving` rules it,
+ * including leaving the drones when the tank will not last the wait. A wait
+ * (for the drones, for the station to come in range) is dropped here and the
+ * ladder runs as before, so tank-up gets those ticks, which is the old order.
+ *
+ * ⚠ ONCE PER FLEE FOR THE WARP, DOCK OR APPROACH (`leaveCalled`). A warp to a
+ * station is re-sent every tick until it starts; a scrammed ship whose warp is
+ * refused would otherwise send it for ever and never light a hardener. After
+ * the first one the old order is back, so a refused warp is retried between
+ * modules. The recall needs no latch: the leg sends it once and then waits.
+ *
+ * ⚠ NOT FOR AN ORDERED REPAIR TRIP, which is not running from damage, and not
+ * once the flee has arrived: the return leg is not urgent.
+ *
+ * Everything this tick noted in the trace is put back when the answer is
+ * dropped, because the flee runs again in its own place below.
+ */
+function fleeFirstCall(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): CompanionDecision | null {
+  const running = memory.flee;
+  if (running !== null) {
+    // A warp to the sun already recorded is a call to leave already sent.
+    if (running.arrivedSafe || running.ordered === true || running.leaveCalled === true || running.safeSpotWarpIssued) {
+      return null;
+    }
+  } else {
+    const health = tankHealth(request, obs);
+    if (health === null || health >= request.fleeHealthFloor) {
+      return null;
+    }
+  }
+  const restore = traceSavepoint();
+  const fled = decideFlee(request, obs, memory, nowMs).decision;
+  const flee = fled?.memory.flee ?? null;
+  if (fled === null || fled.action.kind === "wait" || flee === null || flee.ordered === true || flee.arrivedSafe) {
+    restore();
+    return null;
+  }
+  if (fled.action.kind === "recallDrones") {
+    return fled;
+  }
+  return { ...fled, memory: { ...fled.memory, flee: { ...flee, leaveCalled: true } } };
 }
 
 /**
