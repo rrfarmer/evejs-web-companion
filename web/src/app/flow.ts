@@ -4970,6 +4970,8 @@ export interface AppFlow {
   launchDrones(itemIDs: readonly number[]): Promise<void>;
   /** Types' volumes (the static data's), kept once had; those with none left out. */
   typeVolumes(typeIDs: readonly number[]): Promise<Record<string, number>>;
+  /** A type's packaged volume (GetPackagedVolume, the BFF's static data), kept once had; null where it is not known. */
+  typePackagedVolume(typeID: number): Promise<number | null>;
   /**
    * The inventory details' Size and Slot facts of types (uix._get_item_size / _get_item_slot): the power slot its
    * fitting effect names (GetPowerSlotSizeSymbol: rigSlot, hiPower, medPower, loPower), and its chargeSize (128),
@@ -44243,6 +44245,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadDrones,
     launchDrones,
     typeVolumes: volumesOfTypes,
+    typePackagedVolume: multiBuyVolumeOf,
     typeAttributes: (typeIDs, attributeIDs) => api.fetchTypeDogma([...new Set(typeIDs)], attributeIDs, callOptions)
       .catch(() => ({} as Readonly<Record<number, Readonly<Record<number, number>>>>)),
     typeColumnFacts: async (typeIDs) => {

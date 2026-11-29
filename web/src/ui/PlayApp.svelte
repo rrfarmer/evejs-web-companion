@@ -6053,6 +6053,10 @@
   :global(.ind-mat-tip .gap) { display: block; height: 4px; }
   :global(.ind-mat-tip .grey) { color: rgb(128, 128, 128); }
   :global(.ind-mat-tip .price) { padding-bottom: 8px; }
+  :global(.ind-mat-tip .gap8) { display: block; height: 8px; }
+  :global(.ind-mat-tip .desc) { padding-bottom: 8px; }
+  :global(.ind-mat-tip .choice) { padding: 2px 0; }
+  :global(.ind-mat-tip .choice.sel) { background: rgba(255, 255, 255, 0.1); }
   :global(.ind-cost-tip) { width: auto; min-width: 300px; max-width: 420px; display: flex; flex-direction: column; }
   :global(.ind-cost-tip .row) { display: grid; grid-template-columns: 1fr auto auto; padding: 0 4px 1px; }
   :global(.ind-cost-tip .row .mid) { padding: 0 10px; }

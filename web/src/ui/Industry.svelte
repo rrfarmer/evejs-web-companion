@@ -1272,10 +1272,41 @@
   }
   const materialTipPrice = $derived.by(() => {
     if (!materialTip) return "";
-    const price = (materialPrices?.get(materialTip.typeID) ?? 0) * materialTip.need;
+    return iskWithFractions((materialPrices?.get(materialTip.typeID) ?? 0) * materialTip.need);
+  });
+  /**
+   * outcomeItemContainer.OutcomeItemContainer.LoadIconContTooltipPanel -> industryTooltips.OutcomeTooltipPanel (margin 8,
+   * two columns), none for a research: where the product is selectable (an invention of several) UI/Industry/SelectOutcome
+   * over the products by name (the page chooses through its .pick panel); else AddOutcomeRow (the 20 px icon, the name,
+   * 'x quantity', an 8 px spacer), AddPriceRow (GetEstimatedUnitPrice x quantity - a blueprint product's the blueprint
+   * type's average price - FmtISK, or PriceUnavailable) and, for a product that is no blueprint (mixins.MaterialMixin
+   * has GetPackagedVolume, BlueprintMixin has not), AddVolumeRow: UI/Common/Volume in grey, UI/Inventory/
+   * ContainerCapacity of the packaged volume x quantity.
+   */
+  const OUTCOME_TIP_WORDS = ["UI/Common/Volume", "UI/Inventory/ContainerCapacity"];
+  onMount(() => { if (retail) flow.requestWords(OUTCOME_TIP_WORDS); });
+  let outcomeTip = $state<{ top: number; left: number } | null>(null);
+  let outcomeVolume = $state<{ typeID: number; volume: number | null } | null>(null);
+  const outcomeQuantity = $derived.by(() => {
+    if (!outcome || outcome.typeID === null) return 0;
+    const n = Number(/x (\d+)/.exec(outcome.amount)?.[1] ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  });
+  const outcomeIsBlueprint = $derived(chosenActivity === "copying" || chosenActivity === "invention");
+  function openOutcomeTip(event: MouseEvent): void {
+    if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    outcomeTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    if (materialPrices === null) void flow.cfgAveragePrices().then((prices) => { materialPrices = prices; }).catch(() => {});
+    const typeID = outcome.typeID;
+    if (!outcomeIsBlueprint && outcomeVolume?.typeID !== typeID) {
+      void flow.typePackagedVolume(typeID).then((volume) => { outcomeVolume = { typeID, volume }; }).catch(() => {});
+    }
+  }
+  function iskWithFractions(price: number): string {
     return price ? `${price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`
       : industryWord("UI/Inventory/PriceUnavailable") || "Price unavailable";
-  });
+  }
   function materialAmount(n: number): string {
     const label = n < 100_000 ? "FmtThousandShort" : n < 100_000_000 ? "FmtMillionShort" : "FmtBillionShort";
     const template = $words.templates[`/Carbon/UI/Common/Formatting/${label}`];
@@ -1859,7 +1890,24 @@
                 </ul>
               </div>
             {/if}
-            {#if outcome?.typeID != null}<span class="pic"><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
+            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={openOutcomeTip} onmouseleave={() => (outcomeTip = null)}><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
+            {#if outcomeTip && outcome?.typeID != null}
+              <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
+                {#if chosenActivity === "invention" && productChoices.length > 1}
+                  <span class="grey desc">{industryWord("UI/Industry/SelectOutcome") || "Select outcome"}</span>
+                  {#each [...productChoices].sort((a, b) => typeName(a).localeCompare(typeName(b))) as typeID (typeID)}
+                    <span class="name choice" class:sel={typeID === outcome.typeID}><TypeIcon typeID={typeID} name={typeName(typeID)} />{typeName(typeID)}</span>
+                  {/each}
+                {:else}
+                  <span class="item"><span class="name"><TypeIcon typeID={outcome.typeID} name={typeName(outcome.typeID)} />{typeName(outcome.typeID)}</span><span data-outcome-quantity>{outcome.amount}</span></span>
+                  <span class="gap8"></span>
+                  <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-outcome-price>{iskWithFractions((materialPrices?.get(outcome.typeID) ?? 0) * outcomeQuantity)}</span></span>
+                  {#if !outcomeIsBlueprint && outcomeVolume?.typeID === outcome.typeID && outcomeVolume.volume !== null}
+                    <span class="price"><span class="grey">{industryWord("UI/Common/Volume") || "Volume"}</span><span data-outcome-volume>{summaryWord("UI/Inventory/ContainerCapacity", { capacity: outcomeVolume.volume * outcomeQuantity }, `${(outcomeVolume.volume * outcomeQuantity).toLocaleString("en-US")} m3`)}</span></span>
+                  {/if}
+                {/if}
+              </div>
+            {/if}
             {#if chosenActivity === "invention" && productChoices.length > 1}
               <button type="button" class="pick" title={industryWord("UI/Industry/SelectOutcome") || "Select outcome"} disabled={busy}
                 onclick={() => (viewPanel = viewPanel === "outcome" ? null : "outcome")}></button>
