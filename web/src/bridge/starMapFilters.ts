@@ -959,6 +959,8 @@ export interface StarMapActivity {
   readonly entry?: { readonly size: number; readonly rgb: readonly [number, number, number] };
   /** Where the row is an incursion system: whether it is the incursion's staging system. */
   readonly staging?: boolean;
+  /** Where the row is an incursion system: its tale template's name message ID (the distribution's name). */
+  readonly nameID?: number;
   /** The last visit, as a FILETIME, where the row is a visited system. */
   readonly lastDateTime?: bigint;
   /** Null for a projected count. Exact sites keep their dungeon-name message IDs. */

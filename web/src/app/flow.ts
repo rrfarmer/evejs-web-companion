@@ -25832,8 +25832,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // staging (4) or incursionStaging (8) is the staging system (talecommon sceneTypesByID)
     if (mode === "incursion") {
       const systems = readRowsetRows(await bridgeAsk("map", "GetSystemsInIncursions", [])).flatMap((row) => {
-        const systemID = Number(row.locationID), sceneType = Number(row.sceneType);
-        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, count: 1, staging: sceneType === 4 || sceneType === 8 }] : [];
+        const systemID = Number(row.locationID), sceneType = Number(row.sceneType), nameID = Number(row.templateNameID);
+        // the tale template's distribution name (GetByMessageID(templateNameID)) leads the system's hint
+        return Number.isSafeInteger(systemID) && systemID > 0
+          ? [{ systemID, count: 1, staging: sceneType === 4 || sceneType === 8, ...(Number.isSafeInteger(nameID) && nameID > 0 ? { nameID } : {}) }] : [];
       });
       return { systems, homeSystemID: null };
     }

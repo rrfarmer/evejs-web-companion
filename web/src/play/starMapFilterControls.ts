@@ -698,9 +698,14 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       }
       // MapFilterRoamingWeather: roamingWeather
       if (mode === "storms") return word(STORM_HINT, "Metaliminal storm");
-      // MapFilterIncursion.GetColorAndHintForIncursionSystem: (the tale's distribution name, not read here) incursionStageing
-      // for a staging system, else incursionPraticipant
-      if (mode === "incursion") return row.staging ? word(INCURSION_STAGING_HINT, "Staging system") : word(INCURSION_PARTICIPANT_HINT, "Participating system");
+      // MapFilterIncursion.GetColorAndHintForIncursionSystem: the distribution's name (GetByMessageID(templateNameID)) on its
+      // own line where there is one, then incursionStageing for a staging system, else incursionPraticipant
+      if (mode === "incursion") {
+        if (row.nameID !== undefined) session.flow.requestWords([`#${row.nameID}`]);
+        const distributionName = row.nameID === undefined ? "" : word(`#${row.nameID}`, "");
+        const kind = row.staging ? word(INCURSION_STAGING_HINT, "Staging system") : word(INCURSION_PARTICIPANT_HINT, "Participating system");
+        return distributionName ? `${distributionName}<br>${kind}` : kind;
+      }
       // HintDungeons: each report's DungeonDedLegendHint (its name, DungeonDedDifficulty where it has a difficulty), <br> apart
       if ((mode === "dungeons" || mode === "dungeonagents") && row.dungeons?.length) return row.dungeons.map((report) => {
         const dedName = report.difficulty ? word(DED_DIFFICULTY, `DED ${report.difficulty}`, { count: report.difficulty }) : "";
