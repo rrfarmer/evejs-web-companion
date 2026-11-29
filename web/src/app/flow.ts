@@ -28313,7 +28313,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const allInfo = store.dogma.get().allInfo;
     const shipID = store.fitting.get().activeShipID;
     if (!allInfo || shipID === null) return true;
-    const fitted = allInfo.ships.flatMap((item) => item.typeID !== null && item.flagID !== null && !item.sublocation && Number(item.locationID) === shipID &&
+    // clientDogmaLocation.GetModulesLackingSkills reads the ship's dogma item as it is now (each fit and unfit changes
+    // it); GetAllInfo's ships are the snapshot of the last session change, so a module fitted since (by the pilot or a
+    // GM's /fit) was missed and the ship undocked unasked. The fitting store follows each change: its modules, rigs
+    // aside (flagRigSlot0 to 7), where it holds the active ship; the snapshot only where it has none.
+    const fitting = store.fitting.get();
+    const live = fitting.activeShipID === shipID && fitting.slots.length > 0
+      ? fitting.slots.flatMap((slot) => slot.module && slot.family !== "rig" && slot.present !== false ? [slot.module.typeID] : [])
+      : null;
+    const fitted = live ?? allInfo.ships.flatMap((item) => item.typeID !== null && item.flagID !== null && !item.sublocation && Number(item.locationID) === shipID &&
       (item.categoryID === 7 || item.categoryID === 66) && isFittingFlag(item.flagID) && !(item.flagID >= 92 && item.flagID <= 99) ? [item.typeID] : []);
     if (!fitted.length) return true;
     const needs = await api.getRequiredSkills([...new Set(fitted)], callOptions).catch(() => null);
