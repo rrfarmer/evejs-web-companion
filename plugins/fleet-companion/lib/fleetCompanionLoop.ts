@@ -8023,7 +8023,8 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
  * ⚠ A PROP MOD DOES NOTHING FOR AN ALIGN OR A WARP, AND THESE FITS PAY FOR IT
  * IN CAPACITOR. Align time is mass and agility alone: the warp starts at 75 per
  * cent of top speed, and a prop mod raises the top speed it is measured against,
- * so the align takes as long either way. Warp speed ignores it. So a burner
+ * so the align takes no less time -- and longer, since the server adds the
+ * module's mass while it runs (see `aligningForWarp`). Warp speed ignores it. So a burner
  * still lit when the ship enters WARP mode is stood down, once (the same
  * `propsStoppingID` latch the rung uses; the rung clears it after landing). The
  * server takes a Deactivate mid-warp and stops the module at its cycle's end
@@ -8068,6 +8069,17 @@ function propsStandDownInWarp(
  * followed, cleared on warp, dock and every other movement) is the ladder's own
  * record that the GOTO it sees is an align, not a trip: before every fleet warp
  * the companions flew that align for a minute with the burner lit.
+ *
+ * ⚠ A LIT BURNER MAKES THE ALIGN SLOWER, NOT JUST NO FASTER. eve.js adds the
+ * module's `massAddition` (attribute 796) to the ship's mass while it runs and
+ * recomputes align time from mass and inertia (`propulsionModule.js`,
+ * `calculateAlignTimeSecondsFromMassInertia`); a 10MN Afterburner I (type 12056)
+ * adds 5,000,000 kg, about 40 per cent on a battlecruiser hull. Catching up with
+ * a commander who is warping happens through the warp itself.
+ *
+ * ⚠ ONLY THE ALIGN. Catching up with the commander on grid (`keepUpWithCommander`)
+ * and the `flight auto` fight burns are untouched: neither is an align, and
+ * every movement order they send clears `alignmentOrder`.
  */
 function aligningForWarp(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
   const ship = obs.snapshot?.ship ?? null;
