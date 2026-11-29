@@ -1307,6 +1307,64 @@
     excludeIgnoredOn = on;
     try { localStorage.setItem(EXCLUDE_IGNORE_KEY, on ? "1" : "0"); } catch { /* storage refused */ }
   }
+  /**
+   * The grid's jump filters (contractsearch.py 341 to 358, FilterCheckBoxChange 726 to 744, OnJumpInputReturn /
+   * OnRouteInputReturn, MAXJUMPROUTENUM 100), each a settings.user.ui key: ExcludeNoGateToGateJumps
+   * 'contracts_search_client_excludeunreachable' (default 1) leaves out a contract with no gate route to its start or
+   * along its route (numJumps / routeLength past NUMJUMPS_UNREACHABLE; not here: IsStationInaccessible); Maximum Jumps
+   * 'contracts_search_client_maxjumps' (default 0) with its input '..._maxjumps_num' (default 10, at most 100, disabled
+   * while unticked) leaves out one more jumps away; Max Route, for a courier search only, '..._maxroute' / '_maxroute_num'
+   * the same over a courier's route. The jumps are the autopilot's (names.autopilotJumps), 0 where the contract starts in
+   * the pilot's station or system (1405 to 1408); a count not read yet leaves the contract in.
+   */
+  const ACCOUNT_UI = `evejs.user.${store.session.get().accountID ?? 0}.`;
+  function readSetting(key: string, fallback: number): number {
+    try { const raw = localStorage.getItem(ACCOUNT_UI + key); const v = raw === null ? fallback : Number(JSON.parse(raw)); return Number.isFinite(v) ? v : fallback; } catch { return fallback; }
+  }
+  function writeSetting(key: string, value: number): void {
+    try { localStorage.setItem(ACCOUNT_UI + key, String(value)); } catch { /* storage refused */ }
+  }
+  let excludeUnreachableOn = $state(readSetting("contracts_search_client_excludeunreachable", 1) !== 0);
+  let maxJumpsOn = $state(readSetting("contracts_search_client_maxjumps", 0) !== 0);
+  let maxJumpsNum = $state(readSetting("contracts_search_client_maxjumps_num", 10));
+  let maxRouteOn = $state(readSetting("contracts_search_client_maxroute", 0) !== 0);
+  let maxRouteNum = $state(readSetting("contracts_search_client_maxroute_num", 10));
+  const clampJumps = (value: number) => Math.min(Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0)), 100);
+  function setExcludeUnreachable(on: boolean): void { excludeUnreachableOn = on; writeSetting("contracts_search_client_excludeunreachable", on ? 1 : 0); }
+  function setMaxJumps(on: boolean): void {
+    maxJumpsOn = on;
+    writeSetting("contracts_search_client_maxjumps", on ? 1 : 0);
+    if (on) { maxJumpsNum = clampJumps(maxJumpsNum); writeSetting("contracts_search_client_maxjumps_num", maxJumpsNum); }
+  }
+  function commitMaxJumps(value: number): void { maxJumpsNum = clampJumps(value); writeSetting("contracts_search_client_maxjumps_num", maxJumpsNum); }
+  function setMaxRoute(on: boolean): void {
+    maxRouteOn = on;
+    writeSetting("contracts_search_client_maxroute", on ? 1 : 0);
+    if (on) { maxRouteNum = clampJumps(maxRouteNum); writeSetting("contracts_search_client_maxroute_num", maxRouteNum); }
+  }
+  function commitMaxRoute(value: number): void { maxRouteNum = clampJumps(value); writeSetting("contracts_search_client_maxroute_num", maxRouteNum); }
+  /** numJumps (1405 to 1413): undefined while the autopilot's count is not read, Infinity where there is no route. */
+  function searchJumps(row: ContractRow): number | undefined {
+    if (hereStation !== null && row.startStationID === hereStation) return 0;
+    if (hereSystem !== null && row.startSolarSystemID === hereSystem) return 0;
+    if (hereSystem === null) return undefined;
+    const count = $names.autopilotJumps[`${hereSystem}:${row.startSolarSystemID}`];
+    return count === null ? Infinity : count;
+  }
+  /** routeLength (1415 to 1421), a courier's only. */
+  function searchRoute(row: ContractRow): number | undefined {
+    if (row.type !== CONTRACT_TYPE_COURIER) return 0;
+    if (row.startSolarSystemID === row.endSolarSystemID) return 0;
+    const count = $names.autopilotJumps[`${row.startSolarSystemID}:${row.endSolarSystemID}`];
+    return count === null ? Infinity : count;
+  }
+  function passesJumpFilters(row: ContractRow): boolean {
+    const jumps = searchJumps(row), route = searchRoute(row);
+    if (maxJumpsOn && jumps !== undefined && jumps > maxJumpsNum) return false;
+    if (row.type === CONTRACT_TYPE_COURIER && maxRouteOn && maxRouteNum && route !== undefined && route > maxRouteNum) return false;
+    if (excludeUnreachableOn && (jumps === Infinity || route === Infinity)) return false;
+    return true;
+  }
   function addIgnore(c: ContractRow): void {
     const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
     const list = readIgnoreList();
@@ -1323,9 +1381,10 @@
     // RenderPage reads settings.user.ui's list each time it draws; the page's copy is a cue to draw again.
     void ignoreList;
     const list = readIgnoreList();
-    if (!excludeIgnored() || list.length === 0) return searchFound.entries;
-    const ignored = new Set(list);
-    return searchFound.entries.filter((entry) => !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
+    const ignored = new Set(excludeIgnored() ? list : []);
+    // contractsearch.py 1503 to 1534, in its order: the jumps, the route, the unreachable, the ignored.
+    return searchFound.entries.filter((entry) => passesJumpFilters(entry.contract) &&
+      !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
   });
   const searchFilteredOut = $derived(searchFound ? searchFound.entries.length - shownSearchEntries.length : 0);
   /**
@@ -1336,7 +1395,8 @@
    * to 157: ui_38_16_208, small) is UI/Contracts/ContractsService/Ignoring with IngoringDesc, its link OpenIgnoreList.
    */
   const IGNORE_WORDS = ["UI/Contracts/ContractsWindow/IgnoreList", "UI/Contracts/ContractsWindow/IgnoreHeader",
-    "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsSearch/ExcludeIgnored", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
+    "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsSearch/ExcludeIgnored",
+    "UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps", "UI/Contracts/ContractsSearch/labelMaximumJumps", "UI/Contracts/ContractsSearch/labelMaxRoute", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
   $effect(() => { flow.requestWords(IGNORE_WORDS); });
   let ignoreListOpen = $state(false);
   $effect(() => {
@@ -2184,9 +2244,25 @@
             </div>
           </fieldset>
         {/if}
-        <div class="con-client-filters" data-contract-client-filters>
+        <div class="con-client-filters" data-contract-client-filters style="display: grid; grid-template-columns: repeat(3, auto); justify-content: start; align-items: center; gap: 2px 8px; margin-left: 14px">
+          <label><input type="checkbox" data-contract-exclude-unreachable checked={excludeUnreachableOn}
+            onchange={(event) => setExcludeUnreachable(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps") || "Exclude No Gate-to-Gate Jumps"}</label>
+          <label><input type="checkbox" data-contract-max-jumps checked={maxJumpsOn}
+            onchange={(event) => setMaxJumps(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/labelMaximumJumps") || "Maximum Jumps"}</label>
+          <input type="number" data-contract-max-jumps-num style="width: 60px" min="0" max="100" value={maxJumpsNum} disabled={!maxJumpsOn}
+            placeholder={titleWord(SEARCH_WORDS.max) || "Max"}
+            onchange={(event) => commitMaxJumps(Number(event.currentTarget.value))}
+            onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitMaxJumps(Number(event.currentTarget.value)); } }} />
           <label><input type="checkbox" data-contract-exclude-ignored checked={excludeIgnoredOn}
             onchange={(event) => setExcludeIgnored(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/ExcludeIgnored") || "Exclude Ignored"}</label>
+          {#if courier}
+            <label><input type="checkbox" data-contract-max-route checked={maxRouteOn}
+              onchange={(event) => setMaxRoute(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/labelMaxRoute") || "Max Route"}</label>
+            <input type="number" data-contract-max-route-num style="width: 60px" min="0" max="100" value={maxRouteNum} disabled={!maxRouteOn}
+              placeholder={titleWord(SEARCH_WORDS.max) || "Max"}
+              onchange={(event) => commitMaxRoute(Number(event.currentTarget.value))}
+              onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitMaxRoute(Number(event.currentTarget.value)); } }} />
+          {/if}
         </div>
         {#if placeChoices && (placeChoices.endpoint === "start" ? startPicker : courier && advanced)}
           <div class="con-place-choices" aria-label={titleWord(SEARCH_WORDS.selectLocation) || "Select Location"}>
