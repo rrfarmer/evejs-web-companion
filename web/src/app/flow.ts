@@ -5346,13 +5346,62 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const UNREADABLE_RETRY_MS = 10_000;
   let unreadableRetries = { generation: -1, count: 0 };
 
+  // ⚠ THE SHIP OUTRANKS ITS LOST DRONES. Seen 2026-11-29: after a game-server restart two pilots signed back in on a
+  // hostile grid with drones listed out, the BFF refused every "ready" ("Nearby lost drones have not been confirmed
+  // back in the bay"), a refusal that is a finding waited for the player's Retry, and both companions were refused their
+  // start until the NPCs killed the idle ships. So a recovery not done RECOVERY_LEAVE_BEHIND_MS after it began is closed
+  // with whatever is still out left in space, and says so: the companion, a bot or the player can then fly the ship.
+  // The BFF honours it only once its own clock agrees (droneRecoveryGate.js DRONE_RECOVERY_LEAVE_BEHIND_MS, the same
+  // 60 s). Until then the gate holds exactly as before, so nothing launches over a flight still being brought home.
+  const RECOVERY_LEAVE_BEHIND_MS = 60_000;
+  const LEAVE_BEHIND_RETRIES = 30;
+  const LEAVE_BEHIND_RETRY_MS = 10_000;
+  let leaveBehindArmedFor = -1;
+  // Moved on when a recovery is closed early, so the attempt still in flight stops at its next step.
+  let recoveryAttempt = 0;
+
+  function scheduleLeaveBehind(generation: number, delayMs: number, tries: number): void {
+    const timer = setTimeout(() => {
+      if (generation === recoveryGeneration && pilotRecoveryEnabled && recoverySignal.get().phase !== "ready")
+        void leaveDronesBehind(generation, tries);
+    }, delayMs);
+    if (typeof timer === "object" && "unref" in timer) timer.unref();
+  }
+
+  async function leaveDronesBehind(generation: number, tries: number): Promise<void> {
+    recoveryAttempt++;
+    recoveryTask = null;
+    try {
+      if (recoveryCheckID === null) throw new Error("The selected pilot's recovery check could not be identified.");
+      const left = await api.markDroneRecoveryReady(recoveryCheckID, callOptions, true);
+      if (generation !== recoveryGeneration) return;
+      const seconds = RECOVERY_LEAVE_BEHIND_MS / 1000;
+      recoverySignal.set(left === 0 ? { phase: "ready", reason: null } : { phase: "ready", reason: null,
+        leftBehind: left === null
+          ? `Lost drones were not confirmed home within ${seconds} s; any still out were left in space so the ship can be flown.`
+          : `${left} lost drone${left === 1 ? "" : "s"} could not be brought home within ${seconds} s and ${left === 1 ? "was" : "were"} left in space so the ship can be flown.` });
+    } catch (error) {
+      if (generation !== recoveryGeneration || recoverySignal.get().phase === "ready") return;
+      const again = tries < LEAVE_BEHIND_RETRIES;
+      const why = error instanceof Error ? error.message : "Lost-drone recovery could not be closed.";
+      recoverySignal.set({ phase: "blocked", reason: again ? `${why} Trying again in ${LEAVE_BEHIND_RETRY_MS / 1000} s.` : why });
+      if (again) scheduleLeaveBehind(generation, LEAVE_BEHIND_RETRY_MS, tries + 1);
+    }
+  }
+
   function retryDroneRecovery(): Promise<void> {
     if (!pilotRecoveryEnabled || recoverySignal.get().phase === "ready") return Promise.resolve();
     if (recoveryTask !== null) return recoveryTask;
     const generation = recoveryGeneration;
+    const attempt = recoveryAttempt;
     if (unreadableRetries.generation !== generation) unreadableRetries = { generation, count: 0 };
+    if (leaveBehindArmedFor !== generation) {
+      leaveBehindArmedFor = generation;
+      scheduleLeaveBehind(generation, RECOVERY_LEAVE_BEHIND_MS, 0);
+    }
+    const live = () => generation === recoveryGeneration && attempt === recoveryAttempt;
     const current = () => {
-      if (generation !== recoveryGeneration) throw new Error("This pilot session changed during drone recovery.");
+      if (!live()) throw new Error("This pilot session changed during drone recovery.");
     };
     // What the BFF said of the last read that answered no drones list at all, for the blocked reason.
     let unreadableWhy: string | null = null;
@@ -5384,7 +5433,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           sleep: async ms => { await new Promise(resolve => setTimeout(resolve, ms)); current(); },
           pendingIDs: recoveryIDs,
           confirmedIDs: confirmedRecoveryIDs,
-          report: state => { if (generation === recoveryGeneration && state.phase !== "ready") recoverySignal.set(state); },
+          report: state => { if (live() && state.phase !== "ready") recoverySignal.set(state); },
         });
         current();
         if (recoveryCheckID === null) throw new Error("The selected pilot's recovery check could not be identified.");
@@ -5392,7 +5441,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         current();
         recoverySignal.set({ phase: "ready", reason: null });
       } catch (error) {
-        if (generation !== recoveryGeneration) return;
+        if (!live()) return;
         const again = error instanceof DroneRecoveryUnreadable && unreadableRetries.count < UNREADABLE_RETRIES;
         recoverySignal.set({ phase: "blocked",
           reason: error instanceof Error
@@ -5401,13 +5450,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (again) {
           unreadableRetries = { generation, count: unreadableRetries.count + 1 };
           const timer = setTimeout(() => {
-            if (generation === recoveryGeneration && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
+            if (live() && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
           }, UNREADABLE_RETRY_MS);
           if (typeof timer === "object" && "unref" in timer) timer.unref();
         }
       }
     })();
-    recoveryTask = task.finally(() => { if (generation === recoveryGeneration) recoveryTask = null; });
+    recoveryTask = task.finally(() => { if (live()) recoveryTask = null; });
     return recoveryTask;
   }
 

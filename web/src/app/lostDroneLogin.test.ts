@@ -4,7 +4,11 @@ import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 
 function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFails?: boolean;
-  holdDroneRead?: Promise<void>; unreadableReads?: number } = {}) {
+  holdDroneRead?: Promise<void>; unreadableReads?: number; recallInert?: boolean;
+  /** The BFF's proof refuses every plain "ready"; and how many "leave them behind" it refuses first. */
+  refuseReady?: boolean; refuseLeaveBehind?: number; leftBehind?: number | null } = {}) {
+  let leaveBehindRefusals = config.refuseLeaveBehind ?? 0;
+  const readyBodies: Array<Record<string, unknown>> = [];
   let unreadable = config.unreadableReads ?? 0;
   const paths: string[] = [];
   let drones = config.drones ?? [];
@@ -39,11 +43,21 @@ function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFai
       return answer({ ok: true, service: "entity", method: "CmdReconnectToDrones", result: null, notifications: [] });
     }
     if (path === "entity.CmdReturnBay") {
-      drones = [];
+      if (!config.recallInert) drones = [];
       return answer({ ok: true, service: "entity", method: "CmdReturnBay", result: null, notifications: [] });
     }
     if (path === "/api/bridge/drone-recovery/ready") {
       assert.equal(body.checkID, "check-42");
+      readyBodies.push(body);
+      if (body.leaveBehind === true) {
+        if (leaveBehindRefusals > 0) {
+          leaveBehindRefusals--;
+          return answer({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED", message: "Nearby lost drones have not been confirmed back in the bay." }, 409);
+        }
+        return answer({ ok: true, leftBehind: config.leftBehind === undefined ? 1 : config.leftBehind });
+      }
+      if (config.refuseReady)
+        return answer({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED", message: "Nearby lost drones have not been confirmed back in the bay." }, 409);
       return answer({ ok: true });
     }
     if (path === "/api/logout") return answer({ ok: false, error: "DRONE_RECOVERY_PENDING" }, 409);
@@ -53,7 +67,7 @@ function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFai
   }) as unknown as typeof fetch;
   const store = createClientStore();
   const flow = createAppFlow(store, { fetch: fetcher, browserPilotRecovery: true });
-  return { flow, paths, store };
+  return { flow, paths, store, readyBodies };
 }
 
 const lost = { itemID: 7, controlled: false, reconnectCandidate: true, activity: "idle" };
@@ -148,16 +162,67 @@ test("a recovery that could not look tries again by itself, says why, and opens 
   assert.equal(paths.filter(path => path === "/api/bridge/drone-recovery/ready").length, 1);
 });
 
-test("a refusal that is a finding stays put for the player: no retry by itself", async (t) => {
+test("a refusal that is a finding is not tried again, and 60 s on the drones are left so the ship can be flown", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
   const refused = browserPilot({ drones: [lost], reconnectFails: true });
   await refused.flow.selectCharacter(42);
   await settle();
   const asked = refused.paths.filter(path => path === "entity.CmdReconnectToDrones").length;
-  t.mock.timers.tick(60_000);
+  t.mock.timers.tick(59_000);
   await settle();
   assert.equal(refused.flow.droneRecovery.get().phase, "blocked");
   assert.doesNotMatch(refused.flow.droneRecovery.get().reason ?? "", /Trying again/);
   assert.equal(refused.paths.filter(path => path === "entity.CmdReconnectToDrones").length, asked);
+  assert.equal(refused.readyBodies.length, 0, "the gate holds for the whole of its time limit");
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.deepEqual(refused.readyBodies, [{ checkID: "check-42", leaveBehind: true }]);
+  const state = refused.flow.droneRecovery.get();
+  assert.equal(state.phase, "ready");
+  assert.equal("leftBehind" in state && state.leftBehind,
+    "1 lost drone could not be brought home within 60 s and was left in space so the ship can be flown.");
+  assert.doesNotThrow(() => refused.flow.requireAutomationReady());
+  assert.equal(refused.paths.filter(path => path === "entity.CmdReconnectToDrones").length, asked, "no second reconnect");
+});
+
+test("a BFF that never accepts the proof cannot keep the ship unflown: seen 2026-11-29 after a server restart", async (t) => {
+  // The page saw nothing left to bring home, the BFF still listed lost drones, and every start was refused with its
+  // words until the NPCs killed the idle ship.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const pilot = browserPilot({ drones: [], refuseReady: true, refuseLeaveBehind: 1, leftBehind: 2 });
+  await pilot.flow.selectCharacter(42);
+  await settle();
+  assert.equal(pilot.flow.droneRecovery.get().phase, "blocked");
+  assert.throws(() => pilot.flow.requireAutomationReady(), /Nearby lost drones have not been confirmed back in the bay/);
+  t.mock.timers.tick(60_000);
+  await settle();
+  // The BFF's own clock may be a little behind: refused, it is asked again ten seconds on.
+  assert.match(pilot.flow.droneRecovery.get().reason ?? "", /Trying again in 10 s\./);
+  assert.throws(() => pilot.flow.requireAutomationReady());
+  t.mock.timers.tick(10_000);
+  await settle();
+  const state = pilot.flow.droneRecovery.get();
+  assert.equal(state.phase, "ready");
+  assert.match("leftBehind" in state ? state.leftBehind : "", /^2 lost drones could not be brought home within 60 s and were left in space/);
+  assert.doesNotThrow(() => pilot.flow.requireAutomationReady());
+  assert.deepEqual(pilot.readyBodies.map(body => body.leaveBehind === true), [false, true, true]);
+});
+
+test("a recall still waiting when the time runs out stops sending orders once the drones are left", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const pilot = browserPilot({ drones: [lost], recallInert: true, leftBehind: 0 });
+  await pilot.flow.selectCharacter(42);
+  await settle();
+  for (let i = 0; i < 30; i++) { t.mock.timers.tick(2000); await settle(); }
+  assert.equal(pilot.flow.droneRecovery.get().phase, "ready");
+  // Reconnected and controlled, they are the ship's own flight now: nothing is said of drones left in space.
+  assert.equal("leftBehind" in pilot.flow.droneRecovery.get(), false);
+  const recalls = pilot.paths.filter(path => path === "entity.CmdReturnBay").length;
+  assert.ok(recalls > 0);
+  for (let i = 0; i < 60; i++) { t.mock.timers.tick(2000); await settle(); }
+  assert.equal(pilot.paths.filter(path => path === "entity.CmdReturnBay").length, recalls, "the closed recovery recalls nothing more");
+  assert.equal(pilot.readyBodies.length, 1);
 });

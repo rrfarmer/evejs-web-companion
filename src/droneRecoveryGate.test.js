@@ -2,7 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
+const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, dronesLeftBehind } = require("./droneRecoveryGate");
 
 test("only locally owned disconnected drones are reconnect candidates", () => {
   assert.equal(reconnectCandidate({ ownerID: 42, controllerID: null }, 42), true);
@@ -63,4 +64,29 @@ test("browser-to-hosted handoff retains a controlled flight until authoritative 
   assert.equal(handoffFlightReady([{ itemID: 7, controlled: null }]), false);
   assert.equal(handoffFlightReady([{ itemID: 7, controlled: false }]), true);
   assert.equal(handoffFlightReady([]), true);
+});
+
+test("a recovery may leave its drones only once it has been pending its time limit on the BFF's own clock", () => {
+  assert.equal(DRONE_RECOVERY_LEAVE_BEHIND_MS, 60_000);
+  const held = { droneRecoveryStartedAtMs: 1_000_000 };
+  assert.equal(leaveBehindDue(held, 1_000_000), false);
+  assert.equal(leaveBehindDue(held, 1_059_999), false);
+  assert.equal(leaveBehindDue(held, 1_060_000), true);
+  assert.equal(leaveBehindDue(held, 1_000_010, 10), true, "the limit can be given");
+  // A held pilot with no start time recorded never qualifies, and nor does a clock that cannot be read.
+  assert.equal(leaveBehindDue({}, 9e12), false);
+  assert.equal(leaveBehindDue(null, 9e12), false);
+  assert.equal(leaveBehindDue(held, NaN), false);
+});
+
+test("the drones left behind are the lost ones still out and the ones seen lost before, never an unrelated flight", () => {
+  const rows = [
+    { itemID: 7, reconnectCandidate: true },
+    { itemID: 8, reconnectCandidate: false },
+    { itemID: 9, reconnectCandidate: false },
+    { itemID: 10, reconnectCandidate: null },
+  ];
+  assert.deepEqual(dronesLeftBehind(rows, new Set([9])), [7, 9, 10]);
+  assert.deepEqual(dronesLeftBehind([], new Set([9])), []);
+  assert.equal(dronesLeftBehind(null, new Set()), null, "a scene that could not be read is no count at all");
 });

@@ -33,6 +33,32 @@ function recoveryReadyProof(rows, seenIDs) {
     row && row.reconnectCandidate === false && !seenIDs.has(row.itemID));
 }
 
+// ⚠ THE SHIP OUTRANKS ITS LOST DRONES. Seen 2026-11-29: after a game-server
+// restart two pilots signed back in on a hostile grid with drones still listed
+// out, the browser's recovery and this proof never agreed, and nothing could
+// fly either ship until the NPCs killed both. A recovery that has not proved
+// the flight home this long after the pilot was taken on may be closed with the
+// drones left where they are: the ship can then be flown (tanked, warped out,
+// docked), and the drones are reported rather than waited for.
+const DRONE_RECOVERY_LEAVE_BEHIND_MS = 60_000;
+
+/** Whether a held pilot's recovery has been pending long enough to be closed with its drones left behind. */
+function leaveBehindDue(held, nowMs, limitMs = DRONE_RECOVERY_LEAVE_BEHIND_MS) {
+  return !!held && Number.isFinite(held.droneRecoveryStartedAtMs) && Number.isFinite(nowMs) &&
+    nowMs - held.droneRecoveryStartedAtMs >= limitMs;
+}
+
+/**
+ * The drones a closed-early recovery leaves in space: every row still a
+ * reconnect candidate, or seen lost before and still present. null where the
+ * scene could not be read, so nobody knows how many.
+ */
+function dronesLeftBehind(rows, seenIDs) {
+  if (!Array.isArray(rows)) return null;
+  return rows.filter((row) => row && (row.reconnectCandidate !== false ||
+    (seenIDs instanceof Set && seenIDs.has(row.itemID)))).map((row) => row.itemID);
+}
+
 // Releasing a browser session disconnects its controlled flight. Even a pilot
 // with no LOST drones must first return an ordinary active flight before the
 // hosted bot may take over. Unknown authority is not an empty flight.
@@ -40,4 +66,5 @@ function handoffFlightReady(rows) {
   return Array.isArray(rows) && rows.every((row) => row && row.controlled === false);
 }
 
-module.exports = { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady };
+module.exports = { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, dronesLeftBehind };

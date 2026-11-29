@@ -17,6 +17,8 @@ export class DroneRecoveryUnreadable extends Error {
 
 export type DroneRecoveryState =
   | { readonly phase: "checking" | "recovering" | "ready"; readonly reason: null }
+  /** Ready because the recovery ran out of time and its drones were left in space (flow.ts leaveDronesBehind). */
+  | { readonly phase: "ready"; readonly reason: null; readonly leftBehind: string }
   | { readonly phase: "blocked"; readonly reason: string };
 
 export interface RecoveryDrone {

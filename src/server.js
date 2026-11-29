@@ -98,7 +98,8 @@ const { extendMiningOperation } = require("./miningOperationGrant");
 const { normalizePolicies } = require("./miningOperationPolicies");
 const { createMiningOperationStopper } = require("./miningOperationStop");
 const { createMiningOperations, auditMiningScript, operationRoutineCompatibility, EXECUTABLE_TARGET_CLASSES } = require("./miningOperations");
-const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
+const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, dronesLeftBehind } = require("./droneRecoveryGate");
 const { createBotLogStore } = require("./botLogStore");
 const { createPluginHost } = require("./pluginHost");
 const { colonyRowOf, planetIDsOf, resourceRecordOf } = require("./planetInfoColony");
@@ -1894,6 +1895,9 @@ function makeHeldCharacter(account, characterID, outcome) {
     droneRecoveryReady: false,
     droneRecoveryCheckID: randomUUID(),
     recoveryDroneIDs: new Set(),
+    // When the recovery began, on the BFF's own clock: the time limit after which it may be closed with the drones
+    // left in space (droneRecoveryGate.js leaveBehindDue) runs from here, never from anything the page says.
+    droneRecoveryStartedAtMs: Date.now(),
   };
 }
 
@@ -11573,6 +11577,14 @@ app.get(["/api/bridge/drones", "/api/bridge/script/observation"], requireAuth, a
 // The check ID binds this acknowledgement to the selected held session, and a
 // final independent gateway read prevents an early/forged ACK from opening the
 // bot handoff gate while a nearby recoverable flight is still present.
+//
+// `leaveBehind: true` is the page giving the drones up so the ship can be flown
+// (droneRecoveryGate.js, DRONE_RECOVERY_LEAVE_BEHIND_MS). It is honoured only
+// once the recovery has been pending that long on this BFF's own clock, so an
+// early or forged one still opens nothing; before then it is the plain proof.
+// The answer says how many drones were left (null: the scene could not be read).
+const droneRecoveryLeaveBehindMs = Number.isFinite(options.droneRecoveryLeaveBehindMs)
+  ? options.droneRecoveryLeaveBehindMs : DRONE_RECOVERY_LEAVE_BEHIND_MS;
 app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) return;
@@ -11580,20 +11592,30 @@ app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next)
     res.status(409).json({ ok: false, error: "DRONE_RECOVERY_STALE" });
     return;
   }
+  const leaveBehind = req.body.leaveBehind === true && leaveBehindDue(held, Date.now(), droneRecoveryLeaveBehindMs);
   try {
     const status = await readHeldFlight(held, req.webSessionID);
+    let leftBehind = [];
     if (status?.flight?.docked === true && held.recoveryDroneIDs.size > 0) {
-      res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
-        message: "The pilot moved before the recovered flight was confirmed home." });
-      return;
+      if (!leaveBehind) {
+        res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
+          message: "The pilot moved before the recovered flight was confirmed home." });
+        return;
+      }
+      leftBehind = null;
     }
     if (status?.flight?.docked !== true) {
       if (status?.flight?.inSpace !== true) throw new Error("Pilot location is unreadable.");
-      const result = await readDronesInSpace(held);
-      if (!recoveryReadyProof(result.drones, held.recoveryDroneIDs)) {
-        res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
-          message: "Nearby lost drones have not been confirmed back in the bay." });
-        return;
+      let rows = null;
+      try { rows = (await readDronesInSpace(held)).drones; }
+      catch (error) { if (!leaveBehind) throw error; }
+      if (!recoveryReadyProof(rows, held.recoveryDroneIDs)) {
+        if (!leaveBehind) {
+          res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
+            message: "Nearby lost drones have not been confirmed back in the bay." });
+          return;
+        }
+        leftBehind = dronesLeftBehind(rows, held.recoveryDroneIDs);
       }
     }
     if (bridgeSessions.get(req.webSessionID) !== held) {
@@ -11601,7 +11623,11 @@ app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next)
       return;
     }
     held.droneRecoveryReady = true;
-    res.json({ ok: true });
+    if (leftBehind === null || leftBehind.length > 0) {
+      console.warn(`[drone-recovery] closed after ${Math.round((Date.now() - held.droneRecoveryStartedAtMs) / 1000)} s ` +
+        `with ${leftBehind === null ? "an unknown number of" : leftBehind.length} lost drones left in space`);
+    }
+    res.json({ ok: true, leftBehind: leftBehind === null ? null : leftBehind.length });
   } catch (error) { next(error); }
 });
 
