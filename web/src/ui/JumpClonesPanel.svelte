@@ -5,6 +5,8 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
   import { deriveDocked } from "./tabs.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
@@ -28,6 +30,16 @@
       ? current.stationID : null;
   });
   const label = (row: JumpClone) => resolvedName($names.resolved, jumpCloneLocationKind(row.locationID), row.locationID, "Location " + row.locationID);
+  const words = $derived(store.words);
+  // jumpClonesPanel JumpClone.name: its own name, else default_name (DefaultCloneName with the four-character identity
+  // random.Random(clone_id) draws)
+  const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
+  const cloneName = (row: JumpClone) => {
+    if (row.name) return row.name;
+    const identity = defaultCloneIdentity(row.id);
+    const template = $words.templates[DEFAULT_CLONE_NAME];
+    return typeof template === "string" ? plainText(formatTemplate(template, { identity }, { nameOf: () => "" })) : `Clone JC-${identity}`;
+  };
   const isk = (price: number) => price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ISK";
   let cloneState = $state.raw<JumpCloneState | null>(null);
   const rows = $derived(cloneState?.clones);
@@ -105,7 +117,7 @@
   }
 
   const refresh = () => run(async () => { cloneState = await flow.loadJumpClones(); });
-  onMount(() => { void refresh(); });
+  onMount(() => { flow.requestWords([DEFAULT_CLONE_NAME]); void refresh(); });
 </script>
 
 <section class="jump-clones" data-window="jumpClones" aria-label="Jump Clones" aria-busy={busy}>
@@ -124,11 +136,11 @@
       {:else if review.kind === "rename"}
         <label>Clone name <input type="text" maxlength="100" bind:value={newName} /></label>
       {:else if review.kind === "jump"}
-        <strong>Jump to {review.quote.clone.name || "this clone"} at {label(review.quote.clone)} for {isk(review.quote.price)}?</strong>
+        <strong>Jump to {cloneName(review.quote.clone)} at {label(review.quote.clone)} for {isk(review.quote.price)}?</strong>
         {#if review.quote.leavesShip}<span>You will leave your current ship at this dock and jump from your capsule.</span>{/if}
         {#if review.warning}<span>{review.warning}</span>{/if}
       {:else}
-        <strong>Destroy {review.clone.name || "this jump clone"} at {label(review.clone)}?</strong>
+        <strong>Destroy {cloneName(review.clone)} at {label(review.clone)}?</strong>
         {#if review.clone.implants.length}<span>Its installed implants will also be destroyed.</span>{/if}
       {/if}
       <div>
@@ -142,7 +154,7 @@
     {#each rows as row (row.id)}
       <article data-clone-id={row.id}>
         <div>
-          <strong>{row.name || "Jump clone"}</strong>
+          <strong>{cloneName(row)}</strong>
           <div>{label(row)}{row.locationID === dockedAt ? " · Here" : ""}</div>
           {#each row.implants as implant, i (i)}
             <div>{resolvedName($names.resolved, "type", implant, "Implant " + implant)}</div>
