@@ -36,7 +36,7 @@ import { REPAIR_CAP_FLOOR } from "../../../web/src/plugin-api/flying.ts";
 // it is a `MacroDecider` over the DSL's own step/memory types, and reaching for
 // it would couple this file to the editor it exists not to be part of. These
 // three names live in `autopilotLoop.ts`, which the DSL does not own.
-import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
+import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, MENU_WARP_RANGE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
 // The kill-order authority (rung 7, "obeying the fleet"). Imported rather than
 // re-derived for the same reason the get-safe helpers above are: one answer to
 // "where does this tag rank", shared with the combat priority list.
@@ -1161,8 +1161,14 @@ export type FleetCompanionAction =
    * (`kind: "sun"`) reached by the ordinary warp call — so there is no separate
    * action for it, and the `warpToBookmark` kind that used to serve that case is
    * gone. See `sunOnGrid`.
+   *
+   * `range` is where the warp STOPS, in metres, and picks the call. With one,
+   * it is the menu's `CmdWarpToStuff("item", id)` at that range, the call a
+   * pilot's own Dock makes. Without, it is the client's autopilot's
+   * `CmdWarpToStuffAutopilot`, which this server stops
+   * `AUTOPILOT_WARP_STOPS_SHORT_M` short.
    */
-  | { readonly kind: "warp"; readonly targetID: number }
+  | { readonly kind: "warp"; readonly targetID: number; readonly range?: number }
   /**
    * Obeying the fleet (rung e2): warp to a FLEET MEMBER, named by character id
    * rather than by anything on this grid.
@@ -4044,8 +4050,17 @@ function runToSafety(
     measurement,
   );
   if (target !== null) {
-    // The companion's warp is the client's autopilot's own call, and the floor is that call's.
-    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, AUTOPILOT_WARP_STOPS_SHORT_M, mem.closingOnAtMs, nowMs);
+    // ⚠ THIS WARP IS A DOCK'S, SO IT IS THE MENU'S AT NOUGHT, NOT THE AUTOPILOT'S.
+    // A retail pilot's Dock from warp range is `NavigateSystemTo`, which warps
+    // with `WarpToItem(warpRange=const.minWarpEndDistance)`, nought
+    // (autopilot.py `__NavigateSystemTo`), and this server lands a station warp
+    // at the station's radius plus that range plus twice the ship's: inside the
+    // 2,500 m docking radius. The autopilot's own call, which the companion's
+    // travel and `WarpTo` orders keep, stops ten kilometres short. A fleeing
+    // ship took that and then flew the last 10 km in under fire, about 37 s
+    // with its armour going (seen twice on 2026-11-29). The floor is the menu
+    // warp's too, as it is for a pilot's own Dock (autopilotLoop.ts).
+    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, MENU_WARP_RANGE_M, mem.closingOnAtMs, nowMs);
     if (step === null || step.kind === "arrive") {
       return {
         action: { kind: "dock", stationID: target.itemID },
@@ -4066,7 +4081,7 @@ function runToSafety(
       };
     }
     return {
-      action: { kind: "warp", targetID: target.itemID },
+      action: { kind: "warp", targetID: target.itemID, range: MENU_WARP_RANGE_M },
       phase: leg.phase,
       why: "Warping to the nearest station.",
       memory: mem,
