@@ -1259,6 +1259,8 @@ export interface ContractRow {
   readonly endStationID: number;
   readonly startSolarSystemID: number;
   readonly endSolarSystemID: number;
+  /** The region the contract starts in (its row's startRegionID), 0 where the row has none. */
+  readonly startRegionID?: number;
   readonly price: string | null;
   readonly reward: string | null;
   readonly collateral: string | null;

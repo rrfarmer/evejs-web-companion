@@ -163,6 +163,7 @@ export function decodeContractRow(row: JsonValue): ContractRow | null {
     endStationID: toNumber(readRowField(row, "endStationID")),
     startSolarSystemID: toNumber(readRowField(row, "startSolarSystemID")),
     endSolarSystemID: toNumber(readRowField(row, "endSolarSystemID")),
+    startRegionID: toNumber(readRowField(row, "startRegionID")),
     // ⚠ DECIMAL STRINGS. ISK exceeds 2^53.
     price: toAmount(readRowField(row, "price")),
     reward: toAmount(readRowField(row, "reward")),

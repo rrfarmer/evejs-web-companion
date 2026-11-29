@@ -50,6 +50,7 @@
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { containerFlagLabel } from "../bridge/containerContents.ts";
+  import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import { isSessionLost } from "../app/flow.ts";
@@ -832,6 +833,99 @@
     const corpses = ($contracts.detail?.items ?? []).filter((item) => item.itemID && contractIconFacts.get(item.typeID)?.groupID === 14);
     if (corpses.length) flow.requestNames(corpses.map((item) => ({ kind: "evelocation" as const, id: item.itemID! })));
   });
+  /**
+   * contractsDetailsWnd.GetBasicInfoText (AddBasicInfoRow label / value): UI/Contracts/ContractsWindow/InfoByIssuer - the
+   * title as ContractDescription in 0xff999999, else ContractEntry/NoneParen; UI/Common/Type; IssuedBy - the issuer, the
+   * corporation for a corporation contract, a Show Info link; Availability - PrivateWithLink of the assignee, or
+   * ContractsService/RegionInfo (Common/LocationTypes/Region, the start region; the CurrentRegion / OtherRegion mark is
+   * not drawn - the page keeps no session region); Contractor - the acceptor where there is one and the contract is not
+   * in progress, or the pilot or the corporation is a party; Status in bold, red where failed (conStatusFailed 6);
+   * Location - StationLinkWithDot (the start system's security dot), then CurrentStation, or CurrentSystem, and
+   * NumJumpsAway; DateIssued (FmtDate 'ss') unless an outstanding auction someone else issued; then CompleteBefore
+   * (dateAccepted + numDays days; red within an hour: Overdue or TimeLeftWithoutLabelVerbose) for one in progress,
+   * DateCompleted for one done, or ExpirationDate (ExpirationDate: expiredOn and the time to it) for an outstanding one
+   * that is no auction.
+   */
+  const BASIC_INFO_WORDS = ["UI/Contracts/ContractsWindow/InfoByIssuer", "UI/Contracts/ContractsWindow/ContractDescription",
+    "UI/Contracts/ContractEntry/NoneParen", "UI/Common/Type", "UI/Contracts/ContractsWindow/IssuedBy", "UI/Contracts/ContractsWindow/Availability",
+    "UI/Contracts/ContractsWindow/PrivateWithLink", "UI/Contracts/ContractsService/RegionInfo", "UI/Common/LocationTypes/Region",
+    "UI/Contracts/ContractsWindow/Contractor", "UI/Contracts/ContractsWindow/Status", "UI/Contracts/ContractsWindow/Location",
+    "UI/Generic/CurrentStation", "UI/Generic/CurrentSystem", "UI/Common/NumJumpsAway", "UI/Contracts/ContractsWindow/DateIssued",
+    "UI/Contracts/ContractsWindow/CompleteBefore", "UI/Contracts/ContractEntry/Overdue", "UI/Contracts/ContractsWindow/DateCompleted",
+    "UI/Contracts/ContractsWindow/ExpirationDate"];
+  $effect(() => { flow.requestWords(BASIC_INFO_WORDS); });
+  $effect(() => {
+    const region = $contracts.detail?.contract.startRegionID;
+    if (region) flow.requestNames([{ kind: "evelocation", id: region }]);
+  });
+  function shortDateTime(filetime: bigint | null): string {
+    if (filetime === null) return "";
+    const ms = Number(filetime / 10000n - 11644473600000n);
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const d = new Date(ms), p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getUTCFullYear()}.${p(d.getUTCMonth() + 1)}.${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  }
+  function spanText(ms: number): string {
+    const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    return [d ? `${d}d` : "", h ? `${h}h` : "", `${mm}m`].filter(Boolean).join(" ");
+  }
+  const basicInfo = $derived.by(() => {
+    const detail = $contracts.detail;
+    if (!detail) return [];
+    const c = detail.contract;
+    const me = $station.online?.characterID ?? -1, myCorp = $station.online?.corporationID ?? -1;
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void; lines?: string[]; dot?: { text: string; color: string } }[] = [];
+    rows.push({ key: "info", label: listWord("UI/Contracts/ContractsWindow/InfoByIssuer", "Info by Issuer"),
+      value: c.title ? listWord("UI/Contracts/ContractsWindow/ContractDescription", c.title, { description: c.title }) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)"), color: "#999999" });
+    rows.push({ key: "type", label: listWord("UI/Common/Type", "Type"), value: contractTypeLabel(c.type) });
+    const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
+    rows.push({ key: "issuer", label: listWord("UI/Contracts/ContractsWindow/IssuedBy", "Issued By"), value: ownerName(issuerID),
+      link: () => showInfo(c.forCorp ? { kind: "corporation", corporationID: issuerID } : { kind: "character", characterID: issuerID }) });
+    if (c.availability) {
+      const assignee = c.assigneeID ?? 0;
+      rows.push({ key: "availability", label: listWord("UI/Contracts/ContractsWindow/Availability", "Availability"),
+        value: listWord("UI/Contracts/ContractsWindow/PrivateWithLink", `Private (${ownerName(assignee)})`, { showInfoName: ownerName(assignee) }) });
+    } else {
+      const regionName = c.startRegionID ? resolvedName($names.resolved, "evelocation", c.startRegionID, "") : "";
+      rows.push({ key: "availability", label: listWord("UI/Contracts/ContractsWindow/Availability", "Availability"),
+        value: `${listWord("UI/Common/LocationTypes/Region", "Region")}: ${regionName}` });
+    }
+    if (c.acceptorID && (c.status !== 1 || c.issuerID === me || (c.forCorp && c.issuerCorpID === myCorp) || c.acceptorID === me || c.acceptorID === myCorp)) {
+      const acceptor = c.acceptorID;
+      rows.push({ key: "contractor", label: listWord("UI/Contracts/ContractsWindow/Contractor", "Contractor"), value: ownerName(acceptor),
+        link: () => showInfo(acceptor === myCorp ? { kind: "corporation", corporationID: acceptor } : { kind: "character", characterID: acceptor }) });
+    }
+    rows.push({ key: "status", label: listWord("UI/Contracts/ContractsWindow/Status", "Status"), value: contractStatusLabel(c.status),
+      bold: c.status === 6, color: c.status === 6 ? "#ff0000" : undefined });
+    const lines: string[] = [];
+    if (c.startStationID && hereStation !== null && c.startStationID === hereStation) lines.push(listWord("UI/Generic/CurrentStation", "Current Station"));
+    else if (c.startSolarSystemID && hereSystem !== null && c.startSolarSystemID === hereSystem) lines.push(listWord("UI/Generic/CurrentSystem", "Current System"));
+    const jumps = hereSystem !== null ? $names.autopilotJumps[`${hereSystem}:${c.startSolarSystemID}`] : undefined;
+    if (typeof jumps === "number") lines.push(listWord("UI/Common/NumJumpsAway", `${jumps} jumps away`, { numJumps: jumps }));
+    const sec = c.startSolarSystemID ? flow.systemSecurity(c.startSolarSystemID) : null;
+    rows.push({ key: "location", label: listWord("UI/Contracts/ContractsWindow/Location", "Location"),
+      value: c.startStationID ? stationName(c.startStationID) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)"),
+      dot: c.startStationID && sec !== null ? { text: shownSecurity(sec).toFixed(1), color: securityStatusColor(shownSecurity(sec)) } : undefined, lines });
+    if (c.type !== 2 || c.status !== 0 || me === c.issuerID) {
+      rows.push({ key: "issued", label: listWord("UI/Contracts/ContractsWindow/DateIssued", "Date Issued"), value: shortDateTime(c.dateIssued) });
+    }
+    const nowMs = Date.now();
+    if (c.status === 1 && c.dateAccepted !== null) {
+      const before = Number(c.dateAccepted / 10000n - 11644473600000n) + c.numDays * 86400000;
+      const soon = before < nowMs + 3600000;
+      const beforeFt = BigInt(Math.round(before + 11644473600000)) * 10000n;
+      rows.push({ key: "before", label: listWord("UI/Contracts/ContractsWindow/CompleteBefore", "Complete Before"),
+        value: !soon ? shortDateTime(beforeFt) : before < nowMs ? listWord("UI/Contracts/ContractEntry/Overdue", "Overdue") : `${shortDateTime(beforeFt)} (${spanText(before - nowMs)})`,
+        color: soon ? "#ff0000" : undefined });
+    } else if (c.status !== 0) {
+      rows.push({ key: "completed", label: listWord("UI/Contracts/ContractsWindow/DateCompleted", "Date Completed"), value: shortDateTime(c.dateCompleted) });
+    } else if (c.type !== 2 && c.dateExpired !== null) {
+      const ms = Number(c.dateExpired / 10000n - 11644473600000n);
+      rows.push({ key: "expires", label: listWord("UI/Contracts/ContractsWindow/ExpirationDate", "Expiration Date"),
+        value: `${shortDateTime(c.dateExpired)} (${spanText(ms - nowMs)})` });
+    }
+    return rows;
+  });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1534,27 +1628,14 @@
     <section class="bulk">
       <h2>{$contracts.detail.contract.title || contractTypeLabel($contracts.detail.contract.type)}</h2>
       <div class="table-wrap overflow-x-auto">
-        <table class="guests">
+        <table class="guests" data-contract-basic-info>
           <tbody>
-            <tr>
-              <th>Kind</th>
-              <td>{contractTypeLabel($contracts.detail.contract.type)}</td>
-            </tr>
-            <tr>
-              <th>Issued by</th>
-              <td>{personName($contracts.detail.contract.issuerID)}</td>
-            </tr>
-            <tr>
-              <th>Status</th>
-              <td>{contractStatusLabel($contracts.detail.contract.status)}</td>
-            </tr>
-            <tr>
-              <th>Collect from</th>
-              <td>
-                {stationName($contracts.detail.contract.startStationID)}
-                in {systemName($contracts.detail.startSolarSystemID)}
-              </td>
-            </tr>
+            {#each basicInfo as row (row.key)}
+              <tr data-basic-row={row.key}>
+                <th>{row.label}</th>
+                <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line (line)}<br /><span style="color: var(--text, inherit)">{line}</span>{/each}</td>
+              </tr>
+            {/each}
             {#if $contracts.detail.contract.endStationID > 0}
               <tr>
                 <th>Deliver to</th>
@@ -1584,18 +1665,7 @@
                   : "—"}
               </td>
             </tr>
-            {#if $contracts.detail.contract.assigneeID !== null}
-              <tr>
-                <th>Reserved for</th>
-                <td>{ownerName($contracts.detail.contract.assigneeID)}</td>
-              </tr>
-            {/if}
-            {#if $contracts.detail.contract.acceptorID !== null}
-              <tr>
-                <th>Taken on by</th>
-                <td>{ownerName($contracts.detail.contract.acceptorID)}</td>
-              </tr>
-            {/if}
+            <!-- (the assignee and the acceptor are the basic info rows Availability and Contractor) -->
           </tbody>
         </table>
       </div>
