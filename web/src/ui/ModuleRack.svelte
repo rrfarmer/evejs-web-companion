@@ -320,6 +320,12 @@
   /** The module a click is in flight for — that one tile shimmers, the rest stay live. */
   let pendingItemID = $state<number | null>(null);
   /**
+   * Modules told to stop and still waiting out their cycle. A stop waits for the
+   * cycle's end (up to a minute or more), so it holds only its own tile: the
+   * player can switch the rest of the rack off meanwhile, as in the game client.
+   */
+  let stoppingItemIDs = $state<ReadonlySet<number>>(new Set());
+  /**
    * Whether the LAST rack click was refused. Only the fact is kept, not the
    * words.
    *
@@ -927,7 +933,7 @@
 
   async function clickModule(module: RackModule): Promise<void> {
     const action = slotAction(module);
-    if (!flow || !action || pendingItemID !== null) {
+    if (!flow || !action || pendingItemID !== null || stoppingItemIDs.has(module.itemID)) {
       return;
     }
     if (action === "load") {
@@ -937,33 +943,50 @@
       }
       return;
     }
+    if (action === "deactivate") {
+      await stopModule(module);
+      return;
+    }
     pendingItemID = module.itemID;
     refused = false;
     refusalModuleID = module.itemID;
     try {
-      if (action === "deactivate") {
-        // typeID rides along so the BFF can name a prop mod's effect — an
-        // afterburner only stops when Deactivate says which effect to stop.
-        await flow.deactivateModule(module.itemID, { typeID: module.typeID });
-      } else {
-        // typeID rides along so the BFF can name a launcher's effect — a probe
-        // launcher only launches when Activate says "useMissiles".
-        await flow.activateModule(module.itemID, {
-          typeID: module.typeID,
-          targetID: autoTargetID > 0 ? autoTargetID : null,
-          ...(ctrlRepeat ? { repeat: -1 as const } : {}),
-        });
-      }
+      // typeID rides along so the BFF can name a launcher's effect — a probe
+      // launcher only launches when Activate says "useMissiles".
+      await flow.activateModule(module.itemID, {
+        typeID: module.typeID,
+        targetID: autoTargetID > 0 ? autoTargetID : null,
+        ...(ctrlRepeat ? { repeat: -1 as const } : {}),
+      });
       // Read the AUTHORITY, not the resolved promise: the flow's targeting
       // wrapper swallows refusals into these two slots (Overview reads them the
       // same way), and a 200 with a silent decline is still not a success. The
       // bridge pops the words up; the rack only remembers that it happened.
       if ($targeting.actionError ?? $targeting.silentDecline) {
         refused = true;
-      } else if (
-        action === "deactivate" &&
-        ($space.snapshot?.ship?.activeModuleIDs ?? []).includes(module.itemID)
-      ) {
+      }
+    } catch (cause) {
+      refused = true;
+      sayRackProblem(moduleName(module.typeID), String(cause));
+    } finally {
+      pendingItemID = null;
+    }
+  }
+
+  /**
+   * Switches one module off. The call watches the module to its cycle's end, so
+   * only this tile waits on it; the rest of the rack stays live. A refusal is
+   * said by the notice bridge (targeting slots) or here (a thrown call), and
+   * there is no load offer to make for it, so `refused` is left to activations.
+   */
+  async function stopModule(module: RackModule): Promise<void> {
+    if (!flow) return;
+    stoppingItemIDs = new Set([...stoppingItemIDs, module.itemID]);
+    try {
+      // typeID rides along so the BFF can name a prop mod's effect — an
+      // afterburner only stops when Deactivate says which effect to stop.
+      await flow.deactivateModule(module.itemID, { typeID: module.typeID });
+      if (($space.snapshot?.ship?.activeModuleIDs ?? []).includes(module.itemID)) {
         // Told to stop, still cycling — retail stops at the end of the current
         // cycle. Say so once, or the still-lit tile reads as a click that did
         // nothing.
@@ -986,10 +1009,11 @@
         });
       }
     } catch (cause) {
-      refused = true;
       sayRackProblem(moduleName(module.typeID), String(cause));
     } finally {
-      pendingItemID = null;
+      const rest = new Set(stoppingItemIDs);
+      rest.delete(module.itemID);
+      stoppingItemIDs = rest;
     }
   }
 </script>
@@ -1153,10 +1177,10 @@
                 class="module-slot filled"
                 class:active={slot.module.active}
                 class:offline={!slot.module.online}
-                class:pending={pendingItemID === slot.module.itemID}
+                class:pending={pendingItemID === slot.module.itemID || stoppingItemIDs.has(slot.module.itemID)}
                 class:overloaded={slot.module.overloaded === true}
                 class:holding={holdItemID === slot.module.itemID}
-                disabled={!clickable || pendingItemID !== null}
+                disabled={!clickable || pendingItemID !== null || stoppingItemIDs.has(slot.module.itemID)}
                 aria-pressed={slot.module.active}
                 aria-haspopup={flow ? "menu" : undefined}
                 data-rack-module={slot.module.itemID}
