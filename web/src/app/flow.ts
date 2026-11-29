@@ -3985,6 +3985,14 @@ export interface AppFlow {
     /** The Contract Type combo's (contractsearch.py 1349 to 1368): conTypeAuction 2 or conTypeItemExchange 1 in place of 10, and excludeTrade. */
     readonly contractType?: number | null;
     readonly excludeTrade?: boolean | null;
+    /** labelExcludeMultipleItems (contractsearch.py 465, 1347); a courier search's Reward, Collateral (ISK) and Volume (m³) ranges (1208 to 1234). */
+    readonly excludeMultiple?: boolean | null;
+    readonly minReward?: number | null;
+    readonly maxReward?: number | null;
+    readonly minCollateral?: number | null;
+    readonly maxCollateral?: number | null;
+    readonly minVolume?: number | null;
+    readonly maxVolume?: number | null;
     readonly itemTypeIDs?: readonly number[] | null;
     readonly itemTypeName?: string | null;
     readonly minPrice?: number | null;
@@ -28008,7 +28016,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function searchContracts({
     typeID = null, minPrice = null, maxPrice = null, securityClasses = null, locationID = null, endLocationID = null, courier = false,
     itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
-    availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null,
+    availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null, excludeMultiple = false,
+    minReward = null, maxReward = null, minCollateral = null, maxCollateral = null, minVolume = null, maxVolume = null,
   }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
@@ -28024,14 +28033,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       issuerID,
       minPrice,
       maxPrice,
-      minReward: null,
-      maxReward: null,
-      minCollateral: null,
-      maxCollateral: null,
-      minVolume: null,
-      maxVolume: null,
+      minReward: courier ? minReward : null,
+      maxReward: courier ? maxReward : null,
+      minCollateral: courier ? minCollateral : null,
+      maxCollateral: courier ? maxCollateral : null,
+      minVolume: courier ? minVolume : null,
+      maxVolume: courier ? maxVolume : null,
       excludeTrade: courier ? null : excludeTrade,
-      excludeMultiple: courier ? null : false,
+      excludeMultiple: courier ? null : excludeMultiple,
       excludeNoBuyout: null,
       availability,
       description: null,

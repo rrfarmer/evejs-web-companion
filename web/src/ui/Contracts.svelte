@@ -183,7 +183,8 @@
     "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
     "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore", "UI/Contracts/ContractsSearch/comboAll", "UI/Contracts/ContractsSearch/comboSellContracts",
     "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
-    "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids"];
+    "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids",
+    "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -452,6 +453,32 @@
     { value: 4, label: "UI/Contracts/ContractsSearch/comboExcluedWantToBuy", own: "Exclude Want To Buy" },
   ] as const;
   let contractOption = $state(Number(localStorage.getItem(searchPref + "contractOptions") ?? 0) || 0);
+  /**
+   * ConstructBuySellFilterCheckboxes' Exclude Multiple Items ('contracts_search_excludemultiple', default 0), sent as
+   * excludeMultiple for an item search; a courier search's Reward and Collateral (in millions, at most MAX_NUM_MILLIONS) and
+   * Volume (m³) ranges (ConstructFromToEditCont 408 to 441: a min and a max input and a checkbox that enables them,
+   * 'contracterSearch_<fltReward|fltCollateral|fltVolume>_cbChecked' default on; the inputs' 'contracts_search_min*' /
+   * 'max*' settings), read only while the advanced options are shown.
+   */
+  let excludeMultiple = $state(localStorage.getItem(searchPref + "excludemultiple") === "1");
+  type CourierRange = { on: boolean; min: string; max: string };
+  const readRange = (name: string): CourierRange => ({ on: localStorage.getItem(searchPref + `flt${name}_cbChecked`) !== "0",
+    min: localStorage.getItem(searchPref + `min${name.toLowerCase()}`) ?? "", max: localStorage.getItem(searchPref + `max${name.toLowerCase()}`) ?? "" });
+  let courierRanges = $state<Record<"Reward" | "Collateral" | "Volume", CourierRange>>({ Reward: readRange("Reward"), Collateral: readRange("Collateral"), Volume: readRange("Volume") });
+  function setRange(name: "Reward" | "Collateral" | "Volume", part: "on" | "min" | "max", value: boolean | string): void {
+    courierRanges = { ...courierRanges, [name]: { ...courierRanges[name], [part]: value } };
+    const key = part === "on" ? `flt${name}_cbChecked` : `${part}${name.toLowerCase()}`;
+    localStorage.setItem(searchPref + key, part === "on" ? (value ? "1" : "0") : String(value));
+  }
+  const COURIER_RANGES = [
+    { name: "Reward" as const, label: "UI/Contracts/ContractsSearch/CourierRewardInMillions", own: "Reward (millions)", millions: true },
+    { name: "Collateral" as const, label: "UI/Contracts/ContractsSearch/CourierCollateralInMillions", own: "Collateral (millions)", millions: true },
+    { name: "Volume" as const, label: "UI/Contracts/ContractsSearch/columnVolume", own: "Volume", millions: false },
+  ];
+  function rangeValue(range: CourierRange, part: "min" | "max", millions: boolean): number | null {
+    const n = Math.trunc(Number(range[part]));
+    return range.on && range[part] !== "" && Number.isFinite(n) && n ? (millions ? n * 1_000_000 : n) : null;
+  }
   let searchedAuction = $state(false);
   let minimum = $state<number | undefined>(savedPrice("minPrice"));
   let maximum = $state<number | undefined>(savedPrice("maxPrice"));
@@ -789,7 +816,11 @@
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
         const result = await flow.searchContracts({ typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
-          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade });
+          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
+          excludeMultiple: advanced && !courier ? excludeMultiple : false,
+          minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,
+          minCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "min", true) : null, maxCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "max", true) : null,
+          minVolume: advanced && courier ? rangeValue(courierRanges.Volume, "min", false) : null, maxVolume: advanced && courier ? rangeValue(courierRanges.Volume, "max", false) : null });
         if (sequence === searchSequence) searchFound = result;
       } catch (cause) {
         if (sequence === searchSequence) throw cause;
@@ -2563,6 +2594,19 @@
               {titleWord("UI/Contracts/ContractsSearch/buttonSearch") || "Search"}
             </button>
           </div>
+          {#each COURIER_RANGES as r (r.name)}
+            <fieldset class="con-price-filter" data-contract-range={r.name}>
+              <legend>{titleWord(r.label) || r.own}</legend>
+              <div class="con-price-bounds">
+                <input type="checkbox" aria-label={titleWord(r.label) || r.own} checked={courierRanges[r.name].on} onchange={(event) => setRange(r.name, "on", event.currentTarget.checked)} />
+                <input type="number" data-range-part="min" placeholder={titleWord(SEARCH_WORDS.min) || "Min"} min="0" max={r.millions ? maxPriceMillions : undefined} step="1" disabled={!courierRanges[r.name].on}
+                  value={courierRanges[r.name].min} oninput={(event) => setRange(r.name, "min", event.currentTarget.value)} />
+                <span>{titleWord(SEARCH_WORDS.to) || "To"}</span>
+                <input type="number" data-range-part="max" placeholder={titleWord(SEARCH_WORDS.max) || "Max"} min="0" max={r.millions ? maxPriceMillions : undefined} step="1" disabled={!courierRanges[r.name].on}
+                  value={courierRanges[r.name].max} oninput={(event) => setRange(r.name, "max", event.currentTarget.value)} />
+              </div>
+            </fieldset>
+          {/each}
           {:else}
           <label class="con-location-scope">
             {titleWord(SEARCH_WORDS.category) || "Item Category"}
@@ -2593,6 +2637,10 @@
             </label>
           {/if}
           {#if categoryError || groupError}<p role="status" class="error">Item categories or groups are unavailable.</p>{/if}
+          <label>
+            <input type="checkbox" data-contract-exclude-multiple checked={excludeMultiple} onchange={(event) => { excludeMultiple = event.currentTarget.checked; localStorage.setItem(searchPref + "excludemultiple", excludeMultiple ? "1" : "0"); }} />
+            {titleWord("UI/Contracts/ContractsSearch/labelExcludeMultipleItems") || "Exclude Multiple Items"}
+          </label>
           <label>
             <input type="checkbox" checked={exactType} onchange={(event) => setExactType(event.currentTarget.checked)} />
             {titleWord(SEARCH_WORDS.exactType) || "Exact Type Match"}
