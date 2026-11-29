@@ -408,7 +408,8 @@ export function cynoActivities(fields: ReadonlyMap<number, number>, structures: 
     const modules = fields.get(systemID) ?? 0, structure = structures.has(systemID) ? 1 : 0;
     const entry = modules > 0 && structure > 0 ? { size: 0.75, rgb: COLOR_RED } : modules > 0 ? { size: 0.5, rgb: COLOR_GREEN }
       : structure > 0 ? { size: 0.5, rgb: COLOR_ORANGE } : null;
-    return entry ? [{ systemID, count: modules + structure, entry }] : [];
+    // (value: the module count, for the hint: cynoActiveFieldsGeneratorsNumber, FieldsNumber or GeneratorNumber)
+    return entry ? [{ systemID, count: modules + structure, value: modules, entry }] : [];
   });
 }
 
