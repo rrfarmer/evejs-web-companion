@@ -506,6 +506,7 @@ import { readWormholePolarization, type WormholePolarization } from "../play/wor
 import { autoTargetBackNow } from "../ui/autoTargetBack.ts";
 import { extractorReroute, factoryInputTypeIDs, type ExtractorReroute } from "../bridge/colonyRoutes.ts";
 import { decodeRecipeBook } from "../bridge/piRecipes.ts";
+import { decodeRecipeClosure } from "../bridge/industryRecipes.ts";
 import { repairTargets, type RepairQuotePart, type RepairQuoteRow } from "../bridge/repairQuotes.ts";
 import { isRepairableItem, payRepairShop, quoteRepairs, repairItemsAtShop, repairQuoted, stationOffersRepair } from "../bridge/repairShop.ts";
 import { insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
@@ -2827,6 +2828,11 @@ export interface AppFlow {
   industryFacilitySystems(origin: number, systems: readonly number[]): Promise<ReadonlyMap<number, { readonly jumps: number | null; readonly sameRegion: boolean }>>;
   systemRangeFacts(origin: number, systems: readonly number[]): ReturnType<AppFlow["industryFacilitySystems"]>;
   loadIndustryBlueprintDefinitions(typeIDs: readonly number[]): Promise<void>;
+  /**
+   * blueprintSvc.GetBlueprintByProduct: the published blueprint whose product (manufacturing or reaction) the type is,
+   * by the BFF's recipe index (POST /api/industry/recipe-closure); null where none makes it. Kept once had.
+   */
+  industryBlueprintByProduct(productTypeID: number): Promise<number | null>;
   readonly industryBlueprintPreview: ReadableSignal<IndustryBlueprintPreview | null>;
   requestIndustryBlueprintPreview(typeID: number, original: boolean): void;
   requestItemIndustryBlueprint(itemID: number, typeID: number): void;
@@ -17499,6 +17505,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   let cfgPricesHeld: ReadonlyMap<number, number | null> | null = null;
+  const blueprintByProductKept = new Map<number, number | null>();
+  async function industryBlueprintByProduct(productTypeID: number): Promise<number | null> {
+    if (blueprintByProductKept.has(productTypeID)) return blueprintByProductKept.get(productTypeID) ?? null;
+    const book = decodeRecipeClosure(await api.getIndustryRecipeClosure([productTypeID], callOptions));
+    const blueprintTypeID = book.byProduct.get(productTypeID)?.blueprintTypeID ?? null;
+    blueprintByProductKept.set(productTypeID, blueprintTypeID);
+    return blueprintTypeID;
+  }
+
   async function cfgAveragePrices(): Promise<ReadonlyMap<number, number | null> | null> {
     if (cfgPricesHeld === null) {
       try {
@@ -42928,6 +42943,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     industryFacilitySystems: systemRangeFacts,
     systemRangeFacts,
     loadIndustryBlueprintDefinitions,
+    industryBlueprintByProduct,
     industryBlueprintPreview: readonlySignal(industryBlueprintPreview),
     requestIndustryBlueprintPreview(typeID, original) {
       requestNames([{ kind: "type", id: typeID }]);

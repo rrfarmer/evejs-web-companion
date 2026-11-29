@@ -1498,6 +1498,25 @@
     }
     groupMenu.open(x, y, entries);
   }
+  /**
+   * material.MaterialBase.OnClick: PlaySound(SOUND_BUTTON_CLICK); the blueprint that makes the material
+   * (blueprintSvc.GetBlueprintByProduct: cfg.blueprints by productTypeID, published) opened in this window
+   * (Industry.OpenOrShowBlueprint(blueprintTypeID=...) -> ShowBlueprint: GetBlueprintTypeCopy - the type itself,
+   * original unless an ancient relic, ME 0 and TE 0 - and OnBlueprintsSelected with no activity), else Show Info.
+   */
+  async function clickMaterial(typeID: number): Promise<void> {
+    void playUiEvent("ui_button_soft4_play");
+    materialTip = null;
+    const blueprintTypeID = await flow.industryBlueprintByProduct(typeID).catch(() => null);
+    if (blueprintTypeID === null) {
+      showInfo({ kind: "type", typeID });
+      return;
+    }
+    const relic = (await flow.typeFacts([blueprintTypeID]).catch(() => null))?.get(blueprintTypeID)?.categoryID === 34;
+    flow.requestNames([{ kind: "type", id: blueprintTypeID }]);
+    await flow.loadIndustryBlueprintDefinitions([blueprintTypeID]).catch(() => {});
+    startJobFor({ itemID: null, typeID: blueprintTypeID, original: !relic, runs: 1, materialEfficiency: 0, timeEfficiency: 0, facilityID: null, jobID: null });
+  }
   let groupTip = $state<{ top: number; left: number; only?: number } | null>(null);
   function openOneGroupTip(event: MouseEvent, id: number): void {
     openGroupTip(event);
@@ -2056,7 +2075,7 @@
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
-                  role="group" data-job-material={m.typeID} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)}>
+                  role="group" data-job-material={m.typeID} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
                   <small>{materialAmount(m.need)}</small>
