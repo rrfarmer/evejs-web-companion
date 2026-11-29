@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, checkContentTags, contributionContentTags } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, checkContentTags, contributionContentTags, sortContentTags } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
@@ -99,7 +99,7 @@
     "eve_public.dailygoal.api.CompletedNotice",
     "eve_public.dailygoal.api.RedeemedNotice",
   ]);
-  const LABELS = [O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+  const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -119,7 +119,14 @@
   // it), each job kept by check_content_tags against its kind's _get_content_tag_ids (bridge/jobBoardTags.ts). A filter
   // chip per tag (PageFilters._update_filter_chips: ContentTagChip selected, its click removes the tag).
   let contentTagFilter = $state.raw<readonly string[]>([]);
-  let tagInfo = $state.raw<Readonly<Record<string, { readonly title: number | null; readonly icon: string | null } | null>>>({});
+  let tagInfo = $state.raw<Readonly<Record<string, { readonly title: number | null; readonly type: string | null; readonly icon: string | null } | null>>>({});
+  // PageFilters._toggle_filters: settings.char.ui opportunitiesFiltersExpanded (default False)
+  const FILTERS_SHOWN_KEY = "evejs.jobBoard.opportunitiesFiltersExpanded";
+  let filtersShown = $state((() => { try { return localStorage.getItem(FILTERS_SHOWN_KEY) === "1"; } catch { return false; } })());
+  function toggleFilters(): void {
+    filtersShown = !filtersShown;
+    try { localStorage.setItem(FILTERS_SHOWN_KEY, filtersShown ? "1" : "0"); } catch { /* the setting is a convenience */ }
+  }
   let methodTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
   let missionTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
   const missionTagsAsked = new Set<number>();
@@ -128,8 +135,8 @@
   const keep = (tags: readonly string[]) => !filtering || checkContentTags(contentTagFilter, tags);
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
   $effect(() => {
-    if (!contentTagFilter.length) return;
-    const ids = contentTagFilter.filter((id) => !(id in tagInfo));
+    if (tab !== "browse") return;
+    const ids = [...new Set([...contentTagFilter, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
     if (ids.length) void api.loadContentTags(ids).then((got) => {
       tagInfo = { ...tagInfo, ...got };
       flow.requestWords(Object.values(got).flatMap((tag) => tag?.title ? ["#" + tag.title] : []));
@@ -140,7 +147,7 @@
     }
   });
   $effect(() => {
-    if (!contentTagFilter.length) return;
+    if (tab !== "browse") return;
     for (const m of missions.browse) {
       const id = m.missionID;
       if (id === null || missionTagsAsked.has(id)) continue;
@@ -295,6 +302,23 @@
     return () => { stop(); clearTimeout(dailyRefreshTimer); ++dailyRead; };
   });
   const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))) : tab === "active" ? board.active : board.unclaimed) : []);
+  // FilteredPage._update_job_count / _update_available_content_tags: the kept jobs' count (OpportunitiesAmount) and
+  // get_content_tags_for_jobs of them; PageFilters.set_available_content_tags leaves out the filter's own tags, and
+  // with the filters shown each one is an unselected ContentTagChip in sort_content_tags order (its icon only for a
+  // primary feature tag - the providers' feature tags), a click adding it to the filter.
+  const shownTagSets = $derived(tab !== "browse" ? [] : [
+    ...shownArcs.map(() => ["feature_epic_arcs"]),
+    ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
+    ...shownDaily.map((d) => contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method))),
+    ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
+    ...shownOperations.map(() => ["feature_mercenary_tactical_ops"]),
+    ...shownGoals.map((g) => contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID))),
+    ...jobs.map((j) => contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method))),
+  ] as readonly (readonly string[])[]);
+  const availableTags = $derived(sortContentTags(
+    [...new Set(shownTagSets.flat())].filter((id) => !contentTagFilter.includes(id) && tagInfo[id])
+      .map((id) => ({ id, type: tagInfo[id]?.type ?? null, title: tagTitle(id), icon: tagInfo[id]?.icon ?? null })),
+    new Set(Object.keys(tagInfo).filter((id) => tagInfo[id]?.type === "feature"))));
   const activeCount = $derived((board?.active.length ?? 0) + missions.active.length + goalLists.active.length + dailyLists.active.length + epicLists.active.length + activeDungeons.length + (militia === null ? 0 : 1));
   const shownMilitia = $derived(tab === "active" ? militia : null);
   const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length + dailyLists.unclaimed.length);
@@ -378,8 +402,15 @@
           {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimAll()}>{word(O + "ClaimAll")}</button>{/if}
         </div>
       {/if}
-      {#if filtering}<div class="jb-chips">{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip" data-content-tag={tag}
-          onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}</div>{/if}
+      {#if tab === "browse"}<div class="jb-filters">
+          <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: shownTagSets.length })}</b>
+          <button type="button" class="jb-filters-toggle" aria-expanded={filtersShown} onclick={toggleFilters}>{word("UI/Generic/Filters") || "Filters"}
+            <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${filtersShown ? "caret_up" : "caret_down"}_16px.png`)} /></button>
+        </div>{/if}
+      {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
+          onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}
+        {#if filtersShown}{#each availableTags as tag (tag.id)}<button type="button" class="jb-chip" data-available-tag={tag.id}
+          onclick={() => { contentTagFilter = [...contentTagFilter, tag.id]; }}>{#if tag.type === "feature" && tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}{tag.title}</button>{/each}{/if}</div>{/if}
       {#if tab === "browse" && seasonVisible}
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
@@ -439,7 +470,13 @@
   .jb-goal { display: flex; flex-direction: column; height: 100%; }
   .jb-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
   .jb-hint { text-align: center; opacity: 0.65; }
-  .jb-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .jb-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+  .jb-chip.selected { background: rgba(255, 255, 255, 0.25); }
+  .jb-chip img { width: 16px; height: 16px; vertical-align: middle; margin-right: 4px; }
+  .jb-filters { display: flex; align-items: center; gap: 8px; height: 24px; }
+  .jb-amount { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .jb-filters-toggle { display: flex; align-items: center; gap: 4px; background: none; border: 0; color: inherit; cursor: pointer; }
+  .jb-filters-toggle img { width: 16px; height: 16px; }
   .jb-chip { border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.1); color: inherit; padding: 2px 8px; cursor: pointer; }
   .jb { position: relative; }
   .jb-notice { color: #d4534f; }

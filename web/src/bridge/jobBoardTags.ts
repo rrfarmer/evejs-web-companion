@@ -39,6 +39,14 @@ export const CONTENT_TAGS_BY_AGENT_MISSION_TEMPLATE: Readonly<Record<string, rea
   "agent.missionTemplatizedContent_HeraldryMission": ["career_path_industrialist", "feature_paragon_missions", "activity_trading", "activity_hauling"],
 };
 
+/** util.sort_content_tags: by type (feature 1, career_path 2, activity 3, other 4), the important (primary feature)
+ * tags first, then the title. */
+export function sortContentTags<T extends { readonly id: string; readonly type: string | null; readonly title: string }>(tags: readonly T[], important: ReadonlySet<string>): T[] {
+  const order: Readonly<Record<string, number>> = { feature: 1, career_path: 2, activity: 3 };
+  return [...tags].sort((a, b) => ((order[a.type ?? ""] ?? 4) - (order[b.type ?? ""] ?? 4))
+    || (Number(!important.has(a.id)) - Number(!important.has(b.id))) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+}
+
 /** util.check_content_tags: no filters, or every filter among the job's tags. */
 export function checkContentTags(filters: readonly string[], tagIDs: readonly string[]): boolean {
   if (!filters.length) return true;
