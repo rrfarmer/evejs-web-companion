@@ -98,6 +98,8 @@ export const MAP_COLOR_MODES = {
   sovloss: { label: "UI/Map/MapPallet/cbStarsBySovLoss", fallback: "Sovereignty Loss", group: null },
   // MapFilterSovStandings (STARMODE_SOV_STANDINGS): each known system by the standings toward its faction
   sovstandings: { label: "UI/Map/MapPallet/cbStarsByStandings", fallback: "Standings", group: null },
+  // MapFilterVulnerableSkyhooks (STARMODE_VULNERABLE_SKYHOOKS): the systems with skyhooks open to theft soon
+  skyhooks: { label: "UI/Map/StarModeHandler/TheftVulnerableSkyhooks", fallback: "Theft Vulnerable Skyhooks", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -615,6 +617,29 @@ ENTRY_LEGENDS.sovstandings = [
   { label: "UI/Map/StarModeHandler/factionBadStandings", fallback: "Bad standings", rgb: COLOR_STANDINGS_BAD },
 ];
 
+/**
+ * MapFilterVulnerableSkyhooks: each system with an upcoming window (filter_upcoming_vulnerable_skyhooks: start after now),
+ * by the soonest start within two hours: under ten minutes STAR_SIZE_AFFECTED x 4 in COLOR_RED, under an hour x 3 in
+ * COLOR_ORANGE, under two hours x 2 in COLOR_YELLOW; later, STAR_SIZE_AFFECTED in NEUTRAL_COLOR.
+ */
+export function skyhookActivities(starts: ReadonlyMap<number, readonly number[]>, nowMs: number): StarMapActivity[] {
+  return [...starts].flatMap(([systemID, list]) => {
+    const upcoming = list.filter((start) => start > nowMs);
+    if (!upcoming.length) return [];
+    const soonest = Math.min(...upcoming), wait = soonest - nowMs;
+    const entry = wait < 10 * 60_000 ? { size: 4, rgb: COLOR_RED } : wait < 3_600_000 ? { size: 3, rgb: COLOR_ORANGE }
+      : wait < 7_200_000 ? { size: 2, rgb: COLOR_YELLOW } : { size: 1, rgb: [0.5, 0.5, 0.5] as const };
+    return [{ systemID, count: upcoming.length, entry }];
+  });
+}
+// MapFilterVulnerableSkyhooks.GetLegend: legendSkyhookLabel; in 1 hour red, in 2 hours orange, in 6 hours yellow
+ENTRY_LEGENDS.skyhooks = [
+  { label: "UI/Map/MapPallet/legendSkyHookIn1Hr", fallback: "Within 1 hour", rgb: COLOR_RED },
+  { label: "UI/Map/MapPallet/legendSkyHookIn2Hr", fallback: "Within 2 hours", rgb: COLOR_ORANGE },
+  { label: "UI/Map/MapPallet/legendSkyHookIn6Hr", fallback: "Within 6 hours", rgb: COLOR_YELLOW },
+];
+ENTRY_LEGEND_CAPTIONS.skyhooks = { label: "UI/Map/MapPallet/legendSkyhookLabel", fallback: "Vulnerable skyhooks" };
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -650,7 +675,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

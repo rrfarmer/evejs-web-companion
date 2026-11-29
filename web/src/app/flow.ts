@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25632,6 +25632,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = map.systems.filter(([id]) => isKnownSpaceSystem(id)).map(([systemID, , , , factionID]) => ({ systemID, count: 1,
         entry: { size: 0.5, rgb: factionID ? standingsColor(factionID, allianceID, [personal, corporate, alliance]) : COLOR_STANDINGS_NEUTRAL } }));
       return { systems, homeSystemID: null };
+    }
+    // MapFilterVulnerableSkyhooks: sovereigntyResourceSvc.GetTheftVulnerableSkyhookInfo, the public gateway's systems with
+    // theft-vulnerable skyhooks, then each system's skyhooks with their window start and expiry
+    if (mode === "skyhooks") {
+      const listed = await api.publicGatewayRequest("eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest", {}, callOptions);
+      if (listed.statusCode !== 200) throw new Error("EveJS did not answer the vulnerable skyhooks.");
+      const record = (value: unknown) => (value && typeof value === "object" ? value as Record<string, unknown> : {});
+      const systemIDs = (Array.isArray(record(listed.payload).solar_systems) ? record(listed.payload).solar_systems as unknown[] : [])
+        .map((row) => Number(record(row).sequential)).filter((id) => Number.isSafeInteger(id) && id > 0);
+      // a protobuf Timestamp as the gateway hands it on: seconds and nanos, or an ISO string
+      const time = (value: unknown) => typeof value === "string" ? Date.parse(value)
+        : Number(record(value).seconds ?? 0) * 1000 + Math.floor(Number(record(value).nanos ?? 0) / 1e6);
+      const starts = new Map(await Promise.all(systemIDs.map(async (systemID) => {
+        const answer = await api.publicGatewayRequest("eve_public.sovereignty.skyhook.api.GetTheftVulnerableSkyhooksInSolarSystemRequest",
+          { solar_system: { sequential: systemID } }, callOptions).catch(() => null);
+        const rows = answer?.statusCode === 200 && Array.isArray(record(answer.payload).skyhooks) ? record(answer.payload).skyhooks as unknown[] : [];
+        return [systemID, rows.map((row) => time(record(row).start)).filter(Number.isFinite)] as const;
+      })));
+      return { systems: skyhookActivities(starts, Date.now()), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {

@@ -16344,6 +16344,9 @@ const PUBLIC_GATEWAY_READS = new Set([
   "eve_public.freelance.contributionmethod.itemdelivery.api.GetStatusRequest",
   // The Agency's Colony Resources' skyhook filter (sovereigntyResourceSvc.GetSolarSystemsWithTheftVulnerableSkyhooks).
   "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest",
+  // The star map's Vulnerable Skyhooks filter: each listed system's skyhooks and windows
+  // (sovereigntyResourceSvc.GetPlanetIDsAndTheftVulnerabilityData).
+  "eve_public.sovereignty.skyhook.api.GetTheftVulnerableSkyhooksInSolarSystemRequest",
   // My Orbital Skyhooks reads details for the pilot's corporation (sovereigntyResourceSvc.GetMyCorporationsSkyhookDetails).
   "eve_public.sovereignty.skyhook.api.GetAllByCorporationRequest",
   "eve_public.sovereignty.mercenaryden.api.GetAllOwnedRequest",
