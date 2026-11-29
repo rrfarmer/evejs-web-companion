@@ -6060,8 +6060,11 @@
   :global(.ind-group-tip .none) { padding: 0 0 10px 24px; }
   :global(.ind-group-tip dl) { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; margin: 0; }
   :global(.ind-group-tip dd) { margin: 0; text-align: right; }
-  .fly-windows :global(.ind-cv-connector) { position: absolute; left: calc(50% - 118px); top: 183px; width: 36px; height: 36px; z-index: 2; }
+  .fly-windows :global(.ind-cv-connector) { position: absolute; left: calc(50% - 116px); top: 183px; width: 36px; height: 36px; z-index: 2; }
   .fly-windows :global(.ind-cv-connector svg) { position: absolute; inset: 0; }
+  .fly-windows :global(.ind-cv-lines) { position: absolute; left: 4px; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+  .fly-windows :global(.ind-cv-connector.small) { width: 30px; height: 30px; }
+  .fly-windows :global(.ind-cv-connector.small img) { left: 5px; top: 5px; }
   .fly-windows :global(.ind-cv-connector img) { position: absolute; left: 8px; top: 8px; width: 20px; height: 20px; pointer-events: none; }
   :global(.ind-mat-tip .desc) { padding-bottom: 8px; }
   :global(.ind-mat-tip .choice) { padding: 2px 0; }

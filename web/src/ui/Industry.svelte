@@ -1320,7 +1320,102 @@
       return { d: n === 1 ? `M ${p(a)} A ${r} ${r} 0 1 1 ${p(a + Math.PI)} A ${r} ${r} 0 1 1 ${p(a)}` : `M ${p(a)} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${p(b)}`, opacity };
     });
   });
-  let groupTip = $state<{ top: number; left: number } | null>(null);
+  /**
+   * The lines (industryLine.IndustryLineTrace: 8 wide, the 12 x 8 Input/lineSolid texture - two faint edge lines and a
+   * 2 px core - or Input/line, its core dashed, where not ready, or Input/lineOptional for the optional group; at
+   * OPACITY_LINES 0.3 in GetLineColor's colour, COLOR_OPTIONAL_NOTREADY (0.2, 0.2, 0.2) for an optional group with
+   * nothing chosen) and each group's small connector circle, in MaterialGroups' frame (the view's main less its padLeft 4;
+   * the centre at its half width and 400 / 2 + 1). materialGroup.MaterialGroup.ConstructLines: each row's start at
+   * its last material's right (left + 45) and middle (top + 30); pConnect 8 right of the furthest and at their mean
+   * height; pCircleIntersect at half width less GetLineCirceOffset (200 cos(asin((200 - y) / 200)) of the materials'
+   * middle) and pConnect's height; one row - its start to pEnd (15 left of the intersect); more - each row to 3 left of
+   * pConnect (by pConnect's x where its height differs), then 3 right of pConnect to pEnd; the MaterialGroupDashedCircle
+   * of radius 15 there, a segment a material (the group's tooltip alone). materialGroups.MaterialGroups.DrawLines: each
+   * group's p (its intersect x, the group's middle) to p1 on the inner circle (143 at asin((cy - y) / 200) + pi) from
+   * p0, 15 / 57 of the way; one group - p0 to the big circle's left, its right to the centre; more - the first p0
+   * round the inner circle (8 points a radian) to the last p1 and p0, the others p0 to p1, and the inner circle's left
+   * to the big circle; DrawLineFromCenter the centre to (width - 334, height / 2). The lines' colour for the
+   * MaterialGroups' own is IsAllGroupsReady's.
+   */
+  let cvMainWidth = $state(0);
+  const LINE_COLORS = { ready: "rgb(51, 114, 182)", notready: "rgb(255, 70, 0)", optional: "rgb(51, 51, 51)" } as const;
+  const materialLinework = $derived.by(() => {
+    type P = readonly [number, number];
+    const groups = inputGroups.groups;
+    const W = cvMainWidth - 4, H = 400;
+    if (!startingBlueprint || !groups.length || W <= 0) return null;
+    const C: P = [W / 2, H / 2 + 1];
+    const paths: { d: string; kind: "ready" | "notready" | "optional"; solid: boolean }[] = [];
+    const circles: { id: number; x: number; y: number; segments: { d: string; opacity: number }[]; color: string; ready: boolean }[] = [];
+    const path = (points: readonly P[]) => "M " + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L ");
+    const ends: { p0: P; p1: P; theta: number }[] = [];
+    groups.forEach((g, gi) => {
+      const optional = g.id === 13;
+      const ready = optional || (groupReadiness.ready[gi] ?? false);
+      const kind = optional ? "optional" : ready ? "ready" : "notready";
+      const n = g.lines.length, perRow = Math.max(1, g.perRow);
+      const usedRows = Math.ceil(n / perRow), contH = 66 * (usedRows - 1) + 60;
+      const ox = 0, oy = g.top + g.contTop;
+      const rowEnds = new Map<number, number>();
+      g.lines.forEach((_, i) => { const y = 66 * Math.floor(i / perRow) + 30, x = 38 + (i % perRow) * 48 + 45; rowEnds.set(y, Math.max(rowEnds.get(y) ?? 0, x)); });
+      const starts: P[] = [...rowEnds].map(([y, x]) => [x, y] as const);
+      const pConnect: P = [Math.max(...starts.map(([x]) => x)) + 8, starts.reduce((a, [, y]) => a + y, 0) / starts.length];
+      const yMid = g.top + g.contTop + contH / 2;
+      const xOff = 200 * Math.cos(Math.asin(Math.max(-1, Math.min(1, (200 - yMid) / 200))));
+      const intersect: P = [W / 2 - xOff, pConnect[1]];
+      const pEnd: P = [intersect[0] - 15, intersect[1]];
+      const at = (p: P): P => [p[0] + ox, p[1] + oy];
+      const solid = ready && !optional;
+      if (starts.length === 1) paths.push({ d: path([at(starts[0]!), at(pEnd)]), kind, solid });
+      else {
+        for (const s of starts) {
+          paths.push({ d: s[1] === pEnd[1] ? path([at(s), at([pConnect[0] - 3, pConnect[1]])]) : path([at(s), at([pConnect[0], s[1]]), at(pConnect)]), kind, solid });
+        }
+        paths.push({ d: path([at([pConnect[0] + 3, pConnect[1]]), at(pEnd)]), kind, solid });
+      }
+      const filled = g.lines.filter((m) => m.have === null || !m.short).length;
+      const r = 13.5, step = (2 * Math.PI) / n, trim = n > 1 ? step * 0.12 : 0;
+      const pt = (t: number) => `${(15 + r * Math.cos(t)).toFixed(2)} ${(15 + r * Math.sin(t)).toFixed(2)}`;
+      circles.push({ id: g.id, x: at(intersect)[0] + 4, y: at(intersect)[1], ready,
+        color: optional ? LINE_COLORS.optional : ready ? LINE_COLORS.ready : LINE_COLORS.notready,
+        segments: Array.from({ length: n }, (_, i) => {
+          const a = (i / n) * 2 * Math.PI + Math.PI / 2 + trim, b = a + step - 2 * trim;
+          return { d: n === 1 ? `M ${pt(a)} A ${r} ${r} 0 1 1 ${pt(a + Math.PI)} A ${r} ${r} 0 1 1 ${pt(a)}` : `M ${pt(a)} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${pt(b)}`,
+            opacity: filled === n ? 0.3 : i < filled ? 0.1 : 0.3 };
+        }) });
+      const p: P = [intersect[0], g.top + g.height / 2];
+      const theta = Math.asin(Math.max(-1, Math.min(1, (C[1] - p[1]) / 200))) + Math.PI;
+      const p1: P = [C[0] + 143 * Math.cos(theta), C[1] + 143 * Math.sin(theta)];
+      const t = 15 / 57;
+      ends.push({ p0: [p[0] + (p1[0] - p[0]) * t, p[1] + (p1[1] - p[1]) * t], p1, theta });
+    });
+    const allKind = groupReadiness.all ? "ready" : "notready";
+    const toCenter = (p: P) => {
+      paths.push({ d: path([p, [C[0] - 118, C[1]]]), kind: allKind, solid: groupReadiness.all });
+      paths.push({ d: path([[C[0] - 82, C[1]], C]), kind: allKind, solid: groupReadiness.all });
+    };
+    if (ends.length === 1) toCenter(ends[0]!.p0);
+    else {
+      const first = ends[0]!, last = ends[ends.length - 1]!;
+      const count = Math.max(1, Math.trunc(Math.abs((first.theta - last.theta) * 8)));
+      const arc: P[] = [first.p0];
+      for (let i = 0; i < count; i += 1) {
+        const th = first.theta + (i * (last.theta - first.theta)) / count;
+        arc.push([C[0] + 143 * Math.cos(th), C[1] + 143 * Math.sin(th)]);
+      }
+      arc.push(last.p1, last.p0);
+      paths.push({ d: path(arc), kind: allKind, solid: groupReadiness.all });
+      for (const e of ends.slice(1, -1)) paths.push({ d: path([e.p0, e.p1]), kind: allKind, solid: groupReadiness.all });
+      toCenter([C[0] - 143, C[1]]);
+    }
+    paths.push({ d: path([C, [W - 334, H / 2]]), kind: allKind, solid: groupReadiness.all });
+    return { width: W, paths, circles };
+  });
+  let groupTip = $state<{ top: number; left: number; only?: number } | null>(null);
+  function openOneGroupTip(event: MouseEvent, id: number): void {
+    openGroupTip(event);
+    if (groupTip) groupTip = { ...groupTip, only: id };
+  }
   let groupVolumes = $state.raw<ReadonlyMap<number, number | null>>(new Map());
   function openGroupTip(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -1855,7 +1950,7 @@
       <!-- BaseView.UpdateState: topContLabel is the blueprint's name alone (jobData.blueprint.GetName()); a preview is
            shown in the BlueprintCenter (IsPreview: no blueprint item), not in this line. -->
       <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
-      <div class="ind-cv-main">
+      <div class="ind-cv-main" bind:clientWidth={cvMainWidth}>
         <div class="ind-cv-inputs" style={`--bg: url(/client-res/ui/texture/classes/industry/input/${inputGroups.background}.png)`}>
           {#if inputGroups.groups.length === 0}
             <div class="ind-cv-noitems">{startingBlueprint ? industryWord("UI/Industry/NoInputItemsRequired") || "No input items required" : industryWord("UI/Industry/NoBlueprintSelectedCaption") || "No blueprint selected"}</div>
@@ -1892,6 +1987,26 @@
             </div>
           {/if}
         </div>
+        {#if materialLinework}
+          <svg class="ind-cv-lines" width={materialLinework.width} height="400" aria-hidden="true">
+            {#each materialLinework.paths as line, i (i)}
+              <g stroke={LINE_COLORS[line.kind]} fill="none" opacity="0.3" stroke-linejoin="round">
+                <mask id={`ind-cv-line-${i}`} maskUnits="userSpaceOnUse"><path d={line.d} stroke="#fff" stroke-width="7" /><path d={line.d} stroke="#000" stroke-width="3" /></mask>
+                <path d={line.d} stroke-width="7" stroke-opacity="0.42" mask={`url(#ind-cv-line-${i})`} />
+                <path d={line.d} stroke-width="2" stroke-opacity={line.solid ? 1 : 0.3} />
+                {#if !line.solid}<path d={line.d} stroke-width="2" stroke-dasharray="6 6" />{/if}
+              </g>
+            {/each}
+          </svg>
+          {#each materialLinework.circles as c (c.id)}
+            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => openOneGroupTip(e, c.id)} onmouseleave={() => (groupTip = null)}>
+              <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
+                {#each c.segments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={c.color} stroke-opacity={segment.opacity} />{/each}
+              </svg>
+              <img alt="" src={`/client-res/ui/texture/classes/industry/input/${c.ready ? "circleready" : "circlenotready"}.png`} />
+            </div>
+          {/each}
+        {/if}
         {#if startingBlueprint && inputGroups.groups.length}
           <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={openGroupTip} onmouseleave={() => (groupTip = null)}>
             <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
@@ -1901,7 +2016,7 @@
           </div>
           {#if groupTip}
             <div class="ind-summary-tip ind-mat-tip ind-group-tip" role="tooltip" use:portal style:top={`${groupTip.top}px`} style:left={`${groupTip.left}px`} data-material-groups-tip>
-              {#each inputGroups.groups as g (g.id)}
+              {#each inputGroups.groups.filter((g) => groupTip?.only === undefined || g.id === groupTip.only) as g (g.id)}
                 {@const listed = g.lines.filter((m) => m.typeID > 0).sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID)))}
                 <span class="group" data-material-group={g.id}><img alt="" src={`/client-res/ui/texture/classes/industry/groups/${IND_GROUP_ICON[g.id]}.png`} />{summaryWord(GROUP_LABELS[g.id]?.[0] ?? "", {}, GROUP_LABELS[g.id]?.[1] ?? "")}</span>
                 {#if listed.length}
