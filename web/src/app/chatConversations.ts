@@ -8,7 +8,7 @@ import { isNpcOwner } from "../bridge/mail.ts";
 import { autoRejectInvitations } from "./autoRejectInvitations.ts";
 import { readCharacterSetting, saveCharacterSetting } from "../bridge/characterSettings.ts";
 import { CHAT_WORD_FILTERS_SETTING, readChatWordFilters, writeChatWordFilters, type ChatWordFilters } from "../bridge/chatWordFilters.ts";
-import type { ChatChannelState } from "../store/types.ts";
+import type { ChatChannelState, ChatMessage } from "../store/types.ts";
 import type { JsonValue } from "../bridge/wire.ts";
 import type { ContactAction } from "../ui/contactAction.ts";
 
@@ -53,6 +53,10 @@ export function createChatConversations(hooks: Hooks) {
   const pendingInvites = new Map<number, string>();
   const information = new Map<string, Record<string, JsonValue>>();
   const directoryTitles = new Map<string, string>();
+  // incursionSvc's incursion chat (_JoinIncursionChat): the room's title is the client's GetDisplayName, and its EVE
+  // System lines (window.Receive(const.ownerSystem, ...): the announcement, LeaveChat) are the window's own, not the room's.
+  const incursionTitles = new Map<string, string>();
+  const systemLines = new Map<string, ChatMessage[]>();
   const destroyedRooms = new Set<string>();
   const seenDeclines = new Set<string>();
   const ownerNames = new Map<number, string>();
@@ -150,19 +154,20 @@ export function createChatConversations(hooks: Hooks) {
     const isHelpRoom = channel === ENGLISH_HELP_ROOM;
     const systemMessage = /^system_\d+_(\d+)$/.exec(channel)?.[1];
     const sessionTitle = SESSION_CHANNEL_TITLES.get(channel);
+    const incursionTitle = channel === "incursion" && /^incursion_[1-9]\d*$/.test(roomName) ? incursionTitles.get(channel) : undefined;
     if (!roomName || destroyedRooms.has(channel)) return;
     if (sessionTitle) {
       // Only the held transport's joined room establishes membership.
       if (!roomName.startsWith(`${channel}_`) || !/^[1-9]\d*$/.test(roomName.slice(channel.length + 1))) return;
-    } else if (!/^(private|player)_/.test(channel) && !systemMessage) return;
+    } else if (incursionTitle === undefined && !/^(private|player)_/.test(channel) && !systemMessage) return;
     const decoded = decodeChatChannel(raw), pending = pendingPrivate.get(channel);
     const observed = Array.isArray(value.seenMembers) ? value.seenMembers : decoded.roster.map(member => member.characterID);
     if (pending && observed.includes(pending.target)) { pendingPrivate.delete(channel); if (pendingInvites.get(pending.target) === channel) pendingInvites.delete(pending.target); }
     for (const [who, room] of pendingInvites) if (room === channel && observed.includes(who)) pendingInvites.delete(who);
     await names(scope, [...decoded.roster.map(member => member.characterID), ...(pendingPrivate.get(channel) ? [pendingPrivate.get(channel)!.target] : [])]);
-    if (!systemMessage && !sessionTitle && !information.has(channel)) { const info = await api.readChatRoomInfo(roomName, scope.options); scope.current(); information.set(channel, record(info)); }
+    if (!systemMessage && !sessionTitle && incursionTitle === undefined && !information.has(channel)) { const info = await api.readChatRoomInfo(roomName, scope.options); scope.current(); information.set(channel, record(info)); }
     const info = information.get(channel);
-    let title = sessionTitle ? hooks.word(sessionTitle[0], {}, sessionTitle[1]) :
+    let title = incursionTitle !== undefined ? incursionTitle : sessionTitle ? hooks.word(sessionTitle[0], {}, sessionTitle[1]) :
       systemMessage ? hooks.word(`#${systemMessage}`, {}, directoryTitles.get(channel) ?? (isHelpRoom ? "English Help" : roomName)) :
       typeof info?.name === "string" && info.name ? info.name : (directoryTitles.get(channel) ?? roomName);
     if (channel.startsWith("private_")) {
@@ -175,7 +180,8 @@ export function createChatConversations(hooks: Hooks) {
     }
     scope.current();
     if (destroyedRooms.has(channel)) return;
-    const room = { channel, title, state: decoded };
+    const lines = systemLines.get(channel);
+    const room = { channel, title, state: lines?.length ? { ...decoded, messages: [...decoded.messages, ...lines].sort((a, b) => a.createdAtMs - b.createdAtMs) } : decoded };
     patch({ rooms: [...state.get().rooms.filter(entry => entry.channel !== channel), room] });
   }
   const passwordKey = (scope: Scope, room: string): string =>
@@ -267,7 +273,7 @@ export function createChatConversations(hooks: Hooks) {
     state: readonlySignal(state),
     activity: readonlySignal(activity),
     name,
-    reset() { generation++; pendingPrivate.clear(); pendingInvites.clear(); information.clear(); directoryTitles.clear(); destroyedRooms.clear(); seenDeclines.clear(); owners.clear(); rules = null; book = null; refreshWork = null; rememberedKey = blinkKey = null; filtersWork = null; activity.set({ disabled: new Set(), filters: readChatWordFilters(null) }); state.set(blank()); },
+    reset() { generation++; pendingPrivate.clear(); pendingInvites.clear(); information.clear(); directoryTitles.clear(); incursionTitles.clear(); systemLines.clear(); destroyedRooms.clear(); seenDeclines.clear(); owners.clear(); rules = null; book = null; refreshWork = null; rememberedKey = blinkKey = null; filtersWork = null; activity.set({ disabled: new Set(), filters: readChatWordFilters(null) }); state.set(blank()); },
     loadActivity() {
       const scope = capture();
       loadBlinkPreference(scope);
@@ -346,6 +352,29 @@ export function createChatConversations(hooks: Hooks) {
         }
       });
       return joined;
+    },
+    /** incursionSvc._JoinIncursionChat: GetChatService().JoinChannel(incursionType_taleID), its window titled as GetDisplayName names it. */
+    async joinIncursionChannel(room: string, title: string) {
+      if (!/^incursion_[1-9]\d*$/.test(room)) return;
+      incursionTitles.set("incursion", title);
+      if (state.get().rooms.some(entry => entry.channel === "incursion" && entry.state.roomName === room)) return;
+      await task(scope => join(scope, room));
+    },
+    /** window.Receive(const.ownerSystem, text) on the room's window, where it is open: a line the room never had. */
+    systemLine(channel: string, message: string): boolean {
+      const open = state.get().rooms.find(entry => entry.channel === channel);
+      if (!open) return false;
+      const line: ChatMessage = { characterID: 1, characterName: "EVE System", message, createdAtMs: Date.now() };
+      systemLines.set(channel, [...(systemLines.get(channel) ?? []), line]);
+      const messages = [...open.state.messages, line];
+      patch({ rooms: state.get().rooms.map(entry => entry.channel === channel ? { ...entry, state: { ...entry.state, messages } } : entry) });
+      return true;
+    },
+    /** GetChatService().LeaveChannel(channelID) of the incursion chat. */
+    async leaveIncursionChannel() {
+      systemLines.delete("incursion"); incursionTitles.delete("incursion");
+      if (!state.get().rooms.some(entry => entry.channel === "incursion")) return;
+      await task(scope => close(scope, "incursion"));
     },
     async openHelpChannel() {
       if (state.get().rooms.some(room => room.channel === ENGLISH_HELP_ROOM)) {

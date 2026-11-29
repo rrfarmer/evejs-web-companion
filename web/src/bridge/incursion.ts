@@ -16,6 +16,8 @@ export interface IncursionEffect { readonly name: string; readonly texturePath: 
 export interface IncursionData {
   readonly taleID: number; readonly templateClassID: number; readonly severity: number; readonly hasFinalEncounter: boolean;
   readonly influence: IncursionInfluence; readonly effects: readonly IncursionEffect[];
+  /** The chat the tale keeps (incursionSvc._JoinIncursionChat): hasChat, its distribution's name message and the announcement message. */
+  readonly templateNameID: number; readonly hasChat: boolean; readonly chatAnnouncementMessageId: number;
 }
 
 type Entry = readonly [JsonValue, JsonValue];
@@ -86,6 +88,8 @@ export function incursionsOfTaleData(args: readonly unknown[]): IncursionData[] 
     out.push({
       taleID: num(field(tale, "taleID")) ?? 0, templateClassID, severity: num(field(tale, "severity")) ?? 0,
       hasFinalEncounter: field(tale, "hasFinalEncounter") === true, influence: decodeInfluence(field(tale, "influenceData")),
+      templateNameID: num(field(tale, "templateNameID")) ?? 0, hasChat: field(tale, "hasChat") === true,
+      chatAnnouncementMessageId: num(field(tale, "chatAnnouncementMessageId")) ?? 0,
       effects: items(field(tale, "effects")).map((e) => ({ name: String(field(e, "name") ?? ""), texturePath: String(field(e, "texturePath") ?? ""), hint: String(field(e, "hint") ?? ""), isScalable: field(e, "isScalable") === true })),
     });
   }

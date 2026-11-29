@@ -955,6 +955,10 @@ import { isCommunicationType } from "../bridge/contactNotifications.ts";
 import { decodeNotificationFormats, type NotificationFormats } from "../bridge/notificationFormats.ts";
 /** notificationconst.groupContacts: the contacts' notifications' group. */
 const CONTACTS_NOTIFICATION_GROUP = 9;
+/** incursionSvc INCURSION_CHAT_WARNING_DELAY and INCURSION_CHAT_CLOSE_DELAY (seconds there); templateClass.incursion. */
+const INCURSION_CHAT_WARNING_DELAY_MS = 20_000;
+const INCURSION_CHAT_CLOSE_DELAY_MS = 120_000;
+const INCURSION_CLASS_CONSTELLATION = 2;
 /** const.ownerSystem, which a notification's sender of -1 is (neocom/notifications.py 176 to 177). */
 const OWNER_SYSTEM = 1;
 /** const.UE_LOC (carbon/common/lib/const.py 273): a dialog's value that is one of the client's labels, with its arguments. */
@@ -7497,6 +7501,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const corporationWalletLpSignal = createSignal(0);
   const corporationWealthSignal = createSignal<CorporationWealthChange | null>(null);
   const incursionSignal = createSignal<IncursionData | null>(null);
+  // incursionSvc.incursionChatInfoByTaleId and waitingIncursionChannelTaleID (joinIncursionChat).
+  const incursionChats = new Map<number, { readonly constellationID: number | null; readonly distributionNameID: number }>();
+  const incursionChatWaiting = new Set<number>();
+  let incursionChatGeneration = 0;
   const corporationWealthReads = createCorporationWealth({
     capture: () => {
       const scope = captureMemberOperation();
@@ -7547,6 +7555,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // skillQueueSvc.ReInitialize: and what the queue service had reckoned of the training slots.
     trainingSlots.forget();
     conversations.reset();
+    incursionChats.clear(); incursionChatWaiting.clear(); incursionChatGeneration++;
     directTrades.reset();
     duelInvitationSignal.set(null);
     requestGeneration++;
@@ -8527,10 +8536,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (method === "OnTaleData") {
       const tales = incursionsOfTaleData(args);
       if (tales.length) incursionSignal.set(tales[tales.length - 1]!);
+      for (const tale of tales) void joinIncursionChat(tale, Number(args[0]) || null);
       return;
     }
     if (method === "OnTaleRemove") {
-      if (INCURSION_TEMPLATE_CLASSES.includes(Number(args[1])) && incursionSignal.get() !== null) incursionSignal.set(null);
+      if (INCURSION_TEMPLATE_CLASSES.includes(Number(args[1])) && incursionSignal.get() !== null) {
+        incursionSignal.set(null);
+        startIncursionChatTimeout(Number(args[0]));
+      }
       return;
     }
     if (method === "OnInfluenceUpdate") {
@@ -13908,7 +13921,63 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (args === null || Number(args[0]) !== solarSystemID || incursionSignal.get() !== null) return;
       const tales = incursionsOfTaleData(args);
       if (tales.length) incursionSignal.set(tales[tales.length - 1]!);
+      for (const tale of tales) void joinIncursionChat(tale, solarSystemID);
     }).catch(() => { taleDataAskedFor = null; });
+  }
+  /**
+   * incursionSvc's incursion chat. SetIncursion joins it (_JoinIncursionChat): where the tale hasChat, the group
+   * channel incursionType_taleID, the first time for a tale with its constellation and distribution name kept
+   * (_SetIncursionChatInfo) and its announcement put in the window (_PostIncursionChatAnnouncement, the message
+   * given the constellation's name). OnTaleRemove, and every session change for each tale kept, start the timeout
+   * (TimeoutOfIncursionChat_Thread): after INCURSION_CHAT_WARNING_DELAY (20 s) a tale back in the pilot's system ends
+   * it, else the window is told UI/Incursion/LeaveChat and after INCURSION_CHAT_CLOSE_DELAY (120 s), the tale still
+   * not here, the channel is left and the tale's info forgotten. Not here: a spreading incursion's channel
+   * (spreadingIncursion_taleID), whose camel-case category the BFF's room names do not take.
+   */
+  async function joinIncursionChat(tale: IncursionData, solarSystemID: number | null): Promise<void> {
+    if (!tale.hasChat || tale.templateClassID !== INCURSION_CLASS_CONSTELLATION) return;
+    const generation = incursionChatGeneration;
+    const first = !incursionChats.has(tale.taleID);
+    if (first) {
+      const graph = solarSystemID === null ? null : await loadRouteGraph().catch(() => null);
+      if (generation !== incursionChatGeneration) return;
+      incursionChats.set(tale.taleID, { constellationID: (solarSystemID !== null ? graph?.parentOf?.(solarSystemID) : null) ?? null, distributionNameID: tale.templateNameID });
+    }
+    const info = incursionChats.get(tale.taleID)!;
+    await Promise.all([
+      info.constellationID ? resolveNamesNow([{ kind: "constellation", id: info.constellationID }]) : Promise.resolve(),
+      wordsNow(["UI/Chat/IncursionConstellationChannel", "UI/Generic/Unknown", "UI/Incursion/LeaveChat",
+        ...(info.distributionNameID ? [`#${info.distributionNameID}`] : []), ...(tale.chatAnnouncementMessageId ? [`#${tale.chatAnnouncementMessageId}`] : [])]),
+    ]).catch(() => {});
+    if (generation !== incursionChatGeneration) return;
+    const constellationName = (info.constellationID ? nameCache.get(nameKey("constellation", info.constellationID)) : null) ?? "";
+    const unknown = templateWords("UI/Generic/Unknown", {}, "Unknown");
+    const distributionName = info.distributionNameID ? templateWords(`#${info.distributionNameID}`, {}, unknown) : unknown;
+    const title = templateWords("UI/Chat/IncursionConstellationChannel", { constellationName, distributionName }, `${constellationName} ${distributionName}`.trim());
+    await conversations.joinIncursionChannel(`incursion_${tale.taleID}`, title).catch(() => {});
+    if (!first || !tale.chatAnnouncementMessageId || generation !== incursionChatGeneration) return;
+    const announcement = templateWords(`#${tale.chatAnnouncementMessageId}`, { constellationName }, "");
+    if (announcement) conversations.systemLine("incursion", announcement);
+  }
+  function startIncursionChatTimeout(taleID: number): void {
+    if (incursionChatWaiting.has(taleID)) return;
+    incursionChatWaiting.add(taleID);
+    const generation = incursionChatGeneration;
+    const here = () => incursionSignal.get()?.taleID === taleID;
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    void (async () => {
+      await wait(INCURSION_CHAT_WARNING_DELAY_MS);
+      if (generation !== incursionChatGeneration) return;
+      if (here()) { incursionChatWaiting.delete(taleID); return; }
+      conversations.systemLine("incursion", templateWords("UI/Incursion/LeaveChat", { minutesRemaining: INCURSION_CHAT_CLOSE_DELAY_MS / 60_000 },
+        `This channel will close in ${INCURSION_CHAT_CLOSE_DELAY_MS / 60_000} minutes.`));
+      await wait(INCURSION_CHAT_CLOSE_DELAY_MS);
+      if (generation !== incursionChatGeneration) return;
+      if (here()) { incursionChatWaiting.delete(taleID); return; }
+      await conversations.leaveIncursionChannel().catch(() => {});
+      incursionChats.delete(taleID);
+      incursionChatWaiting.delete(taleID);
+    })();
   }
   let pocketTimerAskedFor: number | null = null;
   function askPocketTimer(solarSystemID: number | null): void {
@@ -29864,7 +29933,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     askPocketTimer(status.solarSystemID);
     // The incursion where the page finds its pilot already in a system (incursionSvc is told by OnTaleData once, after
     // the system is come to): in another system what was held is not this one's; the BFF is asked once for the system.
-    if (flightSystemChanged) incursionSignal.set(null);
+    if (flightSystemChanged) {
+      incursionSignal.set(null);
+      for (const taleID of incursionChats.keys()) startIncursionChatTimeout(taleID);
+    }
     askTaleData(status.solarSystemID);
     // Out of Abyssal space the abyss service's objective chain is no more (abyssal_service.OnSessionChanged).
     if (flightSystemChanged && !isAbyssalSystem(status.solarSystemID)) stopAbyssObjectives();
