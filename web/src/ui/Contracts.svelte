@@ -1236,6 +1236,10 @@
     "UI/Contracts/ContractsService/ConfirmAcceptItemsPay", "UI/Contracts/ContractsService/ConfirmAcceptPayMoney",
     "UI/Contracts/ContractsService/ConfirmAcceptGetMoney", "UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount"];
   $effect(() => { flow.requestWords(ACCEPT_WORDS); });
+  // svelte-ignore state_referenced_locally
+  const inventoryState = store.inventory;
+  // svelte-ignore state_referenced_locally
+  const fittingState = store.fitting;
   async function acceptAsTheClientAsks(): Promise<void> {
     const detail = $contracts.detail;
     if (!detail || detail.contract.contractID <= 0) return;
@@ -1244,6 +1248,26 @@
       youoryourcorp: listWord("UI/Common/You", "you"),
       contractname: contractTitle(c, detail.items, titleWord),
     };
+    // AcceptContract's checks first: the farther of the start and end systems more than 1000 autopilot jumps away (no route
+    // counts as unreachable) asks ConConfirmNotReachable; a courier over const_conCourierWarningVolume 20000 m³ asks
+    // ConNeedFreighter (vol), one at most that over the ship's capacity ConCourierDoesNotFit (shipCapacity, packageVolume) -
+    // each YESNO, the accept dropped on No. (CheckEndpointAccess's StructureMayBeInaccessible question is not asked.)
+    const jumpsTo = (system: number): number | null | undefined => hereSystem === null || !system ? 0 : system === hereSystem ? 0 : $names.autopilotJumps[`${hereSystem}:${system}`];
+    const far = [jumpsTo(c.startSolarSystemID), c.endSolarSystemID ? jumpsTo(c.endSolarSystemID) : 0];
+    if (far.some((n) => n === null || (typeof n === "number" && n > 1000))) {
+      if (!(await flow.askClientDialogWith("ConConfirmNotReachable", {}, "The contract's locations cannot be reached. Accept anyway?").catch(() => false))) return;
+    }
+    if (c.type === 3) {
+      if (c.volume > 20000) {
+        if (!(await flow.askClientDialogWith("ConNeedFreighter", { vol: c.volume }, "This package needs a freighter. Accept anyway?").catch(() => false))) return;
+      } else {
+        // godma.GetItem(shipid).GetCapacity().capacity: the ship's capacity attribute (38), else the cargo hold's as read.
+        const shipCapacity = ($fittingState.shipAttributes?.[38] as number | undefined) ?? $inventoryState.cargo.capacity?.capacity ?? null;
+        if (shipCapacity !== null && shipCapacity < c.volume) {
+          if (!(await flow.askClientDialogWith("ConCourierDoesNotFit", { shipCapacity, packageVolume: c.volume }, "The package does not fit in your ship. Accept anyway?").catch(() => false))) return;
+        }
+      }
+    }
     let dialog: string;
     if (c.type === 1) {
       dialog = "ConConfirmAcceptItemExchange";
