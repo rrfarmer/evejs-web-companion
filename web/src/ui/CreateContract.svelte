@@ -12,6 +12,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { resolvedName } from "../store/names.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
 
   let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -79,6 +80,9 @@
     destination: "UI/Common/Destination", itemVolume: "UI/Inventory/ItemVolume", numericVolume: "UI/Contracts/ContractsWindow/NumericVolume",
     items: "UI/Contracts/ContractEntry/Items", noResults: "UI/Search/UniversalSearch/NoResultsReturned",
     stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
+    itemType: "UI/Contracts/ContractsWindow/ItemType", itemQuantity: "UI/Inventory/ItemQuantity", addItem: "UI/Contracts/ContractEntry/AddItem",
+    invItemName: "UI/Inventory/InvItemNameShort", quantityHeader: "UI/Common/Quantity", addItemsAbove: "UI/Contracts/ContractsWindow/AddItemsAbove",
+    removeItem: "UI/Generic/RemoveItem", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -399,6 +403,54 @@
     return true;
   }
 
+  /**
+   * The requested items (ConstructReqItems, shown by Also Request Items From Buyer; unticking clears them -
+   * OnRequestItemsChange): the Item Type field (ParseItemType on Enter and on leaving it: the market types whose name
+   * matches - flow.marketTypeMatches - that CanRequestType allows, not of groupLivestock 283, groupMiscellaneous 314,
+   * groupCommodities 526, groupGeneral 280 or groupFrozen 281; one taken, several listed for SelectItemTypeDlg's choice),
+   * Quantity (1 at first) and Add Item (AddRequestItem: the type and its quantity put in reqItems, the fields reset); the
+   * list (PopulateReqItemScroll: Name / Quantity, AddItemsAbove while empty) whose right-click menu has Remove Item
+   * (GetReqItemMenu, RemoveRequestItem). Not here: ImportRequestedList (the clipboard's multibuy list) and the type's
+   * own menu entries in the item menu.
+   */
+  let reqItems = $state.raw<ReadonlyMap<number, number>>(new Map());
+  let reqTypeText = $state("");
+  let reqQty = $state("1");
+  let parsedReqType = $state<number | null>(null);
+  let reqTypeChoices = $state.raw<readonly { typeID: number; name: string }[] | null>(null);
+  $effect(() => { if (!requestItems && reqItems.size) reqItems = new Map(); });
+  async function parseItemType(): Promise<number | null> {
+    const text = reqTypeText.trim();
+    if (text.length < 3) return null;
+    const { matches } = await flow.marketTypeMatches(text).catch(() => ({ exact: null, matches: [] }));
+    const facts = matches.length ? await flow.typeFacts(matches.map((m) => m.typeID)).catch(() => null) : null;
+    const allowed = matches.filter((m) => ![283, 314, 526, 280, 281].includes(facts?.get(m.typeID)?.groupID ?? -1));
+    if (allowed.length === 1) { pickReqType(allowed[0]!); return allowed[0]!.typeID; }
+    reqTypeChoices = allowed.length ? allowed : null;
+    return null;
+  }
+  function pickReqType(type: { typeID: number; name: string }): void {
+    parsedReqType = type.typeID;
+    reqTypeText = type.name;
+    reqTypeChoices = null;
+  }
+  async function addRequestItem(): Promise<void> {
+    const typeID = parsedReqType ?? await parseItemType();
+    parsedReqType = null;
+    if (!typeID) return;
+    const qty = Math.trunc(Number(reqQty));
+    if (!(qty >= 1)) return;
+    reqItems = new Map([...reqItems, [typeID, qty]]);
+    flow.requestNames([{ kind: "type", id: typeID }]);
+    reqTypeText = "";
+    reqQty = "1";
+  }
+  const reqItemMenu = new ContextMenu();
+  function openReqItemMenu(event: MouseEvent, typeID: number): void {
+    event.preventDefault();
+    reqItemMenu.open(event.clientX, event.clientY, [{ label: word(WORD.removeItem, "Remove Item"), run: () => { const next = new Map(reqItems); next.delete(typeID); reqItems = next; } }]);
+  }
+
   function finishStep2(): boolean {
     const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
     price = String(p); reward = String(r); collateral = String(c);
@@ -412,8 +464,9 @@
       if (p > c && c > 0) { info(word(WORD.bidOverBuyout, "The starting bid cannot be over the buyout price.")); return false; }
     } else if (type === 1) {
       if (p !== 0 && r !== 0) { info(word(WORD.giveAndReceive, "You cannot both give and receive ISK.")); return false; }
-      if (!assigneeID && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
-      if (!assigneeID && p > 0 && chosenItems.length === 0 && r === 0) { info(word(WORD.oneSided, "You cannot ask for something for nothing.")); return false; }
+      if (!assigneeID && reqItems.size === 0 && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
+      if (reqTypeText.trim() !== "") { info(word(WORD.mustClickAdd, "Press Add Item to add the item you typed.")); return false; }
+      if (!assigneeID && (reqItems.size > 0 || p > 0) && chosenItems.length === 0 && r === 0) { info(word(WORD.oneSided, "You cannot ask for something for nothing.")); return false; }
     } else if (type !== 3) {
       return false;
     }
@@ -509,7 +562,8 @@
     const forSale = chosenItems.map((item) => word(WORD.nameXQuantity, `${nameOf("type", item.typeID, "")} x ${item.stacksize.toLocaleString("en-US")}`, { typeID: item.typeID, quantity: item.stacksize.toLocaleString("en-US") })).join("\n");
     if (type === 1) {
       rows.push([word(WORD.iWillPay, "I will pay"), iskWithDescription(r)], [word(WORD.iWillReceive, "I will receive"), iskWithDescription(p)],
-        [word(WORD.itemsForSale, "Items For Sale"), forSale], [word(WORD.itemsRequired, "Items Required"), ""]);
+        [word(WORD.itemsForSale, "Items For Sale"), forSale],
+        [word(WORD.itemsRequired, "Items Required"), [...reqItems].map(([typeID, qty]) => word(WORD.nameXQuantity, `${nameOf("type", typeID, "")} x ${qty.toLocaleString("en-US")}`, { typeID, quantity: qty.toLocaleString("en-US") })).join("\n")]);
     } else if (type === 2) {
       rows.push([word(WORD.startingBid, "Starting Bid"), iskWithDescription(p)], [word(WORD.buyoutPrice, "Buyout Price"), c > 0 ? iskWithDescription(c) : word(WORD.noneParen, "(None)")],
         [word(WORD.itemsForSale, "Items For Sale"), forSale]);
@@ -537,7 +591,7 @@
       numDays: type === 3 ? Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)) : 0,
       startStationID: startStation, destinationID: type === 3 ? endStation?.id ?? 0 : 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
       collateral: Math.trunc(amount(collateral)), title: description, description: "",
-      itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: [],
+      itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: type === 1 ? [...reqItems].map(([typeID, qty]) => [typeID, qty] as const) : [],
     });
     if (ids.length) {
       await flow.openContract(ids[0]!).catch(() => {});
@@ -680,6 +734,35 @@
         <label><span>{word(WORD.expiration, "Expiration")}</span><select data-create-contract-field="expiretime" style="width: 120px" bind:value={expireTime}>{#each expireOptions as option (option.value)}<option value={option.value}>{option.text}</option>{/each}</select></label>
         <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" maxlength="50" style="width: 220px" bind:value={description} /></label>
         <label class="cc-check"><input type="checkbox" data-create-contract-field="requestitems" bind:checked={requestItems} />{word(WORD.alsoRequest, "Also request items from buyer")}</label>
+        {#if requestItems}
+          <div class="cc-req" data-create-contract-request>
+            <div class="cc-req-top">
+              <label><span>{word(WORD.itemType, "Item type")}</span><input type="text" data-create-contract-req-type value={reqTypeText}
+                oninput={(event) => { reqTypeText = event.currentTarget.value; parsedReqType = null; reqTypeChoices = null; }}
+                onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); void parseItemType(); } }}
+                onblur={() => { if (!parsedReqType && reqTypeText.trim()) void parseItemType(); }} /></label>
+              <label><span>{word(WORD.itemQuantity, "Quantity")}</span><input type="number" min="1" data-create-contract-req-qty style="width: 50px" bind:value={reqQty} /></label>
+              <button type="button" data-create-contract-req-add onclick={() => void addRequestItem()}>{word(WORD.addItem, "Add Item")}</button>
+            </div>
+            {#if reqTypeChoices}
+              <div data-create-contract-req-choices>
+                {#each reqTypeChoices as choice (choice.typeID)}<button type="button" data-create-contract-req-choice={choice.typeID} onclick={() => pickReqType(choice)}>{choice.name}</button>{/each}
+              </div>
+            {/if}
+            <table class="cc-items" data-create-contract-req-list>
+              <thead><tr><th>{word(WORD.invItemName, "Name")}</th><th>{word(WORD.quantityHeader, "Quantity")}</th></tr></thead>
+              <tbody>
+                {#each [...reqItems] as [typeID, qty] (typeID)}
+                  <tr data-create-contract-req-item={typeID} oncontextmenu={(event) => openReqItemMenu(event, typeID)}>
+                    <td>{#if typeIconUrl(typeID)}<img src={typeIconUrl(typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", typeID, String(typeID))}</td>
+                    <td class="num">{qty.toLocaleString("en-US")}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            {#if !reqItems.size}<p class="cc-hint">{word(WORD.addItemsAbove, "Add items above")}</p>{/if}
+          </div>
+        {/if}
       {:else}
         <label><span>{word(WORD.startingBid, "Starting Bid")}</span><input type="text" data-create-contract-field="price" style="width: 120px" bind:value={price} onblur={() => { price = String(amount(price)); }} />
           <button type="button" data-create-contract-est="price" onclick={() => void estPrice((value) => { price = value; })}>{word(WORD.estPrice, "Est. Price")}</button></label>
@@ -722,5 +805,8 @@
   .cc-confirm hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); }
   .cc-options label > span { display: inline-block; width: 150px; }
   .cc-options .cc-check { padding-top: 10px; }
+  .cc-req { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; }
+  .cc-req-top { display: flex; align-items: center; gap: 8px; }
+  .cc-req-top label > span { width: auto; margin-right: 4px; }
   .cc-buttons button { min-width: 84px; }
 </style>
