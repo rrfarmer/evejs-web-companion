@@ -76,6 +76,9 @@ export { unwrapRowList as inventoryRowList };
  */
 export type VolumeMap = Readonly<Record<string, number>>;
 
+/** inventorycommon/const.py typePlasticWrap: a courier contract's package. */
+const PLASTIC_WRAP_TYPE_ID = 3468;
+
 function volumeFor(typeID: number, volumes: VolumeMap | undefined, packaged = false): number | null {
   if (volumes === undefined) {
     return null;
@@ -90,8 +93,12 @@ function decodeRowFields(fields: Record<string, JsonValue>, volumes: VolumeMap |
   const stacksize = toNumber(fields.stacksize);
   const typeID = toNumber(fields.typeID);
   const singletonCode = toNumber(fields.singleton);
-  const blueprintCopy = singletonCode === 2;
-  const singleton = fields.singleton === true || singletonCode === 1 || blueprintCopy;
+  // eveCfg.Singleton is -quantity where the quantity is below nought: 1 for an assembled item, 2 for a blueprint copy,
+  // and a plastic wrap's -quantity is its volume in hundredths of m³ (inventorycommon.util.GetItemVolume), so 52000
+  // is a 520 m³ courier package - still one assembled thing, as the client's item.singleton reads it.
+  const plasticWrap = typeID === PLASTIC_WRAP_TYPE_ID;
+  const blueprintCopy = singletonCode === 2 && !plasticWrap;
+  const singleton = fields.singleton === true || singletonCode !== 0;
   return {
     itemID: toNumber(fields.itemID),
     ...(toNumberOrNull(fields.ownerID) !== null ? { ownerID: toNumber(fields.ownerID) } : {}),
@@ -121,7 +128,7 @@ function decodeRowFields(fields: Record<string, JsonValue>, volumes: VolumeMap |
     quantity: singleton ? 1 : quantity || stacksize,
     singleton,
     ...(blueprintCopy ? { blueprintCopy: true as const } : {}),
-    volume: volumeFor(typeID, volumes, !singleton),
+    volume: plasticWrap && singleton && quantity < 0 ? -quantity / 100 : volumeFor(typeID, volumes, !singleton),
   };
 }
 

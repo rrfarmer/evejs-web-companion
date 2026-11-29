@@ -131,11 +131,13 @@ export function decodeAssetItems(
       continue;
     }
     const singletonCode = toNumber(readRowField(row, "singleton"));
-    const blueprintCopy = singletonCode === 2;
-    const singleton = singletonCode === 1 || blueprintCopy;
+    // eveCfg.Singleton: any non-nought code is one thing - a plastic wrap's is its volume in hundredths of m³.
+    const plasticWrap = typeID === 3468;
+    const blueprintCopy = singletonCode === 2 && !plasticWrap;
+    const singleton = singletonCode !== 0;
     const stacksize = toNumber(readRowField(row, "stacksize"));
     const quantity = toNumber(readRowField(row, "quantity"));
-    const volume = Number(volumes[String(typeID)]);
+    const volume = plasticWrap && singleton && quantity < 0 ? -quantity / 100 : Number(volumes[String(typeID)]);
     const locationID = toNumber(readRowField(row, "locationID"));
     const flagID = toNumber(readRowField(row, "flagID"));
     rows.push({
@@ -150,7 +152,7 @@ export function decodeAssetItems(
       ...(blueprintCopy ? { blueprintCopy: true as const } : {}),
       categoryID: toNumber(readRowField(row, "categoryID")),
       groupID: toNumber(readRowField(row, "groupID")),
-      volume: Number.isFinite(volume) && volume >= 0 && volumes[String(typeID)] !== null && volumes[String(typeID)] !== undefined ? volume : null,
+      volume: plasticWrap && singleton && quantity < 0 ? volume : Number.isFinite(volume) && volume >= 0 && volumes[String(typeID)] !== null && volumes[String(typeID)] !== undefined ? volume : null,
     });
   }
   // Biggest stacks first, then by type, so the same station reads the same way
