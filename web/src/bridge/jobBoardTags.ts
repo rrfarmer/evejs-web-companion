@@ -135,6 +135,43 @@ export const DAILY_CONTRIBUTION_METHODS: Readonly<Record<string, string>> = {
   earn_loyalty_points: "EarnLoyaltyPoints", space_jump: "SpaceJump",
 };
 
+/** A solar system's constellation and region (map.GetParent, GetConstellationForSolarSystem, GetRegionForSolarSystem). */
+export type SystemParents = ReadonlyMap<number, readonly [constellationID: number, regionID: number]>;
+
+/** jobboard/client/util.get_solarsystems_in_location: the systems of each location (a system, a constellation or a
+ * region), and the location ids the closest system is looked for among after dropping those whose parent is listed. */
+export function locationSolarSystems(locationIDs: readonly number[], parents: SystemParents): number[] {
+  const ids = new Set(locationIDs);
+  const parentOf = (id: number): number | null => {
+    const sys = parents.get(id);
+    if (sys) return sys[0];
+    for (const [, [constellationID, regionID]] of parents) if (constellationID === id) return regionID;
+    return null;
+  };
+  const kept = [...ids].filter((id) => { const parent = parentOf(id); return parent === null || !ids.has(parent); });
+  const out = new Set<number>();
+  for (const [systemID, [constellationID, regionID]] of parents) {
+    if (kept.includes(systemID) || kept.includes(constellationID) || kept.includes(regionID)) out.add(systemID);
+  }
+  return [...out];
+}
+
+/** get_closest_solarsystem_in_locations_from: the origin when it, its constellation or its region is listed; else
+ * the location's system with the fewest autopilot jumps (null while none is known). */
+export function closestSolarSystem(origin: number | null, locationIDs: readonly number[], parents: SystemParents, jumps: (systemID: number) => number | null): number | null {
+  if (!locationIDs.length) return null;
+  if (origin !== null) {
+    const here = parents.get(origin);
+    if (locationIDs.includes(origin) || (here && (locationIDs.includes(here[0]) || locationIDs.includes(here[1])))) return origin;
+  }
+  let best: number | null = null, bestJumps = Infinity;
+  for (const systemID of locationSolarSystems(locationIDs, parents)) {
+    const j = jumps(systemID);
+    if (j !== null && j < bestJumps) { bestJumps = j; best = systemID; }
+  }
+  return best;
+}
+
 /** util.check_content_tags: no filters, or every filter among the job's tags. */
 export function checkContentTags(filters: readonly string[], tagIDs: readonly string[]): boolean {
   if (!filters.length) return true;

@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, CAREER_PROGRAM_CATEGORIES, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
@@ -191,7 +191,34 @@
     if (hereSystem !== null && systems.length) flow.requestAutopilotJumps(hereSystem, systems);
   });
   const goalInfo = (g: CorporationGoal): JobSortInfo => ({ key: `goal:${g.goalID}`, title: g.name, systemName: "", jumps: 0.5, expiry: g.due ?? null });
-  const projectInfo = (j: { project: FreelanceProject }): JobSortInfo => ({ key: `job:${j.project.projectID}`, title: j.project.name, systemName: "", jumps: 0.5, expiry: null });
+  // FreelanceJob.solar_system_id = _update_closest_solar_system: get_closest_solarsystem_in_locations_from(the pilot's
+  // system, project.get_location_ids()) - the contribution method's location parameters' systems once committed (the
+  // DeliverItem stations: NPC stations' systems from api.loadAgentPlaces; a structure's is not known here), else the
+  // broadcast location ids; no location, no system (0.5 jumps)
+  let systemParents = $state.raw<SystemParents | null>(null);
+  let stationSystems = $state.raw<Readonly<Record<string, readonly [number, number | null]>> | null>(null);
+  let placesAsked = false;
+  const projectLocations = (j: { project: FreelanceProject; participation?: number }): number[] => j.participation === 1
+    ? j.project.deliveryStations.map((id) => stationSystems?.[String(id)]?.[0] ?? 0).filter((id) => id > 0)
+    : [...j.project.broadcastSystems];
+  const projectSystem = (j: { project: FreelanceProject; participation?: number }) => (systemParents
+    ? closestSolarSystem(hereSystem, projectLocations(j), systemParents, (id) => (id === hereSystem ? 0 : $names.autopilotJumps?.[`${hereSystem}:${id}`] ?? null))
+    : null);
+  const projectInfo = (j: { project: FreelanceProject; participation?: number }): JobSortInfo => {
+    const system = projectSystem(j);
+    return { key: `job:${j.project.projectID}`, title: j.project.name, systemName: systemName(system), jumps: system === null && !projectLocations(j).length ? 0.5 : jumpsTo(system), expiry: null };
+  };
+  $effect(() => {
+    if (tab !== "browse" || !board?.browse.length || placesAsked) return;
+    placesAsked = true;
+    void api.loadStarMap().then((map) => { systemParents = new Map(map.systems.map((row) => [row[0], [row[6], row[5]] as const])); }).catch(() => {});
+    void api.loadAgentPlaces().then((places) => { stationSystems = places?.stations ?? {}; }).catch(() => {});
+  });
+  $effect(() => {
+    if (tab !== "browse" || !systemParents || hereSystem === null || !board) return;
+    const systems = board.browse.flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!));
+    if (systems.length) flow.requestAutopilotJumps(hereSystem, systems.slice(0, 500));
+  });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
   // A daily goal's method is its configuration's field (mine_ore); _format_contribution_config names its type (MineOre)
   const dailyMethod = (field: string | null) => (field ? DAILY_CONTRIBUTION_METHODS[field] ?? field : null);
