@@ -7,6 +7,7 @@ import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from ".
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
 import { typePictureUrl } from "../ui/typeIcons.ts";
+import { openJobBoard } from "../ui/jobBoardRequests.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
@@ -30,6 +31,9 @@ const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
 const ORE_VARIANTS_LABEL = "UI/Map/MapPallet/spSectionVariants", ORE_REPROCESSING_LABEL = "UI/Map/MapPallet/spSectionReprocessing";
 const ORE_REPROCESSING_UNIT = "UI/Map/MapPallet/spSectionReprocessingUnit";
 const ORE_PRICE_LABEL = "UI/Map/MapPallet/spPricePerm3";
+const ORE_PARENT_HEADER = "UI/Map/MapPallet/spOreAvailabilityHeader", ORE_PARENT_DESCRIPTION = "UI/Map/MapPallet/spOreAvailabilityDescription";
+const ORE_MINING_JOB_CTA = "UI/Map/MapPallet/spMiningJobButtonCTA", ORE_MINING_JOB_LABEL = "UI/Map/MapPallet/spMiningJobButtonLabel";
+const ORE_MINING_LEDGER_CTA = "UI/Map/MapPallet/spMiningLedgerButtonCTA", ORE_MINING_LEDGER_LABEL = "UI/Map/MapPallet/spMiningLedgerButtonLabel";
 const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
@@ -78,7 +82,7 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 // MapTagConsumer inherits BaseRefreshingContentConsumer's 60-second update interval.
 const PHASED_REFRESH_MS = 60_000;
 
-export function mountStarMapFilterControls(map: StarMap, session: Session) {
+export function mountStarMapFilterControls(map: StarMap, session: Session, openLedger: () => void = () => {}) {
   const controls = document.createElement("div");
   controls.className = "star-map-filters";
   const label = document.createElement("label"), caption = document.createElement("span");
@@ -227,7 +231,54 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   // ore_availability const HEADERS (the filters' names) and DESCRIPTIONS
   const ORE_DESCRIPTIONS: Record<OreClass, string> = { low_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionLow", mid_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionMid", high_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionHigh" };
   const ORE_WARNINGS = ["UI/Map/MapPallet/spOreWarningPochven", "UI/Map/MapPallet/spOreWarningProspectingArray", "UI/Map/MapPallet/spOreWarningAnomalies", "UI/Map/MapPallet/spOreWarningWormholes"];
-  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, status, agency);
+  // OreAvailabilityParentWidget (ore_availability/parentWidget.py), Ore Distribution's side panel: PARENT_HEADER and
+  // PARENT_DESCRIPTION; an OreGroupButton (HEADERS[group], bold, centred, 32 px, dimple frame at 0.1, hover
+  // (0.6, 0.6, 1, 0.3)) per class whose click is SelectMapFilter(ORE_FILTERS_BY_CLASS[group], updateFocus=False) - no
+  // button shows as selected (the constructor tests ore_group == 'mid_range', never a class name, and get_bg_color is
+  // the same 0.1 either way); a separator; spMiningJobButtonCTA and the Find Mining Jobs ghost button
+  // (eveicon.opportunities_board: get_job_board_service().open_browse_page('activity_mining')); spMiningLedgerButtonCTA
+  // and the Mining Ledger ghost button (eveicon.mining: eveCommands.OpenLedger). The page's job board has no content
+  // tags, so the browse page opens unfiltered.
+  const orePanel = document.createElement("div");
+  orePanel.className = "star-map-ore-parent";
+  const orePanelHeader = document.createElement("div"), orePanelDescription = document.createElement("div"), oreGroups = document.createElement("div");
+  orePanelHeader.className = "star-map-ore-header";
+  orePanelDescription.className = "star-map-ore-description";
+  oreGroups.className = "star-map-ore-groups";
+  const ORE_GROUP_MODES: readonly (readonly [StarMapColorMode, string, string])[] = [
+    ["orelow", "UI/Map/MapPallet/cbOreAvailabilityLowEnd", "Low End"],
+    ["oremid", "UI/Map/MapPallet/cbOreAvailabilityMidRange", "Mid Range"],
+    ["orehigh", "UI/Map/MapPallet/cbOreAvailabilityHighEnd", "High End"],
+  ];
+  const oreGroupButtons = ORE_GROUP_MODES.map(([groupMode]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "star-map-ore-group";
+    button.dataset.oreGroup = groupMode;
+    button.onclick = () => setMode(groupMode);
+    return button;
+  });
+  oreGroups.append(...oreGroupButtons);
+  const oreSeparator = document.createElement("div");
+  oreSeparator.className = "star-map-ore-separator";
+  const panelButton = (name: string, action: () => void) => {
+    const button = document.createElement("button"), glyph = document.createElement("img"), text = document.createElement("span");
+    button.type = "button";
+    button.className = "star-map-ore-panel-button";
+    glyph.alt = "";
+    glyph.src = `/client-res/ui/texture/eveicon/system_icons/${name}_16px.png`;
+    button.append(glyph, text);
+    button.onclick = action;
+    return { button, text };
+  };
+  const miningJobInfo = document.createElement("div"), miningLedgerInfo = document.createElement("div");
+  miningJobInfo.className = miningLedgerInfo.className = "star-map-ore-cta";
+  const miningJobs = panelButton("opportunities_board", () => openJobBoard());
+  miningJobs.button.dataset.orePanel = "jobs";
+  const miningLedger = panelButton("mining", () => openLedger());
+  miningLedger.button.dataset.orePanel = "ledger";
+  orePanel.append(orePanelHeader, orePanelDescription, oreGroups, oreSeparator, miningJobInfo, miningJobs.button, miningLedgerInfo, miningLedger.button);
+  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, orePanel, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -363,6 +414,16 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     securityCaption.textContent = word(SECURITY_LEGEND, "Security Status");
     projected.textContent = word(PROJECTED, "Projected ore anomalies");
     precise.textContent = word(PRECISE, "Known ore anomalies");
+    orePanel.hidden = mode !== "oreavail";
+    if (mode === "oreavail") {
+      orePanelHeader.textContent = word(ORE_PARENT_HEADER, "Ore Availability");
+      orePanelDescription.textContent = word(ORE_PARENT_DESCRIPTION, "");
+      ORE_GROUP_MODES.forEach(([, key, fallback], i) => { const button = oreGroupButtons[i]; if (button) button.textContent = word(key, fallback); });
+      miningJobInfo.textContent = word(ORE_MINING_JOB_CTA, "");
+      miningJobs.text.textContent = word(ORE_MINING_JOB_LABEL, "Find Mining Jobs");
+      miningLedgerInfo.textContent = word(ORE_MINING_LEDGER_CTA, "");
+      miningLedger.text.textContent = word(ORE_MINING_LEDGER_LABEL, "Mining Ledger");
+    }
     const oreClass = ORE_CLASS_OF_MODE[mode];
     oreWidget.hidden = !oreClass;
     if (oreClass) {
@@ -660,7 +721,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([ORE_PRICE_LABEL, ORE_VARIANTS_LABEL, ORE_REPROCESSING_LABEL, ORE_REPROCESSING_UNIT, INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
+  session.flow.requestWords([ORE_PARENT_HEADER, ORE_PARENT_DESCRIPTION, ORE_MINING_JOB_CTA, ORE_MINING_JOB_LABEL, ORE_MINING_LEDGER_CTA,
+    ORE_MINING_LEDGER_LABEL, "UI/Map/MapPallet/cbOreAvailabilityLowEnd", "UI/Map/MapPallet/cbOreAvailabilityMidRange",
+    "UI/Map/MapPallet/cbOreAvailabilityHighEnd", ORE_PRICE_LABEL, ORE_VARIANTS_LABEL, ORE_REPROCESSING_LABEL, ORE_REPROCESSING_UNIT, INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
     ...Object.values(INTERFERENCE_BAND_WORDS).map((band) => band.label), STAGE_LABEL, MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);

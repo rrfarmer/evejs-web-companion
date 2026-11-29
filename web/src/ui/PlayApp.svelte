@@ -2873,7 +2873,7 @@
       });
       route();
       const stop = s.flow.waypoints.subscribe(() => route());
-      const filters = mountStarMapFilterControls(m, s);
+      const filters = mountStarMapFilterControls(m, s, () => open("miningLedger"));
       mapFilters = filters;
       const stopFit = s.store.fitting.subscribe(updateJumpRange);
       const stopFlight = s.store.flight.subscribe(updateJumpRange);
@@ -6483,6 +6483,14 @@
   .fly-map :global(.star-map-ore-list button[aria-pressed="true"]) { background: rgba(255, 255, 255, 0.3); }
   .fly-map :global(.star-map-ore-selected) { font-weight: 600; }
   .fly-map :global(.star-map-ore-price) { opacity: 0.75; }
+  .fly-map :global(.star-map-ore-groups) { display: flex; flex-direction: column; gap: 8px; padding: 0 8px 16px; }
+  .fly-map :global(.star-map-ore-group) { height: 32px; font-weight: 700; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.1); color: inherit; cursor: pointer; }
+  .fly-map :global(.star-map-ore-group:hover) { background: rgba(153, 153, 255, 0.3); }
+  .fly-map :global(.star-map-ore-group:active) { background: rgba(204, 204, 204, 0.6); }
+  .fly-map :global(.star-map-ore-separator) { height: 1px; background: rgba(255, 255, 255, 0.25); }
+  .fly-map :global(.star-map-ore-cta) { opacity: 0.45; padding: 16px 0 8px; }
+  .fly-map :global(.star-map-ore-panel-button) { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 32px; background: none; border: 1px solid rgba(255, 255, 255, 0.25); color: inherit; cursor: pointer; }
+  .fly-map :global(.star-map-ore-panel-button img) { width: 16px; height: 16px; }
   .fly-map :global(.star-map-ore-selected-row) { display: flex; align-items: center; gap: 8px; }
   .fly-map :global(.star-map-ore-icon) { width: 60px; height: 60px; flex: none; }
   .fly-map :global(.star-map-ore-section-title) { font-weight: 600; opacity: 0.85; margin-top: 4px; }
