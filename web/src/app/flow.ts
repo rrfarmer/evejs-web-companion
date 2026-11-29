@@ -271,6 +271,7 @@ import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope 
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
 import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, oreGroupActivities, ORE_CLASS_OF_MODE, selectedOreType, BORDER_ORES, RARE_ORE_LOCATION_LISTS, factionSovActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
+import { addRelevanceScores } from "../ui/jobBoardRelevanceProfile.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
 import { isAssetContentsContainer, readContainerContents } from "../bridge/containerContents.ts";
@@ -9046,11 +9047,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return;
     }
     if (method === "OnDungeonCompleted") {
+      // PlayerRelevanceProfile.OnDungeonCompleted: add_content_tag_scores(GetDungeonContentTags(dungeon_id))
+      const completedID = Number(args[0]);
+      if (Number.isSafeInteger(completedID) && completedID > 0) {
+        const characterID = store.station.get().online?.characterID ?? null;
+        void api.loadDungeons([completedID], callOptions).then((rows) => {
+          addRelevanceScores(characterID, (rows?.[String(completedID)]?.contentTags ?? []).map((tag) => ({ id: tag.id, type: tag.type })));
+        }).catch(() => {});
+      }
       const inside = currentDungeon.get();
       if (inside?.dungeonID === Number(args[0])) {
         completedDungeon = inside.instanceID;
         currentDungeon.set(dungeonValuesChanged(inside, [inside.dungeonID, { dungeon_completed: true }]));
       }
+      return;
+    }
+    if (method === "OnIndustryJob") {
+      // industrySvc.OnIndustryJob (jobID, ownerID, blueprintID, installerID, status, successfulRuns) scatters
+      // OnIndustryJobClient; PlayerRelevanceProfile adds career_path_industrialist when the status is STATUS_INSTALLED (1)
+      if (Number(args[4]) === 1) addRelevanceScores(store.station.get().online?.characterID ?? null, [{ id: "career_path_industrialist", type: "career_path" }]);
       return;
     }
     if (method === "OnIndustryMaterials") {

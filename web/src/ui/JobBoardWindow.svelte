@@ -63,6 +63,7 @@
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
   import { agentMissionContentTags, CAREER_PROGRAM_CATEGORIES, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
+  import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
   let { store, flow, openCorporation, showAgents, onShowSystem, onShowMapBrowser }: {
@@ -387,7 +388,7 @@
   // PlayerRelevanceProfile: settings.char.ui opportunitiesRelevanceProfile (here the page's storage, per character;
   // add_content_tag_scores - OnIndustryJobClient, OnDungeonCompleted - is not ported, so it stays as stored) and
   // _build_profile's career program scores, each career path tag weighted (10) x careerProgramScore
-  const PROFILE_KEY = "evejs.jobBoard.opportunitiesRelevanceProfile";
+  // (the stored profile: ui/jobBoardRelevanceProfile.ts)
   let careerScores = $state.raw<Readonly<Record<string, number>> | null>(null);
   onMount(() => {
     void (async () => {
@@ -403,11 +404,8 @@
     })();
   });
   const relevanceProfile = $derived.by(() => {
-    const profile = new Map<string, number>();
-    try {
-      const stored = JSON.parse(localStorage.getItem(`${PROFILE_KEY}.${$station.online?.characterID ?? 0}`) ?? "{}") as Record<string, unknown>;
-      for (const [tag, score] of Object.entries(stored)) if (typeof score === "number") profile.set(tag, score);
-    } catch { /* a convenience */ }
+    void $relevanceProfileRevision;
+    const profile = storedRelevanceProfile($station.online?.characterID ?? null);
     for (const [tag, count] of Object.entries(careerScores ?? {})) profile.set(tag, (profile.get(tag) ?? 0) + contentTagWeight(tag, "career_path") * count);
     return profile;
   });
