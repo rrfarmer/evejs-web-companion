@@ -1555,6 +1555,38 @@
   let skillTip = $state<{ top: number; left: number } | null>(null);
   let skillTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
   let skillTipOmega = $state(false);
+  /**
+   * The outcome's success line for an invention (outcomeContainer.OutcomeContainer.UpdateState: probabilityLabel,
+   * UI/Industry/SuccessProbabilityPerRun with probability = job.probability x 100 and the job's colour) and its tooltip
+   * (LoadProbabilityTooltipPanel, ProbabilityTooltipPanel: AddJobModifierRows(ProbabilityModifier) - the caption
+   * ModifierProbabilityCaption, each reference's row, the blueprint's as its probability (100 + percent) with no colour,
+   * the others signed and coloured the other way round from time's (a rise is SUCCESS_GREEN) - then the invention's
+   * skills as SkillEntry rows without a level, 6 below).
+   */
+  let inventionOdds = $state.raw<Awaited<ReturnType<AppFlow["industryInventionOdds"]>>>(null);
+  let oddsTip = $state<{ top: number; left: number } | null>(null);
+  let oddsTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
+  $effect(() => {
+    const typeID = startingBlueprint?.typeID ?? null, activity = chosenActivity, decryptor = chosenDecryptorTypeID;
+    inventionOdds = null;
+    if (!retail || typeID === null || activity !== "invention") return;
+    let current = true;
+    void flow.industryInventionOdds(typeID, decryptor).then((odds) => { if (current) inventionOdds = odds; }).catch(() => {});
+    return () => { current = false; };
+  });
+  onMount(() => { if (retail) flow.requestWords(["UI/Industry/SuccessProbabilityPerRun", "UI/Industry/ModifierProbabilityCaption", "UI/Industry/BlueprintBaseProbability", "UI/Industry/OptionalDecryptor"]); });
+  function openOddsTip(event: MouseEvent): void {
+    if (!inventionOdds) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    oddsTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    oddsTipBars = null;
+    if (inventionOdds.skills.length) void flow.industrySkillBars(inventionOdds.skills).then((bars) => { oddsTipBars = bars; }).catch(() => {});
+  }
+  function probabilityModifierText(reference: number, amount: number): { text: string; color: string | undefined } {
+    if (reference === 1) return { text: `${(amount * 100).toFixed(1)}%`, color: undefined };
+    const percent = (amount - 1) * 100;
+    return { text: `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`, color: percent > 0 ? "#8dc169" : percent < 0 ? "#ff454b" : "#808080" };
+  }
   function openSkillTip(event: MouseEvent): void {
     const required = shownRequiredSkills;
     if (!required) return;
@@ -1740,7 +1772,28 @@
           <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
             <span class="itembg"></span><span class="itemcolor"></span>
-            <div class="cap"><b>{industryWord("UI/Industry/Outcome") || "Outcome"}</b><span>{outcome?.label ?? ""}</span></div>
+            <div class="cap"><b>{industryWord("UI/Industry/Outcome") || "Outcome"}</b><span>{outcome?.label ?? ""}</span>
+              {#if chosenActivity === "invention" && inventionOdds}
+                <em class="prob" role="note" data-job-probability onmouseenter={openOddsTip} onmouseleave={() => (oddsTip = null)}>{summaryWord("UI/Industry/SuccessProbabilityPerRun", { probability: inventionOdds.chance * 100, color: viewColor }, `Success probability: ${(inventionOdds.chance * 100).toFixed(1)}% per run`)}</em>
+              {/if}
+            </div>
+            {#if oddsTip && inventionOdds}
+              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${oddsTip.top}px`} style:left={`${oddsTip.left}px`} data-job-probability-tip>
+                <p class="ind-tip-caption">{summaryWord("UI/Industry/ModifierProbabilityCaption", {}, "Probability modifiers")}</p>
+                <dl>
+                  {#each inventionOdds.modifiers as modifier (modifier.reference)}
+                    {@const shown = probabilityModifierText(modifier.reference, modifier.amount)}
+                    {@const name = modifier.reference === 1 ? ["UI/Industry/BlueprintBaseProbability", "Blueprint base probability"] : MODIFIER_NAMES[modifier.reference] ?? ["", String(modifier.reference)]}
+                    <dt>{summaryWord(name[0]!, {}, name[1]!)}</dt><dd style:color={shown.color}>{shown.text}</dd>
+                  {/each}
+                </dl>
+                <ul>
+                  {#each inventionOdds.skills as skill (skill)}
+                    <RequiredSkillRow {skill} level={1} mark={null} boxes={oddsTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+                  {/each}
+                </ul>
+              </div>
+            {/if}
             {#if outcome?.typeID != null}<span class="pic"><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
             {#if chosenActivity === "invention" && productChoices.length > 1}
               <button type="button" class="pick" title={industryWord("UI/Industry/SelectOutcome") || "Select outcome"} disabled={busy}

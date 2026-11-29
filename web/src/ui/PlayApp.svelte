@@ -6007,6 +6007,8 @@
   .fly-windows :global(.ind-cv-outcome .cap) { position: absolute; left: 14px; top: 10px; width: 300px; z-index: 1; }
   .fly-windows :global(.ind-cv-outcome .cap b) { display: block; font-size: 13px; font-weight: 400; color: var(--job); text-transform: uppercase; }
   .fly-windows :global(.ind-cv-outcome .cap span) { display: block; font-size: 14px; color: rgba(255, 255, 255, 0.9); }
+  /* OutcomeContainer's probabilityLabel: EveHeaderSmall under the outcome's name, its tooltip the ProbabilityTooltipPanel. */
+  .fly-windows :global(.ind-cv-outcome .cap .prob) { display: block; font-size: 11px; font-style: normal; color: rgba(255, 255, 255, 0.75); cursor: default; pointer-events: auto; }
   .fly-windows :global(.ind-cv-outcome .pic) { left: 131.5px; top: 69px; width: 64px; height: 64px; }
   .fly-windows :global(.ind-cv-outcome .pic .type-icon), .fly-windows :global(.ind-cv-outcome .pic img) { width: 64px; height: 64px; display: block; }
   .fly-windows :global(.ind-cv-outcome .qty) { position: absolute; left: 0; right: 0; top: calc(50% + 42px - 9px); text-align: center; font-size: 15px; }

@@ -2847,6 +2847,18 @@ export interface AppFlow {
    * for a skill it has not, below the level). False where the clone's levels could not be read.
    */
   industryCloneRestricted(skills: readonly { readonly typeID: number; readonly level: number }[]): Promise<boolean>;
+  /**
+   * An invention's chance as the client's job reckons it (activities/invention.py: job_modifiers' ProbabilityModifier
+   * of Reference.BLUEPRINT, the mean of the products' probabilities, and of SKILLS, 1 + each invention skill's level x
+   * INVENTION_SKILL_PROBABILITY 1/30, or 1/40 for a skill in type list 799; the decryptor's own of DECRYPTOR;
+   * job_probability their product, held to 0..1), with the modifiers by reference (GetModifiers) and the invention's
+   * skills (ProbabilityTooltipPanel's rows). Null where the blueprint or the terms could not be read.
+   */
+  industryInventionOdds(blueprintTypeID: number, decryptorTypeID: number | null): Promise<{
+    readonly chance: number;
+    readonly modifiers: readonly { readonly reference: number; readonly amount: number }[];
+    readonly skills: readonly number[];
+  } | null>;
   industrySkillBars(skills: readonly number[], levels?: ReadonlyMap<number, number>): Promise<ReadonlyMap<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]> | null>;
   /**
    * Each type's inventory group and category (the game's data, kept once read): the industry window sorts a job's
@@ -42963,6 +42975,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async estimateIndustryJob(request) {
       const own = await reckonedHere(request);
       return { timeSeconds: own?.timeSeconds ?? null, materials: own?.materials ?? null, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, missingSkills: own?.missingSkills ?? null, requiredSkills: own?.requiredSkills ?? null };
+    },
+    async industryInventionOdds(blueprintTypeID, decryptorTypeID) {
+      try {
+        const [definitions, termsAnswer, skillsAnswer] = await Promise.all([
+          api.loadIndustryDefinitions([blueprintTypeID], callOptions),
+          api.getIndustryInventionTerms(callOptions),
+          bridgeAsk("skillHandler", "GetSkills", []),
+        ]);
+        const definition = definitions[String(blueprintTypeID)] as { activities?: { invention?: { products?: { probability?: unknown }[]; skills?: { typeID?: unknown }[] } } } | null | undefined;
+        const invention = definition?.activities?.invention;
+        if (!invention || !Array.isArray(invention.products) || !invention.products.length) return null;
+        const terms = decodeInventionTerms(termsAnswer);
+        const probabilities = invention.products.map((product) => (typeof product.probability === "number" && product.probability > 0 ? product.probability : 1));
+        const base = probabilities.reduce((all, value) => all + value, 0) / probabilities.length;
+        const skills = (invention.skills ?? []).map((skill) => Number(skill.typeID)).filter((typeID) => Number.isSafeInteger(typeID) && typeID > 0);
+        const skillAmount = 1 + skills.reduce((all, typeID) => all + effectiveSkillLevel(skillsAnswer, typeID) * (terms.lowerRateSkills.has(typeID) ? 1 / 40 : 1 / 30), 0);
+        const decryptor = decryptorTypeID === null ? null : terms.decryptors.get(decryptorTypeID) ?? null;
+        const modifiers = [{ reference: 1, amount: base }, ...(decryptor ? [{ reference: 3, amount: decryptor.probabilityMultiplier }] : []), { reference: 6, amount: skillAmount }];
+        const chance = Math.max(Math.min(modifiers.reduce((all, modifier) => all * modifier.amount, 1), 1), 0);
+        return { chance, modifiers, skills };
+      } catch (error) {
+        if (isSessionLost(error)) throw error;
+        return null;
+      }
     },
     async industryCloneRestricted(skills) {
       if (!skills.length) return false;
