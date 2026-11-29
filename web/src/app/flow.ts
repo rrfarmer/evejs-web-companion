@@ -980,6 +980,7 @@ import type {
   QuestionAnswer,
   ChatChannel,
   ContractDetail,
+  ContractRow,
   DestinationMatch,
   DroneInSpace,
   DroneBayStack,
@@ -3920,6 +3921,8 @@ export interface AppFlow {
   searchDockables(text: string): Promise<readonly { readonly id: number; readonly name: string; readonly kind: "station" | "structure"; readonly solarSystemID: number | null }[]>;
   /** contracts.GetSolarSystemIDForStationOrStructure: a station's from its static data, a structure's from the structure directory. */
   dockableSolarSystem(locationID: number): Promise<number | null>;
+  /** contracts.GetMyBids(forCorp).list: the auctions the pilot (or its corporation) bid on, as contractProxy.GetMyBids gives them. */
+  contractMyBids(forCorp: boolean): Promise<readonly ContractRow[]>;
   /** securitySvc.get_modified_security_class of each system (as undock reckons it); null where the map has no level. */
   systemSecurityClasses(systemIDs: readonly number[]): Promise<ReadonlyMap<number, number | null>>;
   /**
@@ -43599,6 +43602,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     createContract,
     searchDockables,
     dockableSolarSystem,
+    async contractMyBids(forCorp) {
+      return decodeContractList(await bridgeAsk("contractProxy", "GetMyBids", [forCorp]));
+    },
     async systemSecurityClasses(systemIDs) {
       const graph = await loadRouteGraph().catch(() => null);
       return new Map(systemIDs.map((id) => {

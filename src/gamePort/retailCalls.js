@@ -3021,7 +3021,8 @@ const RETAIL_CALLS = Object.freeze({
   "contractProxy.GetItemsInDockableLocation": same(`${CONTRACTS_SVC}:720`, "GetContractProxySvc().GetItemsInDockableLocation(stationID, forCorp): the create contract window's second step (createContractWnd WriteSelectItems), the items of the chosen station's hangar; asked each time the step is drawn."),
   "contractProxy.GetItemsInContainer": same(`${CONTRACTS_SVC}:714`, "GetContractProxySvc().GetItemsInContainer(stationID, containerID, forCorp, flag): a ship's or container's contents as the create contract window's second step finishes (createContractWnd FinishStep1, flagHangar for the pilot's own), for the non-empty question."),
   "contractProxy.NumOutstandingContracts": same(`${CONTRACTS_SVC}:691`, "GetContractProxySvc().NumOutstandingContracts(), no arguments: the create contract window's limits line (createContractWnd GetNumContractsAndLimits, WriteNumContractsAndLimitsLazy), asked once per window."),
-  "contractProxy.GetMyExpiredContractList": same(`${CONTRACTS_SVC}:748`, "ProxySvc('contractProxy').GetMyExpiredContractList(False), and (True) for the corporation's straight after: the client asks the two together and keeps them."),
+  "contractProxy.GetMyBids": same(`${CONTRACTS_SVC}:763`, "ProxySvc('contractProxy').GetMyBids(forCorp): My Contracts' Bid On By view (contractPanels._GetContractsToShow, its .list)."),
+  "contractProxy.GetMyExpiredContractList": same(`${CONTRACTS_SVC}:748`,"ProxySvc('contractProxy').GetMyExpiredContractList(False), and (True) for the corporation's straight after: the client asks the two together and keeps them."),
   "contractProxy.GetContractListForOwner": Object.freeze({
     status: "same",
     source: `${CONTRACT_PANELS}:419`,

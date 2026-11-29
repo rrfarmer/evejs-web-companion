@@ -181,7 +181,7 @@
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
     "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
     "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
-    "UI/Contracts/ContractEntry/NoneParen"];
+    "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -194,12 +194,20 @@
   let myAction = $state<"both" | "by" | "to">("both");
   // The Status combo's options (contractPanels.py 246 to 257): Outstanding, In Progress, Finished (GetContractListForOwner with
   // conStatusFinished) and Requires Attention (conStatusRequiresAttention -1: contracts.GetMyExpiredContractList's mySelf);
-  // Bid On By (conStatusBidOnBy, GetMyBids) is not built.
-  let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention">("outstanding");
+  // and Bid On By (conStatusBidOnBy 10: contracts.GetMyBids(forCorp).list, read when chosen and on Get Contracts; its columns
+  // _GetListEntry's last branch, Status and Date Completed).
+  let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">("outstanding");
+  let myBids = $state.raw<readonly ContractRow[]>([]);
+  let myBidsAsked = $state(0);
+  $effect(() => {
+    void myBidsAsked;
+    if (myStatus !== "bidOnBy") return;
+    void flow.contractMyBids(false).then((rows) => { myBids = rows; }).catch(() => { myBids = []; });
+  });
   const myRows = $derived.by(() => {
     const rows = myStatus === "outstanding"
       ? [...(myAction !== "by" ? $contracts.assigned : []), ...(myAction !== "to" ? $contracts.outstanding : [])]
-      : myStatus === "inProgress" ? $contracts.accepted : myStatus === "attention" ? $contracts.expired : $contracts.finished;
+      : myStatus === "inProgress" ? $contracts.accepted : myStatus === "attention" ? $contracts.expired : myStatus === "bidOnBy" ? myBids : $contracts.finished;
     return myType === null ? rows : rows.filter((r) => r.type === myType);
   });
   /**
@@ -2488,9 +2496,10 @@
           <option value="inProgress">{titleWord("UI/Contracts/ContractsWindow/InProgress") || "In Progress"}</option>
           <option value="finished">{titleWord("UI/Contracts/ContractsWindow/Finished") || "Finished"}</option>
           <option value="attention">{titleWord("UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter") || "Requires Attention"}</option>
+          <option value="bidOnBy">{titleWord("UI/Journal/JournalWindow/Contracts/BidOnByFilter") || "Bid On By"}</option>
         </select>
       </label>
-      <button type="button" disabled={busy} onclick={() => void run(() => flow.loadContracts(0))}>{titleWord("UI/Contracts/ContractsWindow/GetContracts") || "Get Contracts"}</button>
+      <button type="button" disabled={busy} onclick={() => { myBidsAsked += 1; void run(() => flow.loadContracts(0)); }}>{titleWord("UI/Contracts/ContractsWindow/GetContracts") || "Get Contracts"}</button>
     </div>
     <div class="con-scroll con-my-list">
       <table>
