@@ -7238,14 +7238,23 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * station panel covers the modules and not just the hull.
    */
   async function quoteShipRepair(): Promise<readonly RepairQuoteRow[] | null> {
-    if (store.get().fitting.slots.length === 0) {
+    // ⚠ THE HULL IS THE ONE THE SESSION FLIES, from the flight status. It used to
+    // be the hangar panel's `activeShipID`, which only a read of that panel sets:
+    // a fleet companion never makes one, so its quote asked about the modules
+    // alone, the shop found nothing damaged, and a ship that fled with its
+    // armour hurt undocked unrepaired (seen live 2026-11-29). The panel's id is
+    // kept only where the flight status has not been read.
+    const flying = store.flight.get().status?.shipID ?? null;
+    const beforeFit = store.get();
+    if (beforeFit.fitting.slots.length === 0 || (flying !== null && beforeFit.fitting.activeShipID !== flying)) {
       // Best-effort: a fitting read that fails costs the modules from the
       // quote, never the hull's own repair.
       await loadFitting().catch(() => {});
     }
     const state = store.get();
-    const shipID = state.inventory.activeShipID;
-    const fitted = state.fitting.slots
+    const shipID = flying ?? state.inventory.activeShipID;
+    // Another hull's fitting is not this one's modules.
+    const fitted = shipID !== null && state.fitting.activeShipID !== null && state.fitting.activeShipID !== shipID ? [] : state.fitting.slots
       .filter((slot) => slot.module !== null)
       .map((slot) => slot.module!.itemID);
     const targets = [...(shipID !== null ? [shipID] : []), ...fitted];
