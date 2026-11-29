@@ -709,7 +709,7 @@
   function listWord(label: string, own: string, args: Record<string, string | number> = {}): string {
     const template = $words.templates[label];
     return typeof template === "string"
-      ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => kind === "type" ? itemName(id) : "" }))
+      ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => kind === "type" ? itemName(id) : resolvedName($names.resolved, kind, id, "") || resolvedName($names.resolved, "evelocation", id, "") }))
       : own;
   }
   // (The names cache keys typeGroup and typeCategory by the TYPE: the name of that type's group or category.)
@@ -1232,7 +1232,7 @@
    * YESNO, accepted only on Yes. (Not asked here: ConConfirmNotReachable past 1000 jumps, ConNeedFreighter and
    * ConCourierDoesNotFit, nor CheckEndpointAccess.)
    */
-  const ACCEPT_WORDS = ["UI/Contracts/ContractsWindow/Accept", "UI/Common/You", "UI/Contracts/ContractsService/ConfirmItemsGet",
+  const ACCEPT_WORDS = ["UI/Contracts/ContractsService/StructureMayBeInaccessible", "UI/Common/Confirm", "UI/Contracts/ContractsWindow/Accept", "UI/Common/You", "UI/Contracts/ContractsService/ConfirmItemsGet",
     "UI/Contracts/ContractsService/ConfirmAcceptItemsPay", "UI/Contracts/ContractsService/ConfirmAcceptPayMoney",
     "UI/Contracts/ContractsService/ConfirmAcceptGetMoney", "UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount"];
   $effect(() => { flow.requestWords(ACCEPT_WORDS); });
@@ -1248,6 +1248,18 @@
       youoryourcorp: listWord("UI/Common/You", "you"),
       contractname: contractTitle(c, detail.items, titleWord),
     };
+    // CheckEndpointAccess of the start, then the end where it differs: a station passes; a structure the pilot is not docked
+    // in asks CustomQuestion (header UI/Common/Confirm, question ContractsService/StructureMayBeInaccessible with its id and
+    // type), the accept dropped on No.
+    for (const endpoint of [c.startStationID, ...(c.endStationID && c.endStationID !== c.startStationID ? [c.endStationID] : [])]) {
+      if (!endpoint || (endpoint >= 60_000_000 && endpoint < 64_000_000) || endpoint === hereStation) continue;
+      const info = await flow.structureInfo(endpoint).catch(() => null);
+      if (!info) continue;
+      flow.requestNames([{ kind: "evelocation", id: endpoint }]);
+      await new Promise((done) => setTimeout(done, 300));
+      const question = listWord("UI/Contracts/ContractsService/StructureMayBeInaccessible", `${stationName(endpoint)} may be inaccessible to you.`, { structureID: endpoint, typeID: info.typeID ?? 0, linkinfo: "" });
+      if (!(await flow.askClientDialogWith("CustomQuestion", { header: listWord("UI/Common/Confirm", "Confirm"), question }, question).catch(() => false))) return;
+    }
     // AcceptContract's checks first: the farther of the start and end systems more than 1000 autopilot jumps away (no route
     // counts as unreachable) asks ConConfirmNotReachable; a courier over const_conCourierWarningVolume 20000 m³ asks
     // ConNeedFreighter (vol), one at most that over the ship's capacity ConCourierDoesNotFit (shipCapacity, packageVolume) -
@@ -1259,12 +1271,12 @@
     }
     if (c.type === 3) {
       if (c.volume > 20000) {
-        if (!(await flow.askClientDialogWith("ConNeedFreighter", { vol: c.volume }, "This package needs a freighter. Accept anyway?").catch(() => false))) return;
+        if (!(await flow.askClientDialogWith("ConNeedFreighter", { vol: c.volume }, "This package needs a freighter. Accept anyway?", true).catch(() => false))) return;
       } else {
         // godma.GetItem(shipid).GetCapacity().capacity: the ship's capacity attribute (38), else the cargo hold's as read.
         const shipCapacity = ($fittingState.shipAttributes?.[38] as number | undefined) ?? $inventoryState.cargo.capacity?.capacity ?? null;
         if (shipCapacity !== null && shipCapacity < c.volume) {
-          if (!(await flow.askClientDialogWith("ConCourierDoesNotFit", { shipCapacity, packageVolume: c.volume }, "The package does not fit in your ship. Accept anyway?").catch(() => false))) return;
+          if (!(await flow.askClientDialogWith("ConCourierDoesNotFit", { shipCapacity, packageVolume: c.volume }, "The package does not fit in your ship. Accept anyway?", true).catch(() => false))) return;
         }
       }
     }

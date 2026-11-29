@@ -3398,7 +3398,7 @@ export interface AppFlow {
   /** prompt_player_fsd_dialog('CustomWarning', {header, warning}, buttons=YESNO): true on Yes. */
   askClientWarning(header: string, warning: string): Promise<boolean>;
   /** prompt_player_fsd_dialog(dialog, values, YESNO): the install's dialog with its parameters; true on Yes. */
-  askClientDialogWith(dialog: string, values: Readonly<Record<string, string | number>>, fallback: string): Promise<boolean>;
+  askClientDialogWith(dialog: string, values: Readonly<Record<string, string | number>>, fallback: string, suppressYes?: boolean): Promise<boolean>;
   /** FormAlliancesSovereignty: the alliance's prime time (GetPrimeTimeInfo: the current hour, a pending one and when it
    * applies), whether the pilot may set it (a director of the executor corporation, _IsDirectorInExecCorp), and the
    * SovDashboard's structures (sovSvc.GetSovereigntyStructuresInfoForAlliance: each TCU and Sov Hub row with its
@@ -43513,9 +43513,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     allianceApplications,
     allianceApplicationAct,
     allianceApplicationStandardText,
-    async askClientDialogWith(dialog: string, values: Readonly<Record<string, string | number>>, fallback: string) {
+    async askClientDialogWith(dialog: string, values: Readonly<Record<string, string | number>>, fallback: string, suppressYes = false) {
       await wordsNow([`dialog:${dialog}/title`, `dialog:${dialog}/body`]).catch(() => {});
-      return askDialog(dialog, { type: "dict", entries: Object.entries(values).map(([k, v]) => [k, v]) } as JsonValue, fallback, "yesno");
+      return askDialog(dialog, { type: "dict", entries: Object.entries(values).map(([k, v]) => [k, v]) } as JsonValue, fallback, "yesno", suppressYes ? { suppressAnswer: "yes" } : {});
     },
     corporationAllowedEnlistment,
     setCorporationAllowedEnlistment,
