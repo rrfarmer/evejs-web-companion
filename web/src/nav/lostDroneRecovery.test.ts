@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recoverLostDroneFlight, readRecoveryDrones, type RecoveryDrone, type DroneRecoveryState } from "./lostDroneRecovery.ts";
+import { DroneRecoveryUnreadable, recoverLostDroneFlight, readRecoveryDrones, type RecoveryDrone, type DroneRecoveryState } from "./lostDroneRecovery.ts";
 
 const lost = (id: number): RecoveryDrone => ({ itemID: id, controlled: false, reconnectCandidate: true, activity: "idle" });
 const flown = (id: number, activity = "idle"): RecoveryDrone => ({ itemID: id, controlled: true, reconnectCandidate: false, activity });
@@ -102,8 +102,24 @@ test("a pilot just signed in waits for its park's first state, then recovers the
 
 test("a scene still blind after 30 s blocks, and is looked at 15 times first", async () => {
   const h = harness({ drones: null });
-  await assert.rejects(h.run(), /could not be read/);
+  await assert.rejects(h.run(), (error: unknown) => error instanceof DroneRecoveryUnreadable &&
+    error.retryable === true && /could not be read\.$/.test(error.message));
   assert.equal(h.calls.filter(call => call === "read").length, 15);
+});
+
+test("the blocked reason carries why the read failed, where it is known", async () => {
+  const states: DroneRecoveryState[] = [];
+  await assert.rejects(recoverLostDroneFlight({
+    inSpace: async () => true,
+    read: async () => null,
+    whyUnreadable: () => "the BFF answered SPACE_SNAPSHOT_UNREADABLE",
+    reconnect: async () => {}, recall: async () => {}, sleep: async () => {},
+    pendingIDs: new Set(), confirmedIDs: new Set(),
+    report: state => { states.push(state); },
+  }), /: Nearby drone control state could not be read \(the BFF answered SPACE_SNAPSHOT_UNREADABLE\)\.$/);
+  // A refusal after a reconnect is a finding, not an unreadable look.
+  const after = harness({ drones: [lost(1)], unreadableAfterReconnect: true });
+  await assert.rejects(after.run(), (error: unknown) => !(error instanceof DroneRecoveryUnreadable) && /could not be confirmed/.test(String(error)));
 });
 
 test("partial server reconnect never becomes a successful recovery", async () => {

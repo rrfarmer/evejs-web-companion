@@ -7,6 +7,14 @@ import { confirmControlledDronesHome } from "./controlledDroneStop.ts";
 const FIRST_READ_ATTEMPTS = 15;
 const FIRST_READ_RETRY_MS = 2000;
 
+/**
+ * The nearby drones could not be looked at, so nothing is known yet: unlike every other refusal here, one worth
+ * trying again by itself (the caller does, see flow.ts retryDroneRecovery). Nothing was reconnected or recalled.
+ */
+export class DroneRecoveryUnreadable extends Error {
+  readonly retryable = true;
+}
+
 export type DroneRecoveryState =
   | { readonly phase: "checking" | "recovering" | "ready"; readonly reason: null }
   | { readonly phase: "blocked"; readonly reason: string };
@@ -44,6 +52,8 @@ export async function recoverLostDroneFlight(deps: {
   /** true=in space; false=authoritatively docked; null=unreadable. */
   inSpace(): Promise<boolean | null>;
   read(): Promise<readonly RecoveryDrone[] | null>;
+  /** Why the last read answered null, in the BFF's words, where it said; for the blocked reason. */
+  whyUnreadable?(): string | null;
   reconnect(ids: readonly number[]): Promise<void>;
   recall(ids: readonly number[]): Promise<void>;
   sleep(ms: number): Promise<void>;
@@ -71,7 +81,10 @@ export async function recoverLostDroneFlight(deps: {
     await deps.sleep(FIRST_READ_RETRY_MS);
     first = await deps.read();
   }
-  if (first === null) throw new Error("Nearby drone control state could not be read.");
+  if (first === null) {
+    const why = deps.whyUnreadable?.() ?? null;
+    throw new DroneRecoveryUnreadable(`Nearby drone control state could not be read${why ? ` (${why})` : ""}.`);
+  }
   const candidates = first.filter(drone => drone.reconnectCandidate);
   if (new Set([...deps.pendingIDs, ...candidates.map(drone => drone.itemID)]).size > 10) {
     throw new Error("More than 10 owned lost drones are nearby; recover them manually.");
