@@ -704,7 +704,11 @@ export class StarMap {
     const name = this.names.get(systemID) ?? "";
     // MapMarkerSolarSystem.GetExtraInfoText: the active filter's GetSystemHint (mapViewFiltered
     // GetExtraMouseOverInfoForItemID) under the label, its <br> lines one to a line
-    const extra = this.systemHint(systemID);
+    let extra = this.systemHint(systemID) ?? "";
+    // a hovered system other than the pilot's, the pilot in known space: NumberOfJumps from
+    // clientPathfinderService.GetJumpCountFromCurrent (the standard interface: shortest, no avoidance), where reachable
+    const jumps = this.jumpsFromHere(systemID);
+    if (jumps !== null) extra += (extra ? "<br>" : "") + this.jumpsHint(jumps);
     const below = extra ? "\n" + extra.split("<br>").join("\n") : "";
     if (this.jumpLightYears <= 0 || systemID === this.jumpSource) return name + below;
     if (this.jumpExcluded.has(systemID)) return `${name} · Ineligible jump target${below}`;
@@ -712,6 +716,32 @@ export class StarMap {
   }
 
   private systemHint: (systemID: number) => string | null = () => null;
+  private jumpsHint: (jumps: number) => string = (jumps) => `${jumps} jumps`;
+  /** The NumberOfJumps line's words (UI/Fleet/FleetRegistry/NumberOfJumps with numJumps). */
+  setJumpsHint(hint: (jumps: number) => string): void { this.jumpsHint = hint; }
+  private jumpCounts: { from: number; counts: Map<number, number> } | null = null;
+  /** The stargate jumps from the pilot's system to another, the shortest way; null where it is the pilot's, unknown or unreachable. */
+  private jumpsFromHere(systemID: number): number | null {
+    const here = this.hereID;
+    if (here === null || here === systemID || here < 30000000 || here >= 31000000 || !this.data) return null;
+    if (this.jumpCounts?.from !== here) {
+      const next = new Map<number, number[]>();
+      for (const [a, b] of this.data.jumps) {
+        (next.get(a) ?? next.set(a, []).get(a)!).push(b);
+        (next.get(b) ?? next.set(b, []).get(b)!).push(a);
+      }
+      const counts = new Map<number, number>([[here, 0]]);
+      for (let queue = [here]; queue.length;) {
+        const following: number[] = [];
+        for (const id of queue) for (const to of next.get(id) ?? []) {
+          if (!counts.has(to)) { counts.set(to, counts.get(id)! + 1); following.push(to); }
+        }
+        queue = following;
+      }
+      this.jumpCounts = { from: here, counts };
+    }
+    return this.jumpCounts.counts.get(systemID) ?? null;
+  }
   /** The active filter's hint for a system (BaseMapFilter.GetSystemHint), shown under the hovered system's label. */
   setSystemHint(hint: (systemID: number) => string | null): void {
     this.systemHint = hint;
