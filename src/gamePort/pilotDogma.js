@@ -1393,21 +1393,36 @@ function createPilotDogma({
     return false;
   }
 
-  /** The held items, other than `shipID` itself, with an active effect of one of `kinds`: in ascending order. */
-  function modulesWith(shipID, kinds) {
+  function* projectedActiveCategories(held) {
+    for (const [effectID, effect] of held) {
+      if (effect.isActive && effectID !== EFFECT_ONLINE) yield effectCategory(effectID);
+    }
+  }
+
+  /** Classify each held module once. A running module can also be overheated. */
+  function moduleActivity(shipID) {
     const ship = key(shipID);
-    const found = [];
+    const activeModuleIDs = [];
+    const overloadedModuleIDs = [];
     for (const [itemID, projected] of effects) {
       if (itemID === ship || typeof itemID !== "number") continue;
-      const held = nativeEffectItem(itemID) ? [...numericEffects.entries(itemID)].map(row => [Number(row.effectID), row]) : projected;
-      for (const [effectID, effect] of held) {
-        if (effect.isActive && effectID !== EFFECT_ONLINE && kinds.has(nativeEffectItem(itemID) ? effect.effectCategory : effectCategory(effectID))) {
-          found.push(itemID);
-          break;
-        }
+      const categories = nativeEffectItem(itemID)
+        ? numericEffects.activeCategories(itemID, EFFECT_ONLINE)
+        : projectedActiveCategories(projected);
+      let running = false;
+      let overloaded = false;
+      for (const category of categories) {
+        if (RUNNING.has(category)) running = true;
+        if (category === EFFECT_CATEGORY.OVERLOAD) overloaded = true;
+        if (running && overloaded) break;
       }
+      if (running) activeModuleIDs.push(itemID);
+      if (overloaded) overloadedModuleIDs.push(itemID);
     }
-    return found.sort((a, b) => a - b);
+    return {
+      activeModuleIDs: activeModuleIDs.sort((a, b) => a - b),
+      overloadedModuleIDs: overloadedModuleIDs.sort((a, b) => a - b),
+    };
   }
 
   /**
@@ -1516,6 +1531,7 @@ function createPilotDogma({
     const armorDamage = attribute(id, ATTRIBUTE.ARMOR_DAMAGE, at);
     const hull = attribute(id, ATTRIBUTE.HP, at);
     const hullDamage = attribute(id, ATTRIBUTE.DAMAGE, at);
+    const { activeModuleIDs, overloadedModuleIDs } = moduleActivity(id);
     return {
       capacitorRatio: capacity > 0 && charge !== null ? Math.min(1, Math.max(0, charge / capacity)) : null,
       // activeShipController: what is left of each, of its whole.
@@ -1526,10 +1542,10 @@ function createPilotDogma({
       armorCapacity: attribute(id, ATTRIBUTE.ARMOR_HP, at),
       hullCapacity: attribute(id, ATTRIBUTE.HP, at),
       // Which of its modules are running, and which are overloaded.
-      activeModuleIDs: modulesWith(id, RUNNING),
+      activeModuleIDs,
       activeModuleTargets: moduleTargets(id, RUNNING),
       moduleRanges: moduleRanges(id),
-      overloadedModuleIDs: modulesWith(id, new Set([EFFECT_CATEGORY.OVERLOAD])),
+      overloadedModuleIDs,
       moduleDamage: moduleDamage(id, at),
       weaponBanks: weaponBanks(id),
       rackHeat: rackHeat(id, at),
