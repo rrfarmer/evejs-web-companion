@@ -1,0 +1,212 @@
+<script lang="ts">
+  // The create contract window (createContractWnd.CreateContractWnd, 'createcontract', caption
+  // UI/Inventory/ItemActions/CreateContract, min 410 x 520): a four-step wizard - its caption 'pageTitle (n of 4)' by
+  // ContractsService/PageOfTotal, the step's contract icon at the top, the form, the limits line at the bottom of the first
+  // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
+  // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
+  // confirmation and CreateContract) are not ported: Next on them is disabled.
+  import type { AppFlow } from "../app/flow.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import type { ClientStore } from "../store/clientStore.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
+
+  let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
+  // svelte-ignore state_referenced_locally
+  const words = store.words;
+  // svelte-ignore state_referenced_locally
+  const station = store.station;
+  // svelte-ignore state_referenced_locally
+  const pilotSkills = store.skills;
+
+  const WORD = {
+    pageOfTotal: "UI/Contracts/ContractsService/PageOfTotal", selectType: "UI/Contracts/ContractsWindow/SelectContractType",
+    pickItems: "UI/Contracts/ContractsWindow/PickItems", selectOptions: "UI/Contracts/ContractsWindow/SelectOptions", confirm: "UI/Common/Confirm",
+    contractType: "UI/Contracts/ContractType", auction: "UI/Contracts/Auction", courier: "UI/Contracts/ContractsWindow/Courier",
+    itemExchange: "UI/Contracts/ContractsWindow/ItemExchange", availability: "UI/Contracts/ContractsWindow/Availability",
+    public: "UI/Generic/Public", private: "UI/Generic/Private", name: "UI/Contracts/ContractsService/IndentedName", searchBy: "UI/Common/SearchBy",
+    myCorp: "UI/Contracts/ContractsWindow/MyCorporation", myAlliance: "UI/Contracts/ContractsWindow/MyAlliance",
+    unknown: "UI/Contracts/ContractsService/OutstandingContractsUnknown", display: "UI/Contracts/ContractsService/OutstandingContractsDisplay",
+    cancel: "UI/Common/Cancel", previous: "UI/Common/Previous", next: "/Carbon/UI/Common/Next",
+    privateAuction: "UI/Contracts/ContractsService/UserErrorCannotCreatePrivateAuction",
+    nameAndState: "UI/Contracts/ContractsService/UserErrorPrivateNameAndStateDontMatch",
+    noAlliance: "UI/CapitalNavigation/CapitalNavigationWindow/CorporationNotInAllianceMessage",
+    maxReached: "UI/Contracts/ContractsService/UserErrorMaxContractsReached", increaseSkill: "UI/Contracts/ContractsService/IncreaseSkillInfo",
+    noneFound: "UI/Search/NoGroupFoundWith", manyFound: "UI/Search/ManyGroupsFoundWith", selection: "UI/Search/GenericSelection",
+    owner: "UI/Common/Owner", owners: "UI/Common/Owners",
+  } as const;
+  const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
+  $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
+  const word = (key: string, fallback: string, values: Record<string, string | number> = {}): string =>
+    plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: () => "" })) || fallback;
+
+  // const.conTypeItemExchange 1, conTypeAuction 2, conTypeCourier 3; the options in BuildPage0's order.
+  const TYPES = [[2, WORD.auction, "Auction"], [3, WORD.courier, "Courier"], [1, WORD.itemExchange, "Item Exchange"]] as const;
+  const TITLES = [[WORD.selectType, "Select Contract Type"], [WORD.pickItems, "Pick Items"], [WORD.selectOptions, "Select Options"], [WORD.confirm, "Confirm"]] as const;
+  // GetContractIcon by type (conTypeNothing on the first step).
+  const ICONS: Record<number, string> = { 0: "contracts", 1: "contractitemexchange", 2: "contractauction", 3: "contractcourier" };
+
+  let page = $state(0);
+  let type = $state(1);
+  let avail = $state(0);
+  let name = $state("");
+  // settings.char.ui contracts_searchNameBy (MatchBy.partial_terms by default).
+  // svelte-ignore state_referenced_locally
+  const searchByKey = `evejs.char.${$station.online?.characterID ?? 0}.contracts_searchNameBy`;
+  let searchBy = $state(Number(localStorage.getItem(searchByKey) ?? 0) || 0);
+  let assignee = $state.raw<{ id: number; name: string } | null>(null);
+  let choices = $state.raw<readonly { id: number; name: string }[] | null>(null);
+  let busy = $state(false);
+
+  const corpID = $derived($station.online?.corporationID ?? null);
+  const allianceID = $derived($station.online?.allianceID ?? null);
+  const title = $derived(word(WORD.pageOfTotal, `${word(TITLES[page][0], TITLES[page][1])} (${page + 1} of 4)`,
+    { pageTitle: word(TITLES[page][0], TITLES[page][1]), pageNum: page + 1, numPages: 4 }));
+  const icon = $derived(clientTexture(`res:/ui/Texture/WindowIcons/${ICONS[page === 0 ? 0 : type]}.png`));
+
+  // GetNumContractsAndLimits: NUM_CONTRACTS_BY_SKILL[Contracting] + NUM_CONTRACTS_BY_ADVSKILL[Advanced Contracting]
+  // (Corporation Contracting's NUM_CONTRACTS_BY_SKILL_CORP for a corp contract - not offered: no corp roles on the
+  // page), MAX_NUM_CONTRACTS 500 for one assigned within the pilot's player corporation; the count from
+  // contracts.NumOutstandingContracts (nonCorpForMyChar, myCharTotal within the corporation).
+  const NUM_BY_SKILL = [1, 5, 9, 13, 17, 21];
+  const NUM_BY_ADVSKILL = [0, 4, 8, 12, 16, 20];
+  const level = (typeID: number) => $pilotSkills.skills?.find((skill) => skill.typeID === typeID)?.level ?? 0;
+  let outstanding = $state.raw<{ nonCorpForMyChar: number; myCharTotal: number } | null>(null);
+  $effect(() => {
+    if ($pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {});
+    void flow.numOutstandingContracts().then((counts) => { outstanding = counts; }).catch(() => {});
+  });
+  function limits(assigneeID: number | null): { n: number; max: number } | null {
+    if (!outstanding) return null;
+    const innerCorp = assigneeID !== null && assigneeID === corpID && corpID !== null && !isNpcCorporation(corpID);
+    const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(12180))];
+    return { n: innerCorp ? outstanding.myCharTotal : outstanding.nonCorpForMyChar, max };
+  }
+  const limitText = $derived.by(() => {
+    const l = limits(assignee?.id ?? null);
+    return l ? word(WORD.display, `Outstanding contracts: ${l.n} / ${l.max}`, { numContracts: l.n, maxContracts: l.max })
+      : word(WORD.unknown, "Outstanding contracts: unknown");
+  });
+
+  function info(text: string): void {
+    flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", text]] }, text);
+  }
+
+  /**
+   * FinishPage0: a private contract looks its name up (searchOld.Search for pilots and corporations with hideNPC, the
+   * Search By choice as its match) - no name or none found stops; a private auction to a pilot or another corporation is
+   * refused (UserErrorCannotCreatePrivateAuction); a name with another availability is refused
+   * (UserErrorPrivateNameAndStateDontMatch); My Corporation assigns the corporation, My Alliance the alliance (refused
+   * without one); then the limit (UserErrorMaxContractsReached with IncreaseSkillInfo of Contracting).
+   */
+  async function finishPage0(): Promise<boolean> {
+    let ownerID: number | null = null;
+    if (avail === 1) {
+      if (assignee && assignee.name === name.trim()) {
+        ownerID = assignee.id;
+      } else if (name.trim().length >= 3) {
+        const found = await flow.searchPlayerOwners(name.trim().toLowerCase(), searchBy);
+        if (found.length === 0) {
+          info(word(WORD.noneFound, `No owner found with "${name.trim()}".`, { groupName: word(WORD.owner, "Owner"), searchTerm: name.trim() }));
+          return false;
+        }
+        if (found.length > 1) { choices = found; return false; }
+        assignee = found[0];
+        name = found[0].name;
+        ownerID = found[0].id;
+      }
+      if (!ownerID) return false;
+      if (type === 2 && ownerID !== corpID) {
+        info(word(WORD.privateAuction, "A private auction can only be made for your own corporation."));
+        return false;
+      }
+    } else if (name.trim() !== "") {
+      info(word(WORD.nameAndState, "A name was given, but the contract is not private."));
+      return false;
+    } else if (avail === 2) {
+      ownerID = corpID;
+    } else if (avail === 3) {
+      ownerID = allianceID;
+      if (!ownerID) { info(word(WORD.noAlliance, "Your corporation is not in an alliance.")); return false; }
+    }
+    assignee = ownerID !== null && avail !== 1 ? { id: ownerID, name: "" } : assignee;
+    const l = limits(ownerID);
+    if (l && l.n >= l.max && l.max >= 0) {
+      const skillInfo = word(WORD.increaseSkill, "", { skillType: 25235 });
+      info(word(WORD.maxReached, `You have reached the maximum of ${l.max} contracts.`, { numContracts: l.max, skillInfo }));
+      return false;
+    }
+    return true;
+  }
+
+  async function next(): Promise<void> {
+    if (page !== 0 || busy) return;
+    busy = true;
+    try {
+      if (await finishPage0()) page = 1;
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="cc" data-create-contract>
+  <header class="cc-top"><img src={icon} width="64" height="64" alt="" data-create-contract-icon /><h2 data-create-contract-title>{title}</h2></header>
+  {#if page === 0}
+    <form class="cc-form" onsubmit={(event) => { event.preventDefault(); void next(); }}>
+      <h3>{word(WORD.contractType, "Contract Type")}</h3>
+      {#each TYPES as [value, label, own] (value)}
+        <label><input type="radio" name="cc-type" data-create-contract-type={value} checked={type === value} onchange={() => { type = value; }} />{word(label, own)}</label>
+      {/each}
+      <hr />
+      <h3>{word(WORD.availability, "Availability")}</h3>
+      <label><input type="radio" name="cc-avail" data-create-contract-avail="0" checked={avail === 0} onchange={() => { avail = 0; }} />{word(WORD.public, "Public")}</label>
+      <label><input type="radio" name="cc-avail" data-create-contract-avail="1" checked={avail === 1} onchange={() => { avail = 1; }} />{word(WORD.private, "Private")}</label>
+      <label class="cc-indent">{word(WORD.name, "Name")}
+        <input type="text" data-create-contract-name style="width: 120px" value={name}
+          oninput={(event) => { name = event.currentTarget.value; choices = null; if (name.trim()) avail = 1; }} /></label>
+      <label class="cc-indent">{word(WORD.searchBy, "Search By")}
+        <select style="width: 120px" value={searchBy} onchange={(event) => { searchBy = Number(event.currentTarget.value); localStorage.setItem(searchByKey, String(searchBy)); }}>
+          {#each MATCH as [m, own], value (m)}<option {value}>{word(`UI/Search/UniversalSearch/${m}`, own)}</option>{/each}
+        </select></label>
+      {#if choices}
+        <div data-create-contract-choices>
+          <p>{word(WORD.manyFound, `${choices.length} found`, { itemCount: choices.length, groupNames: word(WORD.owners, "Owners"), searchTerm: name.trim() })}</p>
+          <p>{word(WORD.selection, "Select one", { groupName: word(WORD.owner, "Owner") })}</p>
+          {#each choices as owner (owner.id)}
+            <button type="button" data-create-contract-choice={owner.id} onclick={() => { assignee = owner; name = owner.name; choices = null; }}>{owner.name}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if corpID !== null && !isNpcCorporation(corpID)}
+        <label><input type="radio" name="cc-avail" data-create-contract-avail="2" checked={avail === 2} onchange={() => { avail = 2; }} />{word(WORD.myCorp, "My Corporation")}</label>
+      {/if}
+      {#if allianceID}
+        <label><input type="radio" name="cc-avail" data-create-contract-avail="3" checked={avail === 3} onchange={() => { avail = 3; }} />{word(WORD.myAlliance, "My Alliance")}</label>
+      {/if}
+      <p class="cc-limits" data-create-contract-limits>{limitText}</p>
+    </form>
+  {/if}
+  <footer class="cc-buttons">
+    <button type="button" data-create-contract-button="cancel" onclick={() => onClose?.()}>{word(WORD.cancel, "Cancel")}</button>
+    {#if page > 0}
+      <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
+    {/if}
+    <button type="button" data-create-contract-button="next" disabled={busy || page !== 0} title={page !== 0 ? "Not yet available here" : undefined}
+      onclick={() => void next()}>{word(WORD.next, "Next")}</button>
+  </footer>
+</div>
+
+<style>
+  .cc { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 0 6px; }
+  .cc-top { display: flex; align-items: center; gap: 6px; height: 42px; overflow: visible; }
+  .cc-top h2 { font-size: 16px; margin: 0; }
+  .cc-form { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+  .cc-form h3 { font-size: 12px; margin: 6px 0 2px; }
+  .cc-form label { display: flex; align-items: center; gap: 6px; }
+  .cc-indent { padding-left: 16px; justify-content: space-between; max-width: 260px; }
+  .cc-form hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); width: 100%; }
+  .cc-limits { margin-top: auto; padding: 0 6px 8px; font-size: 10px; color: #999999; }
+  .cc-buttons { display: flex; justify-content: center; gap: 6px; padding: 6px 0; }
+  .cc-buttons button { min-width: 84px; }
+</style>

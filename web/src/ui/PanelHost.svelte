@@ -29,6 +29,7 @@
   import Scanner from "./Scanner.svelte";
   import MiningScanResults from "./MiningScanResults.svelte";
   import MiningLedger from "./MiningLedger.svelte";
+  import CreateContract from "./CreateContract.svelte";
   import MoonMining from "./MoonMining.svelte";
   import AutoMoonMinerPanel from "./AutoMoonMinerPanel.svelte";
   import MoonMaterialBayPanel from "./MoonMaterialBay.svelte";
@@ -344,7 +345,9 @@
 {:else if tab === "locations"}
   <Locations {store} {flow} />
 {:else if tab === "contracts"}
-  <Contracts {store} {flow} />
+  <Contracts {store} {flow} openCreateContract={onOpen ? () => onOpen?.("createContract") : undefined} />
+{:else if tab === "createContract"}
+  <CreateContract {store} {flow} {onClose} />
 {:else if tab === "assets"}
   <PersonalAssets {store} {flow} />
 {:else if tab === "agents"}

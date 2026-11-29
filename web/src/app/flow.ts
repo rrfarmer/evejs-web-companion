@@ -3895,7 +3895,9 @@ export interface AppFlow {
   /** Pilots found as the client's searchOld.Search finds them (the search service's QuickQuery), each named. */
   searchCharacters(text: string, matchBy: number): Promise<readonly api.CharacterMatch[]>;
   /** searchOld.Search(text, groupCharacter, categoryOwner, hideNPC=1): pilots and corporations (QuickQuery [2, 3], partial terms), each named. */
-  searchPlayerOwners(text: string): Promise<readonly { readonly id: number; readonly name: string }[]>;
+  searchPlayerOwners(text: string, matchBy?: number): Promise<readonly { readonly id: number; readonly name: string }[]>;
+  /** contracts.NumOutstandingContracts: contractProxy.NumOutstandingContracts()'s KeyVal (the pilot's outstanding contracts, outside and within its corporation). */
+  numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
    * cfg.eveowners.Get(session.corpid).ownerName); null where the page holds no corporation for the pilot, or its
@@ -27482,10 +27484,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // searchOld.Search with categoryOwner and hideNPC (searchOld.py 103 to 112): the search service's QuickQuery with the
   // text for characters and corporations (no agents), partial terms (MatchBy.partial_terms 0), the owners primed named.
-  async function searchPlayerOwners(text: string): Promise<readonly { readonly id: number; readonly name: string }[]> {
+  async function searchPlayerOwners(text: string, matchBy = 0): Promise<readonly { readonly id: number; readonly name: string }[]> {
     let answer: JsonValue;
     try {
-      answer = await bridgeAsk("search", "QuickQuery", [text, [2, 3]], { hideNPC: 1, onlyAltName: 0, exact: 0 });
+      answer = await bridgeAsk("search", "QuickQuery", [text, [2, 3]], { hideNPC: 1, onlyAltName: 0, exact: matchBy });
     } catch (error) {
       if (isSessionLost(error)) {
         stopLiveStream();
@@ -27501,6 +27503,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const name = resolved[nameKey("owner", id)];
       return typeof name === "string" && name !== "" ? [{ id, name }] : [];
     });
+  }
+
+  async function numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }> {
+    const answer = await bridgeAsk("contractProxy", "NumOutstandingContracts", []);
+    const n = (key: string) => Number(readKeyVal(answer, key) ?? 0) || 0;
+    return { nonCorpForMyChar: n("nonCorpForMyChar"), myCharTotal: n("myCharTotal"), nonCorpForMyCorp: n("nonCorpForMyCorp"), myCorpTotal: n("myCorpTotal") };
   }
 
   async function ownCorporation(): Promise<{ readonly corporationID: number; readonly name: string } | null> {
@@ -43436,6 +43444,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     findCharacters: (q: string) => api.findCharacters(q, callOptions),
     searchCharacters,
     searchPlayerOwners,
+    numOutstandingContracts,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,

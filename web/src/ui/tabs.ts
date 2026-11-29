@@ -73,6 +73,7 @@ export type CoreTabID =
   | "metenoxFuel"
   | "structureBrowser"
   | "accessGroups"
+  | "createContract"
   | "mail"
   | "contacts"
   | "locations"
@@ -242,6 +243,7 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "metenoxFuel", label: "Metenox Fuel Bay", where: "both", launchable: false },
   { id: "structureBrowser", label: "Structure Browser", where: "both" },
   { id: "accessGroups", label: "Access Lists", where: "both" },
+  { id: "createContract", label: "Create Contract", where: "both", launchable: false },
   { id: "help", label: "EVE Help", where: "both", launchable: false },
   { id: "auraGuidance", label: "Aura Guidance", where: "both", launchable: false },
   { id: "newEdenStore", label: "New Eden Store", where: "both", launchable: false },

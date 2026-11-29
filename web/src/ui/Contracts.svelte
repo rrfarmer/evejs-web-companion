@@ -69,7 +69,8 @@
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { CONTRACT_BUTTON_LABELS, contractDetailsButtons, wallclockFiletime, type ContractButton } from "./contractDetailsButtons.ts";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  // openCreateContract: contracts.OpenCreateContract, the start page's and My Contracts' Create Contract button (contractPanels.py 63, 208).
+  let { store, flow, openCreateContract }: { store: ClientStore; flow: AppFlow; openCreateContract?: () => void } = $props();
 
   // svelte-ignore state_referenced_locally
   const contracts = store.contracts;
@@ -1816,6 +1817,9 @@
           {#if e.text}<p class="con-start-text">{e.text}</p>{/if}
         </div>
       {/each}
+      {#if openCreateContract}
+        <p class="controls"><button type="button" data-contract-create style="min-width: 84px" onclick={() => openCreateContract?.()}>{titleWord("UI/Inventory/ItemActions/CreateContract") || "Create Contract"}</button></p>
+      {/if}
     </div>
   {/if}
   {#if tab === "board"}
