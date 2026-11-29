@@ -10,8 +10,13 @@
   //   square, 6 apart; at 0.25 opacity where scalable and the influence is full, else 0.75; each its hint's words), and
   //   at the right the final encounter's mothership icon (COLOR_ENABLED where it has spawned, else COLOR_DISABLED; its
   //   hint IncursionFinalEncounterReportHint / NoIncursionFinalEncounterHint).
-  // The influence is read again every minute (INCURSION_UPDATE_RATE 60000). Not here: the bar's moving arrows, the
-  // title's link to the journal's incursion tab, the incursion chat, sounds and the system environment.
+  // The influence is read again every minute (INCURSION_UPDATE_RATE 60000). SystemInfluenceBar.SetInfluence with animate
+  // (Animation_Thread): five 2 s passes, the shown influence eased toward the new one at 0.25 a second, and the bar's
+  // arrows (BarFill: influenceBarPositive / influenceBarNegative over the whole bar, cyan (0, 1, 1, 0.75) over the blue
+  // part and red (1, 0, 0, 0.75) over the red, left = W - round(W x d) across the bar) moving right where the influence
+  // rose (MoveRight, d = 2 - delta) and left where it fell (MoveLeft, d = delta); the first value is set without it
+  // (ConstructNormal). The client's minute thread passes False and OnInfluenceUpdate old < new; here the direction is
+  // the change's own. Not here: the incursion chat, sounds and the system environment.
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -19,6 +24,7 @@
   import { SCENETYPE_DATA, decayedInfluence } from "../bridge/incursion.ts";
   import { clientTexture } from "../play/window.ts";
   import { openIncursionReport } from "./journalRequests.ts";
+  import { untrack } from "svelte";
   let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -44,10 +50,47 @@
   $effect(() => { const t = setInterval(() => { now = Date.now(); }, 60_000); return () => clearInterval(t); });
   const influence = $derived(data ? decayedInfluence(data.influence, now) : 0);
   const barHint = $derived(word(H + "InfluenceBarHint", { influence: Math.round((1 - influence) * 100) }));
+  let shown = $state(0);
+  let barWidth = $state(0);
+  let arrows = $state<{ readonly right: boolean; readonly d: number } | null>(null);
+  let animation: ReturnType<typeof setInterval> | null = null;
+  let lastValue: number | null = null;
+  function setInfluence(value: number, rising: boolean | null, animate: boolean): void {
+    if (animation) { clearInterval(animation); animation = null; }
+    if (!animate) { shown = value; arrows = null; return; }
+    const begin = performance.now();
+    let lastAt = begin;
+    animation = setInterval(() => {
+      const at = performance.now(), elapsed = (at - begin) / 1000, dt = (at - lastAt) / 1000;
+      lastAt = at;
+      shown = value > shown ? Math.min(shown + 0.25 * dt, value) : Math.max(shown - 0.25 * dt, value);
+      if (elapsed >= 10) { if (animation) clearInterval(animation); animation = null; arrows = null; return; }
+      const delta = elapsed % 2;
+      arrows = rising === null ? null : { right: rising, d: rising ? 2 - delta : delta };
+    }, 33);
+  }
+  $effect(() => {
+    const value = influence;
+    // only with an incursion's data: the panel is constructed with its first value (ConstructNormal, no animation)
+    const held = data !== null;
+    untrack(() => {
+      if (!held) { lastValue = null; return; }
+      if (lastValue === null) setInfluence(value, null, false);
+      else if (value !== lastValue) setInfluence(value, value > lastValue, true);
+      lastValue = value;
+    });
+  });
+  $effect(() => () => { if (animation) clearInterval(animation); });
+  const arrowLeft = (offset: number) => (arrows ? -offset + barWidth - Math.round(barWidth * arrows.d) : 0);
+  const arrowTexture = $derived(clientTexture(`res:/ui/texture/classes/InfluenceBar/${arrows?.right ? "influenceBarPositive" : "influenceBarNegative"}.png`));
 </script>
 
 {#snippet bar()}
-  <div class="ic-bar" title={barHint}><span class="ic-blue" style:width={`${influence * 100}%`}></span><span class="ic-knob"></span><span class="ic-red"></span></div>
+  <div class="ic-bar" title={barHint} bind:clientWidth={barWidth} data-influence-shown={shown.toFixed(3)} data-influence-arrows={arrows ? (arrows.right ? "right" : "left") : ""}>
+    <span class="ic-blue" style:width={`${shown * 100}%`}>{#if arrows}<span class="ic-arrows blue" style:left={`${arrowLeft(0)}px`} style:width={`${barWidth}px`} style:--tex={`url(${arrowTexture})`}></span>{/if}</span>
+    <span class="ic-knob"></span>
+    <span class="ic-red">{#if arrows}<span class="ic-arrows red" style:left={`${arrowLeft(shown * (barWidth - 1) + 1)}px`} style:width={`${barWidth}px`} style:--tex={`url(${arrowTexture})`}></span>{/if}</span>
+  </div>
 {/snippet}
 
 {#if data}
@@ -93,9 +136,12 @@
   .ic-head-bar { flex: 1; padding: 6px 24px 6px 0; }
   .ip-main { padding-left: 56px; }
   .ic-bar { display: flex; height: 12px; margin: 4px 0; }
-  .ic-blue { background: rgb(0 255 255 / 0.25); }
+  .ic-blue { position: relative; overflow: hidden; background: rgb(0 255 255 / 0.25); }
+  .ic-arrows { position: absolute; top: 0; height: 100%; -webkit-mask: var(--tex) 0 0 / 100% 100% no-repeat; mask: var(--tex) 0 0 / 100% 100% no-repeat; }
+  .ic-arrows.blue { background: rgb(0 255 255 / 0.75); }
+  .ic-arrows.red { background: rgb(255 0 0 / 0.75); }
   .ic-knob { width: 1px; background: rgb(128 128 128); }
-  .ic-red { flex: 1; background: rgb(255 0 0 / 0.25); }
+  .ic-red { position: relative; overflow: hidden; flex: 1; background: rgb(255 0 0 / 0.25); }
   .ic-bottom { position: relative; display: flex; align-items: center; height: 33px; gap: 8px; }
   .ic-severity { width: 32px; height: 32px; }
   .ic-effects { display: flex; gap: 6px; }
