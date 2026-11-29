@@ -1253,6 +1253,29 @@
     });
     return { groups, background: GROUP_BACKGROUND[rows.join(",")] ?? "bg1groups" };
   });
+  /**
+   * material.MaterialBase.LoadTooltipPanel -> industryTooltips.MaterialTooltipPanel (margin 8, two columns): AddItemRow
+   * (MaterialIconAndLabel: the 20 px icon and the name; 'available / quantity' grouped, in COLOR_NOTREADY where the
+   * material has errors, else COLOR_READY), a 4 px spacer, AddPriceRow (UI/Industry/TotalEstimatedPrice in grey;
+   * FmtISK - two places always - of GetEstimatedUnitPrice x quantity, the type's cfg average price (typeHelpers.
+   * GetAveragePrice, 0 where it has none), or UI/Inventory/PriceUnavailable where that is 0). Not the optional
+   * material, whose own panel chooses (OptionalMaterial).
+   */
+  const MATERIAL_TIP_WORDS = ["UI/Industry/TotalEstimatedPrice", "UI/Inventory/PriceUnavailable"];
+  onMount(() => { if (retail) flow.requestWords(MATERIAL_TIP_WORDS); });
+  let materialTip = $state<{ typeID: number; need: number; have: number | null; short: boolean; top: number; left: number } | null>(null);
+  let materialPrices = $state<ReadonlyMap<number, number | null> | null>(null);
+  function openMaterialTip(event: MouseEvent, m: { typeID: number; need: number; have: number | null; short: boolean }): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    materialTip = { typeID: m.typeID, need: m.need, have: m.have, short: m.short, top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    if (materialPrices === null) void flow.cfgAveragePrices().then((prices) => { materialPrices = prices; }).catch(() => {});
+  }
+  const materialTipPrice = $derived.by(() => {
+    if (!materialTip) return "";
+    const price = (materialPrices?.get(materialTip.typeID) ?? 0) * materialTip.need;
+    return price ? `${price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`
+      : industryWord("UI/Inventory/PriceUnavailable") || "Price unavailable";
+  });
   function materialAmount(n: number): string {
     const label = n < 100_000 ? "FmtThousandShort" : n < 100_000_000 ? "FmtMillionShort" : "FmtBillionShort";
     const template = $words.templates[`/Carbon/UI/Common/Formatting/${label}`];
@@ -1762,7 +1785,7 @@
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
-                  title={`${typeName(m.typeID)}: ${m.need.toLocaleString("en-US")}${m.have !== null ? ` (${m.have.toLocaleString("en-US")})` : ""}`}>
+                  role="group" data-job-material={m.typeID} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
                   <small>{materialAmount(m.need)}</small>
@@ -1771,6 +1794,14 @@
               {/each}
             </div>
           {/each}
+          {#if materialTip}
+            <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${materialTip.top}px`} style:left={`${materialTip.left}px`} data-job-material-tip>
+              <span class="item"><span class="name"><TypeIcon typeID={materialTip.typeID} name={typeName(materialTip.typeID)} />{typeName(materialTip.typeID)}</span>
+                <span class="qty" style:color={materialTip.short && materialTip.have !== null ? "rgb(255, 70, 0)" : "rgb(51, 114, 182)"} data-material-quantity>{materialTip.have !== null ? materialTip.have.toLocaleString("en-US") : "-"} / {materialTip.need.toLocaleString("en-US")}</span></span>
+              <span class="gap"></span>
+              <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-material-price>{materialTipPrice}</span></span>
+            </div>
+          {/if}
         </div>
         {#if viewPanel === "optional"}
           <div class="ind-cv-panel opt">

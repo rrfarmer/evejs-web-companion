@@ -6046,6 +6046,13 @@
   :global(.ind-time-tip dt), :global(.ind-time-tip dd) { margin: 0; }
   :global(.ind-time-tip dd) { text-align: right; }
   /* CostContainerTooltipPanel: rows of name, share and amount (labels 4 in, the share 10 either side); the bands white at 0.1 and, for the total, SMOKE_BLUE with the total large and bold. */
+  :global(.ind-mat-tip) { width: auto; min-width: 220px; display: flex; flex-direction: column; }
+  :global(.ind-mat-tip .item), :global(.ind-mat-tip .price) { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
+  :global(.ind-mat-tip .item) { padding-bottom: 3px; }
+  :global(.ind-mat-tip .name) { display: inline-flex; align-items: center; gap: 4px; }
+  :global(.ind-mat-tip .gap) { display: block; height: 4px; }
+  :global(.ind-mat-tip .grey) { color: rgb(128, 128, 128); }
+  :global(.ind-mat-tip .price) { padding-bottom: 8px; }
   :global(.ind-cost-tip) { width: auto; min-width: 300px; max-width: 420px; display: flex; flex-direction: column; }
   :global(.ind-cost-tip .row) { display: grid; grid-template-columns: 1fr auto auto; padding: 0 4px 1px; }
   :global(.ind-cost-tip .row .mid) { padding: 0 10px; }
