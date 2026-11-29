@@ -958,6 +958,77 @@
     if (Number(c.reward ?? 0) > 0 || Number(c.price ?? 0) === 0) rows.push({ key: "get", label: mine ? listWord("UI/Contracts/ContractsWindow/BuyerWillGet", "Buyer will get") : listWord("UI/Contracts/ContractsWindow/YouWillGet", "You will get"), value: iskWithDescription(c.reward), color: "#00bb00" });
     return rows;
   });
+  /**
+   * contractsDetailsWnd.py, conTypeCourier: TimeLeft (in progress: TimeLeftWithoutCaption of the time to dateAccepted +
+   * numDays days and that time, or Overdue in red), or CompleteIn (outstanding: QuantityDays); ContractsSearch/columnVolume
+   * NumericVolume; Reward - FmtISKWithDescription bold in COL_GET, or NoneParen - then ISKPerJump (the reward over the
+   * jumps from the end to the start, FmtISKWithDescription justDesc) and ISKPerM3 (FmtISK with fractions of reward /
+   * volume); Collateral bold in COL_PAY or NoneParen; Destination - StationLinkWithDot of the end station, RouteInfo (the
+   * jumps from here to the end) and, away from the start system, ShowRouteFromStart. (Not drawn: MightBeInaccessible
+   * and the route security warning.)
+   */
+  const COURIER_WORDS = ["UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsService/TimeLeftWithoutCaption",
+    "UI/Contracts/ContractsService/Overdue", "UI/Contracts/ContractsWindow/CompleteIn", "UI/Contracts/ContractsService/QuantityDays",
+    "UI/Contracts/ContractsSearch/columnVolume", "UI/Contracts/ContractsWindow/NumericVolume", "UI/Contracts/ContractsWindow/Reward",
+    "UI/Contracts/ContractsService/ISKPerJump", "UI/Contracts/ContractsService/ISKPerM3", "UI/Contracts/ContractsWindow/Collateral",
+    "UI/Common/Destination", "UI/Contracts/ContractsService/RouteInfo", "UI/Contracts/ContractsService/ShowRouteFromStart",
+    "UI/Contracts/Util/AmountInThousands", "UI/Contracts/Util/AmountInMillions", "UI/Contracts/Util/AmountInBillions", "UI/Contracts/Util/AmountInTrillions"];
+  $effect(() => { flow.requestWords(COURIER_WORDS); });
+  $effect(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 3) return;
+    if (c.endSolarSystemID && c.startSolarSystemID && c.endSolarSystemID !== c.startSolarSystemID) flow.requestAutopilotJumps(c.endSolarSystemID, [c.startSolarSystemID]);
+    if (hereSystem !== null && c.endSolarSystemID) flow.requestAutopilotJumps(hereSystem, [c.endSolarSystemID]);
+  });
+  function iskJustDescription(isk: number): string {
+    const abs = Math.abs(isk);
+    const step: [number, number, string, string] | null = abs >= 1e12 ? [1e10, 1e12, "UI/Contracts/Util/AmountInTrillions", "trillion"]
+      : abs >= 1e9 ? [1e7, 1e9, "UI/Contracts/Util/AmountInBillions", "billion"]
+        : abs >= 1e6 ? [1e4, 1e6, "UI/Contracts/Util/AmountInMillions", "million"]
+          : abs >= 1e4 ? [10, 1e3, "UI/Contracts/Util/AmountInThousands", "thousand"] : null;
+    if (!step) return `${Math.round(isk).toLocaleString("en-US")} ISK`;
+    const value = Math.trunc(isk / step[0]) / 100;
+    return listWord(step[2], `${value.toFixed(2)} ${step[3]}`, { amount: value });
+  }
+  const courierRows = $derived.by(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 3) return [];
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; dot?: { text: string; color: string }; lines?: string[] }[] = [];
+    const nowMs = Date.now();
+    if (c.status === 1 && c.dateAccepted !== null) {
+      const due = Number(c.dateAccepted / 10000n - 11644473600000n) + c.numDays * 86400000;
+      const dueFt = BigInt(Math.round(due + 11644473600000)) * 10000n;
+      rows.push(due > nowMs
+        ? { key: "timeleft", label: listWord("UI/Contracts/ContractsWindow/TimeLeft", "Time Left"), value: listWord("UI/Contracts/ContractsService/TimeLeftWithoutCaption", `${spanText(due - nowMs)} (${shortDateTime(dueFt)})`, { timeLeft: spanText(due - nowMs), expireTime: shortDateTime(dueFt) }) }
+        : { key: "timeleft", label: listWord("UI/Contracts/ContractsWindow/TimeLeft", "Time Left"), value: listWord("UI/Contracts/ContractsService/Overdue", `Overdue (${spanText(nowMs - due)})`, { time: spanText(nowMs - due) }), color: "#ff0000" });
+    } else if (c.status === 0) {
+      rows.push({ key: "completein", label: listWord("UI/Contracts/ContractsWindow/CompleteIn", "Complete In"), value: listWord("UI/Contracts/ContractsService/QuantityDays", `${c.numDays} Days`, { numDays: c.numDays }) });
+    }
+    rows.push({ key: "volume", label: listWord("UI/Contracts/ContractsSearch/columnVolume", "Volume"), value: listWord("UI/Contracts/ContractsWindow/NumericVolume", `${c.volume.toLocaleString("en-US")} m³`, { volume: c.volume.toLocaleString("en-US") }) });
+    const reward = Number(c.reward ?? 0), collateral = Number(c.collateral ?? 0);
+    const jumps = c.startSolarSystemID === c.endSolarSystemID ? 0 : $names.autopilotJumps[`${c.endSolarSystemID}:${c.startSolarSystemID}`];
+    rows.push(reward > 0
+      ? { key: "reward", label: listWord("UI/Contracts/ContractsWindow/Reward", "Reward"), value: iskWithDescription(c.reward), color: "#00bb00", bold: true }
+      : { key: "reward", label: listWord("UI/Contracts/ContractsWindow/Reward", "Reward"), value: listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") });
+    if (reward > 0) {
+      if (typeof jumps === "number" && jumps > 0) rows.push({ key: "perjump", label: "", value: listWord("UI/Contracts/ContractsService/ISKPerJump", `${iskJustDescription(Math.trunc(reward / jumps))} / jump`, { costPerJump: iskJustDescription(Math.trunc(reward / jumps)) }) });
+      if (c.volume) {
+        const perM3 = `${(reward / c.volume).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`;
+        rows.push({ key: "perm3", label: "", value: listWord("UI/Contracts/ContractsService/ISKPerM3", `${perM3} / m³`, { costPerM3: perM3 }) });
+      }
+    }
+    rows.push(collateral > 0
+      ? { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: iskWithDescription(c.collateral), color: "#cc2222", bold: true }
+      : { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") });
+    const lines: string[] = [];
+    const toEnd = hereSystem !== null ? (hereSystem === c.endSolarSystemID ? 0 : $names.autopilotJumps[`${hereSystem}:${c.endSolarSystemID}`]) : undefined;
+    if (typeof toEnd === "number") lines.push(listWord("UI/Contracts/ContractsService/RouteInfo", `Route: ${toEnd} jumps`, { numJumps: toEnd }));
+    if (c.startSolarSystemID !== hereSystem && typeof jumps === "number") lines.push(listWord("UI/Contracts/ContractsService/ShowRouteFromStart", `${jumps} jumps from the start`, { numJumps: jumps }));
+    const sec = c.endSolarSystemID ? flow.systemSecurity(c.endSolarSystemID) : null;
+    rows.push({ key: "destination", label: listWord("UI/Common/Destination", "Destination"), value: c.endStationID ? stationName(c.endStationID) : "",
+      dot: sec !== null ? { text: shownSecurity(sec).toFixed(1), color: securityStatusColor(shownSecurity(sec)) } : undefined, lines });
+    return rows;
+  });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1668,7 +1739,7 @@
                 <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line (line)}<br /><span style="color: var(--text, inherit)">{line}</span>{/each}</td>
               </tr>
             {/each}
-            {#if $contracts.detail.contract.type !== 1}
+            {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3}
             {#if $contracts.detail.contract.endStationID > 0}
               <tr>
                 <th>Deliver to</th>
@@ -1703,6 +1774,15 @@
           </tbody>
         </table>
       </div>
+      {#if courierRows.length}
+        <table class="guests" data-contract-courier>
+          <tbody>
+            {#each courierRows as row (row.key)}
+              <tr data-courier-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{row.value}{#each row.lines ?? [] as line (line)}<br /><span>{line}</span>{/each}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
       {#if exchangeMoney.length}
         <table class="guests" data-contract-money>
           <tbody>
