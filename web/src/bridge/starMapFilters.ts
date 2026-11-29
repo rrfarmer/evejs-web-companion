@@ -90,6 +90,10 @@ export const MAP_COLOR_MODES = {
   bounty: { label: "UI/Map/MapPallet/cbDynamicBounty", fallback: "Dynamic Bounty", group: null },
   // MapFilterInterference (STARMODE_SYSTEM_INTERFERENCE): solarsystemInterferenceMgr.GetAllInterferenceBands
   interference: { label: "UI/Map/MapPallet/SolarSystemInterference", fallback: "Interference", group: null },
+  // the sovereignty change filters over map.GetRecentSovActivity (mapFilterSovChanges)
+  sovchange: { label: "UI/Map/MapPallet/cbStarsByRecientSovChanges", fallback: "Recent Sovereignty Changes", group: null },
+  sovgain: { label: "UI/Map/MapPallet/cbStarsBySovGain", fallback: "Sovereignty Gain", group: null },
+  sovloss: { label: "UI/Map/MapPallet/cbStarsBySovLoss", fallback: "Sovereignty Loss", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -502,6 +506,34 @@ ENTRY_LEGENDS.interference = [
   { label: "UI/InfoWindow/InterferenceLow", fallback: "Low", rgb: colorCurveAt(INTENSITY_COLORRANGE, 0.01) },
 ];
 
+/** mapFilterConst NEG_NEU_POS_3RANGE (its rgb): loss, change, gain. */
+export const NEG_NEU_POS_3RANGE = [[0.9882352941176471, 0.5529411764705883, 0.34901960784313724], [1, 1, 0.7490196078431373],
+  [0.5686274509803921, 0.8117647058823529, 0.3764705882352941]] as const;
+/** mapcommon SOV_CHANGES_SOV_GAIN 1, SOV_CHANGES_SOV_LOST 2, SOV_CHANGES_ALL 15. */
+export const SOV_CHANGE_MODES = { sovchange: 15, sovgain: 1, sovloss: 2 } as const;
+
+/**
+ * mapFilterSovChanges.GetSovChangeList and _MapFilterSovChanges: each recent activity row without a station, a gain where
+ * the mode has the gain bit and the row an owner, else a loss where it has the loss bit and the row an old owner; each
+ * system its count of changes, size GetStarSizeByDataValue(count, the most), color by the mode (gain NEG_NEU_POS_3RANGE[2],
+ * loss [0], every change [1]).
+ */
+export function sovChangeActivities(rows: readonly { readonly systemID: number; readonly ownerID: number | null; readonly oldOwnerID: number | null; readonly stationID: number | null }[], mode: number): StarMapActivity[] {
+  const counts = new Map<number, number>();
+  for (const row of rows) {
+    if (row.stationID !== null) continue;
+    const counted = ((mode & 1) && row.ownerID !== null) || ((mode & 2) && row.oldOwnerID !== null);
+    if (counted) counts.set(row.systemID, (counts.get(row.systemID) ?? 0) + 1);
+  }
+  const most = Math.max(0, ...counts.values());
+  const rgb = mode === 1 ? NEG_NEU_POS_3RANGE[2] : mode === 2 ? NEG_NEU_POS_3RANGE[0] : NEG_NEU_POS_3RANGE[1];
+  return [...counts].map(([systemID, count]) => ({ systemID, count, entry: { size: most ? 2 * (0.2 + (count / most) * 0.8) : 2 * 0.5, rgb } }));
+}
+// the legends: every change with sovereigntySovChanges in [1]; gain and loss one unlabelled entry in their color
+ENTRY_LEGENDS.sovchange = [{ label: "UI/Map/StarModeHandler/sovereigntySovChanges", fallback: "Sovereignty changes", rgb: NEG_NEU_POS_3RANGE[1] }];
+ENTRY_LEGENDS.sovgain = [{ label: "", fallback: "", rgb: NEG_NEU_POS_3RANGE[2] }];
+ENTRY_LEGENDS.sovloss = [{ label: "", fallback: "", rgb: NEG_NEU_POS_3RANGE[0] }];
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -537,7 +569,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
