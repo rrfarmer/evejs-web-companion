@@ -13,6 +13,7 @@
     mark,
     boxes,
     word,
+    name = null,
   }: {
     skill: number;
     level: number;
@@ -20,6 +21,8 @@
     boxes: readonly { readonly box: SkillLevelBox; readonly partial: boolean }[];
     /** The words of the window the row is in, its own where the install's are not to hand. */
     word: (label: string, args?: Readonly<Record<string, string | number>>) => string;
+    /** SkillEntry without a level (showLevel False, industryTooltips AddSkillRow): the skill's name alone, no mark. */
+    name?: string | null;
   } = $props();
 
   /** RequiredSkillRow's hint for each mark. */
@@ -31,7 +34,7 @@
 </script>
 
 <li class="skill-row">
-  <span class="skill-name">{word("UI/InfoWindow/RequiredSkillNameAndLevel", { skill, level: romanLevel(level), levelColor: "#ffffff" })}</span>
+  <span class="skill-name">{name ?? word("UI/InfoWindow/RequiredSkillNameAndLevel", { skill, level: romanLevel(level), levelColor: "#ffffff" })}</span>
   {#if mark !== null}
     <span class="skill-mark" class:book={mark !== "level-short"} title={word(MARK_LABELS[mark])}></span>
   {/if}

@@ -2025,6 +2025,30 @@ export interface SkillBooksAsk {
   readonly cost: number | null;
 }
 
+/** The Industry window's activity types for the jobs summaries. */
+export type IndustrySummaryKind = "manufacturing" | "science" | "reaction";
+export interface IndustryJobsSummary {
+  readonly limits: Readonly<Record<IndustrySummaryKind, number | null>>;
+  /** Job.max_distance in jumps (GetControlRangeLabel: 0 the current system, 50 the region). */
+  readonly ranges: Readonly<Record<IndustrySummaryKind, number>>;
+  readonly boxes: ReadonlyMap<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]>;
+}
+/**
+ * industryCommon CHARACTER_MODIFIERS' slot attributes, the skills industryTooltips lists (typeMassProduction 3387,
+ * typeAdvancedMassProduction 24625; typeLaboratoryOperation 3406, typeAdvancedLaboratoryOperation 24624;
+ * typeMassReactions 45748, typeAdvancedMassReactions 45749), their per-level slot bonus attribute
+ * (manufacturingSlotBonus 450, laboratorySlotsBonus 471, reactionSlotBonus 2661) and the distance skill
+ * (industry DISTANCE_SKILL_FOR_ACTIVITY: Supply Chain Management 24268, Scientific Networking 24270, Remote
+ * Reactions 45750).
+ */
+export const INDUSTRY_SUMMARY_SKILLS: readonly { readonly kind: IndustrySummaryKind; readonly limitAttribute: number; readonly bonusAttribute: number; readonly slots: readonly number[]; readonly range: number }[] = [
+  { kind: "manufacturing", limitAttribute: 196, bonusAttribute: 450, slots: [3387, 24625], range: 24268 },
+  { kind: "science", limitAttribute: 467, bonusAttribute: 471, slots: [3406, 24624], range: 24270 },
+  { kind: "reaction", limitAttribute: 2664, bonusAttribute: 2661, slots: [45748, 45749], range: 45750 },
+];
+/** industry/const.py DISTANCE_PER_LEVEL. */
+const DISTANCE_PER_LEVEL: Readonly<Record<number, number>> = { 0: 0, 1: 5, 2: 10, 3: 15, 4: 20, 5: 25 };
+
 /** The training time and the skill action of a type's needs or of a list of skills (AddTrainingTime, SkillActionContainer). */
 export type SkillTrainingRecord = Pick<SkillsRequired, "omega" | "trainingTicks" | "skillPointsRequired" | "action" | "books" | "freeSkillPoints" | "applyLevels" | "offerInjection" | "omegaRestricted">;
 
@@ -5599,6 +5623,16 @@ export interface AppFlow {
    * hidden and retired left out), and for each skill they give, its skill bar at the level given. Their names, their
    * skills' and their ships' asked for. Null where they could not be read.
    */
+  /**
+   * The Industry window's jobs summaries (jobsStrip.py AllJobsSummary and JobsSummary, industryTooltips.py
+   * AllJobsSummaryTooltipPanel and JobsSummaryTooltipPanel): by activity type the pilot's slot limit (the character's
+   * attributeManufactureSlotLimit 196, attributeMaxLaborotorySlots 467 or attributeReactionSlotLimit 2664, as
+   * GetIndustryCharacterModifiers reads them: the character's value with its skills' effects, each skill's per-level
+   * bonus 450 / 471 / 2661 times its level) and control range (Job.max_distance: DISTANCE_PER_LEVEL of the
+   * activity's distance skill), and the skill bar (SkillEntry without a level) of each skill the panels list. Null
+   * where they could not be read.
+   */
+  industryJobsSummary(): Promise<IndustryJobsSummary | null>;
   expertSystemsBrowse(): Promise<{
     readonly systems: readonly ExpertSystemData[];
     readonly boxes: ReadonlyMap<string, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]>;
@@ -16799,6 +16833,40 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
       }
       return { systems, boxes };
+    } catch (error) {
+      if (isSessionLost(error)) throw error;
+      return null;
+    }
+  }
+
+  async function industryJobsSummary(): Promise<IndustryJobsSummary | null> {
+    try {
+      const skills = INDUSTRY_SUMMARY_SKILLS.flatMap((kind) => [...kind.slots, kind.range]);
+      const [skillsAnswer, allSkillsAnswer, read] = await Promise.all([
+        bridgeAsk("skillHandler", "GetSkills", []), bridgeAsk("skillHandler", "GetAllSkills", []),
+        api.getTypeAttributes(INDUSTRY_SUMMARY_SKILLS.flatMap((kind) => kind.slots), callOptions)]);
+      requestNames(skills.map((id) => ({ kind: "type" as const, id })));
+      const facts = await pilotTrainingFacts(skills, skillsAnswer, allSkillsAnswer);
+      const required = (await requiredSkillsFor(skills)) ?? {};
+      const character = store.dogma.get().allInfo?.character ?? null;
+      const level = (skill: number) => facts.mine.get(skill)?.trainedSkillLevel ?? 0;
+      const limits = {} as Record<IndustrySummaryKind, number | null>;
+      const ranges = {} as Record<IndustrySummaryKind, number>;
+      for (const kind of INDUSTRY_SUMMARY_SKILLS) {
+        const base = dogmaNumber(character, kind.limitAttribute);
+        let limit = base;
+        for (const skill of kind.slots) {
+          const bonus = read.available ? read.types.get(skill)?.attributes.find(([attributeID]) => attributeID === kind.bonusAttribute)?.[1] ?? null : null;
+          if (limit !== null && bonus !== null) limit += bonus * level(skill);
+        }
+        limits[kind.kind] = limit === null ? null : Math.trunc(limit);
+        ranges[kind.kind] = DISTANCE_PER_LEVEL[level(kind.range)] ?? 0;
+      }
+      const boxes = new Map<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]>();
+      for (const skill of skills) {
+        boxes.set(skill, skillLevelBoxes(skill, 0, required, facts.mine, facts.lapsed, facts.queued, facts.training, facts.rank(skill), facts.ceilings === null ? null : facts.ceilings.get(skill) ?? 0));
+      }
+      return { limits, ranges, boxes };
     } catch (error) {
       if (isSessionLost(error)) throw error;
       return null;
@@ -41499,6 +41567,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     removeExpertSystem,
     trainExpertSystemSkills,
     expertSystemsBrowse,
+    industryJobsSummary,
     expertSystemsChanged: readonlySignal(expertSystemsSignal),
     skillPlanImportText: (text: string) => api.importSkillPlanText(text, callOptions).then((read) => read.skillsAndLevels).catch(() => null),
     skillsRequiring,

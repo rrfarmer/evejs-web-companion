@@ -6025,6 +6025,12 @@
     column-gap: 10px; align-items: baseline; }
   .fly-windows :global(.ind-js-summary small) { font-size: 10px; color: rgba(255, 255, 255, 0.45); }
   .fly-windows :global(.ind-js-summary span) { font-size: 12px; }
+  /* industryTooltips' panels: margin 8, 320 wide, a line's bottom 2, the next type's top 8, a skill row's bottom 1. */
+  :global(.ind-summary-tip) { position: fixed; z-index: 60; box-sizing: border-box; width: 336px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.15);
+    background: rgba(10, 12, 16, 0.96); color: #fff; font-size: 12px; pointer-events: none; }
+  :global(.ind-summary-tip p) { margin: 0 0 2px; }
+  :global(.ind-summary-tip p.gap) { margin-top: 8px; }
+  :global(.ind-summary-tip ul) { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; }
   .fly-windows :global(.ind-js-acts) { position: absolute; left: 50%; top: 50%; width: 248px; height: 38px; margin: -19px 0 0 -124px; display: flex; }
   .fly-windows :global(.ind-js-acts button) { flex: 1; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1); margin-left: -1px; padding: 0; cursor: pointer; }

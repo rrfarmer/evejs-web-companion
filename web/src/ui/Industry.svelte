@@ -66,6 +66,9 @@
   import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import IndustryResearch from "./IndustryResearch.svelte";
+  import RequiredSkillRow from "./RequiredSkillRow.svelte";
+  import { portal } from "./portal.ts";
+  import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
 
   let { store, flow, showAgents }: { store: ClientStore; flow: AppFlow; showAgents?: () => void } = $props();
@@ -1286,6 +1289,45 @@
   const STRIP_WORDS = ["UI/Industry/ManufacturingJobs", "UI/Industry/ScienceJobs", "UI/Industry/ReactionJobs", "UI/Industry/ControlRange", "UI/Industry/Start"];
   onMount(() => { if (retail) flow.requestWords(STRIP_WORDS); });
   /**
+   * The summaries' counts as the client writes them ('%s / <color=%s>%s</color>': the jobs, then the slot limit in the
+   * activity's colour, GetActivityColor; '-' where the count is not known), the control range (GetControlRangeLabel of
+   * Job.max_distance) in the colour, and their tooltip panels (AllJobsSummaryTooltipPanel: for each type its
+   * JobSummary* line with used and max and its two slot skills; JobsSummaryTooltipPanel: the job's type's line and
+   * slot skills, then ControlRange* with the range and its distance skill; each skill an AddSkillRow, SkillEntry
+   * without a level: the name and the skill bar), margin 8, 320 wide. The facts are read again as a panel opens.
+   */
+  const SUMMARY_COLORS: Readonly<Record<IndustrySummaryKind, string>> = { manufacturing: "#ff9900", science: "#3372b6", reaction: "#12e6c9" };
+  const SUMMARY_LINES: Readonly<Record<IndustrySummaryKind, readonly [string, string]>> = {
+    manufacturing: ["UI/Industry/JobSummaryManufacturing", "UI/Industry/ControlRangeManufacturing"],
+    science: ["UI/Industry/JobSummaryScience", "UI/Industry/ControlRangeScience"],
+    reaction: ["UI/Industry/JobSummaryReactions", "UI/Industry/ControlRangeReactions"],
+  };
+  const SUMMARY_WORDS = [...Object.values(SUMMARY_LINES).flat(), "UI/Industry/CurrentFacility", "UI/Generic/CurrentSystem",
+    "UI/Contracts/ContractsWindow/CurrentRegion", "UI/Fleet/FleetRegistry/NumberOfJumps"];
+  let jobsSummary = $state<IndustryJobsSummary | null>(null);
+  let summaryTip = $state<{ top: number; left: number } | null>(null);
+  function readJobsSummary(): void { void flow.industryJobsSummary().then((read) => { if (read) jobsSummary = read; }).catch(() => {}); }
+  onMount(() => { if (!retail) return; flow.requestWords(SUMMARY_WORDS); readJobsSummary(); });
+  function summaryWord(label: string, args: Readonly<Record<string, string | number>> = {}, own = ""): string {
+    const template = $words.templates[label];
+    return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: () => "" })) : own;
+  }
+  function slotLimit(kind: IndustrySummaryKind): string {
+    const limit = jobsSummary?.limits[kind];
+    return limit === null || limit === undefined ? "-" : String(limit);
+  }
+  function controlRange(jumps: number): string {
+    return jumps === -1 ? summaryWord("UI/Industry/CurrentFacility", {}, "Current facility")
+      : jumps === 0 ? summaryWord("UI/Generic/CurrentSystem", {}, "Current system")
+        : jumps === 50 ? summaryWord("UI/Contracts/ContractsWindow/CurrentRegion", {}, "Current region")
+          : summaryWord("UI/Fleet/FleetRegistry/NumberOfJumps", { numJumps: jumps }, `${jumps} jumps`);
+  }
+  function openSummaryTip(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    summaryTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    readJobsSummary();
+  }
+  /**
    * The job's remaining choices where the client has them: the facility by selecting a row of the Facilities browser
    * (BrowserFacilities.OnScrollSelectionChange -> the job's facility; the Facility box then in preview mode - its error
    * frame and the red x, a click back to the blueprint's own: outputFramedContainers.FacilityContainer.OnClick); the
@@ -1511,16 +1553,32 @@
       </div>
     </div>
     <div class="ind-js">
-      <div class="ind-js-summary">
+      <div class="ind-js-summary" role="group" data-jobs-summary onmouseenter={openSummaryTip} onmouseleave={() => (summaryTip = null)}>
         {#if startingBlueprint}
-          <small>{industryWord(`UI/Industry/${stripKind === "manufacturing" ? "Manufacturing" : stripKind === "reaction" ? "Reaction" : "Science"}Jobs`)}</small><span>{jobsOf(stripKind)}</span>
-          <small>{industryWord("UI/Industry/ControlRange") || "Control Range"}</small><span style={`color: ${viewColor}`}>-</span>
+          <small>{industryWord(`UI/Industry/${stripKind === "manufacturing" ? "Manufacturing" : stripKind === "reaction" ? "Reaction" : "Science"}Jobs`)}</small><span data-jobs-count={stripKind}>{jobsOf(stripKind)} / <span style:color={SUMMARY_COLORS[stripKind]}>{slotLimit(stripKind)}</span></span>
+          <small>{industryWord("UI/Industry/ControlRange") || "Control Range"}</small><span data-jobs-range style={`color: ${viewColor}`}>{jobsSummary ? controlRange(jobsSummary.ranges[stripKind]) : "-"}</span>
         {:else}
-          <small>{industryWord("UI/Industry/ManufacturingJobs") || "Manufacturing Jobs"}</small><span>{jobsOf("manufacturing")}</span>
-          <small>{industryWord("UI/Industry/ScienceJobs") || "Science Jobs"}</small><span>{jobsOf("science")}</span>
-          <small>{industryWord("UI/Industry/ReactionJobs") || "Reaction Jobs"}</small><span>{jobsOf("reaction")}</span>
+          {#each [["manufacturing", "UI/Industry/ManufacturingJobs", "Manufacturing Jobs"], ["science", "UI/Industry/ScienceJobs", "Science Jobs"], ["reaction", "UI/Industry/ReactionJobs", "Reaction Jobs"]] as const as [kind, label, own] (kind)}
+            <small>{industryWord(label) || own}</small><span data-jobs-count={kind}>{jobsOf(kind)} / <span style:color={SUMMARY_COLORS[kind]}>{slotLimit(kind)}</span></span>
+          {/each}
         {/if}
       </div>
+      {#if summaryTip && jobsSummary}
+        <div class="ind-summary-tip" role="tooltip" use:portal style:top={`${summaryTip.top}px`} style:left={`${summaryTip.left}px`} data-jobs-summary-tip>
+          {#each INDUSTRY_SUMMARY_SKILLS.filter((entry) => !startingBlueprint || entry.kind === stripKind) as entry, at (entry.kind)}
+            <p class:gap={at > 0}>{summaryWord(SUMMARY_LINES[entry.kind][0], { used: jobsOf(entry.kind), max: slotLimit(entry.kind) }, `${jobsOf(entry.kind)} / ${slotLimit(entry.kind)}`)}</p>
+            <ul>
+              {#each entry.slots as skill (skill)}
+                <RequiredSkillRow {skill} level={1} mark={null} boxes={jobsSummary.boxes.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+              {/each}
+            </ul>
+            {#if startingBlueprint}
+              <p class="gap">{summaryWord(SUMMARY_LINES[entry.kind][1], { range: controlRange(jobsSummary.ranges[entry.kind]) }, controlRange(jobsSummary.ranges[entry.kind]))}</p>
+              <ul><RequiredSkillRow skill={entry.range} level={1} mark={null} boxes={jobsSummary.boxes.get(entry.range) ?? []} name={typeName(entry.range)} word={summaryWord} /></ul>
+            {/if}
+          {/each}
+        </div>
+      {/if}
       <div class="ind-js-acts">
         {#each CLIENT_ACTIVITIES as a (a.id)}
           {@const on = startingBlueprint !== null && blueprintActivities(startingBlueprint).includes(a.id)}
