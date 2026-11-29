@@ -1120,6 +1120,62 @@
       selectedMine = new Set();
     });
   }
+  /**
+   * The list's order (carbonui scroll.py GetSortValue / _GetSortValue 709 to 755, ChangeSortBy): unsorted until a header
+   * is clicked, then by that header - its sort_<header> where _GetListEntry gives one (contractPanels.py 386 to 393: the
+   * Contract column the row's whole label lowercased, Date Completed -dateCompleted, Time Left timeLeftValue), else the
+   * column's text lowercased, read as a number where it is one (without ISK, commas, spaces); the same header again
+   * reverses it; kept per scroll id 'mycontractlist' (settings.user.ui scrollsortby), the header's label being the key.
+   */
+  const myHeaders = $derived.by(() => {
+    const tail: [string, string][] = myStatus === "outstanding" ? [["UI/Contracts/ContractsWindow/DateIssued", "Date Issued"], ["UI/Contracts/ContractsWindow/TimeLeft", "Time Left"]]
+      : myStatus === "inProgress" ? [["UI/Contracts/ContractsWindow/DateAccepted", "Date Accepted"], ["UI/Contracts/ContractsWindow/TimeLeft", "Time Left"]]
+      : myStatus === "attention" ? [["UI/Contracts/ContractsWindow/Status", "Status"], ["UI/Contracts/ContractsWindow/TimeLeft", "Time Left"]]
+      : [["UI/Contracts/ContractsWindow/Status", "Status"], ["UI/Contracts/ContractsWindow/DateCompleted", "Date Completed"]];
+    return ([["UI/Common/Contract", "Contract"], ["UI/Common/Type", "Type"], ["UI/Common/From", "From"], ["UI/Common/To", "To"], ...tail] as [string, string][])
+      .map(([label, own]) => ({ label, text: titleWord(label) || own }));
+  });
+  function myCellTexts(row: ContractRow): string[] {
+    const to = (row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)";
+    const head = [plainText(contractTitle(row, row.items ?? [], titleWord)), contractTypeLabel(row.type), ownerName(row.forCorp ? row.issuerCorpID : row.issuerID), to];
+    const tail = myStatus === "outstanding" ? [dateText(row.dateIssued), timeLeft(row.dateExpired)]
+      : myStatus === "inProgress" ? [dateText(row.dateAccepted), timeLeft(row.dateExpired)]
+      : myStatus === "attention" ? [contractStatusLabel(row.status), attentionTimeLeft(row)]
+      : [contractStatusLabel(row.status), dateText(row.dateCompleted)];
+    return [...head, ...tail];
+  }
+  function myTimeLeftValue(row: ContractRow): number {
+    const now = BigInt(Math.round(Date.now() + 11644473600000)) * 10000n;
+    if (myStatus === "inProgress") return Number((row.dateAccepted ?? 0n) + 864000000000n * BigInt(row.numDays ?? 0) - now);
+    if (myStatus === "attention" && row.acceptorID === ($station.online?.characterID ?? -1)) return 0;
+    return Number((row.dateExpired ?? 0n) - now);
+  }
+  function mySortValue(row: ContractRow, label: string, idx: number): string | number {
+    const texts = myCellTexts(row);
+    if (label === "UI/Common/Contract") return texts.join(" ").toLowerCase();
+    if (label === "UI/Contracts/ContractsWindow/DateCompleted") return -Number(row.dateCompleted ?? 0n);
+    if (label === "UI/Contracts/ContractsWindow/TimeLeft") return myTimeLeftValue(row);
+    const text = (texts[idx] ?? "").toLowerCase();
+    const number = Number(text.replace(/isk|,| /g, ""));
+    return text !== "" && Number.isFinite(number) ? number : text;
+  }
+  const MY_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.mycontractlist`;
+  let mySort = $state<{ by: string; reversed: boolean } | null>((() => {
+    try { const v = JSON.parse(localStorage.getItem(MY_SORT_KEY) ?? "null"); return v && typeof v.by === "string" ? { by: v.by, reversed: v.reversed === true } : null; } catch { return null; }
+  })());
+  function sortMyBy(label: string): void {
+    mySort = { by: label, reversed: mySort?.by === label ? !mySort.reversed : false };
+    try { localStorage.setItem(MY_SORT_KEY, JSON.stringify(mySort)); } catch { /* kept for the window */ }
+  }
+  const shownMyRows = $derived.by(() => {
+    const sort = mySort;
+    const idx = sort ? myHeaders.findIndex((h) => h.label === sort.by) : -1;
+    if (!sort || idx < 0) return myRows;
+    const keyed = myRows.map((row) => ({ row, key: mySortValue(row, sort.by, idx) }));
+    keyed.sort((a, b) => (typeof a.key === typeof b.key ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : typeof a.key === "number" ? -1 : 1));
+    const rows = keyed.map((k) => k.row);
+    return sort.reversed ? rows.reverse() : rows;
+  });
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -2657,16 +2713,11 @@
     <div class="con-scroll con-my-list">
       <table>
         <thead><tr>
-          <th>{titleWord("UI/Common/Contract") || "Contract"}</th><th>{titleWord("UI/Common/Type") || "Type"}</th>
-          <th>{titleWord("UI/Common/From") || "From"}</th><th>{titleWord("UI/Common/To") || "To"}</th>
-          {#if myStatus === "outstanding"}<th>{titleWord("UI/Contracts/ContractsWindow/DateIssued") || "Date Issued"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
-          {:else if myStatus === "inProgress"}<th>{titleWord("UI/Contracts/ContractsWindow/DateAccepted") || "Date Accepted"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
-          {:else if myStatus === "attention"}<th>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
-          {:else}<th>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}</th><th>{titleWord("UI/Contracts/ContractsWindow/DateCompleted") || "Date Completed"}</th>{/if}
+          {#each myHeaders as h (h.label)}<th data-contract-sort={h.label} class:sorted={mySort?.by === h.label} style="cursor: pointer" onclick={() => sortMyBy(h.label)}>{h.text}{mySort?.by === h.label ? (mySort.reversed ? " ▲" : " ▼") : ""}</th>{/each}
         </tr></thead>
         <tbody>
-          {#each myRows as row (row.contractID)}
-            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, myRows)} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, myRows)}>
+          {#each shownMyRows as row (row.contractID)}
+            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
