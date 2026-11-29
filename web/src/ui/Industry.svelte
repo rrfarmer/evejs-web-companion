@@ -9,7 +9,7 @@
   // activityID, a status code, a blueprint typeID or a facilityID (R7d), and
   // nothing here computes a job outcome — the status a job shows, including
   // whether it is ready, is the one the SERVER returned.
-  import { getContext, onMount, untrack } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -57,6 +57,14 @@
   import { formatIsk } from "./isk.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { showInfo } from "./showInfo.ts";
+  import { showMarketDetails } from "./marketDetails.ts";
+  import { findInPersonalAssets } from "./assetsSearch.ts";
+  import { findInContracts } from "./contractsSearch.ts";
+  import { assetSearchTextForType } from "../bridge/assetSearch.ts";
+  import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
+  import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import IndustryResearch from "./IndustryResearch.svelte";
   import { panelErrorWords } from "../bridge/refusals.ts";
 
@@ -1024,6 +1032,62 @@
   }
   /** UpdateDeliverButtons: Deliver All Jobs shows while a listed job is ready, Deliver Selected while a selected one is. */
   const selectedReadyJobs = $derived(readyJobs.filter((job) => selectedJobIDs.has(job.jobID)));
+  /**
+   * A job row's menu (jobEntry.py 195 to 205, JobEntry.GetMenu): the blueprint's id-and-type menu
+   * (menusvc.GetMenuFromItemIDTypeID(blueprintID, blueprintTypeID, includeMarketDetails=True), 2281 to 2352: Show
+   * Info; View in Industry, a blueprint's (Industry.OpenOrShowBlueprint, the blueprint in this window's view); View
+   * Market Details where the type has a market group; Find in Contracts and Find Personal Assets where it is
+   * published; no Compare, blueprints not being among compareCategories), then Facility with the facility's celestial
+   * menu (here its route entries, as PlaceRouteMenu has them), and for a session with ROLE_GML a line, GM: Complete
+   * Job (industrySvc.CompleteJob: the server readies and delivers it), GM: Cancel Job, a line and the job's id, which
+   * copies it. Not the page's: the GM / WM Extras submenu the menu service puts first for a GM.
+   */
+  const jobMenu = new ContextMenu();
+  onDestroy(() => jobMenu.close());
+  const JOB_MENU_WORDS = ["UI/Commands/ShowInfo", "UI/Industry/ViewInIndustry", "UI/Inventory/ItemActions/ViewTypesMarketDetails",
+    "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/AssetSearch/KeywordTypeExact",
+    "UI/Industry/Facility", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint"];
+  onMount(() => { if (retail) flow.requestWords(JOB_MENU_WORDS); });
+  // svelte-ignore state_referenced_locally
+  const routeWaypoints = flow.waypoints;
+  const menuWord = (label: string, own: string): string => plainText(industryWord(label)) || own;
+  async function openJobMenu(event: MouseEvent, job: IndustryJobRow): Promise<void> {
+    event.preventDefault();
+    const x = event.clientX, y = event.clientY;
+    const typeID = job.blueprintTypeID;
+    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    const entries: (ContextEntry | null)[] = [
+      { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: job.blueprintID }) },
+      { label: menuWord("UI/Industry/ViewInIndustry", "View in Industry"), run: () => {
+        const blueprint = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
+        if (blueprint) chooseBlueprint(blueprint);
+      } },
+    ];
+    if (facts?.marketGroupID != null) {
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"),
+        path: "UI/Inventory/ItemActions/ViewTypesMarketDetails", run: () => showMarketDetails(typeID) });
+    }
+    if (facts?.published === true) {
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts"), run: () => findInContracts(typeID) });
+      entries.push({ label: menuWord("UI/Inventory/ItemActions/FindPersonalAssets", "Find Personal Assets"),
+        run: () => findInPersonalAssets(assetSearchTextForType(industryWord("UI/Inventory/AssetSearch/KeywordTypeExact"), typeName(typeID))) });
+    }
+    const placeID = job.facilityID;
+    const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID), facilityOrigin, $routeWaypoints);
+    const facilityMenu: ContextEntry[] = [];
+    if (route.setDestination) facilityMenu.push({ label: menuWord("UI/Inflight/SetDestination", "Set Destination"), run: () => flow.setDestination(placeID) });
+    if (route.addWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/AddWaypoint", "Add Waypoint"), run: () => flow.addWaypoint(placeID) });
+    else if (route.removeWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/RemoveWaypoint", "Remove Waypoint"), run: () => flow.clearWaypoints(placeID) });
+    entries.push({ label: menuWord("UI/Industry/Facility", "Facility"), sub: facilityMenu });
+    if (sessionHasRole($station.online?.role, ROLE_GML)) {
+      entries.push(null,
+        { label: "GM: Complete Job", run: () => void run(() => flow.deliverIndustryJob(job.jobID)) },
+        { label: "GM: Cancel Job", run: () => void run(() => flow.cancelIndustryJob(job.jobID)) },
+        null,
+        { label: `jobID: ${job.jobID}`, run: () => { void navigator.clipboard?.writeText(String(job.jobID)).catch(() => {}); } });
+    }
+    jobMenu.open(x, y, entries);
+  }
   /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
   function jobsKeydown(event: KeyboardEvent): void {
     if (event.key !== "Enter" || !selectedReadyJobs.length) return;
@@ -1504,7 +1568,7 @@
             {@const sec = securityBySystem.get(job.solarSystemID)}
             {@const act = CLIENT_ACTIVITIES.find((a) => a.id === job.activity)}
             {@const jobJumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps}
-            <tr class:selected={selectedJobIDs.has(job.jobID)} data-job-row={job.jobID} onclick={(event) => selectJob(event, job.jobID)}>
+            <tr class:selected={selectedJobIDs.has(job.jobID)} data-job-row={job.jobID} onclick={(event) => selectJob(event, job.jobID)} oncontextmenu={(event) => void openJobMenu(event, job)}>
               <td class="ic"><img class="ind-status" alt="" src={`/client-res/ui/texture/classes/industry/status/${jobStatusIcon(job)}.png`} /></td>
               <td class="ind-job-state">
                 {#if st === "ready"}
