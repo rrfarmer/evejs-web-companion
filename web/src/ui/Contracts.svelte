@@ -818,6 +818,20 @@
     const percent = hp ? Math.trunc((item.damage! / hp) * 100) : 0;
     return percent > 0 ? listWord("UI/Contracts/ContractsService/PercentDamaged", `${percent}% damaged`, { percent }) : "";
   }
+  /**
+   * contractutils.GetCorpseName: a groupBiomass (14) item's name is its item's cfg.evelocations name; the single item
+   * draws it under the caption (corpseNameLabel), a list row in its tooltip (LoadItemTooltipPanel, one text line).
+   */
+  function corpseName(item: ContractItemRow): string {
+    void contractIconRev;
+    if (!item.itemID || contractIconFacts.get(item.typeID)?.groupID !== 14) return "";
+    return resolvedName($names.resolved, "evelocation", item.itemID, "");
+  }
+  $effect(() => {
+    void contractIconRev;
+    const corpses = ($contracts.detail?.items ?? []).filter((item) => item.itemID && contractIconFacts.get(item.typeID)?.groupID === 14);
+    if (corpses.length) flow.requestNames(corpses.map((item) => ({ kind: "evelocation" as const, id: item.itemID! })));
+  });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1599,6 +1613,7 @@
               {#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" />{/if}
               <div>
                 <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b><button type="button" class="contract-info" data-contract-info aria-label={listWord("UI/Commands/ShowInfo", "Show Info")} style="margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle" onclick={() => showInfo(item.copy ? { kind: "type", typeID: item.typeID, blueprintCopy: true } : { kind: "type", typeID: item.typeID })}><img src={CONTRACT_INFO_ICON} width="16" height="16" alt="" /></button></p>
+                {#if corpseName(item)}<p data-contract-corpse>{corpseName(item)}</p>{/if}
                 <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
                 <p data-contract-details>{#if damageText(item)}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{" "}{/if}{itemDetails(item, contractFinished)}</p>
               </div>
@@ -1616,7 +1631,7 @@
                 </thead>
                 <tbody>
                   {#each list.rows as { item, sublevel }, index (`${item.typeID}-${index}`)}
-                    <tr oncontextmenu={(e) => void openItemMenu(e, item)} data-contract-sublevel={sublevel}>
+                    <tr oncontextmenu={(e) => void openItemMenu(e, item)} data-contract-sublevel={sublevel} title={corpseName(item) || undefined}>
                       <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" style:padding-left={sublevel ? `${16 * sublevel}px` : undefined} data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
                       <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
                       <td>{groupNameOf(item.typeID)}</td>
