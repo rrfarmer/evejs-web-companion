@@ -461,6 +461,43 @@
    * 'max*' settings), read only while the advanced options are shown.
    */
   let excludeMultiple = $state(localStorage.getItem(searchPref + "excludemultiple") === "1");
+  /**
+   * The Sort Page By combo (contractsearch.py ConstructSortCombo 140 to 143, PopulateSortCombo 230 to 268, ComboChange 570
+   * to 573): Date Created oldest / newest first (SORT_ID 0), Time Left shortest / longest first (SORT_EXPIRED 2), then for a
+   * courier search Reward (8), Collateral (9) and Volume (10) lowest / highest first, else Price (1); its (sortBy, sortDir)
+   * kept per search type in 'contracts_search_sort_<type>' (10 or 3), at first (SORT_PRICE, 0) for buy & sell and the first
+   * option for a courier; read when a search is made.
+   */
+  const SORT_WORDS = ["UI/Contracts/ContractsSearch/SortPageBy", "UI/Contracts/ContractsSearch/OldestFirst", "UI/Contracts/ContractsSearch/NewestFirst",
+    "UI/Contracts/ContractsSearch/ShortestFirst", "UI/Contracts/ContractsSearch/LongestFirst", "UI/Contracts/ContractsSearch/LowerstFirst",
+    "UI/Contracts/ContractsSearch/HighestFirst", "UI/Contracts/ContractsSearch/DateCreatedOption", "UI/Contracts/ContractsSearch/TimeLeftOption",
+    "UI/Contracts/ContractsSearch/RewardOption", "UI/Contracts/ContractsSearch/CollateralOption", "UI/Contracts/ContractsSearch/VolumnOptions",
+    "UI/Contracts/ContractsSearch/PriceOption"];
+  $effect(() => { flow.requestWords(SORT_WORDS); });
+  const sortOptions = $derived.by(() => {
+    const w = (label: string, own: string) => titleWord(label) || own;
+    const oldest = w("UI/Contracts/ContractsSearch/OldestFirst", "oldest first"), newest = w("UI/Contracts/ContractsSearch/NewestFirst", "newest first");
+    const shortest = w("UI/Contracts/ContractsSearch/ShortestFirst", "shortest first"), longest = w("UI/Contracts/ContractsSearch/LongestFirst", "longest first");
+    const low = w("UI/Contracts/ContractsSearch/LowerstFirst", "lowest first"), high = w("UI/Contracts/ContractsSearch/HighestFirst", "highest first");
+    const o = (label: string, own: string, text: string, by: number, dir: number) => ({ text: titleWord(label, { text }) || `${own} (${text})`, value: `${by}:${dir}` });
+    const out = [o("UI/Contracts/ContractsSearch/DateCreatedOption", "Date Created", oldest, 0, 0), o("UI/Contracts/ContractsSearch/DateCreatedOption", "Date Created", newest, 0, 1),
+      o("UI/Contracts/ContractsSearch/TimeLeftOption", "Time Left", shortest, 2, 0), o("UI/Contracts/ContractsSearch/TimeLeftOption", "Time Left", longest, 2, 1)];
+    if (courier) out.push(o("UI/Contracts/ContractsSearch/RewardOption", "Reward", low, 8, 0), o("UI/Contracts/ContractsSearch/RewardOption", "Reward", high, 8, 1),
+      o("UI/Contracts/ContractsSearch/CollateralOption", "Collateral", low, 9, 0), o("UI/Contracts/ContractsSearch/CollateralOption", "Collateral", high, 9, 1),
+      o("UI/Contracts/ContractsSearch/VolumnOptions", "Volume", low, 10, 0), o("UI/Contracts/ContractsSearch/VolumnOptions", "Volume", high, 10, 1));
+    else out.push(o("UI/Contracts/ContractsSearch/PriceOption", "Price", low, 1, 0), o("UI/Contracts/ContractsSearch/PriceOption", "Price", high, 1, 1));
+    return out;
+  });
+  let sortChoiceRev = $state(0);
+  const sortChoice = $derived.by(() => {
+    void sortChoiceRev;
+    const stored = localStorage.getItem(searchPref + `sort_${courier ? 3 : 10}`);
+    return stored && sortOptions.some((o) => o.value === stored) ? stored : courier ? "0:0" : "1:0";
+  });
+  function setSortChoice(value: string): void {
+    localStorage.setItem(searchPref + `sort_${courier ? 3 : 10}`, value);
+    sortChoiceRev += 1;
+  }
   type CourierRange = { on: boolean; min: string; max: string };
   const readRange = (name: string): CourierRange => ({ on: localStorage.getItem(searchPref + `flt${name}_cbChecked`) !== "0",
     min: localStorage.getItem(searchPref + `min${name.toLowerCase()}`) ?? "", max: localStorage.getItem(searchPref + `max${name.toLowerCase()}`) ?? "" });
@@ -818,6 +855,7 @@
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
           itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
           excludeMultiple: advanced && !courier ? excludeMultiple : false,
+          sortBy: Number(sortChoice.split(":")[0]), sortDir: Number(sortChoice.split(":")[1]),
           minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,
           minCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "min", true) : null, maxCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "max", true) : null,
           minVolume: advanced && courier ? rangeValue(courierRanges.Volume, "min", false) : null, maxVolume: advanced && courier ? rangeValue(courierRanges.Volume, "max", false) : null });
@@ -2723,6 +2761,11 @@
         <button type="submit" class="con-search-btn" disabled={busy || searching || placeBusy || startPicker || itemLookupBusy}>{titleWord("UI/Contracts/ContractsSearch/buttonSearch") || "Search"}</button>
       </form>
       <div class="con-search-right">
+        <label class="con-search-sort" style="display: flex; align-items: center; gap: 6px; justify-content: flex-end; font-size: 11px">{titleWord("UI/Contracts/ContractsSearch/SortPageBy") || "Sort Page By"}
+          <select data-contract-search-sortby style="width: 160px" value={sortChoice} onchange={(event) => setSortChoice(event.currentTarget.value)}>
+            {#each sortOptions as o (o.value)}<option value={o.value}>{o.text}</option>{/each}
+          </select>
+        </label>
         <p class="con-found">
           {#if searching}Searching for contracts…
           {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFound.numFound }) || `${searchFound.numFound} contracts found`}{#if searchFilteredOut}<span data-contract-filtered-out={searchFilteredOut}>{titleWord("UI/Contracts/ContractsSearch/ContractsFilteredOut", { numFilteredOut: searchFilteredOut }) || `(${searchFilteredOut} filtered out)`}</span>{/if}

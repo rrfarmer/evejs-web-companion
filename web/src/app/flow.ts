@@ -3987,6 +3987,9 @@ export interface AppFlow {
     readonly excludeTrade?: boolean | null;
     /** labelExcludeMultipleItems (contractsearch.py 465, 1347); a courier search's Reward, Collateral (ISK) and Volume (m³) ranges (1208 to 1234). */
     readonly excludeMultiple?: boolean | null;
+    /** The Sort Page By combo's (sortBy, sortDir) - contractscommon SORT_*; the page's default is the client's (SORT_PRICE or SORT_ID, 0). */
+    readonly sortBy?: number | null;
+    readonly sortDir?: number | null;
     readonly minReward?: number | null;
     readonly maxReward?: number | null;
     readonly minCollateral?: number | null;
@@ -28018,6 +28021,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
     availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null, excludeMultiple = false,
     minReward = null, maxReward = null, minCollateral = null, maxCollateral = null, minVolume = null, maxVolume = null,
+    sortBy = null, sortDir = null,
   }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
@@ -28045,8 +28049,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       availability,
       description: null,
       searchHint: courier ? null : searchHint,
-      sortBy: courier ? 0 : 1,
-      sortDir: 0,
+      sortBy: sortBy ?? (courier ? 0 : 1),
+      sortDir: sortDir ?? 0,
       startNum: 0,
     });
     const decoded = decodeContractSearchEntries(answered);
