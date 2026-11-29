@@ -404,7 +404,9 @@ function createShipOperations({ journal, reviews, reserve, release, assertWritab
         }
         if (!positive(move.itemID) || !positive(move.quantity)) fail("INVALID_TRANSFER");
         if (adapter.checkShipAction) {
-          await adapter.checkShipAction({ kind, move }, read, lease);
+          // The check returns what it just read; that becomes the action's before-state.
+          read = await adapter.checkShipAction({ kind, move }, read, lease);
+          scope(row, read);
         } else {
           // Adapters with the original readShip contract verify the full pre-action state.
           read = await readCurrentShip();

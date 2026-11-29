@@ -22,7 +22,7 @@ function fixture(hull = null) {
   };
   const state = { writes: [], date: "100", stock: 4000, aboard: 3200, take: true, query: true, incomplete: false,
     providerCalls: [], sourceReads: [], failAfter: false, duplicateFit: false, heldFittingCalls: [], heldFittingError: null,
-    assembled: [], shipRows: [], shipActions: [], fitted: [], rpc: [] };
+    assembled: [], shipRows: [], shipActions: [], fitted: [], rpc: [], hangarExtra: [] };
   const fitItems = hull?.fitItems ?? (hull ? [[2, 27, 1], [7, 92, 1], [3, 27, 1], ...(hull.subsystem ? [[8, 125, 1]] : []), ...(hull.spares ? [[3, 5, hull.spares]] : []), ...(hull.drones ? [[5, 87, hull.drones]] : [])]
     : [[2, 27, 1], [3, 5, 5000]]);
   const library = owner => { const fit = id => [id, wireObject({ fittingID: id, ownerID: owner, shipTypeID: hull?.typeID ?? 1,
@@ -59,7 +59,7 @@ function fixture(hull = null) {
     if (key === "ship") return [row(70, 2, 1, 50, 27, 10, 1), row(90, 3, state.aboard, 50, 5), row(91, 6, 7, 50, 5)]
       .filter(r => flag === undefined || r.flagID === flag);
     if (key === "hangar") return [row(50, 1, 1, 60, 4, 10, 1), row(300, 4, -1, 60, 4, 10, 1),
-      ...(state.stock ? [row(100, 3, state.stock, 60, 4)] : []), ...state.assembled];
+      ...(state.stock ? [row(100, 3, state.stock, 60, 4)] : []), ...state.assembled, ...state.hangarExtra];
     if (key === "corp") return [...(state.stock ? [row(100, 3, state.stock, 777, divisionFlag, 30)] : []), ...provisionStock];
     if (key === "container") return state.stock ? [row(100, 3, state.stock, 300, 0)] : [];
     throw new Error(`unexpected inventory ${key}`);
@@ -246,6 +246,25 @@ test("an ambiguous change to the exact corporate stack blocks fitting without re
   assert.equal((await f.invoke("reconcile", { operationID: review.reviewID })).state, "BLOCKED");
   assert.equal((await f.invoke("provision-ship", request)).state, "BLOCKED");
   assert.deepEqual(f.state.fitted.map(r => r.flagID), [11, 12]);
+});
+
+test("an unrelated personal hangar change between steps is refused before the next move is sent", async () => {
+  const f = fixture(bestower), review = await f.invoke("ship-review", f.input);
+  // The first hangar read after the withdrawal is the step's own readback; the
+  // second is the check before assembly. The pilot's hangar changes in between.
+  let hangarReads = 0;
+  f.state.beforeInventoryRead = (method, _args, spec) => {
+    if (method !== "List" || spec.key !== "hangar" || !f.state.shipActions.includes("withdraw hull")) return;
+    if (++hangarReads === 2) f.state.hangarExtra.push({ itemID: 160, typeID: 4, quantity: 3, locationID: 60, flagID: 4, ownerID: 10, singleton: 0 });
+  };
+  await assert.rejects(f.invoke("provision-ship", { ...review, confirm: true }), { code: "PROVISIONING_STATE_CHANGED" });
+  assert.deepEqual(f.state.shipActions, ["withdraw hull"]);
+  const row = f.engine.journal.get(review.reviewID);
+  assert.equal(row.reason, "PROVISIONING_STATE_CHANGED");
+  assert.deepEqual(row.actions.map(a => [a.kind, a.state]), [["WITHDRAW_HULL", "VERIFIED"]]);
+  // Nothing was sent unproven, so once the hangar is back as it was the run reconciles to READY.
+  f.state.beforeInventoryRead = null; f.state.hangarExtra.length = 0;
+  assert.equal((await f.invoke("reconcile", { operationID: review.reviewID })).state, "READY");
 });
 
 for (const change of ["source", "slot", "roles"]) test(`fitting refuses changed ${change} before dispatch`, async () => {
