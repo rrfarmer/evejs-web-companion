@@ -94,6 +94,8 @@ export const MAP_COLOR_MODES = {
   sovchange: { label: "UI/Map/MapPallet/cbStarsByRecientSovChanges", fallback: "Recent Sovereignty Changes", group: null },
   sovgain: { label: "UI/Map/MapPallet/cbStarsBySovGain", fallback: "Sovereignty Gain", group: null },
   sovloss: { label: "UI/Map/MapPallet/cbStarsBySovLoss", fallback: "Sovereignty Loss", group: null },
+  // MapFilterSovStandings (STARMODE_SOV_STANDINGS): each known system by the standings toward its faction
+  sovstandings: { label: "UI/Map/MapPallet/cbStarsByStandings", fallback: "Standings", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -534,6 +536,27 @@ ENTRY_LEGENDS.sovchange = [{ label: "UI/Map/StarModeHandler/sovereigntySovChange
 ENTRY_LEGENDS.sovgain = [{ label: "", fallback: "", rgb: NEG_NEU_POS_3RANGE[2] }];
 ENTRY_LEGENDS.sovloss = [{ label: "", fallback: "", rgb: NEG_NEU_POS_3RANGE[0] }];
 
+/** mapFilterConst COLOR_STANDINGS_GOOD, NEUTRAL and BAD (their rgb). */
+export const COLOR_STANDINGS_GOOD = [0, 1, 0] as const, COLOR_STANDINGS_NEUTRAL = [0.25, 0.25, 0.25] as const, COLOR_STANDINGS_BAD = [1, 0, 0] as const;
+
+/**
+ * starMapSvc.GetColorByStandings: good for the session's own alliance; else the highest of the pilot's, its corporation's
+ * and its alliance's contact standings toward the faction that is not nought, good above nought, bad below, neutral at none.
+ */
+export function standingsColor(factionID: number, allianceID: number | null, standings: readonly (ReadonlyMap<number, number>)[]): readonly [number, number, number] {
+  if (allianceID !== null && factionID === allianceID) return COLOR_STANDINGS_GOOD;
+  const set = standings.map((map) => map.get(factionID) ?? 0).filter((value) => value !== 0);
+  const standing = set.length ? Math.max(...set) : 0;
+  return standing === 0 ? COLOR_STANDINGS_NEUTRAL : standing > 0 ? COLOR_STANDINGS_GOOD : COLOR_STANDINGS_BAD;
+}
+
+// MapFilterSovStandings.GetLegend: good, neutral, bad standings
+ENTRY_LEGENDS.sovstandings = [
+  { label: "UI/Map/StarModeHandler/factionGoodStandings", fallback: "Good standings", rgb: COLOR_STANDINGS_GOOD },
+  { label: "UI/Map/StarModeHandler/factionNeutralStandings", fallback: "Neutral standings", rgb: COLOR_STANDINGS_NEUTRAL },
+  { label: "UI/Map/StarModeHandler/factionBadStandings", fallback: "Bad standings", rgb: COLOR_STANDINGS_BAD },
+];
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -569,7 +592,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

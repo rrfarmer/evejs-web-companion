@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, SOV_CHANGE_MODES, bountyActivities, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25616,6 +25616,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return systemID === null ? [] : [{ systemID, ownerID: id(row.ownerID), oldOwnerID: id(row.oldOwnerID), stationID: id(row.stationID) }];
       });
       return { systems: sovChangeActivities(rows, sovMode), homeSystemID: null };
+    }
+    // MapFilterSovStandings: every known-space system at STAR_SIZE_FACTOR_STANDARD in GetColorByStandings of its faction
+    // (none: COLOR_STANDINGS_NEUTRAL), from the address book's contacts (charMgr, corporation, alliance contact lists)
+    if (mode === "sovstandings") {
+      const online = store.station.get().online;
+      const corporationID = online?.corporationID ?? null, allianceID = online?.allianceID ?? null;
+      const none = (): Map<number, number> => new Map();
+      const [map, personal, corporate, alliance] = await Promise.all([
+        starMapLoading ??= api.loadStarMap(callOptions).catch((error) => { starMapLoading = null; throw error; }),
+        bridgeAsk("charMgr", "GetContactList", []).then((answer) => new Map(addressBookOf(answer).contacts.map((contact) => [contact.contactID, contact.relationshipID] as const)), none),
+        corporationID === null || isNpcOwnerCorporation(corporationID) ? none() : bridgeAsk("corpRegistry", "GetCorporateContacts", []).then(relationshipsOf, none),
+        allianceID === null ? none() : bridgeAsk("allianceRegistry", "GetAllianceContacts", []).then(relationshipsOf, none),
+      ]);
+      const systems = map.systems.filter(([id]) => isKnownSpaceSystem(id)).map(([systemID, , , , factionID]) => ({ systemID, count: 1,
+        entry: { size: 0.5, rgb: factionID ? standingsColor(factionID, allianceID, [personal, corporate, alliance]) : COLOR_STANDINGS_NEUTRAL } }));
+      return { systems, homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
