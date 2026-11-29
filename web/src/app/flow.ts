@@ -3897,6 +3897,13 @@ export interface AppFlow {
   /** searchOld.Search(text, groupCharacter, categoryOwner, hideNPC=1): pilots and corporations (QuickQuery [2, 3], partial terms), each named. */
   searchPlayerOwners(text: string, matchBy?: number): Promise<readonly { readonly id: number; readonly name: string }[]>;
   /** contracts.NumOutstandingContracts: contractProxy.NumOutstandingContracts()'s KeyVal (the pilot's outstanding contracts, outside and within its corporation). */
+  /** The create contract window's station combo: charMgr.ListStations (invCache ListStations), each station with its item count. */
+  contractStations(): Promise<readonly { readonly stationID: number; readonly itemCount: number }[]>;
+  /**
+   * contracts.GetItemsInDockableLocation(locationID, forCorp): contractProxy's set of the pilot's items there (each packed
+   * row's fields), with each type's volume and packaged volume.
+   */
+  contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
@@ -27505,6 +27512,33 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  async function contractStations(): Promise<readonly { readonly stationID: number; readonly itemCount: number }[]> {
+    const read = await readAssetStations(bridgeAsk);
+    return read.stations.map((station) => ({ stationID: station.stationID, itemCount: station.itemCount }));
+  }
+
+  // GetItemsInDockableLocation answers a __builtin__.set (objectex1) whose first argument is the list of packed rows.
+  // GetItemVolume: an assembled (singleton) item its type's volume, a stack its packaged volume times the stack.
+  async function contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]> {
+    const answer = await bridgeAsk("contractProxy", "GetItemsInDockableLocation", [locationID, false]);
+    const header = (answer as { header?: JsonValue[] } | null)?.header;
+    const args = Array.isArray(header) ? header[1] : null;
+    const list = Array.isArray(args) ? args[0] : null;
+    const items = isListValue(list) ? list.items : Array.isArray(list) ? list : [];
+    const rows = items.flatMap((row) => {
+      const f = (row as { fields?: Record<string, JsonValue> } | null)?.fields;
+      if (!f) return [];
+      const n = (key: string) => Number(f[key] ?? 0) || 0;
+      return n("itemID") > 0 ? [{ itemID: n("itemID"), typeID: n("typeID"), flagID: n("flagID"), groupID: n("groupID"), categoryID: n("categoryID"), stacksize: n("stacksize"), singleton: n("singleton") }] : [];
+    });
+    const types = [...new Set(rows.map((row) => row.typeID))];
+    const known = types.length ? await api.loadTypeVolumes(types, callOptions).catch(() => null) : null;
+    return rows.map((row) => {
+      const volume = known?.volumes[row.typeID] ?? null, packaged = known?.packaged[row.typeID] ?? volume;
+      return { ...row, volume: row.singleton ? volume : packaged === null ? null : packaged * row.stacksize };
+    });
+  }
+
   async function numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }> {
     const answer = await bridgeAsk("contractProxy", "NumOutstandingContracts", []);
     const n = (key: string) => Number(readKeyVal(answer, key) ?? 0) || 0;
@@ -43445,6 +43479,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     searchCharacters,
     searchPlayerOwners,
     numOutstandingContracts,
+    contractStations,
+    contractItemsAt,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,

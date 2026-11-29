@@ -3014,6 +3014,7 @@ const RETAIL_CALLS = Object.freeze({
     },
   }),
   "contractProxy.GetLoginInfo": same(`${CONTRACTS_SVC}:191`, "GetContractProxySvc().GetLoginInfo(), no arguments. The client asks once, when its notifications are ready, for the Neocom's blink; the game port keeps that answer for the session (pilots.js KEPT_UNTIL_CHANGED), and the page's contracts panel is answered from it."),
+  "contractProxy.GetItemsInDockableLocation": same(`${CONTRACTS_SVC}:720`, "GetContractProxySvc().GetItemsInDockableLocation(stationID, forCorp): the create contract window's second step (createContractWnd WriteSelectItems), the items of the chosen station's hangar; asked each time the step is drawn."),
   "contractProxy.NumOutstandingContracts": same(`${CONTRACTS_SVC}:691`, "GetContractProxySvc().NumOutstandingContracts(), no arguments: the create contract window's limits line (createContractWnd GetNumContractsAndLimits, WriteNumContractsAndLimitsLazy), asked once per window."),
   "contractProxy.GetMyExpiredContractList": same(`${CONTRACTS_SVC}:748`, "ProxySvc('contractProxy').GetMyExpiredContractList(False), and (True) for the corporation's straight after: the client asks the two together and keeps them."),
   "contractProxy.GetContractListForOwner": Object.freeze({

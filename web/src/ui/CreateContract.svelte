@@ -10,6 +10,8 @@
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { typeIconUrl } from "./typeIcons.ts";
+  import { resolvedName } from "../store/names.ts";
 
   let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -18,6 +20,10 @@
   const station = store.station;
   // svelte-ignore state_referenced_locally
   const pilotSkills = store.skills;
+  // svelte-ignore state_referenced_locally
+  const names = store.names;
+  // svelte-ignore state_referenced_locally
+  const flight = store.flight;
 
   const WORD = {
     pageOfTotal: "UI/Contracts/ContractsService/PageOfTotal", selectType: "UI/Contracts/ContractsWindow/SelectContractType",
@@ -34,11 +40,16 @@
     maxReached: "UI/Contracts/ContractsService/UserErrorMaxContractsReached", increaseSkill: "UI/Contracts/ContractsService/IncreaseSkillInfo",
     noneFound: "UI/Search/NoGroupFoundWith", manyFound: "UI/Search/ManyGroupsFoundWith", selection: "UI/Search/GenericSelection",
     owner: "UI/Common/Owner", owners: "UI/Common/Owners",
+    selectStation: "UI/Contracts/ContractsWindow/SelectStationToGetItems", itemsInStation: "UI/Contracts/ContractsService/ItemsInStation",
+    numberOfWithVolume: "UI/Contracts/ContractsService/NumberOfWithVolume", type: "UI/Common/Type", qty: "UI/Inventory/ItemQuantityShort",
+    volume: "UI/Common/Volume", details: "UI/Common/Details", noItems: "UI/Contracts/ContractsWindow/NoItemsFound",
+    gettingItems: "UI/Contracts/ContractsWindow/GettingItems", pickStation: "UI/Search/SelectStation",
+    selectAll: "UI/Common/SelectAll", deselectAll: "UI/Common/DeselectAll",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
   const word = (key: string, fallback: string, values: Record<string, string | number> = {}): string =>
-    plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: () => "" })) || fallback;
+    plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) || fallback;
 
   // const.conTypeItemExchange 1, conTypeAuction 2, conTypeCourier 3; the options in BuildPage0's order.
   const TYPES = [[2, WORD.auction, "Auction"], [3, WORD.courier, "Courier"], [1, WORD.itemExchange, "Item Exchange"]] as const;
@@ -87,6 +98,61 @@
     return l ? word(WORD.display, `Outstanding contracts: ${l.n} / ${l.max}`, { numContracts: l.n, maxContracts: l.max })
       : word(WORD.unknown, "Outstanding contracts: unknown");
   });
+
+  /**
+   * The second step (WriteSelectItems, the pilot's own - not for the corporation): the station combo (its title
+   * SelectStationToGetItems at 0, then ListStations by lowered name, each ItemsInStation with its item count, one less
+   * at the station the pilot is docked in), the session's station chosen at first; the items there
+   * (GetItemsInDockableLocation: the active ship left out, a ship's or a container's own name as its Details), each with
+   * its checkbox (ContractItemSelect), the Type / Qty / Volume / Details columns and the select-all checkbox (SelectAll /
+   * DeselectAll); under them NumberOfWithVolume of the chosen items, in red past MAX_NUM_ITEMS 500. A station change
+   * forgets the chosen items (OnComboChange). Not here: FinishStep1 (Next stays disabled on this step).
+   */
+  type PickItem = Awaited<ReturnType<AppFlow["contractItemsAt"]>>[number];
+  let stations = $state.raw<readonly { stationID: number; itemCount: number }[] | null>(null);
+  // svelte-ignore state_referenced_locally
+  let startStation = $state<number>($flight.status?.stationID ?? $flight.status?.structureID ?? 0);
+  let items = $state.raw<readonly PickItem[] | null>(null);
+  let chosen = $state.raw<ReadonlySet<number>>(new Set());
+  let itemsError = $state("");
+  const here = $derived($flight.status?.stationID ?? $flight.status?.structureID ?? null);
+  const shipID = $derived($flight.status?.shipID ?? null);
+  const nameOf = (kind: "evelocation" | "type", id: number, own: string) => resolvedName($names.resolved, kind, id, own);
+  $effect(() => {
+    if (page !== 1 || stations !== null) return;
+    void flow.contractStations().then((rows) => {
+      stations = rows;
+      flow.requestNames(rows.map((row) => ({ kind: "evelocation" as const, id: row.stationID })));
+    }).catch(() => { stations = []; });
+  });
+  $effect(() => {
+    if (page !== 1) return;
+    const station = startStation;
+    items = null;
+    itemsError = "";
+    if (!station) return;
+    void flow.contractItemsAt(station).then((rows) => {
+      if (station !== startStation) return;
+      items = rows;
+      flow.requestNames([...new Set(rows.map((row) => row.typeID))].map((id) => ({ kind: "type" as const, id })));
+      flow.requestNames(rows.filter((row) => row.singleton && (row.categoryID === 6 || [12, 340, 448, 649].includes(row.groupID))).map((row) => ({ kind: "evelocation" as const, id: row.itemID })));
+    }).catch((cause) => { if (station === startStation) itemsError = cause instanceof Error ? cause.message : String(cause); });
+  });
+  const stationOptions = $derived(([...(stations ?? [])]
+    .map((row) => ({ id: row.stationID, name: nameOf("evelocation", row.stationID, String(row.stationID)), count: row.stationID === here ? row.itemCount - 1 : row.itemCount }))
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))));
+  const shownItems = $derived((items ?? []).filter((item) => item.itemID !== shipID));
+  const chosenItems = $derived(shownItems.filter((item) => chosen.has(item.itemID)));
+  const chosenVolume = $derived(chosenItems.reduce((sum, item) => sum + (item.volume ?? 0), 0));
+  function itemDetails(item: PickItem): string {
+    const isContainer = [12, 340, 448, 649].includes(item.groupID) && item.singleton;
+    return item.categoryID === 6 || isContainer ? nameOf("evelocation", item.itemID, "") : "";
+  }
+  function toggleItem(itemID: number, on: boolean): void {
+    const next = new Set(chosen);
+    if (on) next.add(itemID); else next.delete(itemID);
+    chosen = next;
+  }
 
   function info(text: string): void {
     flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", text]] }, text);
@@ -186,6 +252,45 @@
       {/if}
       <p class="cc-limits" data-create-contract-limits>{limitText}</p>
     </form>
+  {:else if page === 1}
+    <div class="cc-form" data-create-contract-pick>
+      <select data-create-contract-station value={startStation} onchange={(event) => { startStation = Number(event.currentTarget.value); chosen = new Set(); }}>
+        <option value={0}>{word(WORD.selectStation, "Select station to get items from")}</option>
+        {#each stationOptions as option (option.id)}
+          <option value={option.id}>{word(WORD.itemsInStation, `${option.name} (${option.count})`, { station: option.id, numItems: option.count })}</option>
+        {/each}
+      </select>
+      <table class="cc-items" data-create-contract-items>
+        <thead><tr>
+          <th>{#if shownItems.length}<input type="checkbox" data-create-contract-select-all checked={shownItems.length > 0 && chosenItems.length === shownItems.length}
+            title={chosenItems.length === shownItems.length ? word(WORD.deselectAll, "Deselect All") : word(WORD.selectAll, "Select All")}
+            onchange={(event) => { chosen = event.currentTarget.checked ? new Set(shownItems.map((item) => item.itemID)) : new Set(); }} />{/if}</th>
+          <th>{word(WORD.type, "Type")}</th><th>{word(WORD.qty, "Qty")}</th><th>{word(WORD.volume, "Volume")}</th><th>{word(WORD.details, "Details")}</th>
+        </tr></thead>
+        <tbody>
+          {#each shownItems as item (item.itemID)}
+            <tr data-create-contract-item={item.itemID}>
+              <td><input type="checkbox" checked={chosen.has(item.itemID)} onchange={(event) => toggleItem(item.itemID, event.currentTarget.checked)} /></td>
+              <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
+              <td class="num">{item.stacksize.toLocaleString("en-US")}</td>
+              <td class="num">{item.volume === null ? "" : item.volume.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
+              <td>{itemDetails(item)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      {#if !startStation}
+        <p class="cc-hint">{word(WORD.pickStation, "Select a station")}</p>
+      {:else if itemsError}
+        <p class="cc-hint">{itemsError}</p>
+      {:else if items === null}
+        <p class="cc-hint">{word(WORD.gettingItems, "Getting items...")}</p>
+      {:else if !shownItems.length}
+        <p class="cc-hint">{word(WORD.noItems, "No items found")}</p>
+      {/if}
+      <p class="cc-volume" data-create-contract-volume style={chosenItems.length > 500 ? "color: red" : undefined}>
+        {word(WORD.numberOfWithVolume, `${chosenItems.length} items, ${chosenVolume} m³`, { number: chosenItems.length, volume: chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 }) })}</p>
+    </div>
   {/if}
   <footer class="cc-buttons">
     <button type="button" data-create-contract-button="cancel" onclick={() => onClose?.()}>{word(WORD.cancel, "Cancel")}</button>
@@ -208,5 +313,11 @@
   .cc-form hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); width: 100%; }
   .cc-limits { margin-top: auto; padding: 0 6px 8px; font-size: 10px; color: #999999; }
   .cc-buttons { display: flex; justify-content: center; gap: 6px; padding: 6px 0; }
+  .cc-items { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .cc-items th { text-align: left; font-weight: normal; opacity: 0.7; }
+  .cc-items td img { vertical-align: middle; margin-right: 4px; }
+  .cc-items .num { text-align: right; }
+  .cc-hint { opacity: 0.6; text-align: center; }
+  .cc-volume { margin-top: auto; text-align: right; padding: 0 6px; }
   .cc-buttons button { min-width: 84px; }
 </style>
