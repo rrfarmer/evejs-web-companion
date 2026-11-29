@@ -1084,6 +1084,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
       // own line where there is one, then incursionStageing for a staging system, else incursionPraticipant
       // GetColorAndHintForIncursionSystemGm: the distribution's name on its own line, then the client's own English
       // word for the scene type (Staging, Vanguard, Assault, HeadQuarters, Incursion Spread, Incursion Final Encounter)
+      // BaseMapFilter.GetHintAffected: the system's number of sites
+      if (mode === "icebeltsgm" || mode === "oreanomaliesgm" || mode === "anomaliesgm" || mode === "signaturesgm") return String(row.count);
       if (mode === "incursiongm") {
         if (row.nameID !== undefined) session.flow.requestWords([`#${row.nameID}`]);
         const distributionName = row.nameID === undefined ? "" : word(`#${row.nameID}`, "");

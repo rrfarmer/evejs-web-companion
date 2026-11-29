@@ -127,6 +127,13 @@ export const MAP_COLOR_MODES = {
   incursion: { label: "UI/Map/MapPallet/cbStarsIncursion", fallback: "Sansha Incursions", group: null },
   // STARMODE_INCURSIONGM (51, the GM category): mapViewColorHandler.ColorStarsByIncursionsGM over map.GetSystemsInIncursions
   incursiongm: { label: "UI/Map/MapPallet/cbStarsIncursionGM", fallback: "Incursions GM", group: null },
+  // The GM category's site filters (BaseMapFilterAnalog; name_unlocalized, no label): MapFilterIceBelts (STARMODE_ICEBELTS 100),
+  // MapFilterAsteroidBelts (STARMODE_ASTEROIDBELTS 101), MapFilterSignatures (STARMODE_SIGNATURES 102), MapFilterAnomalies
+  // (STARMODE_ANOMALIES 103)
+  icebeltsgm: { label: "", fallback: "Ice Belts GM", group: null },
+  oreanomaliesgm: { label: "", fallback: "Ore Anomalies GM", group: null },
+  signaturesgm: { label: "", fallback: "Signatures GM", group: null },
+  anomaliesgm: { label: "", fallback: "Anomalies GM", group: null },
   // MapFilterMyCorpMembers (STARMODE_FRIENDS_CORP): map.GetMyExtraMapInfo, members by system, a heatmap
   corpmembers: { label: "UI/Map/MapPallet/cbStarsCorpMembers", fallback: "My Corp Members", group: null },
   // MapFilterMyFleetMembers (STARMODE_FRIENDS_FLEET): the fleet composition by system
@@ -576,6 +583,23 @@ export function incursionGmEntry(sceneType: number): { readonly size: number; re
   if (sceneType === 12) return { size: 0.5, rgb: COLOR_PURPLE, word: "Incursion Final Encounter" };
   return null;
 }
+/** The GM site filters' colours: MapFilterIceBelts Color.AQUA, MapFilterAsteroidBelts and MapFilterAnomalies Color.GREEN,
+ * MapFilterSignatures BaseMapFilter's Color.RED (carbonui/util/color.py). */
+export const GM_SITE_COLORS = { icebeltsgm: [0, 1, 1], oreanomaliesgm: [0, 0.5, 0], anomaliesgm: [0, 0.5, 0], signaturesgm: [1, 0, 0] } as const;
+/**
+ * BaseMapFilterAnalog: a system with n sites at STAR_SIZE_AFFECTED x n ** 0.5 (a size factor over STAR_SIZE_AFFECTED 60),
+ * in the filter's colour with its brightness (HSV value) set to 0.5 + 0.5 x min(1, 0.5 x n) (Color.SetBrightness); the
+ * amount and the hint (BaseMapFilter.GetHintAffected, str(GetNumInstances)) n. A system with no site is not affected.
+ */
+export function gmSiteActivities(counts: ReadonlyMap<number, number>, rgb: readonly [number, number, number]): StarMapActivity[] {
+  const top = Math.max(...rgb);
+  return [...counts].flatMap(([systemID, n]) => {
+    if (!(n > 0)) return [];
+    const brightness = 0.5 + 0.5 * Math.min(1, 0.5 * n);
+    const lit = rgb.map((c) => (top > 0 ? (c / top) * brightness : brightness)) as unknown as [number, number, number];
+    return [{ systemID, count: n, entry: { size: Math.sqrt(n), rgb: lit } }];
+  });
+}
 // ColorStarsByIncursionsGM's legend: staging, vanguard, assault and HQ by their labels, staging again in white, and its
 // two English entries
 ENTRY_LEGENDS.incursiongm = [
@@ -1012,7 +1036,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "incursiongm", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "orelow", "oremid", "orehigh", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "incursiongm", "icebeltsgm", "oreanomaliesgm", "signaturesgm", "anomaliesgm", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "orelow", "oremid", "orehigh", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
