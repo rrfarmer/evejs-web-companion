@@ -367,6 +367,12 @@
     notice = "";
     try { await redeemDaily(goals); await refreshDaily(); } finally { busy = false; }
   }
+  const FREELANCE_BOARD_NOTICES = new Set(["CreatedNotice", "CompletedNotice", "ClosedNotice", "ExpiredNotice", "ProgressedNotice",
+    "ParticipantAddedNotice", "ParticipantRemovedNotice", "ParticipantContributedNotice", "ParticipantRewardRedeemedNotice", "ParticipantKickedNotice"]
+    .map((name) => `eve_public.freelance.project.api.${name}`));
+  const CORPORATION_GOAL_NOTICES = new Set(["eve_public.goal.api.CreatedNotice", "eve_public.goal.api.ClosedNotice", "eve_public.goal.api.DeletedNotice",
+    "eve_public.goal.api.CompletedNotice", "eve_public.goal.api.ProgressedNotice", "eve_public.corporationgoal.api.ExpiredNotice"]);
+  let boardRefreshTimer: ReturnType<typeof setTimeout> | undefined, goalsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   async function load(): Promise<void> {
     void flow.agencySeason().then(s => { seasonVisible = s !== null; }, () => { seasonVisible = false; });
     if (missionsAvailable) void flow.loadJournal().catch(() => {});
@@ -411,12 +417,24 @@
         completedPage = { operation: operationOpen, name: operationName(operationOpen), characterID };
       }
       if (mercenaryDenNotice(next.typeName, next.payload)?.operations) operationsRevision++;
+      // freelanceprojects/client/listener.py: the project notices the repository takes (a created project added to
+      // the managed storage, a completed, closed or expired one's state and storages changed, progress and
+      // participants counted); the board is read again (several notices of one change in one read)
+      if (FREELANCE_BOARD_NOTICES.has(next.typeName)) {
+        clearTimeout(boardRefreshTimer);
+        boardRefreshTimer = setTimeout(() => { void flow.freelanceBoard().then((b) => { board = b; }).catch(() => {}); }, 100);
+      }
+      // the corporation projects' notices (goal created, closed, deleted, completed, progressed, expired): read again
+      if (CORPORATION_GOAL_NOTICES.has(next.typeName)) {
+        clearTimeout(goalsRefreshTimer);
+        goalsRefreshTimer = setTimeout(() => { void flow.corporationGoals(null).then((g) => { goals = g; }).catch(() => {}); }, 100);
+      }
       if (!DAILY_GOAL_NOTICES.has(next.typeName)) return;
       // Two daily completions can also progress the bonus and all eight milestones in one burst.
       clearTimeout(dailyRefreshTimer);
       dailyRefreshTimer = setTimeout(() => void refreshDaily(), 50);
     });
-    return () => { stop(); clearTimeout(dailyRefreshTimer); ++dailyRead; };
+    return () => { stop(); clearTimeout(dailyRefreshTimer); clearTimeout(boardRefreshTimer); clearTimeout(goalsRefreshTimer); ++dailyRead; };
   });
   const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
   // PlayerRelevanceProfile: settings.char.ui opportunitiesRelevanceProfile (here the page's storage, per character;
