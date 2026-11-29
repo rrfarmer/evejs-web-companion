@@ -16,7 +16,10 @@
   // part and red (1, 0, 0, 0.75) over the red, left = W - round(W x d) across the bar) moving right where the influence
   // rose (MoveRight, d = 2 - delta) and left where it fell (MoveLeft, d = delta); the first value is set without it
   // (ConstructNormal). The client's minute thread passes False and OnInfluenceUpdate old < new; here the direction is
-  // the change's own. Not here: the incursion chat, sounds and the system environment.
+  // the change's own. incursionSvc.SetIncursion (OnTaleData, the incursion's data for the system entered) sends
+  // GetSoundUrlByKey('enterSystem'): sound 10005, soundIDs' wwiseEvent worldobject_sansha_system_enter_play, once per
+  // tale and system here. Not here: the incursion chat, the hangar, station and asteroid belt sounds (10004, 10007,
+  // 10003: sound locators in the scenes) and the system environment.
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -25,6 +28,7 @@
   import { clientTexture } from "../play/window.ts";
   import { openIncursionReport } from "./journalRequests.ts";
   import { untrack } from "svelte";
+  import { playUiEvent } from "../play/uiAudio.ts";
   let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -81,6 +85,21 @@
     });
   });
   $effect(() => () => { if (animation) clearInterval(animation); });
+  let soundFor: string | null = null;
+  let lastSound: { taleID: number; at: number } | null = null;
+  $effect(() => {
+    const key = data ? `${data.taleID}:${systemID}` : null;
+    const taleID = data?.taleID ?? null;
+    untrack(() => {
+      // the place flips for a moment while a jump lands (the flight status not yet read, the station's system): one
+      // entry, one sound - the same tale is not sounded again within 10 s
+      if (key && key !== soundFor && taleID !== null && !(lastSound && lastSound.taleID === taleID && Date.now() - lastSound.at < 10_000)) {
+        void playUiEvent("worldobject_sansha_system_enter_play");
+        lastSound = { taleID, at: Date.now() };
+      }
+      soundFor = key;
+    });
+  });
   const arrowLeft = (offset: number) => (arrows ? -offset + barWidth - Math.round(barWidth * arrows.d) : 0);
   const arrowTexture = $derived(clientTexture(`res:/ui/texture/classes/InfluenceBar/${arrows?.right ? "influenceBarPositive" : "influenceBarNegative"}.png`));
 </script>
