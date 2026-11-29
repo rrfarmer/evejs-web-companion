@@ -46,6 +46,8 @@
   // R27 — the shared item icon: one cached picture per thing, falling back
   // to a name-derived tile whenever the icon cache has no entry (or no cache).
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import MarketPriceHistory from "./MarketPriceHistory.svelte";
   import ShipTraits from "./ShipTraits.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -1935,7 +1937,28 @@
    * (Browse / Quickbar, the search, the tree) at the left, 180 wide, an 8 divider, the rest at the right.
    */
   const retail = getContext("retailChrome") === true;
+  /**
+   * A market type's icon (ItemIcon / GetIconByType, no copy: the market trades originals alone): a blueprint framed
+   * as BP_ORIGINAL, a reaction formula as BP_REACTION (ui/blueprintIconStyle.ts), any other type plain. The type's
+   * category and group come from flow.typeFacts, read once per type.
+   */
+  const iconFacts = new Map<number, { categoryID: number | null; groupID: number | null } | null>();
+  let iconFactsRev = $state(0);
+  function marketBlueprintStyle(typeID: number | null | undefined): "original" | "copy" | "reaction" | null {
+    void iconFactsRev;
+    if (typeID == null) return null;
+    if (!iconFacts.has(typeID)) {
+      iconFacts.set(typeID, null);
+      void flow.typeFacts([typeID]).then((m) => { const f = m?.get(typeID); iconFacts.set(typeID, { categoryID: f?.categoryID ?? null, groupID: f?.groupID ?? null }); iconFactsRev += 1; }).catch(() => {});
+    }
+    const facts = iconFacts.get(typeID);
+    return facts ? blueprintIconStyle(facts.categoryID, facts.groupID, false) : null;
+  }
 </script>
+
+{#snippet marketIcon(typeID: number, name: string, size: "sm" | "md" | "lg" = "sm")}
+  {#if marketBlueprintStyle(typeID)}<BlueprintIcon {typeID} {name} {size} style={marketBlueprintStyle(typeID) ?? "original"} />{:else}<TypeIcon {typeID} {name} {size} />{/if}
+{/snippet}
 
 <div class="market-layout" class:retail={retail && !ordersOnly} class:orders-only={ordersOnly}>
 {#if ordersOnly}
@@ -2097,7 +2120,7 @@
         title={qbUnsold(typeID) ? qbWord("UI/Market/Marketbase/NotAvailableOnMarket") : undefined}
         disabled={busy} onclick={() => qbClick(entry)} oncontextmenu={(event) => openQbMenu({ kind: "type", entry }, event)}
         draggable="true" ondragstart={(event) => dragMarketType(event, typeID, quickbarQuantity(entry.extraText) ?? 1)}>
-        <TypeIcon typeID={typeID} name={typeName(typeID)} />
+        {@render marketIcon(typeID, typeName(typeID))}
         <span class="pick-main"><span class="pick-name">{qbTypeLabel(entry)}</span></span>
       </button>
     {/each}
@@ -2121,7 +2144,7 @@
       <button type="button" class="pick-row" aria-current={focusedBrowseType === item.typeID ? "true" : undefined}
         disabled={busy} onclick={() => chooseItem(item)} oncontextmenu={(event) => openQbMenu({ kind: "browse", typeID: item.typeID }, event)}
         draggable="true" ondragstart={(event) => dragMarketType(event, item.typeID)}>
-        <TypeIcon typeID={item.typeID} name={item.name} />
+        {@render marketIcon(item.typeID, item.name)}
         <span class="pick-main">
           <span class="pick-name">{item.name}</span>
           <span class="pick-meta">{item.groupName}</span>
@@ -2302,7 +2325,7 @@
         {@const expertSystem = groupExpertStates.get(item.typeID)}
         {@const fittingNeeds = groupFittingNeeds(item.typeID)}
         <article class="mkt-group-card">
-          <TypeIcon typeID={item.typeID} name={item.name} size="lg" />
+          {@render marketIcon(item.typeID, item.name, "lg")}
           <div>
             <h3>{item.name}
               <button type="button" class="mkt-info" aria-label={qbWord("UI/Commands/ShowInfo")}
@@ -2384,7 +2407,7 @@
       <!-- MarketBase.LoadDetails: the type's icon, group trace, caption and actions above the detail tabs. -->
       <div class="mkt-head">
         {#if $market.typeID !== null}
-          <span class="mkt-head-icon"><TypeIcon typeID={$market.typeID} name={chosenName || typeName($market.typeID)} size="lg" /></span>
+          <span class="mkt-head-icon">{#if $market.typeID != null}{@render marketIcon($market.typeID, chosenName || typeName($market.typeID), "lg")}{/if}</span>
         {/if}
         <div>
           {#if detailLocation && detailLocation.item.typeID === $market.typeID}
@@ -2702,7 +2725,7 @@
                 <th>Item</th>
                 <td data-label="Item">
                   <span class="cell-item">
-                    <TypeIcon typeID={$market.typeID} name={chosenName || typeName($market.typeID)} />
+                    {#if $market.typeID != null}{@render marketIcon($market.typeID, chosenName || typeName($market.typeID))}{/if}
                     {chosenName || typeName($market.typeID)}
                   </span>
                 </td>
@@ -2940,7 +2963,7 @@
                   class:order-sized={widths[key] != null} style:--order-column-width={widths[key] == null ? null : `${widths[key]}px`}>
                   <div class="order-cell">
                     {#if key === "type"}
-                      <span class="cell-item"><TypeIcon typeID={order.typeID} name={value} />{value}</span>
+                      <span class="cell-item">{@render marketIcon(order.typeID, value)}{value}</span>
                     {:else}
                       {value}
                       {#if key === "station" && order.stationID}
@@ -3002,7 +3025,7 @@
               <tr>
                 <td data-label="Item">
                   <span class="cell-item">
-                    <TypeIcon typeID={order.typeID} name={typeName(order.typeID)} />
+                    {@render marketIcon(order.typeID, typeName(order.typeID))}
                     {typeName(order.typeID)}
                   </span>
                 </td>
@@ -3096,7 +3119,7 @@
               <tr>
                 <td data-label="Item">
                   <span class="cell-item">
-                    <TypeIcon typeID={order.typeID} name={typeName(order.typeID)} />
+                    {@render marketIcon(order.typeID, typeName(order.typeID))}
                     {typeName(order.typeID)}
                   </span>
                 </td>
@@ -3144,7 +3167,7 @@
               <tr>
                 <td data-label="Item">
                   <span class="cell-item">
-                    <TypeIcon typeID={trade.typeID} name={typeName(trade.typeID)} />
+                    {@render marketIcon(trade.typeID, typeName(trade.typeID))}
                     {typeName(trade.typeID)}
                   </span>
                 </td>
