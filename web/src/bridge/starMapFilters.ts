@@ -104,6 +104,8 @@ export const MAP_COLOR_MODES = {
   // MapFilterDungeons (STARMODE_DUNGEONS) and MapFilterDungeonAgents (STARMODE_DUNGEONSAGENTS): the deadspace reports
   dungeons: { label: "UI/Map/MapPallet/cbStarsDedDeadspace", fallback: "Deadspace Complexes", group: null },
   dungeonagents: { label: "UI/Map/MapPallet/cbStarsDedAgents", fallback: "Deadspace Agents", group: null },
+  // MapFilterOreAvailability (STARMODE_ORE_AVAILABILITY): each system's asteroid belts, with no ore type chosen
+  oreavail: { label: "UI/Map/MapPallet/cbOreAvailability", fallback: "Ore Availability", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -662,6 +664,23 @@ export function dungeonActivities(rows: readonly { readonly systemID: number; re
 // MapFilterDungeons.GetLegend: DED difficulty 5 to 1 at 4/9 to 8/9; MapFilterDungeonAgents' the name alone
 ENTRY_LEGENDS.dungeons = [5, 4, 3, 2, 1].map((difficulty) => ({ label: "", fallback: `DED ${difficulty}`, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - difficulty) / 9) }));
 
+/**
+ * MapFilterOreAvailability with no ore type chosen: every system the ore availability repository lists (a system with
+ * consolidated ore types and at least one asteroid belt), its color at min(belts / 20, 1) on MIN_MAX_COLORRANGE and its
+ * size lerp(45, 72, that) + STAR_SIZE_UNIMPORTANT, the client's lerp being (a + (b - a)) x t, that is 72 x t, so
+ * 72 x t + 8 pixels (here a size factor over STAR_SIZE_AFFECTED 60).
+ */
+export function oreAvailabilityActivities(systems: Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly belts: readonly unknown[] }>>): StarMapActivity[] {
+  return Object.entries(systems).flatMap(([id, entry]) => {
+    const systemID = Number(id), belts = entry.belts.length;
+    if (!Number.isSafeInteger(systemID) || !entry.oreTypes.length || !belts) return [];
+    const t = Math.min(belts / 20, 1);
+    return [{ systemID, count: belts, entry: { size: (72 * t + 8) / 60, rgb: colorCurveAt(MIN_MAX_COLORRANGE, t) } }];
+  });
+}
+// MapFilterOreAvailability.GetLegend: the name, then a gradient legendLabelAsteroidBelts over MIN_MAX_COLORRANGE
+ENTRY_LEGENDS.oreavail = MIN_MAX_COLORRANGE.map((rgb, i) => ({ label: i === 0 ? "UI/Map/MapPallet/legendLabelAsteroidBelts" : "", fallback: i === 0 ? "Asteroid belts" : "", rgb }));
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -697,7 +716,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
