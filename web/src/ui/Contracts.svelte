@@ -1221,6 +1221,55 @@
     void run(() => flow.acceptContract(contractID));
   }
 
+  /**
+   * The details window's Accept (contractsDetailsWnd AddButton BAccept: UI/Contracts/ContractsWindow/Accept) ->
+   * contracts.ContractsSvc.AcceptContract(contractID, forCorp=False): for an item exchange ConConfirmAcceptItemExchange
+   * (ConConfirmAcceptItemExchangeGift where nothing is handed over, no reward, and something is asked or paid) with
+   * youoryourcorp (UI/Common/You), contractname (GetContractTitle), itemsget (ConfirmItemsGet of '<t>' + each handed-over
+   * type and quantity + '.<br>'), itemspay (ConfirmAcceptItemsPay of the asked ones) and payorgetmoney (ConfirmAcceptPayMoney
+   * of the price, else ConfirmAcceptGetMoney of the reward, FmtISKWithDescription); for a courier ConConfirmAcceptCourier
+   * with numdays, destination, volume and collateral (YouWillHaveToProvideCollateralAmount, where there is some); asked
+   * YESNO, accepted only on Yes. (Not asked here: ConConfirmNotReachable past 1000 jumps, ConNeedFreighter and
+   * ConCourierDoesNotFit, nor CheckEndpointAccess.)
+   */
+  const ACCEPT_WORDS = ["UI/Contracts/ContractsWindow/Accept", "UI/Common/You", "UI/Contracts/ContractsService/ConfirmItemsGet",
+    "UI/Contracts/ContractsService/ConfirmAcceptItemsPay", "UI/Contracts/ContractsService/ConfirmAcceptPayMoney",
+    "UI/Contracts/ContractsService/ConfirmAcceptGetMoney", "UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount"];
+  $effect(() => { flow.requestWords(ACCEPT_WORDS); });
+  async function acceptAsTheClientAsks(): Promise<void> {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const c = detail.contract;
+    const values: Record<string, string | number> = {
+      youoryourcorp: listWord("UI/Common/You", "you"),
+      contractname: contractTitle(c, detail.items, titleWord),
+    };
+    let dialog: string;
+    if (c.type === 1) {
+      dialog = "ConConfirmAcceptItemExchange";
+      const line = (item: ContractItemRow) => `<t>${Math.max(1, item.quantity).toLocaleString("en-US")} x ${itemName(item.typeID)}.<br>`;
+      const gets = detail.items.filter((item) => item.inCrate).map(line).join("");
+      const pays = detail.items.filter((item) => !item.inCrate).map(line).join("");
+      values.itemsget = gets ? listWord("UI/Contracts/ContractsService/ConfirmItemsGet", gets, { items: gets }) : "";
+      values.itemspay = pays ? listWord("UI/Contracts/ContractsService/ConfirmAcceptItemsPay", pays, { items: pays }) : "";
+      if (!gets && Number(c.reward ?? 0) === 0 && (pays || Number(c.price ?? 0) > 0)) dialog = "ConConfirmAcceptItemExchangeGift";
+      values.payorgetmoney = Number(c.price ?? 0) > 0
+        ? listWord("UI/Contracts/ContractsService/ConfirmAcceptPayMoney", iskWithDescription(c.price), { numISK: iskWithDescription(c.price) })
+        : Number(c.reward ?? 0) > 0 ? listWord("UI/Contracts/ContractsService/ConfirmAcceptGetMoney", iskWithDescription(c.reward), { numISK: iskWithDescription(c.reward) }) : "";
+    } else if (c.type === 3) {
+      dialog = "ConConfirmAcceptCourier";
+      values.numdays = c.numDays;
+      values.destination = c.endStationID;
+      values.volume = c.volume.toLocaleString("en-US");
+      values.collateral = Number(c.collateral ?? 0) > 0
+        ? listWord("UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount", iskWithDescription(c.collateral), { numISK: iskWithDescription(c.collateral) }) : "";
+    } else {
+      return;
+    }
+    const yes = await flow.askClientDialogWith(dialog, values, `Accept ${values.contractname}?`).catch(() => false);
+    if (yes) acceptOpenContract();
+  }
+
   onMount(() => {
     void run(() => flow.loadContracts(0));
   });
@@ -1955,10 +2004,11 @@
           <p class="controls">
             <button
               type="button"
+              data-contract-accept
               disabled={busy || acceptingOpen}
-              onclick={() => (confirmingAccept = true)}
+              onclick={() => void acceptAsTheClientAsks()}
             >
-              Take this on…
+              {listWord("UI/Contracts/ContractsWindow/Accept", "Accept")}
             </button>
           </p>
         {:else}
