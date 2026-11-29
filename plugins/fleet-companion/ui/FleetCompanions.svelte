@@ -58,7 +58,12 @@
   // every field for one pilot rather than one field for every pilot.
   import { inFleetWords, orderFromWords, serverCompanionFacts } from "../lib/companionReadout.ts";
   import {
+    EMPTY_JOIN_START_MEMORY,
     EMPTY_RESTART_MEMORY,
+    joinStartOutcome,
+    joinStartWords,
+    shouldJoinStart,
+    type JoinStartMemory,
     companionRestartWords,
     companionStatusWords,
     companionSummaryWords,
@@ -259,6 +264,8 @@
     readonly restart: CompanionRestartMemory;
     /** Out of restarts: the row says it is waiting for the operator. */
     readonly givenUp: boolean;
+    /** The join-starts refused since the pilot came into the fleet (`shouldJoinStart`). */
+    readonly joinStart: JoinStartMemory;
   }
 
   const EMPTY_WATCH: Watch = {
@@ -271,6 +278,7 @@
     refusal: null,
     restart: EMPTY_RESTART_MEMORY,
     givenUp: false,
+    joinStart: EMPTY_JOIN_START_MEMORY,
   };
 
   let watches = $state<Record<number, Watch>>({});
@@ -380,22 +388,32 @@
       // without a press. It is gated on the latch above, on the ship being free,
       // and on this tab actually flying the pilot: a hull the SERVER is flying
       // is not ours to take.
+      //
+      // ⚠ STARTED ONLY ONCE IT RUNS (companionRoster.ts, "A REFUSED JOIN-START IS
+      // TRIED AGAIN"). A refusal leaves `started` false, says why on the row, and
+      // is tried again next tick, up to JOIN_START_LIMIT times for this stay in
+      // the fleet. Out of the fleet, or running by any hand, the count starts over.
       let started = verdict.state === "watching" ? false : watch.started;
+      let joinStart = verdict.state === "watching" || companion?.status === "running"
+        ? EMPTY_JOIN_START_MEMORY : watch.joinStart;
       let joinStarted = false;
-      if (
-        verdict.state === "in" &&
-        !started &&
-        !holding &&
-        !serverHeldCharacterIDs.has(characterID)
-      ) {
-        started = true;
-        joinStarted = true;
+      if (shouldJoinStart(
+        { inFleet: verdict.state === "in", started, shipTaken: holding || serverHeldCharacterIDs.has(characterID) },
+        joinStart,
+      )) {
+        let thrown: string | null = null;
         try {
           await companionFor(session).startFleetCompanion(roster.setup);
-        } catch {
-          // The start's own refusal lands on the pilot's companion slice and is
-          // shown by the embedded panel, which is the view that owns it.
+        } catch (cause) {
+          thrown = panelErrorWords(cause);
         }
+        const outcome = joinStartOutcome(companionState(session.store).get(), thrown, joinStart);
+        started = outcome.started;
+        joinStarted = outcome.started;
+        joinStart = outcome.memory;
+        if (!outcome.started) refusal ??= joinStartWords(joinStart);
+      } else if (!started && joinStart.refusals > 0) {
+        refusal ??= joinStartWords(joinStart);
       }
 
       // ⚠ THE OTHER START WITHOUT A PRESS: A COMPANION THAT WENT DOWN BY
@@ -442,6 +460,7 @@
             ? { ...watch.restart, downSinceMs: null }
             : restartDecision.memory,
           givenUp: restartDecision.givenUp,
+          joinStart,
         });
       }
     } finally {
