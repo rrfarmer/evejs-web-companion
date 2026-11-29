@@ -82,6 +82,10 @@ export const MAP_COLOR_MODES = {
   edencomfortress: { label: "UI/Map/StarModeHandler/EDENCOMFortresses", fallback: "EDENCOM Fortresses", group: null },
   edencomvictories: { label: "UI/Map/StarModeHandler/EDENCOMMinorVictories", fallback: "EDENCOM Minor Victories", group: null },
   trigvictories: { label: "UI/Map/StarModeHandler/TriglavianMinorVictories", fallback: "Triglavian Minor Victories", group: null },
+  // the insurgency filters over insurgencySolarsystem.GetAllVisibleCampaigns and the gateway's corruption and suppression
+  insurgency: { label: "UI/PirateInsurgencies/dashboardCaption", fallback: "Insurgencies", group: null },
+  corruption: { label: "UI/Map/MapPallet/corruption", fallback: "Corruption", group: null },
+  suppression: { label: "UI/Map/MapPallet/suppression", fallback: "Suppression", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -426,6 +430,31 @@ export function stormActivities(rows: readonly { readonly systemID: number; read
 // MapFilterRoamingWeather.GetLegend: the name, then one unlabelled gradient yellow, orange, red
 ENTRY_LEGENDS.storms = [COLOR_YELLOW, COLOR_ORANGE, COLOR_RED].map((rgb) => ({ label: "", fallback: "", rgb }));
 
+/** MapFilterInsurgencyCorruption: eveColor.WHITE to #9EFF00; MapFilterInsurgencySuppression: WHITE to CRYO_BLUE #58A7BF. */
+const CORRUPTION_COLORRANGE = [[1, 1, 1], [0x9e / 255, 1, 0]] as const;
+const SUPPRESSION_COLORRANGE = [[1, 1, 1], [0x58 / 255, 0xa7 / 255, 0xbf / 255]] as const;
+
+/**
+ * MapFilterInsurgency: each system a visible campaign covers at size factor 1 in its pirate faction's color
+ * (pirateinsurgency dashboard GetFactionColor: FACTION_ID_TO_COLOR, the Angel Cartel #FFE1B0 and the Guristas #E54500);
+ * the legend each participating faction.
+ */
+export function insurgencyActivities(campaigns: readonly { readonly factionID: number | null; readonly coveredSystemIDs: readonly number[] }[]): StarMapActivity[] {
+  const entries = new Map<number, StarMapActivity>();
+  for (const campaign of campaigns) {
+    const rgb = campaign.factionID === null ? undefined : FW_FACTION_COLORS[campaign.factionID];
+    if (!rgb) continue;
+    for (const systemID of campaign.coveredSystemIDs) entries.set(systemID, { systemID, count: 1, entry: { size: 1, rgb } });
+  }
+  return [...entries.values()];
+}
+ENTRY_LEGENDS.insurgency = [{ label: "", fallback: "Angel Cartel", rgb: FW_FACTION_COLORS[500011]! }, { label: "", fallback: "Guristas Pirates", rgb: FW_FACTION_COLORS[500010]! }];
+// MapFilterInsurgencyCorruption and Suppression.GetLegend: 5 to 1 at 1.0 to 0 on their own curves
+// (the lists here, not SCALAR_COLOR_LISTS: that is declared further down and not yet set while this runs)
+for (const [mode, colors] of [["corruption", CORRUPTION_COLORRANGE], ["suppression", SUPPRESSION_COLORRANGE]] as const) {
+  ENTRY_LEGENDS[mode] = [5, 4, 3, 2, 1].map((stage) => ({ label: "", fallback: String(stage), rgb: colorCurveAt(colors, (stage - 1) / 4) }));
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -435,7 +464,12 @@ function colorCurveAt(colors: readonly (readonly [number, number, number])[], ti
 }
 
 /** Each scalar filter's color list (BaseMapFilterColorRange._GetDefaultColorList, MapFilterMyAgents' own). */
-export const SCALAR_COLOR_LISTS: Partial<Record<StarMapColorMode, readonly (readonly [number, number, number])[]>> = { agents: MIN_MAX_COLORRANGE };
+export const SCALAR_COLOR_LISTS: Partial<Record<StarMapColorMode, readonly (readonly [number, number, number])[]>> = {
+  agents: MIN_MAX_COLORRANGE,
+  // MapFilterInsurgencyCorruption: eveColor.WHITE to #9EFF00; MapFilterInsurgencySuppression: WHITE to CRYO_BLUE #58A7BF
+  corruption: CORRUPTION_COLORRANGE,
+  suppression: SUPPRESSION_COLORRANGE,
+};
 
 /**
  * eveCfg.CanUseAgent as the map's agents filter asks it (noL1Check, the pilot's skills): fac, coc and cac the
@@ -456,7 +490,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

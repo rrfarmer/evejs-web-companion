@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, designationActivities, devIndexActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, designationActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25564,6 +25564,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (binaryCall !== undefined) {
       const systems = systemIDsIn(await bridgeAsk("map", binaryCall, [])).map((systemID) => ({ systemID, count: 1, entry: { size: 2, rgb: [1, 0, 0] as const } }));
       return { systems, homeSystemID: null };
+    }
+    // MapFilterInsurgency, MapFilterInsurgencyCorruption, MapFilterInsurgencySuppression: insurgencyCampaignSvc's
+    // snapshots (insurgencySolarsystem.GetAllVisibleCampaigns), each covered system; corruption and suppression each
+    // covered system's totalProportion (the gateway's GetSystemInfo total_progress numerator over denominator)
+    if (mode === "insurgency" || mode === "corruption" || mode === "suppression") {
+      const campaigns = insurgencyCampaigns(await bridgeAsk("insurgencySolarsystem", "GetAllVisibleCampaigns", []));
+      if (mode === "insurgency") {
+        // (the legend's factions are those taking part; the static list names the two insurgent factions)
+        return { systems: insurgencyActivities(campaigns.map((c) => ({ factionID: c.factionID, coveredSystemIDs: c.coveredSystemIDs }))), homeSystemID: null };
+      }
+      const covered = [...new Set(campaigns.flatMap((campaign) => campaign.coveredSystemIDs))];
+      const rows = await Promise.all(covered.map(async (systemID) => {
+        const progress = await readInsurgencyProgress(mode, systemID);
+        return progress && progress.denominator > 0 ? [{ systemID, count: progress.numerator / progress.denominator }] : [];
+      }));
+      return { systems: rows.flat(), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
