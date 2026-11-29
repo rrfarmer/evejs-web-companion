@@ -1338,8 +1338,11 @@ function gridHarness(options: {
    * 200 (seen live 2026-10-14 12:00:11 UTC). `entities` is ignored when set.
    */
   readonly blind?: boolean;
+  /** A ship whose shield, armour and hull are all at five percent: below every flee floor. */
+  readonly hurt?: boolean;
 }) {
   const calls: RecordedCall[] = [];
+  const health = options.hurt === true ? 0.05 : 1;
 
   function spaceBodyWithGrid(): unknown {
     if (options.blind === true) {
@@ -1370,9 +1373,9 @@ function gridHarness(options: {
           radius: 60,
           position: { x: 0, y: 0, z: 0 },
           velocity: { x: 0, y: 0, z: 0 },
-          shieldRatio: 1,
-          armorRatio: 1,
-          hullRatio: 1,
+          shieldRatio: health,
+          armorRatio: health,
+          hullRatio: health,
           capacitorRatio: 1,
           // Nothing running, so the tank rung's `active` set is a real empty:
           // a hardener it leaves dark was left dark by the fight test itself.
@@ -1703,6 +1706,36 @@ function wreckRow(itemID: number, distance: number): unknown {
     ownerID: null,
   };
 }
+
+test("a hurt pilot's warp to its station is the menu's at nought, as a pilot's own Dock is, never the autopilot's", async () => {
+  // Seen live 2026-11-29: the autopilot's call, which this server stops ten
+  // kilometres short, left a fleeing ship to fly the last 10 km in for about
+  // 37 s with its armour going. A retail Dock from warp range warps at nought
+  // (autopilot.py `__NavigateSystemTo`, `const.minWarpEndDistance`).
+  const station = {
+    itemID: STATION,
+    kind: "station",
+    typeID: 1529,
+    radius: 0,
+    position: { x: 200_000, y: 0, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    isSelf: false,
+    ownerID: null,
+  };
+  const { store, flow, calls } = gridHarness({ entities: [station], hurt: true });
+
+  await companionOf(flow).startFleetCompanion(DEFAULT_COMPANION_SETUP);
+  await waitForCompanionTick(() => companionState(store).get().why);
+  companionOf(flow).stopFleetCompanion();
+
+  const beyonce = calls.filter((call) => call.path === "/api/bridge/call" && call.body.service === "beyonce");
+  const warps = beyonce.filter((call) => String(call.body.method).startsWith("CmdWarpToStuff"));
+  assert.deepEqual(
+    warps.map((call) => [call.body.method, call.body.args, call.body.kwargs]),
+    [["CmdWarpToStuff", ["item", STATION], { minRange: 0 }]],
+    `the flee's one warp, phase ${String(companionState(store).get().phase)}: ${String(companionState(store).get().why)}`,
+  );
+});
 
 test("a grid with a wreck on it asks the BFF what other pilots have already emptied", async () => {
   const { store, flow, calls } = gridHarness({ entities: [wreckRow(80020, 25_000)] });

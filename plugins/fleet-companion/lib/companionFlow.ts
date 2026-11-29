@@ -3,7 +3,7 @@
 // backend (backend.ts).
 
 import { type SpaceSnapshot } from "../../../web/src/plugin-api/blocks.ts";
-import { AUTOMATIC_UTILITY_FAMILIES, FLEET_BROADCAST_SCOPE_ALL, FLEET_BROADCAST_TTL_MS, acceptFleetInvite as acceptFleetInviteCall, applyFitting, authoritativeFleetMemberCharacterIDs, buildSlots, canBroadcastInFleet, canMyShipOrderDrone, canTagInFleet, combatFit, combatUtilityFit, decodeChargeFits, decodeChatChannel, decodeContainer, decodeDroneBay, decodeDroneLimits, decodeFleetCenter, decodeFlightStatus, decodeInventoryRows, decodeShipBays, decodeSpaceSnapshot, decodeTargetIDs, defense, droneStackSizes, evaluateRequirements, fleetCommanderCharacterIDs, fleetCommanderWhereabouts, hostileRows, isFleetBroadcastFresh, isSceneBlind, isTargetedByPlayer, known, leaveFleet as leaveFleetCall, lockTarget as lockTargetCall, lowestHealth, moveItems as moveItemsCall, nameKey, officeAt, repairItemsAtShop, repairTargets, returnDronesToBay, salvageWithDrones, scrammedByWarpScrambler, slotFlagOf, splitDroneRoles, tacklersHolding, tagFleetTarget, type CombatUtilities, type CombatWeapons, type DroneRoleIDs, type FleetCenterSnapshot, undock as undockCall, warpToFleetMember as warpToFleetMemberCall, wholeStackLaunch } from "../../../web/src/plugin-api/flying.ts";
+import { AUTOMATIC_UTILITY_FAMILIES, FLEET_BROADCAST_SCOPE_ALL, FLEET_BROADCAST_TTL_MS, acceptFleetInvite as acceptFleetInviteCall, applyFitting, authoritativeFleetMemberCharacterIDs, buildSlots, canBroadcastInFleet, canMyShipOrderDrone, canTagInFleet, combatFit, combatUtilityFit, decodeChargeFits, decodeChatChannel, decodeContainer, decodeDroneBay, decodeDroneLimits, decodeFleetCenter, decodeFlightStatus, decodeInventoryRows, decodeShipBays, decodeSpaceSnapshot, decodeTargetIDs, defense, droneStackSizes, evaluateRequirements, fleetCommanderCharacterIDs, fleetCommanderWhereabouts, hostileRows, isFleetBroadcastFresh, isSceneBlind, isTargetedByPlayer, known, leaveFleet as leaveFleetCall, lockTarget as lockTargetCall, lowestHealth, moveItems as moveItemsCall, nameKey, officeAt, repairItemsAtShop, repairTargets, returnDronesToBay, salvageWithDrones, scrammedByWarpScrambler, slotFlagOf, splitDroneRoles, tacklersHolding, tagFleetTarget, type CombatUtilities, type CombatWeapons, type DroneRoleIDs, type FleetCenterSnapshot, undock as undockCall, warpToFleetMember as warpToFleetMemberCall, warpToItem as warpToItemCall, wholeStackLaunch } from "../../../web/src/plugin-api/flying.ts";
 import { CHARGE_ATTRIBUTE_IDS, chargeFactsFromAttributes, type ChargeFacts } from "./ammoReach.ts";
 import { WEAPON_CYCLE_ATTRIBUTE_IDS, type WeaponCycleFacts, weaponCycleFromAttributes } from "./companionAmmo.ts";
 import { companionFitWarnings, requestForFit, type CompanionFitFacts } from "./companionFitCheck.ts";
@@ -994,6 +994,11 @@ export function createCompanionFlow(store: ClientStore, flow: AppFlow) {
           case "wait":
             return;
           case "warp":
+            // A range is the menu's warp (a dock's, at nought); none is the autopilot's.
+            if (action.range !== undefined) {
+              await warpToItemCall(flow.flying.bridgeDo, flow.flying.readFlightNow, action.targetID, action.range);
+              return;
+            }
             await flow.flying.warpAsTheAutopilot(action.targetID);
             return;
           case "warpToFleetMember":
