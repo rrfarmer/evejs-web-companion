@@ -98,7 +98,8 @@ const { extendMiningOperation } = require("./miningOperationGrant");
 const { normalizePolicies } = require("./miningOperationPolicies");
 const { createMiningOperationStopper } = require("./miningOperationStop");
 const { createMiningOperations, auditMiningScript, operationRoutineCompatibility, EXECUTABLE_TARGET_CLASSES } = require("./miningOperations");
-const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
+const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, recoveryShipGone, dronesLeftBehind } = require("./droneRecoveryGate");
 const { createBotLogStore } = require("./botLogStore");
 const { createPluginHost } = require("./pluginHost");
 const { colonyRowOf, planetIDsOf, resourceRecordOf } = require("./planetInfoColony");
@@ -1005,11 +1006,8 @@ app.post("/api/logout", async (req, res) => {
     res.status(409).json({ ok: false, error: "PILOT_RELEASE_UNVERIFIED", message: "The signed account does not own this pilot session." });
     return;
   }
-  if (held && hasPendingRecovery(held, held.characterID)) {
-    res.status(409).json({ ok: false, error: "DRONE_RECOVERY_PENDING",
-      message: "Finish nearby drone recovery before logging out this pilot." });
-    return;
-  }
+  // (A pending lost-drone recovery does not hold a logout: leaving is always the pilot's to do, the drones left where
+  // they are. Seen 2026-11-29: two pilots in capsules could neither dock nor log out.)
   if (held && Number(held.accountID) === Number(payload.accountID)) {
     // Even an expired caller may clean up its own signed session, but an
     // ambiguous gateway answer must retain the held owner for reconciliation.
@@ -1194,14 +1192,8 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
     });
     return;
   }
-  // An order to the ship was a flight route's, and those are held back while the pilot's lost drones are looked
-  // for (heldBackForDroneRecovery, below): every write of the page's own on beyonce was one of them, and the stop,
-  // which that gate lets through, is CmdStop. So was every change of place the page makes (the undock, a flight
-  // route until 2026-10-14).
-  const ordersTheShip = body.service === "beyonce" && body.method !== "CmdStop";
-  if (write && (ordersTheShip || placeChangeOf(body.service, body.method, body.args) !== null) && heldBackForDroneRecovery(req, res)) {
-    return;
-  }
+  // (Orders to the ship and changes of place are not held back while the pilot's lost drones are looked for: see the
+  // note above /api/bridge/flight's routes.)
   // A call the client makes on an object of the service's for a thing it names (its Moniker(service, what)) says
   // which with `of`, and is made on the object bound for it. Only the page's own calls of that kind take one
   // (bridgeCallPolicy.js): with one, any other is no call; and such a call without one is none either.
@@ -1894,6 +1886,12 @@ function makeHeldCharacter(account, characterID, outcome) {
     droneRecoveryReady: false,
     droneRecoveryCheckID: randomUUID(),
     recoveryDroneIDs: new Set(),
+    // When the recovery began, on the BFF's own clock: the time limit after which it may be closed with the drones
+    // left in space (droneRecoveryGate.js leaveBehindDue) runs from here, never from anything the page says.
+    droneRecoveryStartedAtMs: Date.now(),
+    // The ship the lost drones are the flight of. A pilot in anything else (a capsule, another hull) can never bring
+    // them home, so its recovery is closed at once (droneRecoveryGate.js recoveryShipGone).
+    droneRecoveryShipID: Number(outcome.session.shipID) || null,
   };
 }
 
@@ -2090,13 +2088,8 @@ app.post("/api/bridge/release", requireAuth, async (req, res, next) => {
       res.status(409).json({ ok: false, error: "CHARACTER_IN_USE", message: "This pilot is changing sessions. Try again shortly." });
       return;
     }
+    // (Nor a release, as a logout: see /api/logout.)
     const held = bridgeSessions.get(req.webSessionID);
-    if (held && hasPendingRecovery(held, held.characterID) &&
-        !botHost.authorizesClaim(held.characterID, req.get(botHostModule.BOT_HEADER))) {
-      res.status(409).json({ ok: false, error: "DRONE_RECOVERY_PENDING",
-        message: "Finish nearby drone recovery before releasing this pilot." });
-      return;
-    }
     if (held && characterOperations.has(held.characterID)) {
       res.status(409).json({ ok: false, error: "CHARACTER_IN_USE", message: "This pilot is changing sessions. Try again shortly." });
       return;
@@ -2164,26 +2157,13 @@ function assertCurrentHeldSession(held, webSessionID) {
   held.maintenanceCurrent?.();
 }
 
-// The browser cannot leave the recovery grid while its login check is
-// unresolved. StopShip remains available; the hosted bot's own claim is not a
-// browser recovery session. All normal flight entry points share this gate.
-app.use("/api/bridge/flight", requireAuth, (req, res, next) => {
-  if (req.method === "POST" && req.path !== "/stop" && heldBackForDroneRecovery(req, res)) return;
-  next();
-});
-// The page orders its ship by the generic call too (the plan's Phase 6b), and that call's handler asks this of
-// each order: every write of the page's own on beyonce was one of the flight routes above, and the stop is CmdStop.
-/** Answers a request for a pilot whose lost-drone check is unresolved, a hosted bot's own aside. True where it did. */
-function heldBackForDroneRecovery(req, res) {
-  const held = bridgeSessions.get(req.webSessionID);
-  if (held && hasPendingRecovery(held, held.characterID) &&
-      !botHost.authorizesClaim(held.characterID, req.get(botHostModule.BOT_HEADER))) {
-    res.status(409).json({ ok: false, error: "DRONE_RECOVERY_PENDING",
-      message: "Finish nearby lost-drone recovery before moving this pilot." });
-    return true;
-  }
-  return false;
-}
+// ⚠ A PENDING LOST-DRONE RECOVERY NEVER HOLDS THE PILOT'S OWN FLYING. It used to hold every flight route and every
+// order to the ship but the stop, "so the browser cannot leave the recovery grid". Seen 2026-11-29: after a server
+// restart two ships sat on a hostile grid while the recovery never closed, were destroyed, and their capsules could
+// then not be docked either (a capsule can never control the old ship's drones, so for it the gate could never open).
+// Docking, warping off or leaving is always allowed; the drones are left, and the recovery's own time limit
+// (droneRecoveryGate.js) reports them. What the gate still holds is automation: a hosted bot's claim, mining
+// operations, provisioning, the page's own bots and companions.
 
 function inventoryLocationID(held) {
   return "dockedLocationID" in held ? held.dockedLocationID : held.stationID;
@@ -11573,6 +11553,15 @@ app.get(["/api/bridge/drones", "/api/bridge/script/observation"], requireAuth, a
 // The check ID binds this acknowledgement to the selected held session, and a
 // final independent gateway read prevents an early/forged ACK from opening the
 // bot handoff gate while a nearby recoverable flight is still present.
+//
+// `leaveBehind: true` is the page giving the drones up so the ship can be flown
+// (droneRecoveryGate.js, DRONE_RECOVERY_LEAVE_BEHIND_MS). It is honoured only
+// once the recovery has been pending that long on this BFF's own clock, or at
+// once where the pilot now flies a capsule or another ship (recoveryShipGone),
+// so an early or forged one still opens nothing; else it is the plain proof.
+// The answer says how many drones were left (null: the scene could not be read).
+const droneRecoveryLeaveBehindMs = Number.isFinite(options.droneRecoveryLeaveBehindMs)
+  ? options.droneRecoveryLeaveBehindMs : DRONE_RECOVERY_LEAVE_BEHIND_MS;
 app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) return;
@@ -11582,18 +11571,29 @@ app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next)
   }
   try {
     const status = await readHeldFlight(held, req.webSessionID);
+    const leaveBehind = req.body.leaveBehind === true &&
+      (leaveBehindDue(held, Date.now(), droneRecoveryLeaveBehindMs) || recoveryShipGone(status?.flight, held));
+    let leftBehind = [];
     if (status?.flight?.docked === true && held.recoveryDroneIDs.size > 0) {
-      res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
-        message: "The pilot moved before the recovered flight was confirmed home." });
-      return;
+      if (!leaveBehind) {
+        res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
+          message: "The pilot moved before the recovered flight was confirmed home." });
+        return;
+      }
+      leftBehind = null;
     }
     if (status?.flight?.docked !== true) {
       if (status?.flight?.inSpace !== true) throw new Error("Pilot location is unreadable.");
-      const result = await readDronesInSpace(held);
-      if (!recoveryReadyProof(result.drones, held.recoveryDroneIDs)) {
-        res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
-          message: "Nearby lost drones have not been confirmed back in the bay." });
-        return;
+      let rows = null;
+      try { rows = (await readDronesInSpace(held)).drones; }
+      catch (error) { if (!leaveBehind) throw error; }
+      if (!recoveryReadyProof(rows, held.recoveryDroneIDs)) {
+        if (!leaveBehind) {
+          res.status(409).json({ ok: false, error: "DRONE_RECOVERY_UNCONFIRMED",
+            message: "Nearby lost drones have not been confirmed back in the bay." });
+          return;
+        }
+        leftBehind = dronesLeftBehind(rows, held.recoveryDroneIDs);
       }
     }
     if (bridgeSessions.get(req.webSessionID) !== held) {
@@ -11601,7 +11601,11 @@ app.post("/api/bridge/drone-recovery/ready", requireAuth, async (req, res, next)
       return;
     }
     held.droneRecoveryReady = true;
-    res.json({ ok: true });
+    if (leftBehind === null || leftBehind.length > 0) {
+      console.warn(`[drone-recovery] closed after ${Math.round((Date.now() - held.droneRecoveryStartedAtMs) / 1000)} s ` +
+        `with ${leftBehind === null ? "an unknown number of" : leftBehind.length} lost drones left in space`);
+    }
+    res.json({ ok: true, leftBehind: leftBehind === null ? null : leftBehind.length });
   } catch (error) { next(error); }
 });
 

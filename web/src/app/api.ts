@@ -460,9 +460,14 @@ export async function selectCharacter(
   };
 }
 
-/** Completes the selected session's lost-flight gate after authoritative return. */
-export async function markDroneRecoveryReady(checkID: string, options: ApiOptions = {}): Promise<void> {
-  await postJson("/api/bridge/drone-recovery/ready", { checkID }, options);
+/**
+ * Completes the selected session's lost-flight gate after authoritative return, or, with `leaveBehind`, closes it
+ * with the drones still out left in space (honoured by the BFF only once the recovery has been pending its time
+ * limit). Answers how many drones were left: 0 for none, null where the BFF could not count them.
+ */
+export async function markDroneRecoveryReady(checkID: string, options: ApiOptions = {}, leaveBehind = false): Promise<number | null> {
+  const data = await postJson("/api/bridge/drone-recovery/ready", leaveBehind ? { checkID, leaveBehind: true } : { checkID }, options);
+  return typeof data.leftBehind === "number" ? data.leftBehind : data.leftBehind === null ? null : 0;
 }
 
 // --- character creation -------------------------------------------------------

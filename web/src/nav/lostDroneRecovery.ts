@@ -15,8 +15,16 @@ export class DroneRecoveryUnreadable extends Error {
   readonly retryable = true;
 }
 
+/**
+ * The pilot now flies a capsule, or a ship other than the one the recovery began with: the lost flight can never be
+ * brought home by it, so the recovery is closed at once with the drones left (flow.ts leaveDronesBehind).
+ */
+export class DroneRecoveryShipGone extends Error {}
+
 export type DroneRecoveryState =
   | { readonly phase: "checking" | "recovering" | "ready"; readonly reason: null }
+  /** Ready because the recovery ran out of time and its drones were left in space (flow.ts leaveDronesBehind). */
+  | { readonly phase: "ready"; readonly reason: null; readonly leftBehind: string }
   | { readonly phase: "blocked"; readonly reason: string };
 
 export interface RecoveryDrone {

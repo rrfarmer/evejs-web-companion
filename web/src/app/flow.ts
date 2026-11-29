@@ -29,7 +29,7 @@ import { runFleetParking, parkingScript, type FleetParkingPolicy } from "../nav/
 import { iceHoldFraction, iceMiningType, scriptMinesScannerSites, siteMiningFitRefusal, scriptScannerSites } from "../nav/miningSite.ts";
 import { fittedTravelPropulsion, travelPropulsionActivation } from "../nav/travelAssist.ts";
 import { ensureSiteLogisticsBookmark } from "../nav/siteLogisticsBookmark.ts";
-import { DroneRecoveryUnreadable, readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
+import { DroneRecoveryShipGone, DroneRecoveryUnreadable, readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { buildSlots, decodeChargeFits, decodeResources, decodeShipAttributes, planFittingApply, resourcesOf, slotFlagOf } from "../bridge/fitting.ts";
 import { decodeItemAttributeChanges, locationAttributeChanges } from "../bridge/shipAttributeNotifications.ts";
@@ -5331,8 +5331,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     void loadRedeemTokens().catch(() => {});
   }
 
-  function requireAutomationReady(): void {
+  /**
+   * What the pilot's own flying needs: a session not being released. Never the lost-drone recovery: docking, warping
+   * off or leaving is always allowed, the drones left (seen 2026-11-29: capsules that could not be docked).
+   */
+  function requirePilotFlyable(): void {
     if (sessionClosing) throw new Error("This pilot session is being released.");
+  }
+
+  function requireAutomationReady(): void {
+    requirePilotFlyable();
     if (pilotRecoveryEnabled && recoverySignal.get().phase !== "ready") {
       throw new Error(recoverySignal.get().reason ?? "Drone recovery is still checking this pilot. Wait or retry recovery.");
     }
@@ -5346,13 +5354,65 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const UNREADABLE_RETRY_MS = 10_000;
   let unreadableRetries = { generation: -1, count: 0 };
 
+  // ⚠ THE SHIP OUTRANKS ITS LOST DRONES. Seen 2026-11-29: after a game-server restart two pilots signed back in on a
+  // hostile grid with drones listed out, the BFF refused every "ready" ("Nearby lost drones have not been confirmed
+  // back in the bay"), a refusal that is a finding waited for the player's Retry, and both companions were refused their
+  // start until the NPCs killed the idle ships. So a recovery not done RECOVERY_LEAVE_BEHIND_MS after it began is closed
+  // with whatever is still out left in space, and says so: the companion, a bot or the player can then fly the ship.
+  // The BFF honours it only once its own clock agrees (droneRecoveryGate.js DRONE_RECOVERY_LEAVE_BEHIND_MS, the same
+  // 60 s). Until then the gate holds exactly as before, so nothing launches over a flight still being brought home.
+  const RECOVERY_LEAVE_BEHIND_MS = 60_000;
+  const LEAVE_BEHIND_RETRIES = 30;
+  const LEAVE_BEHIND_RETRY_MS = 10_000;
+  let leaveBehindArmedFor = -1;
+  // The ship each recovery generation began with: a later read of another (or a capsule) closes it at once.
+  let recoveryShip = { generation: -1, shipID: 0 };
+  // Moved on when a recovery is closed early, so the attempt still in flight stops at its next step.
+  let recoveryAttempt = 0;
+
+  function scheduleLeaveBehind(generation: number, delayMs: number, tries: number, shipGone = false): void {
+    const timer = setTimeout(() => {
+      if (generation === recoveryGeneration && pilotRecoveryEnabled && recoverySignal.get().phase !== "ready")
+        void leaveDronesBehind(generation, tries, shipGone);
+    }, delayMs);
+    if (typeof timer === "object" && "unref" in timer) timer.unref();
+  }
+
+  async function leaveDronesBehind(generation: number, tries: number, shipGone = false): Promise<void> {
+    recoveryAttempt++;
+    recoveryTask = null;
+    try {
+      if (recoveryCheckID === null) throw new Error("The selected pilot's recovery check could not be identified.");
+      const left = await api.markDroneRecoveryReady(recoveryCheckID, callOptions, true);
+      if (generation !== recoveryGeneration) return;
+      const seconds = RECOVERY_LEAVE_BEHIND_MS / 1000;
+      const why = shipGone ? "the pilot no longer flies the ship they belong to" : `they could not be brought home within ${seconds} s`;
+      recoverySignal.set(left === 0 ? { phase: "ready", reason: null } : { phase: "ready", reason: null,
+        leftBehind: left === null
+          ? `Any lost drones still out were left in space (${why}), so the pilot can be flown.`
+          : `${left} lost drone${left === 1 ? " was" : "s were"} left in space (${why}), so the pilot can be flown.` });
+    } catch (error) {
+      if (generation !== recoveryGeneration || recoverySignal.get().phase === "ready") return;
+      const again = tries < LEAVE_BEHIND_RETRIES;
+      const why = error instanceof Error ? error.message : "Lost-drone recovery could not be closed.";
+      recoverySignal.set({ phase: "blocked", reason: again ? `${why} Trying again in ${LEAVE_BEHIND_RETRY_MS / 1000} s.` : why });
+      if (again) scheduleLeaveBehind(generation, LEAVE_BEHIND_RETRY_MS, tries + 1, shipGone);
+    }
+  }
+
   function retryDroneRecovery(): Promise<void> {
     if (!pilotRecoveryEnabled || recoverySignal.get().phase === "ready") return Promise.resolve();
     if (recoveryTask !== null) return recoveryTask;
     const generation = recoveryGeneration;
+    const attempt = recoveryAttempt;
     if (unreadableRetries.generation !== generation) unreadableRetries = { generation, count: 0 };
+    if (leaveBehindArmedFor !== generation) {
+      leaveBehindArmedFor = generation;
+      scheduleLeaveBehind(generation, RECOVERY_LEAVE_BEHIND_MS, 0);
+    }
+    const live = () => generation === recoveryGeneration && attempt === recoveryAttempt;
     const current = () => {
-      if (generation !== recoveryGeneration) throw new Error("This pilot session changed during drone recovery.");
+      if (!live()) throw new Error("This pilot session changed during drone recovery.");
     };
     // What the BFF said of the last read that answered no drones list at all, for the blocked reason.
     let unreadableWhy: string | null = null;
@@ -5365,6 +5425,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             current();
             if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
             const row = raw as Record<string, JsonValue>;
+            const shipID = typeof row.shipID === "number" && Number.isSafeInteger(row.shipID) && row.shipID > 0 ? row.shipID : 0;
+            if (recoveryShip.generation !== generation) recoveryShip = { generation, shipID };
+            if (row.shipIsCapsule === true || (shipID > 0 && recoveryShip.shipID > 0 && shipID !== recoveryShip.shipID))
+              throw new DroneRecoveryShipGone("The pilot no longer flies the ship whose drones these are.");
             return row.inSpace === true ? true : row.docked === true ? false : null;
           },
           read: async () => {
@@ -5384,7 +5448,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           sleep: async ms => { await new Promise(resolve => setTimeout(resolve, ms)); current(); },
           pendingIDs: recoveryIDs,
           confirmedIDs: confirmedRecoveryIDs,
-          report: state => { if (generation === recoveryGeneration && state.phase !== "ready") recoverySignal.set(state); },
+          report: state => { if (live() && state.phase !== "ready") recoverySignal.set(state); },
         });
         current();
         if (recoveryCheckID === null) throw new Error("The selected pilot's recovery check could not be identified.");
@@ -5392,7 +5456,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         current();
         recoverySignal.set({ phase: "ready", reason: null });
       } catch (error) {
-        if (generation !== recoveryGeneration) return;
+        if (!live()) return;
+        if (error instanceof DroneRecoveryShipGone) { void leaveDronesBehind(generation, 0, true); return; }
         const again = error instanceof DroneRecoveryUnreadable && unreadableRetries.count < UNREADABLE_RETRIES;
         recoverySignal.set({ phase: "blocked",
           reason: error instanceof Error
@@ -5401,13 +5466,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (again) {
           unreadableRetries = { generation, count: unreadableRetries.count + 1 };
           const timer = setTimeout(() => {
-            if (generation === recoveryGeneration && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
+            if (live() && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
           }, UNREADABLE_RETRY_MS);
           if (typeof timer === "object" && "unref" in timer) timer.unref();
         }
       }
     })();
-    recoveryTask = task.finally(() => { if (generation === recoveryGeneration) recoveryTask = null; });
+    recoveryTask = task.finally(() => { if (live()) recoveryTask = null; });
     return recoveryTask;
   }
 
@@ -21206,7 +21271,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     label: string,
     step: () => Promise<FlightStepResult>,
   ): Promise<void> {
-    if (label !== "Stop") requireAutomationReady();
+    requirePilotFlyable();
     const current = callOptions.captureRequestGuard!();
     let result: FlightStepResult;
     try {
@@ -22403,8 +22468,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({ type: "travel/plan-error", message: reason });
       return { started: false, reason, cause };
     }
-    try { requireAutomationReady(); } catch (error) {
-      return planFailed(error instanceof Error ? error.message : "Drone recovery is pending.", error);
+    try { requirePilotFlyable(); } catch (error) {
+      return planFailed(error instanceof Error ? error.message : "This pilot session is being released.", error);
     }
 
     // 1. The client-side route graph (retail's clientPathfinderService is local;
@@ -30611,7 +30676,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     resumeRoute() {
-      requireAutomationReady();
+      requirePilotFlyable();
       if (autopilot) {
         autopilot.resume();
         void autopilot.run();
@@ -30710,7 +30775,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     async releaseSession() {
-      requireAutomationReady();
+      requirePilotFlyable();
       beginSessionClose();
       try {
         await api.releaseSession(callOptions);
