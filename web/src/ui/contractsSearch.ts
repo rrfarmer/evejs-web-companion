@@ -7,21 +7,41 @@
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 
+/**
+ * contracts.FindRelated(typeID, groupID, categoryID, issuerID, locationID, endLocationID, contractType): one search's
+ * filters, each null where it is not set; a place with its name to put in the location or drop-off field.
+ */
+export interface RelatedSearch {
+  readonly typeID: number | null;
+  readonly groupID?: number | null;
+  readonly categoryID?: number | null;
+  readonly issuer?: { readonly id: number; readonly name: string } | null;
+  readonly location?: { readonly id: number; readonly name: string } | null;
+  readonly endLocation?: { readonly id: number; readonly name: string } | null;
+  /** contractType conTypeCourier: the courier search; else auctions and item exchanges (CONTYPE_AUCTIONANDITEMECHANGE). */
+  readonly courier?: boolean;
+}
+
 export interface ContractsSearchTarget {
   /** How many times a search has been asked for. */
   readonly requests: ReadableSignal<number>;
   ask(typeID: number | null): void;
+  askRelated(search: RelatedSearch): void;
   /** A pending search may have no type filter. */
-  take(): { readonly typeID: number | null } | null;
+  take(): RelatedSearch | null;
 }
 
 export function createContractsSearchTarget(): ContractsSearchTarget {
   const requests = createSignal(0);
-  let pending: { readonly typeID: number | null } | null = null;
+  let pending: RelatedSearch | null = null;
   return {
     requests: readonlySignal(requests),
     ask(typeID) {
       pending = { typeID };
+      requests.update((count) => count + 1);
+    },
+    askRelated(search) {
+      pending = search;
       requests.update((count) => count + 1);
     },
     take() {

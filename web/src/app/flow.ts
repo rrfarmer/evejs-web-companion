@@ -3931,6 +3931,8 @@ export interface AppFlow {
   findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number }>;
   searchContracts(filters: {
     readonly typeID?: number | null;
+    /** The search's Issuer field (contractsearch fltIssuerID): an owner ID, or null. */
+    readonly issuerID?: number | null;
     readonly itemTypeIDs?: readonly number[] | null;
     readonly itemTypeName?: string | null;
     readonly minPrice?: number | null;
@@ -27818,7 +27820,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function searchContracts({
     typeID = null, minPrice = null, maxPrice = null, securityClasses = null, locationID = null, endLocationID = null, courier = false,
     itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
-    availability = CONTRACT_AVAILABILITY.public,
+    availability = CONTRACT_AVAILABILITY.public, issuerID = null,
   }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
@@ -27831,7 +27833,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       securityClasses,
       locationID,
       endLocationID: courier ? endLocationID : null,
-      issuerID: null,
+      issuerID,
       minPrice,
       maxPrice,
       minReward: null,

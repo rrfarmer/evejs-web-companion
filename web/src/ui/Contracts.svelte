@@ -39,7 +39,7 @@
     CONTRACT_TITLE_LABELS,
     type ContractSearchEntry,
   } from "../bridge/contracts.ts";
-  import { contractsSearchTarget } from "./contractsSearch.ts";
+  import { contractsSearchTarget, type RelatedSearch } from "./contractsSearch.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -354,6 +354,19 @@
     });
     return () => { current = false; };
   });
+  /**
+   * The search's Issuer field (contractsearch ConstructIssuerEdit: settings.user.ui contracts_search_issuer_id, the owner's
+   * name shown; OnIssuerChange forgets the ID once the text is edited). Set by Find Related; ParseIssuers (a typed name
+   * looked up on Enter) is not ported, so a typed name without an ID is not sent.
+   */
+  // svelte-ignore state_referenced_locally
+  let issuerID = $state<number | null>(Number(localStorage.getItem(searchPref + "issuerID") ?? 0) || null);
+  let issuerText = $state("");
+  function setIssuer(issuer: { readonly id: number; readonly name: string } | null): void {
+    issuerID = issuer?.id ?? null;
+    issuerText = issuer?.name ?? "";
+    localStorage.setItem(searchPref + "issuerID", String(issuerID ?? ""));
+  }
   function setGroup(value: number) {
     groupID = value;
     resetItemLookup();
@@ -586,7 +599,7 @@
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
         const result = await flow.searchContracts({ typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
-          itemGroupID, searchHint: usedCategory?.hint ?? null });
+          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null });
         if (sequence === searchSequence) searchFound = result;
       } catch (cause) {
         if (sequence === searchSequence) throw cause;
@@ -601,7 +614,36 @@
   $effect(() => {
     void $contractsSearchRequests;
     const wanted = contractsSearchTarget.take();
-    if (wanted !== null) {
+    if (wanted !== null && (wanted.groupID || wanted.categoryID || wanted.issuer || wanted.location || wanted.endLocation || wanted.courier)) {
+      // contractsearch.FindRelated with more than a type: advanced shown, public, the type filters reset and the location
+      // All Regions, then the issuer, the type or category or group, the start place and the drop-off set, and searched.
+      chosenTab = "search";
+      searchedType = wanted.typeID;
+      untrack(() => {
+        setCourier(wanted.courier === true);
+        setAdvanced(true);
+        setAvailability(CONTRACT_AVAILABILITY.public);
+        itemText = "";
+        setExactType(false);
+        setCategory("");
+        minimum = maximum = undefined;
+        for (const filter of SECURITY_FILTERS) setSecurity(filter.key, true);
+        setLocationScope(7);
+        dropoff = null;
+        dropoffText = "";
+        setIssuer(wanted.issuer ?? null);
+        if (wanted.typeID) {
+          itemText = itemName(wanted.typeID);
+          setExactType(true);
+        } else if (wanted.categoryID) {
+          setCategory(`${wanted.categoryID}:0`);
+          if (wanted.groupID) setGroup(wanted.groupID);
+        }
+        if (wanted.location) choosePlace("start", wanted.location, false);
+        if (wanted.endLocation) choosePlace("end", wanted.endLocation, false);
+        search(wanted.typeID);
+      });
+    } else if (wanted !== null) {
       chosenTab = "search";
       searchedType = wanted.typeID;
       untrack(() => {
@@ -1166,9 +1208,79 @@
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const history = readHistory();
     const viewed: ContextEntry[] = [...history].reverse().map((h) => ({ label: h.title, run: () => void selectHistory(h.contractID) }));
+    const detail = $contracts.detail;
+    const related = detail ? relatedEntries(detail) : [];
     historyMenu.open(box.left, box.bottom, [
+      ...(related.length ? [{ label: listWord("UI/Contracts/ContractEntry/FindRelated", "Find Related"), sub: related }, null] : []),
       { label: listWord("UI/Contracts/ContractsWindow/PreviouslyViewedContracts", "Previously Viewed Contracts"), sub: viewed },
     ]);
+  }
+  /**
+   * contracts.GetRelatedMenu(contract, typeID): for a one-type contract that is no courier SameType, SameGroup, SameCategory
+   * and a line; FromSameIssuer (the issuing corporation for a corp contract) and a line; FromSameSolarSystem,
+   * FromSameConstellation and FromSameRegion of the start; for a courier a line and ToSameSolarSystem / Constellation /
+   * Region of the end - each contracts.FindRelated with the contract's type (a courier search for a courier).
+   */
+  const RELATED_WORDS = ["UI/Contracts/ContractEntry/FindRelated", "UI/Contracts/ContractsWindow/SameType", "UI/Contracts/ContractsWindow/SameGroup",
+    "UI/Contracts/ContractsWindow/SameCategory", "UI/Contracts/ContractsWindow/FromSameIssuer", "UI/Contracts/ContractsWindow/FromSameSolarSystem",
+    "UI/Contracts/ContractsWindow/FromSameConstellation", "UI/Contracts/ContractsWindow/FromSameRegion", "UI/Contracts/ContractsWindow/ToSameSolarSystem",
+    "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer"];
+  $effect(() => { flow.requestWords(RELATED_WORDS); });
+  let relatedPlaces = $state.raw<Record<number, { constellation: { id: number; name: string } | null; region: { id: number; name: string } | null }>>({});
+  $effect(() => {
+    const detail = $contracts.detail;
+    if (!detail) return;
+    flow.requestNames([{ kind: "owner", id: detail.contract.forCorp ? detail.contract.issuerCorpID : detail.contract.issuerID }]);
+    for (const system of [detail.contract.startSolarSystemID, detail.contract.endSolarSystemID]) {
+      if (!system || untrack(() => relatedPlaces[system])) continue;
+      void flow.mapLocationShowInfo(system).then((info) => {
+        const of = (typeID: number) => { const p = info?.parents.find((place) => place.typeID === typeID); return p ? { id: p.itemID, name: p.name } : null; };
+        relatedPlaces = { ...relatedPlaces, [system]: { constellation: of(4), region: of(3) } };
+      }).catch(() => {});
+    }
+  });
+  let relatedFacts = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());
+  $effect(() => {
+    const items = $contracts.detail?.items ?? [];
+    const typeID = items.length === 1 ? items[0].typeID : 0;
+    if (!typeID || untrack(() => relatedFacts.has(typeID))) return;
+    void flow.typeFacts([typeID]).then((facts) => {
+      const f = facts.get(typeID);
+      relatedFacts = new Map([...relatedFacts, [typeID, { groupID: f?.groupID ?? null, categoryID: f?.categoryID ?? null }]]);
+    }).catch(() => {});
+  });
+  function relatedEntries(detail: NonNullable<typeof $contracts.detail>): (ContextEntry | null)[] {
+    const c = detail.contract;
+    const courier = c.type === 3;
+    const ask = (search: Omit<RelatedSearch, "courier" | "typeID"> & { typeID?: number | null }) =>
+      () => contractsSearchTarget.askRelated({ typeID: null, ...search, courier });
+    const word = (label: string, own: string) => listWord(label, own);
+    const out: (ContextEntry | null)[] = [];
+    const typeID = detail.items.length === 1 ? detail.items[0].typeID : null;
+    if (typeID && !courier) {
+      const facts = relatedFacts.get(typeID);
+      out.push({ label: word("UI/Contracts/ContractsWindow/SameType", "Same Type"), run: ask({ typeID }) });
+      if (facts?.groupID && facts.categoryID) out.push({ label: word("UI/Contracts/ContractsWindow/SameGroup", "Same Group"), run: ask({ groupID: facts.groupID, categoryID: facts.categoryID }) });
+      if (facts?.categoryID) out.push({ label: word("UI/Contracts/ContractsWindow/SameCategory", "Same Category"), run: ask({ categoryID: facts.categoryID }) });
+      out.push(null);
+    }
+    const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
+    out.push({ label: word("UI/Contracts/ContractsWindow/FromSameIssuer", "From Same Issuer"), run: ask({ issuer: { id: issuerID, name: ownerName(issuerID) } }) });
+    out.push(null);
+    const start = relatedPlaces[c.startSolarSystemID];
+    out.push({ label: word("UI/Contracts/ContractsWindow/FromSameSolarSystem", "From Same Solar System"),
+      run: ask({ location: { id: c.startSolarSystemID, name: resolvedName($names.resolved, "system", c.startSolarSystemID, String(c.startSolarSystemID)) } }) });
+    if (start?.constellation) out.push({ label: word("UI/Contracts/ContractsWindow/FromSameConstellation", "From Same Constellation"), run: ask({ location: start.constellation }) });
+    if (start?.region) out.push({ label: word("UI/Contracts/ContractsWindow/FromSameRegion", "From Same Region"), run: ask({ location: start.region }) });
+    if (courier) {
+      const end = relatedPlaces[c.endSolarSystemID];
+      out.push(null);
+      out.push({ label: word("UI/Contracts/ContractsWindow/ToSameSolarSystem", "To Same Solar System"),
+        run: ask({ endLocation: { id: c.endSolarSystemID, name: resolvedName($names.resolved, "system", c.endSolarSystemID, String(c.endSolarSystemID)) } }) });
+      if (end?.constellation) out.push({ label: word("UI/Contracts/ContractsWindow/ToSameConstellation", "To Same Constellation"), run: ask({ endLocation: end.constellation }) });
+      if (end?.region) out.push({ label: word("UI/Contracts/ContractsWindow/ToSameRegion", "To Same Region"), run: ask({ endLocation: end.region }) });
+    }
+    return out;
   }
   async function selectHistory(contractID: number): Promise<void> {
     store.apply({ type: "contracts/detail-error", message: null });
@@ -1793,6 +1905,9 @@
           {advanced ? titleWord(SEARCH_WORDS.less) || "Show Fewer Options" : titleWord(SEARCH_WORDS.more) || "Show More Options"}
         </button>
         {#if advanced}
+          <input type="search" data-contract-search-issuer aria-label={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"}
+            placeholder={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"} value={issuerText}
+            oninput={(event) => { issuerText = event.currentTarget.value; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }} />
           {#if courier}
           <div class="con-place-search con-dropoff">
             <input type="search" aria-label={titleWord(SEARCH_WORDS.dropoffFilter) || "Drop Off Location"}
