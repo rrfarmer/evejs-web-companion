@@ -8,6 +8,20 @@ import type { ClientQuestion, QuestionAnswer } from "../../../web/src/store/type
 const list = (...items: unknown[]) => ({ type: "list", items });
 const tuple = (...items: unknown[]) => ({ type: "tuple", items });
 const dict = (x: Record<string, unknown>) => ({ type: "dict", entries: Object.entries(x) });
+const fittedModule = {
+  type: "packedrow",
+  fields: {
+    itemID: 55,
+    typeID: 66,
+    ownerID: 141100100,
+    locationID: 3,
+    flagID: 27,
+    quantity: -1,
+    stacksize: 1,
+    categoryID: 7,
+  },
+};
+const fitting = { ok: true, activeShipID: fittedModule.fields.locationID, slots: list(fittedModule) };
 function answer() {
   return tuple(tuple(tuple("Agent", null), list(tuple(11, 2))), dict({ missionCompleted: false }));
 }
@@ -203,6 +217,7 @@ test("host completes two distinct native missions and retires room authority bet
             shipMode: "STOP",
           },
         };
+      else if (p === "/api/bridge/fitting") body = fitting;
       else if (p === "/api/bridge/agents/4/record")
         body = {
           ok: true,
@@ -423,21 +438,7 @@ test("host completes two distinct native missions and retires room authority bet
                     },
                   ]
                 : q.args[0] === 27
-                  ? [
-                      {
-                        type: "packedrow",
-                        fields: {
-                          itemID: 55,
-                          typeID: 66,
-                          ownerID: 141100100,
-                          locationID: 3,
-                          flagID: 27,
-                          quantity: -1,
-                          stacksize: 1,
-                          categoryID: 7,
-                        },
-                      },
-                    ]
+                  ? [fittedModule]
                   : []),
             ),
           };
@@ -540,6 +541,7 @@ test("host completes two distinct native missions and retires room authority bet
   const session = {
     store: { live, fitting: { get: () => ({}) } },
     flow: {
+      requestOptions: () => ({}),
       answerQuestion: async (id: string, answer: QuestionAnswer) => {
         assert.equal(id, "fleet-reward");
         rewardAnswers.push(answer);
@@ -779,6 +781,7 @@ for (const initiallyDocked of [true, false])
               shipMode: "STOP",
             },
           };
+        else if (p === "/api/bridge/fitting") body = fitting;
         else if (p === "/api/bridge/agents/4/record")
           body = {
             ok: true,
@@ -973,21 +976,7 @@ for (const initiallyDocked of [true, false])
                       },
                     ]
                   : q.args[0] === 27
-                    ? [
-                        {
-                          type: "packedrow",
-                          fields: {
-                            itemID: 55,
-                            typeID: 66,
-                            ownerID: 141100100,
-                            locationID: 3,
-                            flagID: 27,
-                            quantity: -1,
-                            stacksize: 1,
-                            categoryID: 7,
-                          },
-                        },
-                      ]
+                    ? [fittedModule]
                     : []),
               ),
             };
@@ -1055,6 +1044,7 @@ for (const initiallyDocked of [true, false])
     const session = {
       store: { live: createSignal({ questions: [] }), fitting: { get: () => ({}) } },
       flow: {
+        requestOptions: () => ({}),
         flying: {
           sessionGeneration: () => 1,
           isSessionClosing: () => false,
@@ -1682,6 +1672,7 @@ test("host retires an all-drone native refusal only after fresh exact target abs
             shipMode: "STOP",
           },
         };
+      else if (p === "/api/bridge/fitting") body = fitting;
       else if (p === "/api/bridge/agents/4/record")
         body = {
           ok: true,
@@ -1877,21 +1868,7 @@ test("host retires an all-drone native refusal only after fresh exact target abs
                     },
                   ]
                 : q.args[0] === 27
-                  ? [
-                      {
-                        type: "packedrow",
-                        fields: {
-                          itemID: 55,
-                          typeID: 66,
-                          ownerID: 141100100,
-                          locationID: 3,
-                          flagID: 27,
-                          quantity: -1,
-                          stacksize: 1,
-                          categoryID: 7,
-                        },
-                      },
-                    ]
+                  ? [fittedModule]
                   : []),
             ),
           };
@@ -1976,6 +1953,7 @@ test("host retires an all-drone native refusal only after fresh exact target abs
   const session = {
     store: { live: createSignal({ questions: [] }), fitting: { get: () => ({}) } },
     flow: {
+      requestOptions: () => ({}),
       flying: {
         sessionGeneration: () => 1,
         isSessionClosing: () => false,

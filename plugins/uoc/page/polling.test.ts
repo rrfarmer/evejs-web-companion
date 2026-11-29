@@ -10,6 +10,7 @@ import { createTrainingAccountPass } from "../training/accountPass.ts";
 import type { VerifiedOperationPilot } from "../restored/app/apiTypes.ts";
 import { createDistributionStore, type DistributionView } from "../logistics/store.ts";
 import type { Operation } from "../logistics/model.ts";
+import type { SavedDefinition } from "../operations/miningStore.ts";
 import type { UocBackendRequest } from "../shared/backendScope.ts";
 
 // Run the actual client effects and onMount/teardown in Node. These checks need
@@ -37,6 +38,12 @@ async function mount<T = unknown>(path: string, props: Record<string, unknown>, 
 
 test("MCC Stop, Retry Stop and Return Home use the run refreshed on return", async t => {
   const page = tab(t), commands: unknown[] = [];
+  const area: SavedDefinition["area"] = {
+    anchorSystemID: 300,
+    anchorSystemName: "Test system",
+    reach: "CURRENT_SYSTEM",
+    targetClasses: ["BELT"],
+  };
   let runID = "old-run", stopFreight: string | null = null;
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(String(input), "http://test.invalid").pathname;
@@ -52,7 +59,7 @@ test("MCC Stop, Retry Stop and Return Home use the run refreshed on return", asy
     if (path.endsWith("/resources")) return Response.json({ resources: [] });
     if (path === "/api/bots") return Response.json({ hostedRunPolicy: policy });
     assert.equal(path, "/api/plugins/uoc/mining-operations");
-    return Response.json({ capabilities: {}, targetBoard: [], operations: [{ definition: { operationID: "fleet" },
+    return Response.json({ capabilities: {}, targetBoard: [], operations: [{ definition: { operationID: "fleet", area },
       runtime: { operationID: "fleet", operationRunID: runID, state: stopFreight ? "STOPPING" : "ACTIVE", stopFreight, history: [], members: [] } }] });
   };
   const panel = await mount<{ stop(id: string, mode: string): Promise<void>; controls(): { ready: boolean; retry: string | null } }>(

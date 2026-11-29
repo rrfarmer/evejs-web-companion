@@ -498,6 +498,8 @@ test("two hosted pilots enter one mission room and attack the owner-selected NPC
             ],
           },
         };
+      } else if (p === "/api/bridge/fitting") {
+        body = { activeShipID: ship, slots: list() };
       } else if (p === "/api/bridge/call") {
         const q = JSON.parse(String(init?.body));
         if (q.method === "GetCurrentDungeonForCharacter")
@@ -776,6 +778,8 @@ test("Stop reconciles prior undock with fresh held flight and scene before parki
           entities: [],
         },
       };
+    } else if (p === "/api/bridge/fitting") {
+      body = { activeShipID: 12, slots: list() };
     } else if (p === "/api/bridge/call") {
       const q = JSON.parse(String(init?.body));
       if (q.method === "InvalidateLocationCache") body = { result: null };
@@ -976,6 +980,8 @@ test("an interrupted in-space parking attempt is retained without a second route
       if (q.method === "List") return Response.json({ ok: true, result: list() });
       throw Error(q.method);
     }
+    if (p === "/api/bridge/fitting")
+      return Response.json({ ok: true, activeShipID: 12, slots: list() });
     if (p === "/api/bridge/space/snapshot")
       return Response.json({
         ok: true,
