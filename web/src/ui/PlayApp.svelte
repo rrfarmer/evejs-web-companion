@@ -6486,6 +6486,12 @@
   .fly-map :global(.star-map-ore-selected-row) { display: flex; align-items: center; gap: 8px; }
   .fly-map :global(.star-map-ore-icon) { width: 60px; height: 60px; flex: none; }
   .fly-map :global(.star-map-ore-section-title) { font-weight: 600; opacity: 0.85; margin-top: 4px; }
+  .fly-map :global(.star-map-ore-section-header) { display: flex; align-items: center; height: 32px; background: rgba(255, 255, 255, 0.05); margin-top: 4px; }
+  .fly-map :global(.star-map-ore-section-header .star-map-ore-section-title) { flex: 1; margin: 0 0 0 8px; }
+  .fly-map :global(.star-map-ore-section-icon) { width: 16px; height: 16px; margin-left: 8px; opacity: 0.6; }
+  .fly-map :global(.star-map-ore-section-expander) { width: 32px; height: 32px; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .fly-map :global(.star-map-ore-section-expander img) { width: 18px; height: 18px; }
+  .fly-map :global(.star-map-ore-section-main) { padding: 8px 16px; }
   .fly-map :global(.star-map-ore-line) { white-space: pre; }
   .fly-map :global(.star-map-ore-warning) { opacity: 0.8; }
   .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }

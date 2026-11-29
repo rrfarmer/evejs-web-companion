@@ -154,6 +154,37 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const oreDetails = document.createElement("div");
   oreDetails.className = "star-map-ore-details";
   const oreMaterials = new Map<number, readonly (readonly [number, number])[]>(), oreMaterialsAsked = new Set<number>();
+  // details.py _CollapsibleGroupBase: a 32 px header (bgColor fill 0.05) with a 16 px section icon (TextColor.SECONDARY)
+  // and the label, a TORIGHT expander ButtonIcon (chevron_up, 18) whose Toggle hides mainCont (chevron_down); starts
+  // expanded (nothing calls SetCollapsed at construction) and set_type only refills mainCont, so a collapse holds across ores
+  const oreCollapsed = new Set<string>();
+  const eveIcon = (name: string) => `/client-res/ui/texture/eveicon/${name}_16px.png`;
+  function oreSection(key: string, iconName: string, title: HTMLElement, list: HTMLElement): HTMLElement {
+    const section = document.createElement("div"), header = document.createElement("div");
+    const sectionIcon = document.createElement("img"), expander = document.createElement("button"), chevron = document.createElement("img");
+    section.className = "star-map-ore-section";
+    section.dataset.oreSection = key;
+    header.className = "star-map-ore-section-header";
+    sectionIcon.className = "star-map-ore-section-icon";
+    sectionIcon.alt = "";
+    sectionIcon.src = eveIcon(iconName);
+    expander.type = "button";
+    expander.className = "star-map-ore-section-expander";
+    chevron.alt = "";
+    list.classList.add("star-map-ore-section-main");
+    const apply = () => {
+      const collapsed = oreCollapsed.has(key);
+      list.hidden = collapsed;
+      chevron.src = eveIcon(collapsed ? "system_icons/chevron_down" : "system_icons/chevron_up");
+      expander.setAttribute("aria-expanded", String(!collapsed));
+    };
+    expander.onclick = () => { if (oreCollapsed.has(key)) oreCollapsed.delete(key); else oreCollapsed.add(key); apply(); };
+    expander.append(chevron);
+    header.append(sectionIcon, title, expander);
+    section.append(header, list);
+    apply();
+    return section;
+  }
   const orePriceText = document.createElement("div");
   orePriceText.className = "star-map-ore-price";
   const orePrices = new Map<number, number | null>(), orePricesAsked = new Set<number>();
@@ -382,7 +413,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       materialsTitle.className = "star-map-ore-section-title";
       materialsTitle.textContent = word(ORE_REPROCESSING_LABEL, "Reprocessing");
       materialsList.replaceChildren(...(materials ?? []).map(([id, num]) => { const line = document.createElement("div"); line.className = "star-map-ore-line"; line.dataset.materialType = String(id); line.textContent = `${oreName(id)}  ${word(ORE_REPROCESSING_UNIT, `${num} units`, { num })}`; return line; }));
-      oreDetails.replaceChildren(variantsTitle, variantsList, materialsTitle, materialsList);
+      oreDetails.replaceChildren(
+        oreSection("variants", "system_icons/variation", variantsTitle, variantsList),
+        oreSection("reprocessing", "category_icons/resource_processing", materialsTitle, materialsList));
       const warning = oreWarning(selectedOre);
       oreWarningText.hidden = warning === null;
       oreWarningText.textContent = warning ? word(warning.label, warning.fallback) : "";
