@@ -5908,6 +5908,10 @@
   .fly-windows :global(.ind-acts button.on) { opacity: 1; cursor: pointer; }
   .fly-windows :global(.ind-acts button.on:disabled) { opacity: 0.4; }
   .fly-windows :global(.ind-acts img) { width: 14px; height: 14px; display: block; }
+  /* ActivityButtonIcon.SetSelected: the icon in the activity's colour (colorSelected), no selected background */
+  .fly-windows :global(.ind-act-sel) { display: block; width: 14px; height: 14px; background: var(--act);
+    -webkit-mask: var(--icon) center / 100% 100% no-repeat; mask: var(--icon) center / 100% 100% no-repeat; }
+  .fly-windows :global(.ind-scroll tbody tr.selected td) { background: rgba(255, 255, 255, 0.12); }
   .fly-windows :global(.ind-scroll tr.ind-busy td) { opacity: 0.15; }
   /* BrowserJobs: the status icon (16), the job's state over a 6-high gauge in the activity's colour
      (COLOR_MANUFACTURING, COLOR_REACTION, COLOR_SCIENCE), the Deliver button filling a ready job's cell, the bottom row */

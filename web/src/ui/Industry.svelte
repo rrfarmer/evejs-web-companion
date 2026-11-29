@@ -1709,7 +1709,10 @@
           {#each shownBlueprints as b (b.itemID)}
             {@const acts = blueprintActivities(b)}
             {@const product = $industry.definitions[b.typeID]?.productTypeID}
-            <tr class={b.jobID !== null ? "ind-busy" : ""} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
+            <!-- BrowserBlueprints.OnActivitySelected: the view's blueprint row selected, and in it the view's activity's
+                 button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
+            {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
+            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={inView} data-blueprint-row={b.itemID} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name"><TypeIcon typeID={b.typeID} name={typeName(b.typeID)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
@@ -1717,9 +1720,10 @@
               <td class="ind-acts">
                 {#each CLIENT_ACTIVITIES as a (a.id)}
                   {@const on = acts.includes(a.id)}
-                  <button type="button" class:on disabled={!on || b.jobID !== null || busy}
+                  {@const sel = inView && chosenActivity === a.id}
+                  <button type="button" class:on class:sel disabled={!on || b.jobID !== null || busy} data-activity={a.id}
                     title={on ? industryWord(a.label) || ACTIVITY_LABELS[a.id] : industryWord("UI/Industry/ActivityNotAvailable") || "Activity not available"}
-                    onclick={() => chooseBlueprintActivity(b, a.id)}><img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} /></button>
+                    onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} />{/if}</button>
                 {/each}
               </td>
               {#if bpFacility === null}<td class="r">—</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
