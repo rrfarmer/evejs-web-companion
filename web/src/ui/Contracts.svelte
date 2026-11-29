@@ -1377,6 +1377,27 @@
     if (!missing.length) return;
     void flow.systemSecurityClasses(missing).then((found) => { securityClasses = new Map([...securityClasses, ...found]); }).catch(() => {});
   });
+  /**
+   * The grid sits in a collapsing section under a CollapseLine (contractsearch.py 150 to 159, ToggleClientFilters and
+   * UpdateClientFilterHint 709 to 724: 'contracts_search_expander_clientFilterExpander', default 0 - collapsed), whose
+   * hint is GetClientFilterText (621 to 650): hintPageFilter in bold, then each filter on - ExcludeUnreacable,
+   * ExcludeIgnored, OnlyCurrentSecurity, labelMaximumJumpsDisttance (maxJumps), and for a courier search
+   * labelMaxRouteDistance (maxRoute) - or 'Show all' where none is.
+   */
+  let clientFiltersExpanded = $state(readSetting("contracts_search_expander_clientFilterExpander", 0) !== 0);
+  function toggleClientFilters(): void {
+    clientFiltersExpanded = !clientFiltersExpanded;
+    writeSetting("contracts_search_expander_clientFilterExpander", clientFiltersExpanded ? 1 : 0);
+  }
+  const clientFilterHint = $derived.by(() => {
+    const lines: string[] = [];
+    if (excludeUnreachableOn) lines.push(titleWord("UI/Contracts/ContractsSearch/ExcludeUnreacable") || "Exclude unreachable");
+    if (excludeIgnoredOn) lines.push(titleWord("UI/Contracts/ContractsSearch/ExcludeIgnored") || "Exclude ignored");
+    if (currentSecurityOn) lines.push(titleWord("UI/Contracts/ContractsSearch/OnlyCurrentSecurity") || "Only current security");
+    if (maxJumpsOn) lines.push(titleWord("UI/Contracts/ContractsSearch/labelMaximumJumpsDisttance", { maxJumps: maxJumpsNum }) || `Max jumps: ${maxJumpsNum}`);
+    if (courier && maxRouteOn) lines.push(titleWord("UI/Contracts/ContractsSearch/labelMaxRouteDistance", { maxRoute: maxRouteNum }) || `Max route: ${maxRouteNum}`);
+    return { title: titleWord("UI/Contracts/ContractsSearch/hintPageFilter") || "Page filter", lines: lines.length ? lines : [titleWord("UI/Common/Show all") || "Show all"] };
+  });
   function passesSecurityFilter(row: ContractRow): boolean {
     if (!currentSecurityOn || hereSystem === null) return true;
     const mine = securityClasses.get(hereSystem);
@@ -1424,7 +1445,9 @@
   const IGNORE_WORDS = ["UI/Contracts/ContractsWindow/IgnoreList", "UI/Contracts/ContractsWindow/IgnoreHeader",
     "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsSearch/ExcludeIgnored",
     "UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps", "UI/Contracts/ContractsSearch/labelMaximumJumps", "UI/Contracts/ContractsSearch/labelMaxRoute",
-    "UI/Contracts/ContractsSearch/OnlyCurrentSecurity", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
+    "UI/Contracts/ContractsSearch/OnlyCurrentSecurity", "UI/Contracts/ContractsSearch/ExcludeUnreacable",
+    "UI/Contracts/ContractsSearch/labelMaximumJumpsDisttance", "UI/Contracts/ContractsSearch/labelMaxRouteDistance",
+    "UI/Contracts/ContractsSearch/hintPageFilter", "UI/Common/Show all", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
   $effect(() => { flow.requestWords(IGNORE_WORDS); });
   let ignoreListOpen = $state(false);
   $effect(() => {
@@ -2272,6 +2295,12 @@
             </div>
           </fieldset>
         {/if}
+        <button type="button" class="con-client-filter-line" data-contract-client-filter-toggle aria-expanded={clientFiltersExpanded}
+          title={[clientFilterHint.title, ...clientFilterHint.lines].join(String.fromCharCode(10))} onclick={toggleClientFilters}
+          style="display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.15); background: none; color: inherit; cursor: pointer; height: 20px">
+          <span aria-hidden="true" style="width: 30px; text-align: center">{clientFiltersExpanded ? "▾" : "▸"}</span>
+        </button>
+        {#if clientFiltersExpanded}
         <div class="con-client-filters" data-contract-client-filters style="display: grid; grid-template-columns: repeat(3, auto); justify-content: start; align-items: center; gap: 2px 8px; margin-left: 14px">
           <label><input type="checkbox" data-contract-exclude-unreachable checked={excludeUnreachableOn}
             onchange={(event) => setExcludeUnreachable(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps") || "Exclude No Gate-to-Gate Jumps"}</label>
@@ -2294,6 +2323,7 @@
           <label style="width: 160px"><input type="checkbox" data-contract-current-security checked={currentSecurityOn}
             onchange={(event) => setCurrentSecurity(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/OnlyCurrentSecurity") || "Only Current Security"}</label>
         </div>
+        {/if}
         {#if placeChoices && (placeChoices.endpoint === "start" ? startPicker : courier && advanced)}
           <div class="con-place-choices" aria-label={titleWord(SEARCH_WORDS.selectLocation) || "Select Location"}>
             {#each placeChoices.places as place (place.id)}
