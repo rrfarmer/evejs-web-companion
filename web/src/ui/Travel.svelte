@@ -482,20 +482,22 @@
                       {place.name}
                     {/if}
                   </span>
-                  {#if canBeWaypoint(place)}
-                    {#if destinationOffered(place)}
-                      <button type="button" class="minor" onclick={() => { error = ""; flow.setDestination(place.id); }}>{routeWord(ROUTE_WORDS.setDestination, "Head there")}</button>
+                  <span class="row-actions">
+                    {#if canBeWaypoint(place)}
+                      {#if destinationOffered(place)}
+                        <button type="button" class="minor" onclick={() => { error = ""; flow.setDestination(place.id); }}>{routeWord(ROUTE_WORDS.setDestination, "Head there")}</button>
+                      {/if}
+                      {#if $waypoints.includes(place.id)}
+                        <button type="button" class="minor" onclick={() => flow.clearWaypoints(place.id)}>{routeWord(ROUTE_WORDS.removeWaypoint, "Take off the route")}</button>
+                      {:else}
+                        <button type="button" class="minor" onclick={() => flow.addWaypoint(place.id)}>{routeWord(ROUTE_WORDS.addWaypoint, "Put on the route")}</button>
+                      {/if}
                     {/if}
-                    {#if $waypoints.includes(place.id)}
-                      <button type="button" class="minor" onclick={() => flow.clearWaypoints(place.id)}>{routeWord(ROUTE_WORDS.removeWaypoint, "Take off the route")}</button>
-                    {:else}
-                      <button type="button" class="minor" onclick={() => flow.addWaypoint(place.id)}>{routeWord(ROUTE_WORDS.addWaypoint, "Put on the route")}</button>
+                    {#if isAvoidablePlace(place.id)}
+                      {@const avoided = avoidanceItems(routeSettings).includes(place.id)}
+                      <button type="button" class="minor" onclick={() => (avoided ? flow.stopAvoidingLocation(place.id) : flow.avoidLocation(place.id))}>{avoidEntryWords(avoided, place.id, $words.templates, nameOf)}</button>
                     {/if}
-                  {/if}
-                  {#if isAvoidablePlace(place.id)}
-                    {@const avoided = avoidanceItems(routeSettings).includes(place.id)}
-                    <button type="button" class="minor" onclick={() => (avoided ? flow.stopAvoidingLocation(place.id) : flow.avoidLocation(place.id))}>{avoidEntryWords(avoided, place.id, $words.templates, nameOf)}</button>
-                  {/if}
+                  </span>
                 </li>
               {/each}
             </ul>
@@ -700,7 +702,9 @@
   /* A waypoint or a place found: its name on the left, what can be done with it on the right. */
   .travel-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; padding: 0.15rem 0; }
   .travel-rows .row-name { flex: 1 1 14rem; min-width: 0; }
-  .travel-rows .row-jumps { color: var(--color-muted); }
+  .travel-rows .row-jumps { color: var(--color-muted); white-space: nowrap; }
+  /* A place's buttons wrap together, to the right, never one by one under its name. */
+  .travel-rows .row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; margin-left: auto; }
   .travel-rows li::marker { color: var(--color-muted); }
   ul.search-found { list-style: none; margin: 0.2rem 0 0.6rem; padding: 0; }
   ul.search-found li { border-bottom: 1px solid var(--color-row-line); }
