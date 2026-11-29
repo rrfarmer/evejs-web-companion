@@ -3927,7 +3927,7 @@ export interface AppFlow {
    * My Contracts for an owner the Owner field names (contractPanels._GetContractsToShow): GetContractListForOwner(ownerID,
    * status, None, None, num=100, startContractID=None) for Outstanding 0, In Progress 1 and Finished 4.
    */
-  contractListForOwner(ownerID: number, status: number): Promise<readonly ContractRow[]>;
+  contractListForOwner(ownerID: number, status: number, startContractID?: number | null): Promise<readonly ContractRow[]>;
   /** contracts.GetMyExpiredContractList's myCorp (True) or mySelf (False): GetMyExpiredContractList(forCorp). */
   contractExpiredList(forCorp: boolean): Promise<readonly ContractRow[]>;
   /** securitySvc.get_modified_security_class of each system (as undock reckons it); null where the map has no level. */
@@ -43612,8 +43612,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async contractMyBids(forCorp) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetMyBids", [forCorp]));
     },
-    async contractListForOwner(ownerID, status) {
-      return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID: null }));
+    async contractListForOwner(ownerID, status, startContractID = null) {
+      return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID }));
     },
     async contractExpiredList(forCorp) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetMyExpiredContractList", [forCorp]));
