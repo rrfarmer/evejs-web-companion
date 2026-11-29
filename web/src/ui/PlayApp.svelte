@@ -6442,6 +6442,10 @@
   .fly-windows :global(.ind-cv-skill img) { position: absolute; left: 17px; top: 5.5px; width: 33px; height: 33px; }
   :global(.ind-skill-tip) { width: auto; min-width: 260px; }
   :global(.ind-skill-tip p.none) { color: #808080; margin-bottom: 8px; }
+  /* OmegaTooltipPanelCell: the line in clonegrade.COLOR_OMEGA_ORANGE, bold, 256 wide, the button 4 from it. */
+  :global(.ind-skill-tip .ind-omega-line) { display: flex; align-items: center; gap: 4px; margin: 6px 0; color: #fcc207; }
+  :global(.ind-skill-tip .ind-omega-line b) { max-width: 256px; padding-right: 16px; }
+  :global(.ind-skill-tip .ind-omega-button) { width: 24px; height: 24px; flex: none; border: 1px solid #fcc207; border-radius: 2px; }
   .fly-windows :global(.ind-cv-wedges) { position: absolute; left: -75px; top: -75px; width: 150px; height: 150px; }
   .fly-windows :global(.ind-cv-wedges .wedge) { position: absolute; transition: transform 0.7s; }
   .fly-windows :global(.ind-cv-wedges .wedge > span) { position: absolute; inset: 0; background-size: 100% 100%; }

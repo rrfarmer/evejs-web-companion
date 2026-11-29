@@ -2841,6 +2841,12 @@ export interface AppFlow {
   /** A preview with hypothetical ME/TE, reckoned locally without connecting a job monitor. */
   estimateIndustryJob(request: api.IndustryJobRequest): Promise<Pick<api.IndustryPreviewResult, "timeSeconds" | "materials" | "timeModifiers" | "timeSkills" | "missingSkills" | "requiredSkills">>;
   /** Skills' bars as a SkillEntry without a level draws them (skillLevelBoxes, no level needed), by skill. Null where they could not be read. */
+  /**
+   * SkillTooltipPanel.IsCloneStateRestricted: whether a skill's level is above what the pilot's clone may train
+   * (clone_grade_svc.is_skill_level_restricted: get_max_skill_level, V for an omega, the race's alpha clone's level, 0
+   * for a skill it has not, below the level). False where the clone's levels could not be read.
+   */
+  industryCloneRestricted(skills: readonly { readonly typeID: number; readonly level: number }[]): Promise<boolean>;
   industrySkillBars(skills: readonly number[], levels?: ReadonlyMap<number, number>): Promise<ReadonlyMap<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]> | null>;
   /**
    * Each type's inventory group and category (the game's data, kept once read): the industry window sorts a job's
@@ -42957,6 +42963,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async estimateIndustryJob(request) {
       const own = await reckonedHere(request);
       return { timeSeconds: own?.timeSeconds ?? null, materials: own?.materials ?? null, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, missingSkills: own?.missingSkills ?? null, requiredSkills: own?.requiredSkills ?? null };
+    },
+    async industryCloneRestricted(skills) {
+      if (!skills.length) return false;
+      try {
+        const [skillsAnswer, allSkillsAnswer] = await Promise.all([bridgeAsk("skillHandler", "GetSkills", []), bridgeAsk("skillHandler", "GetAllSkills", [])]);
+        const facts = await pilotTrainingFacts(skills.map((skill) => skill.typeID), skillsAnswer, allSkillsAnswer);
+        if (facts.ceilings === null) return false;
+        const ceilings = facts.ceilings;
+        return skills.some((skill) => (ceilings.get(skill.typeID) ?? 0) < skill.level);
+      } catch (error) {
+        if (isSessionLost(error)) throw error;
+        return false;
+      }
     },
     async industrySkillBars(skills, levels) {
       try {

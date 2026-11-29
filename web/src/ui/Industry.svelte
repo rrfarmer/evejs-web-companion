@@ -1541,7 +1541,7 @@
   const pilotSkills = store.skills;
   onMount(() => { if (retail && $pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {}); });
   onMount(() => { if (retail) flow.requestWords(["UI/Industry/NoSkillRequirements", "UI/Industry/RequiredSkills", "UI/InfoWindow/RequiredSkillNameAndLevel",
-    "UI/SkillQueue/SkillBookMissing", "UI/InfoWindow/SkillNotTrainedToRequiredLevel"]); });
+    "UI/SkillQueue/SkillBookMissing", "UI/InfoWindow/SkillNotTrainedToRequiredLevel", "UI/CloneState/RequiresOmegaClone"]); });
   const shownRequiredSkills = $derived(timePreview ? efficiencyQuote?.requiredSkills ?? null : reckonedRequiredSkills);
   const pilotSkillLevels = $derived($pilotSkills.skills === null ? null : new Map($pilotSkills.skills.map((skill) => [skill.typeID, skill.level])));
   const skillIconFrame = $derived.by(() => {
@@ -1554,6 +1554,7 @@
   });
   let skillTip = $state<{ top: number; left: number } | null>(null);
   let skillTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
+  let skillTipOmega = $state(false);
   function openSkillTip(event: MouseEvent): void {
     const required = shownRequiredSkills;
     if (!required) return;
@@ -1561,6 +1562,8 @@
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     skillTip = { top: Math.round(box.top + box.height / 2 - 20), left: Math.round(box.right + 6) };
     skillTipBars = null;
+    skillTipOmega = false;
+    if (required.length) void flow.industryCloneRestricted(required).then((restricted) => { skillTipOmega = restricted; }).catch(() => {});
     if (required.length) void flow.industrySkillBars(required.map((skill) => skill.typeID), new Map(required.map((skill) => [skill.typeID, skill.level])))
       .then((bars) => { skillTipBars = bars; }).catch(() => {});
   }
@@ -1816,6 +1819,12 @@
                       <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} />
                     {/each}
                   </ul>
+                  {#if skillTipOmega}
+                    <!-- OmegaTooltipPanelCell, 6 above and below: RequiresOmegaClone bold in COLOR_OMEGA_ORANGE, 256 wide, and the
+                         clone grade button, which opens the clone upgrade window (the page has no store). -->
+                    <p class="ind-omega-line" data-job-skill-omega><b>{summaryWord("UI/CloneState/RequiresOmegaClone", {}, "Requires Omega clone state")}</b>
+                      <span class="ind-omega-button" title="Upgrade to Omega (The page has no store.)" aria-hidden="true"></span></p>
+                  {/if}
                 {/if}
               </div>
             {/if}
