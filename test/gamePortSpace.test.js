@@ -180,6 +180,76 @@ test("a drone of the pilot's left in space with no state asks for the whole stat
   assert.match(state.errors.at(-1)[1], /ask 1 of 3/);
 });
 
+test("a drone already without a state in the park's first state is lost: asked about three times, then left alone", async () => {
+  const clock = { ms: 0 };
+  const { session, space, state } = handTicked({}, { now: () => clock.ms });
+  session.attributes = { charid: 90000001, shipid: undock.shipID };
+  await space.start();
+  const slim = (fields) => new Map(Object.entries(fields));
+  const addDrone = (id) => {
+    space.park.ballpark.addBall({ id, isFree: true, mass: 5000, x: id % 10 });
+    space.park.slimItems.set(id, slim({ itemID: BigInt(id), typeID: 2183, groupID: 100, categoryID: 18, ownerID: 90000001 }));
+  };
+  // Signed in with a drone left out when the last session ended: the server states only the drones a ship controls,
+  // so the first state has its ball and slim item and no row for it. Put in as that state is applied.
+  const [lost, launched] = [9100000000011, 9100000000012];
+  const onTick = space.park.onTick.bind(space.park);
+  let first = true;
+  space.park.onTick = (time) => {
+    onTick(time);
+    if (first && space.park.validState) {
+      first = false;
+      addDrone(lost);
+    }
+  };
+  for (const notification of notifications(undock)) space.feed(notification);
+  state.tick();
+  state.sim += 1;
+  state.frame();
+  assert.equal(space.park.validState, true);
+  assert.equal(space.park.stateByDroneID.has(lost), false);
+  const asks = () => session.asked.filter((line) => line.endsWith("UpdateStateRequest")).length;
+  // The three asks, at the pace of any drone without a state, in case the first answer left it out.
+  for (const ms of [5000, 20000, 35000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 3);
+  // Then no more: no ship controls it, and asking cannot change that. Said once.
+  for (const ms of [65000, 95000, 125000, 300000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 3);
+  assert.equal(state.errors.length, 4);
+  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones .*first state \\(${lost}\\), after 3 asks: no ship controls them .*not asked about again$`));
+  // A drone launched since, and missing its state, is still asked about for as long as it lasts.
+  addDrone(launched);
+  for (const ms of [305000, 310000, 325000, 340000, 370000, 400000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 8);
+  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones in space had no state \\(${launched}\\).*ask 5, every 30 s`));
+  // Reconnected, the lost one has a state; losing it again after that, it is asked about as any other drone.
+  space.park.OnDroneStateChange(lost, 90000001, undock.shipID, 0, 2183, 90000001, null);
+  space.park.OnDroneStateChange(launched, 90000001, undock.shipID, 0, 2183, 90000001, null);
+  clock.ms = 401000;
+  state.frame();
+  space.park.stateByDroneID.delete(lost);
+  clock.ms = 402000;
+  state.frame();
+  clock.ms = 407000;
+  state.frame();
+  assert.equal(asks(), 9);
+  assert.match(state.errors.at(-1)[1], new RegExp(`\\(${lost}\\).*ask 1 of 3`));
+  for (const ms of [422000, 437000, 467000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 12);
+});
+
 test("a park is fed the session's ballpark updates and nothing else, and steps when ticked", async () => {
   const { space, state } = handTicked();
   await space.start();

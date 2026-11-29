@@ -77,6 +77,35 @@ test("unreadable candidate flag, unreadable snapshot and reconnect refusal fail 
   await assert.rejects(harness({ drones: [lost(1)], unreadableAfterReconnect: true }).run(), /could not be confirmed/);
 });
 
+test("a pilot just signed in waits for its park's first state, then recovers the lost flight it finds", async () => {
+  // The BFF answers null until the park has a state: blind, not empty. Ready on that would leave the drones out.
+  let blind = 3;
+  const calls: string[] = [];
+  const slept: number[] = [];
+  const states: DroneRecoveryState[] = [];
+  let drones: readonly RecoveryDrone[] = [lost(1), lost(2)];
+  await recoverLostDroneFlight({
+    inSpace: async () => true,
+    read: async () => { calls.push("read"); if (blind > 0) { blind--; return null; } return drones; },
+    reconnect: async ids => { calls.push(`reconnect:${ids.join(",")}`); drones = drones.map(d => ids.includes(d.itemID) ? flown(d.itemID) : d); },
+    recall: async ids => { calls.push(`recall:${ids.join(",")}`); drones = drones.filter(d => !ids.includes(d.itemID)); },
+    sleep: async ms => { slept.push(ms); },
+    pendingIDs: new Set(),
+    confirmedIDs: new Set(),
+    report: state => { states.push(state); },
+  });
+  assert.deepEqual(calls.slice(0, 5), ["read", "read", "read", "read", "reconnect:1,2"]);
+  assert.deepEqual(slept.slice(0, 3), [2000, 2000, 2000]);
+  assert.ok(calls.includes("recall:1,2"));
+  assert.equal(states.at(-1)?.phase, "ready");
+});
+
+test("a scene still blind after 30 s blocks, and is looked at 15 times first", async () => {
+  const h = harness({ drones: null });
+  await assert.rejects(h.run(), /could not be read/);
+  assert.equal(h.calls.filter(call => call === "read").length, 15);
+});
+
 test("partial server reconnect never becomes a successful recovery", async () => {
   const h = harness({ drones: [lost(1), lost(2)], skipReconnectID: 2 });
   await assert.rejects(h.run(), /did not reconnect/);

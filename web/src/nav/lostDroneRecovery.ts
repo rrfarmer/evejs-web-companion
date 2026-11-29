@@ -3,6 +3,10 @@
 // bandwidth and active-flight authority.
 import { confirmControlledDronesHome } from "./controlledDroneStop.ts";
 
+/** How many times, and how far apart, the first look at nearby drones is made while it cannot be read: 30 s in all. */
+const FIRST_READ_ATTEMPTS = 15;
+const FIRST_READ_RETRY_MS = 2000;
+
 export type DroneRecoveryState =
   | { readonly phase: "checking" | "recovering" | "ready"; readonly reason: null }
   | { readonly phase: "blocked"; readonly reason: string };
@@ -58,7 +62,15 @@ export async function recoverLostDroneFlight(deps: {
     return;
   }
   if (inSpace !== true) throw new Error("The pilot's location could not be confirmed.");
-  const first = await deps.read();
+  // A pilot just signed in reads blind until its park's first state comes (the
+  // BFF answers null, not an empty flight), so the first look waits for that a
+  // while before it gives up: a block here holds the pilot's automation until
+  // the player presses Retry.
+  let first = await deps.read();
+  for (let attempt = 1; first === null && attempt < FIRST_READ_ATTEMPTS; attempt++) {
+    await deps.sleep(FIRST_READ_RETRY_MS);
+    first = await deps.read();
+  }
   if (first === null) throw new Error("Nearby drone control state could not be read.");
   const candidates = first.filter(drone => drone.reconnectCandidate);
   if (new Set([...deps.pendingIDs, ...candidates.map(drone => drone.itemID)]).size > 10) {

@@ -98,7 +98,7 @@ const { extendMiningOperation } = require("./miningOperationGrant");
 const { normalizePolicies } = require("./miningOperationPolicies");
 const { createMiningOperationStopper } = require("./miningOperationStop");
 const { createMiningOperations, auditMiningScript, operationRoutineCompatibility, EXECUTABLE_TARGET_CLASSES } = require("./miningOperations");
-const { reconnectCandidate, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
+const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
 const { createBotLogStore } = require("./botLogStore");
 const { createPluginHost } = require("./pluginHost");
 const { colonyRowOf, planetIDsOf, resourceRecordOf } = require("./planetInfoColony");
@@ -11383,7 +11383,8 @@ function serverUpdatesOf(space) {
 
 /** Project this pilot's visible drones from a caller-owned scene read. */
 function projectDronesInSpace(held, space) {
-  const entities = space && Array.isArray(space.entities) ? space.entities : null;
+  // A park with no state yet is a read that could not look (sceneEntities).
+  const entities = sceneEntities(space);
   if (entities === null) {
     // null, not [] — "we could not look" is not "you have no drones in space",
     // and a page that confuses the two invites a player to launch a second set.
