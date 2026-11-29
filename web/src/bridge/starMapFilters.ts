@@ -548,12 +548,13 @@ const SUPPRESSION_COLORRANGE = [[1, 1, 1], [0x58 / 255, 0xa7 / 255, 0xbf / 255]]
  * (pirateinsurgency dashboard GetFactionColor: FACTION_ID_TO_COLOR, the Angel Cartel #FFE1B0 and the Guristas #E54500);
  * the legend each participating faction.
  */
-export function insurgencyActivities(campaigns: readonly { readonly factionID: number | null; readonly coveredSystemIDs: readonly number[] }[]): StarMapActivity[] {
+export function insurgencyActivities(campaigns: readonly { readonly factionID: number | null; readonly coveredSystemIDs: readonly number[] }[],
+  stages?: ReadonlyMap<number, { readonly corruption: number | null; readonly suppression: number | null }>): StarMapActivity[] {
   const entries = new Map<number, StarMapActivity>();
   for (const campaign of campaigns) {
     const rgb = campaign.factionID === null ? undefined : FW_FACTION_COLORS[campaign.factionID];
     if (!rgb) continue;
-    for (const systemID of campaign.coveredSystemIDs) entries.set(systemID, { systemID, count: 1, owner: campaign.factionID ?? undefined, entry: { size: 1, rgb } });
+    for (const systemID of campaign.coveredSystemIDs) entries.set(systemID, { systemID, count: 1, owner: campaign.factionID ?? undefined, stages: stages?.get(systemID), entry: { size: 1, rgb } });
   }
   return [...entries.values()];
 }
@@ -963,6 +964,8 @@ export interface StarMapActivity {
    * clone's name and its station or structure).
    */
   readonly places?: readonly { readonly locationID: number; readonly structure?: boolean; readonly count?: number; readonly name?: string; readonly cloneID?: number }[];
+  /** MapFilterInsurgencies: the system's corruption and suppression stage (corruptionSuppressionSvc), for the hint. */
+  readonly stages?: { readonly corruption: number | null; readonly suppression: number | null };
   /** MapFilterMyAgents: each usable agent of the system (its division's name message, its level). */
   readonly agents?: readonly { readonly agentID: number; readonly divisionNameID: number | null; readonly level: number }[];
 }

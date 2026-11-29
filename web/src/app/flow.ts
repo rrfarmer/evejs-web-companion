@@ -25573,7 +25573,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const campaigns = insurgencyCampaigns(await bridgeAsk("insurgencySolarsystem", "GetAllVisibleCampaigns", []));
       if (mode === "insurgency") {
         // (the legend's factions are those taking part; the static list names the two insurgent factions)
-        return { systems: insurgencyActivities(campaigns.map((c) => ({ factionID: c.factionID, coveredSystemIDs: c.coveredSystemIDs }))), homeSystemID: null };
+        // (the hint's max-stage line: corruptionSuppressionSvc.GetSystemCorruptionStage / GetSystemSuppressionStage)
+        const stages = await insurgencyStagesBySystem([...new Set(campaigns.flatMap((campaign) => campaign.coveredSystemIDs))]);
+        return { systems: insurgencyActivities(campaigns.map((c) => ({ factionID: c.factionID, coveredSystemIDs: c.coveredSystemIDs })), stages), homeSystemID: null };
       }
       const covered = [...new Set(campaigns.flatMap((campaign) => campaign.coveredSystemIDs))];
       const rows = await Promise.all(covered.map(async (systemID) => {

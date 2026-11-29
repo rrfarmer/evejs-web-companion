@@ -14,6 +14,7 @@ const RECORDS_HINT = "UI/Map/ColorModeHandler/NumRecordsFound", VISITED_HINT = "
 const MILITIA_HINT = "UI/Map/StarModeHandler/militiaSystemStatus", VULNERABLE = "UI/Neocom/Vulnerable", CONTESTED = "UI/Neocom/Contested";
 const UNCONTESTED = "UI/Neocom/Uncontested", CONTROLLED_HINT = "UI/Map/ColorModeHandler/ControlledByFaction";
 const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency", ASSETS_HINT = "UI/Map/StarModeHandler/StationNameWithItemCount";
+const MAX_CORRUPTION = "UI/PirateInsurgencies/maxCorruption", MAX_SUPPRESSION = "UI/PirateInsurgencies/maxSuppression";
 const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
 const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
 const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
@@ -396,7 +397,12 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       }
       // MapFilterInsurgencies hintFunc: systemAffectedByInsurgency, then the pirate faction's name (the max corruption or
       // suppression line is not drawn here: it needs each system's stage)
-      if (mode === "insurgency" && row.owner) return word(INSURGENCY_HINT, "Affected by insurgency") + "<br>" + ownerName(row.owner);
+      // (then maxCorruption where the corruption stage is 5, else maxSuppression where the suppression stage is 5)
+      if (mode === "insurgency" && row.owner) {
+        const maxLine = row.stages?.corruption === 5 ? word(MAX_CORRUPTION, "Maximum corruption")
+          : row.stages?.suppression === 5 ? word(MAX_SUPPRESSION, "Maximum suppression") : "";
+        return [word(INSURGENCY_HINT, "Affected by insurgency"), ownerName(row.owner), maxLine].filter(Boolean).join("<br>");
+      }
       // a station's or structure's name, uix.EditStationName(name, usename=1): the part after the last " - ", if any
       const placeName = (place: { locationID: number; structure?: boolean }) => {
         const kind = place.structure ? "structure" as const : "station" as const;
@@ -513,7 +519,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);
