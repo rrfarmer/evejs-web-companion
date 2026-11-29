@@ -70,6 +70,15 @@
     typeAuction: "UI/Contracts/ContractsWindow/Auction", typeCourier: "UI/Contracts/ContractsWindow/Courier",
     thousands: "UI/Contracts/Util/AmountInThousandsDetailed", millions: "UI/Contracts/Util/AmountInMillionDetailed",
     billions: "UI/Contracts/Util/AmountInBillionsDetailed", trillions: "UI/Contracts/Util/AmountInTrillionsDetailed",
+    shipTo: "UI/Contracts/ContractsWindow/ShipTo", reward: "UI/Contracts/ContractsWindow/Reward", collateral: "UI/Contracts/ContractsWindow/Collateral",
+    daysToComplete: "UI/Contracts/ContractsWindow/DaysToComplete", search: "UI/Common/Search",
+    hintNoJumps: "UI/Contracts/ContractsService/CourierHintNoJumps", hintOneJump: "UI/Contracts/ContractsService/CourierHintOneJump",
+    hintManyJumps: "UI/Contracts/ContractsService/CourierHintManyJumps", hintIskM3: "UI/Contracts/ContractsService/CourierHintIskM3",
+    mustSpecifyDestination: "UI/Contracts/ContractsService/UserErrorMustSpecifyContractDestination",
+    minimumReward: "UI/Contracts/ContractsService/UserErrorMinimumRewardNotMet", minimumCollateral: "UI/Contracts/ContractsService/UserErrorMinimumCollateralNotMet",
+    destination: "UI/Common/Destination", itemVolume: "UI/Inventory/ItemVolume", numericVolume: "UI/Contracts/ContractsWindow/NumericVolume",
+    items: "UI/Contracts/ContractEntry/Items", noResults: "UI/Search/UniversalSearch/NoResultsReturned",
+    stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -314,6 +323,82 @@
    * (settings.char.ui contracts_expiretime_<type>). Not here: bannedwords.check_words_allowed on the description, the
    * requested items (none can be added yet: reqItems is always empty) and the courier's checks.
    */
+  /**
+   * The courier's third step (BuildPage2_AddCourierOptions): Ship To (endStationName, 80 letters, with Search -
+   * SearchStation: the text of at least 3 letters looked up by flow.searchDockables, one result taken, several listed for
+   * a choice standing in for the client's ListWindow, none NoResultsReturned), Reward, Collateral with Est. Price
+   * (SetCollateralToEstPrice), Expiration, Days To Complete (intonly 1 to 365, settings.char.ui contracts_duration_3, one
+   * at first) and Description (Optional); a line; the courier hint (UpdateCourierHint, each second): the autopilot jumps
+   * from the start to the end (CourierHintNoJumps / OneJump / ManyJumps with the reward per jump, none where
+   * unreachable) and CourierHintIskM3 (the reward per m³ of the items' volume). Not here: GetRouteSecurityWarning, a
+   * dragged location and the plastic wrap's end station (GetEndStationIDForCourierWrapID).
+   */
+  let shipToText = $state("");
+  let endStation = $state.raw<{ id: number; name: string; solarSystemID: number | null } | null>(null);
+  let shipToChoices = $state.raw<readonly { id: number; name: string; kind: "station" | "structure"; solarSystemID: number | null }[] | null>(null);
+  let shipToNone = $state("");
+  let duration = $state("1");
+  let startSystem = $state<number | null>(null);
+  $effect(() => {
+    if (page !== 2 || type !== 3) return;
+    duration = String(Number(localStorage.getItem(`${settingPrefix}duration_3`) ?? 1) || 1);
+    const station = startStation;
+    void flow.dockableSolarSystem(station).then((id) => { if (station === startStation) startSystem = id; });
+  });
+  async function searchShipTo(): Promise<boolean> {
+    const text = shipToText.trim();
+    shipToNone = "";
+    if (text.length < 3) return false;
+    const found = await flow.searchDockables(text).catch(() => []);
+    if (found.length === 1) { pickShipTo(found[0]!); return true; }
+    if (!found.length) shipToNone = word(WORD.noResults, `No results for "${text}".`, { searchStr: text });
+    shipToChoices = found.length ? found : null;
+    return false;
+  }
+  function pickShipTo(place: { id: number; name: string; solarSystemID: number | null }): void {
+    endStation = { id: place.id, name: place.name, solarSystemID: place.solarSystemID };
+    shipToText = place.name;
+    shipToChoices = null;
+    flow.requestNames([{ kind: "evelocation", id: place.id }]);
+  }
+  $effect(() => {
+    const end = endStation?.solarSystemID, start = startSystem;
+    if (page === 2 && type === 3 && end && start && start !== end) flow.requestAutopilotJumps(start, [end]);
+  });
+  const courierHint = $derived.by((): string[] => {
+    if (page !== 2 || type !== 3 || !endStation || !startSystem) return [];
+    const end = endStation.solarSystemID;
+    const jumps = !end ? undefined : end === startSystem ? 0 : $names.autopilotJumps[`${startSystem}:${end}`];
+    const r = Math.trunc(amount(reward)), lines: string[] = [];
+    if (typeof jumps === "number") {
+      const perJump = fmtIsk(r / (jumps || 1));
+      lines.push("- " + (jumps === 0 ? word(WORD.hintNoJumps, `${perJump} (no jumps)`, { numISK: perJump })
+        : jumps === 1 ? word(WORD.hintOneJump, `${perJump} per jump (1 jump)`, { numISK: perJump })
+          : word(WORD.hintManyJumps, `${perJump} per jump (${jumps} jumps)`, { numJumps: jumps, numISK: perJump })));
+    }
+    if (chosenVolume) {
+      const v = chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 1 });
+      lines.push("- " + word(WORD.hintIskM3, `${fmtIsk(r / chosenVolume)} per m³ (${v} m³)`, { volume: v, numISK: fmtIsk(r / chosenVolume) }));
+    }
+    return lines;
+  });
+
+  /**
+   * FinishStep2_CourierContract: Ship To typed but not looked up is looked up first and stops where it finds no one
+   * place; no destination says UserErrorMustSpecifyContractDestination; a public courier's reward under MIN_CONTRACT_MONEY
+   * 1,000 says UserErrorMinimumRewardNotMet, its collateral under 1,000 UserErrorMinimumCollateralNotMet.
+   */
+  async function finishCourier(): Promise<boolean> {
+    if (!endStation && shipToText.trim().length > 0 && !(await searchShipTo())) return false;
+    if (!endStation) { info(word(WORD.mustSpecifyDestination, "Specify the contract's destination.")); return false; }
+    const assigneeID = avail === 0 ? null : assignee?.id ?? null;
+    if (!assigneeID) {
+      if (Math.trunc(amount(reward)) < 1000) { info(word(WORD.minimumReward, "The reward is too low.", { minimum: 1000 })); return false; }
+      if (Math.trunc(amount(collateral)) < 1000) { info(word(WORD.minimumCollateral, "The collateral is too low.", { minimum: 1000 })); return false; }
+    }
+    return true;
+  }
+
   function finishStep2(): boolean {
     const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
     price = String(p); reward = String(r); collateral = String(c);
@@ -329,10 +414,11 @@
       if (p !== 0 && r !== 0) { info(word(WORD.giveAndReceive, "You cannot both give and receive ISK.")); return false; }
       if (!assigneeID && p < 1000) { info(word(WORD.requestNotMet, "Ask for at least 1,000 ISK.", { minimum: 1000 })); return false; }
       if (!assigneeID && p > 0 && chosenItems.length === 0 && r === 0) { info(word(WORD.oneSided, "You cannot ask for something for nothing.")); return false; }
-    } else {
+    } else if (type !== 3) {
       return false;
     }
     localStorage.setItem(`${settingPrefix}expiretime_${type}`, String(expireTime));
+    if (type === 3) localStorage.setItem(`${settingPrefix}duration_3`, String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1))));
     return true;
   }
 
@@ -357,7 +443,7 @@
     void flow.structureInfo(station).catch(() => null).then(async (structure) => {
       // The start station's system: a structure's from the structure directory, the docked station's from the session, else the map's parents.
       const systemID = structure?.solarSystemID ?? (station === here ? $flight.status?.solarSystemID ?? null : null)
-        ?? (await flow.mapLocationShowInfo(station).catch(() => null))?.parents.find((p) => p.typeID === 5)?.itemID ?? null;
+        ?? await flow.dockableSolarSystem(station).catch(() => null);
       const info = systemID ? await flow.mapLocationShowInfo(systemID).catch(() => null) : null;
       const region = info?.parents.find((p) => p.typeID === 3);
       if (region) flow.requestNames([{ kind: "evelocation", id: region.itemID }]);
@@ -407,6 +493,8 @@
       rows.push([word(WORD.salesTax, "Sales Tax"), word(WORD.noneParen, "(None)")], [word(WORD.brokersFee, "Broker's Fee"), fmtIsk(10000)], [word(WORD.deposit, "Deposit"), fmtIsk(0)]);
     } else {
       let taxText = word(WORD.iskPercent, `${fmtIsk(fees.taxAmt)} (${percent(fees.tax)}%)`, { numISK: fmtIsk(fees.taxAmt), percentage: fees.tax * 100 });
+      // GetFeeTextAndAmounts: a courier pays no sales tax (NoneParen).
+      if (type === 3) taxText = word(WORD.noneParen, "(None)");
       if (type === 2) {
         const top = contractFees(c < p ? 10_000_000_000_000 : c, r, expireTime / 1440);
         taxText = word(WORD.percentOfSales, `${percent(0.01 - fees.accounting * 0.001)}% of the sales price, at most ${iskWithDescription(top.taxAmt)}`, { percent: 100 * (0.01 - fees.accounting * 0.001), formattedISKWithUnits: iskWithDescription(top.taxAmt) });
@@ -425,6 +513,12 @@
     } else if (type === 2) {
       rows.push([word(WORD.startingBid, "Starting Bid"), iskWithDescription(p)], [word(WORD.buyoutPrice, "Buyout Price"), c > 0 ? iskWithDescription(c) : word(WORD.noneParen, "(None)")],
         [word(WORD.itemsForSale, "Items For Sale"), forSale]);
+    } else {
+      // BuildPage3_AddCourierOptions: Reward, Collateral, Destination, Days To Complete, Volume (NumericVolume), Items.
+      const v = chosenVolume > 0 && chosenVolume < 1 ? chosenVolume.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      rows.push([word(WORD.reward, "Reward"), iskWithDescription(r)], [word(WORD.collateral, "Collateral"), iskWithDescription(c)],
+        [word(WORD.destination, "Destination"), endStation?.name ?? ""], [word(WORD.daysToComplete, "Days To Complete"), String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)))],
+        [word(WORD.itemVolume, "Volume"), word(WORD.numericVolume, `${v} m³`, { volume: v })], [word(WORD.items, "Items"), forSale]);
     }
     return rows;
   });
@@ -439,8 +533,9 @@
   async function finish(): Promise<void> {
     if (!(await flow.askClientDialogWith("ConConfirmCreateContract", {}, "Create this contract?", true).catch(() => false))) return;
     const ids = await flow.createContract({
-      contractType: type, assignedToID: avail === 0 ? 0 : assignee?.id ?? 0, minutesExpire: expireTime, numDays: 0,
-      startStationID: startStation, destinationID: 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
+      contractType: type, assignedToID: avail === 0 ? 0 : assignee?.id ?? 0, minutesExpire: expireTime,
+      numDays: type === 3 ? Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)) : 0,
+      startStationID: startStation, destinationID: type === 3 ? endStation?.id ?? 0 : 0, price: Math.trunc(amount(price)), reward: Math.trunc(amount(reward)),
       collateral: Math.trunc(amount(collateral)), title: description, description: "",
       itemList: chosenItems.map((item) => [item.itemID, item.stacksize] as const), requestItemTypeList: [],
     });
@@ -458,10 +553,9 @@
       return;
     }
     if (page > 2) return;
-    if (page === 2 && type === 3) return;
     busy = true;
     try {
-      if (page === 0 ? await finishPage0() : page === 1 ? await finishStep1() : finishStep2()) page += 1;
+      if (page === 0 ? await finishPage0() : page === 1 ? await finishStep1() : (type !== 3 || await finishCourier()) && finishStep2()) page += 1;
     } finally {
       busy = false;
     }
@@ -557,6 +651,26 @@
         </tbody>
       </table>
     </div>
+  {:else if page === 2 && type === 3}
+    <div class="cc-form cc-options" data-create-contract-options>
+      <label><span>{word(WORD.shipTo, "Ship To")}</span><input type="text" data-create-contract-field="endStationName" maxlength="80" style="width: 120px" value={shipToText}
+        oninput={(event) => { shipToText = event.currentTarget.value; endStation = null; shipToChoices = null; shipToNone = ""; }}
+        onblur={() => { if (!endStation && shipToText.trim()) void searchShipTo(); }} />
+        <button type="button" data-create-contract-search="endStation" onclick={() => void searchShipTo()}>{word(WORD.search, "Search")}</button></label>
+      {#if shipToChoices}
+        <div data-create-contract-ship-to-choices>
+          {#each shipToChoices as place (place.id)}<button type="button" data-create-contract-ship-to={place.id} onclick={() => pickShipTo(place)}>{place.name}</button>{/each}
+        </div>
+      {:else if shipToNone}<p class="cc-hint">{shipToNone}</p>{/if}
+      <label><span>{word(WORD.reward, "Reward")}</span><input type="text" data-create-contract-field="reward" style="width: 120px" bind:value={reward} onblur={() => { reward = String(amount(reward)); }} /></label>
+      <label><span>{word(WORD.collateral, "Collateral")}</span><input type="text" data-create-contract-field="collateral" style="width: 120px" bind:value={collateral} onblur={() => { collateral = String(amount(collateral)); }} />
+        <button type="button" data-create-contract-est="collateral" onclick={() => void estPrice((value) => { collateral = value; })}>{word(WORD.estPrice, "Est. Price")}</button></label>
+      <label><span>{word(WORD.expiration, "Expiration")}</span><select data-create-contract-field="expiretime" style="width: 120px" bind:value={expireTime}>{#each expireOptions as option (option.value)}<option value={option.value}>{option.text}</option>{/each}</select></label>
+      <label><span>{word(WORD.daysToComplete, "Days To Complete")}</span><input type="number" min="1" max="365" data-create-contract-field="duration" style="width: 60px" bind:value={duration} /></label>
+      <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" style="width: 220px" bind:value={description} /></label>
+      <hr />
+      <p class="cc-courier-hint" data-create-contract-courier-hint style="white-space: pre-line; font-size: 10px">{courierHint.join("\n")}</p>
+    </div>
   {:else if page === 2 && (type === 1 || type === 2)}
     <div class="cc-form cc-options" data-create-contract-options>
       {#if type === 1}
@@ -580,7 +694,7 @@
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
     {/if}
-    <button type="button" data-create-contract-button="next" disabled={busy || (page === 2 && type === 3)} title={page === 2 && type === 3 ? "Not yet available here" : undefined}
+    <button type="button" data-create-contract-button="next" disabled={busy}
       onclick={() => void next()}>{page === 3 ? word(WORD.finish, "Finish") : word(WORD.next, "Next")}</button>
   </footer>
 </div>

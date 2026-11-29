@@ -3913,6 +3913,14 @@ export interface AppFlow {
    */
   contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number>;
   /**
+   * createContractWnd.SearchGetStationID: search.Query of the lowered text for stations (ResultType.station 9) and
+   * structures with their data inlined (13), each with its name and solar system; a structure kept only where it is
+   * dockable (IsDockableType: not a flex structure).
+   */
+  searchDockables(text: string): Promise<readonly { readonly id: number; readonly name: string; readonly kind: "station" | "structure"; readonly solarSystemID: number | null }[]>;
+  /** contracts.GetSolarSystemIDForStationOrStructure: a station's from its static data, a structure's from the structure directory. */
+  dockableSolarSystem(locationID: number): Promise<number | null>;
+  /**
    * contracts.CreateContract(ContractStruct(...)): the create contract window's Finish - contractProxy.CreateContract with
    * the struct (keys in Python's dict order) and confirm None; the new contracts' IDs, the lists read again.
    */
@@ -27569,6 +27577,37 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  async function searchDockables(text: string): Promise<readonly { readonly id: number; readonly name: string; readonly kind: "station" | "structure"; readonly solarSystemID: number | null }[]> {
+    const answer = await bridgeAsk("search", "Query", [text.toLowerCase(), [9, 13]], { exact: 0 });
+    const pairs = readDictPairs(answer) ?? [];
+    const of = (key: number) => {
+      const found = pairs.find(([k]) => Number(k) === key)?.[1] ?? null;
+      return isListValue(found) ? found.items : Array.isArray(found) ? found : [];
+    };
+    const stationIDs = of(9).map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+    await resolveNamesNow(stationIDs.map((id) => ({ kind: "evelocation" as const, id })));
+    const resolved = store.names.get().resolved;
+    const stations = await Promise.all(stationIDs.map(async (id) => ({
+      id, kind: "station" as const, name: String(resolved[nameKey("evelocation", id)] ?? id),
+      solarSystemID: (await api.loadStationStatic(id, callOptions).catch(() => null))?.solarSystemID ?? null,
+    })));
+    const structures = of(13).flatMap((row) => {
+      const field = (key: string) => readKeyVal(row as JsonValue, key) ?? readDictEntry(row as JsonValue, key);
+      const id = Number(field("structureID") ?? 0), typeID = Number(field("typeID") ?? 0);
+      // IsFlexStructure: the Upwell flex structures (jump gate, cyno beacon and jammer) are not dockable.
+      if (!(id > 0) || [35841, 35840, 37534].includes(typeID)) return [];
+      return [{ id, kind: "structure" as const, name: String(field("itemName") ?? id), solarSystemID: Number(field("solarSystemID") ?? 0) || null }];
+    });
+    return [...stations.sort((a, b) => a.name.localeCompare(b.name)), ...structures];
+  }
+
+  async function dockableSolarSystem(locationID: number): Promise<number | null> {
+    if (locationID >= 60_000_000 && locationID < 64_000_000) {
+      return (await api.loadStationStatic(locationID, callOptions).catch(() => null))?.solarSystemID ?? null;
+    }
+    return (await structureInfo(locationID).catch(() => null))?.solarSystemID ?? null;
+  }
+
   async function createContract(info: Parameters<AppFlow["createContract"]>[0]): Promise<readonly number[]> {
     const fields: Record<string, JsonValue> = {
       contractType: info.contractType, isPrivate: info.assignedToID > 0, assignedToID: info.assignedToID, minutesExpire: info.minutesExpire,
@@ -43545,6 +43584,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     contractItemsInContainer,
     contractEstPrice,
     createContract,
+    searchDockables,
+    dockableSolarSystem,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,
