@@ -28,6 +28,7 @@ const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScro
 const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
 const ORE_VARIANTS_LABEL = "UI/Map/MapPallet/spSectionVariants", ORE_REPROCESSING_LABEL = "UI/Map/MapPallet/spSectionReprocessing";
 const ORE_REPROCESSING_UNIT = "UI/Map/MapPallet/spSectionReprocessingUnit";
+const ORE_PRICE_LABEL = "UI/Map/MapPallet/spPricePerm3";
 const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
@@ -152,7 +153,35 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const oreDetails = document.createElement("div");
   oreDetails.className = "star-map-ore-details";
   const oreMaterials = new Map<number, readonly (readonly [number, number])[]>(), oreMaterialsAsked = new Set<number>();
-  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, oreDetails, oreWarningText);
+  const orePriceText = document.createElement("div");
+  orePriceText.className = "star-map-ore-price";
+  const orePrices = new Map<number, number | null>(), orePricesAsked = new Set<number>();
+  // mining_util get_volume_est_price: get_unit_est_price / evetypes.GetVolume; get_unit_est_price is the reprocessed
+  // estimate (sum of quantity x GetAveragePrice(material), x 0.66, / GetPortionSize) when the type has materials,
+  // else GetAveragePrice(type); None when a price or the volume is missing
+  async function oreVolumeEstPrice(typeID: number): Promise<number | null> {
+    const [materialsByType, prices, volumes, meta] = await Promise.all([
+      api.loadTypeMaterials([typeID]), session.flow.cfgAveragePrices(), api.loadTypeVolumes([typeID]), api.getTypePrices([typeID])]);
+    if (!prices) return null;
+    const materials = materialsByType[String(typeID)] ?? [];
+    oreMaterials.set(typeID, materials);
+    let unit: number | null;
+    if (materials.length) {
+      let total = 0;
+      for (const [materialID, quantity] of materials) {
+        const price = prices.get(materialID);
+        if (!price) return null;
+        total += quantity * price;
+      }
+      const portion = meta.portionSize[typeID];
+      unit = portion ? (total * 0.66) / portion : null;
+    } else {
+      unit = prices.get(typeID) ?? null;
+    }
+    const volume = volumes.volumes[typeID];
+    return unit !== null && volume ? unit / volume : null;
+  }
+  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, orePriceText, oreDetails, oreWarningText);
   // ore_availability const HEADERS (the filters' names) and DESCRIPTIONS
   const ORE_DESCRIPTIONS: Record<OreClass, string> = { low_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionLow", mid_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionMid", high_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionHigh" };
   const ORE_WARNINGS = ["UI/Map/MapPallet/spOreWarningPochven", "UI/Map/MapPallet/spOreWarningProspectingArray", "UI/Map/MapPallet/spOreWarningAnomalies", "UI/Map/MapPallet/spOreWarningWormholes"];
@@ -311,6 +340,16 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         return button;
       }));
       oreSelected.textContent = oreName(selectedOre);
+      // widget.py SectionSelectedOre.set_selected: get_volume_est_price(ore) or 999, as spPricePerm3 (isk = FmtISK)
+      if (!orePrices.has(selectedOre) && !orePricesAsked.has(selectedOre)) {
+        orePricesAsked.add(selectedOre);
+        const ore = selectedOre;
+        void oreVolumeEstPrice(ore).then((price) => { orePrices.set(ore, price); render(); }).catch(() => { orePrices.set(ore, null); render(); });
+      }
+      const estPrice = orePrices.get(selectedOre);
+      const shownPrice = estPrice ? estPrice : 999;
+      const isk = `${shownPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`;
+      orePriceText.textContent = orePrices.has(selectedOre) ? plainText(word(ORE_PRICE_LABEL, `${isk} / m3`, { isk, secondaryColor: "" })) : "";
       // details.py SectionVariants: each variant (ORE_VARIANTS_BY_BASE_TYPE) and +5% x its place; SectionReprocessing:
       // each material of get_type_materials_by_id and spSectionReprocessingUnit (num = its quantity)
       const variants = ORE_VARIANTS_BY_BASE_TYPE[selectedOre] ?? [];
@@ -574,7 +613,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([ORE_VARIANTS_LABEL, ORE_REPROCESSING_LABEL, ORE_REPROCESSING_UNIT, INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
+  session.flow.requestWords([ORE_PRICE_LABEL, ORE_VARIANTS_LABEL, ORE_REPROCESSING_LABEL, ORE_REPROCESSING_UNIT, INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
     ...Object.values(INTERFERENCE_BAND_WORDS).map((band) => band.label), STAGE_LABEL, MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
