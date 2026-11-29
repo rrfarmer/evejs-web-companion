@@ -1028,3 +1028,36 @@ export function convoyActivities(replies: readonly JsonValue[]): StarMapActivity
   }
   return [...counts].map(([systemID, count]) => ({ systemID, count }));
 }
+
+/** security/client/const.py SECURITY_LEVELS in order, each its SECURITY_RANGES range (unclassified for wormholes and
+ * Pochven), with system_security/const.py RANGE_TITLES, RANGE_DESCRIPTIONS and RANGE_ICONS (eveicon paths). */
+export interface SecurityLevel {
+  readonly id: "all_sec" | "safe_sec" | "high_sec" | "low_sec" | "null_sec" | "wormhole" | "pochven";
+  readonly min: number;
+  readonly max: number;
+  readonly unclassified: boolean;
+  readonly title: string;
+  readonly description: string | null;
+  readonly icon: string | null;
+}
+export const SECURITY_LEVELS: readonly SecurityLevel[] = [
+  { id: "all_sec", min: -1, max: 1, unclassified: false, title: "UI/Map/Filters/Security/secRangeTitleAll", description: null, icon: null },
+  { id: "safe_sec", min: 1, max: 1, unclassified: false, title: "UI/Map/Filters/Security/secRangeTitleSafeSec", description: "UI/Map/Filters/Security/secRangeDescriptionSafeSec", icon: "faction_logos/concord_logo" },
+  { id: "high_sec", min: 0.45, max: 0.94999, unclassified: false, title: "UI/Map/Filters/Security/secRangeTitleHighSec", description: "UI/Map/Filters/Security/secRangeDescriptionHighSec", icon: "category_icons/high_sec" },
+  { id: "low_sec", min: 0.0001, max: 0.44999, unclassified: false, title: "UI/Map/Filters/Security/secRangeTitleLowSec", description: "UI/Map/Filters/Security/secRangeDescriptionLowSec", icon: "category_icons/low_sec" },
+  { id: "null_sec", min: -1, max: 0, unclassified: false, title: "UI/Map/Filters/Security/secRangeTitleNullSec", description: "UI/Map/Filters/Security/secRangeDescriptionNullSec", icon: "category_icons/null_sec" },
+  { id: "wormhole", min: -1, max: -1, unclassified: true, title: "UI/Map/Filters/Security/secRangeTitleWormholes", description: "UI/Map/Filters/Security/secRangeDescriptionWormholes", icon: "category_icons/wormholes" },
+  { id: "pochven", min: -1, max: -1, unclassified: true, title: "UI/Map/Filters/Security/secRangeTitlePochven", description: "UI/Map/Filters/Security/secRangeDescriptionPochven", icon: "faction_logos/triglavian_logo" },
+];
+/** appConst.factionTriglavian (idCheckers.IsTriglavianSystem: the system's factionID). */
+const FACTION_TRIGLAVIAN = 500026;
+/** SystemSecurityFilterController.is_colored: the level's range holds the rounded security, and null security leaves
+ * out Pochven, Pochven is only the Triglavian systems, and the wormhole level colors none (ADDITIONAL_CONSTRAINT). */
+export function securityLevelColors(levelID: SecurityLevel["id"], security: number, factionID: number): boolean {
+  const level = SECURITY_LEVELS.find((each) => each.id === levelID) ?? SECURITY_LEVELS[0]!;
+  const inRange = level.min <= security && security <= level.max;
+  if (levelID === "null_sec") return inRange && factionID !== FACTION_TRIGLAVIAN;
+  if (levelID === "pochven") return inRange && factionID === FACTION_TRIGLAVIAN;
+  if (levelID === "wormhole") return false;
+  return inRange;
+}

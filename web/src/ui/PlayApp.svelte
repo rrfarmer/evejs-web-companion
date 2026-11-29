@@ -6478,6 +6478,20 @@
   .fly-map :global(.star-map-ore-widget) { display: flex; flex-direction: column; gap: 6px; max-width: 260px; }
   .fly-map :global(.star-map-ore-widget[hidden]), .fly-map :global(.star-map-ore-warning[hidden]) { display: none; }
   .fly-map :global(.star-map-ore-header) { font-weight: 600; }
+  /* SystemSecurityFilterWidget: the levels 26 high, 6 apart, a 0.1 white frame (the selected THEME_FOCUSDARK at 0.6) */
+  .fly-map :global(.star-map-security-panel) { display: flex; flex-direction: column; gap: 6px; max-width: 260px; }
+  .fly-map :global(.star-map-security-panel[hidden]) { display: none; }
+  .fly-map :global(.star-map-security-level) { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 0 0 20px; border: 0;
+    background: rgba(255, 255, 255, 0.1); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .fly-map :global(.star-map-security-level:hover) { background: rgba(88, 167, 191, 0.3); }
+  .fly-map :global(.star-map-security-level.selected) { background: rgba(48, 86, 101, 0.6); }
+  .fly-map :global(.star-map-security-level img), .fly-map :global(.star-map-security-range-value img) { width: 16px; height: 16px; opacity: 0.6; }
+  .fly-map :global(.star-map-security-range) { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; }
+  .fly-map :global(.star-map-security-range:empty) { display: none; }
+  .fly-map :global(.star-map-security-range-value) { display: flex; align-items: center; gap: 6px; height: 20px; }
+  .fly-map :global(.star-map-security-unclassified) { opacity: 0.6; font-style: italic; }
+  /* the range descriptions keep their paragraphs (the client text has blank lines between them) */
+  .fly-map :global(.star-map-security-range .star-map-ore-description) { white-space: pre-line; }
   .fly-map :global(.star-map-ore-list) { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
   .fly-map :global(.star-map-ore-list button) { background: rgba(255, 255, 255, 0.1); border: 0; color: inherit; padding: 4px; cursor: pointer; }
   .fly-map :global(.star-map-ore-list button[aria-pressed="true"]) { background: rgba(255, 255, 255, 0.3); }

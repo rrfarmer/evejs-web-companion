@@ -109,6 +109,7 @@ import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
 import { HEATMAP_MODES, SCALAR_COLOR_LISTS, starColour, sunColor, SCALAR_MAP_COLOR_MODES, heatmapRows, incursionRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { securityLevelColors, type SecurityLevel } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -1029,6 +1030,19 @@ export class StarMap {
     return line ? CONVOY_LINE : CONVOY_STAR;
   }
 
+  /** SystemSecurityFilterController's selected level (the Security Status filter's side panel); ALL_SEC colors all. */
+  securityLevel: SecurityLevel["id"] = "all_sec";
+  /** set_security_level: the Security Status filter drawn again for the level. */
+  setSecurityLevel(level: SecurityLevel["id"]): void {
+    this.securityLevel = level;
+    if (this.colorMode === "security") this.setColorMode("security");
+  }
+  /** MapFilterSecurityStatus: whether the selected level colors the system (its rounded security, IsTriglavianSystem). */
+  private securityColored(systemID: number): boolean {
+    const row = this.data?.systems.find((each) => each[0] === systemID);
+    return securityLevelColors(this.securityLevel, shownSecurity(this.security.get(systemID) ?? 0), row?.[4] ?? 0);
+  }
+
   setColorMode(mode: StarMapColorMode, rows: readonly StarMapActivity[] = [], homeSystemID: number | null = null): void {
     if (!this.data || !this.starColors || !this.starSizes) return;
     this.colorMode = mode;
@@ -1050,9 +1064,11 @@ export class StarMap {
       // MapFilterRegion: BASE5_COLORRANGE by the region, every system affected; MapFilterActualColor: the sun's color,
       // every known system affected (BaseMapFilter.GetStarSizeAffected, STAR_SIZE_STANDARD)
       const sun = mode === "starcolor" ? sunColor(factionID, sunTypeID) : null;
-      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? this.securityColour(id)
+      // MapFilterSecurityStatus._ConstructDataBySolarSystemID: only the systems the selected level colors are entries
+      const securityShown = mode === "security" && securityLevelColors(this.securityLevel, shownSecurity(this.security.get(id) ?? 0), factionID);
+      const [r, g, b] = mode === "empire" ? starColour(factionID) : mode === "security" ? (securityShown ? this.securityColour(id) : NEUTRAL)
         : mode === "region" ? this.regionColour(id) : mode === "starcolor" ? (sun ?? NEUTRAL) : this.activityColor(id);
-      const affected = mode === "empire" ? factionID !== 0 : mode === "security" || mode === "region" || mode === "starcolor" ? true : this.activity.has(id);
+      const affected = mode === "empire" ? factionID !== 0 : mode === "security" ? securityShown : mode === "region" || mode === "starcolor" ? true : this.activity.has(id);
       colors.setXYZ(i, r, g, b);
       const heat = this.heat?.get(id);
       // BaseMapFilterHeatmap.GetStarSizeAffected: STAR_SIZE_AFFECTED x the entry's size factor
@@ -1221,7 +1237,7 @@ export class StarMap {
       const end = k === 2 || k === 4 || k === 5 ? 1 : 0;
       const id = end ? b : a;
       const rgb = from !== undefined ? secRgb(id) : this.colorMode === "empire" ? look.rgb
-        : this.colorMode === "security" ? this.securityColour(id) : this.colorMode === "region" ? this.regionColour(id)
+        : this.colorMode === "security" ? (this.securityColored(id) ? this.securityColour(id) : NEUTRAL) : this.colorMode === "region" ? this.regionColour(id)
         : this.colorMode === "starcolor" ? this.sunColour(id)
         : this.activityColor(id, true);
       col[v * 4] = rgb[0]!; col[v * 4 + 1] = rgb[1]!; col[v * 4 + 2] = rgb[2]!;

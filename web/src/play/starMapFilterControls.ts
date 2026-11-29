@@ -4,6 +4,8 @@ import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { nameKey } from "../store/names.ts";
 import { DESIGNATION_WORDS, ORE_VARIANTS_BY_BASE_TYPE, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+import { SECURITY_LEVELS, type SecurityLevel } from "../bridge/starMapFilters.ts";
+import { SECURITY_STATUS_COLORS } from "../bridge/systemSecurity.ts";
 import * as api from "../app/api.ts";
 import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
 import { typePictureUrl } from "../ui/typeIcons.ts";
@@ -84,6 +86,11 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 const PHASED_REFRESH_MS = 60_000;
 
 const MAX_FAVORITES = "UI/Map/MapUtils/maxFavoritesReachedError";
+const SECURITY_PANEL_HEADER = "UI/Map/Filters/Security/panelHeaderTitle", SECURITY_PANEL_DESCRIPTION = "UI/Map/Filters/Security/panelHeaderDescription";
+const SECURITY_RANGE_UNCLASSIFIED = "UI/Map/Filters/Security/secRangeUnclassified", SECURITY_RANGE_MAX_TO_MIN = "UI/Map/Filters/Security/secRangeMaxToMin";
+const SECURITY_STARTER_HUB = "UI/Map/Filters/Security/SetDestinationToStarterHub";
+/** appConst.solarSystemManifest (inventorycommon const): the starter hub. */
+const SOLAR_SYSTEM_MANIFEST = 30100032;
 const REMOVE_FAVORITE = "UI/Fitting/FittingWindow/RemoveFromFavorites";
 const ADD_FAVORITE = "UI/HelpPointers/Wnd/AddToFavoriteRoot";
 export function mountStarMapFilterControls(map: StarMap, session: Session, openLedger: () => void = () => {}) {
@@ -243,6 +250,98 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   // (eveicon.opportunities_board: get_job_board_service().open_browse_page('activity_mining')); spMiningLedgerButtonCTA
   // and the Mining Ledger ghost button (eveicon.mining: eveCommands.OpenLedger). The page's job board has no content
   // tags, so the browse page opens unfiltered.
+  // SystemSecurityFilterWidget (sidePanel/widgets/system_security/widget.py), the Security Status filter's side panel:
+  // panelHeaderTitle and panelHeaderDescription; a SecurityStatusEntry per SECURITY_LEVELS level (its icon, its
+  // RANGE_TITLES title; the selected one THEME_FOCUSDARK at 0.6) whose click is set_security_level; under them the
+  // selected level's range where it has a description: its title, its icon and _get_range_string (each tenth in its
+  // COLORCURVE_SECURITY color, highest first; secRangeMaxToMin for null security, secRangeUnclassified for
+  // wormholes and Pochven), its description, and for the starter level the Set Destination to Starter Hub button
+  const securityPanel = document.createElement("div");
+  securityPanel.className = "star-map-security-panel";
+  const securityPanelHeader = document.createElement("div"), securityPanelDescription = document.createElement("div");
+  securityPanelHeader.className = "star-map-ore-header";
+  securityPanelDescription.className = "star-map-ore-description";
+  const securityLevelButtons = SECURITY_LEVELS.map((level) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "star-map-security-level";
+    button.dataset.securityLevel = level.id;
+    if (level.icon) {
+      const glyph = document.createElement("img");
+      glyph.alt = "";
+      glyph.src = `/client-res/ui/texture/eveicon/${level.icon}_16px.png`;
+      button.append(glyph);
+    }
+    button.append(document.createElement("span"));
+    button.onclick = () => { map.setSecurityLevel(level.id); render(); };
+    return button;
+  });
+  const securityRange = document.createElement("div");
+  securityRange.className = "star-map-security-range";
+  securityPanel.append(securityPanelHeader, securityPanelDescription, ...securityLevelButtons, securityRange);
+  // _get_colored_value_string: the value as Python's format prints it (1.0, 0.5, -1.0) in COLORCURVE_SECURITY[int(value*10)]
+  const securityValue = (value: number) => {
+    const span = document.createElement("span");
+    const [r, g, b] = SECURITY_STATUS_COLORS[Math.max(0, Math.trunc(value * 10))] ?? SECURITY_STATUS_COLORS[0]!;
+    span.style.color = `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+    span.textContent = Number.isInteger(value) ? value.toFixed(1) : String(value);
+    return span;
+  };
+  function renderSecurityPanel(): void {
+    securityPanelHeader.textContent = word(SECURITY_PANEL_HEADER, "Security Status");
+    securityPanelDescription.textContent = word(SECURITY_PANEL_DESCRIPTION, "");
+    SECURITY_LEVELS.forEach((level, i) => {
+      const button = securityLevelButtons[i]!;
+      button.classList.toggle("selected", map.securityLevel === level.id);
+      button.querySelector("span")!.textContent = word(level.title, level.id);
+    });
+    const level: SecurityLevel = SECURITY_LEVELS.find((each) => each.id === map.securityLevel) ?? SECURITY_LEVELS[0]!;
+    securityRange.replaceChildren();
+    if (level.description === null) return;
+    const title = document.createElement("div"), value = document.createElement("div"), description = document.createElement("div");
+    title.className = "star-map-ore-header";
+    title.textContent = word(level.title, level.id);
+    value.className = "star-map-security-range-value";
+    if (level.icon) {
+      const glyph = document.createElement("img");
+      glyph.alt = "";
+      glyph.src = `/client-res/ui/texture/eveicon/${level.icon}_16px.png`;
+      value.append(glyph);
+    }
+    const values = document.createElement("span");
+    if (level.unclassified) {
+      values.className = "star-map-security-unclassified";
+      values.textContent = word(SECURITY_RANGE_UNCLASSIFIED, "Unclassified", { color: "" });
+    } else if (level.min === level.max) {
+      values.append(securityValue(level.min));
+    } else if (level.min < 0 && level.max === 0) {
+      // secRangeMaxToMin with the two colored values in its {max} and {min}
+      const MAX = "\u0001", MIN = "\u0002";
+      const text = word(SECURITY_RANGE_MAX_TO_MIN, `${MAX} to ${MIN}`, { max: MAX, min: MIN });
+      for (const part of text.split(/(\u0001|\u0002)/)) values.append(part === MAX ? securityValue(level.max) : part === MIN ? securityValue(level.min) : part);
+    } else {
+      for (let i = Math.trunc(level.max * 10); i >= Math.trunc(level.min * 10) + 1; i--) values.append(securityValue(i / 10), " ");
+    }
+    value.append(values);
+    description.className = "star-map-ore-description";
+    description.textContent = word(level.description, "");
+    securityRange.append(title, value, description);
+    if (level.id === "safe_sec") {
+      // _set_destination_to_starter_hub: SetWaypoint(appConst.solarSystemManifest, clearOtherWaypoints=True)
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "star-map-ore-panel-button";
+      button.dataset.securityPanel = "starter-hub";
+      const glyph = document.createElement("img");
+      glyph.alt = "";
+      glyph.src = "/client-res/ui/texture/eveicon/system_icons/set_destination_16px.png";
+      const text = document.createElement("span");
+      text.textContent = word(SECURITY_STARTER_HUB, "Set Destination to Starter Hub");
+      button.append(glyph, text);
+      button.onclick = () => session.flow.setDestination(SOLAR_SYSTEM_MANIFEST);
+      securityRange.append(button);
+    }
+  }
   const orePanel = document.createElement("div");
   orePanel.className = "star-map-ore-parent";
   const orePanelHeader = document.createElement("div"), orePanelDescription = document.createElement("div"), oreGroups = document.createElement("div");
@@ -282,7 +381,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   const miningLedger = panelButton("mining", () => openLedger());
   miningLedger.button.dataset.orePanel = "ledger";
   orePanel.append(orePanelHeader, orePanelDescription, oreGroups, oreSeparator, miningJobInfo, miningJobs.button, miningLedgerInfo, miningLedger.button);
-  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, orePanel, status, agency);
+  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, orePanel, securityPanel, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -480,6 +579,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     projected.textContent = word(PROJECTED, "Projected ore anomalies");
     precise.textContent = word(PRECISE, "Known ore anomalies");
     orePanel.hidden = mode !== "oreavail";
+    securityPanel.hidden = mode !== "security";
+    if (mode === "security") renderSecurityPanel();
     if (mode === "oreavail") {
       orePanelHeader.textContent = word(ORE_PARENT_HEADER, "Ore Availability");
       orePanelDescription.textContent = word(ORE_PARENT_DESCRIPTION, "");
@@ -734,6 +835,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     const serial = ++request;
     if (reason !== "checkpoint") {
       error = "";
+      // MapFilterSecurityStatus.__init__: a new Security Status filter starts at ALL_SEC
+      if (reason === "filter" && selected === "security") map.securityLevel = "all_sec";
       if (reason === "filter") map.setColorMode(selected);
       state = STATIC_MAP_COLOR_MODES.has(selected) ? "idle" : "loading";
       render();
@@ -806,6 +909,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
   session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE]);
+  session.flow.requestWords([SECURITY_PANEL_HEADER, SECURITY_PANEL_DESCRIPTION, SECURITY_RANGE_UNCLASSIFIED, SECURITY_RANGE_MAX_TO_MIN, SECURITY_STARTER_HUB,
+    ...SECURITY_LEVELS.flatMap((level) => [level.title, ...(level.description ? [level.description] : [])])]);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
     ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED, VISITED_FREQUENCY]);
   function dispose() {
