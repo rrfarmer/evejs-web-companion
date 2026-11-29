@@ -10085,6 +10085,23 @@ test("FOLLOW lights it too — keeping up with a commander who is pulling away",
 const FORMATION_ANCHOR = 2;
 const holdingFormation: CompanionLadderMemory = { ...freshLadderMemory(), followAnchorID: FORMATION_ANCHOR };
 
+/**
+ * `grid` with the formation anchor (the commander's ship) on it, `metres` away
+ * centre to centre (radii 0, so that is also the surface distance), moving at
+ * `speed` m/s. Far by default: well past the follow range, so a calm formation
+ * follow still wants to catch up.
+ */
+function withCommanderAt(grid: SpaceSnapshot, metres = 20_000, speed = 0): SpaceSnapshot {
+  const g = grid as unknown as { entities: unknown[] };
+  return {
+    ...grid,
+    entities: [...g.entities, {
+      itemID: FORMATION_ANCHOR, kind: "ship", isSelf: false, characterID: HUMAN,
+      position: { x: metres, y: 0, z: 0 }, velocity: { x: speed, y: 0, z: 0 }, radius: 0, mode: "GOTO",
+    }],
+  } as unknown as SpaceSnapshot;
+}
+
 test("FOLLOW with hostiles on grid stands a lit prop mod down — holding formation, not a trip", () => {
   const decision = decideCompanionAction(
     withProps(),
@@ -10142,7 +10159,7 @@ test("FOLLOW with hostiles on grid and its own route running lights it, formatio
 test("FOLLOW with no hostiles on grid lights it, as before", () => {
   const decision = decideCompanionAction(
     withProps(),
-    obs({ snapshot: gridInMode("FOLLOW"), hostileOnGrid: false }),
+    obs({ snapshot: withCommanderAt(gridInMode("FOLLOW")), hostileOnGrid: false }),
     holdingFormation,
   );
   assert.deepEqual(decision.action, { kind: "activate", moduleID: MWD.itemID, targetID: 0 });
@@ -10151,7 +10168,7 @@ test("FOLLOW with no hostiles on grid lights it, as before", () => {
 test("FOLLOW with hostileOnGrid unreadable (null) lights it, as before", () => {
   const decision = decideCompanionAction(
     withProps(),
-    obs({ snapshot: gridInMode("FOLLOW"), hostileOnGrid: null }),
+    obs({ snapshot: withCommanderAt(gridInMode("FOLLOW")), hostileOnGrid: null }),
     holdingFormation,
   );
   assert.deepEqual(decision.action, { kind: "activate", moduleID: MWD.itemID, targetID: 0 });
@@ -10179,9 +10196,185 @@ test("GOTO with hostiles on grid, holding formation, is the formation order land
   // No hostiles (or unreadable): the travel rule as ever, formation or not.
   for (const hostileOnGrid of [false, null]) {
     const calm = decideCompanionAction(
-      withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO"), hostileOnGrid }), holdingFormation);
+      withProps([AFTERBURNER]), obs({ snapshot: withCommanderAt(gridInMode("GOTO")), hostileOnGrid }), holdingFormation);
     assert.deepEqual(calm.action, { kind: "activate", moduleID: AFTERBURNER.itemID, targetID: 0 }, String(hostileOnGrid));
   }
+});
+
+// --- keeping up with the commander -------------------------------------------
+//
+// ⚠ FOLLOWING IS NOT A REASON TO BURN ON ITS OWN. Three companion Myrmidons lit
+// their afterburners on every follow though they kept up fine without them (seen
+// live 2026-11-29), on fits that are not cap stable. The formation follow burns
+// only while the companion would otherwise fall behind, and every travel burn
+// must leave the capacitor the tank needs. Follow range here is the default
+// 2,000 m, so a commander at x metres is (x - 2,000) past it.
+
+/** A formation follow grid: own ship at the origin with `maxVelocity`, the commander `metres` away. */
+function followGrid(opts: {
+  readonly metres: number;
+  readonly speed?: number;
+  readonly lit?: boolean;
+  readonly maxVelocity?: number;
+}): SpaceSnapshot {
+  const grid = gridInMode("FOLLOW", opts.lit === true ? [AFTERBURNER.itemID] : []);
+  return withCommanderAt({
+    ...grid,
+    ship: { ...grid.ship!, itemID: 1, maxVelocity: opts.maxVelocity ?? 150 },
+  } as unknown as SpaceSnapshot, opts.metres, opts.speed ?? 0);
+}
+
+function follow(snapshot: SpaceSnapshot, memory = holdingFormation, more: Partial<FleetCompanionObservation> = {}) {
+  return decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot, hostileOnGrid: false, ...more }), memory);
+}
+
+const LIGHT_AB = { kind: "activate", moduleID: AFTERBURNER.itemID, targetID: 0 };
+const STOP_AB = { kind: "deactivate", moduleID: AFTERBURNER.itemID, typeID: AFTERBURNER.typeID };
+
+test("keeping up: a formation follow close behind a commander no faster than this ship does not burn", () => {
+  // 1.5 km past the range, the commander at 100 m/s against this hull's 150.
+  const first = follow(followGrid({ metres: 3_500, speed: 100 }));
+  assert.notEqual(first.phase, "Propulsion");
+  assert.equal(first.trace?.props?.because, "caught-up");
+  assert.equal(first.trace?.props?.want, false);
+  // The unboosted top speed was learned off this tick, keyed by the ship.
+  assert.deepEqual(first.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+});
+
+test("falling behind: more than 5 km past the follow range lights the afterburner, and says how far", () => {
+  const behind = follow(followGrid({ metres: 8_000 }));
+  assert.deepEqual(behind.action, LIGHT_AB);
+  assert.equal(behind.trace?.props?.because, "falling-behind");
+  assert.equal(behind.why, "Falling behind the commander, 6.0 km past follow range. Lighting the prop mod to catch up.");
+});
+
+test("outpaced: a commander faster than this hull without its prop mod lights it before the gap opens", () => {
+  const learned = follow(followGrid({ metres: 2_000, maxVelocity: 150 }));
+  assert.deepEqual(learned.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+  const pulling = follow(followGrid({ metres: 2_500, speed: 200 }), learned.memory);
+  assert.deepEqual(pulling.action, LIGHT_AB);
+  assert.equal(pulling.why, "The commander is faster than this ship without its prop mod. Lighting the prop mod to keep up.");
+  // Lit, the snapshot shows the boosted speed: it must not overwrite what was learned.
+  const boosted = follow(followGrid({ metres: 2_000, speed: 200, lit: true, maxVelocity: 345 }), pulling.memory);
+  assert.notEqual(boosted.phase, "Propulsion", "stays lit while the commander is still faster");
+  assert.deepEqual(boosted.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+  // Hysteresis: still lit at 140 m/s (above 90 per cent of 150), stood down at 120.
+  const near = follow(followGrid({ metres: 2_000, speed: 140, lit: true, maxVelocity: 345 }), boosted.memory);
+  assert.notEqual(near.phase, "Propulsion");
+  const slower = follow(followGrid({ metres: 2_000, speed: 120, lit: true, maxVelocity: 345 }), near.memory);
+  assert.deepEqual(slower.action, STOP_AB);
+  // No speed learned yet: an unknown base never reads as outpaced, only the gap decides.
+  const unknown = follow(followGrid({ metres: 2_500, speed: 200, lit: true }), { ...holdingFormation, propsBaseSpeed: null });
+  assert.deepEqual(unknown.action, STOP_AB);
+});
+
+test("catching up: a lit burner stays lit to 1 km past the range, then stands down", () => {
+  const closing = follow(followGrid({ metres: 4_000, lit: true }));
+  assert.notEqual(closing.phase, "Propulsion", "2 km past: inside the 5 km light gap but still catching up");
+  assert.equal(closing.trace?.props?.because, "falling-behind");
+  const caught = follow(followGrid({ metres: 2_800, lit: true }), closing.memory);
+  assert.deepEqual(caught.action, STOP_AB);
+  assert.equal(caught.why, "Keeping up with the commander without it. Standing the prop mod down.");
+  // And unlit at the same 2 km gap it does not light again: that is the hysteresis.
+  const settled = follow(followGrid({ metres: 4_000 }));
+  assert.notEqual(settled.phase, "Propulsion");
+});
+
+test("a commander that cannot be measured lights nothing, and a lit burner is stood down", () => {
+  assert.notEqual(follow(gridInMode("FOLLOW")).phase, "Propulsion");
+  assert.deepEqual(follow(gridInMode("FOLLOW", [AFTERBURNER.itemID])).action, STOP_AB);
+});
+
+test("low capacitor refuses a travel burn and stands a lit one down; props on is not asked", () => {
+  // Falling behind, but half the capacitor is the price of lighting.
+  const low = follow(followGrid({ metres: 8_000 }), holdingFormation, { capacitorRatio: 0.45 });
+  assert.notEqual(low.phase, "Propulsion");
+  assert.deepEqual({ want: low.trace?.props?.want, because: low.trace?.props?.because }, { want: false, because: "cap-saved" });
+  assert.deepEqual(follow(followGrid({ metres: 8_000 }), holdingFormation, { capacitorRatio: 0.5 }).action, LIGHT_AB);
+  // Lit: kept down to 40 per cent, stood down under it.
+  assert.notEqual(follow(followGrid({ metres: 8_000, lit: true }), holdingFormation, { capacitorRatio: 0.45 }).phase, "Propulsion");
+  const drained = follow(followGrid({ metres: 8_000, lit: true }), holdingFormation, { capacitorRatio: 0.35 });
+  assert.deepEqual(drained.action, STOP_AB);
+  assert.equal(drained.why, "Capacitor is low: saving it for the tank. Standing the prop mod down.");
+  // Any travel, not only the formation: a heading of its own at low cap lights nothing.
+  const own = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO"), capacitorRatio: 0.3 }));
+  assert.notEqual(own.phase, "Propulsion");
+  // `props on` keeps its precedence and only the shared floor applies to it.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), obs({
+    snapshot: gridInMode("STOP"), capacitorRatio: 0.3, chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(held.action, LIGHT_AB);
+});
+
+test("aligning or in warp stands a lit prop mod down once; props on and a flee keep it", () => {
+  const warping = (active: readonly number[] | null) => {
+    const grid = gridInMode("WARP", active ?? []);
+    return obs({
+      inWarp: true,
+      snapshot: { ...grid, ship: { ...grid.ship!, activeModuleIDs: active } } as unknown as SpaceSnapshot,
+    });
+  };
+  const stop = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), holdingFormation);
+  assert.deepEqual(stop.action, STOP_AB);
+  assert.equal(stop.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // Once: the next mid-warp tick waits for the cycle to end.
+  const again = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), stop.memory);
+  assert.equal(again.phase, "In warp");
+  // Nothing lit, or the rack unreadable: the plain warp wait.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([]), holdingFormation).phase, "In warp");
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping(null), holdingFormation).phase, "In warp");
+  // `props on` is the commander's word.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]),
+    { ...holdingFormation, propsHeld: true });
+  assert.equal(held.phase, "In warp");
+  // A flee keeps its afterburner until it has arrived.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), fleeing()).phase, "In warp");
+  // And after landing the latch clears like any other stop once the module reads off.
+  const landed = follow(followGrid({ metres: 2_500 }), stop.memory);
+  assert.equal(landed.memory.propsStoppingID, null);
+});
+
+// ⚠ SEEN LIVE 2026-11-29 ON THIS BRANCH'S FIRST BUILD: a companion lit its
+// afterburner on the tick its fleet warp's align began, and before that flew the
+// fleet's "align to" GOTO for a minute with it lit. Neither is helped by a prop mod.
+test("nothing lights a prop mod while aligning for a warp: snapshot WARP, a warp lining up, or a standing align order", () => {
+  const goto = gridInMode("GOTO");
+  const lining = { ...goto, ship: { ...goto.ship!, warp: { preparing: true, point: null, destinationID: null } } } as unknown as SpaceSnapshot;
+  const aligning: CompanionLadderMemory = {
+    ...freshLadderMemory(),
+    alignmentOrder: { key: "align:1", targetID: 77, status: "issued", refusals: 0 },
+  };
+  const cases: readonly [string, SpaceSnapshot, CompanionLadderMemory][] = [
+    ["snapshot already WARP, the yield not yet", gridInMode("WARP"), freshLadderMemory()],
+    ["a warp lining up", lining, freshLadderMemory()],
+    ["a standing align order", goto, aligning],
+  ];
+  for (const [label, snapshot, memory] of cases) {
+    // Even with a route of its own running, which would otherwise burn.
+    const decision = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot, travel: travelling() }), memory);
+    assert.notEqual(decision.phase, "Propulsion", label);
+    assert.equal(decision.trace?.props?.because, "aligning", label);
+  }
+  // A lit one is stood down, with the align sentence.
+  const lit = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO", [AFTERBURNER.itemID]) }), aligning);
+  assert.deepEqual(lit.action, STOP_AB);
+  assert.equal(lit.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // A refused align order is not an align: the GOTO is a heading of its own again.
+  const refused = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: goto }),
+    { ...aligning, alignmentOrder: { ...aligning.alignmentOrder!, status: "refused" } });
+  assert.deepEqual(refused.action, LIGHT_AB);
+  // `props on` still beats it.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), obs({
+    snapshot: gridInMode("WARP"), chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(held.action, LIGHT_AB);
+});
+
+test("`props off` still beats a commander pulling away", () => {
+  const decision = follow(followGrid({ metres: 20_000, lit: true }), holdingFormation, {
+    chatMessages: [chatLine("props off", HUMAN)],
+  });
+  assert.deepEqual(decision.action, STOP_AB);
 });
 
 test("`props on` beats the hostile-FOLLOW stand-down", () => {
@@ -12409,9 +12602,16 @@ test("the props trace: one code per cause, and the withheld reason when a wanted
   }));
   assert.deepEqual(props(unreadable), { want: true, because: "travel", withheld: "unreadable-rack" });
 
-  const floor = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 },
+  // A travel burn asks the travel capacitor first, which is never below the
+  // operator's floor, so the shared floor is reached through `props on`.
+  const floor = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 }, obs({
+    snapshot: gridWithShipsAndActive([], []), travel: travelling("idle"), capacitorRatio: 0.2,
+    chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(props(floor), { want: true, because: "held-on", withheld: "cap-floor" });
+  const saved = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 },
     obs({ snapshot: gridWithShipsAndActive([], []), travel: travelling(), capacitorRatio: 0.2 }));
-  assert.deepEqual(props(floor), { want: true, because: "travel", withheld: "cap-floor" });
+  assert.deepEqual(props(saved), { want: false, because: "cap-saved", withheld: null });
 
   const scram = decideCompanionAction(withProps([MWD]),
     obs({ snapshot: gridWithShipsAndActive([], []), travel: travelling(), scrammed: true }));
