@@ -36,7 +36,7 @@ import type {
   ContractSummary,
 } from "../store/types.ts";
 import type { JsonValue } from "./wire.ts";
-import { isListValue, readKeyVal, readRowField, unwrapLong } from "./wire.ts";
+import { isListValue, readDictPairs, readKeyVal, readRowField, unwrapLong } from "./wire.ts";
 
 /** contractType 3 = courier; 1 = item exchange; 2 = auction (stubbed server-side). */
 export const CONTRACT_TYPE_ITEM_EXCHANGE = 1;
@@ -181,10 +181,16 @@ export function decodeContractRow(row: JsonValue): ContractRow | null {
  */
 export function decodeContractList(result: JsonValue): readonly ContractRow[] {
   const rows: ContractRow[] = [];
+  // The bundle's items, keyed by contractID (contractPanels.DoFetchContracts: itemsByContractID.get(contractID, [])).
+  const itemsByContract = new Map<number, ContractItemRow[]>();
+  for (const [key, value] of readDictPairs(readKeyVal(result, "items"))) {
+    const decodedItems = listItems(value as JsonValue).map(decodeItemRow).filter((item): item is ContractItemRow => item !== null);
+    itemsByContract.set(toNumber(key as JsonValue), decodedItems);
+  }
   for (const row of listItems(readKeyVal(result, "contracts"))) {
     const decoded = decodeContractRow(row);
     if (decoded) {
-      rows.push(decoded);
+      rows.push(itemsByContract.has(decoded.contractID) ? { ...decoded, items: itemsByContract.get(decoded.contractID)! } : decoded);
     }
   }
   // Newest first: a contract just issued matters more than one from last month.

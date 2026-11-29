@@ -1268,6 +1268,8 @@ export interface ContractRow {
   readonly volume: number;
   readonly title: string;
   readonly description: string;
+  /** The contract's items as its list bundle gives them (the bundle's items, keyed by contractID), for GetContractTitle. */
+  readonly items?: readonly ContractItemRow[];
 }
 
 /** One item attached to a contract. */

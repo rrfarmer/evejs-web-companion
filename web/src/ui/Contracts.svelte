@@ -223,6 +223,14 @@
     const ids = new Set<number>();
     for (const row of myRows) for (const id of [row.issuerID, row.issuerCorpID, row.acceptorID, row.assigneeID]) if (id) ids.add(id);
     if (ids.size) flow.requestNames([...ids].map((id) => ({ kind: "owner" as const, id })));
+    // GetContractTitle's type names and a courier's systems (CourierContractTitleWIthVolume).
+    const types = new Set<number>(), systems = new Set<number>();
+    for (const row of myRows) {
+      for (const item of row.items ?? []) types.add(item.typeID);
+      if (row.type === CONTRACT_TYPE_COURIER) { if (row.startSolarSystemID) systems.add(row.startSolarSystemID); if (row.endSolarSystemID) systems.add(row.endSolarSystemID); }
+    }
+    if (types.size) flow.requestNames([...types].map((id) => ({ kind: "type" as const, id })));
+    if (systems.size) flow.requestNames([...systems].map((id) => ({ kind: "system" as const, id })));
   });
   /** The time left to a date as the scroll's Time Left column has it (days and hours; hours and minutes under a day). */
   function timeLeft(filetime: bigint | null): string {
@@ -2497,7 +2505,7 @@
         <tbody>
           {#each myRows as row (row.contractID)}
             <tr data-contract-row={row.contractID} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void openContractMenu(e, row)}>
-              <td>{row.title || contractTypeLabel(row.type)}</td><td>{contractTypeLabel(row.type)}</td>
+              <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
               {#if myStatus === "outstanding"}<td>{dateText(row.dateIssued)}</td><td>{timeLeft(row.dateExpired)}</td>
