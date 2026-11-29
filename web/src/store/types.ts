@@ -2626,6 +2626,8 @@ export interface HoldItem {
   readonly groupID: number | null;
   readonly categoryID: number | null;
   readonly quantity: number;
+  /** A blueprint copy (the row's blueprintCopy, or its raw quantity -2: singleton singletonBlueprintCopy 2). */
+  readonly blueprintCopy?: true;
 }
 
 /**

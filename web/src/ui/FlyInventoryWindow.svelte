@@ -36,6 +36,10 @@
   import { unseenCargo, markCargoSeen, markItemSeen, inventoryWindowsOpen } from "../play/inventoryBadging.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  // item.py InvItem: a blueprint's icon framed by its copy state (BP_ORIGINAL / BP_COPY / BP_REACTION); a hold row's
+  // raw quantity -2 is the singleton singletonBlueprintCopy 2.
+  import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import { fmtAmtShort } from "../bridge/pyNumbers.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -174,7 +178,7 @@
   }
   const typeName = (typeID: number | null) => resolvedName($names.resolved, "type", typeID, "");
   /** The ship's bays the hull has: its cargo (the ship node itself), then the others, the drone bay where it has one. */
-  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null }[] | null; capacity: number | null; used: number | null }
+  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean }[] | null; capacity: number | null; used: number | null }
   // treeData.TreeDataShip.GetChildren: the ship's bays in this order (the drone bay first, then the holds as its checks run)
   const TREE_ORDER = ["drone", "fighter", "shipMaintenance", "fleet", "fuel", "ore", "asteroid", "ice", "gas", "mineral", "salvage", "ship", "smallShip",
     "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse", "booster", "subsystem", "mobileDepot", "colony", "expedition"];
@@ -185,20 +189,20 @@
     const out: Bay[] = [];
     if (containerMode) {
       const c = $inventoryState.container;
-      if (c) out.push({ key: "container", label: "", items: c.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID })),
+      if (c) out.push({ key: "container", label: "", items: c.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
         capacity: c.capacity?.capacity ?? null, used: c.capacity?.used ?? null });
       return out;
     }
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
     const tc = $inventoryState.container;
     if (current.startsWith("temp:") && tc && `temp:${tc.itemID}` === current)
-      out.push({ key: current, label: "", items: tc.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID })),
+      out.push({ key: current, label: "", items: tc.rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })),
         capacity: tc.capacity?.capacity ?? null, used: tc.capacity?.used ?? null });
     for (const h of $mining.holds) {
       if (!h.present) continue;
       const def = h.key === "cargo" ? CARGO_HOLD : SHIP_HOLDS.find((d) => d.bayKey === h.key);
       out.push({ key: h.key, label: def ? word(def.label, h.label) : h.label,
-        items: h.items?.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.quantity < 0, categoryID: i.categoryID })) ?? null,
+        items: h.items?.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.quantity < 0, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true })) ?? null,
         capacity: h.capacity?.capacity ?? null, used: h.capacity?.used ?? null });
     }
     if ((droneBayCapacity ?? 0) > 0 || ($drones.bay?.length ?? 0) > 0) {
@@ -1071,7 +1075,7 @@
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
               <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
-                <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon"><TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
+                <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
                      type has one (0 blank); TECH_LEVEL FmtAmt, and where evetypes has none the client prints None -->
                 <td class="num" class:hid={hiddenCols.includes(1)}>{i.singleton ? "" : i.quantity.toLocaleString("en-US")}</td>
@@ -1091,7 +1095,7 @@
         {#each shown as i (i.itemID)}
           <div class="item" class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
             onclick={(e) => clickItem(i.itemID, e)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
-            <span class="icon"><TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />
+            <span class="icon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />{/if}
               <!-- InvItem.AddTag: newItemTagLine, 2 px TOTOP_NOPUSH over the icon in the important colour -->
               {#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}
               {@render techBadge(i.typeID)}

@@ -77,6 +77,7 @@ function decodeHoldItems(value: JsonValue | undefined): readonly HoldItem[] | nu
       groupID: idOrNull(raw.groupID),
       categoryID: idOrNull(raw.categoryID),
       quantity: numberOrNull(raw.quantity) ?? 0,
+      ...(raw.blueprintCopy === true || numberOrNull(raw.quantity) === -2 ? { blueprintCopy: true as const } : {}),
     });
   }
   return items;
