@@ -16,6 +16,13 @@ const UNCONTESTED = "UI/Neocom/Uncontested", CONTROLLED_HINT = "UI/Map/ColorMode
 const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency", ASSETS_HINT = "UI/Map/StarModeHandler/StationNameWithItemCount";
 const MAX_CORRUPTION = "UI/PirateInsurgencies/maxCorruption", MAX_SUPPRESSION = "UI/PirateInsurgencies/maxSuppression";
 const STAGE_LABEL = "UI/PirateInsurgencies/stageLabel";
+const INTERFERENCE_HINT = "UI/Map/StarModeHandler/interference", STORM_HINT = "UI/Map/StarModeHandler/roamingWeather";
+const INCURSION_STAGING_HINT = "UI/Map/StarModeHandler/incursionStageing", INCURSION_PARTICIPANT_HINT = "UI/Map/StarModeHandler/incursionPraticipant";
+const DED_HINT = "UI/Map/ColorModeHandler/DungeonDedLegendHint", DED_DIFFICULTY = "UI/Map/ColorModeHandler/DungeonDedDifficulty";
+const INTERFERENCE_BAND_WORDS = {
+  N: { label: "UI/InfoWindow/InterferenceNone", fallback: "None" }, L: { label: "UI/InfoWindow/InterferenceLow", fallback: "Low" },
+  M: { label: "UI/InfoWindow/InterferenceMedium", fallback: "Medium" }, H: { label: "UI/InfoWindow/InterferenceHigh", fallback: "High" },
+};
 const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
 const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
 const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
@@ -445,6 +452,23 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         const stage = mode === "corruption" ? row.stages?.corruption : row.stages?.suppression;
         return [word(INSURGENCY_HINT, "Affected by insurgency"), ownerName(row.owner), word(STAGE_LABEL, `Stage ${stage ?? 0}`, { stage: stage ?? 0 })].join("<br>");
       }
+      // MapFilterInterference hintFunc: interference with GetInterferenceBandLabel of the placeholder value (100 High,
+      // 50 Medium, 1 Low, else None: solarsystemInterference INTERFERENCE_BAND_LABEL_NAMES)
+      if (mode === "interference") {
+        const band = row.count === 100 ? INTERFERENCE_BAND_WORDS.H : row.count === 50 ? INTERFERENCE_BAND_WORDS.M : row.count === 1 ? INTERFERENCE_BAND_WORDS.L : INTERFERENCE_BAND_WORDS.N;
+        const interference = word(band.label, band.fallback);
+        return word(INTERFERENCE_HINT, `Interference: ${interference}`, { interference });
+      }
+      // MapFilterRoamingWeather: roamingWeather
+      if (mode === "storms") return word(STORM_HINT, "Metaliminal storm");
+      // MapFilterIncursion.GetColorAndHintForIncursionSystem: (the tale's distribution name, not read here) incursionStageing
+      // for a staging system, else incursionPraticipant
+      if (mode === "incursion") return row.staging ? word(INCURSION_STAGING_HINT, "Staging system") : word(INCURSION_PARTICIPANT_HINT, "Participating system");
+      // HintDungeons: each report's DungeonDedLegendHint (its name, DungeonDedDifficulty where it has a difficulty), <br> apart
+      if ((mode === "dungeons" || mode === "dungeonagents") && row.dungeons?.length) return row.dungeons.map((report) => {
+        const dedName = report.difficulty ? word(DED_DIFFICULTY, `DED ${report.difficulty}`, { count: report.difficulty }) : "";
+        return word(DED_HINT, [report.name, dedName].filter(Boolean).join(" "), { dungeonName: report.name, dedName });
+      }).join("<br>");
       // MapFilterCynosuralFields: both kinds the total, else the module fields' count, else the generator's
       if (mode === "cynos") {
         const modules = row.value ?? 0, structures = row.count - modules;
@@ -525,7 +549,8 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([STAGE_LABEL, MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([INTERFERENCE_HINT, STORM_HINT, INCURSION_STAGING_HINT, INCURSION_PARTICIPANT_HINT, DED_HINT, DED_DIFFICULTY,
+    ...Object.values(INTERFERENCE_BAND_WORDS).map((band) => band.label), STAGE_LABEL, MAX_CORRUPTION, MAX_SUPPRESSION, AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);

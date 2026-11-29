@@ -685,14 +685,18 @@ ENTRY_LEGEND_CAPTIONS.skyhooks = { label: "UI/Map/MapPallet/legendSkyhookLabel",
  * and name by system; each system's size GetStarSizeByDataValue(its count, the most) and color at (9 - its highest
  * difficulty, at least 1) / 9 on COLORCURVE_SECURITY (the filter's color list, keyed evenly).
  */
-export function dungeonActivities(rows: readonly { readonly systemID: number; readonly difficulty: number | null }[]): StarMapActivity[] {
+export function dungeonActivities(rows: readonly { readonly systemID: number; readonly difficulty: number | null; readonly name?: string }[]): StarMapActivity[] {
   const by = new Map<number, number[]>();
-  for (const row of rows) { const list = by.get(row.systemID) ?? []; list.push(row.difficulty ?? 0); by.set(row.systemID, list); }
+  const reports = new Map<number, { name: string; difficulty: number | null }[]>();
+  for (const row of rows) {
+    const list = by.get(row.systemID) ?? []; list.push(row.difficulty ?? 0); by.set(row.systemID, list);
+    (reports.get(row.systemID) ?? reports.set(row.systemID, []).get(row.systemID)!).push({ name: row.name ?? "", difficulty: row.difficulty });
+  }
   const most = Math.max(0, ...[...by.values()].map((list) => list.length));
   return [...by].map(([systemID, list]) => {
     const highest = list.reduce((acc, d) => (d ? Math.max(acc, d) : acc), 1);
     const size = most ? 2 * (0.2 + (list.length / most) * 0.8) : 2 * 0.5;
-    return { systemID, count: list.length, entry: { size, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - highest) / 9) } };
+    return { systemID, count: list.length, dungeons: reports.get(systemID), entry: { size, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - highest) / 9) } };
   });
 }
 // MapFilterDungeons.GetLegend: DED difficulty 5 to 1 at 4/9 to 8/9; MapFilterDungeonAgents' the name alone
@@ -966,6 +970,8 @@ export interface StarMapActivity {
   readonly places?: readonly { readonly locationID: number; readonly structure?: boolean; readonly count?: number; readonly name?: string; readonly cloneID?: number }[];
   /** MapFilterInsurgencies: the system's corruption and suppression stage (corruptionSuppressionSvc), for the hint. */
   readonly stages?: { readonly corruption: number | null; readonly suppression: number | null };
+  /** MapFilterDungeons: each deadspace report of the system (its name, its DED difficulty). */
+  readonly dungeons?: readonly { readonly name: string; readonly difficulty: number | null }[];
   /** MapFilterMyAgents: each usable agent of the system (its division's name message, its level). */
   readonly agents?: readonly { readonly agentID: number; readonly divisionNameID: number | null; readonly level: number }[];
 }

@@ -25667,7 +25667,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const rows = items.flatMap((item) => {
         const parts = isListValue(item) ? item.items : Array.isArray(item) ? item : [];
         const systemID = Number(unwrapLong(parts[0] as JsonValue) ?? parts[0]), difficulty = Number(parts[2]);
-        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, difficulty: Number.isFinite(difficulty) ? difficulty : null }] : [];
+        // (the hint's dungeonName, the report's fourth field)
+        const name = typeof parts[3] === "string" ? parts[3] : "";
+        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, difficulty: Number.isFinite(difficulty) ? difficulty : null, name }] : [];
       });
       return { systems: dungeonActivities(rows), homeSystemID: null };
     }
