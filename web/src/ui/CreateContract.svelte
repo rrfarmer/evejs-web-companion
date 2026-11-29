@@ -47,6 +47,12 @@
     selectAll: "UI/Common/SelectAll", deselectAll: "UI/Common/DeselectAll",
     selectStart: "UI/Contracts/ContractsService/UserErrorSelectStartingPointForContract",
     selectItems: "UI/Contracts/ContractsService/UserErrorSelectItemsForContract",
+    iWillPay: "UI/Contracts/ContractEntry/IWillPay", iWillReceive: "UI/Contracts/ContractEntry/IWillRecieve",
+    expiration: "UI/Contracts/ContractsWindow/Expiration", description: "UI/Contracts/ContractEntry/DescriptionOptional",
+    alsoRequest: "UI/Contracts/ContractsWindow/AlsoReqItemsFromBuyer", estPrice: "UI/Contracts/ContractsWindow/EstPrice",
+    startingBid: "UI/Contracts/ContractsWindow/StartingBid", buyoutOptional: "UI/Contracts/ContractsWindow/BuyoutPriceOptional",
+    auctionTime: "UI/Contracts/ContractsWindow/AuctionTime", quantityDays: "UI/Contracts/ContractsService/QuantityDays",
+    quantityWeeks: "UI/Contracts/ContractsService/QuantityWeeks",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -154,6 +160,42 @@
     const next = new Set(chosen);
     if (on) next.add(itemID); else next.delete(itemID);
     chosen = next;
+  }
+
+  /**
+   * The third step (BuildPage2) for an item exchange (I Will Pay - reward, I Will Receive - price with the Est. Price
+   * button, Expiration, Description (Optional) at most 50 letters, the Also Request Items From Buyer checkbox) and an
+   * auction (Starting Bid - price with Est. Price, Buyout Price (Optional) - collateral, Auction Time without the longest
+   * choice, Description (Optional)), each edit floatonly 0 to MAX_AMOUNT; the expirations EXPIRE_TIMES (1, 3, 7, 14, 28 days)
+   * as QuantityDays, a week or more as QuantityWeeks, the first choice settings.char.ui contracts_expiretime_<type> (a day).
+   * Est. Price: CalcEstPrice, ConNoEstPrice where it comes to 0, else ConEstPrice (price FmtISK) YESNO with Yes
+   * suppressible and the price set on Yes. Not here: the courier's options, the requested items list and FinishStep2
+   * (Next stays disabled on this step).
+   */
+  const EXPIRE_TIMES = [1440, 3 * 1440, 7 * 1440, 14 * 1440, 28 * 1440];
+  // svelte-ignore state_referenced_locally
+  const settingPrefix = `evejs.char.${$station.online?.characterID ?? 0}.contracts_`;
+  let reward = $state("0");
+  let price = $state("0");
+  let collateral = $state("0");
+  let description = $state("");
+  let requestItems = $state(false);
+  let expireTime = $state(1440);
+  $effect(() => {
+    if (page !== 2) return;
+    const kept = Number(localStorage.getItem(`${settingPrefix}expiretime_${type}`) ?? 1440);
+    expireTime = EXPIRE_TIMES.includes(kept) ? kept : 1440;
+  });
+  const expireOptions = $derived((type === 2 ? EXPIRE_TIMES.slice(0, -1) : EXPIRE_TIMES).map((t) => {
+    const weeks = Math.floor(t / 10080), days = Math.floor(t / 1440);
+    return { value: t, text: weeks >= 1 ? word(WORD.quantityWeeks, `${weeks} Week${weeks === 1 ? "" : "s"}`, { numWeeks: weeks }) : word(WORD.quantityDays, `${days} Day${days === 1 ? "" : "s"}`, { numDays: days }) };
+  }));
+  const amount = (text: string) => Math.min(10_000_000_000_000, Math.max(0, Number(text.replace(/,/g, "")) || 0));
+  async function estPrice(set: (value: string) => void): Promise<void> {
+    const est = await flow.contractEstPrice(chosenItems.map((item) => ({ typeID: item.typeID, quantity: item.stacksize })));
+    if (!est) { flow.sayDialog("ConNoEstPrice", null, "No estimated price could be found for these items."); return; }
+    const shown = Math.round(est).toLocaleString("en-US") + " ISK";
+    if (await flow.askClientDialogWith("ConEstPrice", { price: shown }, `The estimated price is ${shown}. Use it?`, true).catch(() => false)) set(String(est));
   }
 
   function info(text: string): void {
@@ -331,6 +373,23 @@
       <p class="cc-volume" data-create-contract-volume style={chosenItems.length > 500 ? "color: red" : undefined}>
         {word(WORD.numberOfWithVolume, `${chosenItems.length} items, ${chosenVolume} m³`, { number: chosenItems.length, volume: chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 }) })}</p>
     </div>
+  {:else if page === 2 && (type === 1 || type === 2)}
+    <div class="cc-form cc-options" data-create-contract-options>
+      {#if type === 1}
+        <label><span>{word(WORD.iWillPay, "I will pay")}</span><input type="text" data-create-contract-field="reward" style="width: 120px" bind:value={reward} onblur={() => { reward = String(amount(reward)); }} /></label>
+        <label><span>{word(WORD.iWillReceive, "I will receive")}</span><input type="text" data-create-contract-field="price" style="width: 120px" bind:value={price} onblur={() => { price = String(amount(price)); }} />
+          <button type="button" data-create-contract-est="price" onclick={() => void estPrice((value) => { price = value; })}>{word(WORD.estPrice, "Est. Price")}</button></label>
+        <label><span>{word(WORD.expiration, "Expiration")}</span><select data-create-contract-field="expiretime" style="width: 120px" bind:value={expireTime}>{#each expireOptions as option (option.value)}<option value={option.value}>{option.text}</option>{/each}</select></label>
+        <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" maxlength="50" style="width: 220px" bind:value={description} /></label>
+        <label class="cc-check"><input type="checkbox" data-create-contract-field="requestitems" bind:checked={requestItems} />{word(WORD.alsoRequest, "Also request items from buyer")}</label>
+      {:else}
+        <label><span>{word(WORD.startingBid, "Starting Bid")}</span><input type="text" data-create-contract-field="price" style="width: 120px" bind:value={price} onblur={() => { price = String(amount(price)); }} />
+          <button type="button" data-create-contract-est="price" onclick={() => void estPrice((value) => { price = value; })}>{word(WORD.estPrice, "Est. Price")}</button></label>
+        <label><span>{word(WORD.buyoutOptional, "Buyout Price (Optional)")}</span><input type="text" data-create-contract-field="collateral" style="width: 120px" bind:value={collateral} onblur={() => { collateral = String(amount(collateral)); }} /></label>
+        <label><span>{word(WORD.auctionTime, "Auction Time")}</span><select data-create-contract-field="expiretime" style="width: 120px" bind:value={expireTime}>{#each expireOptions as option (option.value)}<option value={option.value}>{option.text}</option>{/each}</select></label>
+        <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" style="width: 220px" bind:value={description} /></label>
+      {/if}
+    </div>
   {/if}
   <footer class="cc-buttons">
     <button type="button" data-create-contract-button="cancel" onclick={() => onClose?.()}>{word(WORD.cancel, "Cancel")}</button>
@@ -359,5 +418,8 @@
   .cc-items .num { text-align: right; }
   .cc-hint { opacity: 0.6; text-align: center; }
   .cc-volume { margin-top: auto; text-align: right; padding: 0 6px; }
+  .cc-options { gap: 8px; padding-top: 8px; }
+  .cc-options label > span { display: inline-block; width: 150px; }
+  .cc-options .cc-check { padding-top: 10px; }
   .cc-buttons button { min-width: 84px; }
 </style>

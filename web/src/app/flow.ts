@@ -274,6 +274,7 @@ import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMi
 import { addRelevanceScores } from "../ui/jobBoardRelevanceProfile.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
+import { roundInventoryFilterPrice } from "../bridge/inventoryFilters.ts";
 import { isAssetContentsContainer, readContainerContents } from "../bridge/containerContents.ts";
 import {
   arrivalAwaited,
@@ -3906,6 +3907,11 @@ export interface AppFlow {
   contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   /** contracts.GetItemsInContainer(stationID, containerID, False, flagHangar): the items in one of the pilot's ships or containers there, by type name. */
   contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
+  /**
+   * createContractWnd.CalcEstPrice: each chosen item's GetTypePrice (the average price, else the type's base price) over
+   * its portion size times the quantity, summed and RoundISK'd; 0 where nothing is priced (the client says ConNoEstPrice).
+   */
+  contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number>;
   numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
@@ -27553,6 +27559,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  async function contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number> {
+    const types = [...new Set(items.map((item) => item.typeID))];
+    if (!types.length) return 0;
+    const [averages, facts] = await Promise.all([cfgAveragePrices().catch(() => null), api.getTypePrices(types, callOptions).catch(() => null)]);
+    let price = 0;
+    for (const item of items) {
+      const each = averages?.get(item.typeID) ?? facts?.basePrice[item.typeID] ?? 0;
+      const portion = facts?.portionSize[item.typeID] || 1;
+      price += Math.trunc((Number(each) / portion) * item.quantity);
+    }
+    return price > 0 ? roundInventoryFilterPrice(price) : 0;
+  }
+
   async function numOutstandingContracts(): Promise<{ readonly nonCorpForMyChar: number; readonly myCharTotal: number; readonly nonCorpForMyCorp: number; readonly myCorpTotal: number }> {
     const answer = await bridgeAsk("contractProxy", "NumOutstandingContracts", []);
     const n = (key: string) => Number(readKeyVal(answer, key) ?? 0) || 0;
@@ -43496,6 +43515,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     contractStations,
     contractItemsAt,
     contractItemsInContainer,
+    contractEstPrice,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,
