@@ -1359,8 +1359,10 @@
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
          Research - one browser shown at a time; the job's view (Start a job) stays above them -->
-    <div class="ind-cv" class:job={startingBlueprint !== null} style={`--job: ${viewColor}`}>
-      <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}{#if typePreview} · {previewModeHint.split("\n")[0]}{/if}</div>
+    <div class="ind-cv" class:job={startingBlueprint !== null} class:preview={startingBlueprint !== null && startingBlueprint.itemID === null} style={`--job: ${viewColor}`}>
+      <!-- BaseView.UpdateState: topContLabel is the blueprint's name alone (jobData.blueprint.GetName()); a preview is
+           shown in the BlueprintCenter (IsPreview: no blueprint item), not in this line. -->
+      <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
       <div class="ind-cv-main">
         <div class="ind-cv-inputs" style={`--bg: url(/client-res/ui/texture/classes/industry/input/${inputGroups.background}.png)`}>
           {#if inputGroups.groups.length === 0}
@@ -1452,6 +1454,10 @@
             {/each}
           </div>
           <span class="ind-cv-frame75"></span><span class="ind-cv-frame90"></span>
+          <!-- BlueprintCenter.UpdateState, a preview job (blueprintID None): the 80 x 80 ErrorFrame (hatchPattern in
+               COLOR_NOTREADY, its opacity waving 0.3 to 0.35 over 3 s), the icon at 0.65, the wedges' dots and patterns
+               in COLOR_NOTREADY. -->
+          <span class="ind-cv-error"></span>
           {#if startingBlueprint}
             <span class="ind-cv-icon"><TypeIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" /></span>
             {#if runsRemainingCaption}

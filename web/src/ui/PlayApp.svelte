@@ -6412,6 +6412,17 @@
     background: #141619; opacity: 0.5; -webkit-mask: url(/client-res/ui/texture/classes/industry/center/bgframe.png) center / 100% 100%;
     mask: url(/client-res/ui/texture/classes/industry/center/bgframe.png) center / 100% 100%; }
   .fly-windows :global(.ind-cv-icon) { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; }
+  /* BlueprintCenter for a preview job (IsPreview): the ErrorFrame, the icon at 0.65, dots and patterns in COLOR_NOTREADY */
+  .fly-windows :global(.ind-cv-error) { position: absolute; left: -40px; top: -40px; width: 80px; height: 80px; display: none; pointer-events: none;
+    background: #ff4600; -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat;
+    mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat; animation: ind-cv-error-wave 3s ease-in-out infinite; }
+  .fly-windows :global(.ind-cv.preview .ind-cv-error) { display: block; }
+  @keyframes -global-ind-cv-error-wave { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.35; } }
+  .fly-windows :global(.ind-cv.preview .ind-cv-icon) { opacity: 0.65; }
+  .fly-windows :global(.ind-cv.preview .ind-cv-wedges .bg) { background: #ff4600; }
+  .fly-windows :global(.ind-cv.preview .ind-cv-wedges .dots) { background: #ff4600; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .fly-windows :global(.ind-cv.preview .ind-cv-wedges :is(.top, .bottom) .dots) { -webkit-mask-image: url(/client-res/ui/texture/classes/industry/center/dotstopbottom.png); mask-image: url(/client-res/ui/texture/classes/industry/center/dotstopbottom.png); }
+  .fly-windows :global(.ind-cv.preview .ind-cv-wedges :is(.left, .right) .dots) { -webkit-mask-image: url(/client-res/ui/texture/classes/industry/center/dotsleftright.png); mask-image: url(/client-res/ui/texture/classes/industry/center/dotsleftright.png); }
   .fly-windows :global(.ind-cv-icon .type-icon), .fly-windows :global(.ind-cv-icon img) { width: 64px; height: 64px; display: block; }
   .fly-windows :global(.ind-cv-remaining) { position: absolute; top: -110px; left: -60px; width: 120px; text-align: center; }
   .fly-windows :global(.ind-cv-remaining small), .fly-windows :global(.ind-cv-runs small) { display: block; font-size: 10px; text-transform: uppercase; opacity: 0.5; }
