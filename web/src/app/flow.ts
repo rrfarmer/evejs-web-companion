@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25685,6 +25685,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // IsAffected's "solarSystemID in" raises TypeError (the client's Python 2.7: "argument of type 'instance' is not
     // iterable"), so no system is drawn either way.
     if (mode === "cargoillegal") return { systems: [], homeSystemID: null };
+    // MapFilterBulwarkMiningSites: dungeonInstanceCacheMgr.GetBulwarkMiningSiteCounts, coloured by each system's faction
+    if (mode === "bulwarks") {
+      const [answer, stars] = await Promise.all([bridgeAsk("dungeonInstanceCacheMgr", "GetBulwarkMiningSiteCounts", []), api.loadStarMap(callOptions)]);
+      const counts = new Map(readDictPairs(answer).map(([id, count]) => [Number(unwrapLong(id as JsonValue) ?? id), Number(unwrapLong(count as JsonValue) ?? count) || 0] as const)
+        .filter(([id]) => Number.isSafeInteger(id) && id > 0));
+      return { systems: bulwarkActivities(counts, new Map(stars.systems.map((row) => [row[0], row[4]] as const))), homeSystemID: null };
+    }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
       const rows = readRowsetRows(await bridgeAsk("map", "GetAllRoamingWeatherSystems", [])).flatMap((row) => {

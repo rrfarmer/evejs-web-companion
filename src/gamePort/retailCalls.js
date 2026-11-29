@@ -1069,6 +1069,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // And the deadspace reports, which its deadspace filters read (mapFilterDungeons.py: GetDeadspaceComplexMap and
   // GetDeadspaceAgentsMap(session.languageID)).
   "map.GetDeadspaceComplexMap", "map.GetDeadspaceAgentsMap",
+  // And the bulwark mining sites, which its Bulwark Mining Sites filter reads (mapFilterBulwarkMiningSites.py:
+  // dungeonTracking get_tracker('bulwark_mining_sites'), anomalyTracker BulwarkMiningSitesTracker).
+  "dungeonInstanceCacheMgr.GetBulwarkMiningSiteCounts",
   // A mission's objectives and whether the pilot is in its site, which the client's mission objectives tracker asks
   // for each accepted mission (missionObjectivesTracker.py 312 and 320). The gateway's list has none of them.
   "missionTrackerMgr.GetAllMissionObjectives", "missionTrackerMgr.IsInActiveDungeonID",

@@ -110,6 +110,8 @@ export const MAP_COLOR_MODES = {
   piscan: { label: "UI/Map/MapPallet/cbStarsPIScanRange", fallback: "Planet Scan Range", group: null },
   // MapFilterCargoIllegality (STARMODE_CARGOILLEGALITY 20): in 3698585 it never draws a system (see flow.starMapActivity)
   cargoillegal: { label: "UI/Map/MapPallet/cbStarsCargoLeagal", fallback: "My Cargo Illegality", group: null },
+  // MapFilterBulwarkMiningSites (STARMODE_BULWARK_MINING_SITES 118): the systems with bulwark mining sites
+  bulwarks: { label: "UI/Map/MapPallet/BulwarkMiningSites", fallback: "Bulwark Sites", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -711,6 +713,18 @@ export function planetScanActivities(systems: readonly (readonly [number, number
 // MapFilterPIScanRange.GetLegend: scanLegendDistance at each range, its color at i / 5
 ENTRY_LEGENDS.piscan = PLANET_SCAN_RANGES.map((range, i) => ({ label: "", fallback: `${range.toFixed(1)} light years`, rgb: colorCurveAt(BASE5_COLORRANGE, i / 5) }));
 
+/**
+ * MapFilterBulwarkMiningSites: BulwarkMiningSitesTracker.get_sites, dungeonInstanceCacheMgr.GetBulwarkMiningSiteCounts (a
+ * dict of each system's count) with the pilot's own system put in as [] where the answer lacks it; each system with a
+ * truthy count affected, at STAR_SIZE_AFFECTED x 2 in its faction's FACTION_ID_TO_COLOR (FW_FACTION_COLORS), else WHITE.
+ */
+export function bulwarkActivities(counts: ReadonlyMap<number, number>, factionOf: ReadonlyMap<number, number>): StarMapActivity[] {
+  return [...counts].flatMap(([systemID, count]) => count ? [{ systemID, count, entry: { size: 2, rgb: FW_FACTION_COLORS[factionOf.get(systemID) ?? 0] ?? [1, 1, 1] as const } }] : []);
+}
+// MapFilterBulwarkMiningSites.GetLegend: each of appConst.factionsEmpires (Amarr, Caldari, Gallente, Minmatar) by name
+ENTRY_LEGENDS.bulwarks = [[500003, "Amarr Empire"], [500001, "Caldari State"], [500004, "Gallente Federation"], [500002, "Minmatar Republic"]]
+  .map(([factionID, name]) => ({ label: "", fallback: name as string, rgb: FW_FACTION_COLORS[factionID as number] ?? [1, 1, 1] }));
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -746,7 +760,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
