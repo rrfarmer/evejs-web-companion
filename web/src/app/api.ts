@@ -6374,9 +6374,9 @@ export async function loadAgentPlaces(options: ApiOptions = {}): Promise<{ reado
 }
 
 /** GET /api/client-data/contribution-methods: the corporation projects' contribution methods, by key (contributionMethods.fsdbinary). */
-export async function loadContributionMethods(options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly titleID?: number; readonly descriptionID?: number; readonly icon?: string; readonly unit?: number; readonly progressDescriptionID?: number; readonly rewardingDescriptionID?: number }>> | null> {
+export async function loadContributionMethods(options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly titleID?: number; readonly descriptionID?: number; readonly icon?: string; readonly unit?: number; readonly progressDescriptionID?: number; readonly rewardingDescriptionID?: number; readonly contentTags?: readonly string[] }>> | null> {
   const data = await getJson("/api/client-data/contribution-methods", options);
-  return data.available && data.methods && typeof data.methods === "object" ? data.methods as Record<string, { titleID?: number; descriptionID?: number; icon?: string; unit?: number; progressDescriptionID?: number; rewardingDescriptionID?: number }> : null;
+  return data.available && data.methods && typeof data.methods === "object" ? data.methods as Record<string, { titleID?: number; descriptionID?: number; icon?: string; unit?: number; progressDescriptionID?: number; rewardingDescriptionID?: number; contentTags?: string[] }> : null;
 }
 
 export interface JumpBridgeAttributes {

@@ -84,6 +84,15 @@ export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSor
   }
 }
 
+/** dailygoals/client/utils._format_contribution_config: the daily goal configuration's field, its method's type
+ * (goalConst.ContributionMethodTypes), which keys contributionMethods.fsdbinary (get_contribution_method_authored_data). */
+export const DAILY_CONTRIBUTION_METHODS: Readonly<Record<string, string>> = {
+  kill_npc: "KillNPC", damage_ship: "DamageShip", mine_ore: "MineOre", fw_capture: "CaptureFWComplex", fw_defend: "DefendFWComplex",
+  remote_shield_repair: "RemoteRepairShields", remote_armor_repair: "RemoteRepairArmor", scan_signature: "ScanSignature",
+  install_manufacturing_job: "ManufactureItem", complete_daily_goal: "CompleteGoal", salvage_wreck: "SalvageWreck",
+  earn_loyalty_points: "EarnLoyaltyPoints", space_jump: "SpaceJump",
+};
+
 /** util.check_content_tags: no filters, or every filter among the job's tags. */
 export function checkContentTags(filters: readonly string[], tagIDs: readonly string[]): boolean {
   if (!filters.length) return true;

@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, checkContentTags, checkKeywords, contributionContentTags, JOB_SORTS, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, checkContentTags, checkKeywords, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
@@ -170,6 +170,8 @@
   const goalInfo = (g: CorporationGoal): JobSortInfo => ({ key: `goal:${g.goalID}`, title: g.name, systemName: "", jumps: 0.5, expiry: g.due ?? null });
   const projectInfo = (j: { project: FreelanceProject }): JobSortInfo => ({ key: `job:${j.project.projectID}`, title: j.project.name, systemName: "", jumps: 0.5, expiry: null });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
+  // A daily goal's method is its configuration's field (mine_ore); _format_contribution_config names its type (MineOre)
+  const dailyMethod = (field: string | null) => (field ? DAILY_CONTRIBUTION_METHODS[field] ?? field : null);
   $effect(() => {
     if (tab !== "browse") return;
     const ids = [...new Set([...contentTagFilter, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
@@ -179,7 +181,13 @@
     }).catch(() => {});
     if (!methodTagsAsked) {
       methodTagsAsked = true;
-      void flow.freelanceCreation().then((creation) => { methodTags = new Map(creation.methods.map((m) => [m.name, m.contentTags])); }).catch(() => { methodTags = new Map(); });
+      // _BaseContributionMethod._load_authored_data: content_tags = contributionMethods.fsdbinary[method_id].contentTags;
+      // the freelance creation's methods (the gateway's definitions) fill a method the table lacks
+      void Promise.all([api.loadContributionMethods().catch(() => null), flow.freelanceCreation().catch(() => null)]).then(([table, creation]) => {
+        const byMethod = new Map<string, readonly string[]>((creation?.methods ?? []).map((m) => [m.name, m.contentTags]));
+        for (const [key, row] of Object.entries(table ?? {})) if (Array.isArray(row?.contentTags)) byMethod.set(key, row.contentTags);
+        methodTags = byMethod;
+      });
     }
   });
   $effect(() => {
@@ -223,7 +231,7 @@
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter((d) => !dailyExpired(d) && (!dailyDone(d) || dailyCanClaim(d))), active: own.filter((d) => d.current > 0 && !dailyDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method)), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method))), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
   let epic = $state<EpicArcsRead | null>(null), openArc = $state<number | null>(null);
@@ -353,7 +361,7 @@
   const shownTagSets = $derived(tab !== "browse" ? [] : [
     ...shownArcs.map(() => ["feature_epic_arcs"]),
     ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
-    ...shownDaily.map((d) => contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method))),
+    ...shownDaily.map((d) => contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method)))),
     ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
     ...shownOperations.map(() => ["feature_mercenary_tactical_ops"]),
     ...shownGoals.map((g) => contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID))),
