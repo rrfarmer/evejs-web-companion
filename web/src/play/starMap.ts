@@ -749,6 +749,8 @@ export class StarMap {
     const label = this.hoverLabel?.el.querySelector("span");
     if (label && this.hoverID !== null) label.textContent = this.hoverSystemText(this.hoverID);
   }
+  /** The active filter's rows. */
+  activityRows(): IterableIterator<StarMapActivity> { return this.activity.values(); }
   /** What a filter's hint reads of a system: its faction, its region's name, and the active filter's row for it. */
   systemFacts(systemID: number): { readonly factionID: number; readonly regionName: string; readonly activity: StarMapActivity | undefined } | null {
     const row = this.data?.systems.find((each) => each[0] === systemID);

@@ -3,13 +3,16 @@ import { formatTemplate, plainText, type TemplateArguments } from "../bridge/cli
 import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { nameKey } from "../store/names.ts";
-import { PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+import { DESIGNATION_WORDS, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
 const ANOMALIES_HINT = "UI/Map/FoundInAnomaliesMapTooltip", SCAN_HINT = "UI/Map/StarModeHandler/scanHintDistance";
 const BULWARK_HINT = "UI/Map/MapPallet/filterBulwarkMiningSiteHint", JUMPS_HINT = "UI/Fleet/FleetRegistry/NumberOfJumps";
 const RECORDS_HINT = "UI/Map/ColorModeHandler/NumRecordsFound", VISITED_HINT = "UI/Map/ColorModeHandler/VisitedLastVisit";
+const MILITIA_HINT = "UI/Map/StarModeHandler/militiaSystemStatus", VULNERABLE = "UI/Neocom/Vulnerable", CONTESTED = "UI/Neocom/Contested";
+const UNCONTESTED = "UI/Neocom/Uncontested", CONTROLLED_HINT = "UI/Map/ColorModeHandler/ControlledByFaction";
+const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency";
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
 const HISTORY_HINTS: Partial<Record<string, { label: string; fallback: (count: number, hours: number) => string }>> = {
@@ -235,7 +238,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     legend.hidden = mode !== "ore" || state === "loading" || state === "error";
     securityLegend.hidden = mode !== "security";
     avoidanceLegend.hidden = mode !== "avoidance" || state === "loading" || state === "error";
-    const entries = ENTRY_LEGENDS[mode];
+    // MapFilterInsurgencies.GetLegend: only the participating pirate factions (participating_faction_ids)
+    const shownOwners = mode === "insurgency" ? new Set([...map.activityRows()].map((row) => row.owner)) : null;
+    const entries = shownOwners ? ENTRY_LEGENDS[mode]?.filter((item) => item.owner !== undefined && shownOwners.has(item.owner)) : ENTRY_LEGENDS[mode];
     heatLegend.hidden = !(HEATMAP_MODES[mode] || SCALAR_MAP_COLOR_MODES.has(mode)) || entries !== undefined || state === "loading" || state === "error";
     entryLegend.hidden = entries === undefined || state === "loading" || state === "error";
     const entryCaption = document.createElement("span");
@@ -316,6 +321,13 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       }
       // MapFilterRegion: regionNameEntry with the region's name
       if (mode === "region") return facts.regionName ? word(REGION_HINT, facts.regionName, { name: facts.regionName }) : null;
+      // MapFilterSovStandings.GetSystemHint: the system's faction's name
+      if (mode === "sovstandings") {
+        if (!facts.factionID) return null;
+        const known = session.store.names.get().resolved[nameKey("owner", facts.factionID)];
+        if (known === undefined) session.flow.requestNames([{ kind: "owner", id: facts.factionID }]);
+        return known ?? null;
+      }
       // MapFilterOreAvailability.GetSystemHint: filterTooltipOreAvailability with the belts, where affected
       if (mode === "oreavail") return row ? word(ORE_AVAILABILITY_HINT, `${row.count} asteroid belts`, { num: row.count }) : null;
       // _MapFilterOreAvailabilityGroup.GetSystemHint: the parent's hint where it handles the system, then
@@ -358,6 +370,29 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         const lastVisit = row.lastDateTime !== undefined ? Number(row.lastDateTime) : undefined;
         return word(VISITED_HINT, `Visited ${row.count} times`, { count: row.count, ...(lastVisit !== undefined ? { lastVisit } : {}) });
       }
+      const ownerName = (id: number) => {
+        const known = session.store.names.get().resolved[nameKey("owner", id)];
+        if (known === undefined) session.flow.requestNames([{ kind: "owner", id }]);
+        return known ?? `Unknown (${id})`;
+      };
+      // GetFWHint: militiaSystemStatus with the occupier's name and GetVictoryPointStateText (Vulnerable where the score
+      // is at least the threshold, Contested where above nought, else Uncontested)
+      if (mode === "militias" || /^militia\d+$/.test(mode)) {
+        if (!row.owner) return null;
+        const name = ownerName(row.owner);
+        const status = row.threshold !== undefined && row.count >= row.threshold ? word(VULNERABLE, "Vulnerable")
+          : row.count > 0 ? word(CONTESTED, "Contested") : word(UNCONTESTED, "Uncontested");
+        return word(MILITIA_HINT, `${name} - ${status}`, { name, status });
+      }
+      // MapFilterSystemDesignations.HintFunc: ControlledByFaction with the faction's name, then the designation's name
+      if (mode === "designations" && row.owner) {
+        const factionName = ownerName(row.owner);
+        const designation = row.designation ? DESIGNATION_WORDS[row.designation] : undefined;
+        return word(CONTROLLED_HINT, factionName, { factionName }) + (designation ? "<br>" + word(designation.label, designation.fallback) : "");
+      }
+      // MapFilterInsurgencies hintFunc: systemAffectedByInsurgency, then the pirate faction's name (the max corruption or
+      // suppression line is not drawn here: it needs each system's stage)
+      if (mode === "insurgency" && row.owner) return word(INSURGENCY_HINT, "Affected by insurgency") + "<br>" + ownerName(row.owner);
       // MapFilterCynosuralFields: both kinds the total, else the module fields' count, else the generator's
       if (mode === "cynos") {
         const modules = row.value ?? 0, structures = row.count - modules;
@@ -438,7 +473,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);

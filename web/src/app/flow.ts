@@ -25741,10 +25741,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const args = Array.isArray(header) ? header[1] : null;
         return Array.isArray(args) ? Number(unwrapLong(args[i] as JsonValue) ?? args[i]) : NaN;
       };
-      const scores = new Map(readDictPairs(points).map(([id, state]) => [Number(id), objectArg(state as JsonValue, 0)] as const));
+      const scores = new Map(readDictPairs(points).map(([id, state]) => [Number(id), [objectArg(state as JsonValue, 0), objectArg(state as JsonValue, 1)]] as const));
       const systems = readDictPairs(occupations).flatMap(([, zone]) => readDictPairs(zone as JsonValue)).flatMap(([id, state]) => {
-        const systemID = Number(id), occupierID = objectArg(state as JsonValue, 0), score = scores.get(systemID);
-        return Number.isSafeInteger(systemID) && Number.isSafeInteger(occupierID) && score !== undefined && Number.isFinite(score) ? [{ systemID, occupierID, score }] : [];
+        const systemID = Number(id), occupierID = objectArg(state as JsonValue, 0), [score, threshold] = scores.get(systemID) ?? [NaN, NaN];
+        return Number.isSafeInteger(systemID) && Number.isSafeInteger(occupierID) && Number.isFinite(score) ? [{ systemID, occupierID, score, threshold: Number.isFinite(threshold) ? threshold : undefined }] : [];
       });
       return { systems: militiaActivities(systems, militiaFaction), homeSystemID: null };
     }

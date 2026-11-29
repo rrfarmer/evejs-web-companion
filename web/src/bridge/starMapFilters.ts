@@ -453,7 +453,7 @@ export const FW_FACTION_COLORS: Readonly<Record<number, readonly [number, number
  * MapFilterAllMilitias: each occupied system of the faction asked (every faction for -1) with a victory point state, its size
  * factor GetStarSizeByDataValue(score, the occupier's highest score, at least 1) and its occupier's color.
  */
-export function militiaActivities(systems: readonly { readonly systemID: number; readonly occupierID: number; readonly score: number }[], factionID: number): StarMapActivity[] {
+export function militiaActivities(systems: readonly { readonly systemID: number; readonly occupierID: number; readonly score: number; readonly threshold?: number }[], factionID: number): StarMapActivity[] {
   const picked = systems.filter((row) => factionID === -1 || row.occupierID === factionID);
   const most = new Map<number, number>();
   for (const row of picked) most.set(row.occupierID, Math.max(row.score, most.get(row.occupierID) ?? 1));
@@ -461,7 +461,7 @@ export function militiaActivities(systems: readonly { readonly systemID: number;
     const rgb = FW_FACTION_COLORS[row.occupierID];
     if (!rgb) return [];
     const max = most.get(row.occupierID) ?? 1;
-    return [{ systemID: row.systemID, count: row.score, entry: { size: 2 * (0.2 + (row.score / max) * 0.8), rgb } }];
+    return [{ systemID: row.systemID, count: row.score, owner: row.occupierID, threshold: row.threshold, entry: { size: 2 * (0.2 + (row.score / max) * 0.8), rgb } }];
   });
 }
 
@@ -500,14 +500,14 @@ export const DESIGNATION_COLORS: readonly (readonly [number, string, readonly [n
 export function designationActivities(designations: readonly (readonly [number, number, string])[], bulwarks: readonly { readonly systemID: number; readonly factionID: number }[]): StarMapActivity[] {
   const color = (factionID: number, state: string) => DESIGNATION_COLORS.find(([f, s]) => f === factionID && s === state)?.[2] ?? [1, 1, 1] as const;
   const entries = new Map<number, StarMapActivity>();
-  for (const [systemID, factionID, state] of designations) entries.set(systemID, { systemID, count: 1, entry: { size: 0.5, rgb: color(factionID, state) } });
-  for (const { systemID, factionID } of bulwarks) entries.set(systemID, { systemID, count: 1, entry: { size: 0.5, rgb: color(factionID, "bulwark") } });
+  for (const [systemID, factionID, state] of designations) entries.set(systemID, { systemID, count: 1, owner: factionID, designation: state, entry: { size: 0.5, rgb: color(factionID, state) } });
+  for (const { systemID, factionID } of bulwarks) entries.set(systemID, { systemID, count: 1, owner: factionID, designation: "bulwark", entry: { size: 0.5, rgb: color(factionID, "bulwark") } });
   return [...entries.values()];
 }
 
 // MapFilterSystemDesignations.GetLegend: legendLabelSecurityStatus, then "faction - designation" for each color
 // (cfg.eveowners name; _GetDesignationName: UI/Common/Bulwark, else fwwarzone ADJACENCY_TO_LABEL_TEXT)
-const DESIGNATION_WORDS: Readonly<Record<string, { label: string; fallback: string }>> = {
+export const DESIGNATION_WORDS: Readonly<Record<string, { label: string; fallback: string }>> = {
   FL: { label: "UI/FactionWarfare/frontlines/frontline", fallback: "Frontline" },
   SL: { label: "UI/FactionWarfare/frontlines/secondline", fallback: "Command Operations" },
   BL: { label: "UI/FactionWarfare/frontlines/backline", fallback: "Rearguard" },
@@ -553,7 +553,7 @@ export function insurgencyActivities(campaigns: readonly { readonly factionID: n
   for (const campaign of campaigns) {
     const rgb = campaign.factionID === null ? undefined : FW_FACTION_COLORS[campaign.factionID];
     if (!rgb) continue;
-    for (const systemID of campaign.coveredSystemIDs) entries.set(systemID, { systemID, count: 1, entry: { size: 1, rgb } });
+    for (const systemID of campaign.coveredSystemIDs) entries.set(systemID, { systemID, count: 1, owner: campaign.factionID ?? undefined, entry: { size: 1, rgb } });
   }
   return [...entries.values()];
 }
@@ -952,6 +952,12 @@ export interface StarMapActivity {
   readonly value?: number;
   /** _MapFilterOreAvailabilityGroup.IsPossibleAnomalySystem for the selected ore (its hint's FoundInAnomaliesMapTooltip). */
   readonly anomaly?: boolean;
+  /** The owner a filter's hint names (a militia's occupier, a designation's or an insurgency's faction). */
+  readonly owner?: number;
+  /** MapFilterSystemDesignations: the system's designation (FL, SL, BL or bulwark). */
+  readonly designation?: string;
+  /** MapFilterAllMilitias: the VictoryPointState threshold (isVulnerable: score >= it; isContested: score > 0). */
+  readonly threshold?: number;
 }
 
 const number = (value: unknown) => Number(unwrapLong(value as JsonValue) ?? 0n);
