@@ -1199,7 +1199,7 @@
       isContractMgr: false,
     }, wallclockFiletime(buttonClock));
   });
-  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems"]);
+  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems", "placeBid"]);
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
@@ -1208,6 +1208,7 @@
     else if (which === "complete") void completeAsTheClientAsks();
     else if (which === "fail") void failAsTheClientAsks();
     else if (which === "getMoney" || which === "getItems") void claimAuction(which === "getMoney");
+    else if (which === "placeBid") openBidForm();
   }
   /**
    * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
@@ -1231,6 +1232,72 @@
    * overdue, else ConConfirmFailContractIssuerFinishedAcceptor, each with acceptor (the acceptor's owner name);
    * contractname (GetContractTitle) in every one; YESNO, not suppressible; then CompleteContract(contractID, conStatusFailed).
    */
+  /**
+   * contracts.ContractsSvc.PlaceBid's bid window (uix.HybridWnd 'biddingOnContract', title BiddingOnContract, OK / Cancel,
+   * minW 340): BiddingOnName (contractName), StartingBid (FmtISKWithDescription price), BuyoutPrice (the collateral, or
+   * NoBuyoutPrice), CurrentBid (the first bid's amount, else 0), YourBid (floatonly 0 to maxBid, set to minBid) and, where
+   * there is a buyout, the Buyout checkbox (PlaceBidBuyoutCallback: the edit disabled at the buyout, else back to its
+   * minimum). minBid = int(max(price, b)) where b = currentBid + max(int(0.1 x price), 1000), capped at the collateral; maxBid
+   * the collateral, else MAX_AMOUNT. Not here: CheckEndpointAccess of the start and the PlaceBidForCorp checkbox (the page
+   * is not told the corp roles).
+   */
+  const BID_WORDS = ["UI/Contracts/ContractsService/BiddingOnName", "UI/Contracts/ContractsWindow/StartingBid", "UI/Contracts/ContractsWindow/BuyoutPrice",
+    "UI/Contracts/ContractsWindow/CurrentBid", "UI/Contracts/ContractsWindow/YourBid", "UI/Contracts/ContractsWindow/Buyout",
+    "UI/Contracts/ContractsWindow/BiddingOnContract", "UI/Contracts/ContractEntry/NoBuyoutPrice", "UI/Generic/OK", "UI/Generic/Cancel"];
+  $effect(() => { flow.requestWords(BID_WORDS); });
+  let bidForm = $state<{ contractID: number; price: number; collateral: number; currentBid: number; minBid: number; maxBid: number; bid: string; buyout: boolean } | null>(null);
+  function openBidForm(): void {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const c = detail.contract;
+    const price = Number(c.price ?? 0), collateral = Number(c.collateral ?? 0);
+    const currentBid = detail.bids && detail.bids.length > 0 ? Number(detail.bids[0].amount) : 0;
+    let b = currentBid + Math.max(Math.trunc(0.1 * price), 1000);
+    let maxBid = 10_000_000_000_000;
+    if (collateral > 0) { b = Math.min(b, collateral); maxBid = collateral; }
+    const minBid = Math.trunc(Math.max(price, b));
+    bidForm = { contractID: c.contractID, price, collateral, currentBid, minBid, maxBid, bid: String(minBid), buyout: false };
+  }
+  function toggleBuyout(on: boolean): void {
+    if (!bidForm) return;
+    const f = bidForm;
+    const minBid = Math.trunc(Math.max(f.price, Math.min(f.currentBid + 0.1 * f.price + 0.1, f.collateral)));
+    bidForm = { ...f, buyout: on, bid: String(on ? f.collateral : minBid) };
+  }
+  /**
+   * The bid window's OK -> DoPlaceBid: ConConfirmPlaceBid (youoryourcorp UI/Common/You, contractname, amount
+   * FmtISKWithDescription, itemsget ConfirmItemsGet of the crate's items) YESNO with Yes suppressible, then PlaceBid; a
+   * ConBidTooLow refusal is shown and the bid window opened again, as PlaceBid(contractID, force=True) does.
+   */
+  async function submitBid(): Promise<void> {
+    const f = bidForm;
+    const detail = $contracts.detail;
+    if (!f || !detail) return;
+    let bid = Math.trunc(Number(f.bid));
+    if (!Number.isFinite(bid) || bid < 0 || bid > f.maxBid) return;
+    if (f.buyout) bid = f.collateral;
+    bidForm = null;
+    const c = detail.contract;
+    const line = (item: ContractItemRow) => `<t>${Math.max(1, item.quantity).toLocaleString("en-US")} x ${itemName(item.typeID)}.<br>`;
+    const gets = detail.items.filter((item) => item.inCrate).map(line).join("");
+    const values = {
+      youoryourcorp: listWord("UI/Common/You", "you"),
+      contractname: contractTitle(c, detail.items, titleWord),
+      amount: iskWithDescription(String(bid)),
+      itemsget: gets ? listWord("UI/Contracts/ContractsService/ConfirmItemsGet", gets, { items: gets }) : "",
+    };
+    if (!(await flow.askClientDialogWith("ConConfirmPlaceBid", values, "Place this bid?", true).catch(() => false))) return;
+    let tooLow = false;
+    await run(async () => {
+      try {
+        if (!(await flow.placeBid(c.contractID, bid, false))) throw new Error("The bid was not placed.");
+      } catch (cause) {
+        tooLow = String(cause instanceof Error ? cause.message : cause).includes("ConBidTooLow");
+        throw cause;
+      }
+    });
+    if (tooLow) openBidForm();
+  }
   /** contractsDetailsWnd GetMoney / GetItems: FinishAuction(contractID, isIssuer) with no question, then Init. */
   async function claimAuction(isIssuer: boolean): Promise<void> {
     const contractID = $contracts.detail?.contract.contractID ?? 0;
@@ -2249,6 +2316,27 @@
           </button>
         {/each}
       </p>
+      {#if bidForm}
+        {@const f = bidForm}
+        <div data-contract-bid-form style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
+          <div role="dialog" aria-label={listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")} style="min-width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
+            <header style="display: flex; align-items: center; gap: 6px; font-weight: bold"><img src={clientTexture("res:/ui/Texture/WindowIcons/wallet.png")} alt="" width="32" height="32" />{listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")}</header>
+            <div data-bid-row="name">{listWord("UI/Contracts/ContractsService/BiddingOnName", "", { contractName: contractTitle($contracts.detail.contract, $contracts.detail.items, titleWord) })}</div>
+            <div data-bid-row="starting"><strong>{listWord("UI/Contracts/ContractsWindow/StartingBid", "Starting Bid")}</strong><br />{iskWithDescription(String(f.price))}</div>
+            <div data-bid-row="buyout"><strong>{listWord("UI/Contracts/ContractsWindow/BuyoutPrice", "Buyout Price")}</strong><br />{f.collateral > 0 ? iskWithDescription(String(f.collateral)) : listWord("UI/Contracts/ContractEntry/NoBuyoutPrice", "(no buyout price)")}</div>
+            <div data-bid-row="current"><strong>{listWord("UI/Contracts/ContractsWindow/CurrentBid", "Current Bid")}</strong><br />{iskWithDescription(String(f.currentBid))}</div>
+            <label style="display: flex; align-items: center; gap: 6px"><span style="width: 100px">{listWord("UI/Contracts/ContractsWindow/YourBid", "Your Bid")}</span>
+              <input data-bid-input type="number" min="0" max={f.maxBid} value={f.bid} disabled={f.buyout} oninput={(event) => { if (bidForm) bidForm = { ...bidForm, bid: (event.currentTarget as HTMLInputElement).value }; }} /></label>
+            {#if f.collateral > 0}
+              <label style="display: flex; align-items: center; gap: 6px"><input data-bid-buyout type="checkbox" checked={f.buyout} onchange={(event) => toggleBuyout((event.currentTarget as HTMLInputElement).checked)} />{listWord("UI/Contracts/ContractsWindow/Buyout", "Buyout")}</label>
+            {/if}
+            <footer style="display: flex; justify-content: flex-end; gap: 6px">
+              <button type="button" data-bid-ok onclick={() => void submitBid()}>{listWord("UI/Generic/OK", "OK")}</button>
+              <button type="button" data-bid-cancel onclick={() => { bidForm = null; }}>{listWord("UI/Generic/Cancel", "Cancel")}</button>
+            </footer>
+          </div>
+        </div>
+      {/if}
     </section>
   {/if}
 </section>

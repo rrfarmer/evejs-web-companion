@@ -240,6 +240,10 @@ const oneContractEnding = (args, kwargs) => (args.length === 2 && Number.isSafeI
 const oneAuctionClaim = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && typeof args[1] === "boolean" && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the one auction and whether the issuer claims its money (True) or the winner its items (False), and nothing else: FinishAuction(contractID, isIssuer)." });
+/** contracts.DoPlaceBid (668): the auction's ID, the bid (a whole number above nought, at most MAX_AMOUNT 10^13) and forCorp, True or False; nothing else. */
+const oneBid = (args, kwargs) => (args.length === 3 && Number.isSafeInteger(args[0]) && args[0] > 0 && Number.isSafeInteger(args[1]) && args[1] > 0 && args[1] <= 10_000_000_000_000 && typeof args[2] === "boolean" && Object.keys(kwargs).length === 0
+  ? {}
+  : { status: "differs", note: "The client names the one auction, a whole ISK bid and whether it is for the corporation, and nothing else: PlaceBid(contractID, bid, forCorp)." });
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3155,6 +3159,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().CompleteContract(contractID, status): the details window's Reject (contracts.py 525 to 547, conStatusRejected, after ConConfirmRejectContract / ...Corp / ...Alliance), Complete (483, conStatusFinished, after ConConfirmComplete) and Fail (517, conStatusFailed, after ConConfirmFailContract*)."),
   "contractProxy.FinishAuction": judged(`${CONTRACTS_SVC}:678`, oneAuctionClaim,
     "GetContractProxySvc().FinishAuction(contractID, isIssuer): the details window's Get Money (True) and Get Items (False) of an expired auction with bids (contractsDetailsWnd.py 588 to 606), asked nothing first; the window is read again after."),
+  "contractProxy.PlaceBid": judged(`${CONTRACTS_SVC}:668`, oneBid,
+    "GetContractProxySvc().PlaceBid(contractID, bid, forCorp): the details window's Place Bid (contractsDetailsWnd.py 608) once the bid window (contracts.py PlaceBid's HybridWnd biddingOnContract) is OKed and ConConfirmPlaceBid is answered Yes (DoPlaceBid); ConBidTooLow asks again."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),

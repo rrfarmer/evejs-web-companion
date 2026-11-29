@@ -122,6 +122,14 @@ export async function finishAuction(act: Ask, contractID: number, isIssuer: bool
 }
 
 /**
+ * contracts.ContractsSvc.DoPlaceBid (contracts.py 668): contractProxy.PlaceBid(contractID, bid, forCorp); EveJS answers true,
+ * or raises ConBidTooLow (minimum) for a low bid and CustomInfo for another refusal.
+ */
+export async function placeBid(act: Ask, contractID: number, bid: number, forCorp: boolean): Promise<boolean> {
+  return (await act("contractProxy", "PlaceBid", [contractID, bid, forCorp])) === true;
+}
+
+/**
  * DeleteMultipleContracts ack: the handler returns [deleted, failed] id lists.
  * ⚠ NEVER fired live — this shape is an educated guess.
  */
