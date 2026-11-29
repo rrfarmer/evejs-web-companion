@@ -9,6 +9,25 @@ const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HIN
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
 const ANOMALIES_HINT = "UI/Map/FoundInAnomaliesMapTooltip", SCAN_HINT = "UI/Map/StarModeHandler/scanHintDistance";
 const BULWARK_HINT = "UI/Map/MapPallet/filterBulwarkMiningSiteHint";
+const HISTORY_HINTS: Partial<Record<string, { label: string; fallback: (count: number, hours: number) => string }>> = {
+  jumps1h: { label: "UI/Map/ColorModeHandler/JumpsLastHour", fallback: (count) => `${count} jumps in the last hour` },
+  shipkills1h: { label: "UI/Map/ColorModeHandler/KillsShipsInLast", fallback: (count, hours) => `${count} ships destroyed in the last ${hours} hours` },
+  shipkills24h: { label: "UI/Map/ColorModeHandler/KillsShipsInLast", fallback: (count, hours) => `${count} ships destroyed in the last ${hours} hours` },
+  militiakills1h: { label: "UI/Map/ColorModeHandler/KillsShipsInLast", fallback: (count, hours) => `${count} ships destroyed in the last ${hours} hours` },
+  militiakills24h: { label: "UI/Map/ColorModeHandler/KillsShipsInLast", fallback: (count, hours) => `${count} ships destroyed in the last ${hours} hours` },
+  podkills1h: { label: "UI/Map/ColorModeHandler/KillsPodInLast", fallback: (count, hours) => `${count} pods destroyed in the last ${hours} hours` },
+  podkills24h: { label: "UI/Map/ColorModeHandler/KillsPodInLast", fallback: (count, hours) => `${count} pods destroyed in the last ${hours} hours` },
+  factionkills: { label: "UI/Map/ColorModeHandler/KillsFactionInLast", fallback: (count, hours) => `${count} NPC ships destroyed in the last ${hours} hours` },
+};
+const COST_INDEX_HINT = "UI/Map/StarModeHandler/industryCostModifier", STATIONS_HINT = "UI/Map/ColorModeHandler/StationsCount";
+const COLONIES_HINT = "UI/Map/StarModeHandler/planetsColoniesCount", AVOIDANCE_HINT = "UI/Map/StarModeHandler/advoidSystemOnList";
+const DEV_INDEX_HINT = "UI/Map/StarModeHandler/devIndxLevel", BOUNTY_HINT = "UI/Map/ColorModeHandler/BountyOutputHint";
+// _MapFilterDevIndex._index_label
+const DEV_INDEX_NAMES: Partial<Record<string, { label: string; fallback: string }>> = {
+  devstrategic: { label: "UI/Map/StarMap/Strategic", fallback: "Strategic" },
+  devmilitary: { label: "UI/Map/StarMap/Military", fallback: "Military" },
+  devindustry: { label: "UI/Map/StarMap/Industry", fallback: "Industry" },
+};
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -309,6 +328,26 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       if (mode === "piscan") return row?.value !== undefined ? word(SCAN_HINT, `${row.value.toFixed(1)} ly`, { range: row.value }) : null;
       // MapFilterBulwarkMiningSites.GetSystemHint: filterBulwarkMiningSiteHint with the count
       if (mode === "bulwarks") return row?.count ? word(BULWARK_HINT, `${row.count} sites`, { num: row.count }) : null;
+      if (!row) return null;
+      // MapFilterKills, MapFilterPodKills, MapFilterFactionKills and MapFilterJumps (_PrepareStandardColorData's hintFunc
+      // with the count and the filter's hours)
+      const history = HEATMAP_MODES[mode]?.history;
+      const historyHint = HISTORY_HINTS[mode];
+      if (history && historyHint) return word(historyHint.label, historyHint.fallback(row.count, history.hours), { count: row.count, hours: history.hours });
+      // _MapFilterCostIndex: industryCostModifier with the value as a percentage
+      if (HEATMAP_MODES[mode]?.costIndexActivity !== undefined) return word(COST_INDEX_HINT, `${(row.count * 100).toFixed(1)}%`, { index: row.count * 100 });
+      // MapFilterStationCount StationsCount; MapFilterMyColonies planetsColoniesCount; MapFilterAvoidance advoidSystemOnList
+      if (mode === "stationcount") return word(STATIONS_HINT, `${row.count} stations`, { count: row.count });
+      if (mode === "colonies") return word(COLONIES_HINT, `${row.count} colonies`, { count: row.count });
+      if (mode === "avoidance") return word(AVOIDANCE_HINT, "Avoided");
+      // _MapFilterDevIndex: devIndxLevel with the index's name and the system's level
+      const devIndex = DEV_INDEX_NAMES[mode];
+      if (devIndex) {
+        const indexName = word(devIndex.label, devIndex.fallback);
+        return word(DEV_INDEX_HINT, `${indexName} ${row.count}`, { indexName, level: row.count });
+      }
+      // MapFilterDynamicBounty: BountyOutputHint with the output as a percentage (the row's count is that already)
+      if (mode === "bounty") return word(BOUNTY_HINT, `${row.count}%`, { output: row.count });
       return null;
     });
     map.setActivityHints(row => {
@@ -382,7 +421,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT]);
+  session.flow.requestWords([SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+    ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
+    ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);
   session.flow.requestNames(Object.values(ORE_TYPE_IDS_BY_CLASS).flat().map((id) => ({ kind: "type" as const, id })));
   session.flow.requestWords([...Object.values(ORE_DESCRIPTIONS), ...ORE_WARNINGS, "UI/Map/MapPallet/legendLabelOreAnomalies"]);
