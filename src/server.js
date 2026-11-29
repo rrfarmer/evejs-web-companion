@@ -15479,6 +15479,20 @@ app.get("/api/client-data/epic-arcs", requireAuth, async (req, res, next) => {
 // careerAgents), the career divisions' name and description messages (npcs/divisions get_division_name /
 // get_division_description), and the certified skill plans careerAgentContentPiece.skillPlansByRaceAndDivision names
 // (their name messages). `available` false where the client's data could not be read.
+// npcs/divisions get_division_name: every NPC corporation division's name message (npcCorporationDivisions.fsdbinary
+// nameID), by divisionID. The star map's My Available Agents hint (agentCaptionDetails divisionName) reads it.
+app.get("/api/client-data/npc-divisions", requireAuth, async (req, res, next) => {
+  try {
+    const divisions = await clientBuiltData.table("npcCorporationDivisions");
+    const names = {};
+    for (const [divisionID, row] of Object.entries(divisions || {})) {
+      const nameID = Number(row && row.nameID);
+      if (/^\d+$/.test(divisionID) && Number.isSafeInteger(nameID) && nameID > 0) names[divisionID] = nameID;
+    }
+    res.json({ ok: true, available: Boolean(divisions), names });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/client-data/career-agents", requireAuth, async (req, res, next) => {
   try {
     const [schools, divisions, plans] = await Promise.all([clientBuiltData.table("schools"), clientBuiltData.table("npcCorporationDivisions"), clientBuiltData.table("skillPlans")]);

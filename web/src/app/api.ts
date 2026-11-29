@@ -6315,6 +6315,13 @@ export async function loadEpicArcs(options: ApiOptions = {}): Promise<{ readonly
 }
 
 /** GET /api/client-data/career-agents: the schools' career agents, the career divisions' messages, the career plans' names. */
+/** GET /api/client-data/npc-divisions: each NPC corporation division's name message ID (get_division_name). */
+export async function loadNpcDivisionNames(options: ApiOptions = {}): Promise<Readonly<Record<string, number>> | null> {
+  const data = await getJson("/api/client-data/npc-divisions", options);
+  if (!data.available || typeof data.names !== "object" || data.names === null || Array.isArray(data.names)) return null;
+  return Object.fromEntries(Object.entries(data.names as Record<string, unknown>).flatMap(([id, nameID]) => Number.isSafeInteger(Number(nameID)) ? [[id, Number(nameID)]] : []));
+}
+
 export async function loadCareerAgentData(options: ApiOptions = {}): Promise<{ readonly schools: Readonly<Record<string, readonly number[]>>; readonly divisions: Readonly<Record<string, { readonly nameID: number | null; readonly descriptionID: number | null }>>; readonly plans: Readonly<Record<string, number | null>> } | null> {
   const data = await getJson("/api/client-data/career-agents", options);
   return data.available ? { schools: data.schools as Record<string, number[]>, divisions: data.divisions as Record<string, { nameID: number | null; descriptionID: number | null }>, plans: (data.plans ?? {}) as Record<string, number | null> } : null;

@@ -963,6 +963,8 @@ export interface StarMapActivity {
    * clone's name and its station or structure).
    */
   readonly places?: readonly { readonly locationID: number; readonly structure?: boolean; readonly count?: number; readonly name?: string; readonly cloneID?: number }[];
+  /** MapFilterMyAgents: each usable agent of the system (its division's name message, its level). */
+  readonly agents?: readonly { readonly agentID: number; readonly divisionNameID: number | null; readonly level: number }[];
 }
 
 const number = (value: unknown) => Number(unwrapLong(value as JsonValue) ?? 0n);

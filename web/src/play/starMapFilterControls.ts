@@ -15,6 +15,8 @@ const MILITIA_HINT = "UI/Map/StarModeHandler/militiaSystemStatus", VULNERABLE = 
 const UNCONTESTED = "UI/Neocom/Uncontested", CONTROLLED_HINT = "UI/Map/ColorModeHandler/ControlledByFaction";
 const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency", ASSETS_HINT = "UI/Map/StarModeHandler/StationNameWithItemCount";
 const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
+const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
+const CORP_ASSET_HINT_MODES: ReadonlySet<string> = new Set(["corpoffices", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps"]);
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
 const HISTORY_HINTS: Partial<Record<string, { label: string; fallback: (count: number, hours: number) => string }>> = {
@@ -415,6 +417,22 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
         const name = place.name || word(DEFAULT_CLONE_NAME, `Clone ${identity}`, { identity });
         return `${name} - ${placeName(place)}`;
       }).join("<br>");
+      // MapFilterMyAgents hintFunc: each agent's agentCaptionDetails (its division's name, its name, its level), <br> apart
+      if (mode === "agents" && row.agents?.length) return row.agents.map((agent) => {
+        const known = session.store.names.get().resolved[nameKey("agent", agent.agentID)];
+        if (known === undefined) session.flow.requestNames([{ kind: "agent", id: agent.agentID }]);
+        const divisionName = agent.divisionNameID === null ? "" : word(`#${agent.divisionNameID}`, "");
+        if (agent.divisionNameID !== null) session.flow.requestWords([`#${agent.divisionNameID}`]);
+        const agentName = known ?? String(agent.agentID);
+        return word(AGENT_HINT, `${divisionName} - ${agentName} (L${agent.level})`, { divisionName, agentName, level: agent.level });
+      }).join("<br>");
+      // _MapFilterCorpAssets and MapFilterCorpOffices hintFunc: the stations' cfg.evelocations names, <br> apart
+      if (CORP_ASSET_HINT_MODES.has(mode) && row.places?.length) return row.places.map((place) => {
+        const kind = place.structure ? "structure" as const : "station" as const;
+        const known = session.store.names.get().resolved[nameKey(kind, place.locationID)];
+        if (known === undefined) session.flow.requestNames([{ kind, id: place.locationID }]);
+        return known ?? String(place.locationID);
+      }).join("<br>");
       // MapFilterCynosuralFields: both kinds the total, else the module fields' count, else the generator's
       if (mode === "cynos") {
         const modules = row.value ?? 0, structures = row.count - modules;
@@ -495,7 +513,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([AGENT_HINT, ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);

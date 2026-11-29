@@ -25555,7 +25555,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (!stations.has(systemID)) stations.set(systemID, new Set());
         stations.get(systemID)!.add(locationID);
       }
-      return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size })), homeSystemID: null };
+      // (the stations kept for the hint: their cfg.evelocations names, <br> apart)
+      return { systems: [...stations].map(([systemID, set]) => ({ systemID, count: set.size, places: [...set].map((locationID) => ({ locationID, structure: locationID >= 1e12 })) })), homeSystemID: null };
     }
     // MapFilterEDENCOMFortress, MapFilterEDENCOMMinorVictories, MapFilterTriglavianMinorVictories (BaseMapFilterBinary):
     // the map service's list of systems, each at STAR_SIZE_AFFECTED x 2 in BaseMapFilter.color (Color.RED)
@@ -25817,13 +25818,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // map.GetMyExtraMapInfoAgents' standings, rank x 10), a factional warfare agent only of the pilot's war faction, those
     // in a station counted per system
     if (mode === "agents") {
-      const [table, places, extra] = await Promise.all([
+      const [table, places, extra, , divisionNames] = await Promise.all([
         agentsKnown(),
         agentPlacesHeld ? Promise.resolve(agentPlacesHeld) : api.loadAgentPlaces(callOptions),
         bridgeAsk("map", "GetMyExtraMapInfoAgents", []).then(readRowsetRows),
         store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
+        // (npcs.divisions get_division_name: the division's name message, for the hint)
+        api.loadNpcDivisionNames(callOptions).catch(() => null),
       ]);
       agentPlacesHeld ??= places;
+      const agentsBySystem = new Map<number, { agentID: number; divisionNameID: number | null; level: number }[]>();
       if (!places) throw new Error("The agents' places could not be read.");
       const standing = new Map(extra.map((row) => [Number(row.fromID), Number(unwrapReal(row.rank as JsonValue) ?? row.rank) * 10]));
       const levels = new Map((store.skills.get().skills ?? []).map((skill) => [skill.typeID, skill.level]));
@@ -25841,8 +25845,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const bonusOf = (value: number) => { const skill = standingBonusSkill(factionID, value); return skill === null ? 0 : (levels.get(skill) ?? 0) * 0.4; };
         if (!mapCanUseAgent(row.level, row.agentTypeID, [of(factionID), of(corporationID), of(row.agentID)], bonusOf)) continue;
         counts.set(place[0], (counts.get(place[0]) ?? 0) + 1);
+        (agentsBySystem.get(place[0]) ?? agentsBySystem.set(place[0], []).get(place[0])!).push({ agentID: row.agentID, level: row.level,
+          divisionNameID: row.divisionID === null ? null : divisionNames?.[String(row.divisionID)] ?? null });
       }
-      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count, agents: agentsBySystem.get(systemID) })), homeSystemID: null };
     }
     // MapFilterJumpClones: maputils.GetJumpClonesBySystemID, the clones (clonejump.GetClones) in a station (its system
     // from cfg.stations) or a structure (structureDirectory.GetStructureInfo), counted per system
