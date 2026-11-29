@@ -1564,6 +1564,40 @@
    * skills as SkillEntry rows without a level, 6 below).
    */
   let inventionOdds = $state.raw<Awaited<ReturnType<AppFlow["industryInventionOdds"]>>>(null);
+  /**
+   * The facilities browser's activity cells' tooltip (installationActivityIcon.LoadTooltipPanel, industryTooltips
+   * FacilityActivityTooltip, margin 8): the activity's name in bold; where the facility does not do it,
+   * UI/Industry/ActivityNotSupported alone; else, for manufacturing and reactions, ManufacturingTypesHint over a list
+   * (at most 150 high) of the categories, then the groups, it takes - each with its rig modifiers, Material Consumption
+   * and Job Duration (Rigs); the facility's own modifiers (FACILITY, HULL, RIG, of no category, group or type) under
+   * ModifierTimeCaption and ModifierMaterialCaption; System cost index with its gauge where it has an index; and each
+   * of the activity's service taxes (GetServiceTaxes) as '<service> Tax:' and its rate ('%.2f%%', red above 0, green
+   * else).
+   */
+  let facTip = $state<{ top: number; left: number; facilityID: number; activity: string } | null>(null);
+  let facTipTaxes = $state.raw<Awaited<ReturnType<AppFlow["industryFacilityServiceTaxes"]>>>([]);
+  const SERVICE_LABELS: Readonly<Record<number, string>> = {
+    22: "UI/StructureSettings/ServiceManufacturingBasic", 23: "UI/StructureSettings/ServiceManufacturingCapital", 24: "UI/StructureSettings/ServiceManufacturingSuperCapital",
+    31: "UI/StructureSettings/ServiceResearchTimeEfficiency", 32: "UI/StructureSettings/ServiceResearchMaterialEfficiency", 33: "UI/StructureSettings/ServiceBlueprintCopying",
+    34: "UI/StructureSettings/ServiceInvention", 40: "UI/StructureSettings/ServiceReactions", 41: "UI/StructureSettings/ServiceReactionsComposite",
+    42: "UI/StructureSettings/ServiceReactionsBiochemical", 43: "UI/StructureSettings/ServiceReactionsHybrid",
+  };
+  onMount(() => { if (retail) flow.requestWords([...Object.values(SERVICE_LABELS), "UI/Industry/ManufacturingTypesHint", "UI/Industry/MaterialConsumption",
+    "UI/Industry/Specialities/Rigs", "UI/Industry/ModifierMaterialCaption", "UI/Industry/Tax", "UI/Industry/ActivityNotSupported"]); });
+  function openFacTip(event: MouseEvent, facilityID: number, activity: string): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    facTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left), facilityID, activity };
+    facTipTaxes = [];
+    const facility = $industry.facilities.find((row) => row.facilityID === facilityID);
+    const products = facility?.products?.[activity as keyof NonNullable<typeof facility.products>];
+    if (products) flow.requestNames([...products.categories.map((id) => ({ kind: "category" as const, id })), ...products.groups.map((id) => ({ kind: "group" as const, id }))]);
+    void flow.industryFacilityServiceTaxes(facilityID, activity).then((taxes) => { if (facTip?.facilityID === facilityID && facTip.activity === activity) facTipTaxes = taxes; }).catch(() => {});
+  }
+  const facTipRow = $derived(facTip ? $industry.facilities.find((row) => row.facilityID === facTip!.facilityID) ?? null : null);
+  function rigLine(modifiers: readonly { value: number; categoryID: number | null; groupID: number | null }[] | undefined, key: "categoryID" | "groupID", id: number): number | null {
+    const found = (modifiers ?? []).find((modifier) => modifier[key] === id);
+    return found ? found.value : null;
+  }
   let oddsTip = $state<{ top: number; left: number } | null>(null);
   let oddsTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
   $effect(() => {
@@ -2576,7 +2610,7 @@
                 {@const activity = industryWord(a.label) || ACTIVITY_LABELS[a.id]}
                 {@const label = amount === undefined ? activity : `${activity} · ${industryWord("UI/Industry/SystemCostIndex") || "System cost index"} ${(amount * 100).toFixed(2)}%`}
                 {@const detail = amount === undefined ? "" : industryWord("UI/Industry/SystemCostIndexHint")}
-                <td class="ic ind-fac-activity" title={detail ? `${label}\n${detail}` : label}>
+                <td class="ic ind-fac-activity" data-fac-activity={a.id} onmouseenter={(event) => openFacTip(event, f.facilityID, a.id)} onmouseleave={() => (facTip = null)}>
                   {#if amount !== undefined && amount > 0}
                     <span class="ind-fac-cost-index" style:width={`${facilityCostFill(a.id, amount)}%`} aria-hidden="true"></span>
                   {/if}
@@ -2635,6 +2669,46 @@
     {/if}
   </section>
   {/if}
+  </div>
+{/if}
+
+{#if facTip && facTipRow}
+  {@const supported = facTipRow.activities.includes(facTip.activity as never)}
+  {@const products = facTipRow.products?.[facTip.activity as keyof NonNullable<typeof facTipRow.products>]}
+  {@const own = facTipRow.modifiers[facTip.activity as keyof typeof facTipRow.modifiers]}
+  {@const index = facTipRow.systemCostIndexes?.[facTip.activity as keyof NonNullable<typeof facTipRow.systemCostIndexes>]}
+  <div class="ind-summary-tip ind-time-tip ind-fac-tip" role="tooltip" use:portal style:top={`${facTip.top}px`} style:left={`${facTip.left}px`} data-fac-activity-tip>
+    <p><b>{industryWord(CLIENT_ACTIVITIES.find((a) => a.id === facTip!.activity)?.label ?? "") || (ACTIVITY_LABELS as Readonly<Record<string, string>>)[facTip.activity] || facTip.activity}</b></p>
+    {#if !supported}
+      <p data-fac-not-supported>{summaryWord("UI/Industry/ActivityNotSupported", {}, "Activity not supported at this facility")}</p>
+    {:else}
+      {#if (facTip.activity === "manufacturing" || facTip.activity === "reaction") && products && (products.categories.length || products.groups.length)}
+        <p class="ind-tip-caption">{summaryWord("UI/Industry/ManufacturingTypesHint", {}, "Can manufacture the following types")}</p>
+        <ul class="ind-fac-types" data-fac-types>
+          {#each products.categories.filter((id) => id !== 9) as id (`c${id}`)}
+            {@const me = rigLine(own?.material, "categoryID", id)}{@const te = rigLine(own?.time, "categoryID", id)}
+            <li>{resolvedName($names.resolved, "category", id, String(id))}{#if me !== null}<small>{summaryWord("UI/Industry/MaterialConsumption", {}, "Material consumption")}: {modifierPercent(me).text} ({summaryWord("UI/Industry/Specialities/Rigs", {}, "Rigs")})</small>{/if}{#if te !== null}<small>{industryWord("UI/Industry/JobDuration") || "Job duration"} {modifierPercent(te).text} ({summaryWord("UI/Industry/Specialities/Rigs", {}, "Rigs")})</small>{/if}</li>
+          {/each}
+          {#each products.groups as id (`g${id}`)}
+            {@const me = rigLine(own?.material, "groupID", id)}{@const te = rigLine(own?.time, "groupID", id)}
+            <li>{resolvedName($names.resolved, "group", id, String(id))}{#if me !== null}<small>{summaryWord("UI/Industry/MaterialConsumption", {}, "Material consumption")}: {modifierPercent(me).text} ({summaryWord("UI/Industry/Specialities/Rigs", {}, "Rigs")})</small>{/if}{#if te !== null}<small>{industryWord("UI/Industry/JobDuration") || "Job duration"} {modifierPercent(te).text} ({summaryWord("UI/Industry/Specialities/Rigs", {}, "Rigs")})</small>{/if}</li>
+          {/each}
+        </ul>
+      {/if}
+      {#each [["time", "UI/Industry/ModifierTimeCaption", "Job duration modifiers"], ["material", "UI/Industry/ModifierMaterialCaption", "Material modifiers"]] as const as [kind, caption, fallback] (kind)}
+        {@const rows = (own?.[kind] ?? []).filter((modifier) => modifier.categoryID === null && modifier.groupID === null && modifier.typeID === null)}
+        {#if rows.length}
+          <p class="ind-tip-caption">{summaryWord(caption, {}, fallback)}</p>
+          <dl>{#each rows as modifier, at (at)}{@const shown = modifierPercent(modifier.value)}<dt>{summaryWord(MODIFIER_NAMES[modifier.reference ?? 5]?.[0] ?? "", {}, MODIFIER_NAMES[modifier.reference ?? 5]?.[1] ?? "Facility")}</dt><dd style:color={shown.color}>{shown.text}</dd>{/each}</dl>
+        {/if}
+      {/each}
+      {#if index}
+        <dl><dt class="dim">{industryWord("UI/Industry/SystemCostIndex") || "System cost index"}</dt><dd><span class="ind-fac-gauge"><span style:width={`${facilityCostFill(facTip.activity as never, index)}%`}></span></span></dd></dl>
+      {/if}
+      {#if facTipTaxes.length}
+        <dl data-fac-taxes>{#each facTipTaxes as tax (tax.serviceID)}<dt class="dim">{summaryWord(SERVICE_LABELS[tax.serviceID] ?? "", {}, String(tax.serviceID))} {summaryWord("UI/Industry/Tax", {}, "Tax")}:</dt><dd style:color={tax.rate !== null && tax.rate > 0 ? "#ff454b" : "#8dc169"}>{tax.rate === null ? "" : `${tax.rate.toFixed(2)}%`}</dd>{/each}</dl>
+      {/if}
+    {/if}
   </div>
 {/if}
 

@@ -2848,6 +2848,15 @@ export interface AppFlow {
    */
   industryCloneRestricted(skills: readonly { readonly typeID: number; readonly level: number }[]): Promise<boolean>;
   /**
+   * FacilityMixin.GetServiceTaxes for one activity of a facility: each industry service of the activity (structures
+   * services.py INDUSTRY_SERVICES less META_SERVICES, by GetActivityID) that one of the activity's product groups (its
+   * groups, then every group of its categories: evetypes.GetGroupIDsByCategories) is served by (GetServiceID: a
+   * manufacturing product by superCapitalShipsGroups, capitalShipsGroups or basic, a reaction's by its group, a
+   * laboratory activity its own), its rate the facility's tax x 100 where it has one, else serviceAccess's. Ordered by
+   * service ID.
+   */
+  industryFacilityServiceTaxes(facilityID: number, activity: string): Promise<readonly { readonly serviceID: number; readonly rate: number | null }[]>;
+  /**
    * An invention's chance as the client's job reckons it (activities/invention.py: job_modifiers' ProbabilityModifier
    * of Reference.BLUEPRINT, the mean of the products' probabilities, and of SKILLS, 1 + each invention skill's level x
    * INVENTION_SKILL_PROBABILITY 1/30, or 1/40 for a skill in type list 799; the decryptor's own of DECRYPTOR;
@@ -42999,6 +43008,30 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (isSessionLost(error)) throw error;
         return null;
       }
+    },
+    async industryFacilityServiceTaxes(facilityID, activity) {
+      const facility = store.industry.get().facilities.find((row) => row.facilityID === facilityID);
+      if (!facility || !facility.activities.includes(activity as never)) return [];
+      const LAB: Readonly<Record<string, number>> = { research_time: 31, research_material: 32, copying: 33, invention: 34 };
+      const products = facility.products?.[activity as keyof NonNullable<typeof facility.products>];
+      let groups: number[] = [];
+      if (activity === "manufacturing" || activity === "reaction") {
+        groups = [...(products?.groups ?? [])];
+        for (const categoryID of products?.categories ?? []) {
+          const rows = await api.getCategoryGroups(categoryID, callOptions).catch(() => []);
+          groups.push(...rows.map((row) => row.groupID));
+        }
+      }
+      const SUPERCAPITAL = new Set([659, 30]), CAPITAL = new Set([1538, 547, 5120, 485, 883, 4594]);
+      const BIOCHEMICAL = new Set([712, 4096]), HYBRID = new Set([974]), COMPOSITE = new Set([428, 429, 4932]);
+      const serviceOf = (groupID: number | null): number => {
+        if (activity === "manufacturing") return groupID !== null && SUPERCAPITAL.has(groupID) ? 24 : groupID !== null && CAPITAL.has(groupID) ? 23 : 22;
+        if (activity === "reaction") return groupID !== null && BIOCHEMICAL.has(groupID) ? 42 : groupID !== null && HYBRID.has(groupID) ? 43 : groupID !== null && COMPOSITE.has(groupID) ? 41 : 40;
+        return LAB[activity] ?? 0;
+      };
+      const served = new Set(activity === "manufacturing" || activity === "reaction" ? groups.map((groupID) => serviceOf(groupID)) : [serviceOf(null)]);
+      return [...served].filter((serviceID) => serviceID > 0).sort((a, b) => a - b)
+        .map((serviceID) => ({ serviceID, rate: typeof facility.tax === "number" ? facility.tax * 100 : null }));
     },
     async industryCloneRestricted(skills) {
       if (!skills.length) return false;

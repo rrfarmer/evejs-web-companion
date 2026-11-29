@@ -392,6 +392,7 @@ export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRo
     const activities: IndustryActivity[] = [];
     const modifiers: Partial<Record<IndustryActivity, IndustryFacilityModifiers>> = {};
     const systemCostIndexes: Partial<Record<IndustryActivity, number>> = {};
+    const products: Partial<Record<IndustryActivity, { categories: number[]; groups: number[]; types: number[] }>> = {};
     for (const entry of dictEntries(readKeyVal(row, "activities"))) {
       const activity = activityOfID(toNumber(entry[0]));
       if (activity && !activities.includes(activity)) {
@@ -410,6 +411,8 @@ export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRo
         if (time.length > 0 || material.length > 0) {
           modifiers[activity] = { time, material };
         }
+        const ids = (list: JsonValue | undefined): number[] => tupleItems(list).map((value) => toNumber(value)).filter((value) => Number.isSafeInteger(value) && value > 0);
+        products[activity] = { categories: ids(lists[3]), groups: ids(lists[4]), types: ids(lists[5]) };
       }
     }
     facilities.push({
@@ -426,6 +429,7 @@ export function decodeFacilities(result: JsonValue): readonly IndustryFacilityRo
       ),
       modifiers,
       ...(Object.keys(systemCostIndexes).length ? { systemCostIndexes } : {}),
+      products,
     });
   }
   return facilities;
@@ -453,7 +457,7 @@ function decodeFacilityModifiers(value: JsonValue | undefined): IndustryFacility
       const number = toNumberOrNull(field);
       return number !== null && number > 0 ? Math.trunc(number) : null;
     };
-    out.push({ value: factor, categoryID: id(entry[1]), groupID: id(entry[2]), typeID: id(entry[3]) });
+    out.push({ value: factor, categoryID: id(entry[1]), groupID: id(entry[2]), typeID: id(entry[3]), reference: id(entry[4]) });
   }
   return out;
 }

@@ -703,6 +703,8 @@ export interface IndustryFacilityRow {
   readonly modifiers: Readonly<Partial<Record<IndustryActivity, IndustryFacilityModifiers>>>;
   /** System cost index fractions, by supported activity. */
   readonly systemCostIndexes?: Readonly<Partial<Record<IndustryActivity, number>>>;
+  /** Per activity, the product categories, groups and types the facility takes (the activity tuple's 4th to 6th lists; empty: any). */
+  readonly products?: Readonly<Partial<Record<IndustryActivity, { readonly categories: readonly number[]; readonly groups: readonly number[]; readonly types: readonly number[] }>>>;
 }
 
 /** One facility modifier: a factor, and what it applies to (null: anything). */
@@ -711,6 +713,8 @@ export interface IndustryFacilityModifier {
   readonly categoryID: number | null;
   readonly groupID: number | null;
   readonly typeID: number | null;
+  /** industry.Reference of the modifier (FACILITY 5, RIG 11, HULL 12, ...); null where the tuple has none. */
+  readonly reference?: number | null;
 }
 
 export interface IndustryFacilityModifiers {

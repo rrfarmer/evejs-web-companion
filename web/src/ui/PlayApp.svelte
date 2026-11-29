@@ -6444,6 +6444,13 @@
   .fly-windows :global(.ind-cv-skill img) { position: absolute; left: 17px; top: 5.5px; width: 33px; height: 33px; }
   :global(.ind-skill-tip) { width: auto; min-width: 260px; }
   :global(.ind-skill-tip p.none) { color: #808080; margin-bottom: 8px; }
+  /* FacilityActivityTooltip: the types list a scroll at most 150 high, each a line and its rig lines small; the cost index's gauge 50 x 13. */
+  :global(.ind-fac-tip .ind-fac-types) { max-height: 150px; overflow-y: auto; display: block; margin: 0 0 2px; background: rgba(255, 255, 255, 0.04); }
+  :global(.ind-fac-tip .ind-fac-types li) { padding: 2px; }
+  :global(.ind-fac-tip .ind-fac-types small) { display: block; font-size: 10px; color: #aaa; }
+  :global(.ind-fac-tip .dim) { color: #808080; }
+  :global(.ind-fac-tip .ind-fac-gauge) { display: inline-block; width: 50px; height: 13px; background: rgba(255, 255, 255, 0.1); vertical-align: middle; }
+  :global(.ind-fac-tip .ind-fac-gauge span) { display: block; height: 100%; background: #3372b6; }
   /* OmegaTooltipPanelCell: the line in clonegrade.COLOR_OMEGA_ORANGE, bold, 256 wide, the button 4 from it. */
   :global(.ind-skill-tip .ind-omega-line) { display: flex; align-items: center; gap: 4px; margin: 6px 0; color: #fcc207; }
   :global(.ind-skill-tip .ind-omega-line b) { max-width: 256px; padding-right: 16px; }
