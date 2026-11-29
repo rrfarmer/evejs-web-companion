@@ -18,6 +18,7 @@
   import { resolvedName } from "../store/names.ts";
   import { SCENETYPE_DATA, decayedInfluence } from "../bridge/incursion.ts";
   import { clientTexture } from "../play/window.ts";
+  import { openIncursionReport } from "./journalRequests.ts";
   let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -58,7 +59,9 @@
         <span class="ip-icon"><img alt="" src={clientTexture("res:/UI/Texture/Classes/InfoPanels/taleDefaultIcon.png")} /></span>
       </div>
       {#if compact}<div class="ic-head-bar">{@render bar()}</div>
-      {:else}<span class="ic-title">{word(H + "IncursionProfileTitle")}</span>{#if scene}<span class="ic-sub">{word(scene.subTitle)}</span>{/if}{/if}
+      <!-- The title is a link (url=localsvc:method=ShowIncursionTab&constellationID=...&open=1): the Journal opened on the
+           incursions' global report. -->
+      {:else}<button type="button" class="ic-title" data-incursion-report-link onclick={() => openIncursionReport()}>{word(H + "IncursionProfileTitle")}</button>{#if scene}<span class="ic-sub">{word(scene.subTitle)}</span>{/if}{/if}
     </div>
     {#if !compact}
       <div class="ip-main">
@@ -84,7 +87,8 @@
   .ip-expand img { width: 7px; height: 7px; transform: rotate(-90deg); }
   .ip-expand.expanded img { transform: none; }
   .ip-icon img { width: 18px; height: 18px; }
-  .ic-title { font-size: 14px; letter-spacing: 0.04em; color: rgb(255 255 255 / 0.85); }
+  .ic-title { all: unset; cursor: pointer; font-size: 14px; letter-spacing: 0.04em; color: rgb(255 255 255 / 0.85); }
+  .ic-title:hover { text-decoration: underline; }
   .ic-sub { font-size: 13px; color: rgb(255 255 255 / 0.7); margin-top: 3px; }
   .ic-head-bar { flex: 1; padding: 6px 24px 6px 0; }
   .ip-main { padding-left: 56px; }

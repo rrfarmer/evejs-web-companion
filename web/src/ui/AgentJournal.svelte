@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
+  import IncursionReport from "./IncursionReport.svelte";
+  import { journalRequests, serveJournalRequest } from "./journalRequests.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { SHORT_INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
@@ -25,6 +27,14 @@
     remove: "UI/Agents/Commands/RemoveOffer",
   };
   const menu = new ContextMenu();
+  // journal.ShowIncursionTab (the incursion info panel's title link): the window opened with no tab selected
+  // (skipAutoSelect) and the incursions' global report in its scroll; the Agent Missions tab brings the missions back
+  let incursionReport = $state(false);
+  $effect(() => untrack(() => journalRequests.subscribe((request) => {
+    if (!request) return;
+    incursionReport = true;
+    serveJournalRequest(request.n);
+  })));
   const openJournalMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalMission");
   const openJournalConversation = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalConversation");
   let failure = $state("");
@@ -103,7 +113,10 @@
 </script>
 
 <section class="agent-journal" aria-label={plainText(word(labels.tab, "Agent Missions"))}>
-  <div class="journal-tab">{plainText(word(labels.tab, "Agent Missions"))}</div>
+  <button type="button" class="journal-tab" class:unselected={incursionReport} data-journal-tab="agent_missions" onclick={() => (incursionReport = false)}>{plainText(word(labels.tab, "Agent Missions"))}</button>
+  {#if incursionReport}
+    <IncursionReport {store} {flow} />
+  {:else}
   {#if failure}
     <p role="alert">{failure} <button type="button" onclick={() => run(() => flow.loadJournal())}>Retry</button></p>
   {/if}
@@ -145,11 +158,13 @@
       {/each}
     </tbody>
   </table>
+  {/if}
 </section>
 
 <style>
   .agent-journal { padding: 0.5rem; }
-  .journal-tab { padding: 0.45rem 0.65rem; border-bottom: 2px solid var(--accent, #5c97bb); width: fit-content; }
+  .journal-tab { all: unset; cursor: pointer; display: block; padding: 0.45rem 0.65rem; border-bottom: 2px solid var(--accent, #5c97bb); width: fit-content; }
+  .journal-tab.unselected { border-bottom-color: transparent; opacity: 0.6; }
   table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
   th, td { text-align: left; padding: 0.3rem 0.4rem; border-bottom: 1px solid rgb(255 255 255 / 12%); }
   th { font-weight: 500; white-space: nowrap; }

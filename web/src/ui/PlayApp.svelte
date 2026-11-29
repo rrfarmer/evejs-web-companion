@@ -130,6 +130,7 @@
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
   import { jobBoardRequests } from "./jobBoardRequests.ts";
+  import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
   import { agencyRequests } from "./agencyRequests.ts";
@@ -1215,6 +1216,8 @@
   // The job board asked for from elsewhere (open_freelance_project, open_browse_page): its window opened, which takes
   // the request.
   $effect(() => jobBoardRequests.subscribe((request) => { if (request) open("jobBoard"); }));
+  // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
+  $effect(() => untrack(() => journalRequests.subscribe((request) => { if (request) open("journal", true); })));
   // The route panel's search (GetResultsInNewWindow): the search results window, which takes the request.
   $effect(() => locationSearchRequests.subscribe((request) => { if (request) open("locationSearch"); }));
   $effect(() => agencyRequests.subscribe((request) => { if (request) open("finder"); }));
@@ -2190,8 +2193,9 @@
     const h = innerHeight >= 1200 ? 350 : innerHeight >= 960 ? 320 : 260;
     return { x: 16, y: Math.max(0, H - h - 16), w: Math.min(w, W), h };
   }
-  function open(tab: TabID) {
-    if (tab === "journal" && jobBoardMode === "full" || tab === "jobBoard" && jobBoardMode === "disabled") return;
+  /** force: a window a service opens directly (journal.ShowIncursionTab: JournalWindow.Open), past the Neocom's own rules. */
+  function open(tab: TabID, force = false) {
+    if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
     if (tab === "newEdenStore") storeCategoryRequest = null;
     if (tab === "reprocessing" && (!docked || !reprocessingAvailable)) return;
