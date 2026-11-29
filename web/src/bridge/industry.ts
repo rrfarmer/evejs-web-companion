@@ -354,6 +354,8 @@ export function decodeJob(row: JsonValue): IndustryJobRow | null {
     solarSystemID: toNumber(readKeyVal(row, "solarSystemID")),
     runs: toNumber(readKeyVal(row, "runs")),
     successfulRuns: toNumber(readKeyVal(row, "successfulRuns")),
+    outputLocationID: toNumber(readKeyVal(row, "outputLocationID")),
+    outputFlagID: toNumber(readKeyVal(row, "outputFlagID")),
     cost: toNumber(readKeyVal(row, "cost")),
     startDate: unwrapLong(readKeyVal(row, "startDate")),
     endDate: unwrapLong(readKeyVal(row, "endDate")),

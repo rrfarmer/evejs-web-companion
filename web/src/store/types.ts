@@ -669,6 +669,9 @@ export interface IndustryJobRow {
   readonly solarSystemID: number;
   readonly runs: number;
   readonly successfulRuns: number;
+  /** Where the job's output goes (the facility itself for its hangar), and its flag; nought where the row has none. */
+  readonly outputLocationID: number;
+  readonly outputFlagID: number;
   /** Installation cost the server charged, in ISK. */
   readonly cost: number;
   /** Retail FILETIME; the panel renders these as a finish time / countdown. */

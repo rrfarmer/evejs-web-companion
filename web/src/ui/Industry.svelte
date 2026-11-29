@@ -50,7 +50,7 @@
     IndustryJobRow,
     IndustryJobStatus,
   } from "../store/types.ts";
-  import { resolvedName } from "../store/names.ts";
+  import { nameKey, resolvedName } from "../store/names.ts";
   // R27 — the shared item icon: one cached picture per thing, falling back
   // to a name-derived tile whenever the icon cache has no entry (or no cache).
   import { formatIsk } from "./isk.ts";
@@ -753,6 +753,17 @@
     return () => { current = false; };
   });
 
+  // industry/mixins.py GetOutputLocationName: UI/Industry/Hangar where the output goes to the facility itself, else
+  // the output location's cfg.evelocations name (UI/Inventory/UnnamedContainer where it has none); a corporation
+  // hangar flag's division name is not added here
+  function jobOutputName(job: { readonly facilityID: number; readonly outputLocationID: number }): string {
+    if (job.outputLocationID && job.outputLocationID === job.facilityID) return industryWord("UI/Industry/Hangar") || "Hangar";
+    if (!job.outputLocationID) return "";
+    const known = $names.resolved[nameKey("evelocation", job.outputLocationID)];
+    if (known === undefined) flow.requestNames([{ kind: "evelocation", id: job.outputLocationID }]);
+    return known || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+  }
+
   let securityBySystem = $state<ReadonlyMap<number, number>>(new Map());
   $effect(() => {
     if (!retail || (browserTab !== "facilities" && browserTab !== "jobs") || securityBySystem.size) return;
@@ -897,7 +908,7 @@
   }
   const JOB_WORDS = ["UI/Industry/StatusAllActiveJobs", "UI/Industry/StatusInProgress", "UI/Industry/StatusReady",
     "UI/Industry/StatusHalted", "UI/Industry/StatusHistory", "UI/Industry/InstalledByMe", "UI/Generic/Status",
-    "UI/Industry/JobRuns", "UI/Industry/Activity", "UI/Industry/OutputLocation",
+    "UI/Industry/JobRuns", "UI/Industry/Activity", "UI/Industry/OutputLocation", "UI/Industry/Hangar", "UI/Inventory/UnnamedContainer",
     "UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate",
     "UI/Industry/NoJobsFound", "UI/Industry/Deliver", "UI/Industry/DeliverSelectedJobs", "UI/Industry/DeliverAllJobs",
     "UI/Industry/Cancelled", "UI/Industry/JobFailed", "UI/Industry/Succeeded"];
@@ -1360,7 +1371,7 @@
               </td>
               <td>{#if sec !== undefined}<span style={`color: ${securityStatusColor(sec)}`}>{shownSecurity(sec).toFixed(1)}</span>{/if}</td>
               <td>{facilityName(job.facilityID)}</td>
-              <td>{facilityName(job.facilityID)}</td>
+              <td data-job-output={job.jobID}>{jobOutputName(job)}</td>
               <td>{jobDateText(job.startDate)}</td><td>{jobDateText(job.endDate)}</td>
             </tr>
           {:else}
