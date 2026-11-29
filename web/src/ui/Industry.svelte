@@ -43,7 +43,7 @@
   import { errorWords, isSessionLost } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import type { IndustryJobRequest } from "../app/api.ts";
+  import type { IndustryJobRequest, IndustryPreviewResult } from "../app/api.ts";
   import type {
     IndustryActivity,
     IndustryBlueprintRow,
@@ -284,6 +284,9 @@
   const placeHas = $derived(placeHasNow(availableMaterials, previewMonitorID, previewedAtTelling, $industry.materialsSaid));
   /** The seconds the job will take, as the preview reckoned them; null where it reckoned none. */
   let reckonedSeconds = $state<number | null>(null);
+  // The reckoned time's modifiers and time skills, for the duration's tooltip (TimeContainerTooltipPanel).
+  let reckonedTimeModifiers = $state.raw<IndustryPreviewResult["timeModifiers"]>(null);
+  let reckonedTimeSkills = $state.raw<IndustryPreviewResult["timeSkills"]>(null);
   /** What the job costs to start, as the preview reckoned it; null where it reckoned none. */
   let reckonedFee = $state<IndustryJobFee | null>(null);
   /** typeID -> how much of it the job will USE, as the preview reckoned it; null where it reckoned none. */
@@ -444,6 +447,7 @@
     availableMaterials = null;
     previewMonitorID = null;
     reckonedSeconds = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedMaterials = null;
     chosenRuns = 1;
@@ -480,6 +484,7 @@
     availableMaterials = null;
     previewMonitorID = null;
     reckonedSeconds = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedMaterials = null;
     confirming = false;
@@ -549,6 +554,7 @@
       previewMonitorID = previewed.monitorID;
       previewedAtTelling = tellingsAsAsked;
       reckonedSeconds = previewed.timeSeconds;
+      reckonedTimeModifiers = previewed.timeModifiers ?? null; reckonedTimeSkills = previewed.timeSkills ?? null;
       reckonedFee = previewed.fee;
       reckonedMaterials = previewed.materials;
       confirming = true;
@@ -1351,6 +1357,38 @@
     const jumps = chosenFacilityJumps.jumps;
     return jumps !== null && jumps > jobsSummary.ranges[stripKind];
   });
+  /**
+   * The duration's tooltip (TimeContainer.LoadTooltipPanel, TimeContainerTooltipPanel; margin 8 / 8 / 8 / 7, two
+   * columns): AddJobModifierRows(TimeModifier) - the caption UI/Industry/ModifierTimeCaption (IndustryCaptionLabel:
+   * upper case, small, at 0.5) and each reference's modifier, its name (ModifierMixin.GetName) at the left and its
+   * GetPercentageLabel at the right ('%.1f%%', a + before a rise; SUCCESS_GREEN #8dc169 below 0, DANGER_RED #ff454b
+   * above, GRAY at 0), then 6 down - and each of GetTimeSkillTypes as a SkillEntry without a level. The figures are
+   * the time's as the page reckoned it (the efficiency preview's while it is open).
+   */
+  const MODIFIER_NAMES: Readonly<Record<number, readonly [string, string]>> = {
+    1: ["UI/Industry/BlueprintTimeEfficiency", "Blueprint time efficiency"], 3: ["UI/Industry/OptionalDecryptor", "Decryptor"],
+    4: ["UI/Industry/SystemCostIndex", "System cost index"], 5: ["UI/Industry/Facility", "Facility"], 6: ["UI/Industry/SkillsAndImplants", "Skills and implants"],
+    8: ["UI/Industry/DistrictModifier", "District"], 9: ["UI/Industry/FactionModifier", "Faction"], 10: ["UI/Industry/ClonestateModifier", "Clone state"],
+    11: ["UI/Industry/RigModifier", "Rigs"], 12: ["UI/Industry/HullModifier", "Hull"],
+  };
+  const TIME_TIP_WORDS = ["UI/Industry/ModifierTimeCaption", ...Object.values(MODIFIER_NAMES).map(([label]) => label)];
+  onMount(() => { if (retail) flow.requestWords(TIME_TIP_WORDS); });
+  const shownTimeModifiers = $derived(timePreview ? efficiencyQuote?.timeModifiers ?? null : reckonedTimeModifiers);
+  const shownTimeSkills = $derived(timePreview ? efficiencyQuote?.timeSkills ?? null : reckonedTimeSkills);
+  let timeTip = $state<{ top: number; left: number } | null>(null);
+  let timeTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
+  function openTimeTip(event: MouseEvent): void {
+    if (!startingBlueprint) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    timeTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+    const skills = shownTimeSkills ?? [];
+    if (skills.length) void flow.industrySkillBars(skills).then((bars) => { timeTipBars = bars; }).catch(() => {});
+  }
+  function modifierPercent(amount: number): { text: string; color: string } {
+    const percent = (amount - 1) * 100;
+    const text = `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
+    return { text, color: amount - 1 < 0 ? "#8dc169" : amount - 1 > 0 ? "#ff454b" : "#808080" };
+  }
   function openSummaryTip(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     summaryTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
@@ -1370,6 +1408,7 @@
     viewPanel = null;
     confirming = false;
     reckonedSeconds = null;
+    reckonedTimeModifiers = null; reckonedTimeSkills = null;
     reckonedFee = null;
     reckonedMaterials = null;
     if (!cannotAsk) askToConfirm();
@@ -1513,7 +1552,27 @@
           <div class="ind-cv-box outloc" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined}><small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
             <span class="combo">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : ""}</span></div>
           <div class="ind-cv-labels">
-            <div><small>{industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{startingBlueprint ? formatDuration(duration) : ""}</span></div>
+            <div role="group" data-job-duration onmouseenter={openTimeTip} onmouseleave={() => (timeTip = null)}><small>{industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{startingBlueprint ? formatDuration(duration) : ""}</span></div>
+            {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
+              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip>
+                {#if shownTimeModifiers?.length}
+                  <p class="ind-tip-caption">{summaryWord("UI/Industry/ModifierTimeCaption", {}, "Time modifiers")}</p>
+                  <dl>
+                    {#each shownTimeModifiers as modifier (modifier.reference)}
+                      {@const shown = modifierPercent(modifier.amount)}
+                      <dt>{summaryWord(MODIFIER_NAMES[modifier.reference]?.[0] ?? "", {}, MODIFIER_NAMES[modifier.reference]?.[1] ?? String(modifier.reference))}</dt><dd style:color={shown.color}>{shown.text}</dd>
+                    {/each}
+                  </dl>
+                {/if}
+                {#if shownTimeSkills?.length}
+                  <ul>
+                    {#each shownTimeSkills as skill (skill)}
+                      <RequiredSkillRow {skill} level={1} mark={null} boxes={timeTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            {/if}
             <div><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
           </div>
         </div>

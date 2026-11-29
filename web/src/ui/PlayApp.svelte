@@ -6037,6 +6037,12 @@
   :global(.ind-summary-tip p) { margin: 0 0 2px; }
   :global(.ind-summary-tip p.gap) { margin-top: 8px; }
   :global(.ind-summary-tip ul) { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; }
+  /* TimeContainerTooltipPanel: margin 8 / 8 / 8 / 7, the caption small, upper case, at 0.5; a value 12 from its name; 6 under the rows. */
+  :global(.ind-time-tip) { width: auto; min-width: 236px; max-width: 336px; padding: 8px 8px 7px; }
+  :global(.ind-tip-caption) { font-size: 10px; text-transform: uppercase; opacity: 0.5; margin: 0 0 2px; }
+  :global(.ind-time-tip dl) { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 2px; margin: 0 0 6px; }
+  :global(.ind-time-tip dt), :global(.ind-time-tip dd) { margin: 0; }
+  :global(.ind-time-tip dd) { text-align: right; }
   .fly-windows :global(.ind-js-acts) { position: absolute; left: 50%; top: 50%; width: 248px; height: 38px; margin: -19px 0 0 -124px; display: flex; }
   .fly-windows :global(.ind-js-acts button) { flex: 1; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1); margin-left: -1px; padding: 0; cursor: pointer; }

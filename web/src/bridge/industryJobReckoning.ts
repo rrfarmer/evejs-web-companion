@@ -58,6 +58,7 @@ import {
   facilityMaterialModifiers,
   facilityTaxRate,
   facilityTimeModifiers,
+  modifierMatchesProduct,
   findFacilityRow,
   inventionJobCost,
   inventionJobFee,
@@ -217,9 +218,30 @@ export interface JobReckoning {
    * could not be reckoned.
    */
   readonly mostRuns: number | null;
+  /**
+   * The time's modifiers as the client's job lists them for its time tooltip (JobMixin.GetModifiers(TimeModifier):
+   * the input modifiers of each reference multiplied together, by the reference's value): the blueprint's time
+   * research (Reference.BLUEPRINT 1, a manufacturing job's where it is not nought), the pilot's skills and implants
+   * (SKILLS 6: the character's time attribute, and a manufacturing job's required skills' time per level), and the
+   * facility's that hold to the product (each by its own reference: FACILITY 5, RIG 11, HULL 12). Null where the
+   * time was not reckoned.
+   */
+  readonly timeModifiers: readonly TimeModifierRow[] | null;
+  /** JobMixin.GetTimeSkillTypes: the work's time skills, then a manufacturing job's required skills with a time per level. */
+  readonly timeSkills: readonly number[] | null;
 }
 
-const NONE: JobReckoning = Object.freeze({ timeSeconds: null, materials: null, cost: null, tax: null, fee: null, licensedRuns: null, mostRuns: null });
+/** One reference's time modifier: its amount (1 is none; GetAsPercentage is (amount - 1) x 100). */
+export interface TimeModifierRow { readonly reference: number; readonly amount: number }
+/** industry.Reference. */
+export const REFERENCE_BLUEPRINT = 1, REFERENCE_FACILITY = 5, REFERENCE_SKILLS = 6;
+/** GetTimeSkillTypes' own skills: Industry 3380, Advanced Industry 3388, Science 3402, Research 3403, Metallurgy 3409. */
+const TIME_SKILLS: Readonly<Record<JobActivity, readonly number[]>> = Object.freeze({
+  manufacturing: [3380, 3388], copying: [3402, 3388], research_time: [3403, 3388], research_material: [3409, 3388],
+  invention: [3388], reaction: [],
+});
+
+const NONE: JobReckoning = Object.freeze({ timeSeconds: null, materials: null, cost: null, tax: null, fee: null, licensedRuns: null, mostRuns: null, timeModifiers: null, timeSkills: null });
 
 /** A read that fails is none; a lost session is not, and fails the reckoning. */
 async function orNone<T>(read: () => Promise<T>): Promise<T | null> {
@@ -379,24 +401,26 @@ export function createJobReckoner(reads: JobReckoningReads) {
     const timed = row ? await reckonedTime(job, kind, activity, row, productType, standing, licensedRuns) : null;
     const timeSeconds = timed ? timed.seconds : null;
     const mostRuns = timed ? timed.mostRuns : null;
+    const timeModifiers = timed ? timed.modifiers : null;
+    const timeSkills = timed ? timed.skills : null;
     const materials = manufacturing && job.materialEfficiency === null ? null : reckonedMaterials(job, kind, activity, row, productType, licensedRuns);
-    if (!row || standing === null) return { timeSeconds, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (!row || standing === null) return { timeSeconds, timeModifiers, timeSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
 
     // The cost, the tax and what it costs to start, off the price table: none of them without one.
     const table = await kept.prices();
-    if (table === null) return { timeSeconds, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (table === null) return { timeSeconds, timeModifiers, timeSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     // The type the base is of (the invented blueprint for an invention), priced by the materials of the work it is
     // priced by (a reaction's own for a reaction, manufacturing's for any other).
     const pricedType = job.activity === "invention" ? inventionProductTypeID(activity, job.productTypeID ?? 0) : job.blueprintTypeID;
     const pricedWork = job.activity === "reaction" ? "reaction" : "manufacturing";
-    if (!(pricedType > 0)) return { timeSeconds, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (!(pricedType > 0)) return { timeSeconds, timeModifiers, timeSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     await definitionsOf([pricedType], pricedWork);
     const price = blueprintPrice(pricedType, {
       activity: pricedWork,
       activitiesOf: (typeID) => definitionsKept.get(typeID)?.activities ?? null,
       adjustedPriceOf: (typeID) => (table.has(typeID) ? table.get(typeID) ?? null : null),
     });
-    if (price === null) return { timeSeconds, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (price === null) return { timeSeconds, timeModifiers, timeSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     const basis: Basis = {
       runs: job.runs,
       licensedRuns,
@@ -423,7 +447,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
     const securities = systemID === null ? null : await orNone(() => reads.security([systemID]));
     const security = securities === null || systemID === null ? null : securities[systemID] ?? null;
     const fee = feeOf(job.activity, based, { cost, tax, sccTaxModifier: charges.sccTaxModifier, security });
-    return { timeSeconds, materials, cost, tax, fee, licensedRuns, mostRuns };
+    return { timeSeconds, timeModifiers, timeSkills, materials, cost, tax, fee, licensedRuns, mostRuns };
   }
 
   /** The service a structure would do the work by, as the client's activity asks for it (activity.py 54 to 57). */
@@ -445,7 +469,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
     productType: ProductType | null,
     standing: ResearchStanding | null | undefined,
     licensedRuns: number,
-  ): Promise<{ readonly seconds: number | null; readonly mostRuns: number | null } | null> {
+  ): Promise<{ readonly seconds: number | null; readonly mostRuns: number | null; readonly modifiers: readonly TimeModifierRow[]; readonly skills: readonly number[] } | null> {
     const manufacturing = job.activity === "manufacturing";
     const activityTime = Number(activity.time);
     // (What each kind of work wants said of the blueprint: a manufacturing job its time research, a research where
@@ -468,25 +492,39 @@ export function createJobReckoner(reads: JobReckoningReads) {
       facilityModifiers: facilityTimeModifiers(row, kind.activityID),
       productType,
     };
+    // GetModifiers(TimeModifier): by reference, multiplied; the required skills' and the character's under SKILLS.
+    const byReference = new Map<number, number>();
+    const add = (reference: number, amount: number) => byReference.set(reference, (byReference.get(reference) ?? 1) * amount);
+    const timedSkills = manufacturing
+      ? required.filter((typeID) => perLevels[typeID]?.[ATTRIBUTE_MANUFACTURE_TIME_PER_LEVEL] !== undefined)
+      : [];
+    if (manufacturing && job.timeEfficiency) add(REFERENCE_BLUEPRINT, 1 - job.timeEfficiency / 100);
+    for (const typeID of timedSkills) add(REFERENCE_SKILLS, 1 + (perLevels[typeID]![ATTRIBUTE_MANUFACTURE_TIME_PER_LEVEL]! * effectiveSkillLevel(skills, typeID)) / 100);
+    add(REFERENCE_SKILLS, character);
+    for (const modifier of timedBy.facilityModifiers) {
+      if (typeof modifier[0] === "number" && modifierMatchesProduct(modifier, productType)) add(positive(modifier[4]) ?? REFERENCE_FACILITY, modifier[0]);
+    }
+    const modifiers = [...byReference].sort(([a], [b]) => a - b).map(([reference, amount]) => ({ reference, amount }));
+    const listed = { modifiers, skills: [...TIME_SKILLS[job.activity], ...timedSkills] };
     switch (job.activity) {
       case "copying":
-        return { seconds: copyingJobSeconds({ ...timedBy, runs: job.runs, licensedRuns }), mostRuns: copyingJobMostRuns(timedBy) };
+        return { seconds: copyingJobSeconds({ ...timedBy, runs: job.runs, licensedRuns }), mostRuns: copyingJobMostRuns(timedBy), ...listed };
       case "research_time":
       case "research_material":
         return standing
-          ? { seconds: researchJobSeconds({ ...timedBy, level: standing.level, runs: job.runs }), mostRuns: researchJobMostRuns({ ...timedBy, runsLeft: standing.runsLeft }) }
+          ? { seconds: researchJobSeconds({ ...timedBy, level: standing.level, runs: job.runs }), mostRuns: researchJobMostRuns({ ...timedBy, runsLeft: standing.runsLeft }), ...listed }
           : null;
       case "invention":
-        return { seconds: inventionJobSeconds({ ...timedBy, runs: job.runs }), mostRuns: inventionJobMostRuns(timedBy) };
+        return { seconds: inventionJobSeconds({ ...timedBy, runs: job.runs }), mostRuns: inventionJobMostRuns(timedBy), ...listed };
       case "reaction":
-        return { seconds: reactionJobSeconds({ ...timedBy, runs: job.runs }), mostRuns: null };
+        return { seconds: reactionJobSeconds({ ...timedBy, runs: job.runs }), mostRuns: null, ...listed };
       default: {
         // (Only a skill that has a time per level is among the job's modifiers: industryCommon.GetJobModifiers, 485.)
         const timed = required.flatMap((typeID) => {
           const perLevel = perLevels[typeID]?.[ATTRIBUTE_MANUFACTURE_TIME_PER_LEVEL];
           return perLevel === undefined ? [] : [{ perLevel, level: effectiveSkillLevel(skills, typeID) }];
         });
-        return { seconds: manufacturingJobSeconds({ ...timedBy, runs: job.runs, skills: timed, timeEfficiency: job.timeEfficiency }), mostRuns: null };
+        return { seconds: manufacturingJobSeconds({ ...timedBy, runs: job.runs, skills: timed, timeEfficiency: job.timeEfficiency }), mostRuns: null, ...listed };
       }
     }
   }

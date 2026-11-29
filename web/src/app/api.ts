@@ -1168,6 +1168,9 @@ export interface IndustryJobRequest {
 }
 
 export interface IndustryPreviewResult {
+  /** The time's modifiers by reference and the work's time skills, as the page reckoned the time (bridge/industryJobReckoning.ts); null where it was not. */
+  readonly timeModifiers?: readonly { readonly reference: number; readonly amount: number }[] | null;
+  readonly timeSkills?: readonly number[] | null;
   /** typeID -> how much of it the player HAS at the input hangar (server-read). */
   readonly available: Readonly<Record<string, number>>;
   /**
