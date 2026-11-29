@@ -101,6 +101,10 @@ export type PropsBecause =
   | "closing" // rung 8 closing on its hold
   | "missile-orbit" // auto orbit with a known missile rat on grid
   | "travel" // isUnderWay: GOTO, own route, or FOLLOW that is not formation
+  | "falling-behind" // formation follow, the commander beyond the catch-up gap
+  | "outpaced" // formation follow, the commander faster than this hull unboosted
+  | "caught-up" // formation follow keeping up without the burner (or unmeasurable)
+  | "cap-saved" // travel wanted a burn, the capacitor is kept for the tank instead
   | "none"; // nothing wants a burn
 
 export type PropsWithheld =

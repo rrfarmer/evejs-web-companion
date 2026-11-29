@@ -78,6 +78,8 @@ export type CompanionHitPoints = RatHitPoints;
 // this ladder keeps only the call sites, the memory and the wrapper.
 import type { RatCombatFacts, RatHitPoints } from "../../../web/src/plugin-api/flying.ts";
 import {
+  keepUpWithCommander,
+  type KeepUp,
   MWD_STAYS_OFF_WHY,
   orbitingAgainstMissiles,
   propsBecause,
@@ -85,6 +87,7 @@ import {
   propsOnThisGrid,
   propsStopWhy,
   propsWanted,
+  travelCapAllows,
 } from "./companionPropulsion.ts";
 import type { CompanionTrace, DroneRowTrace, DronesTrace, HealthCode, HealthTrace, PropsTrace, PropsWithheld } from "./companionTrace.ts";
 import {
@@ -2245,6 +2248,18 @@ export interface CompanionLadderMemory {
    */
   readonly propsStoppingID: number | null;
   /**
+   * This hull's top speed with NO prop mod running, as last seen, so the keep-up
+   * test can tell a commander who is simply faster than this ship.
+   *
+   * ⚠ REMEMBERED, BECAUSE IT CANNOT BE READ WHILE THE BURNER IS LIT. The server
+   * raises the ball's `maxVelocity` while a prop mod cycles (`SetMaxSpeed`,
+   * ballpark.js), so the snapshot shows the boosted figure exactly when the
+   * question is asked. Recorded only on a tick with no prop mod cycling and no
+   * deactivate outstanding, and keyed by the ship, so a new hull starts unknown.
+   * Optional: absent is null.
+   */
+  readonly propsBaseSpeed?: { readonly shipID: number; readonly mps: number } | null;
+  /**
    * `targets called|all`: whether this pilot shoots only what the fleet calls,
    * or picks its own targets off the grid by the kill order when nobody is
    * calling one.
@@ -2504,6 +2519,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     // a standing order never to use its prop mod.
     propsHeld: null,
     propsStoppingID: null,
+    propsBaseSpeed: null,
     targetMode: "called",
     // ⚠ "follow", NOT "auto": the commander leads until somebody says otherwise.
     flightMode: "follow",
@@ -3173,6 +3189,7 @@ function decideCompanionStep(
     stopShipIssued: memory.stopShipIssued,
     propsHeld: memory.propsHeld,
     propsStoppingID: memory.propsStoppingID,
+    propsBaseSpeed: memory.propsBaseSpeed ?? null,
     targetMode: memory.targetMode,
     flightMode: memory.flightMode,
     // The positioning record is carried like the follow latch beside it: a human
@@ -7989,6 +8006,80 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
 }
 
 /**
+ * `propsBaseSpeed`, refreshed from this tick's snapshot when it can be read
+ * honestly: no prop mod cycling and no deactivate outstanding (the boosted
+ * `maxVelocity` can outlive the module by a tick). Unchanged memory otherwise.
+ */
+function withPropsBaseSpeed(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  rack: readonly number[] | null,
+  burning: boolean,
+): CompanionLadderMemory {
+  const ship = obs.snapshot?.ship ?? null;
+  const shipID = ship?.itemID ?? null;
+  const mps = ship?.maxVelocity ?? null;
+  if (rack === null || burning || memory.propsStoppingID !== null || shipID === null ||
+    mps === null || !Number.isFinite(mps) || mps <= 0) {
+    return memory;
+  }
+  const known = memory.propsBaseSpeed ?? null;
+  return known !== null && known.shipID === shipID && known.mps === mps
+    ? memory
+    : { ...memory, propsBaseSpeed: { shipID, mps } };
+}
+
+/**
+ * The keep-up test's answer when the travel `isUnderWay` sees is the formation
+ * follow on the commander, with the gap it measured; null for any other travel.
+ *
+ * ⚠ FORMATION IS THE LADDER'S OWN RECORD, AS FOR THE HOSTILE RULE. A FOLLOW or
+ * GOTO under `holdsFormation` is the keep-at-range on `followAnchorID`; a route
+ * of the pilot's own is not, and neither is any approach (sending one clears the
+ * anchor). Asked whatever the hostile read: with hostiles on grid the formation
+ * is not travel at all, so the answer is simply not consulted.
+ *
+ * The gap is SURFACE metres past the range the formation order was sent with,
+ * the server's own keep-at-range measure. An anchor not on this grid, or a
+ * position not reported as measured, is "unknown".
+ */
+function formationKeepUp(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  burning: boolean,
+): { readonly answer: KeepUp; readonly behindM: number | null } | null {
+  const ship = obs.snapshot?.ship ?? null;
+  const mode = ship?.mode?.toUpperCase() ?? null;
+  if (ship === null || mode === null || !CLOSING_SHIP_MODES.includes(mode) || !holdsFormation(memory) ||
+    obs.travel?.status === "running") {
+    return null;
+  }
+  const anchor = (obs.snapshot?.entities ?? []).find((entity) => entity.itemID === memory.followAnchorID && !entity.isSelf)
+    ?? null;
+  const measured = anchor !== null && anchor.geometryAvailable !== false && ship.geometryAvailable !== false &&
+    anchor.position !== undefined && ship.position !== undefined;
+  const behindM = measured
+    ? Math.max(0, Math.hypot(
+        anchor.position.x - ship.position.x,
+        anchor.position.y - ship.position.y,
+        anchor.position.z - ship.position.z,
+      ) - (anchor.radius ?? 0) - (ship.radius ?? 0)) - (memory.followRangeIssuedM ?? memory.followRangeM)
+    : null;
+  const velocity = anchor?.velocity;
+  const commanderSpeedMps = anchor === null || anchor.motionAvailable === false || velocity === undefined
+    ? null
+    : Math.hypot(velocity.x, velocity.y, velocity.z);
+  const base = memory.propsBaseSpeed ?? null;
+  const answer = keepUpWithCommander({
+    behindM: behindM !== null && Number.isFinite(behindM) ? behindM : null,
+    commanderSpeedMps: commanderSpeedMps !== null && Number.isFinite(commanderSpeedMps) ? commanderSpeedMps : null,
+    baseSpeedMps: base !== null && base.shipID === ship.itemID ? base.mps : null,
+    burning,
+  });
+  return { answer, behindM };
+}
+
+/**
  * Rung 3b: the prop mod. On while this pilot is TRAVELLING, off when it is not,
  * and a commander's `props on` / `props off` beats both.
  *
@@ -8001,6 +8092,18 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
  * `isUnderWay`) -- which is the burn a player actually makes:
  * landing off a gate and covering the last few km, or chasing an FC who is
  * pulling away.
+ *
+ * ⚠ FOLLOWING THE COMMANDER IS NOT A REASON TO BURN ON ITS OWN. Three
+ * Myrmidons holding formation lit their afterburners on every follow, at
+ * 220-350 m/s, though they kept up fine without (seen live 2026-11-29), and on a
+ * fit that is not cap stable every needless cycle is capacitor the tank needs on
+ * arrival. So the formation follow burns only while the companion would
+ * otherwise fall behind -- more than `KEEP_UP_LIGHT_BEHIND_M` past the follow
+ * range, or a commander faster than this hull without its prop mod -- and
+ * stands down once it has caught up (`keepUpWithCommander`, with hysteresis).
+ * Every travel burn, the formation's included, also needs the capacitor to pay
+ * for it (`travelCapAllows`); closing, the missile orbit, a flee and the chat
+ * override are not asked.
  *
  * ⚠ A FLEE STILL GETS ONE, NOW, AND BY ACCIDENT RATHER THAN BY DESIGN. The
  * get-safe ladder approaches a station before docking, and an approach is
@@ -8077,12 +8180,20 @@ function decidePropulsion(
   // `propsBecause` is that precedence, as one code for the trace.
   const ownHold = memory.flightMode === "auto" && memory.combatPosition.hold !== null;
   const missileOrbit = orbitingAgainstMissiles(obs, memory);
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const burningNow = rack !== null && request.propulsionModules.some((module) => rack.includes(module.itemID));
+  memory = withPropsBaseSpeed(obs, memory, rack, burningNow);
+  const keepUp = formationKeepUp(obs, memory, burningNow);
+  // ⚠ A FLEE IS NOT ASKED ABOUT THE CAPACITOR: getting out is the tank then.
+  const fleeing = memory.flee !== null && !memory.flee.arrivedSafe;
   const because = propsBecause({
     held: memory.propsHeld,
     ownHold,
     closing: closingOnTheHold(memory),
     missileOrbit,
     travel: isUnderWay(obs, memory),
+    keepUp: keepUp?.answer ?? null,
+    travelCap: fleeing || travelCapAllows(obs.capacitorRatio ?? null, burningNow, request.capacitorFloor),
   });
   const wantBurn = propsWanted(because);
   // The inputs the formation rule turns on, as this tick read them, so a burner
@@ -8153,6 +8264,7 @@ function decidePropulsion(
     const mode = shipMode?.toUpperCase() ?? null;
     const stopCause = because === "held-off" ? "held-off"
       : ownHold ? "on-station"
+        : because === "caught-up" || because === "cap-saved" ? because
         : mode !== null && CLOSING_SHIP_MODES.includes(mode) && keepingFormation(obs, memory) ? "formation"
           : "not-travelling";
     return done({
@@ -8179,7 +8291,7 @@ function decidePropulsion(
         // "run it on the caster", the same form the hardeners use.
         action: { kind: "activate", moduleID: call.module.itemID, targetID: 0 },
         phase: "Propulsion",
-        why: propsLightWhy(because, missileOrbit),
+        why: propsLightWhy(because, missileOrbit, keepUp?.behindM ?? null),
         memory: { ...memory, propsStoppingID: null },
         ...(memory.propsHeld === true
           ? {

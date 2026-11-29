@@ -14,6 +14,106 @@ import { isHostile } from "../../../web/src/plugin-api/flying.ts";
 export const MWD_STAYS_OFF_WHY = "Hostiles on grid: the microwarpdrive stays off (it blooms the signature).";
 export const MISSILE_ORBIT_WHY = "Missile rats here: keeping the afterburner on while orbiting.";
 
+/**
+ * How far past the follow range the commander has to get before a companion
+ * holding formation lights its prop mod to catch up.
+ *
+ * The drone boat's number (`PROP_GAP_M`, nav/droneBoatLadder.ts) and its
+ * reasoning: the burner is for closing a real gap, and a few hundred metres of
+ * drift behind a commander who is about to stop anyway is not one. Keep-at-range
+ * closes a small gap at the hull's own speed for nothing.
+ */
+export const KEEP_UP_LIGHT_BEHIND_M = 5_000;
+/**
+ * Back inside this much of the follow range, a burner lit to catch up is stood
+ * down. The gap to `KEEP_UP_LIGHT_BEHIND_M` is the hysteresis: a companion that
+ * caught up is not re-lit by the next few hundred metres of drift.
+ */
+export const KEEP_UP_STOP_BEHIND_M = 1_000;
+/**
+ * A commander moving faster than this ship's own top speed without its prop mod
+ * will pull away for as long as it keeps moving, so the burner lights at once
+ * rather than waiting for the gap. Once lit, it stays lit until the commander
+ * drops below this share of that top speed, so a commander cruising at about
+ * the companion's own speed does not flip the burner every cycle.
+ */
+export const KEEP_UP_STAND_DOWN_SPEED_SHARE = 0.9;
+
+/**
+ * The capacitor a TRAVEL burn needs to light, and the one it is stood down
+ * under. A travel burn is the one burn whose capacitor is needed somewhere
+ * else: these fits are not cap stable, and what a companion lands with is what
+ * runs its repairer and hardeners when the site shoots back. So travel keeps
+ * half the capacitor in hand to light (the level the clear-grid rep-up already
+ * treats as "enough to start a repairer again",
+ * `CLEAR_GRID_REPAIR_CAP_FLOOR` + `CLEAR_GRID_REPAIR_CAP_RESUME_GAP`) and stops
+ * burning once it is down to 40 per cent; the gap is the hysteresis.
+ *
+ * ⚠ TRAVEL ONLY. Closing on rung 8's hold and the missile orbit are burns made
+ * IN the fight, where speed is itself part of the tank; they keep the shared
+ * policy's own floor. A flee is exempt too: getting out is the tank then.
+ */
+export const TRAVEL_PROPS_CAP_LIGHT_AT = 0.5;
+export const TRAVEL_PROPS_CAP_STOP_BELOW = 0.4;
+
+/** What the keep-up test reads off the grid for a companion holding formation. */
+export interface KeepUpInputs {
+  /** Surface metres past the follow range (negative inside it); null when the commander cannot be measured. */
+  readonly behindM: number | null;
+  /** The commander's speed in m/s; null when its motion was not reported. */
+  readonly commanderSpeedMps: number | null;
+  /** This ship's top speed with no prop mod running; null until one has been seen. */
+  readonly baseSpeedMps: number | null;
+  /** Whether a prop mod is cycling right now: the hysteresis turns on it. */
+  readonly burning: boolean;
+}
+
+/**
+ * Whether a companion holding formation on its commander needs the burner.
+ *
+ * - "outpaced": the commander is faster than this ship makes without its prop
+ *   mod, so it would only fall further behind.
+ * - "falling-behind": the gap past the follow range is beyond
+ *   `KEEP_UP_LIGHT_BEHIND_M` (still beyond `KEEP_UP_STOP_BEHIND_M` once lit).
+ * - "keeping-up": neither; keep-at-range closes what is left at the hull's own speed.
+ * - "unknown": the commander could not be measured. Nothing is lit on a guess
+ *   (the drone boat's rule: a null gap never decides), and a lit burner is stood
+ *   down, which is always the safe half.
+ */
+export type KeepUp = "outpaced" | "falling-behind" | "keeping-up" | "unknown";
+
+export function keepUpWithCommander(inputs: KeepUpInputs): KeepUp {
+  const { behindM, commanderSpeedMps, baseSpeedMps, burning } = inputs;
+  if (behindM === null) {
+    return "unknown";
+  }
+  if (commanderSpeedMps !== null && baseSpeedMps !== null && baseSpeedMps > 0) {
+    // Lit: stays lit while the commander is near our own top speed, even back
+    // inside the range, or it would fall behind again as soon as it stood down.
+    // Unlit: lights only once the commander is actually past the range.
+    const outpaced = burning
+      ? commanderSpeedMps >= baseSpeedMps * KEEP_UP_STAND_DOWN_SPEED_SHARE
+      : commanderSpeedMps > baseSpeedMps && behindM > 0;
+    if (outpaced) {
+      return "outpaced";
+    }
+  }
+  return behindM > (burning ? KEEP_UP_STOP_BEHIND_M : KEEP_UP_LIGHT_BEHIND_M) ? "falling-behind" : "keeping-up";
+}
+
+/**
+ * Whether the capacitor can pay for a travel burn. Null is unreadable and does
+ * not gate, the fail-open rule `nav/propulsion.ts` follows. The operator's own
+ * `capacitorFloor` wins where it is higher.
+ */
+export function travelCapAllows(capacitorRatio: number | null, burning: boolean, capFloor: number): boolean {
+  if (capacitorRatio === null) {
+    return true;
+  }
+  const floor = Math.max(capFloor, burning ? TRAVEL_PROPS_CAP_STOP_BELOW : TRAVEL_PROPS_CAP_LIGHT_AT);
+  return capacitorRatio >= floor;
+}
+
 /** What `decidePropulsion` read to answer "burn?", before any module is picked. */
 export interface PropsWanting {
   /** The chat override: `props on` / `props off`, null when nobody said either. */
@@ -26,6 +126,14 @@ export interface PropsWanting {
   readonly missileOrbit: boolean;
   /** `isUnderWay`. */
   readonly travel: boolean;
+  /**
+   * The keep-up answer when the travel is the formation follow on the commander
+   * (`keepUpWithCommander`); null for any other travel (a route, an approach, a
+   * heading of its own), which burns as it always did. Optional: absent is null.
+   */
+  readonly keepUp?: KeepUp | null;
+  /** `travelCapAllows`: false refuses a travel burn. Optional: absent is true. */
+  readonly travelCap?: boolean;
 }
 
 /**
@@ -36,22 +144,41 @@ export interface PropsWanting {
  * or the missile orbit and NOTHING else (travel is not asked); otherwise closing
  * or travel. Closing and the missile orbit both true records "closing" -- it is
  * the one that would light the burner on its own -- and the readout says both.
+ *
+ * Travel itself is then asked two more things, in this order: whether the
+ * formation follow needs to catch up at all ("caught-up" when not), and whether
+ * the capacitor can pay for it ("cap-saved" when not). Neither touches the chat
+ * override, closing or the missile orbit above it.
  */
 export function propsBecause(wanting: PropsWanting): PropsBecause {
   if (wanting.held === true) return "held-on";
   if (wanting.held === false) return "held-off";
   if (wanting.closing) return "closing";
   if (wanting.ownHold) return wanting.missileOrbit ? "missile-orbit" : "none";
-  return wanting.travel ? "travel" : "none";
+  if (!wanting.travel) return "none";
+  const keepUp = wanting.keepUp ?? null;
+  if (keepUp === "keeping-up" || keepUp === "unknown") return "caught-up";
+  if (wanting.travelCap === false) return "cap-saved";
+  if (keepUp === "outpaced") return "outpaced";
+  if (keepUp === "falling-behind") return "falling-behind";
+  return "travel";
 }
 
 /** Whether `because` wants the burner lit. */
 export function propsWanted(because: PropsBecause): boolean {
-  return because !== "none" && because !== "held-off";
+  return because !== "none" && because !== "held-off" && because !== "caught-up" && because !== "cap-saved";
 }
 
-/** The readout for lighting the prop mod. Plain ASCII. */
-export function propsLightWhy(because: PropsBecause, missileOrbit: boolean): string {
+/** Kilometres to one decimal, for the readout. */
+function km(metres: number): string {
+  return `${(Math.max(0, metres) / 1000).toFixed(1)} km`;
+}
+
+/**
+ * The readout for lighting the prop mod. Plain ASCII. `behindM` is the gap past
+ * the follow range, said only for the formation follow.
+ */
+export function propsLightWhy(because: PropsBecause, missileOrbit: boolean, behindM: number | null = null): string {
   switch (because) {
     case "held-on":
       return "A commander said props on in chat. Lighting the prop mod.";
@@ -61,6 +188,12 @@ export function propsLightWhy(because: PropsBecause, missileOrbit: boolean): str
         : "Closing in on the target. Lighting the prop mod.";
     case "missile-orbit":
       return MISSILE_ORBIT_WHY;
+    case "outpaced":
+      return "The commander is faster than this ship without its prop mod. Lighting the prop mod to keep up.";
+    case "falling-behind":
+      return behindM === null
+        ? "Falling behind the commander. Lighting the prop mod to catch up."
+        : `Falling behind the commander, ${km(behindM)} past follow range. Lighting the prop mod to catch up.`;
     default:
       return "Travelling. Lighting the prop mod.";
   }
@@ -71,7 +204,7 @@ export function propsLightWhy(because: PropsBecause, missileOrbit: boolean): str
  * sentence for all four once; a pilot in position on a rat is not "not
  * travelling any more", it has arrived.
  */
-export type PropsStopCause = "held-off" | "on-station" | "formation" | "not-travelling";
+export type PropsStopCause = "held-off" | "on-station" | "formation" | "caught-up" | "cap-saved" | "not-travelling";
 
 /** The readout for standing the prop mod down. Plain ASCII. */
 export function propsStopWhy(cause: PropsStopCause): string {
@@ -82,6 +215,10 @@ export function propsStopWhy(cause: PropsStopCause): string {
       return "In position on the target. Standing the prop mod down.";
     case "formation":
       return "Holding formation with hostiles on grid. Standing the prop mod down.";
+    case "caught-up":
+      return "Keeping up with the commander without it. Standing the prop mod down.";
+    case "cap-saved":
+      return "Capacitor is low: saving it for the tank. Standing the prop mod down.";
     case "not-travelling":
       return "Not travelling any more. Standing the prop mod down.";
   }
