@@ -365,7 +365,33 @@
   function setIssuer(issuer: { readonly id: number; readonly name: string } | null): void {
     issuerID = issuer?.id ?? null;
     issuerText = issuer?.name ?? "";
+    issuerChoices = null;
     localStorage.setItem(searchPref + "issuerID", String(issuerID ?? ""));
+  }
+  /**
+   * contractsearch.ParseIssuers (on Enter, and from SearchContracts while the field has text and no ID): searchOld.Search
+   * of the lowered text for pilots and corporations with hideNPC - none found says CustomInfo NoGroupFoundWith (groupName
+   * UI/Common/Owner); one is taken, its name put in the field; several are listed (ListWindow: ManyGroupsFoundWith with
+   * the count and UI/Common/Owners, GenericSelection) for one to be chosen. True once the field holds an owner.
+   */
+  let issuerChoices = $state.raw<readonly { readonly id: number; readonly name: string }[] | null>(null);
+  const ISSUER_WORDS = ["UI/Search/NoGroupFoundWith", "UI/Search/ManyGroupsFoundWith", "UI/Search/GenericSelection", "UI/Common/Owner", "UI/Common/Owners"];
+  $effect(() => { flow.requestWords(ISSUER_WORDS); });
+  async function parseIssuers(): Promise<boolean> {
+    const name = issuerText.trim();
+    if (!name) return false;
+    const found = await flow.searchPlayerOwners(name.toLowerCase());
+    if (found.length === 0) {
+      const info = listWord("UI/Search/NoGroupFoundWith", `No ${name} found.`, { groupName: listWord("UI/Common/Owner", "Owner"), searchTerm: name });
+      flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info);
+      return false;
+    }
+    if (found.length === 1) {
+      setIssuer(found[0]);
+      return true;
+    }
+    issuerChoices = found;
+    return false;
   }
   function setGroup(value: number) {
     groupID = value;
@@ -566,6 +592,10 @@
     searching = true;
     void run(async () => {
       try {
+        if (advanced && issuerID === null && issuerText.trim()) {
+          await parseIssuers();
+          if (sequence !== searchSequence) return;
+        }
         if (fromItemMenu && typeID !== null) {
           const result = await flow.findContractsOfType(typeID);
           if (sequence === searchSequence) searchFound = result;
@@ -1907,7 +1937,17 @@
         {#if advanced}
           <input type="search" data-contract-search-issuer aria-label={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"}
             placeholder={titleWord("UI/Contracts/ContractsSearch/columnIssuer") || "Issuer"} value={issuerText}
-            oninput={(event) => { issuerText = event.currentTarget.value; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }} />
+            oninput={(event) => { issuerText = event.currentTarget.value; issuerChoices = null; if (issuerID !== null) { issuerID = null; localStorage.setItem(searchPref + "issuerID", ""); } }}
+            onkeydown={(event) => { if (event.key === "Enter" && issuerText.trim()) { event.preventDefault(); void run(async () => { await parseIssuers(); }); } }} />
+          {#if issuerChoices}
+            <div data-issuer-choices>
+              <p>{listWord("UI/Search/ManyGroupsFoundWith", `${issuerChoices.length} found`, { itemCount: issuerChoices.length, groupNames: listWord("UI/Common/Owners", "Owners"), searchTerm: issuerText.trim() })}</p>
+              <p>{listWord("UI/Search/GenericSelection", "Select one", { groupName: listWord("UI/Common/Owner", "Owner") })}</p>
+              {#each issuerChoices as owner (owner.id)}
+                <button type="button" data-issuer-choice={owner.id} onclick={() => setIssuer(owner)}>{owner.name}</button>
+              {/each}
+            </div>
+          {/if}
           {#if courier}
           <div class="con-place-search con-dropoff">
             <input type="search" aria-label={titleWord(SEARCH_WORDS.dropoffFilter) || "Drop Off Location"}

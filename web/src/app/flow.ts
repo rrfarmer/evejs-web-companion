@@ -3894,6 +3894,8 @@ export interface AppFlow {
   findCharacters(q: string): Promise<readonly api.CharacterMatch[]>;
   /** Pilots found as the client's searchOld.Search finds them (the search service's QuickQuery), each named. */
   searchCharacters(text: string, matchBy: number): Promise<readonly api.CharacterMatch[]>;
+  /** searchOld.Search(text, groupCharacter, categoryOwner, hideNPC=1): pilots and corporations (QuickQuery [2, 3], partial terms), each named. */
+  searchPlayerOwners(text: string): Promise<readonly { readonly id: number; readonly name: string }[]>;
   /**
    * The pilot's own corporation and its name, as the compose window reads them (session.corpid;
    * cfg.eveowners.Get(session.corpid).ownerName); null where the page holds no corporation for the pilot, or its
@@ -27478,6 +27480,29 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
+  // searchOld.Search with categoryOwner and hideNPC (searchOld.py 103 to 112): the search service's QuickQuery with the
+  // text for characters and corporations (no agents), partial terms (MatchBy.partial_terms 0), the owners primed named.
+  async function searchPlayerOwners(text: string): Promise<readonly { readonly id: number; readonly name: string }[]> {
+    let answer: JsonValue;
+    try {
+      answer = await bridgeAsk("search", "QuickQuery", [text, [2, 3]], { hideNPC: 1, onlyAltName: 0, exact: 0 });
+    } catch (error) {
+      if (isSessionLost(error)) {
+        stopLiveStream();
+        store.apply({ type: "character/offline" });
+      }
+      throw error;
+    }
+    const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+    const ids = [...new Set(items.map((item) => Number(item)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+    await resolveNamesNow(ids.map((id) => ({ kind: "owner" as const, id })));
+    const resolved = store.names.get().resolved;
+    return ids.flatMap((id) => {
+      const name = resolved[nameKey("owner", id)];
+      return typeof name === "string" && name !== "" ? [{ id, name }] : [];
+    });
+  }
+
   async function ownCorporation(): Promise<{ readonly corporationID: number; readonly name: string } | null> {
     const corporationID = store.station.get().online?.corporationID ?? null;
     if (corporationID === null || !(corporationID > 0)) {
@@ -43410,6 +43435,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeMail,
     findCharacters: (q: string) => api.findCharacters(q, callOptions),
     searchCharacters,
+    searchPlayerOwners,
     ownCorporation,
     ownAlliance,
     ownersSearchBy,
