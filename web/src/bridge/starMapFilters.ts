@@ -1,4 +1,5 @@
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, unwrapLong, type JsonValue } from "./wire.ts";
+import { SECURITY_STATUS_COLORS } from "./systemSecurity.ts";
 
 export const MAP_COLOR_MODES = {
   empire: { label: "UI/Map/MapPallet/cbStarsByEmpireFactions", fallback: "Empire Factions", group: null },
@@ -100,6 +101,9 @@ export const MAP_COLOR_MODES = {
   sovstandings: { label: "UI/Map/MapPallet/cbStarsByStandings", fallback: "Standings", group: null },
   // MapFilterVulnerableSkyhooks (STARMODE_VULNERABLE_SKYHOOKS): the systems with skyhooks open to theft soon
   skyhooks: { label: "UI/Map/StarModeHandler/TheftVulnerableSkyhooks", fallback: "Theft Vulnerable Skyhooks", group: null },
+  // MapFilterDungeons (STARMODE_DUNGEONS) and MapFilterDungeonAgents (STARMODE_DUNGEONSAGENTS): the deadspace reports
+  dungeons: { label: "UI/Map/MapPallet/cbStarsDedDeadspace", fallback: "Deadspace Complexes", group: null },
+  dungeonagents: { label: "UI/Map/MapPallet/cbStarsDedAgents", fallback: "Deadspace Agents", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -640,6 +644,24 @@ ENTRY_LEGENDS.skyhooks = [
 ];
 ENTRY_LEGEND_CAPTIONS.skyhooks = { label: "UI/Map/MapPallet/legendSkyhookLabel", fallback: "Vulnerable skyhooks" };
 
+/**
+ * MapFilterDungeons: map.GetDeadspaceComplexMap (or GetDeadspaceAgentsMap) rows of solarSystemID, dungeonID, difficulty
+ * and name by system; each system's size GetStarSizeByDataValue(its count, the most) and color at (9 - its highest
+ * difficulty, at least 1) / 9 on COLORCURVE_SECURITY (the filter's color list, keyed evenly).
+ */
+export function dungeonActivities(rows: readonly { readonly systemID: number; readonly difficulty: number | null }[]): StarMapActivity[] {
+  const by = new Map<number, number[]>();
+  for (const row of rows) { const list = by.get(row.systemID) ?? []; list.push(row.difficulty ?? 0); by.set(row.systemID, list); }
+  const most = Math.max(0, ...[...by.values()].map((list) => list.length));
+  return [...by].map(([systemID, list]) => {
+    const highest = list.reduce((acc, d) => (d ? Math.max(acc, d) : acc), 1);
+    const size = most ? 2 * (0.2 + (list.length / most) * 0.8) : 2 * 0.5;
+    return { systemID, count: list.length, entry: { size, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - highest) / 9) } };
+  });
+}
+// MapFilterDungeons.GetLegend: DED difficulty 5 to 1 at 4/9 to 8/9; MapFilterDungeonAgents' the name alone
+ENTRY_LEGENDS.dungeons = [5, 4, 3, 2, 1].map((difficulty) => ({ label: "", fallback: `DED ${difficulty}`, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - difficulty) / 9) }));
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -675,7 +697,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25651,6 +25651,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return [systemID, rows.map((row) => time(record(row).start)).filter(Number.isFinite)] as const;
       })));
       return { systems: skyhookActivities(starts, Date.now()), homeSystemID: null };
+    }
+    // MapFilterDungeons and MapFilterDungeonAgents: map.GetDeadspaceComplexMap / GetDeadspaceAgentsMap(session.languageID),
+    // a list of (solarSystemID, dungeonID, difficulty, dungeonName) or None
+    if (mode === "dungeons" || mode === "dungeonagents") {
+      const answer = await bridgeAsk("map", mode === "dungeons" ? "GetDeadspaceComplexMap" : "GetDeadspaceAgentsMap", ["EN"]);
+      const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+      const rows = items.flatMap((item) => {
+        const parts = isListValue(item) ? item.items : Array.isArray(item) ? item : [];
+        const systemID = Number(unwrapLong(parts[0] as JsonValue) ?? parts[0]), difficulty = Number(parts[2]);
+        return Number.isSafeInteger(systemID) && systemID > 0 ? [{ systemID, difficulty: Number.isFinite(difficulty) ? difficulty : null }] : [];
+      });
+      return { systems: dungeonActivities(rows), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
