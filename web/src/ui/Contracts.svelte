@@ -180,7 +180,8 @@
     "UI/Contracts/ContractsWindow/Courier", "UI/Common/All", "UI/Common/Contract", "UI/Common/Type", "UI/Common/From", "UI/Common/To",
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
     "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
-    "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired"];
+    "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
+    "UI/Contracts/ContractEntry/NoneParen"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -212,6 +213,17 @@
     if (row.type === 2 && left > 0) return timeLeft(row.dateExpired);
     return titleWord("UI/Contracts/Util/ContractExpired") || "Expired";
   }
+  /**
+   * GetContractLabel's From and To (contractutils.py 196 to 217): From the issuer, the issuer's corporation for a
+   * corporation's contract; To the acceptor, else the assignee, UI/Contracts/ContractEntry/NoneParen where there is
+   * neither; each by cfg.eveowners - a character's or a corporation's name - primed before the list is drawn
+   * (PrimeOwnerIDs: issuer, issuer's corporation, acceptor and assignee).
+   */
+  $effect(() => {
+    const ids = new Set<number>();
+    for (const row of myRows) for (const id of [row.issuerID, row.issuerCorpID, row.acceptorID, row.assigneeID]) if (id) ids.add(id);
+    if (ids.size) flow.requestNames([...ids].map((id) => ({ kind: "owner" as const, id })));
+  });
   /** The time left to a date as the scroll's Time Left column has it (days and hours; hours and minutes under a day). */
   function timeLeft(filetime: bigint | null): string {
     if (filetime === null) return "—";
@@ -2486,8 +2498,8 @@
           {#each myRows as row (row.contractID)}
             <tr data-contract-row={row.contractID} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void openContractMenu(e, row)}>
               <td>{row.title || contractTypeLabel(row.type)}</td><td>{contractTypeLabel(row.type)}</td>
-              <td>{row.forCorp ? ownerName(row.issuerCorpID) : personName(row.issuerID)}</td>
-              <td>{row.assigneeID ? personName(row.assigneeID) : row.acceptorID ? personName(row.acceptorID) : "—"}</td>
+              <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
+              <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
               {#if myStatus === "outstanding"}<td>{dateText(row.dateIssued)}</td><td>{timeLeft(row.dateExpired)}</td>
               {:else if myStatus === "inProgress"}<td>{dateText(row.dateAccepted)}</td><td>{timeLeft(row.dateExpired)}</td>
               {:else if myStatus === "attention"}<td>{contractStatusLabel(row.status)}</td><td data-contract-attention-left style="color: red">{attentionTimeLeft(row)}</td>
