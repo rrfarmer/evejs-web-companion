@@ -1477,14 +1477,32 @@
    */
   onMount(() => { if (retail) flow.requestWords(["UI/Inventory/ItemActions/BuyThisType"]); });
   async function openMaterialMenu(event: MouseEvent, m: { typeID: number; need: number; have: number | null }): Promise<void> {
-    event.preventDefault();
     materialTip = null;
+    await openTypeMenu(event, m.typeID, Math.max(0, m.need - (m.have ?? 0)));
+  }
+  /**
+   * outcomeItemContainer.OutcomeItemContainer: the icon's GetMenu - GetMenuFromItemIDTypeID(None, the product type,
+   * includeMarketDetails=True, abstractInfo with the product's bpData), where the job has a product; OnIconContClick -
+   * none for a research, else PlaySound(SOUND_BUTTON_CLICK) and info.ShowInfo of the product type; OnIconContMouseEnter
+   * PlaySound(SOUND_BUTTON_HOVER).
+   */
+  function clickOutcome(): void {
+    if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
+    showInfo({ kind: "type", typeID: outcome.typeID });
+    void playUiEvent("ui_button_soft4_play");
+  }
+  async function openOutcomeMenu(event: MouseEvent): Promise<void> {
+    if (!outcome || outcome.typeID === null) return;
+    outcomeTip = null;
+    await openTypeMenu(event, outcome.typeID, null);
+  }
+  /** A type's abstract menu (Buy This Type first where a quantity is given), as the job row has its type entries. */
+  async function openTypeMenu(event: MouseEvent, typeID: number, buyQuantity: number | null): Promise<void> {
+    event.preventDefault();
     const x = event.clientX, y = event.clientY;
-    const typeID = m.typeID;
-    const missing = Math.max(0, m.need - (m.have ?? 0));
     const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
     const entries: (ContextEntry | null)[] = [
-      { label: menuWord("UI/Inventory/ItemActions/BuyThisType", "Buy This Type"), run: () => buyMarketType(typeID, missing) },
+      ...(buyQuantity !== null ? [{ label: menuWord("UI/Inventory/ItemActions/BuyThisType", "Buy This Type"), run: () => buyMarketType(typeID, buyQuantity) }] : []),
       { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) },
     ];
     if (facts?.marketGroupID != null) {
@@ -2206,7 +2224,7 @@
                 </ul>
               </div>
             {/if}
-            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={openOutcomeTip} onmouseleave={() => (outcomeTip = null)}><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
+            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
             {#if outcomeTip && outcome?.typeID != null}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
                 {#if chosenActivity === "invention" && productChoices.length > 1}
