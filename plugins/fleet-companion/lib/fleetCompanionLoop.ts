@@ -10486,16 +10486,20 @@ function decideDroneSizeSwitch(
   if (snapshot === null || target === null) {
     return null;
   }
+  const measurement = measureSpace(snapshot);
   const verdict = sizeSwitchVerdict({
     flightTypeIDs: flightIDs.map((id) => entityOnGrid(id, snapshot.entities)?.typeID ?? null),
     bay: obs.combatDroneStacks ?? null,
     facts: obs.droneFactsByTypeID ?? new Map(),
     limits: obs.droneLimits ?? null,
-    target: sizingTargetFacts(target, obs, measureSpace(snapshot)),
+    target: sizingTargetFacts(target, obs, measurement),
     remainingEhp: remainingHitPoints(target, obs),
     lastSwitchAtMs: memory.droneSizeSwitchAtMs,
     nowMs,
     bigDrones: bigDroneRuleFor(obs, [target]),
+    otherHostiles: snapshot.entities
+      .filter((entity) => isHostile(entity) && entity.itemID !== target.itemID)
+      .map((entity) => sizingTargetFacts(entity, obs, measurement)),
   });
   if (verdict === null || !verdict.switch) {
     return null;
