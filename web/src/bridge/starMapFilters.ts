@@ -112,6 +112,8 @@ export const MAP_COLOR_MODES = {
   cargoillegal: { label: "UI/Map/MapPallet/cbStarsCargoLeagal", fallback: "My Cargo Illegality", group: null },
   // MapFilterBulwarkMiningSites (STARMODE_BULWARK_MINING_SITES 118): the systems with bulwark mining sites
   bulwarks: { label: "UI/Map/MapPallet/BulwarkMiningSites", fallback: "Bulwark Sites", group: null },
+  // MapFilterFaction (STARMODE_FACTION 2): every system by its sovereignty holder, alliances kept
+  factions: { label: "UI/Map/MapPallet/cbModeFactions", fallback: "All Factions and Alliances", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -725,6 +727,45 @@ export function bulwarkActivities(counts: ReadonlyMap<number, number>, factionOf
 ENTRY_LEGENDS.bulwarks = [[500003, "Amarr Empire"], [500001, "Caldari State"], [500004, "Gallente Federation"], [500002, "Minmatar Republic"]]
   .map(([factionID, name]) => ({ label: "", fallback: name as string, rgb: FW_FACTION_COLORS[factionID as number] ?? [1, 1, 1] }));
 
+/** mapFilterConst.py BASE11_COLORRANGE (moved from play/starMap.ts). */
+const BASE11: [number, number, number][] = [
+  [0.0, 0.40784313725490196, 0.21568627450980393], [0.10196078431372549, 0.596078431372549, 0.3137254901960784],
+  [0.4, 0.7411764705882353, 0.38823529411764707], [1.0, 0.20000000000000007, 0.3842424242424244],
+  [0.6509803921568628, 0.8509803921568627, 0.41568627450980394], [0.9, 0.3876136363636364, 0.36000000000000004],
+  [0.8509803921568627, 0.9372549019607843, 0.5450980392156862], [0.9568627450980393, 0.42745098039215684, 0.2627450980392157],
+  [0.9921568627450981, 0.6823529411764706, 0.3803921568627451], [0.996078431372549, 0.8784313725490196, 0.5450980392156862],
+  [1.0, 1.0, 0.7490196078431373],
+];
+const hexRgb = (hex: string): [number, number, number] => [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
+/** fwwarzone/client/dashboard/const.py FACTION_ID_TO_COLOR (appConst faction IDs). */
+const FACTION_COLOR: Record<number, [number, number, number]> = {
+  500001: hexRgb("00ACD1"), // Caldari State, CALDARI_BLUE
+  500004: hexRgb("40AA5E"), // Gallente Federation, GALLENTE_GREEN
+  500002: hexRgb("FE3743"), // Minmatar Republic, MINMATAR_RED
+  500003: hexRgb("E7B815"), // Amarr Empire, AMARR_GOLD
+  500011: hexRgb("FFE1B0"), // Angel Cartel, ANGEL_COLOR
+  500010: hexRgb("E54500"), // Guristas Pirates, GURISTAS_COLOR
+  500006: hexRgb("D3D0AD"), // CONCORD Assembly, CONCORD_COLOR
+};
+/** filter_utils.GetBase11ColorByID: FACTION_ID_TO_COLOR, else BASE11_COLORRANGE[id % 11]; no ID NEUTRAL_COLOR. */
+export function starColour(factionID: number): [number, number, number] {
+  if (!factionID) return [0.5, 0.5, 0.5];
+  return FACTION_COLOR[factionID] ?? BASE11[factionID % 11]!;
+}
+
+/**
+ * MapFilterFaction (STARMODE_FACTION 2): MapFilterFactionEmpire with exclude_players False. Each known system that is a
+ * valid destination, its sovereignty holder starmap._GetFactionIDFromSolarSystem: the alliance in
+ * GetAllianceSolarSystems (stationSvc.GetAllianceSystems rows), else the system's own factionID; none left out. Each drawn
+ * at STAR_SIZE_FACTOR_STANDARD 0.5 in GetBase11ColorByID(holder) (the faction icon texture is not drawn here).
+ */
+export function factionSovActivities(systems: readonly (readonly [number, number, number, number, number, ...unknown[]])[], allianceOf: ReadonlyMap<number, number>): StarMapActivity[] {
+  return systems.flatMap(([systemID, , , , factionID]) => {
+    const holder = allianceOf.get(systemID) ?? factionID;
+    return holder ? [{ systemID, count: holder, entry: { size: 0.5, rgb: starColour(holder) } }] : [];
+  });
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -760,7 +801,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

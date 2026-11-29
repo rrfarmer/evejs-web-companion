@@ -108,7 +108,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { loadDds } from "../three/ddsTexture.ts";
 import { logDepth } from "../three/logDepth.ts";
 import { securityStatusColor, securityStatusRgb, shownSecurity } from "../bridge/systemSecurity.ts";
-import { HEATMAP_MODES, SCALAR_COLOR_LISTS, sunColor, SCALAR_MAP_COLOR_MODES, heatmapRows, incursionRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, SCALAR_COLOR_LISTS, starColour, sunColor, SCALAR_MAP_COLOR_MODES, heatmapRows, incursionRows, scalarRows, visitedRows, type StarMapActivity, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { activityClusterCentroid, groupActivityPins, mapZoomValue, type ActivityCluster, type ActivityPin } from "./starMapActivityGroups.ts";
 
 /** mapViewConst.py */
@@ -124,26 +124,9 @@ const ZOOM_DIST_REGION = 20000;
 const ZOOM_DIST_UNIVERSE = 10000;
 /** mapFilterConst.py NEUTRAL_COLOR, BASE11_COLORRANGE; eveColor.py's faction colours (#AARRGGBB, or #RRGGBB). */
 const NEUTRAL: [number, number, number] = [0.5, 0.5, 0.5];
-const BASE11: [number, number, number][] = [
-  [0.0, 0.40784313725490196, 0.21568627450980393], [0.10196078431372549, 0.596078431372549, 0.3137254901960784],
-  [0.4, 0.7411764705882353, 0.38823529411764707], [1.0, 0.20000000000000007, 0.3842424242424244],
-  [0.6509803921568628, 0.8509803921568627, 0.41568627450980394], [0.9, 0.3876136363636364, 0.36000000000000004],
-  [0.8509803921568627, 0.9372549019607843, 0.5450980392156862], [0.9568627450980393, 0.42745098039215684, 0.2627450980392157],
-  [0.9921568627450981, 0.6823529411764706, 0.3803921568627451], [0.996078431372549, 0.8784313725490196, 0.5450980392156862],
-  [1.0, 1.0, 0.7490196078431373],
-];
 const rgb = (hex: string): [number, number, number] => [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
-/** fwwarzone/client/dashboard/const.py FACTION_ID_TO_COLOR (appConst faction IDs). */
-const FACTION_COLOR: Record<number, [number, number, number]> = {
-  500001: rgb("00ACD1"), // Caldari State, CALDARI_BLUE
-  500004: rgb("40AA5E"), // Gallente Federation, GALLENTE_GREEN
-  500002: rgb("FE3743"), // Minmatar Republic, MINMATAR_RED
-  500003: rgb("E7B815"), // Amarr Empire, AMARR_GOLD
-  500011: rgb("FFE1B0"), // Angel Cartel, ANGEL_COLOR
-  500010: rgb("E54500"), // Guristas Pirates, GURISTAS_COLOR
-  500006: rgb("D3D0AD"), // CONCORD Assembly, CONCORD_COLOR
-};
 /** mapViewConst STAR_SIZE_AFFECTED x mapFilterConst STAR_SIZE_FACTOR_STANDARD; STAR_SIZE_UNIMPORTANT. */
+export { starColour };
 const STAR_SIZE_FACTION = 60 * 0.5, STAR_SIZE_UNIMPORTANT = 8;
 const ORE_PROJECTED = rgb("305665");
 const ORE_PRECISE = rgb("58a7bf");
@@ -159,10 +142,6 @@ const BASE5_COLORRANGE: readonly (readonly [number, number, number])[] = [
   [0.996078431372549, 0.6, 0.1607843137254902], [0.8509803921568627, 0.37254901960784315, 0.054901960784313725],
   [0.9, 0.3058823529411765, 0.0235294117647059],
 ];
-export function starColour(factionID: number): [number, number, number] {
-  if (!factionID) return NEUTRAL;
-  return FACTION_COLOR[factionID] ?? BASE11[factionID % 11]!;
-}
 /** WorldPosToMapPos, then into three's handedness (EVE's z mirrored). */
 export function mapPosition(x: number, y: number, z: number): THREE.Vector3 {
   return new THREE.Vector3(-x * UNIVERSE_SCALE, -y * UNIVERSE_SCALE, -(z * UNIVERSE_SCALE));
