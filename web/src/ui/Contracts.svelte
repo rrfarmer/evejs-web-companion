@@ -179,7 +179,8 @@
     "UI/Contracts/ContractsWindow/Finished", "UI/Contracts/Auction", "UI/Contracts/ContractsWindow/ItemExchange",
     "UI/Contracts/ContractsWindow/Courier", "UI/Common/All", "UI/Common/Contract", "UI/Common/Type", "UI/Common/From", "UI/Common/To",
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
-    "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound"];
+    "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
+    "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -190,13 +191,27 @@
    */
   let myType = $state<number | null>(null);
   let myAction = $state<"both" | "by" | "to">("both");
-  let myStatus = $state<"outstanding" | "inProgress" | "finished">("outstanding");
+  // The Status combo's options (contractPanels.py 246 to 257): Outstanding, In Progress, Finished (GetContractListForOwner with
+  // conStatusFinished) and Requires Attention (conStatusRequiresAttention -1: contracts.GetMyExpiredContractList's mySelf);
+  // Bid On By (conStatusBidOnBy, GetMyBids) is not built.
+  let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention">("outstanding");
   const myRows = $derived.by(() => {
     const rows = myStatus === "outstanding"
       ? [...(myAction !== "by" ? $contracts.assigned : []), ...(myAction !== "to" ? $contracts.outstanding : [])]
-      : myStatus === "inProgress" ? $contracts.accepted : $contracts.expired;
+      : myStatus === "inProgress" ? $contracts.accepted : myStatus === "attention" ? $contracts.expired : $contracts.finished;
     return myType === null ? rows : rows.filter((r) => r.type === myType);
   });
+  /**
+   * _GetListEntry's Requires Attention columns (contractPanels.py 374 to 384): the coloured status, then in red Overdue for
+   * a contract the pilot accepted, else the time left of an unexpired auction, else UI/Contracts/Util/ContractExpired.
+   */
+  function attentionTimeLeft(row: ContractRow): string {
+    const me = $station.online?.characterID ?? -1;
+    if (row.acceptorID === me) return titleWord("UI/Journal/JournalWindow/Contracts/Overdue") || "Overdue";
+    const left = row.dateExpired === null ? 0 : Number(row.dateExpired / 10000n - 11644473600000n) - Date.now();
+    if (row.type === 2 && left > 0) return timeLeft(row.dateExpired);
+    return titleWord("UI/Contracts/Util/ContractExpired") || "Expired";
+  }
   /** The time left to a date as the scroll's Time Left column has it (days and hours; hours and minutes under a day). */
   function timeLeft(filetime: bigint | null): string {
     if (filetime === null) return "—";
@@ -2050,7 +2065,7 @@
       {#each startEntries as e (e.view)}
         <div class="con-start-entry">
           <img alt="" src={`/client-res/ui/texture/windowicons/${e.icon}.png`} />
-          <button type="button" class="con-start-head" onclick={() => { chosenTab = "mine"; chosenMineView = e.view; }}>{e.header}</button>
+          <button type="button" class="con-start-head" onclick={() => { chosenTab = "mine"; chosenMineView = e.view; if (e.icon === "warning") myStatus = "attention"; }}>{e.header}</button>
           {#if e.text}<p class="con-start-text">{e.text}</p>{/if}
         </div>
       {/each}
@@ -2452,6 +2467,7 @@
           <option value="outstanding">{titleWord("UI/Contracts/ContractEntry/Outstanding") || "Outstanding"}</option>
           <option value="inProgress">{titleWord("UI/Contracts/ContractsWindow/InProgress") || "In Progress"}</option>
           <option value="finished">{titleWord("UI/Contracts/ContractsWindow/Finished") || "Finished"}</option>
+          <option value="attention">{titleWord("UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter") || "Requires Attention"}</option>
         </select>
       </label>
       <button type="button" disabled={busy} onclick={() => void run(() => flow.loadContracts(0))}>{titleWord("UI/Contracts/ContractsWindow/GetContracts") || "Get Contracts"}</button>
@@ -2463,6 +2479,7 @@
           <th>{titleWord("UI/Common/From") || "From"}</th><th>{titleWord("UI/Common/To") || "To"}</th>
           {#if myStatus === "outstanding"}<th>{titleWord("UI/Contracts/ContractsWindow/DateIssued") || "Date Issued"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
           {:else if myStatus === "inProgress"}<th>{titleWord("UI/Contracts/ContractsWindow/DateAccepted") || "Date Accepted"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
+          {:else if myStatus === "attention"}<th>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}</th><th>{titleWord("UI/Contracts/ContractsWindow/TimeLeft") || "Time Left"}</th>
           {:else}<th>{titleWord("UI/Contracts/ContractsWindow/Status") || "Status"}</th><th>{titleWord("UI/Contracts/ContractsWindow/DateCompleted") || "Date Completed"}</th>{/if}
         </tr></thead>
         <tbody>
@@ -2473,6 +2490,7 @@
               <td>{row.assigneeID ? personName(row.assigneeID) : row.acceptorID ? personName(row.acceptorID) : "—"}</td>
               {#if myStatus === "outstanding"}<td>{dateText(row.dateIssued)}</td><td>{timeLeft(row.dateExpired)}</td>
               {:else if myStatus === "inProgress"}<td>{dateText(row.dateAccepted)}</td><td>{timeLeft(row.dateExpired)}</td>
+              {:else if myStatus === "attention"}<td>{contractStatusLabel(row.status)}</td><td data-contract-attention-left style="color: red">{attentionTimeLeft(row)}</td>
               {:else}<td>{contractStatusLabel(row.status)}</td><td>{dateText(row.dateCompleted)}</td>{/if}
             </tr>
           {:else}

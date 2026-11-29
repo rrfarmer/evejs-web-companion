@@ -7130,6 +7130,7 @@ const ASSIGNED_CONTRACT_LIMIT = 50;
 /** appConst.py conStatusOutstanding and conStatusInProgress; contractPanels.py RESULTS_PER_PAGE. */
 const CONTRACT_STATUS_OUTSTANDING = 0;
 const CONTRACT_STATUS_IN_PROGRESS = 1;
+const CONTRACT_STATUS_FINISHED = 4;
 const OWN_CONTRACTS_PER_PAGE = 100;
 
 /** One field of a contract's row, in either of the forms a row comes in; undefined for what is not a row. */
@@ -7249,7 +7250,7 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
     [held.characterID, status, null, null], { num: OWN_CONTRACTS_PER_PAGE, startContractID: null },
   );
   try {
-    const [browse, first, second, expired, summary] = await Promise.allSettled([
+    const [browse, first, second, expired, summary, finished] = await Promise.allSettled([
       // ⚠ KWARGS-ONLY: no positional args at all, or the filters are dropped.
       heldTopLevelCall(held, req.webSessionID, "contractProxy", "SearchContracts", [], {
         contractType: CONTRACT_TYPE_COURIER,
@@ -7270,10 +7271,12 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
       heldTopLevelCall(
         held, req.webSessionID, "contractProxy", "GetLoginInfo", [], null,
       ),
+      // My Contracts' Finished view (contractPanels._GetContractsToShow: GetContractListForOwner with conStatusFinished 4).
+      ownersWith(CONTRACT_STATUS_FINISHED),
     ]);
 
     const [outstanding, accepted] = asTheClient ? ownContractsSettled(Number(held.characterID), first, second) : [first, second];
-    const settled = [browse, outstanding, accepted, expired, summary];
+    const settled = [browse, outstanding, accepted, expired, summary, finished];
     for (const entry of settled) {
       if (entry.status === "rejected" && entry.reason && entry.reason.code === "SESSION_NOT_FOUND") {
         next(entry.reason);
@@ -7330,6 +7333,7 @@ app.get("/api/bridge/contracts", requireAuth, async (req, res, next) => {
       outstanding: { result: valueOf(outstanding), error: codeOf(outstanding) },
       accepted: { result: valueOf(accepted), error: codeOf(accepted) },
       expired: { result: valueOf(expired), error: codeOf(expired) },
+      finished: { result: valueOf(finished), error: codeOf(finished) },
       summary: { result: valueOf(summary), error: codeOf(summary) },
       // Full GetContract bundles, one per contract assigned to this character.
       // `numAssigned` is the count BEFORE the fan-out limit, so the panel can

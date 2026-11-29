@@ -1396,6 +1396,7 @@ export interface RawContractReads {
   readonly outstanding: RawContractRead;
   readonly accepted: RawContractRead;
   readonly expired: RawContractRead;
+  readonly finished: RawContractRead;
   readonly summary: RawContractRead;
   readonly assigned: RawAssignedContracts;
   /**
@@ -1441,6 +1442,7 @@ export async function loadContracts(
     outstanding: asContractRead(data.outstanding),
     accepted: asContractRead(data.accepted),
     expired: asContractRead(data.expired),
+    finished: asContractRead(data.finished),
     summary: asContractRead(data.summary),
     assigned: asAssignedContracts(data.assigned),
     worldHasNoContracts: data.worldHasNoContracts === true,

@@ -1326,6 +1326,8 @@ export interface ContractsState {
   readonly outstanding: readonly ContractRow[];
   readonly accepted: readonly ContractRow[];
   readonly expired: readonly ContractRow[];
+  /** My Contracts' Finished view (GetContractListForOwner with conStatusFinished); `expired` is its Requires Attention view. */
+  readonly finished: readonly ContractRow[];
   /**
    * Contracts SOMEONE ELSE reserved for this character (or their corp, or
    * their alliance) and that are still waiting to be taken on.

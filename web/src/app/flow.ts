@@ -27925,6 +27925,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const outstanding = decodeContractList(reads.outstanding.result);
     const accepted = decodeContractList(reads.accepted.result);
     const expired = decodeContractList(reads.expired.result);
+    const finished = decodeContractList(reads.finished.result);
     // Each assigned contract arrives as a full GetContract BUNDLE, not a list
     // row — the panel only needs the row, but the detail decoder is what reads
     // that bundle's packed shape correctly.
@@ -27942,6 +27943,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       outstanding,
       accepted,
       expired,
+      finished,
       assigned,
       // The BFF's count, not this list's length: the two differ exactly when
       // the fan-out was cut short, which is the one case worth saying out loud.

@@ -524,6 +524,8 @@ export type FeedEvent =
       readonly outstanding: readonly ContractRow[];
       readonly accepted: readonly ContractRow[];
       readonly expired: readonly ContractRow[];
+      /** GetContractListForOwner(characterID, conStatusFinished): My Contracts' Finished view. */
+      readonly finished: readonly ContractRow[];
       // Contracts someone else reserved for this character. They appear in NO
       // other list -- not the browse (public only), not `outstanding` (what you
       // issued), not `accepted` (what you took on) -- so without these the
