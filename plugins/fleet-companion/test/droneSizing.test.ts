@@ -596,3 +596,50 @@ test("sizeSwitchVerdict: heavies on a battleship with small rats on grid swap fo
   });
   assert.equal(alone?.switch, false, "battleships alone: the heavies stay");
 });
+
+// ── bigger drones wait for the small rats ────────────────────────────────────
+//
+// The live case (2026-11-29): a kill order of cruisers and scrambling frigates.
+// Lights went up to mediums for a cruiser, back down to lights when a frigate
+// was called 40 s later, and up again after it died.
+
+const LIGHTS_OUT = [2454, 2454, 2454, 2454, 2454];
+const UP_BASE = {
+  ...SWITCH_BASE,
+  bay: bay([22, 2183, 5]),
+  limits: MYRMIDON,
+  flightTypeIDs: LIGHTS_OUT,
+  target: CRUISER,
+  remainingEhp: 1_000_000,
+  bigDrones: "never" as const,
+};
+
+test("sizeSwitchVerdict: lights on a long cruiser go up to mediums with no small rats left", () => {
+  assert.equal(sizeSwitchVerdict(UP_BASE)?.switch, true);
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [] })?.switch, true);
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [CRUISER, BATTLESHIP] })?.switch, true);
+});
+
+test("sizeSwitchVerdict: lights stay out while a frigate the mediums would miss is on grid", () => {
+  const verdict = sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [CRUISER, FRIGATE] });
+  assert.equal(verdict?.switch, false);
+  assert.match(verdict?.why ?? "", /smaller rats/);
+});
+
+test("sizeSwitchVerdict: a hostile that cannot be judged holds the move up too", () => {
+  const unknown: TargetFacts = { ...FRIGATE, signatureRadius: null };
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [unknown] })?.switch, false);
+});
+
+test("sizeSwitchVerdict: small rats on grid never hold the move down", () => {
+  const verdict = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay([21, 2454, 5]),
+    limits: MYRMIDON,
+    flightTypeIDs: [2183, 2183, 2183, 2183, 2183],
+    target: FRIGATE,
+    bigDrones: "never",
+    otherHostiles: [FRIGATE, CRUISER],
+  });
+  assert.equal(verdict?.switch, true);
+});

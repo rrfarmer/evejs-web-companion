@@ -11433,6 +11433,58 @@ test("sizing: once they are home, the lights go out against the same target", ()
   });
 });
 
+// --- bigger drones wait for the small rats -----------------------------------
+//
+// Seen live 2026-11-29: lights went up to mediums for a called cruiser, came
+// back down when a scrambling frigate was called, and went up again after it.
+
+const SZ_MEDIUM_TYPE = 2183;
+const SZ_MEDIUM_STACK = 810003;
+const SZ_LIGHT_OUT = [710011, 710012, 710013, 710014, 710015];
+const SZ_MIXED_FACTS = new Map<number, DroneFacts>([
+  ...SZ_FACTS,
+  [SZ_MEDIUM_TYPE, {
+    typeID: SZ_MEDIUM_TYPE, shotDamage: { em: 0, thermal: 24, kinetic: 0, explosive: 0 }, cycleSeconds: 4,
+    optimalM: 3000, falloffM: 3000, trackingSpeed: 0.58, optimalSigRadius: 125, maxVelocityMs: 1680,
+    cruiseSpeedMs: 440, chaseM: 0, orbitRadiusM: 1000, bandwidthMbit: 10, stationary: false,
+  }],
+]);
+
+/** Lights out on a called, slow cruiser (the TYPE_BATTLESHIP slot, regrouped), and the frigate too when `withFrigate`. */
+function lightsOnCruiser(withFrigate: boolean): FleetCompanionObservation {
+  const grid = battleshipGrid(withFrigate) as unknown as { entities: unknown[] };
+  const lights = SZ_LIGHT_OUT.map((itemID) => ({
+    itemID, typeID: SZ_LIGHT_TYPE, kind: "drone", isSelf: false,
+    position: { x: 9_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, radius: 0, mode: null,
+  }));
+  return sizingObs({
+    snapshot: { ...grid, entities: [...grid.entities, ...lights] } as unknown as SpaceSnapshot,
+    fleetTargetTags: new Map([[FF_BATTLESHIP, "A"]]),
+    lockedTargetIDs: [FF_BATTLESHIP],
+    myDroneIDs: SZ_LIGHT_OUT,
+    combatDroneIDs: SZ_LIGHT_OUT,
+    combatDroneBayItemIDs: [SZ_MEDIUM_STACK],
+    combatDroneStacks: [{ itemID: SZ_MEDIUM_STACK, typeID: SZ_MEDIUM_TYPE, quantity: 5 }],
+    droneFactsByTypeID: SZ_MIXED_FACTS,
+    droneLimits: { bandwidthMbit: 100, maxActive: 5 },
+    targetGroupNames: { [TYPE_FRIGATE]: "Asteroid Serpentis Frigate", [TYPE_BATTLESHIP]: "Deadspace Serpentis Cruiser" },
+    signatureByTypeID: { [TYPE_FRIGATE]: 35, [TYPE_BATTLESHIP]: 150 },
+    hitPointsByTypeID: { [TYPE_BATTLESHIP]: { shield: 200_000, armor: 200_000, hull: 200_000 } },
+  });
+}
+
+test("sizing: lights on a long cruiser go up to mediums once no frigate is left", () => {
+  const decision = decideCompanionAction(REQUEST, lightsOnCruiser(false), freshLadderMemory(), 1_000_000);
+  assert.deepEqual(decision.action, { kind: "recallDrones", droneIDs: SZ_LIGHT_OUT });
+  assert.match(decision.why, /bigger drones/);
+});
+
+test("sizing: lights on a long cruiser stay out while a frigate is still on grid", () => {
+  const decision = decideCompanionAction(REQUEST, lightsOnCruiser(true), freshLadderMemory(), 1_000_000);
+  assert.notEqual(decision.action.kind, "recallDrones");
+  assert.equal(decision.memory.droneSizeSwitchAtMs, freshLadderMemory().droneSizeSwitchAtMs);
+});
+
 // --- drone assist modules: the tracking link ---------------------------------
 
 const TRACKING_LINK = 920001;

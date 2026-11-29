@@ -855,6 +855,35 @@ export interface SwitchQuestion {
   readonly nowMs: number;
   /** The battleship rule for this target and grid; omitted = "allowed". */
   readonly bigDrones?: BigDroneRule;
+  /**
+   * Every OTHER hostile on grid, sized like `target`. A move to bigger drones
+   * waits while the flight out hits any of these harder than the bigger flight
+   * would (see "BIGGER DRONES WAIT FOR THE SMALL RATS"). Omitted = none known.
+   */
+  readonly otherHostiles?: readonly TargetFacts[];
+}
+
+/**
+ * Applied dps of the flight a plan would launch from `pool` on `target`, or
+ * null when a drone's type or the target cannot be judged.
+ */
+function planDpsOn(
+  plan: LaunchPlan,
+  pool: readonly BayStack[],
+  facts: ReadonlyMap<number, DroneFacts>,
+  target: TargetFacts,
+): number | null {
+  let total = 0;
+  for (const stack of plan.stacks) {
+    const typeID = pool.find((row) => row.itemID === stack.itemID)?.typeID;
+    const f = typeID === undefined ? undefined : facts.get(typeID);
+    const dps = f === undefined ? null : expectedAppliedDps(f, target);
+    if (dps === null) {
+      return null;
+    }
+    total += stack.quantity * dps;
+  }
+  return total;
 }
 
 /**
@@ -927,6 +956,30 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
   if (primary.bandwidthMbit === flightBandwidth) {
     return { switch: false, why: "These drones are the right size for this target." };
   }
+  // ⚠ BIGGER DRONES WAIT FOR THE SMALL RATS. The fight an up-switch pays for
+  // is not this one target: the called target changes as the kill order goes
+  // on, and a flight sized up for a cruiser is sized back down the moment a
+  // frigate is called, which cost two companions ~20 s of drones in transit per
+  // minute in one live site (2026-11-29). So "up" is only considered once the
+  // flight out is no better than the bigger one against every other hostile on
+  // grid: keep the size that suits the small ships, which are the ones to kill
+  // first (EVE University, "Drone mechanics"). One that cannot be judged holds
+  // it too, as an unknown EHP does in `shouldSwitch`. "Down" is never held: a
+  // flight that misses its target keeps missing.
+  const direction = primary.bandwidthMbit < flightBandwidth ? "down" : "up";
+  if (direction === "up" && (q.otherHostiles?.length ?? 0) > 0) {
+    for (const other of q.otherHostiles ?? []) {
+      let flightDps: number | null = 0;
+      for (const f of flight) {
+        const dps = expectedAppliedDps(f, other);
+        flightDps = dps === null || flightDps === null ? null : flightDps + dps;
+      }
+      const biggerDps = planDpsOn(best, pool, q.facts, other);
+      if (flightDps === null || biggerDps === null || flightDps > biggerDps) {
+        return { switch: false, why: "Keeping the smaller drones, there are smaller rats still to kill." };
+      }
+    }
+  }
   const moving = flight.filter((f) => !f.stationary).map((f) => f.maxVelocityMs);
   const switchCostS = switchCostSeconds({
     distanceM: q.target.distanceFromShipM ?? 0,
@@ -936,7 +989,7 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
   return shouldSwitch({
     currentDps,
     bestDps: best.expectedDps,
-    direction: primary.bandwidthMbit < flightBandwidth ? "down" : "up",
+    direction,
     remainingEhp: q.remainingEhp,
     switchCostS,
     lastSwitchAtMs: q.lastSwitchAtMs,
