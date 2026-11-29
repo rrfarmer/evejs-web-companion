@@ -1028,6 +1028,8 @@
     chosenActivity = job.activity;
     chosenFacilityID = job.facilityID;
     chosenRuns = Math.max(1, job.runs);
+    // RecreateJob's licensedRuns: a copying job's runs per copy, within the blueprint's own limit.
+    if (job.activity === "copying" && job.licensedRuns > 0) chosenLicensedRuns = Math.min(job.licensedRuns, mostLicensedRuns(blueprint));
     if (job.productTypeID) chosenProductTypeID = job.productTypeID;
   }
   /** UpdateDeliverButtons: Deliver All Jobs shows while a listed job is ready, Deliver Selected while a selected one is. */

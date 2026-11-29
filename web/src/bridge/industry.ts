@@ -353,6 +353,8 @@ export function decodeJob(row: JsonValue): IndustryJobRow | null {
     facilityID: toNumber(readKeyVal(row, "facilityID")),
     solarSystemID: toNumber(readKeyVal(row, "solarSystemID")),
     runs: toNumber(readKeyVal(row, "runs")),
+    // The runs each copy of a copying job gets (industry.Job licensedRuns), nought for the other activities.
+    licensedRuns: toNumber(readKeyVal(row, "licensedRuns")),
     successfulRuns: toNumber(readKeyVal(row, "successfulRuns")),
     outputLocationID: toNumber(readKeyVal(row, "outputLocationID")),
     outputFlagID: toNumber(readKeyVal(row, "outputFlagID")),

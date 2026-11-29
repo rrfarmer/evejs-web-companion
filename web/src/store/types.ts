@@ -668,6 +668,8 @@ export interface IndustryJobRow {
   /** The solar system the job is in, which the client sends back with a delivery or a stop. Nought where the row has none. */
   readonly solarSystemID: number;
   readonly runs: number;
+  /** A copying job's runs per copy (licensedRuns); nought for the other activities. */
+  readonly licensedRuns: number;
   readonly successfulRuns: number;
   /** Where the job's output goes (the facility itself for its hangar), and its flag; nought where the row has none. */
   readonly outputLocationID: number;
