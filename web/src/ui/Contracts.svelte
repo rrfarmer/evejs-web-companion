@@ -1184,7 +1184,7 @@
    * offered-to-you list (the page's own accept flow holds the id); Close closes the details. The others are drawn and not
    * yet wired (disabled). isContractMgr is false: the page is not told the session's corporation roles.
    */
-  const CONTRACT_BUTTON_WORDS = Object.values(CONTRACT_BUTTON_LABELS).map((entry) => entry.label);
+  const CONTRACT_BUTTON_WORDS = [...Object.values(CONTRACT_BUTTON_LABELS).map((entry) => entry.label), "UI/Contracts/ContractsService/ConfirmFailLoseCollateral"];
   $effect(() => { flow.requestWords(CONTRACT_BUTTON_WORDS); });
   let buttonClock = $state(Date.now());
   $effect(() => { const timer = setInterval(() => { buttonClock = Date.now(); }, 30_000); return () => clearInterval(timer); });
@@ -1199,11 +1199,64 @@
       isContractMgr: false,
     }, wallclockFiletime(buttonClock));
   });
+  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail"]);
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
     else if (which === "delete") void deleteAsTheClientAsks();
     else if (which === "reject") void rejectAsTheClientAsks();
+    else if (which === "complete") void completeAsTheClientAsks();
+    else if (which === "fail") void failAsTheClientAsks();
+  }
+  /**
+   * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
+   * CompleteContract(contractID, conStatusFinished), then ConCourierContractDelivered whatever it answered (the client
+   * shows it after the call), and the window read again.
+   */
+  async function completeAsTheClientAsks(): Promise<void> {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const contractID = detail.contract.contractID;
+    if (!(await flow.askClientDialogWith("ConConfirmComplete", {}, "Complete this contract?", true).catch(() => false))) return;
+    let done = false;
+    await run(async () => { done = await flow.endContract(contractID, 4); });
+    flow.sayDialog("ConCourierContractDelivered", null, "The contract has been delivered.");
+    if (!done && !error) error = "The contract was not completed.";
+  }
+  /**
+   * contracts.ContractsSvc.FailContract: for the acceptor (the pilot or its corporation) ConConfirmFailContractAcceptor
+   * with collateral (ConfirmFailLoseCollateral of the collateral, FmtISKWithDescription); for the issuer
+   * ConConfirmFailContractIssuerOverdue with timeoverdue (how long past dateAccepted + numDays days) while in progress and
+   * overdue, else ConConfirmFailContractIssuerFinishedAcceptor, each with acceptor (the acceptor's owner name);
+   * contractname (GetContractTitle) in every one; YESNO, not suppressible; then CompleteContract(contractID, conStatusFailed).
+   */
+  async function failAsTheClientAsks(): Promise<void> {
+    const detail = $contracts.detail;
+    if (!detail || detail.contract.contractID <= 0) return;
+    const c = detail.contract;
+    const online = $station.online;
+    const values: Record<string, string | number> = { contractname: contractTitle(c, detail.items, titleWord) };
+    let dialog: string;
+    if (c.acceptorID === online?.characterID || c.acceptorID === online?.corporationID) {
+      dialog = "ConConfirmFailContractAcceptor";
+      values.collateral = listWord("UI/Contracts/ContractsService/ConfirmFailLoseCollateral", iskWithDescription(c.collateral), { numISK: iskWithDescription(c.collateral) });
+    } else {
+      const overdueFt = (c.dateAccepted ?? 0n) + 864_000_000_000n * BigInt(c.numDays);
+      const nowFt = wallclockFiletime();
+      if (nowFt > overdueFt && c.status === 1) {
+        dialog = "ConConfirmFailContractIssuerOverdue";
+        values.timeoverdue = spanText(Number((nowFt - overdueFt) / 10000n));
+      } else {
+        dialog = "ConConfirmFailContractIssuerFinishedAcceptor";
+      }
+      if (c.acceptorID) {
+        flow.requestNames([{ kind: "owner", id: c.acceptorID }]);
+        await new Promise((done) => setTimeout(done, 300));
+      }
+      values.acceptor = c.acceptorID ? ownerName(c.acceptorID) : "";
+    }
+    if (!(await flow.askClientDialogWith(dialog, values, "Fail this contract?").catch(() => false))) return;
+    await run(async () => { if (!(await flow.endContract(c.contractID, 7))) throw new Error("The contract was not failed."); });
   }
   /**
    * contracts.ContractsSvc.RejectContract: ConConfirmRejectContract where the contract is assigned to the pilot,
@@ -1220,7 +1273,7 @@
       : c.assigneeID === online?.corporationID ? "ConConfirmRejectContractCorp"
       : online?.allianceID && c.assigneeID === online.allianceID ? "ConConfirmRejectContractAlliance" : null;
     if (!dialog) {
-      void flow.askClientDialogWith("ConNotYourContract", {}, "This contract is not yours to reject.").catch(() => false);
+      flow.sayDialog("ConNotYourContract", null, "This contract is not yours to reject.");
       return;
     }
     const issuerID = c.forCorp ? c.issuerCorpID : c.issuerID;
@@ -2181,8 +2234,8 @@
             data-contract-button={which}
             data-contract-accept={which === "accept" ? "" : undefined}
             style="min-width: 84px"
-            disabled={which === "close" || which === "delete" || which === "reject" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
-            title={which === "close" || which === "accept" || which === "delete" || which === "reject" ? undefined : "Not yet available here"}
+            disabled={which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : WIRED_BUTTONS.has(which) ? busy : true}
+            title={which === "accept" || WIRED_BUTTONS.has(which) ? undefined : "Not yet available here"}
             onclick={() => pressContractButton(which)}
           >
             {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}
