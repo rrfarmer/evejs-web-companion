@@ -11109,12 +11109,87 @@ test("sizing: a called frigate gets the light drones, five of them, and not the 
   assert.match(decision.why, /hit this target hardest/);
 });
 
-test("sizing: an unread hull limit falls back to the whole combat bay", () => {
+test("sizing: an unread hull limit falls back to the whole combat bay, heavies kept in for a frigate", () => {
   const decision = decideCompanionAction(REQUEST, sizingObs({ droneLimits: null }));
   assert.deepEqual(decision.action, {
     kind: "launchDrones",
-    droneItemIDs: [SZ_LIGHT_STACK, SZ_HEAVY_STACK],
+    droneItemIDs: [SZ_LIGHT_STACK],
   });
+});
+
+// --- heavies are for battleships ---------------------------------------------
+//
+// Seen live 2026-11-29: companions put Ogres on a rat that was not a battleship.
+// The ship GROUP name (`targetGroupNames`) decides, never the dps.
+
+const SZ_GROUPS = {
+  [TYPE_FRIGATE]: "Asteroid Serpentis Frigate",
+  [TYPE_BATTLESHIP]: "Asteroid Serpentis Battleship",
+};
+
+/** A slow battleship called by tag at 10 km, and the frigate too when `withFrigate`. */
+function battleshipGrid(withFrigate: boolean): SpaceSnapshot {
+  const grid = sizingGrid() as unknown as { entities: unknown[] };
+  const [self, frigate] = grid.entities;
+  const battleship = {
+    itemID: FF_BATTLESHIP, typeID: TYPE_BATTLESHIP, kind: "ship", isSelf: false, isNpc: true, npcEntityType: "npc",
+    position: { x: 10_000, y: 0, z: 0 }, velocity: { x: 0, y: 100, z: 0 }, radius: 0, mode: null,
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+  };
+  return { ...grid, entities: withFrigate ? [self, battleship, frigate] : [self, battleship] } as unknown as SpaceSnapshot;
+}
+
+function battleshipObs(withFrigate: boolean, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return sizingObs({
+    snapshot: battleshipGrid(withFrigate),
+    fleetTargetTags: new Map([[FF_BATTLESHIP, "A"]]),
+    targetGroupNames: SZ_GROUPS,
+    signatureByTypeID: { [TYPE_FRIGATE]: 35, [TYPE_BATTLESHIP]: 400 },
+    hitPointsByTypeID: { [TYPE_BATTLESHIP]: { shield: 9000, armor: 9000, hull: 9000 } },
+    ...overrides,
+  });
+}
+
+test("sizing: a frigate with only heavies aboard gets no drones at all", () => {
+  const decision = decideCompanionAction(REQUEST, sizingObs({
+    targetGroupNames: SZ_GROUPS,
+    droneBayItemIDs: [SZ_HEAVY_STACK],
+    combatDroneBayItemIDs: [SZ_HEAVY_STACK],
+    combatDroneStacks: [{ itemID: SZ_HEAVY_STACK, typeID: SZ_HEAVY_TYPE, quantity: 3 }],
+  }));
+  assert.notEqual(decision.action.kind, "launchDrones");
+});
+
+test("sizing: a battleship with only battleships on grid gets the heavies", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(false));
+  assert.equal(decision.action.kind, "launchDrones");
+  assert.equal((decision.action as { droneItemIDs: number[] }).droneItemIDs[0], SZ_HEAVY_STACK);
+});
+
+test("sizing: a battleship with a frigate on grid gets the lights", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(true));
+  assert.deepEqual(decision.action, {
+    kind: "launchDrones",
+    droneItemIDs: [SZ_LIGHT_STACK],
+    quantities: { [SZ_LIGHT_STACK]: 5 },
+  });
+});
+
+test("sizing: a battleship whose group has not resolved does not get the heavies", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(false, { targetGroupNames: null }));
+  assert.equal(decision.action.kind, "launchDrones");
+  assert.ok(!(decision.action as { droneItemIDs: number[] }).droneItemIDs.includes(SZ_HEAVY_STACK));
+});
+
+test("sizing: heavies out on a frigate come home even with nothing else aboard", () => {
+  const decision = decideCompanionAction(
+    REQUEST,
+    { ...heaviesOut(), targetGroupNames: SZ_GROUPS, combatDroneBayItemIDs: [], combatDroneStacks: [] },
+    freshLadderMemory(),
+    1_000_000,
+  );
+  assert.deepEqual(decision.action, { kind: "recallDrones", droneIDs: SZ_HEAVY_OUT });
+  assert.match(decision.why, /too slow to save/);
 });
 
 test("sizing: an unread target signature falls back to the whole combat bay", () => {
