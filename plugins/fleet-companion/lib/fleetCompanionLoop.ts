@@ -64,9 +64,13 @@ import { decidePropulsionModule, type PropulsionInputs, type PropulsionModule } 
 import type { SpaceEntity, SpaceSnapshot } from "../../../web/src/plugin-api/blocks.ts";
 import { createCompanionRecorder } from "./companionLog.ts";
 import {
+  bigDroneRule,
+  isBattleshipOrLargerGroup,
   sizedLaunch,
   sizeSwitchVerdict,
+  stacksAllowedBy,
   type BayStack,
+  type BigDroneRule,
   type DroneFacts,
   type ShipLimits,
   type TargetFacts,
@@ -10301,22 +10305,36 @@ function sizingTargetFacts(
  * is one on grid, otherwise every hostile NPC on it -- the launch that happens
  * before anybody calls anything is still a choice of which drones go out.
  */
-function sizingTargets(
+function sizingTargetEntities(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
-): readonly TargetFacts[] {
+): readonly SpaceEntity[] {
   const snapshot = obs.snapshot ?? null;
   if (snapshot === null) {
     return [];
   }
-  const measurement = measureSpace(snapshot);
   const called = calledCombatTargetID(request, obs, memory);
   const target = called === null ? null : entityOnGrid(called, snapshot.entities);
   if (target !== null) {
-    return [sizingTargetFacts(target, obs, measurement)];
+    return [target];
   }
-  return snapshot.entities.filter(isHostile).map((entity) => sizingTargetFacts(entity, obs, measurement));
+  return snapshot.entities.filter(isHostile);
+}
+
+/**
+ * The battleship rule (droneSizing.ts, "HEAVIES AND SENTRIES ARE FOR
+ * BATTLESHIPS") for these targets on this grid, read off the ship GROUP names
+ * the host resolves for every hostile type (`targetGroupNames`, the same
+ * names the kill order ranks on). A group not resolved yet counts as smaller:
+ * the heavies wait for the answer, they are not sent on a guess.
+ */
+function bigDroneRuleFor(obs: FleetCompanionObservation, targets: readonly SpaceEntity[]): BigDroneRule {
+  const groups = obs.targetGroupNames ?? null;
+  const battleshipOrLarger = (entity: SpaceEntity): boolean | null =>
+    groups === null || entity.typeID === null ? null : isBattleshipOrLargerGroup(groups[entity.typeID]);
+  const hostiles = (obs.snapshot?.entities ?? []).filter(isHostile);
+  return bigDroneRule(targets.map(battleshipOrLarger), hostiles.map(battleshipOrLarger));
 }
 
 /**
@@ -10331,19 +10349,34 @@ function roleLaunch(
   role: CompanionDroneRole,
   bay: readonly number[],
   why: string,
-): { readonly action: FleetCompanionAction; readonly why: string } {
+): { readonly action: FleetCompanionAction; readonly why: string } | null {
   const whole = { action: { kind: "launchDrones", droneItemIDs: bay } as const, why };
   if (role !== "combat") {
     return whole;
   }
+  const facts = obs.droneFactsByTypeID ?? new Map<number, DroneFacts>();
+  const snapshot = obs.snapshot ?? null;
+  const measurement = snapshot === null ? null : measureSpace(snapshot);
+  const targets = sizingTargetEntities(request, obs, memory);
+  const rule = bigDroneRuleFor(obs, targets);
   const plan = sizedLaunch(
     obs.combatDroneStacks ?? null,
-    obs.droneFactsByTypeID ?? new Map(),
+    facts,
     obs.droneLimits ?? null,
-    sizingTargets(request, obs, memory),
+    targets.map((entity) => sizingTargetFacts(entity, obs, measurement)),
+    rule,
   );
   if (plan === null) {
-    return whole;
+    // Not sized: the whole bay, as before, minus what the battleship rule
+    // keeps in. Only stacks whose type is known can be told apart; with
+    // nothing allowed left, nothing goes out.
+    const stacks = obs.combatDroneStacks ?? null;
+    if (stacks === null || rule === "allowed") {
+      return whole;
+    }
+    const allowed = new Set(stacksAllowedBy(stacks, facts, rule).map((stack) => stack.itemID));
+    const kept = bay.filter((itemID) => allowed.has(itemID) || !stacks.some((stack) => stack.itemID === itemID));
+    return kept.length === 0 ? null : { action: { kind: "launchDrones", droneItemIDs: kept }, why };
   }
   const quantities: Record<number, number> = {};
   for (const stack of plan.stacks) {
@@ -10408,6 +10441,7 @@ function decideDroneSizeSwitch(
     remainingEhp: remainingHitPoints(target, obs),
     lastSwitchAtMs: memory.droneSizeSwitchAtMs,
     nowMs,
+    bigDrones: bigDroneRuleFor(obs, [target]),
   });
   if (verdict === null || !verdict.switch) {
     return null;
@@ -10761,6 +10795,10 @@ function decideDrones(
       return nothing;
     }
     const launch = roleLaunch(request, obs, memory, role, bay, DRONE_LAUNCH_WHY[role]);
+    if (launch === null) {
+      // Only heavy or sentry drones aboard, and the rats are too small for them.
+      return nothing;
+    }
     // ⚠ ONCE, THEN WAIT FOR THEM TO SHOW. See `droneLaunch`: a launch the
     // server took and that still reads as nothing out is not mended by sending
     // it again on every tick, and doing so starves every rung below this one.
