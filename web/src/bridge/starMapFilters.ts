@@ -86,6 +86,8 @@ export const MAP_COLOR_MODES = {
   insurgency: { label: "UI/PirateInsurgencies/dashboardCaption", fallback: "Insurgencies", group: null },
   corruption: { label: "UI/Map/MapPallet/corruption", fallback: "Corruption", group: null },
   suppression: { label: "UI/Map/MapPallet/suppression", fallback: "Suppression", group: null },
+  // MapFilterDynamicBounty (STARMODE_DYNAMIC_BOUNTY): dynamicResourceCacheMgr.GetDBSMapData against its settings
+  bounty: { label: "UI/Map/MapPallet/cbDynamicBounty", fallback: "Dynamic Bounty", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -455,6 +457,40 @@ for (const [mode, colors] of [["corruption", CORRUPTION_COLORRANGE], ["suppressi
   ENTRY_LEGENDS[mode] = [5, 4, 3, 2, 1].map((stage) => ({ label: "", fallback: String(stage), rgb: colorCurveAt(colors, (stage - 1) / 4) }));
 }
 
+/** agencyConst ESS_LOW, ESS_MEDIUM, ESS_HIGH and ESS_EQUILIBRIUM (Color.WHITE) payout colors. */
+const ESS_LOW = [0xf8 / 255, 0x16 / 255, 0x22 / 255] as const, ESS_MEDIUM = [1, 0x8a / 255, 0] as const;
+const ESS_HIGH = [0x5c / 255, 0xe0 / 255, 0x3f / 255] as const, ESS_EQUILIBRIUM = [1, 1, 1] as const;
+
+/** eveCommonUtils.lerp_color: start + (end - start) x value / maximum, each channel. */
+function lerpColor(value: number, maximum: number, start: readonly [number, number, number], end: readonly [number, number, number]): [number, number, number] {
+  const t = maximum === 0 ? 0 : value / maximum;
+  return [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, start[2] + (end[2] - start[2]) * t];
+}
+
+/** agencyUtil.GetESSBountyColor. */
+export function essBountyColor(min: number, max: number, eq: number, output: number): [number, number, number] {
+  if (eq <= output && output <= max) return lerpColor(Math.max(output - eq, 0), Math.max(max - eq, 0), ESS_EQUILIBRIUM, ESS_HIGH);
+  if (min <= output && output <= eq / 2) return lerpColor(Math.max(output - eq, 0), Math.max(max - eq, 0), ESS_LOW, ESS_MEDIUM);
+  return lerpColor(output, max, ESS_MEDIUM, ESS_EQUILIBRIUM);
+}
+
+/**
+ * MapFilterDynamicBounty: each system's bounty output against the settings' minOutput, maxOutput and equilibriumValue:
+ * distance = (output - min) / (max - min) clamped to 0..1; size GetStarSizeByDataValue(output, max, min) x distance ^ 3
+ * at or under the equilibrium (^ 0 above); color GetESSBountyColor with its alpha x distance (here the color scaled by it,
+ * the star map drawing no alpha).
+ */
+export function bountyActivities(outputs: ReadonlyMap<number, number>, min: number, max: number, eq: number): StarMapActivity[] {
+  return [...outputs].map(([systemID, output]) => {
+    const distance = Math.min(Math.max(0, (output - min) * 100 / (max - min) / 100), 1);
+    const range = max - min;
+    const base = range ? 2 * (0.2 + ((output - min) / range) * 0.8) : 2 * 0.5;
+    const size = base * distance ** (output <= eq ? 3 : 0);
+    const [r, g, b] = essBountyColor(min, max, eq, output);
+    return { systemID, count: Math.round(output * 1000) / 10, entry: { size, rgb: [r * distance, g * distance, b * distance] as const } };
+  });
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -490,7 +526,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, designationActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, bountyActivities, designationActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25580,6 +25580,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return progress && progress.denominator > 0 ? [{ systemID, count: progress.numerator / progress.denominator }] : [];
       }));
       return { systems: rows.flat(), homeSystemID: null };
+    }
+    // MapFilterDynamicBounty: dynamicResourceCacheMgr.GetDBSMapData (each system's bounty output) and
+    // GetDynamicResourceSettings (minOutput, maxOutput, equilibriumValue)
+    if (mode === "bounty") {
+      const [data, settings] = await Promise.all([
+        bridgeAsk("dynamicResourceCacheMgr", "GetDBSMapData", []),
+        bridgeAsk("dynamicResourceCacheMgr", "GetDynamicResourceSettings", []),
+      ]);
+      const field = (key: string) => Number(unwrapReal(readDictEntry(settings, key)) ?? readDictEntry(settings, key));
+      const min = field("minOutput"), max = field("maxOutput"), eq = field("equilibriumValue");
+      if (![min, max, eq].every(Number.isFinite) || max <= min) throw new Error("EveJS did not answer the dynamic bounty settings.");
+      const outputs = new Map(readDictPairs(data).flatMap(([id, value]) => {
+        const systemID = Number(id), output = Number(unwrapReal(value as JsonValue) ?? value);
+        return Number.isSafeInteger(systemID) && systemID > 0 && Number.isFinite(output) ? [[systemID, output] as const] : [];
+      }));
+      return { systems: bountyActivities(outputs, min, max, eq), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
