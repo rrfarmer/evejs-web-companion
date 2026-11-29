@@ -25,7 +25,7 @@
   // The one WRITE here is taking a contract on. It moves ISK and items and
   // cannot be undone, so it asks first, on a screen that says what changes
   // hands, and the button is dead while the write is in flight.
-  import { getContext, onMount, untrack } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import {
     CONTRACT_STATUS_OUTSTANDING,
     CONTRACT_TYPE_COURIER,
@@ -42,6 +42,13 @@
   import { contractsSearchTarget } from "./contractsSearch.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { showInfo } from "./showInfo.ts";
+  import { showMarketDetails } from "./marketDetails.ts";
+  import { findInPersonalAssets } from "./assetsSearch.ts";
+  import { findInContracts } from "./contractsSearch.ts";
+  import { assetSearchTextForType } from "../bridge/assetSearch.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import { isSessionLost } from "../app/flow.ts";
@@ -742,6 +749,37 @@
     return lists.map((list) => ({ ...list, items: detail.items.filter((item) => item.inCrate === list.inCrate) }))
       .filter((list) => list.items.length > 0);
   });
+  /**
+   * contractsDetailsWnd.GetContractItemMenu: for a ship Simulate Ship Fitting (SimulateShipFromContract with its fitted
+   * children - not here: the page's simulation takes the active ship alone), then GetMenuFromItemIDTypeID(itemID, typeID,
+   * includeMarketDetails=True) - Show Info, View Market Details where the type has a market group, Find in Contracts and
+   * Find Personal Assets where it is published. The single item's InfoIcon (infoIcon.py: Icons/38_16_208.png, 8 right
+   * of the caption) opens its Show Info.
+   */
+  const ITEM_MENU_WORDS = ["UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails",
+    "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/AssetSearch/KeywordTypeExact"];
+  $effect(() => { flow.requestWords(ITEM_MENU_WORDS); });
+  const CONTRACT_INFO_ICON = clientTexture("res:/ui/Texture/Icons/38_16_208.png");
+  const itemMenu = new ContextMenu();
+  onDestroy(() => itemMenu.close());
+  async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
+    event.preventDefault();
+    const x = event.clientX, y = event.clientY, typeID = item.typeID;
+    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    const say = (label: string, own: string) => listWord(label, own);
+    const entries: (ContextEntry | null)[] = [
+      { label: say("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo(item.copy ? { kind: "type", typeID, blueprintCopy: true } : { kind: "type", typeID }) },
+    ];
+    if (facts?.marketGroupID != null) {
+      entries.push({ label: say("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"), path: "UI/Inventory/ItemActions/ViewTypesMarketDetails", run: () => showMarketDetails(typeID) });
+    }
+    if (facts?.published === true) {
+      entries.push({ label: say("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts"), run: () => findInContracts(typeID) });
+      entries.push({ label: say("UI/Inventory/ItemActions/FindPersonalAssets", "Find Personal Assets"),
+        run: () => findInPersonalAssets(assetSearchTextForType(listWord("UI/Inventory/AssetSearch/KeywordTypeExact", ""), itemName(typeID))) });
+    }
+    itemMenu.open(x, y, entries);
+  }
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1519,10 +1557,10 @@
           <h3 data-contract-list={list.inCrate ? "get" : "pay"} style:color={list.color}>{list.title}</h3>
           {#if list.items.length === 1 && !list.forceList}
             {@const item = list.items[0]!}
-            <div class="contract-single" data-contract-item={item.typeID} data-contract-single style="display: flex; gap: 8px; align-items: flex-start">
+            <div class="contract-single" role="group" data-contract-item={item.typeID} data-contract-single style="display: flex; gap: 8px; align-items: flex-start" oncontextmenu={(e) => void openItemMenu(e, item)}>
               {#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" />{/if}
               <div>
-                <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b></p>
+                <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b><button type="button" class="contract-info" data-contract-info aria-label={listWord("UI/Commands/ShowInfo", "Show Info")} style="margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle" onclick={() => showInfo(item.copy ? { kind: "type", typeID: item.typeID, blueprintCopy: true } : { kind: "type", typeID: item.typeID })}><img src={CONTRACT_INFO_ICON} width="16" height="16" alt="" /></button></p>
                 <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
                 <p data-contract-details>{itemDetails(item, contractFinished)}</p>
               </div>
@@ -1540,7 +1578,7 @@
                 </thead>
                 <tbody>
                   {#each list.items as item, index (`${item.typeID}-${index}`)}
-                    <tr>
+                    <tr oncontextmenu={(e) => void openItemMenu(e, item)}>
                       <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
                       <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
                       <td>{groupNameOf(item.typeID)}</td>
