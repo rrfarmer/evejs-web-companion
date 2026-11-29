@@ -48,7 +48,7 @@ test("an advertised fleet is applied to, and the id is remembered", () => {
 });
 
 test("an apply still in flight waits — it does not apply twice", () => {
-  const out = decideFleetJoin(reads({ ads: [ad(7, OP)] }), { appliedTo: 7, acceptAttempts: 0 });
+  const out = decideFleetJoin(reads({ ads: [ad(7, OP)] }), { appliedTo: 7, acceptAttempts: 0, joined: false });
   assert.deepEqual(out.action, { kind: "wait" });
   assert.equal(out.state, "joining");
 });
@@ -58,7 +58,7 @@ test("APPLYING IS NOT JOINING: an invited answer is accepted, naming the fleet",
   // the applicant; membership happens only when the client accepts it.
   const out = decideFleetJoin(
     reads({ application: { fleetID: 7, outcome: "invited" } }),
-    { appliedTo: 7, acceptAttempts: 0 },
+    { appliedTo: 7, acceptAttempts: 0, joined: false },
   );
   assert.deepEqual(out.action, { kind: "accept", fleetID: 7 });
   assert.equal(out.memory.acceptAttempts, 1);
@@ -67,7 +67,7 @@ test("APPLYING IS NOT JOINING: an invited answer is accepted, naming the fleet",
 test('"unknown" tries the accept rather than assuming approval', () => {
   const out = decideFleetJoin(
     reads({ application: { fleetID: 7, outcome: "unknown" } }),
-    { appliedTo: 7, acceptAttempts: 0 },
+    { appliedTo: 7, acceptAttempts: 0, joined: false },
   );
   assert.deepEqual(out.action, { kind: "accept", fleetID: 7 });
 });
@@ -75,7 +75,7 @@ test('"unknown" tries the accept rather than assuming approval', () => {
 test("membership ends the walk, and the row says which fleet", () => {
   const out = decideFleetJoin(
     reads({ inFleet: true, currentFleetID: 7, currentFleetName: OP }),
-    { appliedTo: 7, acceptAttempts: 1 },
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
   );
   assert.equal(out.state, "in");
   assert.deepEqual(out.action, { kind: "wait" });
@@ -89,7 +89,7 @@ test("⚠ FOUND LIVE — retyping the op's fleet does not rename the one a pilot
   // may only ever name a fleet the server named back.
   const out = decideFleetJoin(
     reads({ wantedName: "Nightshift", inFleet: true, currentFleetID: 7, currentFleetName: OP }),
-    { appliedTo: 7, acceptAttempts: 1 },
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
   );
   assert.equal(out.state, "blocked");
   assert.match(out.words, /Already in "Gabu ops", not "Nightshift"/);
@@ -100,7 +100,7 @@ test("a previous lap's answer is not mistaken for this one's", () => {
   // out of a new application.
   const out = decideFleetJoin(
     reads({ application: { fleetID: 4, outcome: "invited" } }),
-    { appliedTo: 7, acceptAttempts: 0 },
+    { appliedTo: 7, acceptAttempts: 0, joined: false },
   );
   assert.deepEqual(out.action, { kind: "wait" });
   assert.match(out.words, /Applying/);
@@ -157,7 +157,7 @@ test("an unnamed fleet asks for a name instead of looking for one", () => {
 test("an approval-gated fleet stops at once, and does not apply again", () => {
   // The server stored a join REQUEST and minted no invite: there is nothing to
   // accept and no amount of waiting helps.
-  const memory: FleetJoinMemory = { appliedTo: 7, acceptAttempts: 0 };
+  const memory: FleetJoinMemory = { appliedTo: 7, acceptAttempts: 0, joined: false };
   const out = decideFleetJoin(
     reads({ application: { fleetID: 7, outcome: "needs-approval" } }),
     memory,
@@ -203,7 +203,7 @@ test("an advert closed AFTER this watch got the pilot in does not un-join it", (
   // nothing can prove either.
   const out = decideFleetJoin(
     reads({ inFleet: true, currentFleetID: 7, currentFleetName: null }),
-    { appliedTo: 7, acceptAttempts: 1 },
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
   );
   assert.equal(out.state, "in");
   assert.doesNotMatch(out.words, /Gabu ops/, "it cannot name a fleet the server did not name");
@@ -218,7 +218,7 @@ test("a companion standing down is left alone, and its application forgotten", (
   // advert stood.
   const out = decideFleetJoin(
     reads({ standingDown: true, ads: [ad(7, OP)] }),
-    { appliedTo: 7, acceptAttempts: 1 },
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
   );
   assert.equal(out.state, "standing-down");
   assert.deepEqual(out.action, { kind: "wait" });
@@ -230,10 +230,56 @@ test("accepting an invite that never lands gives up on that advert and keeps wat
   // temporary fact, and waiting for temporary facts to change is the promise.
   const out = decideFleetJoin(
     reads({ application: { fleetID: 7, outcome: "invited" } }),
-    { appliedTo: 7, acceptAttempts: FLEET_JOIN_ACCEPT_ATTEMPTS },
+    { appliedTo: 7, acceptAttempts: FLEET_JOIN_ACCEPT_ATTEMPTS, joined: false },
   );
   assert.equal(out.state, "watching");
   assert.deepEqual(out.action, { kind: "wait" });
   assert.equal(out.memory.appliedTo, null);
   assert.match(out.words, /may be full/);
+});
+
+// ─── an application is spent by the join it produced ─────────────────────────
+
+test("being seen in the fleet marks the application spent, and keeps the id", () => {
+  const out = decideFleetJoin(
+    reads({ inFleet: true, currentFleetID: 7, currentFleetName: OP, application: { fleetID: 7, outcome: "invited" } }),
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
+  );
+  assert.equal(out.state, "in");
+  assert.equal(out.memory.joined, true);
+  assert.equal(out.memory.appliedTo, 7, "the no-longer-advertised arm still needs it");
+});
+
+test("OUT AGAIN AFTER A JOIN, IT APPLIES ANEW instead of accepting a used invite", () => {
+  // Seen live 2026-11-29: a BFF restart ended every companion's session, and
+  // each one then sent AcceptInvite for the invite it had already used, three
+  // times, each refused with FleetNotFound, before it applied again.
+  const inFleet = decideFleetJoin(
+    reads({ inFleet: true, currentFleetID: 7, currentFleetName: OP, application: { fleetID: 7, outcome: "invited" } }),
+    { appliedTo: 7, acceptAttempts: 1, joined: false },
+  );
+  const out = decideFleetJoin(
+    reads({ inFleet: false, ads: [ad(7, OP)], application: { fleetID: 7, outcome: "invited" } }),
+    inFleet.memory,
+  );
+  assert.deepEqual(out.action, { kind: "apply", fleetID: 7 });
+  assert.deepEqual(out.memory, { appliedTo: 7, acceptAttempts: 0, joined: false });
+});
+
+test("out again after a join with nothing advertised, it waits for the advert", () => {
+  const out = decideFleetJoin(
+    reads({ inFleet: false, ads: [], application: { fleetID: 7, outcome: "invited" } }),
+    { appliedTo: 7, acceptAttempts: 1, joined: true },
+  );
+  assert.deepEqual(out.action, { kind: "wait" });
+  assert.equal(out.state, "watching");
+  assert.equal(out.memory.appliedTo, null);
+});
+
+test("after the new apply is answered, the new invite is accepted once", () => {
+  const out = decideFleetJoin(
+    reads({ inFleet: false, ads: [ad(7, OP)], application: { fleetID: 7, outcome: "invited" } }),
+    { appliedTo: 7, acceptAttempts: 0, joined: false },
+  );
+  assert.deepEqual(out.action, { kind: "accept", fleetID: 7 });
 });
