@@ -25854,6 +25854,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         stationSystems.set(Number(row.stationID), Number(row.solarSystemID));
       }
       const counts = new Map<number, number>();
+      const places = new Map<number, { locationID: number; structure: boolean; name: string; cloneID: number }[]>();
       for (const clone of clones) {
         let systemID: number | null = null;
         if (jumpCloneLocationKind(clone.locationID) === "station") systemID = stationSystems.get(clone.locationID) ?? null;
@@ -25861,17 +25862,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           const info = await bridgeAsk("structureDirectory", "GetStructureInfo", [clone.locationID]).catch(() => null);
           systemID = info ? Number(unwrapLong(readKeyVal(info, "solarSystemID")) ?? readKeyVal(info, "solarSystemID")) || null : null;
         }
-        if (systemID && Number.isSafeInteger(systemID)) counts.set(systemID, (counts.get(systemID) ?? 0) + 1);
+        if (systemID && Number.isSafeInteger(systemID)) {
+          counts.set(systemID, (counts.get(systemID) ?? 0) + 1);
+          (places.get(systemID) ?? places.set(systemID, []).get(systemID)!).push({ locationID: clone.locationID, structure: jumpCloneLocationKind(clone.locationID) !== "station", name: clone.name, cloneID: clone.id });
+        }
       }
-      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count, places: places.get(systemID) })), homeSystemID: null };
     }
     // MapFilterMyAssets: assets.GetAll('allitems'), the pilot's stations with things (ListStations), each system's
     // item count summed over its stations (_PrepareStandardColorData amountKey 'itemCount')
     if (mode === "assets") {
       const read = await readAssetStations(bridgeAsk);
       const counts = new Map<number, number>();
-      for (const station of read.stations) counts.set(station.solarSystemID, (counts.get(station.solarSystemID) ?? 0) + station.itemCount);
-      return { systems: [...counts].filter(([, count]) => count > 0).map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+      const places = new Map<number, { locationID: number; count: number }[]>();
+      for (const station of read.stations) {
+        counts.set(station.solarSystemID, (counts.get(station.solarSystemID) ?? 0) + station.itemCount);
+        (places.get(station.solarSystemID) ?? places.set(station.solarSystemID, []).get(station.solarSystemID)!).push({ locationID: station.stationID, count: station.itemCount });
+      }
+      return { systems: [...counts].filter(([, count]) => count > 0).map(([systemID, count]) => ({ systemID, count, places: places.get(systemID) })), homeSystemID: null };
     }
     // MapFilterVisited: map.GetSolarSystemVisits, the pilot's visits with their last time
     if (mode === "visited") {

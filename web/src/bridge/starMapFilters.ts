@@ -958,6 +958,11 @@ export interface StarMapActivity {
   readonly designation?: string;
   /** MapFilterAllMilitias: the VictoryPointState threshold (isVulnerable: score >= it; isContested: score > 0). */
   readonly threshold?: number;
+  /**
+   * The places a filter's hint lists (MapFilterMyAssets: each station and its item count; MapFilterJumpClones: each
+   * clone's name and its station or structure).
+   */
+  readonly places?: readonly { readonly locationID: number; readonly structure?: boolean; readonly count?: number; readonly name?: string; readonly cloneID?: number }[];
 }
 
 const number = (value: unknown) => Number(unwrapLong(value as JsonValue) ?? 0n);

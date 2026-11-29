@@ -4,6 +4,7 @@ import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { nameKey } from "../store/names.ts";
 import { DESIGNATION_WORDS, PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+import { defaultCloneIdentity } from "../bridge/pythonRandom.ts";
 // the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
 const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
 const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
@@ -12,7 +13,8 @@ const BULWARK_HINT = "UI/Map/MapPallet/filterBulwarkMiningSiteHint", JUMPS_HINT 
 const RECORDS_HINT = "UI/Map/ColorModeHandler/NumRecordsFound", VISITED_HINT = "UI/Map/ColorModeHandler/VisitedLastVisit";
 const MILITIA_HINT = "UI/Map/StarModeHandler/militiaSystemStatus", VULNERABLE = "UI/Neocom/Vulnerable", CONTESTED = "UI/Neocom/Contested";
 const UNCONTESTED = "UI/Neocom/Uncontested", CONTROLLED_HINT = "UI/Map/ColorModeHandler/ControlledByFaction";
-const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency";
+const INSURGENCY_HINT = "UI/PirateInsurgencies/systemAffectedByInsurgency", ASSETS_HINT = "UI/Map/StarModeHandler/StationNameWithItemCount";
+const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
 const CYNO_BOTH_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsGeneratorsNumber", CYNO_FIELDS_HINT = "UI/Map/StarModeHandler/cynoActiveFieldsNumber";
 const CYNO_GENERATOR_HINT = "UI/Map/StarModeHandler/cynoActiveGeneratorNumber";
 const HISTORY_HINTS: Partial<Record<string, { label: string; fallback: (count: number, hours: number) => string }>> = {
@@ -393,6 +395,26 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       // MapFilterInsurgencies hintFunc: systemAffectedByInsurgency, then the pirate faction's name (the max corruption or
       // suppression line is not drawn here: it needs each system's stage)
       if (mode === "insurgency" && row.owner) return word(INSURGENCY_HINT, "Affected by insurgency") + "<br>" + ownerName(row.owner);
+      // a station's or structure's name, uix.EditStationName(name, usename=1): the part after the last " - ", if any
+      const placeName = (place: { locationID: number; structure?: boolean }) => {
+        const kind = place.structure ? "structure" as const : "station" as const;
+        const known = session.store.names.get().resolved[nameKey(kind, place.locationID)];
+        if (known === undefined) session.flow.requestNames([{ kind, id: place.locationID }]);
+        const name = known ?? String(place.locationID);
+        const parts = name.split(" - ");
+        return parts.length >= 2 ? parts[parts.length - 1]! : name;
+      };
+      // MapFilterMyAssets hintFunc: each station's StationNameWithItemCount (the short name, its item count), <br> apart
+      if (mode === "assets" && row.places?.length) {
+        return row.places.map((place) => { const shortStationName = placeName(place); return word(ASSETS_HINT, `${shortStationName} (${place.count ?? 0})`, { shortStationName, numItems: place.count ?? 0 }); }).join("<br>");
+      }
+      // MapFilterJumpClones hintFunc: each clone's "name - short location name", <br> apart
+      // (JumpClone.name: its own, else default_name, DefaultCloneName with random.Random(clone_id)'s four-character identity)
+      if (mode === "jumpclones" && row.places?.length) return row.places.map((place) => {
+        const identity = place.cloneID !== undefined ? defaultCloneIdentity(place.cloneID) : "";
+        const name = place.name || word(DEFAULT_CLONE_NAME, `Clone ${identity}`, { identity });
+        return `${name} - ${placeName(place)}`;
+      }).join("<br>");
       // MapFilterCynosuralFields: both kinds the total, else the module fields' count, else the generator's
       if (mode === "cynos") {
         const modules = row.value ?? 0, structures = row.count - modules;
@@ -473,7 +495,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
-  session.flow.requestWords([MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
+  session.flow.requestWords([ASSETS_HINT, DEFAULT_CLONE_NAME, MILITIA_HINT, VULNERABLE, CONTESTED, UNCONTESTED, CONTROLLED_HINT, INSURGENCY_HINT, JUMPS_HINT, RECORDS_HINT, VISITED_HINT, CYNO_BOTH_HINT, CYNO_FIELDS_HINT, CYNO_GENERATOR_HINT, SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT,
     ...new Set(Object.values(HISTORY_HINTS).map((hint) => hint!.label)), COST_INDEX_HINT, STATIONS_HINT, COLONIES_HINT, AVOIDANCE_HINT, DEV_INDEX_HINT, BOUNTY_HINT,
     ...Object.values(DEV_INDEX_NAMES).map((name) => name!.label)]);
   const stopNames = session.store.names.subscribe(render);
