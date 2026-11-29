@@ -113,6 +113,7 @@ import {
 // file; this ladder keeps the call site.
 import {
   decideUtilityRung,
+  decideUtilityStandDown,
   FRESH_COMPANION_UTILITIES,
   utilitiesAfterWarp,
   type CompanionUtilityMemory,
@@ -3277,7 +3278,7 @@ function decideCompanionStep(
   // and re-latch the same doomed flee for ever.
   const fleeing = decideFlee(request, obs, tagging.memory, nowMs);
   if (fleeing.decision !== null) {
-    return fleeing.decision;
+    return fleeStandDown(request, obs, fleeing.decision, nowMs) ?? fleeing.decision;
   }
 
   // Rung 5b: get out of the station.
@@ -7420,6 +7421,58 @@ function flyTheFlee(
   return { decision: null, memory: { ...mem, flee: null, fleeTripsSpent: mem.fleeTripsSpent - 1 } };
 }
 
+/**
+ * A flee's waiting tick spent switching off what the fight had running: the
+ * tracking computer and sensor booster rung 8a lit, and the drone assist module
+ * (omni tracking link) rung 6 lit. Null when there is nothing to stop, or the
+ * flee's own decision is a real call.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion fled, recalled its drones and warped off
+ * with its tracking computer and omni link still cycling, through the warp,
+ * after landing and on the way to the station -- about a minute and a half --
+ * because the flee ranks above both rungs that would have stopped them. On a
+ * fit that is not capacitor stable that is capacitor taken from the repairer
+ * exactly when the ship is in trouble.
+ *
+ * ⚠ ONLY THE FLEE'S WAITS, NEVER ITS CALLS. A recall, a warp or a dock is what
+ * gets the ship out and is never delayed for this. The leg waits anyway -- for
+ * its drones to come home, for a warp to the sun to start, while closing on the
+ * station after landing -- and those ticks are free. (A warp to a station is
+ * re-sent every tick until it starts, so that align has no free tick: there
+ * the stop lands after the landing.) Waiting ticks keep their own
+ * memory (the wait counters the leg advanced), so nothing in the flee changes.
+ *
+ * ⚠ HARDENERS ARE LEFT ON, deliberately. They are rung 3's, which runs above the
+ * flee, and a ship leaving under fire still wants its resists until it is out:
+ * a hardener is the one module that keeps paying for itself while fleeing.
+ *
+ * Ownership is unchanged: each rung stops only what it switched on itself.
+ */
+function fleeStandDown(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  fled: CompanionDecision,
+  nowMs: number,
+): CompanionDecision | null {
+  if (fled.action.kind !== "wait" || fled.memory.flee === null) {
+    return null;
+  }
+  if (obs.inSpace !== true || obs.docked === true || obs.inWarp === true) {
+    return null;
+  }
+  const utility = decideUtilityStandDown(request, obs, fled.memory, nowMs);
+  noteTrace("util", utility.trace);
+  if (utility.call !== null) {
+    return { ...fled, action: utility.call, why: utility.why, memory: utility.memory };
+  }
+  const assist = droneAssistOff(obs, utility.memory, "The ship is leaving the fight, so the drone tracking module is switching off.");
+  if (assist.decision !== null) {
+    return { ...fled, action: assist.decision.action, why: assist.decision.why, memory: assist.decision.memory };
+  }
+  // Nothing to stop: the wait stands, with whatever the stand-down settled.
+  return assist.memory === fled.memory ? null : { ...fled, memory: assist.memory };
+}
+
 // ─── Rung 5b: out of the station ─────────────────────────────────────────────
 
 /**
@@ -10253,12 +10306,13 @@ function droneAssistOn(
 
 /**
  * Switch off, one per tick, every drone assist module this rung lit, once the
- * combat drones have no job. A module the read shows already stopped is just
- * forgotten.
+ * combat drones have no job, none are out, or the ship is leaving. A module the
+ * read shows already stopped is just forgotten.
  */
 function droneAssistOff(
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
+  why = "The drones have no fight, so the drone tracking module is switching off.",
 ): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
   const lit = memory.droneAssistLit ?? [];
   if (lit.length === 0) {
@@ -10275,7 +10329,7 @@ function droneAssistOff(
     decision: {
       action: { kind: "deactivate", moduleID: off },
       phase: "Drones",
-      why: "The drones have no fight, so the drone tracking module is switching off.",
+      why,
       memory: { ...memory, droneAssistLit: lit.filter((id) => id !== off) },
     },
     memory,
@@ -10780,6 +10834,17 @@ function decideDrones(
   // --- putting the right drones out, and giving them their job ------------
   const roleOut = droneIDsOutFor(obs, role);
   if (roleOut.length === 0) {
+    // No combat drones out (lost, or not launched yet): a drone assist module
+    // has nobody to help, so it stops. Not mid-rotation, when they are only
+    // briefly aboard and go straight back out.
+    if (role === "combat" && !rotationUnderWay) {
+      const off = droneAssistOff(obs, memory, "No drones are out, so the drone tracking module is switching off.");
+      if (off.decision !== null) {
+        return off;
+      }
+      memory = off.memory;
+      nothing = { decision: null, memory };
+    }
     if (rotationUnderWay) {
       // The drones of this role are all being rotated: flying home, held
       // aboard, or launching. They go back out by themselves (or a spare goes

@@ -11494,6 +11494,95 @@ test("a link already stopped is simply forgotten, and costs no tick", () => {
   assert.deepEqual(decision.memory.droneAssistLit, []);
 });
 
+test("the tracking link switches off in a fight once no drones are out", () => {
+  const grid = gridWithEntities([TACKLE]);
+  const fight = mixedBayObs({
+    snapshot: { ...grid, ship: { ...grid.ship, activeModuleIDs: [TRACKING_LINK] } } as unknown as SpaceSnapshot,
+  });
+  const decision = decideCompanionAction(WITH_LINK, fight, { ...freshLadderMemory(), droneAssistLit: [TRACKING_LINK] });
+  assert.deepEqual(decision.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+  assert.equal(decision.why, "No drones are out, so the drone tracking module is switching off.");
+  assert.deepEqual(decision.memory.droneAssistLit, []);
+});
+
+test("an ordinary fight with the drones out keeps the tracking link on", () => {
+  const fight = engagementObs("combat");
+  const snapshot = { ...fight.snapshot!, ship: { ...fight.snapshot!.ship!, activeModuleIDs: [TRACKING_LINK] } } as SpaceSnapshot;
+  let memory: CompanionLadderMemory = { ...freshLadderMemory(), droneAssistLit: [TRACKING_LINK] };
+  for (let tick = 0; tick < 4; tick += 1) {
+    const decision = decideCompanionAction(WITH_LINK, { ...fight, snapshot }, memory, 1_000_000 + tick * 2_000);
+    assert.notDeepEqual(decision.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+    memory = decision.memory;
+  }
+  assert.deepEqual(memory.droneAssistLit, [TRACKING_LINK]);
+});
+
+// --- a flee stands the fight's modules down -----------------------------------
+//
+// Seen live 2026-11-29: a companion fled with its tracking computer and omni
+// link still cycling, through the warp and on to the station, because the flee
+// ranks above both rungs that would have stopped them.
+
+const FLEE_TRACKING_COMPUTER = 920101;
+
+/** The flee grid with the given modules cycling, and the ladder owning the tracking computer and the link. */
+function fleeWithFightModules(running: readonly number[], flee: Partial<CompanionFlee>, extra: Partial<FleetCompanionObservation> = {}) {
+  const grid = gridWithStation(200_000);
+  const snapshot = { ...grid, ship: { ...grid.ship, activeModuleIDs: [...running] } } as SpaceSnapshot;
+  const memory: CompanionLadderMemory = {
+    ...fleeing(flee),
+    droneAssistLit: [TRACKING_LINK],
+    utilities: {
+      shipID: null,
+      owned: [{ itemID: FLEE_TRACKING_COMPUTER, typeID: 5213, family: "tracking", targetID: 0, sinceMs: 0, seen: true }],
+      stopping: [],
+      attempts: {},
+      reach: null,
+    },
+  };
+  return { obs: fleeObs({ snapshot, ...extra }), memory };
+}
+
+/** A flee waiting on its drones: the recall went out, and they are still in space. */
+const WAITING_ON_DRONES = { droneRecallWaited: 0 } as const;
+const DRONES_STILL_OUT = { myDroneIDs: [DRONE_A] } as const;
+/** Never leave the drones early, so the recall wait is not cut short by the low health. */
+const LINK_AND_PATIENT: FleetCompanionRequest = { ...WITH_LINK, abandonDronesHealthFloor: 0 };
+
+test("a flee under way switches off the tracking computer, then the tracking link", () => {
+  const first = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const one = decideCompanionAction(LINK_AND_PATIENT, first.obs, first.memory, 1_000_000);
+  assert.deepEqual(one.action, { kind: "deactivate", moduleID: FLEE_TRACKING_COMPUTER, typeID: 5213 });
+  assert.equal(one.why, "Leaving the fight: switching the tracking computer off.");
+  assert.equal(one.phase, "Getting clear");
+  assert.notEqual(one.memory.flee, null, "the flee is still flying");
+
+  const second = fleeWithFightModules([TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const two = decideCompanionAction(LINK_AND_PATIENT, second.obs, { ...one.memory }, 1_002_000);
+  assert.deepEqual(two.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+  assert.equal(two.why, "The ship is leaving the fight, so the drone tracking module is switching off.");
+  assert.deepEqual(two.memory.droneAssistLit, []);
+});
+
+test("the flee's own warp is never delayed by the stand-down", () => {
+  const start = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], {});
+  const decision = decideCompanionAction(WITH_LINK, start.obs, start.memory, 1_000_000);
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.equal(decision.memory.utilities?.owned.length, 1, "the tracking computer is still owned, to stop next");
+  assert.deepEqual(decision.memory.droneAssistLit, [TRACKING_LINK]);
+});
+
+test("a flee leaves modules it did not switch on alone", () => {
+  const start = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const unowned: CompanionLadderMemory = {
+    ...start.memory,
+    droneAssistLit: [],
+    utilities: { ...start.memory.utilities!, owned: [] },
+  };
+  const decision = decideCompanionAction(LINK_AND_PATIENT, start.obs, unowned, 1_000_000);
+  assert.equal(decision.action.kind, "wait", "the flee just waits on its drones");
+});
+
 // --- the lock timer: wait on a pending lock, and lock the next ones ahead ----
 //
 // Measured 2026-10-12: each kill paid 3.5-7 s of lock timer before drones or
