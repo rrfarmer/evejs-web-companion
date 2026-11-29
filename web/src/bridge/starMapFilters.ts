@@ -878,6 +878,13 @@ for (const mode of ["orelow", "oremid", "orehigh"] as const) {
     { label: "UI/Map/MapPallet/legendLabelOreAnomalies", fallback: "Ore anomalies", rgb: COLOR_ANOMALY }];
 }
 
+// MapFilterFactionEmpire, MapFilterRegion and MapFilterActualColor.GetLegend: AbsoluteLegendDefinition(GetName()) with
+// no entries; MapViewLegend.update_legend shows its label alone (MapFilterSecurityStatus has its own entries, drawn
+// in the security legend)
+ENTRY_LEGENDS.empire = [];
+ENTRY_LEGENDS.region = [];
+ENTRY_LEGENDS.starcolor = [];
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
