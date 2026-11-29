@@ -1490,7 +1490,8 @@
    */
   /**
    * OutcomeItemContainer.UpdateState's icon: a research's Industry/iconME.png (17 px) or iconTE.png (16 px) in place of
-   * the type and no tech icon; else the product type (isCopy for copying and invention) and its techIcon
+   * the type and no tech icon; else the product type (isCopy for copying and invention: evePhotosvc.GetIconByType
+   * BP_COPY - iconrendering2 RenderToBitmapFromIcon over Icons/BPC.png with Icons/bpc_overlay.png on top) and its techIcon
    * (GetTechLevelIconPathAndHint, 16 x 16 at the 64 px icon's top left, the meta group's name its hint). An invention
    * shows the left and right probability gradients (160 x 64 at most, white at 0.5 alpha to 0 toward the middle -
    * the right one mirrored - tinted in GetJobColor, probability x 160 wide).
@@ -2249,7 +2250,7 @@
               <span class="probgrad left" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
               <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
             {/if}
-            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
+            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
             {#if outcomeTip && outcome?.typeID != null}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
                 {#if chosenActivity === "invention" && productChoices.length > 1}

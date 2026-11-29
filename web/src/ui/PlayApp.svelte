@@ -6012,6 +6012,9 @@
   .fly-windows :global(.ind-cv-outcome .pic) { left: 131.5px; top: 69px; width: 64px; height: 64px; }
   .fly-windows :global(.ind-cv-outcome .pic .type-icon), .fly-windows :global(.ind-cv-outcome .pic img) { width: 64px; height: 64px; display: block; }
   .fly-windows :global(.ind-cv-outcome .pic img.research) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .fly-windows :global(.ind-cv-outcome .pic img.bpc) { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .fly-windows :global(.ind-cv-outcome .pic .type-icon) { position: relative; }
+  .fly-windows :global(.ind-cv-outcome .pic img.bpc.over) { z-index: 1; }
   .fly-windows :global(.ind-cv-outcome .pic img.techlvl) { position: absolute; left: 0; top: 0; width: 16px; height: 16px; z-index: 1; }
   .fly-windows :global(.ind-cv-outcome .probgrad) { position: absolute; top: 50%; height: 64px; margin-top: -32px; pointer-events: none; background: var(--tint); }
   .fly-windows :global(.ind-cv-outcome .probgrad.left) { left: 0; -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.5), transparent); mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.5), transparent); }
