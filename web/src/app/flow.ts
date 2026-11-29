@@ -445,7 +445,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, deleteMultipleContracts as deleteMultipleContractsCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -4009,6 +4009,8 @@ export interface AppFlow {
   acceptContract(contractID: number): Promise<void>;
   /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
   deleteContract(contractID: number): Promise<boolean>;
+  /** contracts.DeleteMultipleContracts: contractProxy.DeleteMultipleContracts(contractIDs) - (deleted, failed) - then the lists read again. */
+  deleteMultipleContracts(contractIDs: readonly number[]): Promise<{ readonly deleted: readonly number[]; readonly failed: readonly number[] }>;
   /** Reject (6), Complete (4) or Fail (7) after the button's question: contractProxy.CompleteContract(contractID, status), then the lists and the details read again (the window's Init). */
   endContract(contractID: number, status: 4 | 6 | 7): Promise<boolean>;
   /** Get Money (isIssuer true) or Get Items (false) of an expired auction: contractProxy.FinishAuction, then the lists and the details read again. */
@@ -44123,6 +44125,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeContract,
     acceptContract,
     deleteContract,
+    async deleteMultipleContracts(contractIDs) {
+      const result = await deleteMultipleContractsCall(bridgeDo, contractIDs);
+      if (result.deleted.length) await loadContracts(store.contracts.get().page).catch(() => {});
+      return result;
+    },
     endContract,
     finishAuction,
     placeBid,

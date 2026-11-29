@@ -5884,6 +5884,11 @@
   .fly-windows :global(.con-my-filters select) { font-size: 12px; padding: 2px 4px; min-width: 120px; }
   .fly-windows :global(.con-my-filters button) { margin-left: auto; font-size: 12px; padding: 4px 10px; }
   .fly-windows :global(.con-my-list) { min-height: 300px; }
+  .fly-windows :global(.con-my-list tbody tr.selected td) { background: rgba(255, 255, 255, 0.12); }
+  /* the paging carets sit with Get Contracts at the right, the first of them pushing the three over */
+  .fly-windows :global(.con-my-filters [data-contract-page]), .fly-windows :global(.con-my-filters [data-contract-get]) { margin-left: 4px; }
+  .fly-windows :global(.con-my-filters [data-contract-page="back"]) { margin-left: auto; padding: 4px 8px; }
+  .fly-windows :global(.con-my-filters [data-contract-page="forward"]) { padding: 4px 8px; }
   /* industryWnd's browser tabs: one browser at a time under them; the job's view stays */
   .fly-windows :global(.ind-tabs) { display: flex; height: 26px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin: 6px 0; }
   .fly-windows :global(.ind-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;

@@ -1047,6 +1047,79 @@
     while (entries.length && entries[entries.length - 1] === null) entries.pop();
     rowMenu.open(x, y, entries);
   }
+  /**
+   * The list's selection (the scroll's: a click selects one row, Ctrl toggles a row, Shift selects from the last clicked)
+   * and contractentry.GetMenuForMultipleNodes (139 to 156) for a right-click on one of several selected rows: of them the
+   * pilot's own (issuerID; a corporation's forCorp contract only for a contract manager - the page is not told the roles);
+   * none - Delete disabled with the hint ContractsNotIssuedByCharacter; some - message_player
+   * NoAllContractsNotIssuedByCharacter and only the pilot's left selected; one - Delete; several - DeleteMultipleContracts
+   * (numToDelete): contracts.DeleteMultipleContracts asks ConfirmDeleteMultipleContracts (numContracts), then
+   * contractProxy.DeleteMultipleContracts, and says MultipleContractsDeleted / ...DeletedAndFailed / ...FailedToDelete.
+   * A double-click is ViewContract (ContractEntry.OnDblClick; not here: its SOUND_BUTTON_CLICK).
+   */
+  let selectedMine = $state.raw<ReadonlySet<number>>(new Set());
+  let lastClickedMine: number | null = null;
+  const MULTI_WORDS = ["UI/Contracts/ContractEntry/ContractsNotIssuedByCharacter", "UI/Contracts/ContractEntry/NoAllContractsNotIssuedByCharacter",
+    "UI/Contracts/ContractEntry/DeleteMultipleContracts", "UI/Contracts/ContractsService/MultipleContractsDeleted",
+    "UI/Contracts/ContractsService/MultipleContractsDeletedAndFailed", "UI/Contracts/ContractsService/MultipleContractsFailedToDelete"];
+  $effect(() => { flow.requestWords(MULTI_WORDS); });
+  function clickMine(event: MouseEvent, row: ContractRow, rows: readonly ContractRow[]): void {
+    const next = new Set(selectedMine);
+    if (event.shiftKey && lastClickedMine !== null) {
+      const ids = rows.map((r) => r.contractID);
+      const from = ids.indexOf(lastClickedMine), to = ids.indexOf(row.contractID);
+      if (from >= 0 && to >= 0) for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(id);
+    } else if (event.ctrlKey || event.metaKey) {
+      if (next.has(row.contractID)) next.delete(row.contractID); else next.add(row.contractID);
+    } else {
+      next.clear();
+      next.add(row.contractID);
+    }
+    lastClickedMine = row.contractID;
+    selectedMine = next;
+  }
+  function sayInfo(text: string): void {
+    flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", text]] }, text);
+  }
+  async function contextMine(event: MouseEvent, row: ContractRow, rows: readonly ContractRow[]): Promise<void> {
+    if (!(selectedMine.size > 1 && selectedMine.has(row.contractID))) {
+      selectedMine = new Set([row.contractID]);
+      lastClickedMine = row.contractID;
+      await openContractMenu(event, row);
+      return;
+    }
+    event.preventDefault();
+    const x = event.clientX, y = event.clientY;
+    const me = $station.online?.characterID ?? -1;
+    const nodes = rows.filter((r) => selectedMine.has(r.contractID));
+    const mine = nodes.filter((r) => r.issuerID === me);
+    if (!mine.length) {
+      rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/Delete", "Delete"), disabled: listWord("UI/Contracts/ContractEntry/ContractsNotIssuedByCharacter", "None of these contracts were issued by you.") }]);
+      return;
+    }
+    if (mine.length !== nodes.length) {
+      sayInfo(listWord("UI/Contracts/ContractEntry/NoAllContractsNotIssuedByCharacter", "Not all of these contracts were issued by you."));
+      selectedMine = new Set(mine.map((r) => r.contractID));
+    }
+    if (mine.length === 1) {
+      rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/Delete", "Delete"), run: () => void (async () => { await flow.openContract(mine[0]!.contractID); await deleteAsTheClientAsks(); })() }]);
+      return;
+    }
+    rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/DeleteMultipleContracts", `Delete ${mine.length} contracts`, { numToDelete: mine.length }), run: () => void deleteSeveral(mine.map((r) => r.contractID)) }]);
+  }
+  async function deleteSeveral(contractIDs: readonly number[]): Promise<void> {
+    if (!contractIDs.length) return;
+    if (!(await flow.askClientDialogWith("ConfirmDeleteMultipleContracts", { numContracts: contractIDs.length }, `Delete ${contractIDs.length} contracts?`).catch(() => false))) return;
+    await run(async () => {
+      const { deleted, failed } = await flow.deleteMultipleContracts(contractIDs);
+      sayInfo(deleted.length
+        ? failed.length
+          ? listWord("UI/Contracts/ContractsService/MultipleContractsDeletedAndFailed", `${deleted.length} deleted, ${failed.length} failed`, { numDeleted: deleted.length, numFailed: failed.length })
+          : listWord("UI/Contracts/ContractsService/MultipleContractsDeleted", `${deleted.length} deleted`, { numDeleted: deleted.length })
+        : listWord("UI/Contracts/ContractsService/MultipleContractsFailedToDelete", `${failed.length} failed to delete`, { numFailed: failed.length }));
+      selectedMine = new Set();
+    });
+  }
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -2593,7 +2666,7 @@
         </tr></thead>
         <tbody>
           {#each myRows as row (row.contractID)}
-            <tr data-contract-row={row.contractID} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void openContractMenu(e, row)}>
+            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, myRows)} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, myRows)}>
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>

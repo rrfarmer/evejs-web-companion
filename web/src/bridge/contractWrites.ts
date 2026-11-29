@@ -111,6 +111,20 @@ export async function deleteContract(act: Ask, contractID: number): Promise<bool
 }
 
 /**
+ * contracts.DeleteMultipleContracts (454 to 474): contractProxy.DeleteMultipleContracts(contractIDs), which answers the
+ * tuple (deleted, failed) of contract IDs.
+ */
+export async function deleteMultipleContracts(act: Ask, contractIDs: readonly number[]): Promise<{ readonly deleted: readonly number[]; readonly failed: readonly number[] }> {
+  const answer = await act("contractProxy", "DeleteMultipleContracts", [[...contractIDs]]);
+  const parts = Array.isArray(answer) ? answer : answer && typeof answer === "object" && Array.isArray((answer as { items?: unknown }).items) ? (answer as { items: unknown[] }).items : [];
+  const ids = (part: unknown): number[] => {
+    const items = Array.isArray(part) ? part : part && typeof part === "object" && Array.isArray((part as { items?: unknown }).items) ? (part as { items: unknown[] }).items : [];
+    return items.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+  };
+  return { deleted: ids(parts[0]), failed: ids(parts[1]) };
+}
+
+/**
  * contracts.ContractsSvc.RejectContract / CompleteContract / FailContract: contractProxy.CompleteContract(contractID, status)
  * with conStatusRejected 6, conStatusFinished 4 or conStatusFailed 7; true when it went through.
  */
