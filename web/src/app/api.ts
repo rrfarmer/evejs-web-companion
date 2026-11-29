@@ -2834,7 +2834,8 @@ export interface SystemGraphResult {
 /** The star map's universe (GET /api/map/stars): each known-space system and each stargate pair. */
 export interface StarMapData {
   /** [systemID, x, y, z (metres, the data's centre), factionID (0: none), regionID, constellationID, name, security] */
-  readonly systems: ReadonlyArray<readonly [number, number, number, number, number, number, number, string?, (number | null)?]>;
+  /** (the tenth, the system's sun type: the Star Color filter's SUN_DATA key) */
+  readonly systems: ReadonlyArray<readonly [number, number, number, number, number, number, number, string?, (number | null)?, (number | null)?]>;
   /** [fromSystemID, toSystemID], each pair once */
   readonly jumps: ReadonlyArray<readonly [number, number]>;
   /** [regionID, x, y, z, name] */

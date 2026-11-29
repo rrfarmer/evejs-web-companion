@@ -4,6 +4,8 @@ export const MAP_COLOR_MODES = {
   empire: { label: "UI/Map/MapPallet/cbStarsByEmpireFactions", fallback: "Empire Factions", group: null },
   // MapFilterSecurityStatus (STARMODE_SECURITY): every known system by its security, from the static map
   security: { label: "UI/Map/MapPallet/cbStarsSecurity", fallback: "Security Status", group: null },
+  // MapFilterActualColor (STARMODE_REAL): every known system in its sun's color (mapcommon SUN_DATA)
+  starcolor: { label: "UI/Map/MapPallet/cbStarsActual", fallback: "Star Color", group: null },
   // MapFilterRegion (STARMODE_REGION): every known system in its region's color
   region: { label: "UI/Map/MapPallet/cbStarsRegion", fallback: "Region", group: null },
   // MapFilterAvoidance (STARMODE_AVOIDANCE): the pilot's own avoidance list, its constellations and regions as systems
@@ -119,9 +121,65 @@ export const MAP_COLOR_MODES = {
   convoys: { label: "UI/Map/StarModeHandler/VanguardNemesisConvoys", fallback: "Vanguard Nemesis Convoys", group: "npc" },
 } as const;
 export type StarMapColorMode = keyof typeof MAP_COLOR_MODES;
-export type StarMapActivityMode = Exclude<StarMapColorMode, "empire" | "security" | "region">;
+export type StarMapActivityMode = Exclude<StarMapColorMode, "empire" | "security" | "region" | "starcolor">;
 /** The color modes drawn from the static map alone: nothing is read for them. */
-export const STATIC_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["empire", "security", "region"]);
+export const STATIC_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["empire", "security", "region", "starcolor"]);
+
+/** mapcommon SUN_DATA: each sun type's color (SUN_WHITE, SUN_BLUE ... SUN_PURPLE), the MapFilterActualColor star color. */
+export const SUN_TYPE_COLORS: Readonly<Record<number, readonly [number, number, number]>> = {
+  // SUN_BLUE (0.6, 0.95, 1)
+  9: [0.6, 0.95, 1],
+  3801: [0.6, 0.95, 1],
+  45034: [0.6, 0.95, 1],
+  45046: [0.6, 0.95, 1],
+  56083: [0.6, 0.95, 1],
+  56085: [0.6, 0.95, 1],
+  56097: [0.6, 0.95, 1],
+  56098: [0.6, 0.95, 1],
+  73909: [0.6, 0.95, 1],
+  // SUN_BLUE_BRIGHT (0.8, 0.98, 1)
+  3796: [0.8, 0.98, 1],
+  56084: [0.8, 0.98, 1],
+  // SUN_YELLOW (1, 1, 0.5)
+  6: [1, 1, 0.5],
+  3802: [1, 1, 0.5],
+  45030: [1, 1, 0.5],
+  45041: [1, 1, 0.5],
+  45047: [1, 1, 0.5],
+  56082: [1, 1, 0.5],
+  56086: [1, 1, 0.5],
+  // SUN_PINK (1, 0.85, 0.9)
+  3797: [1, 0.85, 0.9],
+  3799: [1, 0.85, 0.9],
+  45036: [1, 0.85, 0.9],
+  45038: [1, 0.85, 0.9],
+  // SUN_RED (1, 0.6, 0.6)
+  8: [1, 0.6, 0.6],
+  45033: [1, 0.6, 0.6],
+  // SUN_WHITE (1, 1, 1)
+  10: [1, 1, 1],
+  3803: [1, 1, 1],
+  45035: [1, 1, 1],
+  45042: [1, 1, 1],
+  // SUN_ORANGE (1, 0.8, 0.6)
+  7: [1, 0.8, 0.6],
+  3800: [1, 0.8, 0.6],
+  45031: [1, 0.8, 0.6],
+  45032: [1, 0.8, 0.6],
+  45039: [1, 0.8, 0.6],
+  45040: [1, 0.8, 0.6],
+  // SUN_ORANGE_BRIGHT (1, 0.75, 0.65)
+  3798: [1, 0.75, 0.65],
+  45037: [1, 0.75, 0.65],
+  // SUN_PURPLE (0.75, 0.25, 0.75)
+  78350: [0.75, 0.25, 0.75],
+};
+
+/** MapFilterActualColor._GetStarColor: (0.8, 0, 0) for a Triglavian system (factionTriglavian 500026), else its sun's color. */
+export function sunColor(factionID: number, sunTypeID: number | null | undefined): readonly [number, number, number] | null {
+  if (factionID === 500026) return [0.8, 0, 0];
+  return sunTypeID == null ? null : SUN_TYPE_COLORS[sunTypeID] ?? null;
+}
 
 /** A heatmap filter's class settings (BaseMapFilterHeatmap and its subclass), and where its data comes from. */
 export interface HeatmapSettings {

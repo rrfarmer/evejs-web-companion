@@ -244,7 +244,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       state = STATIC_MAP_COLOR_MODES.has(selected) ? "idle" : "loading";
       render();
     }
-    if (selected === "empire" || selected === "security" || selected === "region") return;
+    if (selected === "empire" || selected === "security" || selected === "region" || selected === "starcolor") return;
     try {
       const { systems, homeSystemID } = await session.flow.starMapActivity(selected);
       if (serial !== request) return;

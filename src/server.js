@@ -13898,7 +13898,8 @@ app.get("/api/map/stars", requireAuth, (req, res, next) => {
       for (const s of staticData.getSolarSystems()) {
         const id = Number(s.solarSystemID);
         if (!(id >= 30000000 && id <= 30999999) || !s.position) continue;
-        systems.push([id, Number(s.position.x), Number(s.position.y), Number(s.position.z), Number(s.factionID) || 0, Number(s.regionID) || 0, Number(s.constellationID) || 0, String(s.solarSystemName || ""), typeof s.security === "number" ? s.security : null]);
+        // (the sun's type last: mapViewData solarSystemInfo.star is SUN_DATA[sunTypeID], the Star Color filter's color)
+        systems.push([id, Number(s.position.x), Number(s.position.y), Number(s.position.z), Number(s.factionID) || 0, Number(s.regionID) || 0, Number(s.constellationID) || 0, String(s.solarSystemName || ""), typeof s.security === "number" ? s.security : null, Number(s.sunTypeID) || null]);
       }
       const seen = new Set(), jumps = [];
       for (const [from, to] of staticData.getSolarSystemGraph().edges) {
