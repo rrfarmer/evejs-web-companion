@@ -1173,6 +1173,8 @@ export interface IndustryPreviewResult {
   readonly timeSkills?: readonly number[] | null;
   /** The work's required skills the pilot is short of (Job.validate MISSING_SKILL); null where not read. */
   readonly missingSkills?: readonly { readonly typeID: number; readonly level: number; readonly actual: number }[] | null;
+  /** The work's required skills and levels (Job.required_skills). */
+  readonly requiredSkills?: readonly { readonly typeID: number; readonly level: number }[] | null;
   /** What the job costs, as the cost's tooltip lays it out (bridge/industryJobReckoning.ts JobCostBreakdown); null where it was not reckoned. */
   readonly costBreakdown?: import("../bridge/industryJobReckoning.ts").JobCostBreakdown | null;
   /** typeID -> how much of it the player HAS at the input hangar (server-read). */

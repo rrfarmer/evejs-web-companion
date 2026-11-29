@@ -6435,6 +6435,13 @@
   .fly-windows :global(.fl-form-row) { display: flex; gap: 8px; padding-top: 8px; }
   .fly-windows :global(.fl-form-row select) { min-width: 140px; }
   .fly-windows :global(.ind-cv-center) { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  /* SkillIcon: BlueprintCenter's CENTERBOTTOM 5 up (the centre 400 high), 67 x 46 on skillFrame, skillFramePattern in the job's colour, the fill padded 3, the icon 33 x 33 1 up. */
+  .fly-windows :global(.ind-cv-skill) { position: absolute; left: -33px; top: 149px; width: 67px; height: 46px; background: url(/client-res/ui/texture/classes/industry/center/skillframe.png) no-repeat; background-size: 100% 100%; }
+  .fly-windows :global(.ind-cv-skill .pattern) { position: absolute; inset: 0; background: var(--job, #666); -webkit-mask: url(/client-res/ui/texture/classes/industry/center/skillframepattern.png) no-repeat; mask: url(/client-res/ui/texture/classes/industry/center/skillframepattern.png) no-repeat; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .fly-windows :global(.ind-cv-skill .fill) { position: absolute; inset: 3px; background: rgba(255, 255, 255, 0.04); }
+  .fly-windows :global(.ind-cv-skill img) { position: absolute; left: 17px; top: 5.5px; width: 33px; height: 33px; }
+  :global(.ind-skill-tip) { width: auto; min-width: 260px; }
+  :global(.ind-skill-tip p.none) { color: #808080; margin-bottom: 8px; }
   .fly-windows :global(.ind-cv-wedges) { position: absolute; left: -75px; top: -75px; width: 150px; height: 150px; }
   .fly-windows :global(.ind-cv-wedges .wedge) { position: absolute; transition: transform 0.7s; }
   .fly-windows :global(.ind-cv-wedges .wedge > span) { position: absolute; inset: 0; background-size: 100% 100%; }

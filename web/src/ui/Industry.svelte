@@ -287,6 +287,7 @@
   // The reckoned fee's parts, for the cost's tooltip (CostContainerTooltipPanel).
   let reckonedCost = $state.raw<IndustryPreviewResult["costBreakdown"]>(null);
   let reckonedMissingSkills = $state.raw<IndustryPreviewResult["missingSkills"]>(null);
+  let reckonedRequiredSkills = $state.raw<IndustryPreviewResult["requiredSkills"]>(null);
   // The reckoned time's modifiers and time skills, for the duration's tooltip (TimeContainerTooltipPanel).
   let reckonedTimeModifiers = $state.raw<IndustryPreviewResult["timeModifiers"]>(null);
   let reckonedTimeSkills = $state.raw<IndustryPreviewResult["timeSkills"]>(null);
@@ -454,6 +455,7 @@
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
+    reckonedRequiredSkills = null;
     reckonedMaterials = null;
     chosenRuns = 1;
     chosenLicensedRuns = mostLicensedRuns(blueprint);
@@ -493,6 +495,7 @@
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
+    reckonedRequiredSkills = null;
     reckonedMaterials = null;
     confirming = false;
   }
@@ -565,6 +568,7 @@
       reckonedFee = previewed.fee;
       reckonedCost = previewed.costBreakdown ?? null;
       reckonedMissingSkills = previewed.missingSkills ?? null;
+      reckonedRequiredSkills = previewed.requiredSkills ?? null;
       reckonedMaterials = previewed.materials;
       confirming = true;
     });
@@ -1325,7 +1329,9 @@
   onMount(() => { if (!retail) return; flow.requestWords(SUMMARY_WORDS); readJobsSummary(); });
   function summaryWord(label: string, args: Readonly<Record<string, string | number>> = {}, own = ""): string {
     const template = $words.templates[label];
-    return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: () => "" })) : own;
+    // A name tag ({[item]skill.name} and the like) is the owner, type or place it names, as the client's localization
+    // reads it from cfg.
+    return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) : own;
   }
   function slotLimit(kind: IndustrySummaryKind): string {
     const limit = jobsSummary?.limits[kind];
@@ -1522,6 +1528,47 @@
    * UI/Industry/Errors/RunLength with numDays 30), by Error's value: 30, 31, 32, 33, 38.
    */
   const MAX_RUN_LENGTH = 2592000;
+  /**
+   * The view's SkillIcon (views/skillIcon.py, BlueprintCenter's CENTERBOTTOM, 5 up: 67 x 46 on Center/skillFrame.png,
+   * Center/skillFramePattern.png in GetJobColor, the theme fill padded 3, the icon 33 x 33 1 up) of Job.required_skills:
+   * skillsvc.GetRequiredSkillsLevelTexturePathAndHint - no skills or every one trained levelTrainedFrame, all at V
+   * fullyTrainedFrame, one not had doNotHaveFrame, one short levelPartiallyTrainedFrame (GetRequiredSkillsLevel by
+   * trainedSkillLevel). Its tooltip SkillTooltipPanel (margin 8): UI/Industry/NoSkillRequirements in grey where there
+   * are none, else UI/Industry/RequiredSkills and each skill as a SkillEntry with its level (AddSkillRow with level). It
+   * sounds SOUND_BUTTON_HOVER (ui_button_soft1_play) on the pointer coming. Not here: the omega line of a skill level an
+   * alpha clone cannot train (OmegaTooltipPanelCell, UI/CloneState/RequiresOmegaClone).
+   */
+  const pilotSkills = store.skills;
+  onMount(() => { if (retail && $pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {}); });
+  onMount(() => { if (retail) flow.requestWords(["UI/Industry/NoSkillRequirements", "UI/Industry/RequiredSkills", "UI/InfoWindow/RequiredSkillNameAndLevel",
+    "UI/SkillQueue/SkillBookMissing", "UI/InfoWindow/SkillNotTrainedToRequiredLevel"]); });
+  const shownRequiredSkills = $derived(timePreview ? efficiencyQuote?.requiredSkills ?? null : reckonedRequiredSkills);
+  const pilotSkillLevels = $derived($pilotSkills.skills === null ? null : new Map($pilotSkills.skills.map((skill) => [skill.typeID, skill.level])));
+  const skillIconFrame = $derived.by(() => {
+    const required = shownRequiredSkills;
+    if (!required || pilotSkillLevels === null) return null;
+    if (!required.length) return "levelTrainedFrame";
+    if (required.some((skill) => !pilotSkillLevels.has(skill.typeID))) return "doNotHaveFrame";
+    if (required.some((skill) => (pilotSkillLevels.get(skill.typeID) ?? 0) < skill.level)) return "levelPartiallyTrainedFrame";
+    return required.every((skill) => pilotSkillLevels.get(skill.typeID) === 5) ? "fullyTrainedFrame" : "levelTrainedFrame";
+  });
+  let skillTip = $state<{ top: number; left: number } | null>(null);
+  let skillTipBars = $state.raw<Awaited<ReturnType<AppFlow["industrySkillBars"]>>>(null);
+  function openSkillTip(event: MouseEvent): void {
+    const required = shownRequiredSkills;
+    if (!required) return;
+    playUiEvent("ui_button_soft1_play");
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    skillTip = { top: Math.round(box.top + box.height / 2 - 20), left: Math.round(box.right + 6) };
+    skillTipBars = null;
+    if (required.length) void flow.industrySkillBars(required.map((skill) => skill.typeID), new Map(required.map((skill) => [skill.typeID, skill.level])))
+      .then((bars) => { skillTipBars = bars; }).catch(() => {});
+  }
+  function skillMark(typeID: number, level: number): "book-missing" | "level-short" | null {
+    if (pilotSkillLevels === null) return null;
+    if (!pilotSkillLevels.has(typeID)) return "book-missing";
+    return (pilotSkillLevels.get(typeID) ?? 0) < level ? "level-short" : null;
+  }
   const JOB_ERROR_WORDS: readonly (readonly [string, string, Readonly<Record<string, number>>?])[] = [
     ["UI/Industry/Errors/MissingSkill", "You are missing skills required for this job."],
     ["UI/Industry/Errors/SlotsFull", "All of your job slots of this kind are in use."],
@@ -1563,6 +1610,7 @@
     reckonedFee = null;
     reckonedCost = null;
     reckonedMissingSkills = null;
+    reckonedRequiredSkills = null;
     reckonedMaterials = null;
     if (!cannotAsk) askToConfirm();
   }
@@ -1751,6 +1799,27 @@
                COLOR_NOTREADY, its opacity waving 0.3 to 0.35 over 3 s), the icon at 0.65, the wedges' dots and patterns
                in COLOR_NOTREADY. -->
           <span class="ind-cv-error"></span>
+          {#if startingBlueprint && skillIconFrame}
+            <span class="ind-cv-skill" role="img" aria-label={summaryWord("UI/Industry/RequiredSkills", {}, "Required skills")} data-job-skill-icon={skillIconFrame}
+              onmouseenter={openSkillTip} onmouseleave={() => (skillTip = null)}>
+              <span class="pattern"></span><span class="fill"></span>
+              <img alt="" src={`/client-res/ui/texture/classes/skills/${skillIconFrame.toLowerCase()}.png`} />
+            </span>
+            {#if skillTip && shownRequiredSkills}
+              <div class="ind-summary-tip ind-skill-tip" role="tooltip" use:portal style:top={`${skillTip.top}px`} style:left={`${skillTip.left}px`} data-job-skill-tip>
+                {#if shownRequiredSkills.length === 0}
+                  <p class="none">{summaryWord("UI/Industry/NoSkillRequirements", {}, "No skill requirements")}</p>
+                {:else}
+                  <p>{summaryWord("UI/Industry/RequiredSkills", {}, "Required skills")}</p>
+                  <ul>
+                    {#each shownRequiredSkills as skill (skill.typeID)}
+                      <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} />
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            {/if}
+          {/if}
           {#if startingBlueprint}
             <span class="ind-cv-icon"><TypeIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" /></span>
             {#if runsRemainingCaption}

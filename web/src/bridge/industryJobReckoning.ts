@@ -235,6 +235,8 @@ export interface JobReckoning {
    * the pilot's skills could not be read.
    */
   readonly missingSkills?: readonly { readonly typeID: number; readonly level: number; readonly actual: number }[] | null;
+  /** Job.required_skills: the work's skills and levels (activity.skills), as the view's SkillIcon lists them. */
+  readonly requiredSkills?: readonly { readonly typeID: number; readonly level: number }[];
   /** What the job costs to start, as the cost's tooltip lays it out (CostContainerTooltipPanel); null where the fee was not reckoned. */
   readonly costBreakdown?: JobCostBreakdown | null;
 }
@@ -447,23 +449,23 @@ export function createJobReckoner(reads: JobReckoningReads) {
         return actual < level ? [{ typeID, level, actual }] : [];
       });
     const materials = manufacturing && job.materialEfficiency === null ? null : reckonedMaterials(job, kind, activity, row, productType, licensedRuns);
-    if (!row || standing === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (!row || standing === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
 
     // The cost, the tax and what it costs to start, off the price table: none of them without one.
     const table = await kept.prices();
-    if (table === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (table === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     // The type the base is of (the invented blueprint for an invention), priced by the materials of the work it is
     // priced by (a reaction's own for a reaction, manufacturing's for any other).
     const pricedType = job.activity === "invention" ? inventionProductTypeID(activity, job.productTypeID ?? 0) : job.blueprintTypeID;
     const pricedWork = job.activity === "reaction" ? "reaction" : "manufacturing";
-    if (!(pricedType > 0)) return { timeSeconds, timeModifiers, timeSkills, missingSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (!(pricedType > 0)) return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     await definitionsOf([pricedType], pricedWork);
     const price = blueprintPrice(pricedType, {
       activity: pricedWork,
       activitiesOf: (typeID) => definitionsKept.get(typeID)?.activities ?? null,
       adjustedPriceOf: (typeID) => (table.has(typeID) ? table.get(typeID) ?? null : null),
     });
-    if (price === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
+    if (price === null) return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost: null, tax: null, fee: null, licensedRuns, mostRuns };
     const basis: Basis = {
       runs: job.runs,
       licensedRuns,
@@ -530,7 +532,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
         total: fee.total,
       };
     }
-    return { timeSeconds, timeModifiers, timeSkills, missingSkills, materials, cost, tax, fee, licensedRuns, mostRuns, costBreakdown };
+    return { timeSeconds, timeModifiers, timeSkills, missingSkills, requiredSkills: wanted, materials, cost, tax, fee, licensedRuns, mostRuns, costBreakdown };
   }
 
   /** The service a structure would do the work by, as the client's activity asks for it (activity.py 54 to 57). */

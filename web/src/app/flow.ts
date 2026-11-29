@@ -2839,9 +2839,9 @@ export interface AppFlow {
    */
   previewIndustryJob(request: api.IndustryJobRequest): Promise<api.IndustryPreviewResult>;
   /** A preview with hypothetical ME/TE, reckoned locally without connecting a job monitor. */
-  estimateIndustryJob(request: api.IndustryJobRequest): Promise<Pick<api.IndustryPreviewResult, "timeSeconds" | "materials" | "timeModifiers" | "timeSkills" | "missingSkills">>;
+  estimateIndustryJob(request: api.IndustryJobRequest): Promise<Pick<api.IndustryPreviewResult, "timeSeconds" | "materials" | "timeModifiers" | "timeSkills" | "missingSkills" | "requiredSkills">>;
   /** Skills' bars as a SkillEntry without a level draws them (skillLevelBoxes, no level needed), by skill. Null where they could not be read. */
-  industrySkillBars(skills: readonly number[]): Promise<ReadonlyMap<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]> | null>;
+  industrySkillBars(skills: readonly number[], levels?: ReadonlyMap<number, number>): Promise<ReadonlyMap<number, readonly { readonly box: SkillLevelBox; readonly partial: boolean }[]> | null>;
   /**
    * Each type's inventory group and category (the game's data, kept once read): the industry window sorts a job's
    * materials into its groups by them (industryUIConst.GetIndustryGroupID). Null where the type is not known.
@@ -42944,19 +42944,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const available = kept && said !== null && said.monitorID === monitored.monitorID ? said.available : monitored.available;
       // (An invention's empty optional place is nothing taken, and is not listed.)
       const listed = own?.materials ? Object.fromEntries(Object.entries(own.materials).filter(([name]) => name !== NO_OPTIONAL_MATERIAL)) : null;
-      return { available, timeSeconds: own?.timeSeconds ?? null, fee: own?.fee ?? null, materials: listed, monitorID: monitored.monitorID, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, costBreakdown: own?.costBreakdown ?? null, missingSkills: own?.missingSkills ?? null };
+      return { available, timeSeconds: own?.timeSeconds ?? null, fee: own?.fee ?? null, materials: listed, monitorID: monitored.monitorID, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, costBreakdown: own?.costBreakdown ?? null, missingSkills: own?.missingSkills ?? null, requiredSkills: own?.requiredSkills ?? null };
     },
     async estimateIndustryJob(request) {
       const own = await reckonedHere(request);
-      return { timeSeconds: own?.timeSeconds ?? null, materials: own?.materials ?? null, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, missingSkills: own?.missingSkills ?? null };
+      return { timeSeconds: own?.timeSeconds ?? null, materials: own?.materials ?? null, timeModifiers: own?.timeModifiers ?? null, timeSkills: own?.timeSkills ?? null, missingSkills: own?.missingSkills ?? null, requiredSkills: own?.requiredSkills ?? null };
     },
-    async industrySkillBars(skills) {
+    async industrySkillBars(skills, levels) {
       try {
         const [skillsAnswer, allSkillsAnswer] = await Promise.all([bridgeAsk("skillHandler", "GetSkills", []), bridgeAsk("skillHandler", "GetAllSkills", [])]);
         requestNames(skills.map((id) => ({ kind: "type" as const, id })));
         const facts = await pilotTrainingFacts(skills, skillsAnswer, allSkillsAnswer);
         const required = (await requiredSkillsFor(skills)) ?? {};
-        return new Map(skills.map((skill) => [skill, skillLevelBoxes(skill, 0, required, facts.mine, facts.lapsed, facts.queued, facts.training, facts.rank(skill), facts.ceilings === null ? null : facts.ceilings.get(skill) ?? 0)] as const));
+        return new Map(skills.map((skill) => [skill, skillLevelBoxes(skill, levels?.get(skill) ?? 0, required, facts.mine, facts.lapsed, facts.queued, facts.training, facts.rank(skill), facts.ceilings === null ? null : facts.ceilings.get(skill) ?? 0)] as const));
       } catch (error) {
         if (isSessionLost(error)) throw error;
         return null;
