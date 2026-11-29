@@ -1208,7 +1208,7 @@
     else if (which === "complete") void completeAsTheClientAsks();
     else if (which === "fail") void failAsTheClientAsks();
     else if (which === "getMoney" || which === "getItems") void claimAuction(which === "getMoney");
-    else if (which === "placeBid") openBidForm();
+    else if (which === "placeBid") void (async () => { if (await checkEndpointAccess($contracts.detail?.contract.startStationID)) openBidForm(); })();
   }
   /**
    * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
@@ -1238,8 +1238,8 @@
    * NoBuyoutPrice), CurrentBid (the first bid's amount, else 0), YourBid (floatonly 0 to maxBid, set to minBid) and, where
    * there is a buyout, the Buyout checkbox (PlaceBidBuyoutCallback: the edit disabled at the buyout, else back to its
    * minimum). minBid = int(max(price, b)) where b = currentBid + max(int(0.1 x price), 1000), capped at the collateral; maxBid
-   * the collateral, else MAX_AMOUNT. Not here: CheckEndpointAccess of the start and the PlaceBidForCorp checkbox (the page
-   * is not told the corp roles).
+   * the collateral, else MAX_AMOUNT. CheckEndpointAccess of the start is asked first (pressContractButton). Not here: the
+   * PlaceBidForCorp checkbox (the page is not told the corp roles).
    */
   const BID_WORDS = ["UI/Contracts/ContractsService/BiddingOnName", "UI/Contracts/ContractsWindow/StartingBid", "UI/Contracts/ContractsWindow/BuyoutPrice",
     "UI/Contracts/ContractsWindow/CurrentBid", "UI/Contracts/ContractsWindow/YourBid", "UI/Contracts/ContractsWindow/Buyout",
@@ -1435,6 +1435,20 @@
   const inventoryState = store.inventory;
   // svelte-ignore state_referenced_locally
   const fittingState = store.fitting;
+  /**
+   * contracts.ContractsSvc.CheckEndpointAccess: a station passes; a structure the pilot is docked in passes; another
+   * structure asks CustomQuestion (header UI/Common/Confirm, question ContractsService/StructureMayBeInaccessible with its
+   * id and type) and passes only on Yes; an unknown place passes.
+   */
+  async function checkEndpointAccess(endpoint: number | null | undefined): Promise<boolean> {
+    if (!endpoint || (endpoint >= 60_000_000 && endpoint < 64_000_000) || endpoint === hereStation) return true;
+    const info = await flow.structureInfo(endpoint).catch(() => null);
+    if (!info) return true;
+    flow.requestNames([{ kind: "evelocation", id: endpoint }]);
+    await new Promise((done) => setTimeout(done, 300));
+    const question = listWord("UI/Contracts/ContractsService/StructureMayBeInaccessible", `${stationName(endpoint)} may be inaccessible to you.`, { structureID: endpoint, typeID: info.typeID ?? 0, linkinfo: "" });
+    return await flow.askClientDialogWith("CustomQuestion", { header: listWord("UI/Common/Confirm", "Confirm"), question }, question).catch(() => false);
+  }
   async function acceptAsTheClientAsks(): Promise<void> {
     const detail = $contracts.detail;
     if (!detail || detail.contract.contractID <= 0) return;
@@ -1447,13 +1461,7 @@
     // in asks CustomQuestion (header UI/Common/Confirm, question ContractsService/StructureMayBeInaccessible with its id and
     // type), the accept dropped on No.
     for (const endpoint of [c.startStationID, ...(c.endStationID && c.endStationID !== c.startStationID ? [c.endStationID] : [])]) {
-      if (!endpoint || (endpoint >= 60_000_000 && endpoint < 64_000_000) || endpoint === hereStation) continue;
-      const info = await flow.structureInfo(endpoint).catch(() => null);
-      if (!info) continue;
-      flow.requestNames([{ kind: "evelocation", id: endpoint }]);
-      await new Promise((done) => setTimeout(done, 300));
-      const question = listWord("UI/Contracts/ContractsService/StructureMayBeInaccessible", `${stationName(endpoint)} may be inaccessible to you.`, { structureID: endpoint, typeID: info.typeID ?? 0, linkinfo: "" });
-      if (!(await flow.askClientDialogWith("CustomQuestion", { header: listWord("UI/Common/Confirm", "Confirm"), question }, question).catch(() => false))) return;
+      if (!(await checkEndpointAccess(endpoint))) return;
     }
     // AcceptContract's checks first: the farther of the start and end systems more than 1000 autopilot jumps away (no route
     // counts as unreachable) asks ConConfirmNotReachable; a courier over const_conCourierWarningVolume 20000 m³ asks
