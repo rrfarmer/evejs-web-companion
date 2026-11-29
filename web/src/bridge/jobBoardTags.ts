@@ -48,7 +48,47 @@ export function sortContentTags<T extends { readonly id: string; readonly type: 
 }
 
 /** What BaseJob._check_keywords and FilteredPage._get_sorted_jobs read of a job. */
-export interface JobSortInfo { readonly key: string; readonly title: string; readonly systemName: string; readonly jumps: number | null; readonly expiry: number | null }
+export interface JobSortInfo { readonly key: string; readonly title: string; readonly systemName: string; readonly jumps: number | null; readonly expiry: number | null;
+  /** BaseJob.get_player_relevance_score (relevanceScore below); 0 where not worked out. */
+  readonly score?: number }
+
+/** relevance_profile.content_tag_type_weights and content_tag_weights (_get_weighted_score). */
+export function contentTagWeight(tagID: string, tagType: string | null): number {
+  if (tagID === "activity_fleet") return 10;
+  return ({ career_path: 10, feature: 8, activity: 5 } as Readonly<Record<string, number>>)[tagType ?? ""] ?? 0;
+}
+
+/** achievement_system CAREER_PROGRAM_CATEGORIES: each career path tag's career program category. */
+export const CAREER_PROGRAM_CATEGORIES: Readonly<Record<string, string>> = {
+  career_path_enforcer: "d8b3800a-6010-52d7-80e1-661e034abcf4", career_path_explorer: "11786b48-9096-5848-aea7-9e285b80f707",
+  career_path_industrialist: "427140cd-eb91-59e7-b365-42e282a672ce", career_path_soldier_of_fortune: "6d08010e-1470-5abd-b7a4-a80ac6297a08",
+};
+
+/** relevance_profile._get_score_from_acp._get_score: floor(min(score, highest milestone target) / that target x 25) or 1;
+ * 1 where the category or its milestones are not known. */
+export function careerProgramScore(score: number | null, highestTarget: number | null): number {
+  if (score === null || !highestTarget) return 1;
+  return Math.floor(Math.min(score, highestTarget) / highestTarget * 25) || 1;
+}
+
+/** relevance_profile._get_jump_score: 15 at 0 jumps (or a system not known), 10 within 2, 5 within 5, else 0. */
+export function jumpScore(jumps: number | null): number {
+  const j = jumps ?? 0;
+  return j === 0 ? 15 : j <= 2 ? 10 : j <= 5 ? 5 : 0;
+}
+
+/** PlayerRelevanceProfile.calculate_relevance_score: the highest profile score per tag type among the job's tags,
+ * summed; when that is not 0, plus the jump score from the pilot's system to the job's. */
+export function relevanceScore(profile: ReadonlyMap<string, number>, tagIDs: readonly string[], tagType: (id: string) => string | null, jumps: number | null): number {
+  const byType = new Map<string, number>();
+  for (const [tag, score] of profile) {
+    if (!tagIDs.includes(tag)) continue;
+    const type = tagType(tag) ?? "";
+    if (score > (byType.get(type) ?? 0)) byType.set(type, score);
+  }
+  const score = [...byType.values()].reduce((a, b) => a + b, 0);
+  return score ? score + jumpScore(jumps) : score;
+}
 
 /** BaseJob._check_keywords: every keyword in the lowered title or the lowered system name. The keywords are not
  * lowered (PageFilters._search_submitted adds the text as typed), so a keyword with a capital never matches. */
@@ -62,7 +102,7 @@ export const JOB_SORTS = ["relevance", "name", "name_reversed", "num_jumps", "nu
 export type JobSort = typeof JOB_SORTS[number];
 
 /** FilteredPage._get_sorted_jobs: Python's stable sorted (reverse=True keeps equal jobs in their order); relevance
- * keeps the page's order. A job without jumps known sorts as Infinity (the page has no route for it). */
+ * keeps the page's own order, util.sort_jobs. A job without jumps known sorts as Infinity (the page has no route for it). */
 export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSort): T[] {
   const cmp = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);
   const by = (key: (job: T) => readonly (string | number)[], reverse: boolean) => [...jobs].sort((x, y) => {
@@ -72,6 +112,8 @@ export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSor
   });
   const name = (job: T) => [job.title.toLowerCase()];
   const jumps = (job: T) => [job.jumps ?? Infinity];
+  // util.sort_jobs: (jumps, -get_player_relevance_score(), title.lower()) - the page's own order, kept by Relevance
+  const relevance = (job: T) => [job.jumps ?? Infinity, -(job.score ?? 0), job.title.toLowerCase()];
   const time = (job: T) => [job.expiry === null ? 1 : 0, job.expiry ?? 0];
   switch (sort) {
     case "name": return by(name, false);
@@ -80,7 +122,7 @@ export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSor
     case "num_jumps_reversed": return by(jumps, true);
     case "time_remaining": return by(time, false);
     case "time_remaining_reversed": return by(time, true);
-    default: return [...jobs];
+    default: return by(relevance, false);
   }
 }
 

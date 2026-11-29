@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, checkContentTags, checkKeywords, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, CAREER_PROGRAM_CATEGORIES, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
@@ -384,11 +384,47 @@
     return () => { stop(); clearTimeout(dailyRefreshTimer); ++dailyRead; };
   });
   const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
-  // FilteredPage._get_sorted_jobs over every kind's kept jobs: each card's place (CSS order in the grid)
+  // PlayerRelevanceProfile: settings.char.ui opportunitiesRelevanceProfile (here the page's storage, per character;
+  // add_content_tag_scores - OnIndustryJobClient, OnDungeonCompleted - is not ported, so it stays as stored) and
+  // _build_profile's career program scores, each career path tag weighted (10) x careerProgramScore
+  const PROFILE_KEY = "evejs.jobBoard.opportunitiesRelevanceProfile";
+  let careerScores = $state.raw<Readonly<Record<string, number>> | null>(null);
+  onMount(() => {
+    void (async () => {
+      const catalogue = await flow.achievementCatalogue().catch(() => null);
+      const out: Record<string, number> = {};
+      for (const [tag, categoryID] of Object.entries(CAREER_PROGRAM_CATEGORIES)) {
+        const category = catalogue?.categories.find((c) => c.id === categoryID) ?? null;
+        const highest = category && category.milestones.length ? Math.max(...category.milestones.map((m) => m.target)) : null;
+        const score = category ? await flow.achievementCategoryScore(categoryID).catch(() => null) : null;
+        out[tag] = careerProgramScore(score, highest);
+      }
+      careerScores = out;
+    })();
+  });
+  const relevanceProfile = $derived.by(() => {
+    const profile = new Map<string, number>();
+    try {
+      const stored = JSON.parse(localStorage.getItem(`${PROFILE_KEY}.${$station.online?.characterID ?? 0}`) ?? "{}") as Record<string, unknown>;
+      for (const [tag, score] of Object.entries(stored)) if (typeof score === "number") profile.set(tag, score);
+    } catch { /* a convenience */ }
+    for (const [tag, count] of Object.entries(careerScores ?? {})) profile.set(tag, (profile.get(tag) ?? 0) + contentTagWeight(tag, "career_path") * count);
+    return profile;
+  });
+  const scored = (info: JobSortInfo, tags: readonly string[]): JobSortInfo => ({ ...info, score: relevanceScore(relevanceProfile, tags, (id) => tagInfo[id]?.type ?? null, info.jumps === 0.5 ? null : info.jumps) });
+  // FilteredPage._get_sorted_jobs over every kind's kept jobs: each card's place (CSS order in the grid); Relevance is
+  // the page's own order, util.sort_jobs
   const sortOrder = $derived.by(() => {
-    if (tab !== "browse" || sortBy === "relevance") return new Map<string, number>();
-    const infos = [...shownArcs.map(arcInfo), ...shownMissions.map(missionInfo), ...shownDaily.map(dailyInfo), ...shownDungeons.map(dungeonInfo),
-      ...shownOperations.map(operationInfo), ...shownGoals.map(goalInfo), ...jobs.map(projectInfo)];
+    if (tab !== "browse") return new Map<string, number>();
+    const infos = [
+      ...shownArcs.map((a) => scored(arcInfo(a), ["feature_epic_arcs"])),
+      ...shownMissions.map((m) => scored(missionInfo(m), m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])),
+      ...shownDaily.map((d) => scored(dailyInfo(d), contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method))))),
+      ...shownDungeons.map((d) => scored(dungeonInfo(d), (d.data?.contentTags ?? []).map((tag) => tag.id))),
+      ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
+      ...shownGoals.map((g) => scored(goalInfo(g), contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)))),
+      ...jobs.map((j) => scored(projectInfo(j), contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))),
+    ];
     return new Map(sortJobs(infos, sortBy).map((info, i) => [info.key, i]));
   });
   const place = (key: string) => sortOrder.get(key) ?? null;
