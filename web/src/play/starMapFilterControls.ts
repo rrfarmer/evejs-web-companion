@@ -217,7 +217,11 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
       const entry = document.createElement("span");
       entry.className = "star-map-security-entry";
       entry.style.setProperty("--swatch", `rgb(${item.rgb.map((c) => Math.round(c * 255)).join(", ")})`);
-      entry.textContent = word(item.label, item.fallback);
+      // an owner's name (cfg.eveowners) and its second label, else the label with its arguments
+      const ownerName = item.owner ? session.store.names.get().resolved[nameKey("owner", item.owner)] : null;
+      entry.textContent = item.owner && ownerName
+        ? [ownerName, item.then ? word(item.then.label, item.then.fallback) : ""].filter(Boolean).join(" - ")
+        : item.label ? word(item.label, item.fallback, item.args ?? {}) : item.fallback;
       return entry;
     }));
     // BaseMapFilter.GetLegend: a scalar filter without its own legend has the name alone (AbsoluteLegendDefinition)
@@ -340,6 +344,11 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopNames = session.store.names.subscribe(render);
   session.flow.requestNames(Object.values(ORE_TYPE_IDS_BY_CLASS).flat().map((id) => ({ kind: "type" as const, id })));
   session.flow.requestWords([...Object.values(ORE_DESCRIPTIONS), ...ORE_WARNINGS, "UI/Map/MapPallet/legendLabelOreAnomalies"]);
+  // every entry legend's labels and captions, and the owners it names
+  const legendItems = Object.values(ENTRY_LEGENDS).flatMap((items) => items ?? []);
+  session.flow.requestWords([...new Set([...legendItems.flatMap((item) => [item.label, item.then?.label ?? ""]),
+    ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
+  session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
     ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED, VISITED_FREQUENCY]);
   function dispose() {

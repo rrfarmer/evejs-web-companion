@@ -374,7 +374,19 @@ export function incursionRows(rows: readonly StarMapActivity[]): Map<number, { s
 export const COLOR_GREEN = [0.2, 1, 1] as const, COLOR_ORANGE = [1, 0.4, 0] as const, COLOR_RED = [1, 0, 0] as const;
 
 /** The filters whose GetLegend is AbsoluteLegendDefinition entries: each entry's label and color. */
-export const ENTRY_LEGENDS: Partial<Record<StarMapColorMode, readonly { readonly label: string; readonly fallback: string; readonly rgb: readonly [number, number, number] }[]>> = {
+/**
+ * One AbsoluteLegendDefinition entry: its label (with the template's arguments), or an owner's name (cfg.eveowners,
+ * get_faction_name) and, after " - ", a second label; the fallback where the words are not to hand.
+ */
+export interface EntryLegendItem {
+  readonly label: string;
+  readonly fallback: string;
+  readonly rgb: readonly [number, number, number];
+  readonly args?: Readonly<Record<string, number | string>>;
+  readonly owner?: number;
+  readonly then?: { readonly label: string; readonly fallback: string };
+}
+export const ENTRY_LEGENDS: Partial<Record<StarMapColorMode, readonly EntryLegendItem[]>> = {
   incursion: [
     { label: "UI/Map/StarModeHandler/incursionStageing", fallback: "Staging system", rgb: BASE3_COLORRANGE[0] },
     { label: "UI/Map/StarModeHandler/incursionPraticipant", fallback: "Participating system", rgb: BASE3_COLORRANGE[2] },
@@ -454,7 +466,7 @@ export function militiaActivities(systems: readonly { readonly systemID: number;
 
 // MapFilterAllMilitias.GetLegend: FWStarHint, then the four empires (every militia) or the one faction
 const MILITIA_FACTIONS: readonly [number, string][] = [[500003, "Amarr Empire"], [500001, "Caldari State"], [500002, "Minmatar Republic"], [500004, "Gallente Federation"]];
-ENTRY_LEGENDS.militias = MILITIA_FACTIONS.map(([id, name]) => ({ label: "", fallback: name, rgb: FW_FACTION_COLORS[id]! }));
+ENTRY_LEGENDS.militias = MILITIA_FACTIONS.map(([id, name]) => ({ label: "", fallback: name, rgb: FW_FACTION_COLORS[id]!, owner: id }));
 /** An entry legend's own title where it is not the filter's name (AbsoluteLegendDefinition's caption). */
 export const ENTRY_LEGEND_CAPTIONS: Partial<Record<StarMapColorMode, { readonly label: string; readonly fallback: string }>> = { militias: { label: "UI/Map/StarMap/StarMode/FWStarHint", fallback: "Militia occupancy" } };
 for (const [id, name] of MILITIA_FACTIONS) ENTRY_LEGEND_CAPTIONS[`militia${id}` as StarMapColorMode] = ENTRY_LEGEND_CAPTIONS.militias;
@@ -493,7 +505,14 @@ export function designationActivities(designations: readonly (readonly [number, 
 }
 
 // MapFilterSystemDesignations.GetLegend: legendLabelSecurityStatus, then "faction - designation" for each color
-ENTRY_LEGENDS.designations = DESIGNATION_COLORS.map(([factionID, state, rgb]) => ({ label: "", rgb,
+// (cfg.eveowners name; _GetDesignationName: UI/Common/Bulwark, else fwwarzone ADJACENCY_TO_LABEL_TEXT)
+const DESIGNATION_WORDS: Readonly<Record<string, { label: string; fallback: string }>> = {
+  FL: { label: "UI/FactionWarfare/frontlines/frontline", fallback: "Frontline" },
+  SL: { label: "UI/FactionWarfare/frontlines/secondline", fallback: "Command Operations" },
+  BL: { label: "UI/FactionWarfare/frontlines/backline", fallback: "Rearguard" },
+  bulwark: { label: "UI/Common/Bulwark", fallback: "Bulwark" },
+};
+ENTRY_LEGENDS.designations = DESIGNATION_COLORS.map(([factionID, state, rgb]) => ({ label: "", rgb, owner: factionID, then: DESIGNATION_WORDS[state],
   fallback: `${({ 500003: "Amarr Empire", 500001: "Caldari State", 500004: "Gallente Federation", 500002: "Minmatar Republic" } as Record<number, string>)[factionID]} - ${({ FL: "Frontline", SL: "Command Operations", BL: "Rearguard", bulwark: "Bulwark" } as Record<string, string>)[state]}` }));
 ENTRY_LEGEND_CAPTIONS.designations = { label: "UI/Map/MapPallet/legendLabelSecurityStatus", fallback: "Security Status" };
 
@@ -537,7 +556,7 @@ export function insurgencyActivities(campaigns: readonly { readonly factionID: n
   }
   return [...entries.values()];
 }
-ENTRY_LEGENDS.insurgency = [{ label: "", fallback: "Angel Cartel", rgb: FW_FACTION_COLORS[500011]! }, { label: "", fallback: "Guristas Pirates", rgb: FW_FACTION_COLORS[500010]! }];
+ENTRY_LEGENDS.insurgency = [{ label: "", fallback: "Angel Cartel", rgb: FW_FACTION_COLORS[500011]!, owner: 500011 }, { label: "", fallback: "Guristas Pirates", rgb: FW_FACTION_COLORS[500010]!, owner: 500010 }];
 // MapFilterInsurgencyCorruption and Suppression.GetLegend: 5 to 1 at 1.0 to 0 on their own curves
 // (the lists here, not SCALAR_COLOR_LISTS: that is declared further down and not yet set while this runs)
 for (const [mode, colors] of [["corruption", CORRUPTION_COLORRANGE], ["suppression", SUPPRESSION_COLORRANGE]] as const) {
@@ -675,7 +694,7 @@ export function dungeonActivities(rows: readonly { readonly systemID: number; re
   });
 }
 // MapFilterDungeons.GetLegend: DED difficulty 5 to 1 at 4/9 to 8/9; MapFilterDungeonAgents' the name alone
-ENTRY_LEGENDS.dungeons = [5, 4, 3, 2, 1].map((difficulty) => ({ label: "", fallback: `DED ${difficulty}`, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - difficulty) / 9) }));
+ENTRY_LEGENDS.dungeons = [5, 4, 3, 2, 1].map((difficulty) => ({ label: "UI/Map/StarModeHandler/dungeonDedLegendDiffaculty", args: { difficulty }, fallback: `DED ${difficulty}`, rgb: colorCurveAt(SECURITY_STATUS_COLORS, (9 - difficulty) / 9) }));
 
 /**
  * MapFilterOreAvailability with no ore type chosen: every system the ore availability repository lists (a system with
@@ -718,7 +737,7 @@ export function planetScanActivities(systems: readonly (readonly [number, number
   });
 }
 // MapFilterPIScanRange.GetLegend: scanLegendDistance at each range, its color at i / 5
-ENTRY_LEGENDS.piscan = PLANET_SCAN_RANGES.map((range, i) => ({ label: "", fallback: `${range.toFixed(1)} light years`, rgb: colorCurveAt(BASE5_COLORRANGE, i / 5) }));
+ENTRY_LEGENDS.piscan = PLANET_SCAN_RANGES.map((range, i) => ({ label: "UI/Map/StarModeHandler/scanLegendDistance", args: { range }, fallback: `${range.toFixed(1)} light years`, rgb: colorCurveAt(BASE5_COLORRANGE, i / 5) }));
 
 /**
  * MapFilterBulwarkMiningSites: BulwarkMiningSitesTracker.get_sites, dungeonInstanceCacheMgr.GetBulwarkMiningSiteCounts (a
@@ -730,7 +749,7 @@ export function bulwarkActivities(counts: ReadonlyMap<number, number>, factionOf
 }
 // MapFilterBulwarkMiningSites.GetLegend: each of appConst.factionsEmpires (Amarr, Caldari, Gallente, Minmatar) by name
 ENTRY_LEGENDS.bulwarks = [[500003, "Amarr Empire"], [500001, "Caldari State"], [500004, "Gallente Federation"], [500002, "Minmatar Republic"]]
-  .map(([factionID, name]) => ({ label: "", fallback: name as string, rgb: FW_FACTION_COLORS[factionID as number] ?? [1, 1, 1] }));
+  .map(([factionID, name]) => ({ label: "", fallback: name as string, rgb: FW_FACTION_COLORS[factionID as number] ?? [1, 1, 1], owner: factionID as number }));
 
 /** mapFilterConst.py BASE11_COLORRANGE (moved from play/starMap.ts). */
 const BASE11: [number, number, number][] = [
