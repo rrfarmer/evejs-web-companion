@@ -25578,9 +25578,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return { systems: insurgencyActivities(campaigns.map((c) => ({ factionID: c.factionID, coveredSystemIDs: c.coveredSystemIDs })), stages), homeSystemID: null };
       }
       const covered = [...new Set(campaigns.flatMap((campaign) => campaign.coveredSystemIDs))];
+      // (each system's campaign faction and stage for the hint: systemAffectedByInsurgency, the faction, stageLabel)
+      const factionOf = new Map(campaigns.flatMap((campaign) => campaign.coveredSystemIDs.map((systemID) => [systemID, campaign.factionID] as const)));
       const rows = await Promise.all(covered.map(async (systemID) => {
         const progress = await readInsurgencyProgress(mode, systemID);
-        return progress && progress.denominator > 0 ? [{ systemID, count: progress.numerator / progress.denominator }] : [];
+        const stage = progress ? progress.stage : null;
+        return progress && progress.denominator > 0 ? [{ systemID, count: progress.numerator / progress.denominator, owner: factionOf.get(systemID) ?? undefined,
+          stages: mode === "corruption" ? { corruption: stage, suppression: null } : { corruption: null, suppression: stage } }] : [];
       }));
       return { systems: rows.flat(), homeSystemID: null };
     }
