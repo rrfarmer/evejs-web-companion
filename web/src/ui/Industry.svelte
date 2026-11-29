@@ -1019,11 +1019,20 @@
    * its blueprint, activity, facility, runs and product), any other is the job itself with its blueprint
    * (JobDataWithBlueprint); the view shows it, and the blueprint browser marks the blueprint and activity
    * (UpdateBlueprintBrowserActivitySelected). The page has one draft for both, from the blueprint's own row; a
-   * blueprint the page does not list (RecreateJob's GetBlueprintType copy) leaves the view as it is.
+   * finished job whose blueprint the pilot no longer holds is made again from the blueprint's type instead
+   * (RecreateJob 113 to 118: blueprintSvc.GetBlueprintType(typeID, isCopy = the old blueprint was a copy), cfg.blueprints'
+   * own values: ME 0, TE 0, an original or a copy), as the page's type previews are.
    */
+  const FINISHED_JOB_STATUSES: readonly IndustryJobStatus[] = ["delivered", "cancelled", "reverted"];
   function showJobInView(job: IndustryJobRow): void {
-    const blueprint = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
-    if (!blueprint || !job.activity) return;
+    if (!job.activity) return;
+    const held = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
+    const blueprint: BlueprintDraft | null = held ?? (FINISHED_JOB_STATUSES.includes(job.status) ? {
+      itemID: null, typeID: job.blueprintTypeID, original: !job.blueprintCopy, runs: 1,
+      materialEfficiency: 0, timeEfficiency: 0, facilityID: null, jobID: null,
+    } : null);
+    if (!blueprint) return;
+    if (!held) void flow.loadIndustryBlueprintDefinitions([job.blueprintTypeID]).catch(() => {});
     startJobFor(blueprint);
     chosenActivity = job.activity;
     chosenFacilityID = job.facilityID;

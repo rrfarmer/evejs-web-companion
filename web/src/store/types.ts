@@ -663,6 +663,8 @@ export interface IndustryJobRow {
   readonly status: IndustryJobStatus;
   readonly blueprintID: number;
   readonly blueprintTypeID: number;
+  /** Whether the job's blueprint is a copy (blueprintCopy). */
+  readonly blueprintCopy: boolean;
   readonly productTypeID: number;
   readonly facilityID: number;
   /** The solar system the job is in, which the client sends back with a delivery or a stop. Nought where the row has none. */

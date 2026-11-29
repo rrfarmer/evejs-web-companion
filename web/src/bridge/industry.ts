@@ -349,6 +349,8 @@ export function decodeJob(row: JsonValue): IndustryJobRow | null {
     status: STATUS_BY_ID[statusID] ?? "unsubmitted",
     blueprintID: toNumber(readKeyVal(row, "blueprintID")),
     blueprintTypeID: toNumber(readKeyVal(row, "blueprintTypeID")),
+    // Whether the job's blueprint is a copy (the job row's blueprintCopy).
+    blueprintCopy: readKeyVal(row, "blueprintCopy") === true,
     productTypeID: toNumber(readKeyVal(row, "productTypeID")),
     facilityID: toNumber(readKeyVal(row, "facilityID")),
     solarSystemID: toNumber(readKeyVal(row, "solarSystemID")),
