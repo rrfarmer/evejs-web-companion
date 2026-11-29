@@ -200,8 +200,24 @@
         .catch(() => { missionTags = new Map(missionTags).set(id, agentMissionContentTags(null)); });
     }
   });
+  // mercenary_tactical_operations/job.py _get_content_tag_ids: [feature_mercenary_tactical_ops] + GetDungeonContentTags
+  // of the operation's dungeon (the dungeons' own tags, api.loadDungeons)
+  let operationDungeonTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
+  const operationDungeonsAsked = new Set<number>();
+  $effect(() => {
+    if (tab !== "browse") return;
+    const ids = [...new Set((operations ?? []).map((o) => o.dungeonID))].filter((id) => id > 0 && !operationDungeonsAsked.has(id));
+    if (!ids.length) return;
+    for (const id of ids) operationDungeonsAsked.add(id);
+    void api.loadDungeons(ids).then((rows) => {
+      const next = new Map(operationDungeonTags);
+      for (const id of ids) next.set(id, (rows?.[String(id)]?.contentTags ?? []).map((tag) => tag.id));
+      operationDungeonTags = next;
+    }).catch(() => {});
+  });
+  const operationTags = (o: MercenaryDenActivity) => ["feature_mercenary_tactical_ops", ...(operationDungeonTags.get(o.dungeonID) ?? [])];
   const tagTitle = (id: string) => { const title = tagInfo[id]?.title; return (title ? word("#" + title) : "") || id; };
-  const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter((o) => keep(["feature_mercenary_tactical_ops"], operationInfo(o))) : []);
+  const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter((o) => keep(operationTags(o), operationInfo(o))) : []);
   const completed = $derived(completedPage?.operation.id === operationID && completedPage?.characterID === $station.online?.characterID
     ? completedPage : null);
   const operationOpen = $derived(completed?.operation ?? operations?.find(operation => operation.id === operationID) ?? null);
@@ -363,7 +379,7 @@
     ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
     ...shownDaily.map((d) => contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method)))),
     ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
-    ...shownOperations.map(() => ["feature_mercenary_tactical_ops"]),
+    ...shownOperations.map(operationTags),
     ...shownGoals.map((g) => contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID))),
     ...jobs.map((j) => contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method))),
   ] as readonly (readonly string[])[]);
