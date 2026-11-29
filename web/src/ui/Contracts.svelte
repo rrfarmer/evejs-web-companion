@@ -798,6 +798,26 @@
     }
     itemMenu.open(x, y, entries);
   }
+  /**
+   * contractsDetailsWnd.GetItemDamageText: where the row has damage, int(damage / the type's attributeHp (9) x 100); above
+   * nought ' <color=0xffff4444>' UI/Contracts/ContractsService/PercentDamaged - after the details in a list row, before
+   * them in red in the single item's last line.
+   */
+  $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/PercentDamaged"]); });
+  let damageHp = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  $effect(() => {
+    const wanted = [...new Set(($contracts.detail?.items ?? []).filter((item) => item.damage).map((item) => item.typeID))]
+      .filter((typeID) => !damageHp.has(typeID));
+    if (!wanted.length) return;
+    void flow.typeAttributes(wanted, [9]).then((attrs) => {
+      damageHp = new Map([...damageHp, ...wanted.map((typeID) => [typeID, attrs[typeID]?.[9] ?? null] as const)]);
+    }).catch(() => {});
+  });
+  function damageText(item: ContractItemRow): string {
+    const hp = item.damage ? damageHp.get(item.typeID) ?? null : null;
+    const percent = hp ? Math.trunc((item.damage! / hp) * 100) : 0;
+    return percent > 0 ? listWord("UI/Contracts/ContractsService/PercentDamaged", `${percent}% damaged`, { percent }) : "";
+  }
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1580,7 +1600,7 @@
               <div>
                 <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b><button type="button" class="contract-info" data-contract-info aria-label={listWord("UI/Commands/ShowInfo", "Show Info")} style="margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle" onclick={() => showInfo(item.copy ? { kind: "type", typeID: item.typeID, blueprintCopy: true } : { kind: "type", typeID: item.typeID })}><img src={CONTRACT_INFO_ICON} width="16" height="16" alt="" /></button></p>
                 <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
-                <p data-contract-details>{itemDetails(item, contractFinished)}</p>
+                <p data-contract-details>{#if damageText(item)}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{" "}{/if}{itemDetails(item, contractFinished)}</p>
               </div>
             </div>
           {:else}
@@ -1600,7 +1620,7 @@
                       <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" style:padding-left={sublevel ? `${16 * sublevel}px` : undefined} data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
                       <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
                       <td>{groupNameOf(item.typeID)}</td>
-                      {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}</td>{/if}
+                      {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}{#if damageText(item)}{" "}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{/if}</td>{/if}
                     </tr>
                   {/each}
                 </tbody>

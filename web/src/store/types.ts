@@ -1287,6 +1287,8 @@ export interface ContractItemRow {
   readonly itemID?: number;
   readonly parentID?: number;
   readonly flagID?: number;
+  /** The item's damage in hit points, where the row gives some. */
+  readonly damage?: number;
 }
 
 /** One contract in full: the row, its items, and its route endpoints. */

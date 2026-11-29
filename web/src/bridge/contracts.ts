@@ -247,6 +247,7 @@ function decodeItemRow(row: JsonValue): ContractItemRow | null {
     ...(toNumber(readRowField(row, "itemID")) > 0 ? { itemID: toNumber(readRowField(row, "itemID")) } : {}),
     ...(toNumber(readRowField(row, "parentID")) > 0 ? { parentID: toNumber(readRowField(row, "parentID")) } : {}),
     ...(toNumber(readRowField(row, "flagID")) > 0 ? { flagID: toNumber(readRowField(row, "flagID")) } : {}),
+    ...(toNumber(readRowField(row, "damage")) > 0 ? { damage: toNumber(readRowField(row, "damage")) } : {}),
   };
 }
 
