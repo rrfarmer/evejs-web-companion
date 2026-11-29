@@ -1358,6 +1358,33 @@
     const count = $names.autopilotJumps[`${row.startSolarSystemID}:${row.endSolarSystemID}`];
     return count === null ? Infinity : count;
   }
+  /**
+   * OnlyCurrentSecurity 'contracts_search_client_currentsecurity' (default 0; contractsearch.py 358 to 364, the last of
+   * the grid): with it on, a contract whose start, or end, system is not the pilot's and whose modified security class
+   * (securitySvc.get_modified_security_class, 1425 to 1428) is not the pilot's system's is left out (1531 to 1536).
+   */
+  let currentSecurityOn = $state(readSetting("contracts_search_client_currentsecurity", 0) !== 0);
+  function setCurrentSecurity(on: boolean): void { currentSecurityOn = on; writeSetting("contracts_search_client_currentsecurity", on ? 1 : 0); }
+  let securityClasses = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  $effect(() => {
+    const wanted = new Set<number>();
+    if (hereSystem !== null) wanted.add(hereSystem);
+    for (const entry of searchFound?.entries ?? []) {
+      if (entry.contract.startSolarSystemID > 0) wanted.add(entry.contract.startSolarSystemID);
+      if (entry.contract.endSolarSystemID > 0) wanted.add(entry.contract.endSolarSystemID);
+    }
+    const missing = [...wanted].filter((id) => !securityClasses.has(id));
+    if (!missing.length) return;
+    void flow.systemSecurityClasses(missing).then((found) => { securityClasses = new Map([...securityClasses, ...found]); }).catch(() => {});
+  });
+  function passesSecurityFilter(row: ContractRow): boolean {
+    if (!currentSecurityOn || hereSystem === null) return true;
+    const mine = securityClasses.get(hereSystem);
+    if (mine === undefined || mine === null) return true;
+    const startClass = row.startSolarSystemID !== hereSystem ? securityClasses.get(row.startSolarSystemID) ?? null : null;
+    const endClass = row.endSolarSystemID && row.endSolarSystemID !== hereSystem ? securityClasses.get(row.endSolarSystemID) ?? null : null;
+    return !(startClass !== null && startClass !== mine) && !(endClass !== null && endClass !== mine);
+  }
   function passesJumpFilters(row: ContractRow): boolean {
     const jumps = searchJumps(row), route = searchRoute(row);
     if (maxJumpsOn && jumps !== undefined && jumps > maxJumpsNum) return false;
@@ -1384,7 +1411,7 @@
     const ignored = new Set(excludeIgnored() ? list : []);
     // contractsearch.py 1503 to 1534, in its order: the jumps, the route, the unreachable, the ignored.
     return searchFound.entries.filter((entry) => passesJumpFilters(entry.contract) &&
-      !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID));
+      !ignored.has(entry.contract.issuerID) && !ignored.has(entry.contract.issuerCorpID) && passesSecurityFilter(entry.contract));
   });
   const searchFilteredOut = $derived(searchFound ? searchFound.entries.length - shownSearchEntries.length : 0);
   /**
@@ -1396,7 +1423,8 @@
    */
   const IGNORE_WORDS = ["UI/Contracts/ContractsWindow/IgnoreList", "UI/Contracts/ContractsWindow/IgnoreHeader",
     "UI/Contracts/ContractEntry/NoIgnored", "UI/Generic/Close", "UI/Contracts/ContractsSearch/ExcludeIgnored",
-    "UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps", "UI/Contracts/ContractsSearch/labelMaximumJumps", "UI/Contracts/ContractsSearch/labelMaxRoute", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
+    "UI/Contracts/ContractsSearch/ExcludeNoGateToGateJumps", "UI/Contracts/ContractsSearch/labelMaximumJumps", "UI/Contracts/ContractsSearch/labelMaxRoute",
+    "UI/Contracts/ContractsSearch/OnlyCurrentSecurity", "UI/Contracts/ContractsService/Ignoring", "UI/Contracts/ContractsService/IngoringDesc"];
   $effect(() => { flow.requestWords(IGNORE_WORDS); });
   let ignoreListOpen = $state(false);
   $effect(() => {
@@ -2263,6 +2291,8 @@
               onchange={(event) => commitMaxRoute(Number(event.currentTarget.value))}
               onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitMaxRoute(Number(event.currentTarget.value)); } }} />
           {/if}
+          <label style="width: 160px"><input type="checkbox" data-contract-current-security checked={currentSecurityOn}
+            onchange={(event) => setCurrentSecurity(event.currentTarget.checked)} />{titleWord("UI/Contracts/ContractsSearch/OnlyCurrentSecurity") || "Only Current Security"}</label>
         </div>
         {#if placeChoices && (placeChoices.endpoint === "start" ? startPicker : courier && advanced)}
           <div class="con-place-choices" aria-label={titleWord(SEARCH_WORDS.selectLocation) || "Select Location"}>
