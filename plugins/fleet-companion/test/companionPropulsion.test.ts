@@ -69,6 +69,11 @@ test("propsBecause: keep-up and the travel capacitor are asked of travel only, a
   assert.equal(propsBecause({ ...travel, closing: true, travelCap: false }), "closing");
   assert.equal(propsBecause({ ...travel, ownHold: true, missileOrbit: true, travelCap: false }), "missile-orbit");
   assert.equal(propsBecause({ ...travel, travel: false, keepUp: "falling-behind" }), "none");
+  // Aligning beats every automatic cause, and only the chat word beats it.
+  assert.equal(propsBecause({ ...travel, aligning: true, closing: true, keepUp: "outpaced" }), "aligning");
+  assert.equal(propsBecause({ ...travel, aligning: true, held: true }), "held-on");
+  assert.equal(propsBecause({ ...travel, aligning: true, held: false }), "held-off");
+  assert.equal(propsWanted("aligning"), false);
 });
 
 test("keepUpWithCommander: the gap lights past 5 km and stands down inside 1 km; a faster commander lights at once", () => {

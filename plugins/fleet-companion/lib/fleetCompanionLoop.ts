@@ -8056,6 +8056,29 @@ function propsStandDownInWarp(
 }
 
 /**
+ * Whether this ship is aligning for a warp, as far as the prop rung can tell
+ * on a tick the warp yield did not take.
+ *
+ * ⚠ TWO SOURCES, BECAUSE THE YIELD READS A THIRD. `inWarp` comes from the flight
+ * status's ship mode; the space snapshot carries its own mode and the warp it
+ * is lining up (`ship.warp`), and the two can disagree for a tick. A companion
+ * lit its afterburner on the tick its fleet warp's align began (seen live
+ * 2026-11-29, after this branch's first build), so either snapshot sign is
+ * enough here. And a standing `alignmentOrder` (a fleet "align to" being
+ * followed, cleared on warp, dock and every other movement) is the ladder's own
+ * record that the GOTO it sees is an align, not a trip: before every fleet warp
+ * the companions flew that align for a minute with the burner lit.
+ */
+function aligningForWarp(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  const ship = obs.snapshot?.ship ?? null;
+  if (ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return true;
+  }
+  const order = memory.alignmentOrder;
+  return order !== null && order.status !== "refused" && ship?.mode?.toUpperCase() === "GOTO";
+}
+
+/**
  * `propsBaseSpeed`, refreshed from this tick's snapshot when it can be read
  * honestly: no prop mod cycling and no deactivate outstanding (the boosted
  * `maxVelocity` can outlive the module by a tick). Unchanged memory otherwise.
@@ -8244,6 +8267,7 @@ function decidePropulsion(
     travel: isUnderWay(obs, memory),
     keepUp: keepUp?.answer ?? null,
     travelCap: fleeing || travelCapAllows(obs.capacitorRatio ?? null, burningNow, request.capacitorFloor),
+    aligning: aligningForWarp(obs, memory),
   });
   const wantBurn = propsWanted(because);
   // The inputs the formation rule turns on, as this tick read them, so a burner
@@ -8313,6 +8337,7 @@ function decidePropulsion(
     // Formation in either closing mode, the same test `isUnderWay` makes.
     const mode = shipMode?.toUpperCase() ?? null;
     const stopCause = because === "held-off" ? "held-off"
+      : because === "aligning" ? "aligning"
       : ownHold ? "on-station"
         : because === "caught-up" || because === "cap-saved" ? because
         : mode !== null && CLOSING_SHIP_MODES.includes(mode) && keepingFormation(obs, memory) ? "formation"

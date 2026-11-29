@@ -105,6 +105,7 @@ export type PropsBecause =
   | "outpaced" // formation follow, the commander faster than this hull unboosted
   | "caught-up" // formation follow keeping up without the burner (or unmeasurable)
   | "cap-saved" // travel wanted a burn, the capacitor is kept for the tank instead
+  | "aligning" // a standing align order, or the snapshot already in WARP: nothing lights
   | "none"; // nothing wants a burn
 
 export type PropsWithheld =

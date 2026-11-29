@@ -10334,6 +10334,42 @@ test("aligning or in warp stands a lit prop mod down once; props on and a flee k
   assert.equal(landed.memory.propsStoppingID, null);
 });
 
+// ⚠ SEEN LIVE 2026-11-29 ON THIS BRANCH'S FIRST BUILD: a companion lit its
+// afterburner on the tick its fleet warp's align began, and before that flew the
+// fleet's "align to" GOTO for a minute with it lit. Neither is helped by a prop mod.
+test("nothing lights a prop mod while aligning for a warp: snapshot WARP, a warp lining up, or a standing align order", () => {
+  const goto = gridInMode("GOTO");
+  const lining = { ...goto, ship: { ...goto.ship!, warp: { preparing: true, point: null, destinationID: null } } } as unknown as SpaceSnapshot;
+  const aligning: CompanionLadderMemory = {
+    ...freshLadderMemory(),
+    alignmentOrder: { key: "align:1", targetID: 77, status: "issued", refusals: 0 },
+  };
+  const cases: readonly [string, SpaceSnapshot, CompanionLadderMemory][] = [
+    ["snapshot already WARP, the yield not yet", gridInMode("WARP"), freshLadderMemory()],
+    ["a warp lining up", lining, freshLadderMemory()],
+    ["a standing align order", goto, aligning],
+  ];
+  for (const [label, snapshot, memory] of cases) {
+    // Even with a route of its own running, which would otherwise burn.
+    const decision = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot, travel: travelling() }), memory);
+    assert.notEqual(decision.phase, "Propulsion", label);
+    assert.equal(decision.trace?.props?.because, "aligning", label);
+  }
+  // A lit one is stood down, with the align sentence.
+  const lit = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO", [AFTERBURNER.itemID]) }), aligning);
+  assert.deepEqual(lit.action, STOP_AB);
+  assert.equal(lit.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // A refused align order is not an align: the GOTO is a heading of its own again.
+  const refused = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: goto }),
+    { ...aligning, alignmentOrder: { ...aligning.alignmentOrder!, status: "refused" } });
+  assert.deepEqual(refused.action, LIGHT_AB);
+  // `props on` still beats it.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), obs({
+    snapshot: gridInMode("WARP"), chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(held.action, LIGHT_AB);
+});
+
 test("`props off` still beats a commander pulling away", () => {
   const decision = follow(followGrid({ metres: 20_000, lit: true }), holdingFormation, {
     chatMessages: [chatLine("props off", HUMAN)],

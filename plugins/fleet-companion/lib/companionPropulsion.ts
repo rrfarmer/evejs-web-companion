@@ -135,6 +135,12 @@ export interface PropsWanting {
   readonly keepUp?: KeepUp | null;
   /** `travelCapAllows`: false refuses a travel burn. Optional: absent is true. */
   readonly travelCap?: boolean;
+  /**
+   * Aligning for a warp, or already in WARP mode by the snapshot: a prop mod
+   * shortens neither (align time is mass and agility), so nothing but the chat
+   * word lights one. Optional: absent is false.
+   */
+  readonly aligning?: boolean;
 }
 
 /**
@@ -154,6 +160,7 @@ export interface PropsWanting {
 export function propsBecause(wanting: PropsWanting): PropsBecause {
   if (wanting.held === true) return "held-on";
   if (wanting.held === false) return "held-off";
+  if (wanting.aligning === true) return "aligning";
   if (wanting.closing) return "closing";
   if (wanting.ownHold) return wanting.missileOrbit ? "missile-orbit" : "none";
   if (!wanting.travel) return "none";
@@ -167,7 +174,8 @@ export function propsBecause(wanting: PropsWanting): PropsBecause {
 
 /** Whether `because` wants the burner lit. */
 export function propsWanted(because: PropsBecause): boolean {
-  return because !== "none" && because !== "held-off" && because !== "caught-up" && because !== "cap-saved";
+  return because !== "none" && because !== "held-off" && because !== "caught-up" && because !== "cap-saved" &&
+    because !== "aligning";
 }
 
 /** Kilometres to one decimal, for the readout. */
@@ -205,7 +213,8 @@ export function propsLightWhy(because: PropsBecause, missileOrbit: boolean, behi
  * sentence for all four once; a pilot in position on a rat is not "not
  * travelling any more", it has arrived.
  */
-export type PropsStopCause = "held-off" | "on-station" | "formation" | "caught-up" | "cap-saved" | "not-travelling";
+export type PropsStopCause =
+  | "held-off" | "on-station" | "formation" | "caught-up" | "cap-saved" | "aligning" | "not-travelling";
 
 /** The readout for standing the prop mod down. Plain ASCII. */
 export function propsStopWhy(cause: PropsStopCause): string {
@@ -220,6 +229,8 @@ export function propsStopWhy(cause: PropsStopCause): string {
       return "Keeping up with the commander without it. Standing the prop mod down.";
     case "cap-saved":
       return "Capacitor is low: saving it for the tank. Standing the prop mod down.";
+    case "aligning":
+      return PROPS_IN_WARP_WHY;
     case "not-travelling":
       return "Not travelling any more. Standing the prop mod down.";
   }
