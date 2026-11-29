@@ -432,6 +432,41 @@ test("a leave-behind past its time opens even where the scene cannot be read, an
   assert.equal(stale.payload.error, "DRONE_RECOVERY_STALE");
 });
 
+test("a pilot in a capsule leaves its lost drones at once: the pod can never bring them home", async () => {
+  const sessions = new Map();
+  const gateway = fakeGateway();
+  const { baseUrl } = await startTestServer({ gateway, sessions });
+  const selected = await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: CHARACTER_ID } });
+  const checkID = selected.payload.droneRecoveryCheckID;
+  gateway.state.space.set(82, { ...gateway.droneRow(82), controllerID: null });
+  const plain = await apiRequest(baseUrl, "/api/bridge/drone-recovery/ready", { method: "POST", body: { checkID, leaveBehind: true } });
+  assert.equal(plain.response.status, 409, "still in the ship, well inside the time limit: the proof holds");
+  // The ship is destroyed; the pilot is in its capsule.
+  const flight = gateway.readFlightStatus.bind(gateway);
+  gateway.readFlightStatus = async (...args) => {
+    const outcome = await flight(...args);
+    return { ...outcome, flight: { ...outcome.flight, shipID: SHIP_ID + 1, shipIsCapsule: true } };
+  };
+  const pod = await apiRequest(baseUrl, "/api/bridge/drone-recovery/ready", { method: "POST", body: { checkID } });
+  assert.equal(pod.response.status, 409, "a plain ready is still the proof");
+  const left = await apiRequest(baseUrl, "/api/bridge/drone-recovery/ready", { method: "POST", body: { checkID, leaveBehind: true } });
+  assert.equal(left.response.status, 200, JSON.stringify(left.payload));
+  assert.deepEqual(left.payload, { ok: true, leftBehind: 1 });
+  assert.equal(sessions.get(SESSION_ID).droneRecoveryReady, true);
+});
+
+test("a pending recovery never holds a logout", async () => {
+  const sessions = new Map();
+  const gateway = fakeGateway();
+  const { baseUrl } = await startTestServer({ gateway, sessions });
+  await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: CHARACTER_ID } });
+  gateway.state.space.set(82, { ...gateway.droneRow(82), controllerID: null });
+  assert.equal(sessions.get(SESSION_ID).droneRecoveryReady, false);
+  const out = await apiRequest(baseUrl, "/api/logout", { method: "POST", body: {} });
+  assert.notEqual(out.payload.error, "DRONE_RECOVERY_PENDING");
+  assert.equal(out.response.status, 200, JSON.stringify(out.payload));
+});
+
 test("operation-owned drone recovery acknowledges an empty flight without an unrelated location sample", async () => {
   const { baseUrl } = await startTestServer({ botHost: {
     operationForClaim: () => ({ operationID: "owned-operation", operationRole: "MINER" }),

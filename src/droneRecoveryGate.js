@@ -49,6 +49,17 @@ function leaveBehindDue(held, nowMs, limitMs = DRONE_RECOVERY_LEAVE_BEHIND_MS) {
 }
 
 /**
+ * Whether the pilot now flies something that can never bring the lost flight home: a capsule, or a ship other than
+ * the one it signed in with (whose drones they were). Such a recovery is closed at once, the drones left in space.
+ */
+function recoveryShipGone(flight, held) {
+  if (!flight || !held) return false;
+  if (flight.shipIsCapsule === true) return true;
+  const now = Number(flight.shipID), then = Number(held.droneRecoveryShipID);
+  return Number.isSafeInteger(now) && now > 0 && Number.isSafeInteger(then) && then > 0 && now !== then;
+}
+
+/**
  * The drones a closed-early recovery leaves in space: every row still a
  * reconnect candidate, or seen lost before and still present. null where the
  * scene could not be read, so nobody knows how many.
@@ -67,4 +78,4 @@ function handoffFlightReady(rows) {
 }
 
 module.exports = { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
-  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, dronesLeftBehind };
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, recoveryShipGone, dronesLeftBehind };

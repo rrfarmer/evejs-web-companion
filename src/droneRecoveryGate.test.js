@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady,
-  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, dronesLeftBehind } = require("./droneRecoveryGate");
+  DRONE_RECOVERY_LEAVE_BEHIND_MS, leaveBehindDue, recoveryShipGone, dronesLeftBehind } = require("./droneRecoveryGate");
 
 test("only locally owned disconnected drones are reconnect candidates", () => {
   assert.equal(reconnectCandidate({ ownerID: 42, controllerID: null }, 42), true);
@@ -89,4 +89,16 @@ test("the drones left behind are the lost ones still out and the ones seen lost 
   assert.deepEqual(dronesLeftBehind(rows, new Set([9])), [7, 9, 10]);
   assert.deepEqual(dronesLeftBehind([], new Set([9])), []);
   assert.equal(dronesLeftBehind(null, new Set()), null, "a scene that could not be read is no count at all");
+});
+
+test("a capsule, or a ship other than the one the drones came from, can never bring them home", () => {
+  const held = { droneRecoveryShipID: 50 };
+  assert.equal(recoveryShipGone({ shipID: 50, shipIsCapsule: false }, held), false);
+  assert.equal(recoveryShipGone({ shipID: 50 }, held), false);
+  assert.equal(recoveryShipGone({ shipID: 51, shipIsCapsule: true }, held), true, "the ship died: a pod");
+  assert.equal(recoveryShipGone({ shipID: 52, shipIsCapsule: false }, held), true, "another hull");
+  // Not known is not gone: no ship read, or none recorded at sign-in.
+  assert.equal(recoveryShipGone({ shipID: null }, held), false);
+  assert.equal(recoveryShipGone({ shipID: 52 }, { droneRecoveryShipID: null }), false);
+  assert.equal(recoveryShipGone(null, held), false);
 });
