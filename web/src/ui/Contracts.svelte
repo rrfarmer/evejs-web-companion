@@ -1176,6 +1176,57 @@
     const rows = keyed.map((k) => k.row);
     return sort.reversed ? rows.reverse() : rows;
   });
+  /**
+   * The search scroll's order (scroll id 'contractlist'; contractsearch.py 1451 to 1473): each column's sort_ value,
+   * a (value, contractID) pair compared item by item - Contract the title, Location and Pickup the start system's name,
+   * Drop-off the end system's, Price int(price) or -reward, Volume, Reward, Collateral, Route routeLength, Jumps numJumps,
+   * Time Left dateExpired; Issuer the issuer's name lowercased, Created dateIssued alone. A click sorts, the same header
+   * again reverses; kept by the header's label as My Contracts' is.
+   */
+  type SearchSortValue = string | number | readonly (string | number)[];
+  const searchHeaders = $derived(courier
+    ? [SEARCH_WORDS.pickup, SEARCH_WORDS.dropoff, SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route]
+    : [SEARCH_WORDS.contract, SEARCH_WORDS.location, SEARCH_WORDS.price]);
+  function searchSortValue(entry: ContractSearchEntry, label: string): SearchSortValue {
+    const c = entry.contract, id = c.contractID;
+    switch (label) {
+      case SEARCH_WORDS.contract: return [plainText(contractTitle(c, entry.items, titleWord)), id];
+      case SEARCH_WORDS.location: case SEARCH_WORDS.pickup: return [systemName(c.startSolarSystemID), id];
+      case SEARCH_WORDS.dropoff: return [systemName(c.endSolarSystemID), id];
+      case SEARCH_WORDS.price: return [Math.trunc(Number(c.price ?? 0)) || -Math.trunc(Number(c.reward ?? 0)), id];
+      case SEARCH_WORDS.volume: return [c.volume ?? 0, id];
+      case SEARCH_WORDS.reward: return [Number(c.reward ?? 0), id];
+      case SEARCH_WORDS.collateral: return [Number(c.collateral ?? 0), id];
+      case SEARCH_WORDS.route: return [searchRoute(c) ?? -1, id];
+      case "UI/Contracts/ContractsSearch/columnJumps": return [searchJumps(c) ?? -1, id];
+      case "UI/Contracts/ContractsSearch/columnTimeLeft": return [Number(c.dateExpired ?? 0n), id];
+      case SEARCH_WORDS.issuer: return (c.forCorp ? ownerName(c.issuerCorpID) : personName(c.issuerID)).toLowerCase();
+      default: return Number(c.dateIssued ?? 0n);
+    }
+  }
+  function compareSearchValues(a: SearchSortValue, b: SearchSortValue): number {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) { const c = compareSearchValues(a[i]!, b[i]!); if (c) return c; }
+      return a.length - b.length;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const SEARCH_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.contractlist`;
+  let searchSort = $state<{ by: string; reversed: boolean } | null>((() => {
+    try { const v = JSON.parse(localStorage.getItem(SEARCH_SORT_KEY) ?? "null"); return v && typeof v.by === "string" ? { by: v.by, reversed: v.reversed === true } : null; } catch { return null; }
+  })());
+  function sortSearchBy(label: string): void {
+    searchSort = { by: label, reversed: searchSort?.by === label ? !searchSort.reversed : false };
+    try { localStorage.setItem(SEARCH_SORT_KEY, JSON.stringify(searchSort)); } catch { /* kept for the window */ }
+  }
+  const sortedSearchEntries = $derived.by(() => {
+    const sort = searchSort;
+    if (!sort) return shownSearchEntries;
+    const keyed = shownSearchEntries.map((entry) => ({ entry, key: searchSortValue(entry, sort.by) }));
+    keyed.sort((a, b) => compareSearchValues(a.key, b.key));
+    const rows = keyed.map((k) => k.entry);
+    return sort.reversed ? rows.reverse() : rows;
+  });
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -2593,21 +2644,14 @@
         <div class="con-scroll">
           <table>
             <thead><tr>
-              {#if courier}
-              <th>{titleWord(SEARCH_WORDS.pickup) || "Pickup"}</th><th>{titleWord(SEARCH_WORDS.dropoff) || "Drop-off"}</th>
-              <th class="r">{titleWord(SEARCH_WORDS.volume) || "Volume"}</th><th class="r">{titleWord(SEARCH_WORDS.reward) || "Reward"}</th>
-              <th class="r">{titleWord(SEARCH_WORDS.collateral) || "Collateral"}</th><th class="r">{titleWord(SEARCH_WORDS.route) || "Route"}</th>
-              {:else}
-              <th>{titleWord(SEARCH_WORDS.contract) || "Contract"}</th><th>{titleWord(SEARCH_WORDS.location) || "Location"}</th>
-              <th class="r">{titleWord(SEARCH_WORDS.price) || "Price"}</th>
-              {/if}
-              <th class="r">{titleWord("UI/Contracts/ContractsSearch/columnJumps") || "Jumps"}</th>
-              <th>{titleWord("UI/Contracts/ContractsSearch/columnTimeLeft") || "Time Left"}</th><th>{titleWord(SEARCH_WORDS.issuer) || "Issuer"}</th>
-              <th>{titleWord("UI/Contracts/ContractsSearch/columnCreated") || "Created"}</th>
+              {#each [...searchHeaders, "UI/Contracts/ContractsSearch/columnJumps", "UI/Contracts/ContractsSearch/columnTimeLeft", SEARCH_WORDS.issuer, "UI/Contracts/ContractsSearch/columnCreated"] as label (label)}
+                <th data-contract-search-sort={label} class:r={[SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route, SEARCH_WORDS.price, "UI/Contracts/ContractsSearch/columnJumps"].includes(label)}
+                  style="cursor: pointer" onclick={() => sortSearchBy(label)}>{titleWord(label) || label.split("/").pop()}{searchSort?.by === label ? (searchSort.reversed ? " ▲" : " ▼") : ""}</th>
+              {/each}
             </tr></thead>
             <tbody>
               {#if searchFound && shownSearchEntries.length > 0}
-                {#each shownSearchEntries as entry (entry.contract.contractID)}
+                {#each sortedSearchEntries as entry (entry.contract.contractID)}
                   <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details"
                     oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
