@@ -1118,6 +1118,67 @@
       text: listWord("UI/Contracts/ContractsService/ContractTitleAndType", `${title} (${type})`, { contractTitle: title, contractType: type }) };
   });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
+  /**
+   * The details window's history (contractsDetailsWnd HistoryAdd / HistoryRemove, settings.user.ui 'contracts_history',
+   * HISTORY_LENGTH 10): each contract opened is put last with its start system and its ContractTitleAndType title, the
+   * oldest dropped past ten. The caption's MenuIcon (24 px: ui_77_32_49, alpha 0.8, 1.0 on hover, hint UI/Common/History)
+   * opens GetHistoryMenu: Find Related and the issuer's Copy Contract entries (not here: the create contract window and
+   * contracts.FindRelated's searches by group, category, issuer and place are not ported), then
+   * PreviouslyViewedContracts, a submenu of the history newest first, each opening its contract (SelectHistory ->
+   * ShowContract); a contract that is no longer found is removed (Init's HistoryRemove).
+   */
+  type HistoryEntry = { contractID: number; solarSystemID: number; title: string };
+  const HISTORY_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contracts_history`;
+  const HISTORY_ICON = clientTexture("res:/ui/Texture/Icons/77_32_49.png");
+  $effect(() => { flow.requestWords(["UI/Common/History", "UI/Contracts/ContractsWindow/PreviouslyViewedContracts"]); });
+  function readHistory(): HistoryEntry[] {
+    try {
+      const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+      return Array.isArray(raw) ? raw.filter((h) => h && Number.isSafeInteger(h.contractID) && typeof h.title === "string") : [];
+    } catch { return []; }
+  }
+  function writeHistory(history: HistoryEntry[]): void {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch { /* storage refused */ }
+  }
+  function historyRemove(contractID: number): void {
+    writeHistory(readHistory().filter((h) => h.contractID !== contractID));
+  }
+  function historyAdd(entry: HistoryEntry): void {
+    const history = readHistory().filter((h) => h.contractID !== entry.contractID);
+    history.push(entry);
+    while (history.length > 10) history.shift();
+    writeHistory(history);
+  }
+  const openDetailID = $derived($contracts.detail?.contract.contractID ?? 0);
+  $effect(() => {
+    const contractID = openDetailID;
+    if (contractID <= 0) return;
+    // The title is taken once the names it is made of have had a moment to arrive.
+    const timer = setTimeout(() => {
+      const detail = store.contracts.get().detail;
+      if (!detail || detail.contract.contractID !== contractID || !detailHeader) return;
+      historyAdd({ contractID, solarSystemID: detail.contract.startSolarSystemID, title: detailHeader.text });
+    }, 600);
+    return () => clearTimeout(timer);
+  });
+  const historyMenu = new ContextMenu();
+  function openHistoryMenu(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const history = readHistory();
+    const viewed: ContextEntry[] = [...history].reverse().map((h) => ({ label: h.title, run: () => void selectHistory(h.contractID) }));
+    historyMenu.open(box.left, box.bottom, [
+      { label: listWord("UI/Contracts/ContractsWindow/PreviouslyViewedContracts", "Previously Viewed Contracts"), sub: viewed },
+    ]);
+  }
+  async function selectHistory(contractID: number): Promise<void> {
+    store.apply({ type: "contracts/detail-error", message: null });
+    await run(() => flow.openContract(contractID));
+    // Init: a contract GetContract no longer finds is taken out of the history and the window closed.
+    if (store.contracts.get().detailError || store.contracts.get().detail?.contract.contractID !== contractID) {
+      historyRemove(contractID);
+      flow.closeContract();
+    }
+  }
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
   }
@@ -2104,7 +2165,10 @@
 
   {#if $contracts.detail !== null}
     <section class="bulk">
-      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon />{detailHeader.text}{/if}</h2>
+      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon />{detailHeader.text}{/if}
+        <button type="button" data-contract-history title={listWord("UI/Common/History", "History")} style="margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; opacity: 0.8"
+          onmouseenter={(event) => { (event.currentTarget as HTMLElement).style.opacity = "1"; }} onmouseleave={(event) => { (event.currentTarget as HTMLElement).style.opacity = "0.8"; }}
+          onclick={(event) => openHistoryMenu(event)}><img src={HISTORY_ICON} width="24" height="24" alt="" /></button></h2>
       <div class="table-wrap overflow-x-auto">
         <table class="guests" data-contract-basic-info>
           <tbody>
