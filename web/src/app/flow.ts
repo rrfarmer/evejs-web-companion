@@ -25690,7 +25690,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const answer = await api.publicGatewayRequest("eve_public.sovereignty.skyhook.api.GetTheftVulnerableSkyhooksInSolarSystemRequest",
           { solar_system: { sequential: systemID } }, callOptions).catch(() => null);
         const rows = answer?.statusCode === 200 && Array.isArray(record(answer.payload).skyhooks) ? record(answer.payload).skyhooks as unknown[] : [];
-        return [systemID, rows.map((row) => time(record(row).start)).filter(Number.isFinite)] as const;
+        // messenger.get_theft_vulnerable_skyhooks_in_solar_system: each row's skyhook, planet, start and expiry
+        return [systemID, rows.map((row) => {
+          const planetID = Number(record(record(row).planet).sequential);
+          return { start: time(record(row).start), planetID: Number.isSafeInteger(planetID) && planetID > 0 ? planetID : null };
+        }).filter((skyhook) => Number.isFinite(skyhook.start))] as const;
       })));
       return { systems: skyhookActivities(starts, Date.now()), homeSystemID: null };
     }

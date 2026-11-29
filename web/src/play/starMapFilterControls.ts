@@ -88,6 +88,8 @@ const HERE = "UI/Map/StarMap/lblYouAreHere";
 const PHASED_REFRESH_MS = 60_000;
 
 const MAX_FAVORITES = "UI/Map/MapUtils/maxFavoritesReachedError";
+const SKYHOOK_HINT = "UI/Map/StarModeHandler/Hints/TheftVulnerableSkyhooksSolarsystemTooltip", SKYHOOK_VULNERABLE = "UI/OrbitalSkyhook/TheftStates/Vulnerable";
+const TIME_SHORT_3 = "/Carbon/UI/Common/DateTimeQuantity/DateTimeShort3Elements";
 const SOV_GAINED_HINT = "UI/Map/StarModeHandler/sovereigntySovGained", SOV_LOST_HINT = "UI/Map/StarModeHandler/sovereigntySovLost";
 const FILTER_SETTINGS_HEADER = "UI/Map/MapPallet/settingPanelHeader", FILTER_SETTINGS_RANGE = "UI/Map/MapPallet/settingPanelCurrentDataRange";
 const FILTER_SETTINGS_COLOR_RANGE = "UI/Map/MapPallet/settingPanelColorRangeHeader", FILTER_SETTINGS_SCALING = "UI/Map/MapPallet/settingSectionScaling";
@@ -1051,6 +1053,23 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
         return change.gained ? word(SOV_GAINED_HINT, `Gained by ${name}`, { owner: name, oldOwner: "" })
           : word(SOV_LOST_HINT, `Lost by ${name}`, { owner: "", oldOwner: name });
       }).join("<br>");
+      // MapFilterVulnerableSkyhooks.GetHintAffected: each upcoming window, <br> apart, as FmtTime of the time to its start
+      // (DateTimeShort3Elements, hours:minutes:seconds two digits each) or, once it has begun, TheftStates/Vulnerable,
+      // then " - " and its planet's name; the lines in TheftVulnerableSkyhooksSolarsystemTooltip's {details}
+      if (mode === "skyhooks" && row.skyhooks?.length) {
+        const two = (n: number) => String(n).padStart(2, "0");
+        const details = row.skyhooks.map((skyhook) => {
+          const left = skyhook.start - Date.now();
+          const seconds = Math.floor(left / 1000);
+          const time = left > 0 ? word(TIME_SHORT_3, `${two(Math.floor(seconds / 3600))}:${two(Math.floor((seconds % 3600) / 60))}:${two(seconds % 60)}`,
+            { value1: two(Math.floor(seconds / 3600)), value2: two(Math.floor((seconds % 3600) / 60)), value3: two(seconds % 60) })
+            : word(SKYHOOK_VULNERABLE, "Vulnerable");
+          const known = skyhook.planetID === null ? "" : session.store.names.get().resolved[nameKey("planet", skyhook.planetID)];
+          if (skyhook.planetID !== null && known === undefined) session.flow.requestNames([{ kind: "planet", id: skyhook.planetID }]);
+          return `${time} - ${known ?? String(skyhook.planetID)}`;
+        }).join("<br>");
+        return word(SKYHOOK_HINT, details, { details });
+      }
       // MapFilterRoamingWeather: roamingWeather
       if (mode === "storms") return word(STORM_HINT, "Metaliminal storm");
       // MapFilterIncursion.GetColorAndHintForIncursionSystem: the distribution's name (GetByMessageID(templateNameID)) on its
@@ -1163,7 +1182,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   session.flow.requestWords([...new Set([...legendItems.flatMap((item) => [item.label, item.then?.label ?? ""]),
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
-  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE, SOV_GAINED_HINT, SOV_LOST_HINT]);
+  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE, SOV_GAINED_HINT, SOV_LOST_HINT, SKYHOOK_HINT, SKYHOOK_VULNERABLE, TIME_SHORT_3]);
   session.flow.requestWords([FILTER_SETTINGS_HEADER, FILTER_SETTINGS_RANGE, FILTER_SETTINGS_COLOR_RANGE, FILTER_SETTINGS_SCALING, FILTER_SETTINGS_SIZE,
     FILTER_SETTINGS_CANCEL, FILTER_SETTINGS_APPLY, ...HEATMAP_COLOR_RANGES.map((each) => each.name), ...HEATMAP_SCALINGS.map((each) => each.label)]);
   session.flow.requestWords([SECURITY_PANEL_HEADER, SECURITY_PANEL_DESCRIPTION, SECURITY_RANGE_UNCLASSIFIED, SECURITY_RANGE_MAX_TO_MIN, SECURITY_STARTER_HUB,

@@ -705,14 +705,14 @@ ENTRY_LEGENDS.sovstandings = [
  * by the soonest start within two hours: under ten minutes STAR_SIZE_AFFECTED x 4 in COLOR_RED, under an hour x 3 in
  * COLOR_ORANGE, under two hours x 2 in COLOR_YELLOW; later, STAR_SIZE_AFFECTED in NEUTRAL_COLOR.
  */
-export function skyhookActivities(starts: ReadonlyMap<number, readonly number[]>, nowMs: number): StarMapActivity[] {
+export function skyhookActivities(starts: ReadonlyMap<number, readonly { readonly start: number; readonly planetID: number | null }[]>, nowMs: number): StarMapActivity[] {
   return [...starts].flatMap(([systemID, list]) => {
-    const upcoming = list.filter((start) => start > nowMs);
+    const upcoming = list.filter((skyhook) => skyhook.start > nowMs);
     if (!upcoming.length) return [];
-    const soonest = Math.min(...upcoming), wait = soonest - nowMs;
+    const soonest = Math.min(...upcoming.map((skyhook) => skyhook.start)), wait = soonest - nowMs;
     const entry = wait < 10 * 60_000 ? { size: 4, rgb: COLOR_RED } : wait < 3_600_000 ? { size: 3, rgb: COLOR_ORANGE }
       : wait < 7_200_000 ? { size: 2, rgb: COLOR_YELLOW } : { size: 1, rgb: [0.5, 0.5, 0.5] as const };
-    return [{ systemID, count: upcoming.length, entry }];
+    return [{ systemID, count: upcoming.length, entry, skyhooks: upcoming }];
   });
 }
 // MapFilterVulnerableSkyhooks.GetLegend: legendSkyhookLabel; in 1 hour red, in 2 hours orange, in 6 hours yellow
@@ -1004,6 +1004,8 @@ export interface StarMapActivity {
   readonly staging?: boolean;
   /** Where the row is an incursion system: its tale template's name message ID (the distribution's name). */
   readonly nameID?: number;
+  /** MapFilterVulnerableSkyhooks: the system's upcoming theft windows, each its start (ms) and planet. */
+  readonly skyhooks?: readonly { readonly start: number; readonly planetID: number | null }[];
   /** _MapFilterSovChanges: the system's recent sovereignty changes, each a gain (its new owner) or a loss (its old owner). */
   readonly sovChanges?: readonly { readonly gained: boolean; readonly ownerID: number }[];
   /** The last visit, as a FILETIME, where the row is a visited system. */
