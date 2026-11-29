@@ -68,6 +68,8 @@
   import IndustryResearch from "./IndustryResearch.svelte";
   import RequiredSkillRow from "./RequiredSkillRow.svelte";
   import { portal } from "./portal.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
+  import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
 
@@ -1486,6 +1488,25 @@
    * none for a research, else PlaySound(SOUND_BUTTON_CLICK) and info.ShowInfo of the product type; OnIconContMouseEnter
    * PlaySound(SOUND_BUTTON_HOVER).
    */
+  /**
+   * OutcomeItemContainer.UpdateState's icon: a research's Industry/iconME.png (17 px) or iconTE.png (16 px) in place of
+   * the type and no tech icon; else the product type (isCopy for copying and invention) and its techIcon
+   * (GetTechLevelIconPathAndHint, 16 x 16 at the 64 px icon's top left, the meta group's name its hint). An invention
+   * shows the left and right probability gradients (160 x 64 at most, white at 0.5 alpha to 0 toward the middle -
+   * the right one mirrored - tinted in GetJobColor, probability x 160 wide).
+   */
+  const outcomeMeta = new Map<number, number | null>();
+  let outcomeMetaRev = $state(0);
+  const outcomeTech = $derived.by(() => {
+    void outcomeMetaRev;
+    const typeID = outcome?.typeID ?? null;
+    if (typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return null;
+    if (!outcomeMeta.has(typeID)) {
+      outcomeMeta.set(typeID, null);
+      void flow.typeFacts([typeID]).then((m) => { outcomeMeta.set(typeID, m?.get(typeID)?.metaGroupID ?? null); outcomeMetaRev += 1; }).catch(() => {});
+    }
+    return techLevelIcon(outcomeMeta.get(typeID));
+  });
   function clickOutcome(): void {
     if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
     showInfo({ kind: "type", typeID: outcome.typeID });
@@ -2224,7 +2245,11 @@
                 </ul>
               </div>
             {/if}
-            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /></span>{/if}
+            {#if chosenActivity === "invention" && inventionOdds}
+              <span class="probgrad left" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
+              <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
+            {/if}
+            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
             {#if outcomeTip && outcome?.typeID != null}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
                 {#if chosenActivity === "invention" && productChoices.length > 1}

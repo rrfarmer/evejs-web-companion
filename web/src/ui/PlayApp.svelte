@@ -6011,6 +6011,11 @@
   .fly-windows :global(.ind-cv-outcome .cap .prob) { display: block; font-size: 11px; font-style: normal; color: rgba(255, 255, 255, 0.75); cursor: default; pointer-events: auto; }
   .fly-windows :global(.ind-cv-outcome .pic) { left: 131.5px; top: 69px; width: 64px; height: 64px; }
   .fly-windows :global(.ind-cv-outcome .pic .type-icon), .fly-windows :global(.ind-cv-outcome .pic img) { width: 64px; height: 64px; display: block; }
+  .fly-windows :global(.ind-cv-outcome .pic img.research) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .fly-windows :global(.ind-cv-outcome .pic img.techlvl) { position: absolute; left: 0; top: 0; width: 16px; height: 16px; z-index: 1; }
+  .fly-windows :global(.ind-cv-outcome .probgrad) { position: absolute; top: 50%; height: 64px; margin-top: -32px; pointer-events: none; background: var(--tint); }
+  .fly-windows :global(.ind-cv-outcome .probgrad.left) { left: 0; -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.5), transparent); mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.5), transparent); }
+  .fly-windows :global(.ind-cv-outcome .probgrad.right) { right: 0; -webkit-mask-image: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.5)); mask-image: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.5)); }
   .fly-windows :global(.ind-cv-outcome .qty) { position: absolute; left: 0; right: 0; top: calc(50% + 42px - 9px); text-align: center; font-size: 15px; }
   .fly-windows :global(.ind-cv-outcome .copyinfo) { position: absolute; left: 13.5px; bottom: 8px; width: 300px; height: 32px; display: flex; justify-content: space-between;
     align-items: center; font-size: 12px; }
