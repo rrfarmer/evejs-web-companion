@@ -739,6 +739,20 @@
     return () => { current = false; };
   });
 
+  // BrowserJobs.GetScrollList: each job's jumps max(0, jobData.distance), the job's facility's distance from the pilot
+  // (as the Facilities tab reads it); JobEntry.AddColumnJumps shows the count, or the infinity icon where unreachable
+  let jobSystems = $state.raw<Awaited<ReturnType<AppFlow["industryFacilitySystems"]>> | null>(null);
+  $effect(() => {
+    const origin = facilityOrigin;
+    if (!retail || browserTab !== "jobs" || origin === null) return;
+    const systems = [...new Set(shownJobs.map(job => job.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
+    let current = true;
+    if (systems.length) void flow.industryFacilitySystems(origin, systems).then(value => {
+      if (current) jobSystems = value;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
+
   let securityBySystem = $state<ReadonlyMap<number, number>>(new Map());
   $effect(() => {
     if (!retail || (browserTab !== "facilities" && browserTab !== "jobs") || securityBySystem.size) return;
@@ -1323,6 +1337,7 @@
             {@const st = shownStatus(job)}
             {@const sec = securityBySystem.get(job.solarSystemID)}
             {@const act = CLIENT_ACTIVITIES.find((a) => a.id === job.activity)}
+            {@const jobJumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps}
             <tr>
               <td class="ic"><img class="ind-status" alt="" src={`/client-res/ui/texture/classes/industry/status/${jobStatusIcon(job)}.png`} /></td>
               <td class="ind-job-state">
@@ -1338,7 +1353,11 @@
               <td>x {job.runs}</td>
               <td class="ic">{#if act}<img class="ind-act" alt="" title={industryWord(act.label) || ACTIVITY_LABELS[act.id]} src={`/client-res/ui/texture/classes/industry/${act.icon}.png`} />{/if}</td>
               <td><span class="ind-bp-name"><TypeIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} />{typeName(job.blueprintTypeID)}</span></td>
-              <td class="r">—</td>
+              <td class="r" data-job-jumps={job.jobID}>
+                {#if jobJumps === null}
+                  <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
+                {:else}{jobJumps ?? ""}{/if}
+              </td>
               <td>{#if sec !== undefined}<span style={`color: ${securityStatusColor(sec)}`}>{shownSecurity(sec).toFixed(1)}</span>{/if}</td>
               <td>{facilityName(job.facilityID)}</td>
               <td>{facilityName(job.facilityID)}</td>
