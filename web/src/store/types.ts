@@ -1277,6 +1277,8 @@ export interface ContractItemRow {
    * — the difference between a gift and a trade.
    */
   readonly inCrate: boolean;
+  /** The item row's `copy` == 1 (contractsDetailsWnd.py: a blueprint copy, drawn with isCopy). */
+  readonly copy?: true;
 }
 
 /** One contract in full: the row, its items, and its route endpoints. */

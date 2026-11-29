@@ -240,6 +240,7 @@ function decodeItemRow(row: JsonValue): ContractItemRow | null {
     // `inCrate` distinguishes what is BEING HANDED OVER from what is being
     // ASKED FOR — the difference between a gift and a trade.
     inCrate: readRowField(row, "inCrate") === true,
+    ...(toNumber(readRowField(row, "copy")) === 1 || readRowField(row, "copy") === true ? { copy: true as const } : {}),
   };
 }
 

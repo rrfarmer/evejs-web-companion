@@ -40,6 +40,9 @@
     type ContractSearchEntry,
   } from "../bridge/contracts.ts";
   import { contractsSearchTarget } from "./contractsSearch.ts";
+  import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import { isSessionLost } from "../app/flow.ts";
   import { CONTRACT_POINTERS } from "../play/uiPointer.ts";
@@ -662,6 +665,22 @@
     return resolvedName($names.resolved, "owner", ownerID, "someone");
   }
 
+  /**
+   * contractsDetailsWnd.py's item list: each Item entry getIcon with isBlueprint (categoryBlueprint) and isCopy
+   * (item.copy == 1), so a blueprint is framed BP_ORIGINAL / BP_COPY / BP_REACTION (ui/blueprintIconStyle.ts); the type's
+   * category and group read once by flow.typeFacts.
+   */
+  const contractIconFacts = new Map<number, { categoryID: number | null; groupID: number | null } | null>();
+  let contractIconRev = $state(0);
+  function contractItemStyle(typeID: number, copy: boolean): "original" | "copy" | "reaction" | null {
+    void contractIconRev;
+    if (!contractIconFacts.has(typeID)) {
+      contractIconFacts.set(typeID, null);
+      void flow.typeFacts([typeID]).then((m) => { const f = m?.get(typeID); contractIconFacts.set(typeID, { categoryID: f?.categoryID ?? null, groupID: f?.groupID ?? null }); contractIconRev += 1; }).catch(() => {});
+    }
+    const facts = contractIconFacts.get(typeID);
+    return facts ? blueprintIconStyle(facts.categoryID, facts.groupID, copy) : null;
+  }
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
   }
@@ -1447,7 +1466,7 @@
             <tbody>
               {#each $contracts.detail.items as item, index (`${item.typeID}-${index}`)}
                 <tr>
-                  <td data-label="Item">{itemName(item.typeID)}</td>
+                  <td data-label="Item"><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
                   <td class="num" data-label="How many">{item.quantity}</td>
                   <!-- inCrate distinguishes what is being handed over from what
                        is being asked for — a gift from a trade. -->
