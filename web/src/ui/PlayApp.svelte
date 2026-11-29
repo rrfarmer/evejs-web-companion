@@ -5922,6 +5922,13 @@
   .fly-windows :global(.ind-not-ready) { color: #ff4600; }
   .fly-windows :global(.ind-jobs-bottom) { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
   .fly-windows :global(.ind-jobs-bottom button) { font-size: 12px; padding: 4px 10px; }
+  /* The jobs scroll: headers sort on a click (the sorted one lit, with its direction), rows select */
+  .fly-windows :global(.ind-jobs-client .ind-scroll th) { cursor: pointer; user-select: none; }
+  .fly-windows :global(.ind-jobs-client .ind-scroll th.sorted) { color: rgba(255, 255, 255, 0.9); }
+  .fly-windows :global(.ind-sort-arrow) { margin-left: 4px; font-size: 9px; }
+  .fly-windows :global(.ind-jobs-client .ind-scroll tbody tr) { cursor: default; }
+  .fly-windows :global(.ind-jobs-client .ind-scroll tbody tr.selected td) { background: rgba(255, 255, 255, 0.12); }
+  .fly-windows :global(.ind-jobs-client .ind-scroll:focus) { outline: none; }
   /* BaseView / BlueprintCenter: the job's view, 418 high, over the browsers */
   .fly-windows :global(.ind-cv) { position: relative; height: 418px; overflow: hidden; }
   .fly-windows :global(.ind-cv-top) { position: absolute; left: 24px; top: 2px; font-size: 13px; color: rgba(255, 255, 255, 0.9); }

@@ -765,7 +765,9 @@
   $effect(() => {
     const origin = facilityOrigin;
     if (!retail || browserTab !== "jobs" || origin === null) return;
-    const systems = [...new Set(shownJobs.map(job => job.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
+    // The filtered list, not the shown one: a sorted list reads jobSystems (the jumps column's sort value), so reading
+    // it here would fetch again on every answer.
+    const systems = [...new Set(filteredJobs.map(job => job.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
     let current = true;
     if (systems.length) void flow.industryFacilitySystems(origin, systems).then(value => {
       if (current) jobSystems = value;
@@ -890,7 +892,7 @@
   let jobStatus = $state<"active" | "running" | "ready" | "paused" | "history">("active");
   let jobActivity = $state<IndustryActivity | "">("");
   let jobFilter = $state("");
-  const shownJobs = $derived.by(() => $industry.jobs.filter((job) => {
+  const filteredJobs = $derived.by(() => $industry.jobs.filter((job) => {
     const st = shownStatus(job);
     if (jobActivity && job.activity !== jobActivity) return false;
     if (jobFilter && !matchesIndustryFilter(jobFilter, job.blueprintID, [
@@ -899,8 +901,98 @@
     if (jobStatus === "active") return isActiveJob(job.status);
     if (jobStatus === "history") return !isActiveJob(job.status);
     return st === jobStatus;
-  }).sort((a, b) => Number((a.endDate ?? 0n) - (b.endDate ?? 0n))));
+  }));
+  /**
+   * The jobs scroll's order (carbonui/control/scroll.py): GetJobsByOwner's own order until a column header is clicked;
+   * a click sorts by that column's JobEntry.GetColumnSortValues entry, the same column again reverses it
+   * (ChangeSortBy), and the choice is kept per scroll id 'JobBrowser' (settings.user.ui scrollsortby).
+   */
+  const JOB_STATUS_VALUES: Readonly<Record<IndustryJobStatus, number>> = {
+    unsubmitted: 0, running: 1, paused: 2, ready: 3, completed: 100, delivered: 101, cancelled: 102, reverted: 103,
+  };
+  const JOB_ACTIVITY_IDS: Readonly<Record<IndustryActivity, number>> = {
+    manufacturing: 1, research_time: 3, research_material: 4, copying: 5, invention: 8, reaction: 11,
+  };
+  type JobSortValue = number | string | readonly JobSortValue[];
+  /** JobEntry.GetColumnSortValues for a personal job, one value per column; jumps -1 where the job is here. */
+  function jobSortValues(job: IndustryJobRow): readonly JobSortValue[] {
+    const status = JOB_STATUS_VALUES[shownStatus(job)] ?? 0;
+    const end = Number(job.endDate ?? 0n);
+    const here = job.facilityID === $station.online?.stationID || job.solarSystemID === facilityOrigin;
+    const distance = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps;
+    return [
+      status, [-status, end], job.runs, job.activity ? JOB_ACTIVITY_IDS[job.activity] : 0, typeName(job.blueprintTypeID),
+      here ? -1 : distance ?? Number.NEGATIVE_INFINITY, securityBySystem.get(job.solarSystemID) ?? 0,
+      facilityName(job.facilityID), jobOutputSortName(job), Number(job.startDate ?? 0n), end,
+    ];
+  }
+  /** jobOutputName without its name request: the sort runs inside a $derived, which must not write the name store. */
+  function jobOutputSortName(job: IndustryJobRow): string {
+    if (job.outputLocationID && job.outputLocationID === job.facilityID) return industryWord("UI/Industry/Hangar") || "Hangar";
+    if (!job.outputLocationID) return "";
+    return $names.resolved[nameKey("evelocation", job.outputLocationID)] || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+  }
+  /** Python 2's ordering of the sort values: numbers and strings by value, tuples item by item. */
+  function compareSortValues(a: JobSortValue, b: JobSortValue): number {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        const c = compareSortValues(a[i], b[i]);
+        if (c) return c;
+      }
+      return a.length - b.length;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  const jobSortKey = $derived(`evejs.user.${$identity.accountID ?? 0}.scrollsortby.JobBrowser`);
+  let jobSort = $state<{ column: number; reversed: boolean } | null>(null);
+  $effect(() => {
+    let saved: unknown = null;
+    try { saved = JSON.parse(localStorage.getItem(jobSortKey) ?? "null"); } catch { /* unsorted */ }
+    const value = saved as { column?: unknown; reversed?: unknown } | null;
+    jobSort = value && typeof value.column === "number" ? { column: value.column, reversed: value.reversed === true } : null;
+  });
+  function sortJobsBy(column: number): void {
+    jobSort = { column, reversed: jobSort?.column === column ? !jobSort.reversed : false };
+    try { localStorage.setItem(jobSortKey, JSON.stringify(jobSort)); } catch { /* keep it for the window */ }
+  }
+  const shownJobs = $derived.by(() => {
+    const sort = jobSort;
+    if (!sort) return filteredJobs;
+    const sorted = filteredJobs.map((job) => ({ job, key: jobSortValues(job)[sort.column] }))
+      .sort((a, b) => compareSortValues(a.key, b.key)).map((entry) => entry.job);
+    return sort.reversed ? sorted.reverse() : sorted;
+  });
   const readyJobs = $derived(shownJobs.filter((job) => shownStatus(job) === "ready"));
+  /** The scroll's selected rows: a click selects one, Ctrl adds or removes one, Shift takes the run from the last. */
+  let selectedJobIDs = $state<ReadonlySet<number>>(new Set());
+  let lastSelectedJobID: number | null = null;
+  function selectJob(event: MouseEvent, jobID: number): void {
+    if (event.shiftKey && lastSelectedJobID !== null) {
+      const ids = shownJobs.map((job) => job.jobID);
+      const from = ids.indexOf(lastSelectedJobID);
+      const to = ids.indexOf(jobID);
+      if (from >= 0 && to >= 0) {
+        selectedJobIDs = new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
+        return;
+      }
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const next = new Set(selectedJobIDs);
+      if (next.has(jobID)) next.delete(jobID); else next.add(jobID);
+      selectedJobIDs = next;
+    } else {
+      selectedJobIDs = new Set([jobID]);
+    }
+    lastSelectedJobID = jobID;
+  }
+  /** UpdateDeliverButtons: Deliver All Jobs shows while a listed job is ready, Deliver Selected while a selected one is. */
+  const selectedReadyJobs = $derived(readyJobs.filter((job) => selectedJobIDs.has(job.jobID)));
+  /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
+  function jobsKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Enter" || !selectedReadyJobs.length) return;
+    event.preventDefault();
+    deliverAll(selectedReadyJobs.map((job) => job.jobID));
+  }
   function jobStatusIcon(job: IndustryJobRow): string {
     const st = shownStatus(job);
     return st === "running" ? "installed" : st === "paused" || st === "cancelled" ? "halted" : st === "ready" ? "ready" : "delivered";
@@ -1353,15 +1445,21 @@
       <input type="search" aria-label="Filter jobs" placeholder="Filter" bind:value={jobFilter} />
     </div>
     {#if $industry.jobsError}<p class="error">{$industry.jobsError}</p>{/if}
-    <div class="ind-scroll">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="ind-scroll" tabindex="0" role="grid" onkeydown={jobsKeydown}>
       <table>
         <thead><tr>
-          <th></th><th>{industryWord("UI/Generic/Status") || "Status"}</th><th>{industryWord("UI/Industry/JobRuns") || "Runs"}</th>
-          <th>{industryWord("UI/Industry/Activity") || "Activity"}</th><th>{industryWord("UI/Industry/Blueprint") || "Blueprint"}</th>
-          <th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Common/Security") || "Security"}</th>
-          <th>{industryWord("UI/Industry/Facility") || "Facility"}</th><th>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</th>
-          <th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate") || "Install Date"}</th>
-          <th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate") || "End Date"}</th>
+          {#each [
+            ["", ""], ["UI/Generic/Status", "Status"], ["UI/Industry/JobRuns", "Runs"], ["UI/Industry/Activity", "Activity"],
+            ["UI/Industry/Blueprint", "Blueprint"], ["UI/Common/Jumps", "Jumps"], ["UI/Common/Security", "Security"],
+            ["UI/Industry/Facility", "Facility"], ["UI/Industry/OutputLocation", "Output Location"],
+            ["UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", "Install Date"],
+            ["UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate", "End Date"],
+          ] as [label, own], column (column)}
+            <th class:r={column === 5} class:sorted={jobSort?.column === column} data-job-sort={column}
+              data-sort-dir={jobSort?.column === column ? (jobSort.reversed ? "descending" : "ascending") : undefined}
+              onclick={() => sortJobsBy(column)}>{label ? industryWord(label) || own : ""}{#if jobSort?.column === column}<span class="ind-sort-arrow">{jobSort.reversed ? "▾" : "▴"}</span>{/if}</th>
+          {/each}
         </tr></thead>
         <tbody>
           {#each shownJobs as job (job.jobID)}
@@ -1369,11 +1467,11 @@
             {@const sec = securityBySystem.get(job.solarSystemID)}
             {@const act = CLIENT_ACTIVITIES.find((a) => a.id === job.activity)}
             {@const jobJumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps}
-            <tr>
+            <tr class:selected={selectedJobIDs.has(job.jobID)} data-job-row={job.jobID} onclick={(event) => selectJob(event, job.jobID)}>
               <td class="ic"><img class="ind-status" alt="" src={`/client-res/ui/texture/classes/industry/status/${jobStatusIcon(job)}.png`} /></td>
               <td class="ind-job-state">
                 {#if st === "ready"}
-                  <button type="button" class="ind-deliver" disabled={busy} onclick={() => deliver(job.jobID)}><b>{industryWord("UI/Industry/Deliver") || "Deliver"}</b></button>
+                  <button type="button" class="ind-deliver" disabled={busy} onclick={(event) => { event.stopPropagation(); deliver(job.jobID); }}><b>{industryWord("UI/Industry/Deliver") || "Deliver"}</b></button>
                 {:else if isActiveJob(job.status)}
                   <span>{jobTimeText(job)}</span>
                   {#if st === "running"}<span class={`ind-job-gauge ${job.activity === "manufacturing" ? "mfg" : job.activity === "reaction" ? "rx" : "sci"}`}><span style={`width: ${jobProgress(job) * 100}%`}></span></span>{/if}
@@ -1400,9 +1498,14 @@
         </tbody>
       </table>
     </div>
-    <div class="ind-jobs-bottom">
-      <button type="button" disabled={busy || readyJobs.length === 0} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
-    </div>
+    {#if readyJobs.length}
+      <div class="ind-jobs-bottom">
+        {#if selectedReadyJobs.length}
+          <button type="button" data-deliver="selected" disabled={busy} onclick={() => deliverAll(selectedReadyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverSelectedJobs") || "Deliver Selected"}</button>
+        {/if}
+        <button type="button" data-deliver="all" disabled={busy} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
+      </div>
+    {/if}
   </section>
   {:else}
   <section class="ind-jobs">
