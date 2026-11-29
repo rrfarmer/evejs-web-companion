@@ -10,6 +10,17 @@ function reconnectCandidate(row, characterID) {
     (row.controllerID === null || row.controllerID === 0);
 }
 
+// The entities of a scene read the drones may be judged from, or null where the
+// read could not look. A game-port pilot whose park has no state yet answers an
+// empty scene marked stateValid: false (gamePort/pilots.js readSpaceSnapshot),
+// and that is blind, not empty: a pilot signing in with lost drones out reads so
+// until the park's first state comes, and a recovery that took it for "no
+// drones nearby" would open the gate with every one of them still in space.
+function sceneEntities(space) {
+  if (!space || !Array.isArray(space.entities) || space.stateValid === false) return null;
+  return space.entities;
+}
+
 function hasPendingRecovery(held, characterID) {
   return !!held && Number(held.characterID) === characterID && !held.droneRecoveryReady;
 }
@@ -29,4 +40,4 @@ function handoffFlightReady(rows) {
   return Array.isArray(rows) && rows.every((row) => row && row.controlled === false);
 }
 
-module.exports = { reconnectCandidate, hasPendingRecovery, recoveryReadyProof, handoffFlightReady };
+module.exports = { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady };
