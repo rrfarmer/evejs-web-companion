@@ -64,6 +64,7 @@
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
+  import { CONTRACT_BUTTON_LABELS, contractDetailsButtons, wallclockFiletime, type ContractButton } from "./contractDetailsButtons.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
 
@@ -1177,6 +1178,32 @@
       ),
   );
 
+  /**
+   * The details window's buttons (contractsDetailsWnd.py Init's AddButton calls by status and party, Close last), in the
+   * ButtonGroup [data-contract-buttons]. Accept runs the client's accept questions while the contract is in the board or
+   * offered-to-you list (the page's own accept flow holds the id); Close closes the details. The others are drawn and not
+   * yet wired (disabled). isContractMgr is false: the page is not told the session's corporation roles.
+   */
+  const CONTRACT_BUTTON_WORDS = Object.values(CONTRACT_BUTTON_LABELS).map((entry) => entry.label);
+  $effect(() => { flow.requestWords(CONTRACT_BUTTON_WORDS); });
+  let buttonClock = $state(Date.now());
+  $effect(() => { const timer = setInterval(() => { buttonClock = Date.now(); }, 30_000); return () => clearInterval(timer); });
+  const detailButtons = $derived.by((): ContractButton[] => {
+    const detail = $contracts.detail;
+    if (!detail) return [];
+    const online = $station.online;
+    return contractDetailsButtons(detail.contract, detail.bids ?? [], {
+      charID: online?.characterID ?? -1,
+      corpID: online?.corporationID ?? -1,
+      allianceID: online?.allianceID ?? null,
+      isContractMgr: false,
+    }, wallclockFiletime(buttonClock));
+  });
+  function pressContractButton(which: ContractButton): void {
+    if (which === "close") flow.closeContract();
+    else if (which === "accept") void acceptAsTheClientAsks();
+  }
+
   /** True while THIS contract's accept is in flight. */
   const acceptingOpen = $derived(
     openContractRow !== null && $contracts.accepting === openContractRow.contractID,
@@ -2037,16 +2064,7 @@
 
       {#if canAccept && !justAccepted}
         {#if !confirmingAccept}
-          <p class="controls">
-            <button
-              type="button"
-              data-contract-accept
-              disabled={busy || acceptingOpen}
-              onclick={() => void acceptAsTheClientAsks()}
-            >
-              {listWord("UI/Contracts/ContractsWindow/Accept", "Accept")}
-            </button>
-          </p>
+          <!-- Accept is in the details window's button group below. -->
         {:else}
           <!-- The whole point of the second step: what changes hands, in one
                place, before anything moves. -->
@@ -2114,10 +2132,21 @@
         {/if}
       {/if}
 
-      <p class="controls">
-        <button type="button" class="minor" disabled={busy} onclick={() => flow.closeContract()}>
-          Close
-        </button>
+      <p class="controls" data-contract-buttons>
+        {#each detailButtons as which (which)}
+          <button
+            type="button"
+            class={which === "close" ? "minor" : undefined}
+            data-contract-button={which}
+            data-contract-accept={which === "accept" ? "" : undefined}
+            style="min-width: 84px"
+            disabled={which === "close" ? busy : which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : true}
+            title={which === "close" || which === "accept" ? undefined : "Not yet available here"}
+            onclick={() => pressContractButton(which)}
+          >
+            {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}
+          </button>
+        {/each}
       </p>
     </section>
   {/if}
