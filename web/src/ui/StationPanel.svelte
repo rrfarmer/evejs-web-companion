@@ -39,6 +39,8 @@
   import { inventoryWindowsOpen, markItemSeen, markPlaceSeen, unseenItems, type BadgePlace } from "../play/inventoryBadging.ts";
   import { shipHoldTarget } from "./shipHold.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
+  import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import InventoryFilters from "./InventoryFilters.svelte";
   import StationOfficeActions from "./StationOfficeActions.svelte";
   import { FILTER_FIELD, matchInventoryFilter, roundInventoryFilterPrice, type InventoryFilter, type InventoryFilterFacts } from "../bridge/inventoryFilters.ts";
@@ -1713,7 +1715,9 @@
       {/if}
     </span>
     <span class="stn-cell-icon">
-      <TypeIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} />
+      <!-- item.py InvItem: LoadIconByTypeID(isCopy=node.isBlueprint and node.isCopy) - a blueprint framed as the client draws one -->
+      {#if blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true)}<BlueprintIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} style={blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true) ?? "original"} />
+      {:else}<TypeIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} />{/if}
       <!-- InvItem.AddTag: an unseen item's newItemTagLine, 2 px over the top of its icon (important colour) -->
       {#if $unseenItems.some((u) => u.itemID === row.itemID)}<span class="stn-new-line" aria-hidden="true"></span>{/if}
     </span>
