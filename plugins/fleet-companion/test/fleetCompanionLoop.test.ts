@@ -13514,3 +13514,45 @@ test("a quiet grid (scene readable, nothing on it) is not blind and still reads 
   );
   assert.notEqual(decision.why, BLIND_WHY);
 });
+
+test("a deactivate the server has not answered yet does not hold the next tick, and is not sent twice", async () => {
+  // Seen live 2026-11-29: one deactivate took 25.6 s to answer, and the tick
+  // waited on it while the armour went from whole to gone.
+  const request: FleetCompanionRequest = {
+    ...REQUEST,
+    armorRepairerModuleIDs: [ARMOR_REPAIRER],
+    defenseModuleIDs: [HARDENER_1],
+  };
+  let rack = [ARMOR_REPAIRER, HARDENER_1];
+  const answer = deferred<void>();
+  const issued: FleetCompanionAction[] = [];
+  const controller = createFleetCompanion({
+    observe: async () => tankObs({
+      hostileOnGrid: true,
+      armorRatio: 0.9,
+      snapshot: gridWithShipsAndActive([], rack),
+    }),
+    issue: async (action) => {
+      issued.push(action);
+      if (action.kind === "deactivate") await answer.promise;
+    },
+    sleep: async () => {},
+  });
+  controller.start(request);
+  // The armour is whole: the repairer is told to stop, and the server sits on the answer.
+  assert.deepEqual(await controller.tick(), { kind: "deactivate", moduleID: ARMOR_REPAIRER });
+  // Still cycling on the rack, so the rung asks for the stop again: it is not sent again.
+  await controller.tick();
+  assert.deepEqual(issued, [{ kind: "deactivate", moduleID: ARMOR_REPAIRER }]);
+  // The loop goes on deciding meanwhile: a hardener that dropped off is put back at once.
+  rack = [ARMOR_REPAIRER];
+  assert.deepEqual(await controller.tick(), { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  assert.equal(issued.length, 2);
+  // Answered: a stop the rack still disagrees with may be sent again.
+  answer.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  rack = [ARMOR_REPAIRER, HARDENER_1];
+  await controller.tick();
+  assert.equal(issued.filter((action) => action.kind === "deactivate").length, 2);
+  controller.stop();
+});

@@ -11801,6 +11801,8 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
    * of every list from then on (`withoutModules`). Reset by `start()`.
    */
   let passiveModuleIDs: ReadonlySet<number> = new Set();
+  /** The modules a `deactivate` has been sent for and not yet answered; see the tick's own note. */
+  const deactivationsInFlight = new Set<number>();
 
   function report(tickSeq?: number): void {
     const progress = snapshot();
@@ -12054,7 +12056,28 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
       report(tickSeq);
       return { kind: "wait" };
     }
-    if (decision.action.kind !== "wait") {
+    if (decision.action.kind === "deactivate") {
+      // ⚠ A DEACTIVATE IS SENT, NOT WAITED ON. The server answers it when the
+      // module's cycle ends, and the tick used to wait for that answer: seen live
+      // 2026-11-29, a drone tracking module took 25.6 s to answer while the armour
+      // went from whole to gone, with no repairer started and no flee looked at
+      // until the ship had seconds left. The game client's own Deactivate blocks
+      // only the tasklet that asked (godma.py, Deactivate, which marks the effect
+      // `isDeactivating`) and the rest of the client goes on. Every rung that
+      // stops a module reads the rack on later ticks, so nothing here needs the
+      // answer to decide; one in flight per module keeps a rung that still sees
+      // it running from sending the same stop again every tick.
+      const moduleID = decision.action.moduleID;
+      if (!deactivationsInFlight.has(moduleID)) {
+        deactivationsInFlight.add(moduleID);
+        recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
+        const seq = tickSeq;
+        void deps.issue(decision.action).then(
+          () => recorder.result(true, undefined, { seq }),
+          (error: unknown) => recorder.result(false, error, { seq, verdict: companionVerdict(error) }),
+        ).finally(() => deactivationsInFlight.delete(moduleID));
+      }
+    } else if (decision.action.kind !== "wait") {
       recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
       try {
         await deps.issue(decision.action);
