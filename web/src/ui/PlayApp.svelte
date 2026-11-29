@@ -6025,6 +6025,12 @@
     column-gap: 10px; align-items: baseline; }
   .fly-windows :global(.ind-js-summary small) { font-size: 10px; color: rgba(255, 255, 255, 0.45); }
   .fly-windows :global(.ind-js-summary span) { font-size: 12px; }
+  /* JobsSummary's ErrorFrames: the cell's whole (the count's padBottom 3), hatchPattern in (1, 0.275, 0) waving 0.3 to 0.35. */
+  .fly-windows :global(.ind-js-summary > span) { position: relative; }
+  .fly-windows :global(.ind-js-error) { position: absolute; inset: 0 -5px 3px -5px; pointer-events: none; background: #ff4600;
+    -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat; mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat;
+    animation: ind-cv-error-wave 3s ease-in-out infinite; }
+  .fly-windows :global(.ind-js-error.range) { bottom: 0; }
   /* industryTooltips' panels: margin 8, 320 wide, a line's bottom 2, the next type's top 8, a skill row's bottom 1. */
   :global(.ind-summary-tip) { position: fixed; z-index: 60; box-sizing: border-box; width: 336px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.15);
     background: rgba(10, 12, 16, 0.96); color: #fff; font-size: 12px; pointer-events: none; }

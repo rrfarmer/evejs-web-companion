@@ -1322,6 +1322,35 @@
         : jumps === 50 ? summaryWord("UI/Contracts/ContractsWindow/CurrentRegion", {}, "Current region")
           : summaryWord("UI/Fleet/FleetRegistry/NumberOfJumps", { numJumps: jumps }, `${jumps} jumps`);
   }
+  /**
+   * JobsSummary's error frames (ErrorFrame on the count's cell and on the range's): Job.validate's SLOTS_FULL (used_slots
+   * >= max_slots) and FACILITY_DISTANCE (the facility's distance None or past max_distance). The facility's distance is
+   * its jumps from the pilot's system (0 there), asked for the chosen facility alone; while it is not known no frame is
+   * drawn (the client's None would draw one).
+   */
+  let chosenFacilityJumps = $state<{ facilityID: number; jumps: number | null } | null>(null);
+  $effect(() => {
+    const facilityID = chosenFacilityID, origin = facilityOrigin;
+    if (!retail || facilityID === null || origin === null) return;
+    const facility = untrack(() => usableFacilities.find((row) => row.facilityID === facilityID));
+    if (!facility) return;
+    if (facility.solarSystemID === origin) { chosenFacilityJumps = { facilityID, jumps: 0 }; return; }
+    let current = true;
+    void flow.industryFacilitySystems(origin, [facility.solarSystemID]).then((value) => {
+      if (current) chosenFacilityJumps = { facilityID, jumps: value?.get(facility.solarSystemID)?.jumps ?? null };
+    }).catch(() => {});
+    return () => { current = false; };
+  });
+  const slotsFull = $derived.by(() => {
+    if (!startingBlueprint) return false;
+    const limit = jobsSummary?.limits[stripKind];
+    return limit !== null && limit !== undefined && jobsOf(stripKind) >= limit;
+  });
+  const facilityTooFar = $derived.by(() => {
+    if (!startingBlueprint || !jobsSummary || chosenFacilityJumps === null || chosenFacilityJumps.facilityID !== chosenFacilityID) return false;
+    const jumps = chosenFacilityJumps.jumps;
+    return jumps !== null && jumps > jobsSummary.ranges[stripKind];
+  });
   function openSummaryTip(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     summaryTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
@@ -1555,8 +1584,8 @@
     <div class="ind-js">
       <div class="ind-js-summary" role="group" data-jobs-summary onmouseenter={openSummaryTip} onmouseleave={() => (summaryTip = null)}>
         {#if startingBlueprint}
-          <small>{industryWord(`UI/Industry/${stripKind === "manufacturing" ? "Manufacturing" : stripKind === "reaction" ? "Reaction" : "Science"}Jobs`)}</small><span data-jobs-count={stripKind}>{jobsOf(stripKind)} / <span style:color={SUMMARY_COLORS[stripKind]}>{slotLimit(stripKind)}</span></span>
-          <small>{industryWord("UI/Industry/ControlRange") || "Control Range"}</small><span data-jobs-range style={`color: ${viewColor}`}>{jobsSummary ? controlRange(jobsSummary.ranges[stripKind]) : "-"}</span>
+          <small>{industryWord(`UI/Industry/${stripKind === "manufacturing" ? "Manufacturing" : stripKind === "reaction" ? "Reaction" : "Science"}Jobs`)}</small><span data-jobs-count={stripKind} data-slots-full={slotsFull || undefined}>{jobsOf(stripKind)} / <span style:color={SUMMARY_COLORS[stripKind]}>{slotLimit(stripKind)}</span>{#if slotsFull}<i class="ind-js-error"></i>{/if}</span>
+          <small>{industryWord("UI/Industry/ControlRange") || "Control Range"}</small><span data-jobs-range data-facility-distance={facilityTooFar || undefined} style={`color: ${viewColor}`}>{jobsSummary ? controlRange(jobsSummary.ranges[stripKind]) : "-"}{#if facilityTooFar}<i class="ind-js-error range"></i>{/if}</span>
         {:else}
           {#each [["manufacturing", "UI/Industry/ManufacturingJobs", "Manufacturing Jobs"], ["science", "UI/Industry/ScienceJobs", "Science Jobs"], ["reaction", "UI/Industry/ReactionJobs", "Reaction Jobs"]] as const as [kind, label, own] (kind)}
             <small>{industryWord(label) || own}</small><span data-jobs-count={kind}>{jobsOf(kind)} / <span style:color={SUMMARY_COLORS[kind]}>{slotLimit(kind)}</span></span>
