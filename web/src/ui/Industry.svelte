@@ -63,7 +63,7 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
-  import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
+  import { ROLE_GML, ROLE_WORLDMOD, sessionHasRole } from "../bridge/gmWrites.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import IndustryResearch from "./IndustryResearch.svelte";
   import RequiredSkillRow from "./RequiredSkillRow.svelte";
@@ -1411,6 +1411,64 @@
     paths.push({ d: path([C, [W - 334, H / 2]]), kind: allKind, solid: groupReadiness.all });
     return { width: W, paths, circles };
   });
+  /**
+   * materialGroupDashedCircle.MaterialGroupDashedCircle.GetMenu (the big circle's for every group, a group's own small
+   * circle's for that group): UI/Market/MarketQuote/BuyAll (BuyMultipleTypesWithQty of each typed material's quantity),
+   * UI/Industry/BuyMissingMaterials (of each one's missing, where it is not nought), UI/Industry/CopyMaterialInformation
+   * (CopyToClipboard: tab-joined rows of five - the blueprint's name and type, a blank line, then for each group its
+   * name, 'Item Required Available Est. Unit price typeID' and each material's name, quantity, available, average price
+   * and type, or 'No item selected', and a blank line), and for ROLE_GML a line and 'GM: Give me these materials'
+   * (infoSvc.DoCreateMaterials with qty 1, so no quantity popup: each quantity by /create <typeID> <n> for
+   * ROLE_WORLDMOD, else /load me <typeID> <n>).
+   */
+  const GROUP_MENU_WORDS = ["UI/Market/MarketQuote/BuyAll", "UI/Industry/BuyMissingMaterials", "UI/Industry/CopyMaterialInformation"];
+  onMount(() => { if (retail) flow.requestWords(GROUP_MENU_WORDS); });
+  const groupMenu = new ContextMenu();
+  onDestroy(() => groupMenu.close());
+  function pythonFloat(n: number): string {
+    return Number.isInteger(n) ? n.toFixed(1) : String(n);
+  }
+  async function openGroupMenu(event: MouseEvent, only?: number): Promise<void> {
+    event.preventDefault();
+    groupTip = null;
+    const x = event.clientX, y = event.clientY;
+    const groups = inputGroups.groups.filter((g) => only === undefined || g.id === only);
+    const typed = groups.flatMap((g) => g.lines.filter((m) => m.typeID > 0));
+    const missingOf = (m: { need: number; have: number | null }) => Math.max(0, m.need - (m.have ?? 0));
+    const wanted = (qty: (m: (typeof typed)[number]) => number) => new Map(typed.flatMap((m) => (qty(m) ? [[m.typeID, qty(m)] as const] : [])));
+    const entries: (ContextEntry | null)[] = [
+      { label: menuWord("UI/Market/MarketQuote/BuyAll", "Buy All"), run: () => void flow.openMultiBuy(wanted((m) => m.need)).catch(() => {}) },
+      { label: menuWord("UI/Industry/BuyMissingMaterials", "Buy Missing Materials"), run: () => void flow.openMultiBuy(wanted(missingOf)).catch(() => {}) },
+      { label: menuWord("UI/Industry/CopyMaterialInformation", "Copy Material Information"), run: () => {
+        void (async () => {
+          const prices = materialPrices ?? (await flow.cfgAveragePrices().catch(() => null));
+          const row = (...cols: (string | number)[]) => [...cols, "", "", "", "", ""].slice(0, 5).join("\t");
+          const blueprintTypeID = startingBlueprint?.typeID ?? 0;
+          const lines = [row(typeName(blueprintTypeID), blueprintTypeID), ""];
+          for (const g of groups) {
+            lines.push(row(plainText(summaryWord(GROUP_LABELS[g.id]?.[0] ?? "", {}, GROUP_LABELS[g.id]?.[1] ?? ""))));
+            lines.push(row("Item", "Required", "Available", "Est. Unit price", "typeID"));
+            for (const m of g.lines) {
+              lines.push(m.typeID > 0 ? row(typeName(m.typeID), m.need, m.have ?? 0, pythonFloat(prices?.get(m.typeID) ?? 0), m.typeID) : row("No item selected"));
+            }
+            lines.push("");
+          }
+          await navigator.clipboard?.writeText(lines.join("\n")).catch(() => {});
+        })();
+      } },
+    ];
+    if (sessionHasRole($station.online?.role, ROLE_GML)) {
+      const worldMod = sessionHasRole($station.online?.role, ROLE_WORLDMOD);
+      entries.push(null, { label: "GM: Give me these materials", run: () => {
+        void (async () => {
+          for (const [typeID, qty] of wanted((m) => m.need)) {
+            await flow.runGmCommand(worldMod ? `/create ${typeID} ${qty}` : `/load me ${typeID} ${qty}`).catch(() => "");
+          }
+        })();
+      } });
+    }
+    groupMenu.open(x, y, entries);
+  }
   let groupTip = $state<{ top: number; left: number; only?: number } | null>(null);
   function openOneGroupTip(event: MouseEvent, id: number): void {
     openGroupTip(event);
@@ -1999,7 +2057,7 @@
             {/each}
           </svg>
           {#each materialLinework.circles as c (c.id)}
-            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => openOneGroupTip(e, c.id)} onmouseleave={() => (groupTip = null)}>
+            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => openOneGroupTip(e, c.id)} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e, c.id)}>
               <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
                 {#each c.segments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={c.color} stroke-opacity={segment.opacity} />{/each}
               </svg>
@@ -2008,7 +2066,7 @@
           {/each}
         {/if}
         {#if startingBlueprint && inputGroups.groups.length}
-          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={openGroupTip} onmouseleave={() => (groupTip = null)}>
+          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={openGroupTip} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e)}>
             <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
               {#each connectorSegments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={groupReadiness.all ? "rgb(51, 114, 182)" : "rgb(255, 70, 0)"} stroke-opacity={segment.opacity} />{/each}
             </svg>
