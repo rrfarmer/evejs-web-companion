@@ -46,6 +46,7 @@
   import TypeIcon from "./TypeIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
@@ -874,13 +875,26 @@
    * contractentry.ContractEntry.GetMenu, one row: View Contract; Place Bid for another's outstanding, unexpired auction;
    * Show Info and View Market Details of the row's one type where it has one and is no courier; a line; Delete for the
    * pilot's own; for a session with ROLE_GML 'GM - contractID: <id>', 'GM - issuerID: <id>' (each copied to the
-   * clipboard) and 'GM - Expire now' (contractProxy.GM_ExpireContract). Not here: the pick-up and drop-off station
-   * submenus (the route cell's own menus stand in), Dismiss / Get Items / Get Money of the requires-attention view,
-   * Ignore From This Issuer, Forget Contract, and several rows' menu.
+   * clipboard) and 'GM - Expire now' (contractProxy.GM_ExpireContract). After View Contract, Pick-up Station where the
+   * contract has a start station and Drop-off Station where its end station is another (contractentry.py 76 to 81), each
+   * the station's CelestialMenu as a submenu - here its route entries, as the Industry window's Facility submenu has
+   * them (nav/waypoints celestialRouteEntries: Set Destination, Add Waypoint or Remove Waypoint); not the rest of the
+   * station's celestial menu. Not here: Dismiss / Get Items / Get Money of the requires-attention view, Ignore From
+   * This Issuer, Forget Contract, and several rows' menu.
    */
   const rowMenu = new ContextMenu();
   const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
-    "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails"];
+    "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails", "UI/Contracts/ContractEntry/PickupStation",
+    "UI/Contracts/ContractEntry/DropOffStation", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint"];
+  function stationRouteMenu(placeID: number): ContextEntry[] {
+    const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID),
+      hereSystem ?? $station.online?.solarSystemID ?? null, flow.waypoints.get());
+    const sub: ContextEntry[] = [];
+    if (route.setDestination) sub.push({ label: listWord("UI/Inflight/SetDestination", "Set Destination"), run: () => flow.setDestination(placeID) });
+    if (route.addWaypoint) sub.push({ label: listWord("UI/Inflight/AddWaypoint", "Add Waypoint"), run: () => flow.addWaypoint(placeID) });
+    else if (route.removeWaypoint) sub.push({ label: listWord("UI/Inflight/RemoveWaypoint", "Remove Waypoint"), run: () => flow.clearWaypoints(placeID) });
+    return sub;
+  }
   $effect(() => { flow.requestWords(ROW_MENU_WORDS); });
   async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null): Promise<void> {
     event.preventDefault();
@@ -888,6 +902,10 @@
     const me = $station.online?.characterID ?? -1;
     const say = (label: string, own: string) => listWord(label, own);
     const entries: (ContextEntry | null)[] = [{ label: say("UI/Contracts/ContractEntry/ViewContract", "View Contract"), run: () => open(c.contractID) }];
+    if (c.startStationID) entries.push({ label: say("UI/Contracts/ContractEntry/PickupStation", "Pick-up Station"), sub: stationRouteMenu(c.startStationID) });
+    if (c.endStationID && c.endStationID !== c.startStationID) {
+      entries.push({ label: say("UI/Contracts/ContractEntry/DropOffStation", "Drop-off Station"), sub: stationRouteMenu(c.endStationID) });
+    }
     if (c.type === 2 && c.issuerID !== me && c.status === 0 && (c.dateExpired ?? 0n) > wallclockFiletime()) {
       entries.push({ label: say("UI/Contracts/ContractEntry/PlaceBid", "Place Bid"), run: () => void (async () => { await flow.openContract(c.contractID); if (await checkEndpointAccess(c.startStationID)) openBidForm(); })() });
     }
