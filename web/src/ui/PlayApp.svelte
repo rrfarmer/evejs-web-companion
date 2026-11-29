@@ -6474,6 +6474,15 @@
   .fly-map :global(.star-map-security-legend[hidden]) { display: none; }
   /* COLOR_RANGE_SUNSET: #FFB837 to #FF0000 */
   .fly-map :global(.star-map-heat-legend) { display: flex; align-items: center; gap: 6px; }
+  /* OreAvailabilityWidget: header, description, the ore grid two to a row, the selected ore, the warning */
+  .fly-map :global(.star-map-ore-widget) { display: flex; flex-direction: column; gap: 6px; max-width: 260px; }
+  .fly-map :global(.star-map-ore-widget[hidden]), .fly-map :global(.star-map-ore-warning[hidden]) { display: none; }
+  .fly-map :global(.star-map-ore-header) { font-weight: 600; }
+  .fly-map :global(.star-map-ore-list) { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+  .fly-map :global(.star-map-ore-list button) { background: rgba(255, 255, 255, 0.1); border: 0; color: inherit; padding: 4px; cursor: pointer; }
+  .fly-map :global(.star-map-ore-list button[aria-pressed="true"]) { background: rgba(255, 255, 255, 0.3); }
+  .fly-map :global(.star-map-ore-selected) { font-weight: 600; }
+  .fly-map :global(.star-map-ore-warning) { opacity: 0.8; }
   .fly-map :global(.star-map-heat-legend[hidden]) { display: none; }
   .fly-map :global(.star-map-heat-bar) { width: 90px; height: 8px; background: linear-gradient(90deg, #ffb837, #ff0000); }
   /* INTENSITY_COLORRANGE: (1, 0.7, 0, 0.5) to (1, 0, 0, 1) */

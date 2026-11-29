@@ -1861,6 +1861,17 @@ export async function loadCorporationFactions(options: ApiOptions = {}): Promise
  * Each station operation's services, from the client's own built data (evestations get_station_services_for_operation),
  * by the operation. `available` is false where the table could not be read.
  */
+/** GET /api/client-data/location-lists: each client location list's included location IDs (GetLocationList). */
+export async function loadLocationLists(options: ApiOptions = {}): Promise<Readonly<Record<string, readonly number[]>> | null> {
+  const data = await getJson("/api/client-data/location-lists", options);
+  if (!data.available || typeof data.lists !== "object" || data.lists === null || Array.isArray(data.lists)) return null;
+  const lists: Record<string, number[]> = {};
+  for (const [listID, ids] of Object.entries(data.lists as Record<string, unknown>)) {
+    if (Array.isArray(ids)) lists[listID] = ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+  }
+  return lists;
+}
+
 export async function loadStationOperationServices(options: ApiOptions = {}): Promise<{ readonly available: boolean; readonly services: Readonly<Record<string, readonly number[]>> }> {
   const data = await getJson("/api/client-data/station-operation-services", options);
   const raw = typeof data.services === "object" && data.services !== null && !Array.isArray(data.services) ? (data.services as Record<string, JsonValue>) : {};

@@ -14907,6 +14907,22 @@ app.get("/api/client-data/station-operation-services", requireAuth, async (req, 
   }
 });
 
+// locationlists.client.util GetLocationList: each of the client's location lists, its included location IDs (the star
+// map's Ore Availability groups read lists 4723, 4725 and 4726 for the border ores' systems).
+app.get("/api/client-data/location-lists", requireAuth, async (req, res, next) => {
+  try {
+    const table = await clientBuiltData.table("clientLocationLists");
+    const lists = {};
+    for (const [listID, row] of Object.entries(table || {})) {
+      if (!Array.isArray(row?.includedLocationIDs)) continue;
+      lists[listID] = row.includedLocationIDs.map(Number).filter(id => Number.isSafeInteger(id) && id > 0);
+    }
+    res.json({ ok: true, available: Boolean(table), lists });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/api/client-data/corporation-factions", requireAuth, async (req, res, next) => {
   try {
     const table = await clientBuiltData.table("npcCorporations");

@@ -1,7 +1,8 @@
 import type { Session } from "../app/sessions.ts";
 import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
-import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, SCALAR_MAP_COLOR_MODES, STATIC_MAP_COLOR_MODES, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
+import { nameKey } from "../store/names.ts";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -89,7 +90,23 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const heatCaption = document.createElement("span"), heatMin = document.createElement("span"), heatBar = document.createElement("span"), heatMax = document.createElement("span");
   heatBar.className = "star-map-heat-bar";
   heatLegend.append(heatCaption, heatMin, heatBar, heatMax);
-  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, status, agency);
+  // OreAvailabilityWidget (mapView/sidePanel/widgets/ore_availability/widget.py), the group filters' side panel: the
+  // class's header and description, its ore types two to a row, the selected ore's name, and update_warning's warning
+  // (the price, variants and reprocessing sections are not drawn here)
+  const oreWidget = document.createElement("div");
+  oreWidget.className = "star-map-ore-widget";
+  const oreHeader = document.createElement("div"), oreDescription = document.createElement("div"), oreList = document.createElement("div");
+  const oreSelected = document.createElement("div"), oreWarningText = document.createElement("div");
+  oreHeader.className = "star-map-ore-header";
+  oreDescription.className = "star-map-ore-description";
+  oreList.className = "star-map-ore-list";
+  oreSelected.className = "star-map-ore-selected";
+  oreWarningText.className = "star-map-ore-warning";
+  oreWidget.append(oreHeader, oreDescription, oreList, oreSelected, oreWarningText);
+  // ore_availability const HEADERS (the filters' names) and DESCRIPTIONS
+  const ORE_DESCRIPTIONS: Record<OreClass, string> = { low_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionLow", mid_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionMid", high_class: "UI/Map/MapPallet/spOreAvailabilityDescriptionHigh" };
+  const ORE_WARNINGS = ["UI/Map/MapPallet/spOreWarningPochven", "UI/Map/MapPallet/spOreWarningProspectingArray", "UI/Map/MapPallet/spOreWarningAnomalies", "UI/Map/MapPallet/spOreWarningWormholes"];
+  controls.append(label, legend, securityLegend, avoidanceLegend, entryLegend, heatLegend, oreWidget, status, agency);
   map.root.appendChild(controls);
 
   // MapViewFilterNav: the category buttons at the map's foot, a divider between the controller's groups, and the
@@ -219,6 +236,29 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     securityCaption.textContent = word(SECURITY_LEGEND, "Security Status");
     projected.textContent = word(PROJECTED, "Projected ore anomalies");
     precise.textContent = word(PRECISE, "Known ore anomalies");
+    const oreClass = ORE_CLASS_OF_MODE[mode];
+    oreWidget.hidden = !oreClass;
+    if (oreClass) {
+      const selectedOre = selectedOreType(oreClass);
+      const resolved = session.store.names.get().resolved;
+      const oreName = (typeID: number) => resolved[nameKey("type", typeID)] ?? String(typeID);
+      oreHeader.textContent = word(MAP_COLOR_MODES[mode].label, MAP_COLOR_MODES[mode].fallback);
+      oreDescription.textContent = word(ORE_DESCRIPTIONS[oreClass], "");
+      oreList.replaceChildren(...ORE_TYPE_IDS_BY_CLASS[oreClass].map((typeID) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.oreType = String(typeID);
+        button.setAttribute("aria-pressed", String(typeID === selectedOre));
+        button.textContent = oreName(typeID);
+        // OreAvailabilityWidget.on_ore_type_selected: the setting, then the filter's OnSelectedOreTypeChanged
+        button.onclick = () => { setSelectedOreType(oreClass, typeID); render(); void refresh(); };
+        return button;
+      }));
+      oreSelected.textContent = oreName(selectedOre);
+      const warning = oreWarning(selectedOre);
+      oreWarningText.hidden = warning === null;
+      oreWarningText.textContent = warning ? word(warning.label, warning.fallback) : "";
+    }
     agency.hidden = mode !== "convoys";
     agency.textContent = word(AGENCY, "The Agency");
     status.textContent = state === "loading" ? "Loading…" : state === "empty" ? "No matching systems"
@@ -297,6 +337,9 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
+  const stopNames = session.store.names.subscribe(render);
+  session.flow.requestNames(Object.values(ORE_TYPE_IDS_BY_CLASS).flat().map((id) => ({ kind: "type" as const, id })));
+  session.flow.requestWords([...Object.values(ORE_DESCRIPTIONS), ...ORE_WARNINGS, "UI/Map/MapPallet/legendLabelOreAnomalies"]);
   session.flow.requestWords([LABEL, MINING, NPC, PROJECTED, PRECISE, ORE_HINT, ORE_CLUSTER_HINT, FILTER_CLUSTER_HINT, PHASED_HINT, CONVOY_HINT, NO_DATA, AGENCY, HERE,
     ...options.map(({ definition }) => definition.label), ...Object.values(MAP_CATEGORY_LABELS), SECURITY_LEGEND, AVOIDED, NOT_AVOIDED, VISITED_FREQUENCY]);
   function dispose() {
@@ -304,6 +347,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     clearTimeout(refreshTimer);
     stopFlight();
     stopWords();
+    stopNames();
     stopStation();
     controls.remove();
     palette.remove();

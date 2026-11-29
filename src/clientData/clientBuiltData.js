@@ -34,6 +34,8 @@ const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
 // the index is kept).
 const TABLES = Object.freeze({
   stationOperations: Object.freeze({ loader: "stationOperationsLoader", resource: "res:/staticdata/stationoperations.fsdbinary" }),
+  // locationlists/client/client_loader ClientLocationLists: each list's included and excluded location IDs.
+  clientLocationLists: Object.freeze({ loader: "clientLocationListsLoader", resource: "res:/staticdata/clientlocationlists.fsdbinary" }),
   planetResourceDistributions: Object.freeze({ loader: "globalTypesLoader", resource: "res:/staticdata/globaltypes.fsdbinary" }),
   planetarySchematics: Object.freeze({ loader: "schematicsLoader", resource: "res:/staticdata/schematics.fsdbinary", keyOrder: true }),
   achievementEvents: Object.freeze({ loader: "achievementEventsLoader", resource: "res:/staticdata/achievementevents.fsdbinary" }),

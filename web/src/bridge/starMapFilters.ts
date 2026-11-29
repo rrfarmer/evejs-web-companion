@@ -114,6 +114,11 @@ export const MAP_COLOR_MODES = {
   bulwarks: { label: "UI/Map/MapPallet/BulwarkMiningSites", fallback: "Bulwark Sites", group: null },
   // MapFilterFaction (STARMODE_FACTION 2): every system by its sovereignty holder, alliances kept
   factions: { label: "UI/Map/MapPallet/cbModeFactions", fallback: "All Factions and Alliances", group: null },
+  // MapFilterOreAvailabilityLowEnd, MidRange and HighEnd (STARMODE_ORE_AVAILABILITY_LOW 113, MID 114, HIGH 115): the
+  // systems with the ore the side panel's OreAvailabilityWidget selects, and where it may appear in anomalies
+  orelow: { label: "UI/Map/MapPallet/cbOreAvailabilityLowEnd", fallback: "Class I Ore", group: null },
+  oremid: { label: "UI/Map/MapPallet/cbOreAvailabilityMidRange", fallback: "Class II Ore", group: null },
+  orehigh: { label: "UI/Map/MapPallet/cbOreAvailabilityHighEnd", fallback: "Class III Ore", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -766,6 +771,94 @@ export function factionSovActivities(systems: readonly (readonly [number, number
   });
 }
 
+/** mining.client.ore_const (appConst type IDs): each class's ore base types, in the widget's order. */
+export type OreClass = "low_class" | "mid_class" | "high_class";
+export const ORE_TYPE_IDS_BY_CLASS: Readonly<Record<OreClass, readonly number[]>> = {
+  // typeKernite, Mordunium, Omber, Plagioclase, Pyroxeres, Scordite, Ytirium, Veldspar
+  low_class: [20, 74521, 1227, 18, 1224, 1228, 74525, 1230],
+  // typeDarkOchre, Gneiss, Griemeer, Hedbergite, Hemorphite, Hezorime, Jaspet, Kylixium, Nocxite, Rakovene, Talassonite
+  mid_class: [1232, 1229, 81975, 21, 1231, 82163, 1226, 81900, 82016, 52315, 52306],
+  // typeArkonor, Bezdnacine, Bistot, Crokite, Ducinium, Eifyrium, Mercoxit, Spodumain, Ueganite
+  high_class: [22, 52316, 1223, 1225, 74533, 74529, 11396, 19, 82205],
+};
+export const PROSPECTED_ORES: readonly number[] = [82205, 82016, 81900, 82163, 81975];
+export const K_SPACE_ORES: readonly number[] = [1230, 1228, 1224, 18, 1227, 20, 1226, 1231, 21, 1229, 1223, 22, 11396];
+export const J_SPACE_ORES: readonly number[] = [22, 1223, 1229, 20, 1227, 1224];
+export const HIGH_SEC_ANOMALY_ORES: readonly number[] = [1230, 1228, 1224, 18, 1227, 20];
+export const LOW_SEC_ANOMALY_ORES: readonly number[] = [1225, 1232, 1229, 21, 1231, 1226];
+export const NULL_SEC_ANOMALY_ORES: readonly number[] = [22, 1223, 1225, 1232, 1229, 20, 11396, 1227, 1224, ...PROSPECTED_ORES];
+export const TRIGLAVIAN_ORES: readonly number[] = [52316, 52315, 19, 52306];
+export const BORDER_ORES: readonly number[] = [74533, 74529, 74521, 74525];
+export const ANOMALY_ORES: readonly number[] = [...HIGH_SEC_ANOMALY_ORES, ...LOW_SEC_ANOMALY_ORES, ...NULL_SEC_ANOMALY_ORES, ...TRIGLAVIAN_ORES, ...BORDER_ORES];
+/** _MapFilterOreAvailabilityGroup._prepare_rare_ore_systems: the border ores' location lists. */
+export const RARE_ORE_LOCATION_LISTS: readonly number[] = [4723, 4725, 4726];
+/** each group filter's ore_group_id */
+export const ORE_CLASS_OF_MODE: Partial<Record<StarMapColorMode, OreClass>> = { orelow: "low_class", oremid: "mid_class", orehigh: "high_class" };
+/** eveColor.AURA_PURPLE (#956BEC), the group filters' COLOR_ANOMALY. */
+export const COLOR_ANOMALY = [0x95 / 255, 0x6b / 255, 0xec / 255] as const;
+/**
+ * ore_availability controller: settings.char.ui map_view_ore_availability_filter_<group>_selected_ore_type_id, by
+ * default the class's first ore. Kept in this browser's storage.
+ */
+export function selectedOreType(group: OreClass): number {
+  try {
+    const stored = Number(globalThis.localStorage?.getItem(`map_view_ore_availability_filter_${group}_selected_ore_type_id`));
+    if (ORE_TYPE_IDS_BY_CLASS[group].includes(stored)) return stored;
+  } catch { /* no storage */ }
+  return ORE_TYPE_IDS_BY_CLASS[group][0]!;
+}
+export function setSelectedOreType(group: OreClass, typeID: number): void {
+  try { globalThis.localStorage?.setItem(`map_view_ore_availability_filter_${group}_selected_ore_type_id`, String(typeID)); } catch { /* no storage */ }
+}
+/** OreAvailabilityWidget.update_warning: none for a k-space ore, else the first that fits. */
+export function oreWarning(typeID: number): { label: string; fallback: string } | null {
+  if (K_SPACE_ORES.includes(typeID)) return null;
+  if (TRIGLAVIAN_ORES.includes(typeID)) return { label: "UI/Map/MapPallet/spOreWarningPochven", fallback: "This ore is only found in Pochven." };
+  if (PROSPECTED_ORES.includes(typeID)) return { label: "UI/Map/MapPallet/spOreWarningProspectingArray", fallback: "This ore is found with an Ore Prospecting Array." };
+  if (ANOMALY_ORES.includes(typeID)) return { label: "UI/Map/MapPallet/spOreWarningAnomalies", fallback: "This ore can't be found in asteroid belts and only appears in anomalies that have a chance of appearing in the highlighted area." };
+  if (J_SPACE_ORES.includes(typeID)) return { label: "UI/Map/MapPallet/spOreWarningWormholes", fallback: "This ore is found in wormhole space." };
+  return null;
+}
+/**
+ * _MapFilterOreAvailabilityGroup with ore_type_id selected: a system the ore availability repository lists with that
+ * ore present is the parent's (MapFilterOreAvailability: color min(belts / 20, 1) on MIN_MAX_COLORRANGE, size 72 x that
+ * + 8); else, for an anomaly ore, IsPossibleAnomalySystem (a border ore: in lists 4723, 4725, 4726; a Triglavian system:
+ * a Triglavian ore; else by security, at least 0.5 a high-sec anomaly ore, below 0 a null-sec one, between 0 and 0.5
+ * exclusive a low-sec one) is drawn in COLOR_ANOMALY at STAR_SIZE_UNIMPORTANT x 2. The security here is each system's
+ * own (the client asks securitySvc.get_modified_security_level).
+ */
+export function oreGroupActivities(
+  belts: Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly belts: readonly unknown[] }>>,
+  systems: readonly (readonly [number, number, number, number, number, number, number, string?, (number | null)?, ...unknown[]])[],
+  oreTypeID: number,
+  rareSystems: ReadonlySet<number>,
+): StarMapActivity[] {
+  const anomaly = ANOMALY_ORES.includes(oreTypeID), border = BORDER_ORES.includes(oreTypeID);
+  return systems.flatMap((row) => {
+    const systemID = row[0], factionID = row[4], security = row[8];
+    const entry = belts[String(systemID)];
+    const listed = entry && entry.oreTypes.length && entry.belts.length ? entry : null;
+    if (listed && listed.oreTypes.includes(oreTypeID)) {
+      const t = Math.min(listed.belts.length / 20, 1);
+      return [{ systemID, count: listed.belts.length, entry: { size: (72 * t + 8) / 60, rgb: colorCurveAt(MIN_MAX_COLORRANGE, t) } }];
+    }
+    if (!anomaly) return [];
+    let possible = false;
+    if (border) possible = rareSystems.has(systemID);
+    else if (factionID === 500026) possible = TRIGLAVIAN_ORES.includes(oreTypeID);
+    else if (typeof security === "number") {
+      possible = (security >= 0.5 && HIGH_SEC_ANOMALY_ORES.includes(oreTypeID)) || (security < 0 && NULL_SEC_ANOMALY_ORES.includes(oreTypeID))
+        || (security > 0 && security < 0.5 && LOW_SEC_ANOMALY_ORES.includes(oreTypeID));
+    }
+    return possible ? [{ systemID, count: 0, entry: { size: 16 / 60, rgb: COLOR_ANOMALY } }] : [];
+  });
+}
+// _MapFilterOreAvailabilityGroup.GetLegend: the parent's gradient legendLabelAsteroidBelts, then legendLabelOreAnomalies
+for (const mode of ["orelow", "oremid", "orehigh"] as const) {
+  ENTRY_LEGENDS[mode] = [...MIN_MAX_COLORRANGE.map((rgb, i) => ({ label: i === 0 ? "UI/Map/MapPallet/legendLabelAsteroidBelts" : "", fallback: i === 0 ? "Asteroid belts" : "", rgb })),
+    { label: "UI/Map/MapPallet/legendLabelOreAnomalies", fallback: "Ore anomalies", rgb: COLOR_ANOMALY }];
+}
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -801,7 +894,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "orelow", "oremid", "orehigh", "factions", "bulwarks", "cargoillegal", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();

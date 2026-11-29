@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, factionSovActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, oreGroupActivities, ORE_CLASS_OF_MODE, selectedOreType, BORDER_ORES, RARE_ORE_LOCATION_LISTS, factionSovActivities, bulwarkActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25700,6 +25700,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const allianceOf = new Map(rows.map((r) => [Number(unwrapLong(readRowField(r, "solarSystemID") as JsonValue) ?? readRowField(r, "solarSystemID") ?? 0), Number(unwrapLong(readRowField(r, "allianceID") as JsonValue) ?? readRowField(r, "allianceID") ?? 0)] as const)
         .filter(([s, a]) => s > 0 && a > 0));
       return { systems: factionSovActivities(stars.systems, allianceOf), homeSystemID: null };
+    }
+    // _MapFilterOreAvailabilityGroup: the ore availability repository, the selected ore (the side panel widget's
+    // setting), and for a border ore GetLocationList 4723, 4725 and 4726
+    const oreClass = ORE_CLASS_OF_MODE[mode];
+    if (oreClass) {
+      const oreTypeID = selectedOreType(oreClass);
+      const [belts, stars, lists] = await Promise.all([api.loadAsteroidBelts(callOptions), api.loadStarMap(callOptions),
+        BORDER_ORES.includes(oreTypeID) ? api.loadLocationLists(callOptions) : Promise.resolve(null)]);
+      if (!belts) throw new Error("The asteroid belts could not be read.");
+      const rare = new Set(RARE_ORE_LOCATION_LISTS.flatMap((listID) => lists?.[String(listID)] ?? []));
+      return { systems: oreGroupActivities(belts, stars.systems, oreTypeID, rare), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {
