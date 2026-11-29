@@ -269,7 +269,7 @@ import { employmentHistoryOf, type EmploymentHistory } from "../bridge/employmen
 import { allowedMilitiaFactions, insurgencyCampaigns, militiaAffiliation, militiaCooldown, militiaEnlistmentWarning, militiaInsurgencies, militiaOrganization, militiaOrganizationActions, militiaStationFactions, militiaVictoryPoints, militiaWarzoneMarkers, militiaWarzones, MILITIA_FACTIONS, MILITIA_ORGANIZATION_METHODS, type MilitiaAffiliation, type MilitiaEligibility, type MilitiaFactionID, type MilitiaInsurgency, type MilitiaOffice, type MilitiaOrganizationAction, type MilitiaSystem, type MilitiaVictoryPoints, type MilitiaWarzoneMarkers } from "../bridge/militiaEnlistment.ts";
 import { warzoneStatistics, type WarzoneStatistics, type WarzoneStatisticsScope } from "../bridge/warzoneStatistics.ts";
 import { decodePlanetColonies } from "../bridge/piColonies.ts";
-import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
+import { HEATMAP_MODES, convoyActivities, cynoActivities, INTERFERENCE_BAND_VALUES, COLOR_STANDINGS_NEUTRAL, SOV_CHANGE_MODES, bountyActivities, planetScanActivities, oreAvailabilityActivities, dungeonActivities, skyhookActivities, standingsColor, designationActivities, sovChangeActivities, devIndexActivities, insurgencyActivities, stormActivities, devIndexLevel, militiaActivities, mapCanUseAgent, oreActivities, type StarMapActivity, type StarMapActivityMode } from "../bridge/starMapFilters.ts";
 import { readTrackedMilitiaJob, setDungeonTracked, trackedDungeonJobs, untrackMilitiaJob } from "../ui/jobTracking.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import { readAllAssets, readAssetStationItems, readAssetStations, type AssetStationItemsRead, type AssetStationsRead } from "../bridge/assetReads.ts";
@@ -25670,6 +25670,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const systems = await api.loadAsteroidBelts(callOptions);
       if (!systems) throw new Error("The asteroid belts could not be read.");
       return { systems: oreAvailabilityActivities(systems), homeSystemID: null };
+    }
+    // MapFilterPIScanRange: cfg.evelocations of session.solarsystemid2 and every known system, and the pilot's
+    // effective Remote Sensing (typeRemoteSensing 13279) level
+    if (mode === "piscan") {
+      const fromSystemID = pilotPlace().solarSystemID;
+      if (fromSystemID === null) throw new Error("The pilot's solar system is not known.");
+      const [stars, skills] = await Promise.all([api.loadStarMap(callOptions), bridgeAsk("skillHandler", "GetSkills", [])]);
+      return { systems: planetScanActivities(stars.systems, fromSystemID, effectiveSkillLevel(skills, 13279)), homeSystemID: null };
     }
     // MapFilterRoamingWeather: map.GetAllRoamingWeatherSystems, rows of locationID and sceneType
     if (mode === "storms") {

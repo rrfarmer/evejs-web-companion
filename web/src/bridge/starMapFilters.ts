@@ -106,6 +106,8 @@ export const MAP_COLOR_MODES = {
   dungeonagents: { label: "UI/Map/MapPallet/cbStarsDedAgents", fallback: "Deadspace Agents", group: null },
   // MapFilterOreAvailability (STARMODE_ORE_AVAILABILITY): each system's asteroid belts, with no ore type chosen
   oreavail: { label: "UI/Map/MapPallet/cbOreAvailability", fallback: "Ore Availability", group: null },
+  // MapFilterPIScanRange (STARMODE_PISCANRANGE 47): the systems in planet scan range of the pilot's
+  piscan: { label: "UI/Map/MapPallet/cbStarsPIScanRange", fallback: "Planet Scan Range", group: null },
   // MapFilterMyColonies (STARMODE_MYCOLONIES): planetSvc.GetMyPlanets, the pilot's colonies by system
   colonies: { label: "UI/Map/MapPallet/cbStarsMyColonies", fallback: "My Colonies", group: null },
   // MapFilterCynosuralFields (STARMODE_CYNOSURALFIELDS): map.GetBeaconCount and structureDirectory.GetSolarSystemsWithBeacons
@@ -681,6 +683,32 @@ export function oreAvailabilityActivities(systems: Readonly<Record<string, { rea
 // MapFilterOreAvailability.GetLegend: the name, then a gradient legendLabelAsteroidBelts over MIN_MAX_COLORRANGE
 ENTRY_LEGENDS.oreavail = MIN_MAX_COLORRANGE.map((rgb, i) => ({ label: i === 0 ? "UI/Map/MapPallet/legendLabelAsteroidBelts" : "", fallback: i === 0 ? "Asteroid belts" : "", rgb }));
 
+/** mapFilterConst BASE5_COLORRANGE (its rgb). */
+export const BASE5_COLORRANGE = [[1, 1, 0.8313725490196079], [0.996078431372549, 0.8509803921568627, 0.5568627450980392],
+  [0.996078431372549, 0.6, 0.1607843137254902], [0.8509803921568627, 0.37254901960784315, 0.054901960784313725],
+  [0.9, 0.3058823529411765, 0.0235294117647059]] as const;
+/** appConst.planetResourceScanningRanges (light years) and LIGHTYEAR (metres). */
+export const PLANET_SCAN_RANGES = [9, 7, 5, 3, 1] as const;
+export const LIGHTYEAR_METRES = 9460000000000000;
+/**
+ * MapFilterPIScanRange: each known system's distance in light years from the pilot's system; its proximity the last
+ * index i of planetResourceScanningRanges with i >= 5 - Remote Sensing and range >= distance; each system with one
+ * drawn at STAR_SIZE_FACTOR_STANDARD 0.5 and color proximity / 5 on BASE5_COLORRANGE. Remote Sensing 0 draws none.
+ */
+export function planetScanActivities(systems: readonly (readonly [number, number, number, number, ...unknown[]])[], fromSystemID: number, remoteSensing: number): StarMapActivity[] {
+  const from = systems.find((row) => row[0] === fromSystemID);
+  if (!from) return [];
+  return systems.flatMap(([systemID, x, y, z]) => {
+    const dist = Math.hypot(x - from[1], y - from[2], z - from[3]) / LIGHTYEAR_METRES;
+    let proximity: number | null = null;
+    PLANET_SCAN_RANGES.forEach((range, i) => { if (i >= 5 - remoteSensing && range >= dist) proximity = i; });
+    if (proximity === null) return [];
+    return [{ systemID, count: proximity, entry: { size: 0.5, rgb: colorCurveAt(BASE5_COLORRANGE, proximity / 5) } }];
+  });
+}
+// MapFilterPIScanRange.GetLegend: scanLegendDistance at each range, its color at i / 5
+ENTRY_LEGENDS.piscan = PLANET_SCAN_RANGES.map((range, i) => ({ label: "", fallback: `${range.toFixed(1)} light years`, rgb: colorCurveAt(BASE5_COLORRANGE, i / 5) }));
+
 /** BaseMapFilterColorRange._ConstructColorCurve: the colors as linear keys at even times from 0 to 1. */
 function colorCurveAt(colors: readonly (readonly [number, number, number])[], time: number): [number, number, number] {
   const t = Math.min(1, Math.max(0, time)) * (colors.length - 1);
@@ -716,7 +744,7 @@ export function mapCanUseAgent(level: number, agentTypeID: number, standings: re
 }
 
 /** The scalar filters drawn through starMap.heat without a heatmap's settings. */
-export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
+export const SCALAR_MAP_COLOR_MODES: ReadonlySet<StarMapColorMode> = new Set(["visited", "assets", "jumpclones", "agents", "fleet", "incursion", "cynos", "colonies", "corpimpounded", "corpproperty", "corpdeliveries", "corpwraps", "devstrategic", "devmilitary", "devindustry", "designations", "storms", "piscan", "oreavail", "dungeons", "dungeonagents", "skyhooks", "sovstandings", "sovchange", "sovgain", "sovloss", "interference", "bounty", "insurgency", "corruption", "suppression", "edencomfortress", "edencomvictories", "trigvictories", "militias", "militia500003", "militia500001", "militia500002", "militia500004"]);
 
 export function visitedRows(rows: readonly StarMapActivity[]): Map<number, { size: number; rgb: [number, number, number] }> {
   const entries = new Map<number, { size: number; rgb: [number, number, number] }>();
