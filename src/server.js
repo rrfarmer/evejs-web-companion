@@ -15438,6 +15438,13 @@ app.get("/api/client-data/asteroid-belts", requireAuth, async (req, res, next) =
       if (!systems.size || !typeGroups) { res.json({ ok: true, available: false }); return; }
       const ORE_TYPES_BY_VALUE = [1230, 1228, 1224, 18, 1227, 20, 1226, 1231, 21, 1229, 1232, 1225, 19, 1223, 22, 11396];
       const key = (typeID) => Math.max(0, ORE_TYPES_BY_VALUE.indexOf(typeID));
+      // OreAvailabilityRepository._gather_data_for_system: each consolidated type's super type, min of its whole
+      // group (evetypes.GetTypeIDsByGroup), the ore_types_present the ore class filters test
+      const groupMin = new Map();
+      for (const [typeID, groupID] of Object.entries(typeGroups)) {
+        const id = Number(typeID), group = Number(groupID);
+        if (Number.isSafeInteger(id) && (!groupMin.has(group) || id < groupMin.get(group))) groupMin.set(group, id);
+      }
       const out = {};
       for (const [systemID, entry] of systems) {
         const byGroup = new Map();
@@ -15446,7 +15453,8 @@ app.get("/api/client-data/asteroid-belts", requireAuth, async (req, res, next) =
           byGroup.set(groupID, [...(byGroup.get(groupID) || []), typeID]);
         }
         const lowest = py27HashOrder([...byGroup.keys()]).map((groupID) => Math.min(...byGroup.get(groupID)));
-        out[systemID] = { oreTypes: lowest.slice().sort((a, b) => key(b) - key(a)), belts: entry.belts };
+        const oreTypes = lowest.slice().sort((a, b) => key(b) - key(a));
+        out[systemID] = { oreTypes, superTypes: oreTypes.map((typeID) => groupMin.get(Number(typeGroups[typeID])) ?? typeID), belts: entry.belts };
       }
       asteroidBeltsHeld = out;
     }

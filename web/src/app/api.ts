@@ -6335,7 +6335,7 @@ export async function loadColonySystems(options: ApiOptions = {}): Promise<{
 }
 
 /** GET /api/client-data/asteroid-belts: by system with belts, its consolidated ore types and its belts [itemID, celestialIndex, orbitIndex]. */
-export async function loadAsteroidBelts(options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly belts: readonly (readonly [number, number, number])[] }>> | null> {
+export async function loadAsteroidBelts(options: ApiOptions = {}): Promise<Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly superTypes?: readonly number[]; readonly belts: readonly (readonly [number, number, number])[] }>> | null> {
   const data = await getJson("/api/client-data/asteroid-belts", options);
   return data.available && data.systems && typeof data.systems === "object" ? data.systems as Record<string, { oreTypes: number[]; belts: [number, number, number][] }> : null;
 }

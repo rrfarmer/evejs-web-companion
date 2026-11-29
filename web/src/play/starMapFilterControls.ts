@@ -3,6 +3,12 @@ import { formatTemplate, plainText, type TemplateArguments } from "../bridge/cli
 import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { ENTRY_LEGEND_CAPTIONS, ENTRY_LEGENDS, HEATMAP_MODES, heatmapRows, MAP_COLOR_MODES, ORE_CLASS_OF_MODE, ORE_TYPE_IDS_BY_CLASS, oreWarning, SCALAR_MAP_COLOR_MODES, selectedOreType, setSelectedOreType, STATIC_MAP_COLOR_MODES, type OreClass, type StarMapColorMode } from "../bridge/starMapFilters.ts";
 import { nameKey } from "../store/names.ts";
+import { PROSPECTED_ORES } from "../bridge/starMapFilters.ts";
+// the filters' hint labels (GetSystemHint, ConstructEntry hintFunc)
+const SOVEREIGNTY_HINT = "UI/Map/StarModeHandler/factionSovereignty", REGION_HINT = "UI/Map/StarModeHandler/regionNameEntry";
+const ORE_AVAILABILITY_HINT = "UI/Map/MapPallet/filterTooltipOreAvailability", PROSPECTING_HINT = "UI/Map/OreProspectingArrayMapTooltip";
+const ANOMALIES_HINT = "UI/Map/FoundInAnomaliesMapTooltip", SCAN_HINT = "UI/Map/StarModeHandler/scanHintDistance";
+const BULWARK_HINT = "UI/Map/MapPallet/filterBulwarkMiningSiteHint";
 import { securityStatusColor } from "../bridge/systemSecurity.ts";
 import { openAgencyGroup } from "../ui/agencyRequests.ts";
 import type { StarMap } from "./starMap.ts";
@@ -270,6 +276,41 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
     status.title = state === "error" ? error : "";
     renderPalette();
     map.setLocationHint(word(HERE, "You are here"));
+    // each filter's GetSystemHint (BaseMapFilterScalar: the hintFunc its ConstructEntry carries)
+    map.setSystemHint((systemID) => {
+      const facts = map.systemFacts(systemID);
+      if (!facts) return null;
+      const row = facts.activity;
+      // MapFilterFactionEmpire / MapFilterFaction: factionSovereignty with the holder's name (cfg.eveowners)
+      if (mode === "empire" || mode === "factions") {
+        const holder = mode === "factions" ? row?.count : facts.factionID;
+        if (!holder) return null;
+        const known = session.store.names.get().resolved[nameKey("owner", holder)];
+        if (known === undefined) session.flow.requestNames([{ kind: "owner", id: holder }]);
+        const name = known ?? `Unknown (${holder})`;
+        return word(SOVEREIGNTY_HINT, name, { name });
+      }
+      // MapFilterRegion: regionNameEntry with the region's name
+      if (mode === "region") return facts.regionName ? word(REGION_HINT, facts.regionName, { name: facts.regionName }) : null;
+      // MapFilterOreAvailability.GetSystemHint: filterTooltipOreAvailability with the belts, where affected
+      if (mode === "oreavail") return row ? word(ORE_AVAILABILITY_HINT, `${row.count} asteroid belts`, { num: row.count }) : null;
+      // _MapFilterOreAvailabilityGroup.GetSystemHint: the parent's hint where it handles the system, then
+      // OreProspectingArrayMapTooltip for a prospected ore (every system), else FoundInAnomaliesMapTooltip for an
+      // anomaly system
+      const oreClass = ORE_CLASS_OF_MODE[mode];
+      if (oreClass) {
+        const ore = selectedOreType(oreClass);
+        const hint = row && row.count > 0 ? word(ORE_AVAILABILITY_HINT, `${row.count} asteroid belts`, { num: row.count }) : "";
+        const addition = PROSPECTED_ORES.includes(ore) ? word(PROSPECTING_HINT, "Ore Prospecting Array")
+          : row?.anomaly ? word(ANOMALIES_HINT, "Found in anomalies") : "";
+        return [hint, addition].filter(Boolean).join("<br>") || null;
+      }
+      // MapFilterPIScanRange: scanHintDistance with the distance in light years
+      if (mode === "piscan") return row?.value !== undefined ? word(SCAN_HINT, `${row.value.toFixed(1)} ly`, { range: row.value }) : null;
+      // MapFilterBulwarkMiningSites.GetSystemHint: filterBulwarkMiningSiteHint with the count
+      if (mode === "bulwarks") return row?.count ? word(BULWARK_HINT, `${row.count} sites`, { num: row.count }) : null;
+      return null;
+    });
     map.setActivityHints(row => {
       if (mode === "phased") return word(PHASED_HINT, "Phased Field");
       if (mode === "convoys") return word(CONVOY_HINT, `${row.count} active Vanguard Nemesis convoys`, { amount: row.count });
@@ -341,6 +382,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session) {
   const stopFlight = session.store.flight.subscribe(onLocation);
   const stopStation = session.store.station.subscribe(onLocation);
   const stopWords = session.store.words.subscribe(render);
+  session.flow.requestWords([SOVEREIGNTY_HINT, REGION_HINT, ORE_AVAILABILITY_HINT, PROSPECTING_HINT, ANOMALIES_HINT, SCAN_HINT, BULWARK_HINT]);
   const stopNames = session.store.names.subscribe(render);
   session.flow.requestNames(Object.values(ORE_TYPE_IDS_BY_CLASS).flat().map((id) => ({ kind: "type" as const, id })));
   session.flow.requestWords([...Object.values(ORE_DESCRIPTIONS), ...ORE_WARNINGS, "UI/Map/MapPallet/legendLabelOreAnomalies"]);

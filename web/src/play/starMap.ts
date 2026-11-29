@@ -702,9 +702,27 @@ export class StarMap {
 
   private hoverSystemText(systemID: number): string {
     const name = this.names.get(systemID) ?? "";
-    if (this.jumpLightYears <= 0 || systemID === this.jumpSource) return name;
-    if (this.jumpExcluded.has(systemID)) return `${name} · Ineligible jump target`;
-    return `${name} · ${this.jumpTargets.has(systemID) ? "In jump range" : "Outside jump range"}`;
+    // MapMarkerSolarSystem.GetExtraInfoText: the active filter's GetSystemHint (mapViewFiltered
+    // GetExtraMouseOverInfoForItemID) under the label, its <br> lines one to a line
+    const extra = this.systemHint(systemID);
+    const below = extra ? "\n" + extra.split("<br>").join("\n") : "";
+    if (this.jumpLightYears <= 0 || systemID === this.jumpSource) return name + below;
+    if (this.jumpExcluded.has(systemID)) return `${name} · Ineligible jump target${below}`;
+    return `${name} · ${this.jumpTargets.has(systemID) ? "In jump range" : "Outside jump range"}${below}`;
+  }
+
+  private systemHint: (systemID: number) => string | null = () => null;
+  /** The active filter's hint for a system (BaseMapFilter.GetSystemHint), shown under the hovered system's label. */
+  setSystemHint(hint: (systemID: number) => string | null): void {
+    this.systemHint = hint;
+    const label = this.hoverLabel?.el.querySelector("span");
+    if (label && this.hoverID !== null) label.textContent = this.hoverSystemText(this.hoverID);
+  }
+  /** What a filter's hint reads of a system: its faction, its region's name, and the active filter's row for it. */
+  systemFacts(systemID: number): { readonly factionID: number; readonly regionName: string; readonly activity: StarMapActivity | undefined } | null {
+    const row = this.data?.systems.find((each) => each[0] === systemID);
+    if (!row) return null;
+    return { factionID: row[4], regionName: this.names.get(row[5]) ?? "", activity: this.activity.get(systemID) };
   }
 
   selectLocation(locationID: number): void {
@@ -774,7 +792,7 @@ export class StarMap {
       el.innerHTML = '<svg width="14" height="14" style="position:absolute;left:0;top:0;overflow:visible"><circle cx="7" cy="7" r="6.6" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-dasharray="5.18 5.18"/></svg>';
       const t = document.createElement("span");
       t.textContent = this.hoverSystemText(systemID);
-      t.style.cssText = "position:absolute;left:22px;top:1px;font-size:10px;line-height:12px;font-weight:700;color:rgba(255,255,255,0.75);"
+      t.style.cssText = "position:absolute;left:22px;top:1px;font-size:10px;line-height:12px;font-weight:700;color:rgba(255,255,255,0.75);white-space:pre;"
         + "font-family:'EVE Sans Neue','Barlow Semi Condensed','Segoe UI',sans-serif;";
       el.appendChild(t);
       this.markers.appendChild(el);

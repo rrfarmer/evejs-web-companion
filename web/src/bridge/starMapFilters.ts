@@ -733,7 +733,7 @@ export function planetScanActivities(systems: readonly (readonly [number, number
     let proximity: number | null = null;
     PLANET_SCAN_RANGES.forEach((range, i) => { if (i >= 5 - remoteSensing && range >= dist) proximity = i; });
     if (proximity === null) return [];
-    return [{ systemID, count: proximity, entry: { size: 0.5, rgb: colorCurveAt(BASE5_COLORRANGE, proximity / 5) } }];
+    return [{ systemID, count: proximity, value: dist, entry: { size: 0.5, rgb: colorCurveAt(BASE5_COLORRANGE, proximity / 5) } }];
   });
 }
 // MapFilterPIScanRange.GetLegend: scanLegendDistance at each range, its color at i / 5
@@ -847,29 +847,30 @@ export function oreWarning(typeID: number): { label: string; fallback: string } 
  * own (the client asks securitySvc.get_modified_security_level).
  */
 export function oreGroupActivities(
-  belts: Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly belts: readonly unknown[] }>>,
+  belts: Readonly<Record<string, { readonly oreTypes: readonly number[]; readonly superTypes?: readonly number[]; readonly belts: readonly unknown[] }>>,
   systems: readonly (readonly [number, number, number, number, number, number, number, string?, (number | null)?, ...unknown[]])[],
   oreTypeID: number,
   rareSystems: ReadonlySet<number>,
 ): StarMapActivity[] {
   const anomaly = ANOMALY_ORES.includes(oreTypeID), border = BORDER_ORES.includes(oreTypeID);
-  return systems.flatMap((row) => {
+  return systems.flatMap((row): StarMapActivity[] => {
     const systemID = row[0], factionID = row[4], security = row[8];
     const entry = belts[String(systemID)];
     const listed = entry && entry.oreTypes.length && entry.belts.length ? entry : null;
-    if (listed && listed.oreTypes.includes(oreTypeID)) {
-      const t = Math.min(listed.belts.length / 20, 1);
-      return [{ systemID, count: listed.belts.length, entry: { size: (72 * t + 8) / 60, rgb: colorCurveAt(MIN_MAX_COLORRANGE, t) } }];
-    }
-    if (!anomaly) return [];
     let possible = false;
-    if (border) possible = rareSystems.has(systemID);
+    if (!anomaly) possible = false;
+    else if (border) possible = rareSystems.has(systemID);
     else if (factionID === 500026) possible = TRIGLAVIAN_ORES.includes(oreTypeID);
     else if (typeof security === "number") {
       possible = (security >= 0.5 && HIGH_SEC_ANOMALY_ORES.includes(oreTypeID)) || (security < 0 && NULL_SEC_ANOMALY_ORES.includes(oreTypeID))
         || (security > 0 && security < 0.5 && LOW_SEC_ANOMALY_ORES.includes(oreTypeID));
     }
-    return possible ? [{ systemID, count: 0, entry: { size: 16 / 60, rgb: COLOR_ANOMALY } }] : [];
+    // ore_types_present: the super types (each consolidated type's group's lowest type ID)
+    if (listed && (listed.superTypes ?? listed.oreTypes).includes(oreTypeID)) {
+      const t = Math.min(listed.belts.length / 20, 1);
+      return [{ systemID, count: listed.belts.length, anomaly: possible, entry: { size: (72 * t + 8) / 60, rgb: colorCurveAt(MIN_MAX_COLORRANGE, t) } }];
+    }
+    return possible ? [{ systemID, count: 0, anomaly: true, entry: { size: 16 / 60, rgb: COLOR_ANOMALY } }] : [];
   });
 }
 // _MapFilterOreAvailabilityGroup.GetLegend: the parent's gradient legendLabelAsteroidBelts, then legendLabelOreAnomalies
@@ -946,6 +947,10 @@ export interface StarMapActivity {
   readonly lastDateTime?: bigint;
   /** Null for a projected count. Exact sites keep their dungeon-name message IDs. */
   readonly dungeonNameIDs?: readonly number[] | null;
+  /** A filter's own value for its hint (MapFilterPIScanRange: the distance in light years). */
+  readonly value?: number;
+  /** _MapFilterOreAvailabilityGroup.IsPossibleAnomalySystem for the selected ore (its hint's FoundInAnomaliesMapTooltip). */
+  readonly anomaly?: boolean;
 }
 
 const number = (value: unknown) => Number(unwrapLong(value as JsonValue) ?? 0n);
