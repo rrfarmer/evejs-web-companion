@@ -926,6 +926,38 @@
     }
     return rows;
   });
+  /**
+   * contractutils.FmtISKWithDescription: FmtISK without fractions, and from ten thousand up the amount cut to two
+   * places of its unit in UI/Contracts/Util/AmountIn{Thousands,Millions,Billions,Trillions}Detailed (iskAmount, amount).
+   */
+  const ISK_DESCRIPTION_WORDS = ["UI/Contracts/Util/AmountInThousandsDetailed", "UI/Contracts/Util/AmountInMillionDetailed",
+    "UI/Contracts/Util/AmountInBillionsDetailed", "UI/Contracts/Util/AmountInTrillionsDetailed"];
+  $effect(() => { flow.requestWords(ISK_DESCRIPTION_WORDS); });
+  function iskWithDescription(amount: string | null): string {
+    const isk = Number(amount ?? 0);
+    const whole = `${Math.round(isk).toLocaleString("en-US")} ISK`;
+    const abs = Math.abs(isk);
+    const step: [number, number, string, string] | null = abs >= 1e12 ? [1e10, 1e12, ISK_DESCRIPTION_WORDS[3]!, "trillion"]
+      : abs >= 1e9 ? [1e7, 1e9, ISK_DESCRIPTION_WORDS[2]!, "billion"]
+        : abs >= 1e6 ? [1e4, 1e6, ISK_DESCRIPTION_WORDS[1]!, "million"]
+          : abs >= 1e4 ? [10, 1e3, ISK_DESCRIPTION_WORDS[0]!, "thousand"] : null;
+    if (!step) return whole;
+    const value = Math.trunc(isk / step[0]) / 100;
+    return listWord(step[2], `${whole} (${value.toFixed(2)} ${step[3]})`, { iskAmount: whole, amount: value });
+  }
+  /**
+   * contractsDetailsWnd.py, an item exchange's own rows: where price > 0, YouWillPay (BuyerWillPay for the issuer) - the
+   * price bold in COL_PAY; where reward > 0 or price is nought, YouWillGet (BuyerWillGet) - the reward bold in COL_GET.
+   */
+  const exchangeMoney = $derived.by(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 1) return [];
+    const mine = c.issuerID === ($station.online?.characterID ?? -1);
+    const rows: { key: string; label: string; value: string; color: string }[] = [];
+    if (Number(c.price ?? 0) > 0) rows.push({ key: "pay", label: mine ? listWord("UI/Contracts/ContractsWindow/BuyerWillPay", "Buyer will pay") : listWord("UI/Contracts/ContractsWindow/YouWillPay", "You will pay"), value: iskWithDescription(c.price), color: "#cc2222" });
+    if (Number(c.reward ?? 0) > 0 || Number(c.price ?? 0) === 0) rows.push({ key: "get", label: mine ? listWord("UI/Contracts/ContractsWindow/BuyerWillGet", "Buyer will get") : listWord("UI/Contracts/ContractsWindow/YouWillGet", "You will get"), value: iskWithDescription(c.reward), color: "#00bb00" });
+    return rows;
+  });
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   function itemName(typeID: number): string {
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
@@ -1636,6 +1668,7 @@
                 <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line (line)}<br /><span style="color: var(--text, inherit)">{line}</span>{/each}</td>
               </tr>
             {/each}
+            {#if $contracts.detail.contract.type !== 1}
             {#if $contracts.detail.contract.endStationID > 0}
               <tr>
                 <th>Deliver to</th>
@@ -1665,10 +1698,20 @@
                   : "—"}
               </td>
             </tr>
+            {/if}
             <!-- (the assignee and the acceptor are the basic info rows Availability and Contractor) -->
           </tbody>
         </table>
       </div>
+      {#if exchangeMoney.length}
+        <table class="guests" data-contract-money>
+          <tbody>
+            {#each exchangeMoney as row (row.key)}
+              <tr data-money-row={row.key}><th>{row.label}</th><td style:color={row.color} style="font-weight: bold">{row.value}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
 
       {#if $contracts.detail.contract.description}
         <p class="note">{$contracts.detail.contract.description}</p>
