@@ -236,6 +236,10 @@ const oneContract = (args, kwargs) => (args.length === 1 && Number.isSafeInteger
 const oneContractEnding = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && [4, 6, 7].includes(args[1]) && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the one contract and the status it ends in (4 finished, 6 rejected, 7 failed), and nothing else: CompleteContract(contractID, status)." });
+/** contracts.FinishAuction (678): the auction's ID, a whole number above nought, and isIssuer, True for the issuer's Get Money and False for the winner's Get Items; nothing else. */
+const oneAuctionClaim = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && typeof args[1] === "boolean" && Object.keys(kwargs).length === 0
+  ? {}
+  : { status: "differs", note: "The client names the one auction and whether the issuer claims its money (True) or the winner its items (False), and nothing else: FinishAuction(contractID, isIssuer)." });
 /** journal.DeleteLaunchEntry (464): the one launch's ID, a whole number above nought, and nothing else. */
 const oneLaunch = (args, kwargs) => (args.length === 1 && Number.isSafeInteger(args[0]) && args[0] > 0 && Object.keys(kwargs).length === 0
   ? {}
@@ -3149,6 +3153,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().DeleteContract(contractID): the details window's Delete (contractsDetailsWnd.py 555) once the service has asked ConConfirmDeleteContract of an unexpired contract that is not rejected (contracts.py 433 to 443); OnDeleteContracts is scattered when it answers true."),
   "contractProxy.CompleteContract": judged(`${CONTRACTS_SVC}:547`, oneContractEnding,
     "GetContractProxySvc().CompleteContract(contractID, status): the details window's Reject (contracts.py 525 to 547, conStatusRejected, after ConConfirmRejectContract / ...Corp / ...Alliance), Complete (483, conStatusFinished, after ConConfirmComplete) and Fail (517, conStatusFailed, after ConConfirmFailContract*)."),
+  "contractProxy.FinishAuction": judged(`${CONTRACTS_SVC}:678`, oneAuctionClaim,
+    "GetContractProxySvc().FinishAuction(contractID, isIssuer): the details window's Get Money (True) and Get Items (False) of an expired auction with bids (contractsDetailsWnd.py 588 to 606), asked nothing first; the window is read again after."),
   "contractProxy.GetContract": judged(
     `${CONTRACTS_SVC}:336`,
     (args) => (args.length === 1 && args[0] > 0 ? { status: "same" } : { status: "differs", note: "The client names the one contract and nothing else: GetContract(contractID)." }),

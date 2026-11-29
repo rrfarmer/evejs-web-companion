@@ -444,7 +444,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, endContract as endContractCall, finishAuction as finishAuctionCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -3960,6 +3960,8 @@ export interface AppFlow {
   deleteContract(contractID: number): Promise<boolean>;
   /** Reject (6), Complete (4) or Fail (7) after the button's question: contractProxy.CompleteContract(contractID, status), then the lists and the details read again (the window's Init). */
   endContract(contractID: number, status: 4 | 6 | 7): Promise<boolean>;
+  /** Get Money (isIssuer true) or Get Items (false) of an expired auction: contractProxy.FinishAuction, then the lists and the details read again. */
+  finishAuction(contractID: number, isIssuer: boolean): Promise<boolean>;
   /**
    * Load the Personal Assets panel: every station holding this character's
    * items, and every NAME those need. READS ONLY — the bound global-assets
@@ -27912,6 +27914,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return done;
   }
 
+  async function finishAuction(contractID: number, isIssuer: boolean): Promise<boolean> {
+    try {
+      return await finishAuctionCall(bridgeDo, contractID, isIssuer);
+    } finally {
+      // contractsDetailsWnd GetItems / GetMoney call Init() after the call whatever it answered.
+      await loadContracts(store.contracts.get().page).catch(() => {});
+      await openContract(contractID).catch(() => {});
+    }
+  }
+
   async function acceptContract(contractID: number): Promise<void> {
     store.apply({ type: "contracts/accepting", contractID });
     let accepted: number;
@@ -43884,6 +43896,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     acceptContract,
     deleteContract,
     endContract,
+    finishAuction,
     loadPersonalAssets,
     searchPersonalAssets,
     openAssetStation,

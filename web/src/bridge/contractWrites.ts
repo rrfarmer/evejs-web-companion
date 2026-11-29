@@ -114,6 +114,14 @@ export async function endContract(act: Ask, contractID: number, status: 4 | 6 | 
 }
 
 /**
+ * contracts.ContractsSvc.FinishAuction (contracts.py 674): contractProxy.FinishAuction(contractID, isIssuer) - the issuer's
+ * Get Money (true) or the winner's Get Items (false); EveJS answers true or raises a CustomInfo refusal.
+ */
+export async function finishAuction(act: Ask, contractID: number, isIssuer: boolean): Promise<boolean> {
+  return (await act("contractProxy", "FinishAuction", [contractID, isIssuer])) === true;
+}
+
+/**
  * DeleteMultipleContracts ack: the handler returns [deleted, failed] id lists.
  * ⚠ NEVER fired live — this shape is an educated guess.
  */

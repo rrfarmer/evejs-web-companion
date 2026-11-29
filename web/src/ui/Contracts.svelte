@@ -1199,7 +1199,7 @@
       isContractMgr: false,
     }, wallclockFiletime(buttonClock));
   });
-  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail"]);
+  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems"]);
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
@@ -1207,6 +1207,7 @@
     else if (which === "reject") void rejectAsTheClientAsks();
     else if (which === "complete") void completeAsTheClientAsks();
     else if (which === "fail") void failAsTheClientAsks();
+    else if (which === "getMoney" || which === "getItems") void claimAuction(which === "getMoney");
   }
   /**
    * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
@@ -1230,6 +1231,12 @@
    * overdue, else ConConfirmFailContractIssuerFinishedAcceptor, each with acceptor (the acceptor's owner name);
    * contractname (GetContractTitle) in every one; YESNO, not suppressible; then CompleteContract(contractID, conStatusFailed).
    */
+  /** contractsDetailsWnd GetMoney / GetItems: FinishAuction(contractID, isIssuer) with no question, then Init. */
+  async function claimAuction(isIssuer: boolean): Promise<void> {
+    const contractID = $contracts.detail?.contract.contractID ?? 0;
+    if (contractID <= 0) return;
+    await run(async () => { if (!(await flow.finishAuction(contractID, isIssuer))) throw new Error("The auction was not settled."); });
+  }
   async function failAsTheClientAsks(): Promise<void> {
     const detail = $contracts.detail;
     if (!detail || detail.contract.contractID <= 0) return;
