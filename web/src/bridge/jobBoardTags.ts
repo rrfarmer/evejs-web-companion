@@ -47,6 +47,43 @@ export function sortContentTags<T extends { readonly id: string; readonly type: 
     || (Number(!important.has(a.id)) - Number(!important.has(b.id))) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
 }
 
+/** What BaseJob._check_keywords and FilteredPage._get_sorted_jobs read of a job. */
+export interface JobSortInfo { readonly key: string; readonly title: string; readonly systemName: string; readonly jumps: number | null; readonly expiry: number | null }
+
+/** BaseJob._check_keywords: every keyword in the lowered title or the lowered system name. The keywords are not
+ * lowered (PageFilters._search_submitted adds the text as typed), so a keyword with a capital never matches. */
+export function checkKeywords(keywords: readonly string[], job: Pick<JobSortInfo, "title" | "systemName">): boolean {
+  const title = job.title.toLowerCase(), system = job.systemName.toLowerCase();
+  return keywords.every((keyword) => title.includes(keyword) || (system !== "" && system.includes(keyword)));
+}
+
+/** job_board_settings.sort_by_setting (BrowseSortBy, default relevance). */
+export const JOB_SORTS = ["relevance", "name", "name_reversed", "num_jumps", "num_jumps_reversed", "time_remaining", "time_remaining_reversed"] as const;
+export type JobSort = typeof JOB_SORTS[number];
+
+/** FilteredPage._get_sorted_jobs: Python's stable sorted (reverse=True keeps equal jobs in their order); relevance
+ * keeps the page's order. A job without jumps known sorts as Infinity (the page has no route for it). */
+export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSort): T[] {
+  const cmp = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);
+  const by = (key: (job: T) => readonly (string | number)[], reverse: boolean) => [...jobs].sort((x, y) => {
+    const a = key(x), b = key(y);
+    for (let i = 0; i < a.length; i++) { const c = cmp(a[i]!, b[i]!); if (c) return reverse ? -c : c; }
+    return 0;
+  });
+  const name = (job: T) => [job.title.toLowerCase()];
+  const jumps = (job: T) => [job.jumps ?? Infinity];
+  const time = (job: T) => [job.expiry === null ? 1 : 0, job.expiry ?? 0];
+  switch (sort) {
+    case "name": return by(name, false);
+    case "name_reversed": return by(name, true);
+    case "num_jumps": return by(jumps, false);
+    case "num_jumps_reversed": return by(jumps, true);
+    case "time_remaining": return by(time, false);
+    case "time_remaining_reversed": return by(time, true);
+    default: return [...jobs];
+  }
+}
+
 /** util.check_content_tags: no filters, or every filter among the job's tags. */
 export function checkContentTags(filters: readonly string[], tagIDs: readonly string[]): boolean {
   if (!filters.length) return true;

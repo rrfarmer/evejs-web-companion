@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, checkContentTags, contributionContentTags, sortContentTags } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, checkContentTags, checkKeywords, contributionContentTags, JOB_SORTS, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
@@ -99,7 +99,8 @@
     "eve_public.dailygoal.api.CompletedNotice",
     "eve_public.dailygoal.api.RedeemedNotice",
   ]);
-  const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+  const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -131,8 +132,43 @@
   let missionTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
   const missionTagsAsked = new Set<number>();
   let methodTagsAsked = false;
-  const filtering = $derived(tab === "browse" && contentTagFilter.length > 0);
-  const keep = (tags: readonly string[]) => !filtering || checkContentTags(contentTagFilter, tags);
+  // FilteredPageController.keywords (PageFilters: a selected Chip each, its click removes it) and BaseJob.check_filters'
+  // _check_keywords against each job's title and system (sortInfo below)
+  let keywords = $state.raw<readonly string[]>([]);
+  let searchText = $state("");
+  const filtering = $derived(tab === "browse" && (contentTagFilter.length > 0 || keywords.length > 0));
+  const keep = (tags: readonly string[], info?: JobSortInfo) => !filtering || checkContentTags(contentTagFilter, tags) && (!info || checkKeywords(keywords, info));
+  // PageFilters._search_submitted: a typed title of an available tag adds the tag, any other text a keyword; cleared
+  function searchSubmitted(): void {
+    const text = searchText;
+    searchText = "";
+    if (!text) return;
+    const tag = availableTags.find((t) => t.title === text);
+    if (tag) contentTagFilter = [...contentTagFilter, tag.id];
+    else if (!keywords.includes(text)) keywords = [...keywords, text];
+  }
+  // job_board_settings.sort_by_setting (BrowseSortBy) and PageFilters._get_sort_menu's radio items
+  const SORT_KEY = "evejs.jobBoard.BrowseSortBy";
+  let sortBy = $state<JobSort>((() => { try { const v = localStorage.getItem(SORT_KEY); return (JOB_SORTS as readonly string[]).includes(v ?? "") ? v as JobSort : "relevance"; } catch { return "relevance"; } })());
+  function setSort(value: JobSort): void { sortBy = value; try { localStorage.setItem(SORT_KEY, value); } catch { /* a convenience */ } }
+  const SORT_LABELS: Readonly<Record<JobSort, string>> = { relevance: O + "DefaultSortName", name: "UI/Common/Name", name_reversed: "UI/Inventory/NameReversed",
+    num_jumps: "UI/Corporations/Goals/NumJumps", num_jumps_reversed: "UI/Corporations/Goals/NumJumpsReversed", time_remaining: "UI/Common/TimeRemainingFilter",
+    time_remaining_reversed: "UI/Common/TimeRemainingReversedFilter" };
+  // The job's title, system name, jumps (BaseJob.get_jumps_away: 0.5 without a system; the page knows the count only
+  // for dungeon sites) and expiration, per kind
+  const systemName = (id: number | null | undefined) => (id ? nameAny("system", id) : "");
+  const missionExpiry = (m: JournalMission) => (m.expirationTime && /^\d+$/.test(m.expirationTime) ? Number((BigInt(m.expirationTime) - 116_444_736_000_000_000n) / 10_000n) : null);
+  const arcInfo = (a: { epicArcID: number; nameID: number | null; activeAgentID?: number | null }): JobSortInfo => {
+    const system = a.activeAgentID ? $agentsStore.agentSolarSystems[a.activeAgentID] ?? null : null;
+    return { key: `arc:${a.epicArcID}`, title: a.nameID ? word(`#${a.nameID}`) : "", systemName: systemName(system), jumps: system ? null : 0.5, expiry: null };
+  };
+  const missionInfo = (m: JournalMission): JobSortInfo => ({ key: `mission:${m.agentID}`, title: m.missionTitle || (m.missionTitleID ? word(`#${m.missionTitleID}`) : ""), systemName: "", jumps: null, expiry: missionExpiry(m) });
+  const dailyInfo = (d: DailyGoal): JobSortInfo => ({ key: `daily:${d.goalID}`, title: d.nameID ? word(`#${d.nameID}`) : "", systemName: "", jumps: 0.5, expiry: d.activeUntilMs ?? null });
+  const dungeonInfo = (d: DungeonJob): JobSortInfo => { const nameID = ("nameID" in d ? d.nameID : null) ?? d.data?.nameID ?? null;
+    return { key: `dungeon:${d.kind}:${d.instanceID}`, title: nameID ? word(`#${nameID}`) : "", systemName: systemName(d.solarSystemID), jumps: d.jumps, expiry: null }; };
+  const operationInfo = (o: MercenaryDenActivity): JobSortInfo => ({ key: `op:${o.id}`, title: operationName(o), systemName: systemName(o.solarSystemID), jumps: null, expiry: o.expiresAt ?? null });
+  const goalInfo = (g: CorporationGoal): JobSortInfo => ({ key: `goal:${g.goalID}`, title: g.name, systemName: "", jumps: 0.5, expiry: g.due ?? null });
+  const projectInfo = (j: { project: FreelanceProject }): JobSortInfo => ({ key: `job:${j.project.projectID}`, title: j.project.name, systemName: "", jumps: 0.5, expiry: null });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
   $effect(() => {
     if (tab !== "browse") return;
@@ -157,7 +193,7 @@
     }
   });
   const tagTitle = (id: string) => { const title = tagInfo[id]?.title; return (title ? word("#" + title) : "") || id; };
-  const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter(() => keep(["feature_mercenary_tactical_ops"])) : []);
+  const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter((o) => keep(["feature_mercenary_tactical_ops"], operationInfo(o))) : []);
   const completed = $derived(completedPage?.operation.id === operationID && completedPage?.characterID === $station.online?.characterID
     ? completedPage : null);
   const operationOpen = $derived(completed?.operation ?? operations?.find(operation => operation.id === operationID) ?? null);
@@ -187,7 +223,7 @@
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter((d) => !dailyExpired(d) && (!dailyDone(d) || dailyCanClaim(d))), active: own.filter((d) => d.current > 0 && !dailyDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method)))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(d.method)), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
   let epic = $state<EpicArcsRead | null>(null), openArc = $state<number | null>(null);
@@ -201,7 +237,7 @@
     const arcs = epic?.arcs ?? [];
     return { browse: arcs.filter((a) => a.state === ARC_AVAILABLE || a.state === ARC_STARTED || a.replayable), active: arcs.filter((a) => a.state === ARC_STARTED) };
   });
-  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter(() => keep(["feature_epic_arcs"])) : tab === "active" ? epicLists.active : []);
+  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter((a) => keep(["feature_epic_arcs"], arcInfo(a))) : tab === "active" ? epicLists.active : []);
   const arcOpen = $derived(openArc === null ? null : epic?.arcs.find((a) => a.epicArcID === openArc) ?? null);
   // The dungeons (features/dungeons: the combat anomalies', ore anomalies', ice belts', Homefront operations' and
   // cosmic signatures' providers, DungeonJob; a signature never in Browse): in
@@ -213,7 +249,7 @@
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
   const activeDungeons = $derived(dungeons.filter((d) => d.active || ("targetID" in d && d.kind !== "signature" && trackedDungeonIDs.has(dungeonJobID(d)))));
-  const shownDungeons = $derived(tab === "browse" ? dungeons.filter((d) => d.kind !== "signature" && (!("canBrowse" in d) || d.canBrowse) && keep((d.data?.contentTags ?? []).map((tag) => tag.id))) : tab === "active" ? activeDungeons : []);
+  const shownDungeons = $derived(tab === "browse" ? dungeons.filter((d) => d.kind !== "signature" && (!("canBrowse" in d) || d.canBrowse) && keep((d.data?.contentTags ?? []).map((tag) => tag.id), dungeonInfo(d))) : tab === "active" ? activeDungeons : []);
   const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
   $effect(() => {
     void $trackedJobsChanged;
@@ -264,7 +300,7 @@
     const all = [...active, ...(goals?.inactive ?? [])];
     return { browse: active.filter(canContribute), active: active.filter((g) => g.myProgress > 0 && canContribute(g)), unclaimed: all.filter((g) => g.myUnclaimed > 0) };
   });
-  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter((g) => keep(contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
+  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter((g) => keep(contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)), goalInfo(g))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
   const goalOpen = $derived(openGoal === null ? null : [...(goals?.active ?? []), ...(goals?.inactive ?? [])].find((g) => g.goalID === openGoal) ?? null);
   // svelte-ignore state_referenced_locally
   const agentsStore = store.agents;
@@ -278,7 +314,7 @@
     return { browse: all.filter((m) => (m.missionState === 1 || m.missionState === 2) && !missionExpired(m)),
       active: all.filter(m => m.missionState === 2 || isAgentMissionTracked($station.online?.characterID ?? null, m)) };
   });
-  const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])) : tab === "active" ? missions.active : []);
+  const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [], missionInfo(m))) : tab === "active" ? missions.active : []);
   async function openMissionPage(agentID: number): Promise<void> { openMission = agentID; open = null; await flow.openMissionDetails(agentID); }
   onMount(() => {
     flow.requestWords(LABELS);
@@ -301,7 +337,15 @@
     });
     return () => { stop(); clearTimeout(dailyRefreshTimer); ++dailyRead; };
   });
-  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))) : tab === "active" ? board.active : board.unclaimed) : []);
+  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
+  // FilteredPage._get_sorted_jobs over every kind's kept jobs: each card's place (CSS order in the grid)
+  const sortOrder = $derived.by(() => {
+    if (tab !== "browse" || sortBy === "relevance") return new Map<string, number>();
+    const infos = [...shownArcs.map(arcInfo), ...shownMissions.map(missionInfo), ...shownDaily.map(dailyInfo), ...shownDungeons.map(dungeonInfo),
+      ...shownOperations.map(operationInfo), ...shownGoals.map(goalInfo), ...jobs.map(projectInfo)];
+    return new Map(sortJobs(infos, sortBy).map((info, i) => [info.key, i]));
+  });
+  const place = (key: string) => sortOrder.get(key) ?? null;
   // FilteredPage._update_job_count / _update_available_content_tags: the kept jobs' count (OpportunitiesAmount) and
   // get_content_tags_for_jobs of them; PageFilters.set_available_content_tags leaves out the filter's own tags, and
   // with the filters shown each one is an unselected ContentTagChip in sort_content_tags order (its icon only for a
@@ -404,10 +448,18 @@
       {/if}
       {#if tab === "browse"}<div class="jb-filters">
           <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: shownTagSets.length })}</b>
+          <input class="jb-search" type="search" list="jb-tag-titles" placeholder={word("UI/Common/Search") || "Search"} bind:value={searchText}
+            onkeydown={(e) => { if (e.key === "Enter") searchSubmitted(); }} />
+          <datalist id="jb-tag-titles">{#each availableTags as tag (tag.id)}<option value={tag.title}></option>{/each}</datalist>
           <button type="button" class="jb-filters-toggle" aria-expanded={filtersShown} onclick={toggleFilters}>{word("UI/Generic/Filters") || "Filters"}
             <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${filtersShown ? "caret_up" : "caret_down"}_16px.png`)} /></button>
+          <label class="jb-sort"><img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png")} />{word("UI/Common/SortBy") || "Sort By"}
+            <select value={sortBy} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value as JobSort)}>
+              {#each JOB_SORTS as s (s)}<option value={s}>{word(SORT_LABELS[s]) || s}</option>{/each}
+            </select></label>
         </div>{/if}
-      {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
+      {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each keywords as keyword (keyword)}<button type="button" class="jb-chip selected" data-keyword={keyword}
+          onclick={() => { keywords = keywords.filter((k) => k !== keyword); }}>{keyword} <span aria-hidden="true">×</span></button>{/each}{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
           onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}
         {#if filtersShown}{#each availableTags as tag (tag.id)}<button type="button" class="jb-chip" data-available-tag={tag.id}
           onclick={() => { contentTagFilter = [...contentTagFilter, tag.id]; }}>{#if tag.type === "feature" && tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}{tag.title}</button>{/each}{/if}</div>{/if}
@@ -424,19 +476,19 @@
       <div class="jb-cards" title={tab === "browse" ? word(O + "VisibilityFreelanceProjects") : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
-          <EpicArcCard {store} {flow} arc={a} featureTag={epic?.featureTag ?? null} onOpen={() => { openArc = a.epicArcID; open = null; openMission = null; openGoal = null; openDaily = null; }} />
+          <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} arc={a} featureTag={epic?.featureTag ?? null} onOpen={() => { openArc = a.epicArcID; open = null; openMission = null; openGoal = null; openDaily = null; }} /></div>
         {/each}
         {#each shownMissions as m (m.agentID)}
-          <MissionJobCard {store} {flow} mission={m} onOpen={() => void openMissionPage(m.agentID!)} />
+          <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={() => void openMissionPage(m.agentID!)} /></div>
         {/each}
         {#each shownDaily as d (d.goalID)}
-          <DailyGoalCard {store} {flow} goal={d} onOpen={() => { openDaily = d.goalID; open = null; openMission = null; openGoal = null; }} onClaim={() => claimDaily(d.goalID)} />
+          <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d} onOpen={() => { openDaily = d.goalID; open = null; openMission = null; openGoal = null; }} onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
-          <DungeonCard {store} {flow} job={d} onOpen={() => { openDungeon = { kind: d.kind, instanceID: d.instanceID }; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; }} />
+          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => { openDungeon = { kind: d.kind, instanceID: d.instanceID }; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; }} /></div>
         {/each}
         {#each shownOperations as operation (operation.id)}
-          <div class="jb-mto" data-operation={operation.id}>
+          <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
             <button type="button" class="jb-mto-open" onclick={() => showOperation(operation.id)}>
               <strong>{operationName(operation)}</strong>
               <small>{nameAny("system", operation.solarSystemID)} · {operation.started ? word(MTO_STARTED) || "In Progress" : word(MTO_READY) || "Ready to Start"}</small>
@@ -445,10 +497,10 @@
           </div>
         {/each}
         {#each shownGoals as g (g.goalID)}
-          <CorporationGoalCard {store} {flow} goal={g} methods={goals?.methods ?? {}} onOpen={() => { openGoal = g.goalID; open = null; openMission = null; }} />
+          <div class="jb-slot" style:order={place(`goal:${g.goalID}`)}><CorporationGoalCard {store} {flow} goal={g} methods={goals?.methods ?? {}} onOpen={() => { openGoal = g.goalID; open = null; openMission = null; }} /></div>
         {/each}
         {#each jobs as j (j.project.projectID)}
-          <FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => { open = j.project.projectID; openCorp = j.corporationID; }} />
+          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => { open = j.project.projectID; openCorp = j.corporationID; }} /></div>
         {/each}
       </div>
     {/if}
@@ -477,6 +529,11 @@
   .jb-amount { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .jb-filters-toggle { display: flex; align-items: center; gap: 4px; background: none; border: 0; color: inherit; cursor: pointer; }
   .jb-filters-toggle img { width: 16px; height: 16px; }
+  .jb-search { width: 125px; }
+  .jb-sort { display: flex; align-items: center; gap: 4px; }
+  .jb-sort img { width: 16px; height: 16px; }
+  .jb-slot { display: flex; flex-direction: column; min-width: 0; }
+  .jb-slot > :global(*) { flex: 1; }
   .jb-chip { border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.1); color: inherit; padding: 2px 8px; cursor: pointer; }
   .jb { position: relative; }
   .jb-notice { color: #d4534f; }
