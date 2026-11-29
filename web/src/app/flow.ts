@@ -26,7 +26,7 @@ import { NO_ROOM_CODE } from "../nav/refusalLedger.ts";
 import { confirmControlledDronesHome } from "../nav/controlledDroneStop.ts";
 import { iceHoldFraction, iceMiningType, scriptMinesScannerSites, siteMiningFitRefusal, scriptScannerSites } from "../nav/miningSite.ts";
 import { fittedTravelPropulsion, travelPropulsionActivation } from "../nav/travelAssist.ts";
-import { readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
+import { DroneRecoveryUnreadable, readRecoveryDrones, recoverLostDroneFlight, type DroneRecoveryState } from "../nav/lostDroneRecovery.ts";
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { buildSlots, decodeChargeFits, decodeResources, decodeShipAttributes, planFittingApply, resourcesOf, slotFlagOf } from "../bridge/fitting.ts";
 import { decodeItemAttributeChanges, locationAttributeChanges } from "../bridge/shipAttributeNotifications.ts";
@@ -5257,13 +5257,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  // ⚠ A RECOVERY THAT COULD NOT LOOK TRIES AGAIN BY ITSELF. Unreadable is not a finding: nothing was reconnected or
+  // recalled, and the read that failed is likely to work a little later (seen 2026-11-29: three pilots signed in with
+  // no drones out, all blocked on "could not be read", and their automation held until somebody pressed Retry). Every
+  // other refusal stays put for the player, as before. Bounded: UNREADABLE_RETRIES, UNREADABLE_RETRY_MS apart.
+  const UNREADABLE_RETRIES = 30;
+  const UNREADABLE_RETRY_MS = 10_000;
+  let unreadableRetries = { generation: -1, count: 0 };
+
   function retryDroneRecovery(): Promise<void> {
     if (!pilotRecoveryEnabled || recoverySignal.get().phase === "ready") return Promise.resolve();
     if (recoveryTask !== null) return recoveryTask;
     const generation = recoveryGeneration;
+    if (unreadableRetries.generation !== generation) unreadableRetries = { generation, count: 0 };
     const current = () => {
       if (generation !== recoveryGeneration) throw new Error("This pilot session changed during drone recovery.");
     };
+    // What the BFF said of the last read that answered no drones list at all, for the blocked reason.
+    let unreadableWhy: string | null = null;
     const task = (async () => {
       try {
         await recoverLostDroneFlight({
@@ -5275,7 +5286,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             const row = raw as Record<string, JsonValue>;
             return row.inSpace === true ? true : row.docked === true ? false : null;
           },
-          read: async () => { current(); const raw = await api.getDrones(callOptions); current(); return readRecoveryDrones(raw.inSpace); },
+          read: async () => {
+            current();
+            const raw = await api.getDrones(callOptions);
+            current();
+            const drones = readRecoveryDrones(raw.inSpace);
+            unreadableWhy = drones !== null ? null
+              : raw.inSpace === null || raw.inSpace === undefined
+                ? (raw.errors.inSpace ? `the BFF answered ${raw.errors.inSpace}` : "the pilot's space had no state yet")
+                : "the BFF's drone rows were malformed";
+            return drones;
+          },
+          whyUnreadable: () => unreadableWhy,
           reconnect: async ids => { current(); await reconnectToDronesCall(bridgeDo, ids); current(); },
           recall: async ids => { current(); await returnDronesToBay(bridgeDo, ids); current(); },
           sleep: async ms => { await new Promise(resolve => setTimeout(resolve, ms)); current(); },
@@ -5289,8 +5311,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         current();
         recoverySignal.set({ phase: "ready", reason: null });
       } catch (error) {
-        if (generation === recoveryGeneration) recoverySignal.set({ phase: "blocked",
-          reason: error instanceof Error ? error.message : "Lost-drone recovery could not be confirmed." });
+        if (generation !== recoveryGeneration) return;
+        const again = error instanceof DroneRecoveryUnreadable && unreadableRetries.count < UNREADABLE_RETRIES;
+        recoverySignal.set({ phase: "blocked",
+          reason: error instanceof Error
+            ? (again ? `${error.message} Trying again in ${UNREADABLE_RETRY_MS / 1000} s.` : error.message)
+            : "Lost-drone recovery could not be confirmed." });
+        if (again) {
+          unreadableRetries = { generation, count: unreadableRetries.count + 1 };
+          const timer = setTimeout(() => {
+            if (generation === recoveryGeneration && recoverySignal.get().phase === "blocked") void retryDroneRecovery();
+          }, UNREADABLE_RETRY_MS);
+          if (typeof timer === "object" && "unref" in timer) timer.unref();
+        }
       }
     })();
     recoveryTask = task.finally(() => { if (generation === recoveryGeneration) recoveryTask = null; });

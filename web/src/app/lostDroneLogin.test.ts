@@ -4,7 +4,8 @@ import { createAppFlow } from "./flow.ts";
 import { createClientStore } from "../store/clientStore.ts";
 
 function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFails?: boolean;
-  holdDroneRead?: Promise<void> } = {}) {
+  holdDroneRead?: Promise<void>; unreadableReads?: number } = {}) {
+  let unreadable = config.unreadableReads ?? 0;
   const paths: string[] = [];
   let drones = config.drones ?? [];
   const fetcher = (async (input: unknown, init?: { body?: string }) => {
@@ -24,6 +25,10 @@ function browserPilot(config: { docked?: boolean; drones?: unknown; reconnectFai
       flight: { inSpace: !config.docked, docked: !!config.docked } });
     if (path === "/api/bridge/drones") {
       await config.holdDroneRead;
+      if (unreadable > 0) {
+        unreadable--;
+        return answer({ ok: true, activeShipID: 50, inSpace: null, bay: [], shipInfo: null, errors: { inSpace: "SPACE_SNAPSHOT_UNREADABLE" } });
+      }
       return answer({ ok: true, activeShipID: 50, inSpace: drones, bay: [], shipInfo: null, errors: {} });
     }
     if (path === "entity.CmdReconnectToDrones") {
@@ -117,4 +122,42 @@ test("refused pilot switch and logout preserve the held pilot's recovery proof",
   await flow.retryDroneRecovery();
   assert.equal(flow.droneRecovery.get().phase, "ready");
   assert.equal(paths.filter(path => path === "/api/bridge/drone-recovery/ready").length, 1);
+});
+
+test("a recovery that could not look tries again by itself, says why, and opens once the read works", async (t) => {
+  // Seen 2026-11-29: pilots signed in with no drones out stayed blocked on "could not be read" until a Retry.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+  // Sixteen unreadable answers: all fifteen looks of the first try, and the first of the second.
+  const { flow, paths } = browserPilot({ unreadableReads: 16 });
+  await flow.selectCharacter(42);
+  await settle();
+  for (let i = 0; i < 14; i++) { t.mock.timers.tick(2000); await settle(); }
+  const blocked = flow.droneRecovery.get();
+  assert.equal(blocked.phase, "blocked");
+  assert.match(blocked.reason ?? "", /could not be read \(the BFF answered SPACE_SNAPSHOT_UNREADABLE\)\. Trying again in 10 s\./);
+  assert.throws(() => flow.requireAutomationReady(), /could not be read/);
+  assert.equal(paths.includes("/api/bridge/drone-recovery/ready"), false, "unreadable never opens the gate");
+  // Ten seconds on it looks again; the second look of that try reads an empty flight, and the pilot is ready.
+  t.mock.timers.tick(10_000);
+  await settle();
+  t.mock.timers.tick(2000);
+  await settle();
+  assert.equal(flow.droneRecovery.get().phase, "ready");
+  assert.doesNotThrow(() => flow.requireAutomationReady());
+  assert.equal(paths.filter(path => path === "/api/bridge/drone-recovery/ready").length, 1);
+});
+
+test("a refusal that is a finding stays put for the player: no retry by itself", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const refused = browserPilot({ drones: [lost], reconnectFails: true });
+  await refused.flow.selectCharacter(42);
+  await settle();
+  const asked = refused.paths.filter(path => path === "entity.CmdReconnectToDrones").length;
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(refused.flow.droneRecovery.get().phase, "blocked");
+  assert.doesNotMatch(refused.flow.droneRecovery.get().reason ?? "", /Trying again/);
+  assert.equal(refused.paths.filter(path => path === "entity.CmdReconnectToDrones").length, asked);
 });

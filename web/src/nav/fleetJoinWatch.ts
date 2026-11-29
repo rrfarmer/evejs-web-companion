@@ -115,11 +115,27 @@ export interface FleetJoinMemory {
   readonly appliedTo: number | null;
   /** How many accepts have been sent for `appliedTo` without landing. */
   readonly acceptAttempts: number;
+  /**
+   * True once the pilot has been seen in the fleet since `appliedTo` was set.
+   *
+   * ⚠ AN APPLICATION IS SPENT BY THE JOIN IT PRODUCED. The server mints one
+   * invite per apply, and the accept that got the pilot in used it up. Once the
+   * pilot is out again -- it left, was kicked, or its session ended in a BFF
+   * restart -- there is no invite left to accept, and AcceptInvite on that fleet
+   * is refused with FleetNotFound ("it has been disbanded") although the fleet
+   * is alive. Seen live 2026-11-29: after every restart each companion sent
+   * FLEET_JOIN_ACCEPT_ATTEMPTS of those before it applied again. The retail
+   * client never does this: it accepts only in answer to an OnFleetInvite
+   * (fleetSvc.OnFleetInvite). So a spent application is forgotten and the pilot
+   * applies again.
+   */
+  readonly joined: boolean;
 }
 
 export const EMPTY_JOIN_MEMORY: FleetJoinMemory = Object.freeze({
   appliedTo: null,
   acceptAttempts: 0,
+  joined: false,
 });
 
 /** What the driver should do about this pilot now. */
@@ -202,6 +218,10 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
   }
 
   if (reads.inFleet === true) {
+    // Whatever this watch applied to, the pilot is in a fleet now, so the
+    // invite that application minted is used up (see `joined`).
+    const spent: FleetJoinMemory =
+      memory.appliedTo !== null && !memory.joined ? { ...memory, joined: true } : memory;
     // ⚠ THE NAME IS ASKED FIRST, AND BEATS "WE PUT IT THERE". An earlier draft
     // checked `appliedTo` first and printed the TYPED name against it, which
     // was found lying in the first live run: retype the op's fleet while a
@@ -210,7 +230,7 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
     // server named back.
     if (reads.currentFleetName !== null) {
       if (sameName(reads.currentFleetName, wanted)) {
-        return verdict("in", `In "${reads.currentFleetName.trim()}".`, WAIT, memory);
+        return verdict("in", `In "${reads.currentFleetName.trim()}".`, WAIT, spent);
       }
       return verdict(
         "blocked",
@@ -224,7 +244,7 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
     // advert once everyone is in must not turn a flying pilot's row into a
     // problem, and must not get it a name it cannot prove either.
     if (memory.appliedTo !== null && reads.currentFleetID === memory.appliedTo) {
-      return verdict("in", "In the fleet it joined, which is no longer advertised.", WAIT, memory);
+      return verdict("in", "In the fleet it joined, which is no longer advertised.", WAIT, spent);
     }
     // ⚠ AND AN UNNAMEABLE FLEET IT DID NOT JOIN IS NOT TREATED AS THE TARGET.
     // The cost of guessing right is one saved click; the cost of guessing wrong
@@ -237,7 +257,13 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
     );
   }
 
-  // 4. Not in a fleet, and this watch has already applied to one.
+  // 4. Not in a fleet, and this watch's application already got it in once: it
+  //    is out again, and the invite it was given is gone. Look again, now.
+  if (memory.appliedTo !== null && memory.joined) {
+    return decideFleetJoin(reads, EMPTY_JOIN_MEMORY);
+  }
+
+  // 5. Not in a fleet, and this watch has already applied to one.
   if (memory.appliedTo !== null) {
     const applied = memory.appliedTo;
     // ⚠ THE ANSWER IS TRUSTED ONLY WHEN IT NAMES THE FLEET THIS WATCH APPLIED
@@ -248,7 +274,7 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
       reads.application !== null && reads.application.fleetID === applied ? reads.application : null;
     if (answered === null) {
       // Still in flight. A throw is not seen here: the driver clears
-      // `appliedTo` when the call fails, which returns this pilot to rung 5.
+      // `appliedTo` when the call fails, which returns this pilot to rung 6.
       return verdict("joining", `Applying to join "${wanted}".`, WAIT, memory);
     }
     if (answered.outcome === "needs-approval") {
@@ -277,10 +303,10 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
     return verdict("joining", `Accepting the invitation to "${wanted}".`, {
       kind: "accept",
       fleetID: applied,
-    }, { appliedTo: applied, acceptAttempts: memory.acceptAttempts + 1 });
+    }, { appliedTo: applied, acceptAttempts: memory.acceptAttempts + 1, joined: false });
   }
 
-  // 5. Not in a fleet, nothing applied for: look.
+  // 6. Not in a fleet, nothing applied for: look.
   if (reads.ads === null) {
     return verdict("watching", "Reading the fleet finder.", WAIT, memory);
   }
@@ -298,5 +324,5 @@ export function decideFleetJoin(reads: FleetJoinReads, memory: FleetJoinMemory):
   return verdict("joining", `Applying to join "${match.fleetName}".`, {
     kind: "apply",
     fleetID: match.fleetID,
-  }, { appliedTo: match.fleetID, acceptAttempts: 0 });
+  }, { appliedTo: match.fleetID, acceptAttempts: 0, joined: false });
 }

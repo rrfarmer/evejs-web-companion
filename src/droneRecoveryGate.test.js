@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { reconnectCandidate, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
+const { reconnectCandidate, sceneEntities, hasPendingRecovery, recoveryReadyProof, handoffFlightReady } = require("./droneRecoveryGate");
 
 test("only locally owned disconnected drones are reconnect candidates", () => {
   assert.equal(reconnectCandidate({ ownerID: 42, controllerID: null }, 42), true);
@@ -11,6 +11,31 @@ test("only locally owned disconnected drones are reconnect candidates", () => {
   assert.equal(reconnectCandidate({ ownerID: 43, controllerID: null }, 42), false);
   assert.equal(reconnectCandidate({ ownerID: null, controllerID: null }, 42), null);
   assert.equal(reconnectCandidate({ ownerID: 42 }, 42), null);
+});
+
+test("a lost drone the park has no state for is a reconnect candidate, not an unreadable row", () => {
+  // The server states only drones a ship controls, so a game-port pilot back from a lost session sees its drones
+  // with their slim item's owner and no controller (gamePort/spaceProjection.js: controllerID null without a state).
+  const stateless = { kind: "drone", itemID: 7, ownerID: 42, controllerID: null, controllerOwnerID: null, droneActivity: null };
+  assert.equal(reconnectCandidate(stateless, 42), true);
+  // Somebody else's stateless drone is not ours to take.
+  assert.equal(reconnectCandidate({ ...stateless, ownerID: 43 }, 42), false);
+  // And it keeps the gate shut until it is home.
+  assert.equal(recoveryReadyProof([{ itemID: 7, reconnectCandidate: reconnectCandidate(stateless, 42) }], new Set()), false);
+});
+
+test("a park with no state yet is a read that could not look, never an empty flight", () => {
+  const drone = { kind: "drone", itemID: 7, ownerID: 42, controllerID: null };
+  assert.equal(sceneEntities({ inSpace: true, entities: [], ship: null, stateValid: false }), null);
+  assert.equal(sceneEntities({ inSpace: true, entities: [drone], stateValid: false }), null);
+  assert.deepEqual(sceneEntities({ inSpace: true, entities: [drone] }), [drone]);
+  assert.deepEqual(sceneEntities({ inSpace: false, entities: [] }), []);
+  assert.equal(sceneEntities(null), null);
+  assert.equal(sceneEntities({ entities: "no" }), null);
+  // Fed to the gates, blind holds them shut where empty would have opened them.
+  assert.equal(recoveryReadyProof(null, new Set()), false);
+  assert.equal(handoffFlightReady(null), false);
+  assert.equal(handoffFlightReady([]), true);
 });
 
 test("server handoff blocks its held pilot until browser recovery is ready", () => {

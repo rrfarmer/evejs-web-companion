@@ -64,9 +64,13 @@ import { decidePropulsionModule, type PropulsionInputs, type PropulsionModule } 
 import type { SpaceEntity, SpaceSnapshot } from "../../../web/src/plugin-api/blocks.ts";
 import { createCompanionRecorder } from "./companionLog.ts";
 import {
+  bigDroneRule,
+  isBattleshipOrLargerGroup,
   sizedLaunch,
   sizeSwitchVerdict,
+  stacksAllowedBy,
   type BayStack,
+  type BigDroneRule,
   type DroneFacts,
   type ShipLimits,
   type TargetFacts,
@@ -78,13 +82,17 @@ export type CompanionHitPoints = RatHitPoints;
 // this ladder keeps only the call sites, the memory and the wrapper.
 import type { RatCombatFacts, RatHitPoints } from "../../../web/src/plugin-api/flying.ts";
 import {
+  keepUpWithCommander,
+  type KeepUp,
   MWD_STAYS_OFF_WHY,
   orbitingAgainstMissiles,
+  PROPS_IN_WARP_WHY,
   propsBecause,
   propsLightWhy,
   propsOnThisGrid,
   propsStopWhy,
   propsWanted,
+  travelCapAllows,
 } from "./companionPropulsion.ts";
 import type { CompanionTrace, DroneRowTrace, DronesTrace, HealthCode, HealthTrace, PropsTrace, PropsWithheld } from "./companionTrace.ts";
 import {
@@ -105,6 +113,7 @@ import {
 // file; this ladder keeps the call site.
 import {
   decideUtilityRung,
+  decideUtilityStandDown,
   FRESH_COMPANION_UTILITIES,
   utilitiesAfterWarp,
   type CompanionUtilityMemory,
@@ -2245,6 +2254,18 @@ export interface CompanionLadderMemory {
    */
   readonly propsStoppingID: number | null;
   /**
+   * This hull's top speed with NO prop mod running, as last seen, so the keep-up
+   * test can tell a commander who is simply faster than this ship.
+   *
+   * ⚠ REMEMBERED, BECAUSE IT CANNOT BE READ WHILE THE BURNER IS LIT. The server
+   * raises the ball's `maxVelocity` while a prop mod cycles (`SetMaxSpeed`,
+   * ballpark.js), so the snapshot shows the boosted figure exactly when the
+   * question is asked. Recorded only on a tick with no prop mod cycling and no
+   * deactivate outstanding, and keyed by the ship, so a new hull starts unknown.
+   * Optional: absent is null.
+   */
+  readonly propsBaseSpeed?: { readonly shipID: number; readonly mps: number } | null;
+  /**
    * `targets called|all`: whether this pilot shoots only what the fleet calls,
    * or picks its own targets off the grid by the kill order when nobody is
    * calling one.
@@ -2504,6 +2525,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     // a standing order never to use its prop mod.
     propsHeld: null,
     propsStoppingID: null,
+    propsBaseSpeed: null,
     targetMode: "called",
     // ⚠ "follow", NOT "auto": the commander leads until somebody says otherwise.
     flightMode: "follow",
@@ -3035,6 +3057,14 @@ function decideCompanionStep(
       next.lockPending !== null || next.preLocked.length > 0) {
       next = { ...next, lockGaveUpOn: [], lockRefusedFor: null, lockRefusals: 0, lockPending: null, preLocked: [] };
     }
+    // ⚠ AND THE ONE THING A WARP STILL ISSUES: a prop mod stood down.
+    // `inWarp` is the WARP mode, which the server sets from the start of the
+    // align, so without this a burner lit before a fleet warp ran through the
+    // whole align and warp (seen live 2026-11-29). See `propsStandDownInWarp`.
+    const warpStandDown = propsStandDownInWarp(request, obs, next);
+    if (warpStandDown !== null) {
+      return warpStandDown;
+    }
     return waiting(
       "In warp",
       "The fleet is warping this ship. Nothing is decided until it lands.",
@@ -3173,6 +3203,7 @@ function decideCompanionStep(
     stopShipIssued: memory.stopShipIssued,
     propsHeld: memory.propsHeld,
     propsStoppingID: memory.propsStoppingID,
+    propsBaseSpeed: memory.propsBaseSpeed ?? null,
     targetMode: memory.targetMode,
     flightMode: memory.flightMode,
     // The positioning record is carried like the follow latch beside it: a human
@@ -3247,7 +3278,7 @@ function decideCompanionStep(
   // and re-latch the same doomed flee for ever.
   const fleeing = decideFlee(request, obs, tagging.memory, nowMs);
   if (fleeing.decision !== null) {
-    return fleeing.decision;
+    return fleeStandDown(request, obs, fleeing.decision, nowMs) ?? fleeing.decision;
   }
 
   // Rung 5b: get out of the station.
@@ -7390,6 +7421,58 @@ function flyTheFlee(
   return { decision: null, memory: { ...mem, flee: null, fleeTripsSpent: mem.fleeTripsSpent - 1 } };
 }
 
+/**
+ * A flee's waiting tick spent switching off what the fight had running: the
+ * tracking computer and sensor booster rung 8a lit, and the drone assist module
+ * (omni tracking link) rung 6 lit. Null when there is nothing to stop, or the
+ * flee's own decision is a real call.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion fled, recalled its drones and warped off
+ * with its tracking computer and omni link still cycling, through the warp,
+ * after landing and on the way to the station -- about a minute and a half --
+ * because the flee ranks above both rungs that would have stopped them. On a
+ * fit that is not capacitor stable that is capacitor taken from the repairer
+ * exactly when the ship is in trouble.
+ *
+ * ⚠ ONLY THE FLEE'S WAITS, NEVER ITS CALLS. A recall, a warp or a dock is what
+ * gets the ship out and is never delayed for this. The leg waits anyway -- for
+ * its drones to come home, for a warp to the sun to start, while closing on the
+ * station after landing -- and those ticks are free. (A warp to a station is
+ * re-sent every tick until it starts, so that align has no free tick: there
+ * the stop lands after the landing.) Waiting ticks keep their own
+ * memory (the wait counters the leg advanced), so nothing in the flee changes.
+ *
+ * ⚠ HARDENERS ARE LEFT ON, deliberately. They are rung 3's, which runs above the
+ * flee, and a ship leaving under fire still wants its resists until it is out:
+ * a hardener is the one module that keeps paying for itself while fleeing.
+ *
+ * Ownership is unchanged: each rung stops only what it switched on itself.
+ */
+function fleeStandDown(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  fled: CompanionDecision,
+  nowMs: number,
+): CompanionDecision | null {
+  if (fled.action.kind !== "wait" || fled.memory.flee === null) {
+    return null;
+  }
+  if (obs.inSpace !== true || obs.docked === true || obs.inWarp === true) {
+    return null;
+  }
+  const utility = decideUtilityStandDown(request, obs, fled.memory, nowMs);
+  noteTrace("util", utility.trace);
+  if (utility.call !== null) {
+    return { ...fled, action: utility.call, why: utility.why, memory: utility.memory };
+  }
+  const assist = droneAssistOff(obs, utility.memory, "The ship is leaving the fight, so the drone tracking module is switching off.");
+  if (assist.decision !== null) {
+    return { ...fled, action: assist.decision.action, why: assist.decision.why, memory: assist.decision.memory };
+  }
+  // Nothing to stop: the wait stands, with whatever the stand-down settled.
+  return assist.memory === fled.memory ? null : { ...fled, memory: assist.memory };
+}
+
 // ─── Rung 5b: out of the station ─────────────────────────────────────────────
 
 /**
@@ -7885,9 +7968,11 @@ function decideLooting(
  * ⚠ ORBIT IS DELIBERATELY NOT HERE. A ship holding an orbit has arrived; it is
  * circling, not closing, and a prop mod lit for the whole of a standing orbit
  * burns capacitor for nothing. STOP and FIELD are not movement at all, and WARP
- * is movement a prop mod cannot help with -- the server stops one on entering
- * warp, and the ladder never reaches this rung mid-warp anyway because rung 1
- * yields first.
+ * is movement a prop mod cannot help with. The server does NOT stop one on
+ * entering warp (seen live 2026-11-29: afterburners cycling through the align
+ * and the warp), and the ladder never reaches this rung mid-warp because rung 1
+ * yields first, so the rung 1 yield stands it down itself
+ * (`propsStandDownInWarp`).
  */
 const CLOSING_SHIP_MODES: readonly string[] = ["GOTO", "FOLLOW"];
 
@@ -7989,6 +8074,154 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
 }
 
 /**
+ * The deactivate for a prop mod still cycling while the ship aligns or warps,
+ * or null when there is none to send.
+ *
+ * ⚠ A PROP MOD DOES NOTHING FOR AN ALIGN OR A WARP, AND THESE FITS PAY FOR IT
+ * IN CAPACITOR. Align time is mass and agility alone: the warp starts at 75 per
+ * cent of top speed, and a prop mod raises the top speed it is measured against,
+ * so the align takes no less time -- and longer, since the server adds the
+ * module's mass while it runs (see `aligningForWarp`). Warp speed ignores it. So a burner
+ * still lit when the ship enters WARP mode is stood down, once (the same
+ * `propsStoppingID` latch the rung uses; the rung clears it after landing). The
+ * server takes a Deactivate mid-warp and stops the module at its cycle's end
+ * (eve.js `deactivatePropulsionModule`; nothing there reads the warp).
+ *
+ * ⚠ NOT FOR `props on`, AND NOT DURING A FLEE. `props on` is the commander's
+ * standing word. A flee keeps its afterburner until it has arrived (withheld
+ * "leaving" in `decidePropulsion`): aligning under fire, speed is what missiles
+ * read. An unreadable rack sends nothing.
+ */
+function propsStandDownInWarp(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): CompanionDecision | null {
+  if (memory.propsHeld === true || (memory.flee !== null && !memory.flee.arrivedSafe)) {
+    return null;
+  }
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const lit = rack === null ? null : request.propulsionModules.find((module) => rack.includes(module.itemID)) ?? null;
+  if (lit === null || memory.propsStoppingID === lit.itemID) {
+    return null;
+  }
+  return {
+    action: { kind: "deactivate", moduleID: lit.itemID, typeID: lit.typeID },
+    phase: "Propulsion",
+    why: PROPS_IN_WARP_WHY,
+    memory: { ...memory, propsStoppingID: lit.itemID },
+  };
+}
+
+/**
+ * Whether this ship is aligning for a warp, as far as the prop rung can tell
+ * on a tick the warp yield did not take.
+ *
+ * ⚠ TWO SOURCES, BECAUSE THE YIELD READS A THIRD. `inWarp` comes from the flight
+ * status's ship mode; the space snapshot carries its own mode and the warp it
+ * is lining up (`ship.warp`), and the two can disagree for a tick. A companion
+ * lit its afterburner on the tick its fleet warp's align began (seen live
+ * 2026-11-29, after this branch's first build), so either snapshot sign is
+ * enough here. And a standing `alignmentOrder` (a fleet "align to" being
+ * followed, cleared on warp, dock and every other movement) is the ladder's own
+ * record that the GOTO it sees is an align, not a trip: before every fleet warp
+ * the companions flew that align for a minute with the burner lit.
+ *
+ * ⚠ A LIT BURNER MAKES THE ALIGN SLOWER, NOT JUST NO FASTER. eve.js adds the
+ * module's `massAddition` (attribute 796) to the ship's mass while it runs and
+ * recomputes align time from mass and inertia (`propulsionModule.js`,
+ * `calculateAlignTimeSecondsFromMassInertia`); a 10MN Afterburner I (type 12056)
+ * adds 5,000,000 kg, about 40 per cent on a battlecruiser hull. Catching up with
+ * a commander who is warping happens through the warp itself.
+ *
+ * ⚠ ONLY THE ALIGN. Catching up with the commander on grid (`keepUpWithCommander`)
+ * and the `flight auto` fight burns are untouched: neither is an align, and
+ * every movement order they send clears `alignmentOrder`.
+ */
+function aligningForWarp(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  const ship = obs.snapshot?.ship ?? null;
+  if (ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return true;
+  }
+  const order = memory.alignmentOrder;
+  return order !== null && order.status !== "refused" && ship?.mode?.toUpperCase() === "GOTO";
+}
+
+/**
+ * `propsBaseSpeed`, refreshed from this tick's snapshot when it can be read
+ * honestly: no prop mod cycling and no deactivate outstanding (the boosted
+ * `maxVelocity` can outlive the module by a tick). Unchanged memory otherwise.
+ */
+function withPropsBaseSpeed(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  rack: readonly number[] | null,
+  burning: boolean,
+): CompanionLadderMemory {
+  const ship = obs.snapshot?.ship ?? null;
+  const shipID = ship?.itemID ?? null;
+  const mps = ship?.maxVelocity ?? null;
+  if (rack === null || burning || memory.propsStoppingID !== null || shipID === null ||
+    mps === null || !Number.isFinite(mps) || mps <= 0) {
+    return memory;
+  }
+  const known = memory.propsBaseSpeed ?? null;
+  return known !== null && known.shipID === shipID && known.mps === mps
+    ? memory
+    : { ...memory, propsBaseSpeed: { shipID, mps } };
+}
+
+/**
+ * The keep-up test's answer when the travel `isUnderWay` sees is the formation
+ * follow on the commander, with the gap it measured; null for any other travel.
+ *
+ * ⚠ FORMATION IS THE LADDER'S OWN RECORD, AS FOR THE HOSTILE RULE. A FOLLOW or
+ * GOTO under `holdsFormation` is the keep-at-range on `followAnchorID`; a route
+ * of the pilot's own is not, and neither is any approach (sending one clears the
+ * anchor). Asked whatever the hostile read: with hostiles on grid the formation
+ * is not travel at all, so the answer is simply not consulted.
+ *
+ * The gap is SURFACE metres past the range the formation order was sent with,
+ * the server's own keep-at-range measure. An anchor not on this grid, or a
+ * position not reported as measured, is "unknown".
+ */
+function formationKeepUp(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  burning: boolean,
+): { readonly answer: KeepUp; readonly behindM: number | null } | null {
+  const ship = obs.snapshot?.ship ?? null;
+  const mode = ship?.mode?.toUpperCase() ?? null;
+  if (ship === null || mode === null || !CLOSING_SHIP_MODES.includes(mode) || !holdsFormation(memory) ||
+    obs.travel?.status === "running") {
+    return null;
+  }
+  const anchor = (obs.snapshot?.entities ?? []).find((entity) => entity.itemID === memory.followAnchorID && !entity.isSelf)
+    ?? null;
+  const measured = anchor !== null && anchor.geometryAvailable !== false && ship.geometryAvailable !== false &&
+    anchor.position !== undefined && ship.position !== undefined;
+  const behindM = measured
+    ? Math.max(0, Math.hypot(
+        anchor.position.x - ship.position.x,
+        anchor.position.y - ship.position.y,
+        anchor.position.z - ship.position.z,
+      ) - (anchor.radius ?? 0) - (ship.radius ?? 0)) - (memory.followRangeIssuedM ?? memory.followRangeM)
+    : null;
+  const velocity = anchor?.velocity;
+  const commanderSpeedMps = anchor === null || anchor.motionAvailable === false || velocity === undefined
+    ? null
+    : Math.hypot(velocity.x, velocity.y, velocity.z);
+  const base = memory.propsBaseSpeed ?? null;
+  const answer = keepUpWithCommander({
+    behindM: behindM !== null && Number.isFinite(behindM) ? behindM : null,
+    commanderSpeedMps: commanderSpeedMps !== null && Number.isFinite(commanderSpeedMps) ? commanderSpeedMps : null,
+    baseSpeedMps: base !== null && base.shipID === ship.itemID ? base.mps : null,
+    burning,
+  });
+  return { answer, behindM };
+}
+
+/**
  * Rung 3b: the prop mod. On while this pilot is TRAVELLING, off when it is not,
  * and a commander's `props on` / `props off` beats both.
  *
@@ -8001,6 +8234,18 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
  * `isUnderWay`) -- which is the burn a player actually makes:
  * landing off a gate and covering the last few km, or chasing an FC who is
  * pulling away.
+ *
+ * ⚠ FOLLOWING THE COMMANDER IS NOT A REASON TO BURN ON ITS OWN. Three
+ * Myrmidons holding formation lit their afterburners on every follow, at
+ * 220-350 m/s, though they kept up fine without (seen live 2026-11-29), and on a
+ * fit that is not cap stable every needless cycle is capacitor the tank needs on
+ * arrival. So the formation follow burns only while the companion would
+ * otherwise fall behind -- more than `KEEP_UP_LIGHT_BEHIND_M` past the follow
+ * range, or a commander faster than this hull without its prop mod -- and
+ * stands down once it has caught up (`keepUpWithCommander`, with hysteresis).
+ * Every travel burn, the formation's included, also needs the capacitor to pay
+ * for it (`travelCapAllows`); closing, the missile orbit, a flee and the chat
+ * override are not asked.
  *
  * ⚠ A FLEE STILL GETS ONE, NOW, AND BY ACCIDENT RATHER THAN BY DESIGN. The
  * get-safe ladder approaches a station before docking, and an approach is
@@ -8077,12 +8322,21 @@ function decidePropulsion(
   // `propsBecause` is that precedence, as one code for the trace.
   const ownHold = memory.flightMode === "auto" && memory.combatPosition.hold !== null;
   const missileOrbit = orbitingAgainstMissiles(obs, memory);
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const burningNow = rack !== null && request.propulsionModules.some((module) => rack.includes(module.itemID));
+  memory = withPropsBaseSpeed(obs, memory, rack, burningNow);
+  const keepUp = formationKeepUp(obs, memory, burningNow);
+  // ⚠ A FLEE IS NOT ASKED ABOUT THE CAPACITOR: getting out is the tank then.
+  const fleeing = memory.flee !== null && !memory.flee.arrivedSafe;
   const because = propsBecause({
     held: memory.propsHeld,
     ownHold,
     closing: closingOnTheHold(memory),
     missileOrbit,
     travel: isUnderWay(obs, memory),
+    keepUp: keepUp?.answer ?? null,
+    travelCap: fleeing || travelCapAllows(obs.capacitorRatio ?? null, burningNow, request.capacitorFloor),
+    aligning: aligningForWarp(obs, memory),
   });
   const wantBurn = propsWanted(because);
   // The inputs the formation rule turns on, as this tick read them, so a burner
@@ -8152,7 +8406,9 @@ function decidePropulsion(
     // Formation in either closing mode, the same test `isUnderWay` makes.
     const mode = shipMode?.toUpperCase() ?? null;
     const stopCause = because === "held-off" ? "held-off"
+      : because === "aligning" ? "aligning"
       : ownHold ? "on-station"
+        : because === "caught-up" || because === "cap-saved" ? because
         : mode !== null && CLOSING_SHIP_MODES.includes(mode) && keepingFormation(obs, memory) ? "formation"
           : "not-travelling";
     return done({
@@ -8179,7 +8435,7 @@ function decidePropulsion(
         // "run it on the caster", the same form the hardeners use.
         action: { kind: "activate", moduleID: call.module.itemID, targetID: 0 },
         phase: "Propulsion",
-        why: propsLightWhy(because, missileOrbit),
+        why: propsLightWhy(because, missileOrbit, keepUp?.behindM ?? null),
         memory: { ...memory, propsStoppingID: null },
         ...(memory.propsHeld === true
           ? {
@@ -10050,12 +10306,13 @@ function droneAssistOn(
 
 /**
  * Switch off, one per tick, every drone assist module this rung lit, once the
- * combat drones have no job. A module the read shows already stopped is just
- * forgotten.
+ * combat drones have no job, none are out, or the ship is leaving. A module the
+ * read shows already stopped is just forgotten.
  */
 function droneAssistOff(
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
+  why = "The drones have no fight, so the drone tracking module is switching off.",
 ): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
   const lit = memory.droneAssistLit ?? [];
   if (lit.length === 0) {
@@ -10072,7 +10329,7 @@ function droneAssistOff(
     decision: {
       action: { kind: "deactivate", moduleID: off },
       phase: "Drones",
-      why: "The drones have no fight, so the drone tracking module is switching off.",
+      why,
       memory: { ...memory, droneAssistLit: lit.filter((id) => id !== off) },
     },
     memory,
@@ -10102,22 +10359,36 @@ function sizingTargetFacts(
  * is one on grid, otherwise every hostile NPC on it -- the launch that happens
  * before anybody calls anything is still a choice of which drones go out.
  */
-function sizingTargets(
+function sizingTargetEntities(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
-): readonly TargetFacts[] {
+): readonly SpaceEntity[] {
   const snapshot = obs.snapshot ?? null;
   if (snapshot === null) {
     return [];
   }
-  const measurement = measureSpace(snapshot);
   const called = calledCombatTargetID(request, obs, memory);
   const target = called === null ? null : entityOnGrid(called, snapshot.entities);
   if (target !== null) {
-    return [sizingTargetFacts(target, obs, measurement)];
+    return [target];
   }
-  return snapshot.entities.filter(isHostile).map((entity) => sizingTargetFacts(entity, obs, measurement));
+  return snapshot.entities.filter(isHostile);
+}
+
+/**
+ * The battleship rule (droneSizing.ts, "HEAVIES AND SENTRIES ARE FOR
+ * BATTLESHIPS") for these targets on this grid, read off the ship GROUP names
+ * the host resolves for every hostile type (`targetGroupNames`, the same
+ * names the kill order ranks on). A group not resolved yet counts as smaller:
+ * the heavies wait for the answer, they are not sent on a guess.
+ */
+function bigDroneRuleFor(obs: FleetCompanionObservation, targets: readonly SpaceEntity[]): BigDroneRule {
+  const groups = obs.targetGroupNames ?? null;
+  const battleshipOrLarger = (entity: SpaceEntity): boolean | null =>
+    groups === null || entity.typeID === null ? null : isBattleshipOrLargerGroup(groups[entity.typeID]);
+  const hostiles = (obs.snapshot?.entities ?? []).filter(isHostile);
+  return bigDroneRule(targets.map(battleshipOrLarger), hostiles.map(battleshipOrLarger));
 }
 
 /**
@@ -10132,19 +10403,34 @@ function roleLaunch(
   role: CompanionDroneRole,
   bay: readonly number[],
   why: string,
-): { readonly action: FleetCompanionAction; readonly why: string } {
+): { readonly action: FleetCompanionAction; readonly why: string } | null {
   const whole = { action: { kind: "launchDrones", droneItemIDs: bay } as const, why };
   if (role !== "combat") {
     return whole;
   }
+  const facts = obs.droneFactsByTypeID ?? new Map<number, DroneFacts>();
+  const snapshot = obs.snapshot ?? null;
+  const measurement = snapshot === null ? null : measureSpace(snapshot);
+  const targets = sizingTargetEntities(request, obs, memory);
+  const rule = bigDroneRuleFor(obs, targets);
   const plan = sizedLaunch(
     obs.combatDroneStacks ?? null,
-    obs.droneFactsByTypeID ?? new Map(),
+    facts,
     obs.droneLimits ?? null,
-    sizingTargets(request, obs, memory),
+    targets.map((entity) => sizingTargetFacts(entity, obs, measurement)),
+    rule,
   );
   if (plan === null) {
-    return whole;
+    // Not sized: the whole bay, as before, minus what the battleship rule
+    // keeps in. Only stacks whose type is known can be told apart; with
+    // nothing allowed left, nothing goes out.
+    const stacks = obs.combatDroneStacks ?? null;
+    if (stacks === null || rule === "allowed") {
+      return whole;
+    }
+    const allowed = new Set(stacksAllowedBy(stacks, facts, rule).map((stack) => stack.itemID));
+    const kept = bay.filter((itemID) => allowed.has(itemID) || !stacks.some((stack) => stack.itemID === itemID));
+    return kept.length === 0 ? null : { action: { kind: "launchDrones", droneItemIDs: kept }, why };
   }
   const quantities: Record<number, number> = {};
   for (const stack of plan.stacks) {
@@ -10209,6 +10495,7 @@ function decideDroneSizeSwitch(
     remainingEhp: remainingHitPoints(target, obs),
     lastSwitchAtMs: memory.droneSizeSwitchAtMs,
     nowMs,
+    bigDrones: bigDroneRuleFor(obs, [target]),
   });
   if (verdict === null || !verdict.switch) {
     return null;
@@ -10547,6 +10834,17 @@ function decideDrones(
   // --- putting the right drones out, and giving them their job ------------
   const roleOut = droneIDsOutFor(obs, role);
   if (roleOut.length === 0) {
+    // No combat drones out (lost, or not launched yet): a drone assist module
+    // has nobody to help, so it stops. Not mid-rotation, when they are only
+    // briefly aboard and go straight back out.
+    if (role === "combat" && !rotationUnderWay) {
+      const off = droneAssistOff(obs, memory, "No drones are out, so the drone tracking module is switching off.");
+      if (off.decision !== null) {
+        return off;
+      }
+      memory = off.memory;
+      nothing = { decision: null, memory };
+    }
     if (rotationUnderWay) {
       // The drones of this role are all being rotated: flying home, held
       // aboard, or launching. They go back out by themselves (or a spare goes
@@ -10562,6 +10860,10 @@ function decideDrones(
       return nothing;
     }
     const launch = roleLaunch(request, obs, memory, role, bay, DRONE_LAUNCH_WHY[role]);
+    if (launch === null) {
+      // Only heavy or sentry drones aboard, and the rats are too small for them.
+      return nothing;
+    }
     // ⚠ ONCE, THEN WAIT FOR THEM TO SHOW. See `droneLaunch`: a launch the
     // server took and that still reads as nothing out is not mended by sending
     // it again on every tick, and doing so starves every rung below this one.
