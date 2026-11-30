@@ -2268,6 +2268,21 @@
     const desktop = flightDesktopSize();
     return { w: Math.min(size.w, desktop.w), h: Math.min(size.h, desktop.h) };
   }
+  // industryWnd.CollapseBrowser / ExpandBrowser's window: collapsed, the height kept as industryWndExpandedHeight (where it
+  // was not already collapsed) and the window FIXED_HEIGHT 550 high, locked (LockHeight - here the window not resized at
+  // all); expanded, back to the kept height (default_height 800), unlocked.
+  let industryBrowserCollapsed = $state(false);
+  function industryBrowserCollapse(collapsed: boolean): void {
+    const key = `evejs.user.${session?.store.session.get().accountID ?? 0}.industryWndExpandedHeight`;
+    const desktop = flightDesktopSize();
+    const win = wins.find((w) => w.id === "industry");
+    if (collapsed && win && !industryBrowserCollapsed) { try { localStorage.setItem(key, String(win.h)); } catch { /* not kept */ } }
+    let restore = 800;
+    try { const kept = Number(localStorage.getItem(key)); if (kept > 0) restore = kept; } catch { /* default */ }
+    industryBrowserCollapsed = collapsed;
+    const h = Math.min(desktop.h, collapsed ? 550 : restore);
+    wins = wins.map((w) => (w.id === "industry" ? { ...w, h } : w));
+  }
   function resizeFlightWindow(id: TabID, rect: WindowRect): void {
     wins = wins.map(win => win.id === id ? { ...win, ...rect } : win);
   }
@@ -5580,10 +5595,10 @@
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
           icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "log" ? clientTexture("res:/ui/Texture/WindowIcons/log.png") : win.id === "journal" ? clientTexture("res:/ui/Texture/WindowIcons/journal.png") : win.id === "help" ? clientTexture("res:/ui/Texture/WindowIcons/help.png") : win.id === "auraGuidance" ? clientTexture("res:/UI/Texture/classes/careerPortal/aura/aura_icon_32x32.png") : win.id === "createContract" ? clientTexture($createContractIcon) : null}
           killable={win.id !== "drones"}
-          resizable={win.id !== "fitting" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help"}
+          resizable={win.id !== "fitting" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
           resizeWidth={!sheetCollapsed}
           minWidth={sheetCollapsed ? collapsedWidth : minimum.w}
-          minHeight={minimum.h}
+          minHeight={win.id === "industry" && industryBrowserCollapsed ? Math.min(550, minimum.h) : minimum.h}
           focused={win.id === activeWinKey}
           onFocus={() => { wins = focusWindow(wins, win.id); raiseApp(win.id); }}
           onClose={() => closePlayWindow(win.id)}
@@ -5614,7 +5629,7 @@
             <!-- in space, the active ship's inventory in the client's layout (ActiveShipCargo) -->
             <FlyInventoryWindow store={session.store} flow={session.flow} />
           {:else}
-            <PanelHost store={session.store} flow={session.flow} tab={win.id} chatUnread={win.id === "chat" ? chatUnread : undefined}
+            <PanelHost store={session.store} flow={session.flow} tab={win.id} chatUnread={win.id === "chat" ? chatUnread : undefined} onIndustryBrowserCollapse={win.id === "industry" ? industryBrowserCollapse : undefined}
               onFleetBroadcast={sendFleetBarBroadcast} {fleetRosterFlat}
               {characterSheetExpanded} onCharacterSheetExpansionChange={setCharacterSheetExpanded}
               onOpen={(t) => open(t)} onClose={() => closePlayWindow(win.id)}
@@ -6056,6 +6071,12 @@
   .fly-windows :global(.ind-expand-view:hover) { opacity: 1; }
   .fly-windows :global(.ind-expand-view.up img) { transform: rotate(180deg); }
   .fly-windows :global(.ind-layout.view-collapsed > :is(.ind-cv, .ind-js)) { display: none; }
+  /* expandBottomBtn at the browser's top right (2 in, 3 up), the same arrow; collapsed, the tabs and browsers are gone. */
+  .fly-windows :global(.ind-expand-bottom) { position: relative; float: right; margin: -3px 2px -13px 0; width: 16px; height: 16px; min-width: 0; min-height: 0; box-sizing: border-box;
+    line-height: 0; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.7; z-index: 3; }
+  .fly-windows :global(.ind-expand-bottom:hover) { opacity: 1; }
+  .fly-windows :global(.ind-expand-bottom.up img) { transform: rotate(180deg); }
+  .fly-windows :global(.ind-layout.browser-collapsed > :is(.ind-tabs, section, .ind-research)) { display: none; }
   /* industryWnd's browser tabs: one browser at a time under them; the job's view stays */
   .fly-windows :global(.ind-tabs) { display: flex; height: 26px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin: 6px 0; }
   .fly-windows :global(.ind-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;

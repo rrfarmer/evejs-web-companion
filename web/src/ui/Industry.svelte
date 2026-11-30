@@ -76,7 +76,9 @@
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
 
-  let { store, flow, showAgents }: { store: ClientStore; flow: AppFlow; showAgents?: () => void } = $props();
+  // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
+  // 550 and its height locked, or back to industryWndExpandedHeight.
+  let { store, flow, showAgents, onBrowserCollapse }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; onBrowserCollapse?: (collapsed: boolean) => void } = $props();
 
   // svelte-ignore state_referenced_locally
   const industry = store.industry;
@@ -750,6 +752,24 @@
   const viewCollapsedKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industryWndIsViewCollapsed`);
   let viewCollapsed = $state(false);
   $effect(() => { const key = viewCollapsedKey; try { viewCollapsed = localStorage.getItem(key) === "1"; } catch { /* expanded */ } });
+  // industryWnd ExpandBrowser / CollapseBrowser (290 to 325): expandBottomBtn (arrowDown, 7 in 16, at the browser's top
+  // right, 2 in and 3 up; turned up while it shows) hides the tabs and the browser - the window then 550 high and its height
+  // locked - or shows them (a tab selected where none was), kept as industryWndIsBrowserCollapsed; the view's arrow is
+  // hidden while the browser is collapsed and this one while the view is.
+  const browserCollapsedKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industryWndIsBrowserCollapsed`);
+  let browserCollapsed = $state(false);
+  $effect(() => {
+    const key = browserCollapsedKey;
+    let kept = false;
+    try { kept = localStorage.getItem(key) === "1"; } catch { /* expanded */ }
+    browserCollapsed = kept;
+    if (kept && retail) untrack(() => onBrowserCollapse?.(true));
+  });
+  function setBrowserCollapsed(collapsed: boolean): void {
+    browserCollapsed = collapsed;
+    try { localStorage.setItem(browserCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
+    onBrowserCollapse?.(collapsed);
+  }
   function setViewCollapsed(collapsed: boolean): void {
     viewCollapsed = collapsed;
     try { localStorage.setItem(viewCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
@@ -2141,8 +2161,8 @@
 </section>
 
 {#if $industry.loaded}
-  <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} data-tab={retail ? browserTab : undefined}>
-  {#if retail}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
+  <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} class:browser-collapsed={retail && browserCollapsed} data-tab={retail ? browserTab : undefined}>
+  {#if retail && !browserCollapsed}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
          Research - one browser shown at a time; the job's view (Start a job) stays above them -->
@@ -2517,6 +2537,7 @@
           onclick={confirmInstall}>{industryWord("UI/Industry/Start") || "Start"}</button>
       {/if}
     </div>
+    {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label="" onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
     <nav class="ind-tabs">
       {#each INDUSTRY_TABS as t (t.id)}
         <button type="button" class:active={browserTab === t.id} data-ui-pointer={INDUSTRY_TAB_POINTERS[t.id]} onclick={() => (browserTab = t.id)}>{industryWord(t.label) || t.own}</button>

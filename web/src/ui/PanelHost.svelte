@@ -143,6 +143,7 @@
     onShowPlexOffers,
     reprocessingInput,
     onReprocessingInputTaken,
+    onIndustryBrowserCollapse,
     characterSheetExpanded,
     onCharacterSheetExpansionChange,
     upwellLpIssuer = null,
@@ -211,6 +212,7 @@
     onReprocess?: (itemIDs: readonly number[]) => void;
     reprocessingInput?: readonly number[] | null;
     onReprocessingInputTaken?: () => void;
+    onIndustryBrowserCollapse?: (collapsed: boolean) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -269,7 +271,7 @@
 {:else if tab === "provisioning"}
   <ProvisioningPanel {store} {flow} />
 {:else if tab === "industry"}
-  <Industry {store} {flow} showAgents={onOpen ? () => onOpen?.("agents") : undefined} />
+  <Industry {store} {flow} showAgents={onOpen ? () => onOpen?.("agents") : undefined} onBrowserCollapse={onIndustryBrowserCollapse} />
 {:else if tab === "academyShips"}
   <AcademyShips {store} {flow} openShipTree={onOpen ? () => { shipTreeSelection(flow).set(AIR_FACTION); onOpen?.("shipTree"); } : undefined} />
 {:else if tab === "shipTree"}
