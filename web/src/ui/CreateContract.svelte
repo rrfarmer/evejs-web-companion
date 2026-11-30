@@ -811,8 +811,39 @@
     }
   }
 
+  /**
+   * FinishStep (createContractWnd.py 1230 to 1248) on the first step: a type other than the last pass's - not on the
+   * window's first pass (its 'first' flag), so a copy or items it opened with stay - runs ResetWizard (1526 to 1534):
+   * the items, requested items, start and end stations and every later field cleared; the first step's own fields
+   * (type, availability, name) are set again from the form.
+   */
+  let lastPassType: number | null = null;
+  function resetWizard(): void {
+    chosen = new Set();
+    reqItems = new Map();
+    requestItems = false;
+    startStation = here ?? 0;
+    endStation = null;
+    shipToText = "";
+    shipToChoices = null;
+    shipToNone = "";
+    price = "0";
+    reward = "0";
+    collateral = "0";
+    description = "";
+    duration = "1";
+    copiedExpire = null;
+  }
+  /** OnCancel (1520 to 1523): ConAreYouSureYouWantToCancel (YESNO, Yes suppressible), then the window closed. */
+  async function cancel(): Promise<void> {
+    if (await flow.askClientDialogWith("ConAreYouSureYouWantToCancel", {}, "Are you sure you want to cancel?", true).catch(() => false)) onClose?.();
+  }
   async function next(): Promise<void> {
     if (busy) return;
+    if (page === 0) {
+      if (lastPassType !== null && type !== lastPassType) resetWizard();
+      lastPassType = type;
+    }
     if (page === 3) {
       busy = true;
       try { await finish(); } catch (cause) { info(cause instanceof Error ? cause.message : String(cause)); } finally { busy = false; }
@@ -1090,7 +1121,7 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
     </div>
   {/if}
   <footer class="cc-buttons">
-    <button type="button" data-create-contract-button="cancel" onclick={() => onClose?.()}>{word(WORD.cancel, "Cancel")}</button>
+    <button type="button" data-create-contract-button="cancel" onclick={() => void cancel()}>{word(WORD.cancel, "Cancel")}</button>
     {#if page > 0}
       <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
     {/if}
