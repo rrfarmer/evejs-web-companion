@@ -84,6 +84,7 @@
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DRAG_MIME, decodeDrag, carriesOurPayload } from "./dragDrop.ts";
+  import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
   // 550 and its height locked, or back to industryWndExpandedHeight.
@@ -1965,6 +1966,17 @@
       } });
     }
     return facilityMenu;
+  }
+  /**
+   * FacilityEntry.GetDragData (facilityEntry.py 168 to 171): a ListSurroundingsBtn node of the facility - its typeID,
+   * itemID and name - which a chat or note takes as the location's showinfo link; the page's link drag.
+   */
+  function dragFacility(event: DragEvent, facilityID: number, typeID: number): void {
+    if (!event.dataTransfer) return;
+    const text = facilityName(facilityID);
+    event.dataTransfer.setData(LINK_DRAG_TYPE, JSON.stringify({ url: `showinfo:${typeID}//${facilityID}`, text }));
+    event.dataTransfer.setData("text/plain", text);
+    event.dataTransfer.effectAllowed = "copy";
   }
   function openFacilityMenu(event: MouseEvent, facilityID: number): void {
     event.preventDefault();
@@ -4037,7 +4049,7 @@
           {#each shownFacilities as f (f.facilityID)}
             {@const sec = securityBySystem.get(f.solarSystemID)}
             {@const jumps = f.solarSystemID === facilityOrigin ? 0 : facilitySystems?.get(f.solarSystemID)?.jumps}
-            <tr class:ind-sel={startingBlueprint !== null && chosenFacilityID === f.facilityID} data-facility-row={f.facilityID} onclick={() => chooseFacility(f.facilityID)} oncontextmenu={(event) => openFacilityMenu(event, f.facilityID)}>
+            <tr class:ind-sel={startingBlueprint !== null && chosenFacilityID === f.facilityID} data-facility-row={f.facilityID} draggable="true" ondragstart={(event) => dragFacility(event, f.facilityID, f.typeID)} onclick={() => chooseFacility(f.facilityID)} oncontextmenu={(event) => openFacilityMenu(event, f.facilityID)}>
               <td class="r">
                 {#if jumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
