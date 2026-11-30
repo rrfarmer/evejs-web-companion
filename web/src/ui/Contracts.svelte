@@ -1577,6 +1577,51 @@
     return lines;
   }
   /**
+   * ContractEntrySmall.LoadTooltipPanel (contractentry.py 282 to 355), My Contracts' rows: ContractTypeWithType; the
+   * title as IssuerDescriptionWithDescription where it has one; ContractLocation of the start system with CurrentStation,
+   * CurrentSystem, OneJumpAway, NumJumpsAway or NoGateToGateRoute (none known, MenuLocation in bold); PrivateContract in
+   * bold where it has an assignee; then for an item exchange or auction its items as the search rows' tooltip lists them.
+   */
+  const MINE_TIP_WORDS = ["UI/Generic/CurrentStation", "UI/Generic/CurrentSystem", "UI/Contracts/OneJumpAway", "UI/Contracts/ContractEntry/NumJumpsAway",
+    "UI/Contracts/ContractEntry/MenuLocation", "UI/Contracts/ContractEntry/PrivateContract"];
+  $effect(() => { flow.requestWords(MINE_TIP_WORDS); });
+  let mineTip = $state<{ row: ContractRow; x: number; y: number } | null>(null);
+  function showMineTip(e: MouseEvent, row: ContractRow): void {
+    if (hereSystem !== null && row.startSolarSystemID > 0 && row.startSolarSystemID !== hereSystem) flow.requestAutopilotJumps(hereSystem, [row.startSolarSystemID]);
+    mineTip = { row, x: e.clientX, y: e.clientY };
+  }
+  function mineTipLines(c: ContractRow): { text: string; bold?: boolean; indent?: boolean }[] {
+    const lines: { text: string; bold?: boolean; indent?: boolean }[] = [
+      { text: titleWord("UI/Contracts/ContractEntry/ContractTypeWithType", { contractType: clientTypeText(c.type) }) || `Contract Type: ${clientTypeText(c.type)}` },
+    ];
+    if (c.title) lines.push({ text: titleWord("UI/Contracts/ContractEntry/IssuerDescriptionWithDescription", { description: c.title }) || `Description: ${c.title}` });
+    let jumps: string | null = null;
+    if (c.startSolarSystemID > 0) {
+      const n = hereSystem === null ? undefined : c.startSolarSystemID === hereSystem ? 0 : $names.autopilotJumps[`${hereSystem}:${c.startSolarSystemID}`];
+      if (hereStation !== null && c.startStationID === hereStation) jumps = listWord("UI/Generic/CurrentStation", "Current Station");
+      else if (c.startSolarSystemID === hereSystem) jumps = listWord("UI/Generic/CurrentSystem", "Current System");
+      else if (n === 1) jumps = listWord("UI/Contracts/OneJumpAway", "1 jump away");
+      else if (typeof n === "number") jumps = titleWord("UI/Contracts/ContractEntry/NumJumpsAway", { numJumps: n }) || `${n} jumps away`;
+      else if (n === null) jumps = listWord("UI/Generic/NoGateToGateRoute", "No gate-to-gate route");
+    }
+    lines.push(jumps ? { text: titleWord("UI/Contracts/ContractEntry/ContractLocation", { location: c.startSolarSystemID, numJumpsInfo: jumps }) || `Location: ${systemName(c.startSolarSystemID)} (${jumps})` }
+      : { text: listWord("UI/Contracts/ContractEntry/MenuLocation", "Location"), bold: true });
+    if ((c.assigneeID ?? 0) > 0) lines.push({ text: listWord("UI/Contracts/ContractEntry/PrivateContract", "Private Contract"), bold: true });
+    const items = c.items ?? [];
+    if ((c.type === 1 || c.type === 2) && items.length > 0) {
+      const named = (i: ContractItemRow) => `${itemName(i.typeID)} x ${Math.max(1, i.quantity).toLocaleString("en-US")}`;
+      const given = items.filter((i) => i.inCrate).map(named), asked = items.filter((i) => !i.inCrate).map(named);
+      const more = listWord("UI/Common/MoreWithTrailing", "More...");
+      if (given.length >= 2) given.push(more);
+      if (asked.length >= 2) asked.push(more);
+      if (given.length) { lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsWithItemList", { itemsString: "" }) || "Items:" }); for (const t of given) lines.push({ text: t, indent: true }); }
+      else lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsWithItemList", { itemsString: listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") }) || "Items: (None)" });
+      if (asked.length) { lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsRequiredWithItemList", { reqItemsString: "" }) || "Items required:" }); for (const t of asked) lines.push({ text: t, indent: true }); }
+      if (given.length >= 2 || asked.length >= 2) lines.push({ text: listWord("UI/Contracts/ContractEntry/OpenForItems", "Open the contract for the full list of items.") });
+    }
+    return lines;
+  }
+  /**
    * ContractEntrySearch.GetLocationText (contractentry.py 515 to 523): the start system's security dot
    * (contracts.GetSystemSecurityDot: a bullet in get_security_status_color of the system's status) and its name, a red
    * ' <!> ' after a structure's (not a station's) start, and where the contract starts in another region than the
@@ -3285,7 +3330,7 @@
         </tr></thead>
         <tbody>
           {#each shownMyRows as row (row.contractID)}
-            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} draggable="true" ondragstart={(e) => dragContracts(e, row.contractID, shownMyRows.map((r) => ({ contract: r, items: r.items ?? [] })), selectedMine)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => viewByDoubleClick(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
+            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} draggable="true" ondragstart={(e) => dragContracts(e, row.contractID, shownMyRows.map((r) => ({ contract: r, items: r.items ?? [] })), selectedMine)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => viewByDoubleClick(row.contractID)} onmouseenter={(e) => showMineTip(e, row)} onmouseleave={() => { mineTip = null; }} oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
@@ -3301,6 +3346,12 @@
           {/each}
         </tbody>
       </table>
+      {#if mineTip}
+        {@const tip = mineTip}
+        <div data-contract-mine-tip role="tooltip" style="position: fixed; left: {tip.x + 14}px; top: {tip.y + 14}px; z-index: 60; width: 250px; padding: 6px 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15); font-size: 12px; pointer-events: none">
+          {#each mineTipLines(tip.row) as line, i (i)}<div style="font-weight: {line.bold ? 'bold' : 'normal'}; padding-left: {line.indent ? 10 : 0}px">{line.text}</div>{/each}
+        </div>
+      {/if}
     </div>
   {:else}
     <nav class="tabs">
