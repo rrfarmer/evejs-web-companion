@@ -520,8 +520,8 @@
    * (SetCollateralToEstPrice), Expiration, Days To Complete (intonly 1 to 365, settings.char.ui contracts_duration_3, one
    * at first) and Description (Optional); a line; the courier hint (UpdateCourierHint, each second): the autopilot jumps
    * from the start to the end (CourierHintNoJumps / OneJump / ManyJumps with the reward per jump, none where
-   * unreachable), CourierHintIskM3 (the reward per m³ of the items' volume) and GetRouteSecurityWarning (routeWarning). Not here: a
-   * dragged location and the plastic wrap's end station (GetEndStationIDForCourierWrapID).
+   * unreachable), CourierHintIskM3 (the reward per m³ of the items' volume) and GetRouteSecurityWarning (routeWarning);
+   * a dragged location (dropShipTo) and a plastic wrap's end station (GetEndStationIDForCourierWrapID).
    */
   let shipToText = $state("");
   let endStation = $state.raw<{ id: number; name: string; solarSystemID: number | null } | null>(null);
@@ -534,6 +534,22 @@
     duration = String(Number(localStorage.getItem(`${settingPrefix}duration_3`) ?? 1) || 1);
     const station = startStation;
     void flow.dockableSolarSystem(station).then((id) => { if (station === startStation) startSystem = id; });
+  });
+  /**
+   * BuildPage2_AddCourierOptions (504 to 510): no end station yet and one item picked that is a plastic wrap
+   * (typePlasticWrap 3468) - a courier package taken on - its contract's end station (GetEndStationIDForCourierWrapID)
+   * becomes the end, then SearchStation(endStation) shows it in Ship To.
+   */
+  $effect(() => {
+    if (page !== 2 || type !== 3 || endStation || chosenItems.length !== 1 || chosenItems[0]!.typeID !== 3468) return;
+    const wrapID = chosenItems[0]!.itemID;
+    void flow.courierWrapEndStation(wrapID).then(async (stationID) => {
+      if (!stationID || endStation || page !== 2 || chosenItems[0]?.itemID !== wrapID) return;
+      await flow.resolveNamesNow([{ kind: "evelocation", id: stationID }]).catch(() => {});
+      const solarSystemID = await flow.dockableSolarSystem(stationID).catch(() => null);
+      if (endStation) return;
+      pickShipTo({ id: stationID, name: nameOf("evelocation", stationID, String(stationID)), solarSystemID });
+    }).catch(() => {});
   });
   async function searchShipTo(): Promise<boolean> {
     const text = shipToText.trim();

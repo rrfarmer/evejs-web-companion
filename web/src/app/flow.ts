@@ -6173,6 +6173,12 @@ export interface AppFlow {
    * iterates (ascending). Null where the map could not be read.
    */
   courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null>;
+  /**
+   * contracts.GetEndStationIDForCourierWrapID(itemID): the courier contract the plastic wrap belongs to
+   * (contractProxy.GetCourierContractFromItemID) and that contract's end station (GetContract(contractID, force=True));
+   * null where the wrap is in no contract.
+   */
+  courierWrapEndStation(itemID: number): Promise<number | null>;
   /** The autopilot's settings as the pilot has set them: only what has been set is there (nav/autopilotSettings.ts). */
   autopilotSettings(): StoredAutopilotSettings;
   /**
@@ -35176,6 +35182,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .catch(() => {});
   }
 
+  async function courierWrapEndStation(itemID: number): Promise<number | null> {
+    const info = await bridgeAsk("contractProxy", "GetCourierContractFromItemID", [itemID]);
+    const contractID = Number(unwrapLong(readRowField(info, "contractID") as JsonValue) ?? 0) || 0;
+    if (!(contractID > 0)) return null;
+    const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions));
+    const endStationID = detail?.contract.endStationID ?? 0;
+    return endStationID > 0 ? endStationID : null;
+  }
+
   async function courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null> {
     const graph = await loadRouteGraph().catch(() => null);
     if (!graph) return null;
@@ -45269,6 +45284,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requestSystemSecurity,
     requestAutopilotJumps,
     courierRouteSecurity,
+    courierWrapEndStation,
     autopilotSettings,
     routeSettings: routeSettingsView,
     setAutopilotRouteType: (routeType) => changeAutopilotSettings((stored) => withRouteType(stored, routeType)),
