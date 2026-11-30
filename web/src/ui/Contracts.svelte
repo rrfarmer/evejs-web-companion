@@ -973,7 +973,9 @@
     const scope = locationScope;
     const stationID = hereStation;
     const systemID = hereSystem;
-    const endLocationID = courier && advanced ? dropoff?.id ?? null : null;
+    // DoSearch 1166 to 1174: fltDropOffID is kept while the name is edited (only a reset clears it), and sent while the
+    // field has a name.
+    const endLocationID = courier && advanced && dropoffText.trim() ? dropoff?.id ?? null : null;
     const searchAvailability = advanced ? availability : CONTRACT_AVAILABILITY.public;
     const usedCategory = advanced && !courier ? category : null;
     const itemGroupID = usedCategory && Number.isSafeInteger(groupID) && groupID > 0 ? groupID : null;
@@ -3230,8 +3232,9 @@
     <div class="con-search">
       <form class="con-search-left" onsubmit={(event) => {
         event.preventDefault();
+        // DoSearch reads the drop-off as it stands (fltDropOffID while the field has a name) and parses nothing; only the
+        // field's own Return (OnDropOffReturn) looks the name up first.
         if (startPicker) void lookupPlace("start");
-        else if (courier && advanced && dropoffText.trim() && dropoff?.name !== dropoffText) void lookupPlace("end", true);
         else search(searchedType);
       }}>
         <div class="con-toggle">
@@ -3325,7 +3328,7 @@
           <div class="con-place-search con-dropoff">
             <input type="search" aria-label={titleWord(SEARCH_WORDS.dropoffFilter) || "Drop Off Location"}
               placeholder={titleWord(SEARCH_WORDS.dropoffFilter) || "Drop Off Location"} bind:value={dropoffText}
-              oninput={() => { dropoff = null; clearPlaceLookup(); }}
+              oninput={() => { if (!dropoffText.trim()) dropoff = null; clearPlaceLookup(); }}
               onkeydown={(event) => {
                 if (event.key === "Enter" && dropoffText.trim()) {
                   event.preventDefault();
