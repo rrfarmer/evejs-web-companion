@@ -180,7 +180,37 @@
   const stationOptions = $derived(([...(stations ?? [])]
     .map((row) => ({ id: row.stationID, name: nameOf("evelocation", row.stationID, String(row.stationID)), count: row.stationID === here ? row.itemCount - 1 : row.itemCount }))
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))));
-  const shownItems = $derived((items ?? []).filter((item) => item.itemID !== shipID));
+  /**
+   * The items scroll's order (scroll id 'itemsScroll', settings.user.ui scrollsortby): unsorted until a header is
+   * clicked, then by that column's text (Type the name, Qty the stack size, Volume, Details) lowercased, read as a
+   * number where it is one; the same header again reverses it. GetItemNodeSortValue (createContractWnd.py 1723 to
+   * 1728) keys a checked row (sortDirection, value) and the others (not sortDirection, value), so the checked rows
+   * come first either way.
+   */
+  const ITEM_SORT_KEY = `evejs.user.${store.session.get().accountID ?? 0}.scrollsortby.itemsScroll`;
+  const ITEM_COLUMNS = [WORD.type, WORD.qty, WORD.volume, WORD.details] as const;
+  const ITEM_HEADERS: readonly (readonly [string, string])[] = [[WORD.type, "Type"], [WORD.qty, "Qty"], [WORD.volume, "Volume"], [WORD.details, "Details"]];
+  let itemSort = $state<{ by: string; reversed: boolean } | null>((() => {
+    try { const v = JSON.parse(localStorage.getItem(ITEM_SORT_KEY) ?? "null"); return v && typeof v.by === "string" ? { by: v.by, reversed: v.reversed === true } : null; } catch { return null; }
+  })());
+  function sortItemsBy(column: string): void {
+    itemSort = { by: column, reversed: itemSort?.by === column ? !itemSort.reversed : false };
+    try { localStorage.setItem(ITEM_SORT_KEY, JSON.stringify(itemSort)); } catch { /* kept for the window */ }
+  }
+  function itemSortValue(item: PickItem, column: string): string | number {
+    if (column === WORD.qty) return item.stacksize;
+    if (column === WORD.volume) return item.volume ?? 0;
+    if (column === WORD.details) return itemDetails(item).toLowerCase();
+    return nameOf("type", item.typeID, String(item.typeID)).toLowerCase();
+  }
+  const unsortedItems = $derived((items ?? []).filter((item) => item.itemID !== shipID));
+  const shownItems = $derived.by(() => {
+    const sort = itemSort;
+    if (!sort || !ITEM_COLUMNS.includes(sort.by as (typeof ITEM_COLUMNS)[number])) return unsortedItems;
+    const cmp = (a: string | number, b: string | number) => typeof a === typeof b ? (a < b ? -1 : a > b ? 1 : 0) : typeof a === "number" ? -1 : 1;
+    const ordered = [...unsortedItems].sort((a, b) => cmp(itemSortValue(a, sort.by), itemSortValue(b, sort.by)) * (sort.reversed ? -1 : 1));
+    return [...ordered.filter((item) => chosen.has(item.itemID)), ...ordered.filter((item) => !chosen.has(item.itemID))];
+  });
   const chosenItems = $derived(shownItems.filter((item) => chosen.has(item.itemID)));
   const chosenVolume = $derived(chosenItems.reduce((sum, item) => sum + (item.volume ?? 0), 0));
   function itemDetails(item: PickItem): string {
@@ -753,7 +783,9 @@
           <th>{#if shownItems.length}<input type="checkbox" data-create-contract-select-all checked={shownItems.length > 0 && chosenItems.length === shownItems.length}
             title={chosenItems.length === shownItems.length ? word(WORD.deselectAll, "Deselect All") : word(WORD.selectAll, "Select All")}
             onchange={(event) => { chosen = event.currentTarget.checked ? new Set(shownItems.map((item) => item.itemID)) : new Set(); }} />{/if}</th>
-          <th>{word(WORD.type, "Type")}</th><th>{word(WORD.qty, "Qty")}</th><th>{word(WORD.volume, "Volume")}</th><th>{word(WORD.details, "Details")}</th>
+          {#each ITEM_HEADERS as [column, own] (column)}
+            <th data-create-contract-sort={column} style="cursor: pointer" onclick={() => sortItemsBy(column)}>{word(column, own)}{itemSort?.by === column ? (itemSort?.reversed ? " ▲" : " ▼") : ""}</th>
+          {/each}
         </tr></thead>
         <tbody>
           {#each shownItems as item (item.itemID)}
