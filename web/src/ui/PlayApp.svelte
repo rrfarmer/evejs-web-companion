@@ -6175,6 +6175,10 @@
   /* OutcomeContainer's probabilityLabel: EveHeaderSmall under the outcome's name, its tooltip the ProbabilityTooltipPanel. */
   .fly-windows :global(.ind-cv-outcome .cap .prob) { display: block; font-size: 11px; font-style: normal; color: rgba(255, 255, 255, 0.75); cursor: default; pointer-events: auto; }
   .fly-windows :global(.ind-cv-outcome .pic) { left: 131.5px; top: 69px; width: 64px; height: 64px; }
+  /* OutcomeItemContainer's previewCont (PreviewContainer, TOALL) for a manufactured ship over the item area; the quantity at 86. */
+  .fly-windows :global(.ind-cv-outcome .preview3d) { position: absolute; left: 63px; top: 5px; width: 201px; height: 192px; overflow: hidden; }
+  .fly-windows :global(.ind-cv-outcome .preview3d > *) { width: 100%; height: 100%; }
+  .fly-windows :global(.ind-cv-outcome .qty.preview) { top: calc(50% + 86px - 9px); }
   /* OutcomeItemContainer's OmegaCloneOverlayIcon over the item area: its Frame (Omega_Overlay_1_64) at 0.7, 1.0 on hover;
      for an alpha the omega icon on black at 0.75 fades in on hover. The frame drawn as a border image (16 px corners). */
   .fly-windows :global(.ind-cv-outcome .omega) { position: absolute; left: 63px; top: 5px; width: 201px; height: 192px; box-sizing: border-box; pointer-events: none; z-index: 2;

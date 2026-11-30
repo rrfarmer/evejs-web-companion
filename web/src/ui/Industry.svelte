@@ -56,6 +56,7 @@
   // to a name-derived tile whenever the icon cache has no entry (or no cache).
   import { formatIsk } from "./isk.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import ShipInfoPreview from "./ShipInfoPreview.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -1503,6 +1504,21 @@
    * shows the left and right probability gradients (160 x 64 at most, white at 0.5 alpha to 0 toward the middle -
    * the right one mirrored - tinted in GetJobColor, probability x 160 wide).
    */
+  // OutcomeItemContainer.UpdateState (126 to 146): a manufacturing job's IsPreviewable product in a PreviewContainer
+  // (PreviewType) over the whole item in place of its icon, the item background hidden and the quantity at 86. Here a
+  // ship product (categoryShip 6) in ShipInfoPreview; not here: the other preview categories and groups, apparel, SKINs.
+  const outcomeCategoryRead = new Map<number, number | null>();
+  let outcomeCategoryRev = $state(0);
+  const outcomePreviewShip = $derived.by(() => {
+    void outcomeCategoryRev;
+    const typeID = outcome?.typeID ?? null;
+    if (typeID === null || chosenActivity !== "manufacturing") return null;
+    if (!outcomeCategoryRead.has(typeID)) {
+      outcomeCategoryRead.set(typeID, null);
+      void flow.typeFacts([typeID]).then((m) => { outcomeCategoryRead.set(typeID, m?.get(typeID)?.categoryID ?? null); outcomeCategoryRev += 1; }).catch(() => {});
+    }
+    return outcomeCategoryRead.get(typeID) === 6 ? typeID : null;
+  });
   const outcomeOmegaRead = new Map<number, boolean | null>();
   let outcomeOmegaRev = $state(0);
   const outcomeOmega = $derived.by(() => {
@@ -2243,7 +2259,7 @@
             <span class="combo">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : ""}</span></div>
           <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
-            <span class="itembg"></span><span class="itemcolor"></span>
+            {#if outcomePreviewShip === null}<span class="itembg"></span>{/if}<span class="itemcolor"></span>
             <!-- OutcomeItemContainer.omegaIcon (OmegaCloneOverlayIcon, UI_DISABLED): a product restricted for an alpha clone
                  (is_restricted_for_alpha), not for a research - the Omega_Overlay_1_64 frame at 0.7, 1.0 while the outcome is
                  hovered; for an alpha pilot the omega icon (40 px on black at 0.75) shows on hover too. -->
@@ -2274,7 +2290,8 @@
               <span class="probgrad left" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
               <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
             {/if}
-            {#if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
+            {#if outcomePreviewShip !== null}{#key outcomePreviewShip}<div class="preview3d" role="group" data-job-outcome data-outcome-preview onmouseenter={(e) => openOutcomeTip(e)} onmouseleave={() => (outcomeTip = null)} oncontextmenu={(e) => void openOutcomeMenu(e)}><ShipInfoPreview typeID={outcomePreviewShip} factionID={null} active expanded /></div>{/key}
+            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
             {#if outcomeTip && outcome?.typeID != null}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
                 {#if chosenActivity === "invention" && productChoices.length > 1}
@@ -2296,7 +2313,7 @@
               <button type="button" class="pick" title={industryWord("UI/Industry/SelectOutcome") || "Select outcome"} disabled={busy}
                 onclick={() => (viewPanel = viewPanel === "outcome" ? null : "outcome")}></button>
             {/if}
-            <b class="qty">{outcome?.amount ?? ""}</b>
+            <b class="qty" class:preview={outcomePreviewShip !== null}>{outcome?.amount ?? ""}</b>
             {#if outcome?.copy}
               <div class="copyinfo">
                 <span>ME {outcome.copy.me}%</span><span><small>{industryWord("UI/Industry/Runs") || "Runs"}</small>{outcome.copy.runs}</span><span>TE {outcome.copy.te}%</span>
