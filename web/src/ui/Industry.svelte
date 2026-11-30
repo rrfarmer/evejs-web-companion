@@ -1505,9 +1505,13 @@
    * the right one mirrored - tinted in GetJobColor, probability x 160 wide).
    */
   // OutcomeItemContainer.UpdateState (126 to 146): a manufacturing job's IsPreviewable product in a PreviewContainer
-  // (PreviewType) over the whole item in place of its icon, the item background hidden and the quantity at 86. Here a
-  // ship product (categoryShip 6) in ShipInfoPreview; not here: the other preview categories and groups, apparel, SKINs.
-  const outcomeCategoryRead = new Map<number, number | null>();
+  // (PreviewType) over the whole item in place of its icon, the item background hidden and the quantity at 86. Here in
+  // ShipInfoPreview (typeModel of the product).
+  // eveCfg.IsPreviewable's const.previewCategories (drone 18, ship 6, starbase 23, station 3, sovereignty structure 40,
+  // deployable 22, apparel 30, fighter 87, structure 65) and previewGroups (stargate 44, freight 649, secure 340 and audit
+  // log 448 containers, cargo container 12); not the turret module and SKIN groups, nor the graphic check.
+  const PREVIEW_CATEGORIES = new Set([18, 6, 23, 3, 40, 22, 30, 87, 65]), PREVIEW_GROUPS = new Set([44, 649, 340, 12, 448]);
+  const outcomeCategoryRead = new Map<number, boolean | null>();
   let outcomeCategoryRev = $state(0);
   const outcomePreviewShip = $derived.by(() => {
     void outcomeCategoryRev;
@@ -1515,9 +1519,9 @@
     if (typeID === null || chosenActivity !== "manufacturing") return null;
     if (!outcomeCategoryRead.has(typeID)) {
       outcomeCategoryRead.set(typeID, null);
-      void flow.typeFacts([typeID]).then((m) => { outcomeCategoryRead.set(typeID, m?.get(typeID)?.categoryID ?? null); outcomeCategoryRev += 1; }).catch(() => {});
+      void flow.typeFacts([typeID]).then((m) => { { const t = m?.get(typeID); outcomeCategoryRead.set(typeID, !!t && (PREVIEW_CATEGORIES.has(t.categoryID ?? -1) || PREVIEW_GROUPS.has(t.groupID ?? -1))); } outcomeCategoryRev += 1; }).catch(() => {});
     }
-    return outcomeCategoryRead.get(typeID) === 6 ? typeID : null;
+    return outcomeCategoryRead.get(typeID) === true ? typeID : null;
   });
   const outcomeOmegaRead = new Map<number, boolean | null>();
   let outcomeOmegaRev = $state(0);
