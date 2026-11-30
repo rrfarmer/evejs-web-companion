@@ -1,0 +1,37 @@
+{
+  "description": "Industry Manager plugin: the window opens from the Plugins menu, reads the pilot's own blueprint, and a plan saved for it lives in the plugin's own backend: it is still there after the page is reloaded, and it is deleted once marked done.",
+  "recipe": "ship-provision",
+  "watch": { "pilot": "e2eprov" },
+  "setup": [
+    { "login": { "user": "e2eprovobs", "name": "Provision Observer" }, "note": "the held session: never a pilot the web client flies" },
+    "webUp",
+    { "webLogin": "e2eprov" },
+    { "webClick": { "role": "button", "name": "▶ ALL", "index": 0 } },
+    { "webClick": { "role": "button", "name": "Go to first pilot" } },
+    { "wait": 8, "note": "drone recovery checks a pilot that has just signed in" },
+    { "pilotSlash": "/createitem Rifter Blueprint 1", "user": "e2eprov" },
+    { "webClick": { "role": "button", "name": "Plugins", "exact": false, "index": 0 } },
+    { "webClick": { "role": "menuitem", "name": "Industry Manager" } },
+    { "webExpect": { "role": "list", "name": "Your blueprints" }, "text": "Rifter", "timeout": 30 },
+    { "webClick": { "role": "button", "name": "Rifter Blueprint Rifter Original 0/0 - Provision Pilot" } },
+    { "webFill": { "role": "textbox", "name": "Note" }, "value": "gridcheck" },
+    { "webClick": { "role": "button", "name": "Save plan" } },
+    { "webExpect": { "role": "tab", "name": "Plans 1" }, "count": 1 },
+    { "webOpen": "/", "note": "a reload: the plan must come back from the plugin's backend" },
+    { "webClick": { "role": "button", "name": "Industry Manager", "index": 0 } },
+    { "webClick": { "role": "tab", "name": "Plans 1" }, "timeout": 30 },
+    { "webExpect": { "role": "complementary", "name": "Plans and blueprints" }, "text": "Rifter" },
+    { "webShot": "the saved plan after a reload" },
+    { "webClick": { "role": "button", "name": "Rifter", "exact": false, "within": { "role": "complementary", "name": "Plans and blueprints" } } },
+    { "webClick": { "role": "button", "name": "Mark done" } },
+    { "webClick": { "role": "button", "name": "Delete" } },
+    { "webExpect": { "role": "tab", "name": "Plans", "exact": true }, "count": 1, "note": "no plan left" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
+    { "match": "PILOT online=true", "note": "the pilot came online" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" },
+    { "match": "no WEB_ERROR what=response", "note": "no API call answered 5xx" }
+  ]
+}
