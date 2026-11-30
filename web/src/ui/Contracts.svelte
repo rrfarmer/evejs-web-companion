@@ -1239,8 +1239,8 @@
   /**
    * contractsDetailsWnd.ContractDetailsWindow.InsertItemList: for an item exchange the items handed over under
    * UI/Contracts/ContractsWindow/YouWillGet (BuyerWillGet for the issuer) in COL_GET 0xff00bb00, then those asked for
-   * under YouWillPay (BuyerWillPay) in COL_PAY 0xffcc2222; an auction's handed-over items alone under YouWillGet; a
-   * courier's under BorrowedItems. A list of one item that is not the asked-for one (forceList) is drawn alone: the
+   * under YouWillPay (BuyerWillPay) in COL_PAY 0xffcc2222; an auction's handed-over items alone under YouWillGet; a loan's
+   * under BorrowedItems; a courier's none. A list of one item that is not the asked-for one (forceList) is drawn alone: the
    * 64 px icon, NameXQuantity, CategoryAndGroup and its details; else a scroll of Name, Qty (ItemQuantityShort), Type
    * (the group), Category, Details - the asked-for list only Name, Qty and Type. A blueprint's details are
    * UI/VirtualGoodsStore/BlueprintCopy (runs, ME, TE) or OriginalBlueprint (ME, TE), or ContractsService/BlueprintCopy /
@@ -1292,12 +1292,15 @@
     const mine = c.issuerID === ($station.online?.characterID ?? -1);
     const get = { label: mine ? "UI/Contracts/ContractsWindow/BuyerWillGet" : "UI/Contracts/ContractsWindow/YouWillGet", own: mine ? "Buyer will get" : "You will get", color: "#00bb00" };
     const pay = { label: mine ? "UI/Contracts/ContractsWindow/BuyerWillPay" : "UI/Contracts/ContractsWindow/YouWillPay", own: mine ? "Buyer will pay" : "You will pay", color: "#cc2222" };
-    const lists = c.type === 3
-      ? [{ title: listWord("UI/Contracts/ContractsWindow/BorrowedItems", "Borrowed items"), color: null, inCrate: true, forceList: false }]
+    // Init's courier branch (253 to 330) inserts no item list - BorrowedItems is the loan's (364, conTypeLoan 4).
+    const lists = c.type === 3 ? []
+      : c.type === 4
+      ? [{ title: listWord("UI/Contracts/ContractsWindow/BorrowedItems", "Borrowed items"), color: null, inCrate: true, forceList: false, fixedSize: true }]
       : c.type === 2
-        ? [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false }]
-        : [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false },
-          { title: listWord(pay.label, pay.own), color: pay.color, inCrate: false, forceList: true }];
+        ? [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false, fixedSize: false }]
+        // An exchange asking for items draws its get list in a 100 px scroll (fixedSize, 235 to 240).
+        : [{ title: listWord(get.label, get.own), color: get.color, inCrate: true, forceList: false, fixedSize: detail.items.some((item) => !item.inCrate) },
+          { title: listWord(pay.label, pay.own), color: pay.color, inCrate: false, forceList: true, fixedSize: false }];
     // InsertItemList's order: each item with no parent, then the items whose parentID is its itemID; then any child
     // whose parent is not in the list. A child row is at sublevel 1 (Item entry: 16 px in, its label after a space).
     const ordered = (items: readonly ContractItemRow[]): { item: ContractItemRow; sublevel: number }[] => {
@@ -3721,7 +3724,7 @@
               </div>
             </div>
           {:else}
-            <div class="table-wrap overflow-x-auto">
+            <div class="table-wrap overflow-x-auto" data-contract-fixed={list.fixedSize ? "" : undefined} style:height={list.fixedSize ? "100px" : undefined} style:overflow-y={list.fixedSize ? "auto" : undefined}>
               <table class="guests reflow">
                 <thead>
                   <tr>
