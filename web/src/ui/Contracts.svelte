@@ -4056,6 +4056,10 @@
         </div>
       {/if}
     </div>
+    <!-- MyContractsPanel.Init (207 to 208): its ButtonGroup's Create Contract (contracts.OpenCreateContract) under the list. -->
+    {#if openCreateContract}
+      <p class="controls"><button type="button" data-contract-create="mine" style="min-width: 84px" onclick={() => openCreateContract?.()}>{titleWord("UI/Inventory/ItemActions/CreateContract") || "Create Contract"}</button></p>
+    {/if}
   {:else}
     <nav class="tabs">
       <!-- FIRST, and first on purpose: this is the list the summary line's
