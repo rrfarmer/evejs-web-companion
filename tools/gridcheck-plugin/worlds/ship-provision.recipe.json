@@ -1,0 +1,22 @@
+{
+  "description": "One pilot with every skill in Amamake, docked at the Brutor Tribe Bureau in an empty Vexor, and the founder of a player corporation. Its corporation library holds the fitting Gridcheck Bestower: a Bestower with Inertial Stabilizers I and five Expanded Cargohold I in the low slots and a 10MN Afterburner I in a mid slot. The personal hangar holds a packaged Bestower and exactly those modules. e2eprovobs holds the server session and flies nothing.",
+  "steps": [
+    "fresh",
+    { "login": { "user": "e2eprovobs", "name": "Provision Observer" } },
+    { "slash": "/tr me 60004603" },
+    { "login": { "user": "e2eprov", "name": "Provision Pilot" } },
+    { "slash": "/allskills" },
+    { "slash": "/setisk 5000000000" },
+    { "slash": "/tr me 60004603" },
+    { "loadout": { "ship": "Vexor" } },
+    { "slash": "/corpcreate Gridcheck Provisioners" },
+    { "corpFitting": { "name": "Gridcheck Bestower", "ship": "Bestower", "items": [
+      ["Inertial Stabilizers I", 11], ["Expanded Cargohold I", 12], ["Expanded Cargohold I", 13], ["Expanded Cargohold I", 14],
+      ["Expanded Cargohold I", 15], ["Expanded Cargohold I", 16], ["10MN Afterburner I", 19]
+    ] } },
+    { "slash": "/createitem Bestower 1" },
+    { "slash": "/createitem Inertial Stabilizers I 1" },
+    { "slash": "/createitem Expanded Cargohold I 5" },
+    { "slash": "/createitem 10MN Afterburner I 1" }
+  ]
+}

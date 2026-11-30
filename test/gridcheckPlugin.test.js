@@ -177,6 +177,12 @@ test("a step's mistakes are found when it is read", () => {
   assert.match(problems("shipHealth", { shipHealth: { armour: 0.4 } }), /armour: unknown key/);
   assert.match(problems("shipHealth", { shipHealth: { armor: 40 } }), /armor: a fraction/);
   assert.match(problems("shipHealth", { shipHealth: { hull: 0 } }), /does not destroy/);
+  const fit = { name: "Hauler", ship: "Bestower", items: [["Expanded Cargohold I", 11], ["10MN Afterburner I", 19, 1]] };
+  assert.strictEqual(problems("corpFitting", { corpFitting: fit }), "");
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, hull: "x" } }), /hull: unknown key/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [] } }), /corpFitting.items/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [["Expanded Cargohold I", 0]] } }), /items\[0\]/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, ship: "" } }), /hull's type name/);
 });
 
 test("goods the colony refuses are a refusal, and a pin must be one it knows", () => {

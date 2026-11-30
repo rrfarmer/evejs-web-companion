@@ -1,0 +1,30 @@
+{
+  "description": "Ready Fit: Provision Ship from the personal hangar. The pilot reviews its corporation's Gridcheck Bestower fitting, confirms the plan, and the page withdraws nothing (the hull is already in the hangar), assembles the Bestower, boards it and fits all seven modules one by one, then shows the fresh final review as COMPLETE.",
+  "recipe": "ship-provision",
+  "watch": { "pilot": "e2eprov" },
+  "setup": [
+    { "login": { "user": "e2eprovobs", "name": "Provision Observer" }, "note": "the held session: never a pilot the web client flies" },
+    "webUp",
+    { "webLogin": "e2eprov" },
+    { "webClick": { "role": "button", "name": "▶ ALL", "index": 0 } },
+    { "webClick": { "role": "button", "name": "Go to first pilot" } },
+    { "wait": 8, "note": "drone recovery checks a pilot that has just signed in" },
+    { "webClick": { "role": "button", "name": "Ready Fit", "exact": true } },
+    { "webClick": { "role": "button", "name": "Refresh sources" } },
+    { "webSelect": { "role": "combobox", "name": "Saved fitting" }, "option": "Gridcheck Bestower" },
+    { "webSelect": { "role": "combobox", "name": "Physical item source" }, "option": "Personal hangar" },
+    { "webClick": { "role": "button", "name": "Review Provision Ship plan" } },
+    { "webExpect": { "role": "heading", "name": "Ship plan: Gridcheck Bestower" }, "timeout": 60 },
+    { "webExpect": { "text": "Target hull:" }, "text": "Bestower", "timeout": 15 },
+    { "webShot": "the reviewed plan" },
+    { "webClick": { "role": "button", "name": "Provision Ship", "exact": true } },
+    { "webExpect": { "text": "Provision Ship:" }, "text": "COMPLETE", "timeout": 300, "note": "the fresh final review proves all seven modules on the new hull" },
+    { "webShot": "provisioned" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
+    { "match": "PILOT online=true", "note": "the pilot came online" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

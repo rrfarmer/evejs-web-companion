@@ -11,8 +11,9 @@
 //   POST /companion/colony/stock { characterID, planetID, pin, type, quantity }   goods in a pin
 //   POST /companion/fleet/form  { bossCharacterID, memberCharacterIDs }   a fleet, and an invitation to each member
 //   POST /companion/ship/health { characterID, shield?, armor?, hull? }   a ship in space left at these fractions
+//   POST /companion/fitting/corp { characterID, name, ship, items: [[type, flag, quantity?]] }   a corporation fitting
 //
-// The last two go through the server's own calls and notices, so the pilots' sessions hear of them as
+// The last three go through the server's own calls and notices, so the pilots' sessions hear of them as
 // they would hear of a fleet invitation, or of damage taken.
 
 const { pinTypesFor, planPins, rewindColony, summarize } = require("./colonyPlan");
@@ -214,6 +215,40 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     return { statusCode: 200, body: { ok: true, shipID, layers: transition.data.afterLayers } };
   }
 
+  // A fitting saved to the pilot's corporation library, through corpFittingMgr.SaveFitting on the
+  // pilot's own session, so the server's rules about who may save one still apply. Types go by name.
+  function corpFitting({ body }) {
+    const characterID = positive(body && body.characterID);
+    if (!characterID) return refused("A positive characterID is required.");
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (!body.name || !body.ship || items.length === 0) return refused("name, ship and items are required.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const types = serverRequire("services/inventory/itemTypeRegistry");
+    const typeOf = (name) => {
+      const found = types.resolveItemByName(String(name));
+      if (!found.success) throw new Error(`no single item type named ${name}`);
+      return Number(found.match.typeID);
+    };
+    let fitting;
+    try {
+      fitting = { name: String(body.name), description: "", shipTypeID: typeOf(body.ship),
+        fitData: items.map(([name, flag, quantity = 1]) => [typeOf(name), positive(flag), positive(quantity)]) };
+    } catch (error) {
+      return refused(reasonOf(error));
+    }
+    const CorpFittingMgr = serverRequire("services/fitting/corpFittingMgrService");
+    let fittingID;
+    try {
+      // An owner of 0 is the session's own corporation, as the fitting window sends it.
+      fittingID = new CorpFittingMgr().Handle_SaveFitting([0, fitting], session);
+    } catch (error) {
+      return refused(`the fitting was refused: ${reasonOf(error)}`);
+    }
+    const corporationID = positive(session.corpid || session.corporationID);
+    return { statusCode: 200, body: { ok: true, fittingID, corporationID, shipTypeID: fitting.shipTypeID } };
+  }
+
   return {
     routes: {
       "GET /companion/colonies": colonies,
@@ -223,6 +258,7 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
       "POST /companion/colony/stock": stock,
       "POST /companion/fleet/form": formFleet,
       "POST /companion/ship/health": shipHealth,
+      "POST /companion/fitting/corp": corpFitting,
     },
   };
 }

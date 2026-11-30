@@ -347,6 +347,36 @@ const STEPS = {
       return done(io, `ship ${reply.shipID}: shield ${Math.round(shield)}, armor ${Math.round(armor)}, hull ${Math.round(structure)} HP`);
     },
   },
+  corpFitting: {
+    recipe: true,
+    keys: () => ["user"],
+    parse: (raw, ctx) => {
+      const value = raw.corpFitting;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        ctx.problem("corpFitting", '{ "name", "ship", "items": [["<type>", <flag>, <quantity>?]] }');
+        return { fitting: {}, user: raw.user };
+      }
+      for (const key of Object.keys(value)) if (!["name", "ship", "items"].includes(key)) ctx.problem(`corpFitting.${key}`, "unknown key; corpFitting takes name, ship and items");
+      if (typeof value.name !== "string" || !value.name) ctx.problem("corpFitting.name", "the fitting's name");
+      if (typeof value.ship !== "string" || !value.ship) ctx.problem("corpFitting.ship", "the hull's type name");
+      const items = value.items;
+      if (!Array.isArray(items) || items.length === 0) ctx.problem("corpFitting.items", "a list of [type name, flag, quantity?]");
+      else items.forEach((item, index) => {
+        const [name, flag, quantity = 1] = Array.isArray(item) ? item : [];
+        if (typeof name !== "string" || !name || !Number.isSafeInteger(flag) || flag <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
+          ctx.problem(`corpFitting.items[${index}]`, "[type name, flag, quantity?], with a positive whole flag and quantity");
+        }
+      });
+      if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of the online pilot; default the held character");
+      return { fitting: value, user: raw.user };
+    },
+    describe: (step) => `${step.user || "the held character"}'s corporation saves the fitting ${step.fitting.name} (${step.fitting.ship})`,
+    async run(step, io) {
+      const characterID = await colony.characterOf(io, step.user);
+      const reply = await io.bridge("POST", "/companion/fitting/corp", { characterID, ...step.fitting });
+      return { ok: true, text: `corporation ${reply.corporationID} fitting ${reply.fittingID}: ${step.fitting.name}, ${step.fitting.items.length} rows` };
+    },
+  },
   pluginSignal: {
     keys: () => ["signal"],
     parse: (raw, ctx) => ({ backend: textField(raw, "pluginSignal", ctx, "the plugin's id"), signal: raw.signal === undefined ? "SIGKILL" : String(raw.signal) }),
@@ -624,6 +654,7 @@ const PRIMER = `Web client (plugin companion). Tests the EVE.js web companion ag
 - A node: { "role": "button", "name": "Refresh" } first; or text, label, placeholder, css; with exact and index; { "within": <node> } narrows it. Two matches are an error that lists them. Find names with web snapshot.
 - Colonies: { "colony": { "planetID": 40161463, "extract": [{ "resource": "Base Metals" }] } } (held character, in a recipe), { "colonyAge": 8, "user": "<account>" }, { "colonyStock": { "planetID", "pin": "launchpad|command", "type": "Base Metals", "quantity": 1000 }, "user" }, { "colonyRead": "<account>" }, { "pilotSlash": "/setisk 5000000", "user": "<account>" }. Age moves stored times back, so production and expiry have happened at the next read, against the same wall clock the page uses.
 - Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys).
+- Ready Fit: { "corpFitting": { "name": "<fitting>", "ship": "<hull>", "items": [["<type>", <flag>, <quantity>?]] }, "user": "<account>" } (a fitting saved to that pilot's corporation library, through corpFittingMgr.SaveFitting on its own session; the held character by default; a recipe step too).
 - Kinds: WEB, WEB_ERROR (what: exception, console, response, dialog), COLONY (extracting, finished, launchpadUnits, commandUnits), BOT (what: issue, result, phase, end; says, why, phase, status, reason, ok), from the steps above. "until": { "any": ["COLONY finished=0"], "from": "start", "timeout": 60 } is the usual stop, since the checks happen in setup; put colonyRead last in setup.
 - The web client stops with the run unless --keep-up; then web snapshot and web shot look at where it stopped. The run's web/ folder keeps the BFF log and bot logs.`;
 
