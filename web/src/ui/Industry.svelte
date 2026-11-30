@@ -549,7 +549,46 @@
     chosenFacilityID = chosen.facilityID;
     chosenDecryptorTypeID = null;
     chosenProductTypeID = null;
+    applyJobSettings();
   }
+  /**
+   * industrySvc._ApplyJobSettings / _UpdateJobSettings (330 to 375): a job's runs, product, licensed runs and optional
+   * materials kept per blueprint type and activity (settings.char.ui industry_b:<type>_a:<activity>_runs,
+   * _productTypeID, _licensedRuns, _materials) and given back to the next job of that blueprint type and activity - the
+   * runs within 1 and maxRuns (job.runs' getter), the licensed runs no more than the blueprint allows; the page's
+   * optional material is the invention's decryptor.
+   */
+  function jobSettingsKey(): string | null {
+    if (!startingBlueprint || !chosenActivity) return null;
+    return `evejs.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}`;
+  }
+  let jobSettingsApplied = $state<string | null>(null);
+  function applyJobSettings(): void {
+    const key = jobSettingsKey();
+    jobSettingsApplied = key;
+    if (key === null || !startingBlueprint) return;
+    const read = (name: string): string | null => { try { return localStorage.getItem(`${key}_${name}`); } catch { return null; } };
+    const runs = Number(read("runs"));
+    chosenRuns = runs >= 1 ? Math.max(Math.min(Math.floor(runs), maxRuns), 1) : 1;
+    const product = Number(read("productTypeID"));
+    chosenProductTypeID = product > 0 ? product : null;
+    const licensed = Number(read("licensedRuns"));
+    chosenLicensedRuns = licensed >= 1 ? Math.min(Math.floor(licensed), mostLicensedRuns(startingBlueprint)) : mostLicensedRuns(startingBlueprint);
+    let materials: unknown = null;
+    try { materials = JSON.parse(read("materials") ?? "null"); } catch { /* none kept */ }
+    chosenDecryptorTypeID = Array.isArray(materials) && typeof materials[0] === "number" && materials[0] > 0 ? materials[0] : null;
+  }
+  $effect(() => {
+    const key = jobSettingsKey();
+    const runs = chosenRuns, product = chosenProductTypeID, licensed = chosenLicensedRuns, decryptor = chosenDecryptorTypeID;
+    if (key === null || jobSettingsApplied !== key || viewJobID !== null) return;
+    try {
+      localStorage.setItem(`${key}_runs`, String(runs));
+      if (product === null) localStorage.removeItem(`${key}_productTypeID`); else localStorage.setItem(`${key}_productTypeID`, String(product));
+      localStorage.setItem(`${key}_licensedRuns`, String(licensed));
+      localStorage.setItem(`${key}_materials`, JSON.stringify(decryptor ? [decryptor] : []));
+    } catch { /* kept for the view */ }
+  });
 
   /**
    * The row's press: the job is made as its blueprint is chosen, and what it will take is asked at once, as the
@@ -991,6 +1030,7 @@
       startJobFor(blueprint);
       if (blueprintActivities(blueprint).includes(request.activity)) {
         chosenActivity = request.activity;
+        applyJobSettings();
       }
       chosenRuns = Math.min(Math.max(1, request.runs), mostRunsToAsk(chosenActivity, blueprint));
       // The blueprint's own facility, when this panel offers it: the server
@@ -1609,6 +1649,7 @@
   function chooseBlueprintActivity(blueprint: BlueprintDraft, activity: IndustryActivity): void {
     startJobFor(blueprint);
     chosenActivity = activity;
+    applyJobSettings();
     if (!cannotAsk) askToConfirm();
   }
   /**
