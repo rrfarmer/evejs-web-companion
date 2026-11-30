@@ -1427,7 +1427,7 @@
    * The search scroll's order (scroll id 'contractlist'; contractsearch.py 1451 to 1473): each column's sort_ value,
    * a (value, contractID) pair compared item by item - Contract the title, Location and Pickup the start system's name,
    * Drop-off the end system's, Price int(price) or -reward, Volume, Reward, Collateral, Route routeLength, Jumps numJumps,
-   * Time Left dateExpired; Issuer the issuer's name lowercased, Created dateIssued alone. A click sorts, the same header
+   * Time Left dateExpired; Issuer the issuer's name lowercased, Created dateIssued alone, Info By Issuer the title lowercased alone (1451 to 1479). A click sorts, the same header
    * again reverses; kept by the header's label as My Contracts' is.
    */
   type SearchSortValue = string | number | readonly (string | number)[];
@@ -1454,8 +1454,8 @@
       case "UI/Contracts/ContractsSearch/columnBids": return entry.numBids;
       case "UI/Contracts/ContractsSearch/columnTimeLeft": return [Number(c.dateExpired ?? 0n), id];
       case SEARCH_WORDS.issuer: return (c.forCorp ? ownerName(c.issuerCorpID) : personName(c.issuerID)).toLowerCase();
-      // no sort_ value is given for Info By Issuer (contractsearch.py 1451 to 1476): the page sorts it by the title
-      case "UI/Contracts/ContractsWindow/InfoByIssuer": return [c.title ?? "", id];
+      // Info By Issuer's sort_ value (contractsearch.py 1479) is c.title.lower() alone
+      case "UI/Contracts/ContractsWindow/InfoByIssuer": return (c.title ?? "").toLowerCase();
       default: return Number(c.dateIssued ?? 0n);
     }
   }
