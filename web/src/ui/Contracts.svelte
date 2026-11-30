@@ -163,7 +163,28 @@
   // contract generator, is usually empty. So the DEFAULT tab follows the
   // contracts offered to you — but only until the player picks a tab
   // themselves, after which their choice wins and stops moving under them.
-  let chosenTab = $state<"board" | "mine" | "search" | null>(null);
+  // contractsWnd.SelectTab (106 to 115): the first opening in a session shows the start page (hasContractWindowBeenOpened);
+  // later ones the tab last chosen (tabGroup.AutoSelect over 'contractsTabs').
+  // svelte-ignore state_referenced_locally
+  const CONTRACT_TABS_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contractsTabs`;
+  function firstContractsTab(): "board" | "mine" | "search" | null {
+    if (getContext("retailChrome") !== true) return null;
+    try {
+      if (sessionStorage.getItem("evejs.contracts.hasContractWindowBeenOpened") !== "1") {
+        sessionStorage.setItem("evejs.contracts.hasContractWindowBeenOpened", "1");
+        return "board";
+      }
+      const kept = localStorage.getItem(CONTRACT_TABS_KEY);
+      return kept === "mine" || kept === "search" || kept === "board" ? kept : "board";
+    } catch {
+      return "board";
+    }
+  }
+  let chosenTab = $state<"board" | "mine" | "search" | null>(firstContractsTab());
+  $effect(() => {
+    const kept = chosenTab;
+    if (kept !== null && retail) try { localStorage.setItem(CONTRACT_TABS_KEY, kept); } catch { /* kept for the window */ }
+  });
   /**
    * The play page's windows (PlayApp's "retailChrome"): the window's tabs as contractsWnd.ContractsWindow.LoadTabs
    * has them in its header - the start page (its caption, Tooltips/Neocom/Contracts: here the summary and the jobs
@@ -3155,7 +3176,7 @@
   {#if retail}
   <nav class="tabs con-tabs">
     <button type="button" class:active={tab === "board"} onclick={() => (chosenTab = "board")}>{titleWord("Tooltips/Neocom/Contracts") || "Contracts"}</button>
-    <button type="button" class:active={tab === "mine"} onclick={() => (chosenTab = "mine")}>{titleWord("UI/Contracts/ContractsWindow/MyContracts") || "My Contracts"}{mineCount > 0 ? ` (${mineCount})` : ""}</button>
+    <button type="button" class:active={tab === "mine"} onclick={() => (chosenTab = "mine")}>{titleWord("UI/Contracts/ContractsWindow/MyContracts") || "My Contracts"}</button>
     <button type="button" data-ui-pointer={CONTRACT_POINTERS.search} class:active={tab === "search"} onclick={() => (chosenTab = "search")}>{titleWord(SEARCH_WORDS.tab) || "Contract Search"}</button>
   </nav>
   {:else}
