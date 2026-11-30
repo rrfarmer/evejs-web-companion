@@ -646,7 +646,7 @@
   function blueprintCopyLine(b: IndustryBlueprintRow): string {
     const product = $industry.definitions[b.typeID]?.productTypeID;
     const cols: (string | number)[] = [typeName(b.typeID), b.materialEfficiency, b.timeEfficiency, b.original ? -1 : b.runs];
-    if (bpFacility === null) cols.push("", b.facilityID !== null ? facilityName(b.facilityID) : "");
+    if (bpFacility === null) cols.push(blueprintJumps(b) ?? "", b.facilityID !== null ? facilityName(b.facilityID) : "");
     cols.push(product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
     return cols.join("\t");
   }
@@ -1131,6 +1131,23 @@
     }).catch(() => {});
     return () => { current = false; };
   });
+
+  // BrowserBlueprints.GetBlueprintsData: each blueprint's jumps bpData.GetDistance() - its facility's distance from the
+  // pilot, read the way the jobs' are; BlueprintEntry.AddColumnJumps the count, or the infinity icon where unreachable.
+  let bpSystems = $state.raw<Awaited<ReturnType<AppFlow["industryFacilitySystems"]>> | null>(null);
+  $effect(() => {
+    const origin = facilityOrigin;
+    if (!retail || browserTab !== "blueprints" || origin === null || bpFacility !== null) return;
+    const systems = [...new Set($industry.blueprints.map((b) => b.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
+    let current = true;
+    if (systems.length) void flow.industryFacilitySystems(origin, systems).then((value) => { if (current) bpSystems = value; }).catch(() => {});
+    return () => { current = false; };
+  });
+  /** A blueprint row's jumps: 0 in the pilot's system, the count, null where unreachable, undefined while unread. */
+  function blueprintJumps(b: IndustryBlueprintRow): number | null | undefined {
+    if (b.solarSystemID === null) return undefined;
+    return b.solarSystemID === facilityOrigin ? 0 : bpSystems?.get(b.solarSystemID)?.jumps;
+  }
 
   // industry/mixins.py GetOutputLocationName: UI/Industry/Hangar where the output goes to the facility itself, else
   // the output location's cfg.evelocations name (UI/Inventory/UnnamedContainer where it has none); a corporation
@@ -3319,7 +3336,7 @@
                     onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} />{/if}</button>
                 {/each}
               </td>
-              {#if bpFacility === null}<td class="r">—</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
+              {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
               <td>{product ? resolvedName($names.resolved, "typeGroup", product, "") : ""}</td>
               <td>{b.jobID !== null ? "In use" : ""}</td>
             </tr>
