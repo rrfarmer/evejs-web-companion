@@ -1477,6 +1477,7 @@
     const systems = new Set<number>(), regions = new Set<number>();
     for (const entry of searchFound?.entries ?? []) {
       if (entry.contract.startSolarSystemID) systems.add(entry.contract.startSolarSystemID);
+      if (entry.contract.endSolarSystemID) systems.add(entry.contract.endSolarSystemID);
       if (entry.contract.startRegionID) regions.add(entry.contract.startRegionID);
     }
     if (systems.size) flow.requestSystemSecurity([...systems]);
@@ -1484,12 +1485,31 @@
   });
   function searchLocation(entry: ContractSearchEntry): { dot: string | null; name: string; structure: boolean; region: string | null } {
     const c = entry.contract;
-    const level = $names.systemSecurity?.[c.startSolarSystemID];
+    return locationText(c.startSolarSystemID, c.startRegionID ?? null, c.startStationID);
+  }
+  /** GetLocationText(solarSystemID, regionID, stationID) for any system: the courier's drop-off passes no region. */
+  function locationText(systemID: number, regionID: number | null, stationID: number | null): { dot: string | null; name: string; structure: boolean; region: string | null } {
+    const level = $names.systemSecurity?.[systemID];
     const hereRegion = hereSystem !== null ? flow.systemRegion(hereSystem) : null;
-    const region = c.startRegionID && c.startRegionID !== hereRegion
-      ? resolvedName($names.resolved, "evelocation", c.startRegionID, "") || null : null;
-    return { dot: typeof level === "number" ? securityStatusColor(level) : null, name: systemName(c.startSolarSystemID),
-      structure: !!c.startStationID && !(c.startStationID >= 60_000_000 && c.startStationID < 64_000_000), region };
+    const region = regionID && regionID !== hereRegion ? resolvedName($names.resolved, "evelocation", regionID, "") || null : null;
+    return { dot: typeof level === "number" ? securityStatusColor(level) : null, name: systemName(systemID),
+      structure: !!stationID && !(stationID >= 60_000_000 && stationID < 64_000_000), region };
+  }
+  /**
+   * ContractEntrySearchCourier.Load (contractentry.py 731 to 750): Pickup GetLocationText of the start and Drop-off of the
+   * end (no region), both in 0xFFFFA600; Volume UI/Contracts/ContractsWindow/NumericVolume; Reward and Collateral in white,
+   * FmtISKWithDescription or NoneParen where 0; Route SameSystem / NextSystem / NumJumps, NoGateToGateRoute in red past
+   * NUMJUMPS_UNREACHABLE.
+   */
+  const COURIER_CELL_WORDS = ["UI/Contracts/ContractsWindow/NumericVolume"];
+  $effect(() => { flow.requestWords(COURIER_CELL_WORDS); });
+  function courierAmount(value: string | null | undefined): string {
+    return Number(value ?? 0) > 0 ? iskWithDescription(String(value)) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)");
+  }
+  function courierVolume(volume: number | null | undefined): string {
+    const v = Number(volume ?? 0);
+    const shown = v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return listWord("UI/Contracts/ContractsWindow/NumericVolume", `${shown} m³`, { volume: shown });
   }
   /**
    * ContractEntrySearchItemExchange.Load's Price cell (contractentry.py 660 to 678): where the price is 0 and a reward is
@@ -2987,9 +3007,9 @@
                     onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
                     oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
-                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
-                      <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
-                      <td class="r">{formatIsk(entry.contract.collateral)}</td><td class="r">{routeLength(entry.contract)?.text ?? "—"}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span data-contract-pickup style="color: #ffa600">{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</span></td><td><span data-contract-dropoff style="color: #ffa600">{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}<span data-security-dot style="color: {locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}">•</span>{" "}{/if}{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).name}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}</span>{/if}</span></td>
+                      <td class="r" data-contract-volume>{courierVolume(entry.contract.volume)}</td><td class="r" data-contract-reward style="color: #ffffff">{courierAmount(entry.contract.reward)}</td>
+                      <td class="r" data-contract-collateral style="color: #ffffff">{courierAmount(entry.contract.collateral)}</td><td class="r" data-contract-route style:color={routeLength(entry.contract)?.unreachable ? "#ff6666" : "#ffffff"}>{routeLength(entry.contract)?.text ?? "—"}</td>
                     {:else if searchedAuction}
                       <td data-contract-label>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span style="color: #ffa600">{searchLabel(entry)}</span></td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
                       <td class="r" data-contract-current-bid>{iskWithDescription(String(currentBid(entry)))}</td>
