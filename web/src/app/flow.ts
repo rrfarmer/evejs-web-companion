@@ -27693,7 +27693,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       try {
         answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: null });
       } catch (error) {
-        if (refusalDialogOf(error)?.dialog !== "NotEnoughCargoSpace") throw error;
+        // Any other UserError the server raises (ConTooManyItems, ConDurationTooLong, ConBidTooLow, ...) the client shows
+        // as its own dialog, the window left open (OnStepChange: Maximize, raise); no contract is made.
+        if (refusalDialogOf(error)?.dialog !== "NotEnoughCargoSpace") {
+          if (sayRefusalDialog(error, "The contract could not be created.")) return [];
+          throw error;
+        }
         await wordsNow(["dialog:ConAskRemoveToHangar/title", "dialog:ConAskRemoveToHangar/body"]).catch(() => {});
         if (!(await askDialog("ConAskRemoveToHangar", null, "Not enough cargo space: move the charges to the hangar?", "yesno"))) throw error;
         await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
