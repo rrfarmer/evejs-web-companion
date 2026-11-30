@@ -1380,6 +1380,57 @@
     const rows = keyed.map((k) => k.entry);
     return sort.reversed ? rows.reverse() : rows;
   });
+  /**
+   * ContractEntrySearch.LoadTooltipPanel (contractentry.py 530 to 615; its label GetContractLabel 492 to 506): a 250-wide
+   * tooltip of the bold label (the title, ' (copy)' / ' (original)' for one blueprint, ' (auction)'), ContractTypeWithType,
+   * ContractLocation (the start system and the jumps, NoGateToGateRoute past NUMJUMPS_UNREACHABLE) with PrivateProperty
+   * for a structure, a courier's DropOffStation with it for a structure, IssuerWithName, IssuerDescriptionWithDescription
+   * where it has one, then for an item exchange or auction ItemsWithItemList (or NoneParen) and its items, a trailing
+   * MoreWithTrailing at two or more, ItemsRequiredWithItemList and its items, and OpenForItems where either list has two.
+   * Not here: the one item's dynamic attributes and blueprint info (AddDynamicItemAttributes / AddBlueprintInfo).
+   */
+  const SEARCH_TIP_WORDS = ["UI/Contracts/ContractsService/BoldGenericLabel", "UI/Contracts/ContractEntry/ContractTypeWithType",
+    "UI/Contracts/ContractEntry/ContractLocation", "UI/Contracts/ContractEntry/PrivateProperty", "UI/Contracts/ContractEntry/DropOffStation",
+    "UI/Contracts/ContractEntry/IssuerWithName", "UI/Contracts/ContractEntry/IssuerDescriptionWithDescription", "UI/Contracts/ContractEntry/ItemsWithItemList",
+    "UI/Contracts/ContractEntry/ItemsRequiredWithItemList", "UI/Common/MoreWithTrailing", "UI/Contracts/ContractEntry/OpenForItems",
+    "UI/Generic/Copy", "UI/Generic/Original", "UI/Generic/NoGateToGateRoute"];
+  $effect(() => { flow.requestWords(SEARCH_TIP_WORDS); });
+  let searchTip = $state<{ entry: ContractSearchEntry; x: number; y: number } | null>(null);
+  const isStationID = (id: number) => id >= 60_000_000 && id < 64_000_000;
+  function searchTipLines(entry: ContractSearchEntry): { text: string; bold?: boolean; indent?: boolean; red?: boolean }[] {
+    const c = entry.contract;
+    let label = plainText(contractTitle(c, entry.items, titleWord));
+    if (entry.items.length === 1 && entry.items[0]!.copy !== undefined && contractItemStyle(entry.items[0]!.typeID, !!entry.items[0]!.copy) !== null) {
+      label += ` (${(entry.items[0]!.copy ? listWord("UI/Generic/Copy", "Copy") : listWord("UI/Generic/Original", "Original")).toLowerCase()})`;
+    }
+    if (c.type === 2) label += ` (${(titleWord("UI/Contracts/Auction") || "Auction").toLowerCase()})`;
+    const jumps = searchJumps(c);
+    const jumpsInfo = jumps === undefined ? "?" : jumps === Infinity ? (listWord("UI/Generic/NoGateToGateRoute", "No route")).toUpperCase() : jumps;
+    const priv = listWord("UI/Contracts/ContractEntry/PrivateProperty", "Private property");
+    let where = titleWord("UI/Contracts/ContractEntry/ContractLocation", { location: c.startSolarSystemID, numJumpsInfo: jumpsInfo }) || `Location: ${systemName(c.startSolarSystemID)} (${jumpsInfo} jumps)`;
+    if (c.startStationID && !isStationID(c.startStationID)) where += ` ${priv}`;
+    const lines: { text: string; bold?: boolean; indent?: boolean; red?: boolean }[] = [
+      { text: label, bold: true },
+      { text: titleWord("UI/Contracts/ContractEntry/ContractTypeWithType", { contractType: clientTypeText(c.type) }) || `Contract Type: ${clientTypeText(c.type)}` },
+      { text: where },
+    ];
+    if (c.type === 3 && c.endStationID && !isStationID(c.endStationID)) lines.push({ text: `${listWord("UI/Contracts/ContractEntry/DropOffStation", "Drop-off Station")} ${priv}` });
+    const issuer = ownerName(c.forCorp ? c.issuerCorpID : c.issuerID);
+    lines.push({ text: titleWord("UI/Contracts/ContractEntry/IssuerWithName", { issuerName: issuer }) || `Issuer: ${issuer}` });
+    if (c.title) lines.push({ text: titleWord("UI/Contracts/ContractEntry/IssuerDescriptionWithDescription", { description: c.title }) || `Description: ${c.title}` });
+    if (c.type === 1 || c.type === 2) {
+      const named = (i: ContractItemRow) => `${itemName(i.typeID)} x ${Math.max(1, i.quantity).toLocaleString("en-US")}`;
+      const given = entry.items.filter((i) => i.inCrate).map(named), asked = entry.items.filter((i) => !i.inCrate).map(named);
+      const more = listWord("UI/Common/MoreWithTrailing", "More...");
+      if (given.length >= 2) given.push(more);
+      if (asked.length >= 2) asked.push(more);
+      if (given.length) { lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsWithItemList", { itemsString: "" }) || "Items:" }); for (const t of given) lines.push({ text: t, indent: true }); }
+      else lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsWithItemList", { itemsString: listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") }) || "Items: (None)" });
+      if (asked.length) { lines.push({ text: titleWord("UI/Contracts/ContractEntry/ItemsRequiredWithItemList", { reqItemsString: "" }) || "Items required:" }); for (const t of asked) lines.push({ text: t, indent: true }); }
+      if (given.length >= 2 || asked.length >= 2) lines.push({ text: listWord("UI/Contracts/ContractEntry/OpenForItems", "Open the contract for the full list of items.") });
+    }
+    return lines;
+  }
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -2829,6 +2880,12 @@
           {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFoundCount }) || `${searchFoundCount} contracts found`}{#if searchFilteredOut}<span data-contract-filtered-out={searchFilteredOut}>{titleWord("UI/Contracts/ContractsSearch/ContractsFilteredOut", { numFilteredOut: searchFilteredOut }) || `(${searchFilteredOut} filtered out)`}</span>{/if}
           {:else if !error}{titleWord("UI/Contracts/ContractsSearch/NoSearch") || "No search made"}{/if}
         </p>
+        {#if searchTip}
+          {@const tip = searchTip}
+          <div data-contract-search-tip role="tooltip" style="position: fixed; left: {tip.x + 14}px; top: {tip.y + 14}px; z-index: 60; width: 250px; padding: 6px 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15); font-size: 12px; pointer-events: none">
+            {#each searchTipLines(tip.entry) as line, i (i)}<div style="font-weight: {line.bold ? 'bold' : 'normal'}; padding-left: {line.indent ? 10 : 0}px; color: {line.bold ? '#ffa600' : 'inherit'}">{line.text}</div>{/each}
+          </div>
+        {/if}
         {#if searchNumPages > 1}
           <div class="con-search-paging" data-contract-search-paging style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 2px 0">
             {#if searchPage > 0}<button type="button" data-contract-search-page="back" style="width: 20px; height: 20px; padding: 0; border: 0; background: none" onclick={() => void goToSearchPage(searchPage - 1)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_223.png")} width="16" height="16" alt="" /></button>{/if}
@@ -2847,7 +2904,8 @@
             <tbody>
               {#if searchFound && shownSearchEntries.length > 0}
                 {#each sortedSearchEntries as entry (entry.contract.contractID)}
-                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details"
+                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)}
+                    onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
                     oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
                       <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
