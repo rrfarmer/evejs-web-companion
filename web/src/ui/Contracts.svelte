@@ -2682,18 +2682,18 @@
   }
   /**
    * contracts.ContractsSvc.CompleteContract: ConConfirmComplete (no values) YESNO with Yes suppressible; on Yes
-   * CompleteContract(contractID, conStatusFinished), then ConCourierContractDelivered whatever it answered (the client
-   * shows it after the call), and the window read again.
+   * CompleteContract(contractID, conStatusFinished), then ConCourierContractDelivered whatever it answered - but not after
+   * a refusal: the UserError is raised before it (contracts.py 483 to 490) -, and the window read again.
    */
   async function completeAsTheClientAsks(): Promise<void> {
     const detail = $contracts.detail;
     if (!detail || detail.contract.contractID <= 0) return;
     const contractID = detail.contract.contractID;
     if (!(await flow.askClientDialogWith("ConConfirmComplete", {}, "Complete this contract?", true).catch(() => false))) return;
-    let done = false;
-    await run(async () => { done = await flow.endContract(contractID, 4); });
-    flow.sayDialog("ConCourierContractDelivered", null, "The contract has been delivered.");
-    if (!done && !error) error = "The contract was not completed.";
+    let done = false, answered = false;
+    await run(async () => { done = await flow.endContract(contractID, 4); answered = true; });
+    if (answered) flow.sayDialog("ConCourierContractDelivered", null, "The contract has been delivered.");
+    if (answered && !done && !error) error = "The contract was not completed.";
   }
   /**
    * contracts.ContractsSvc.FailContract: for the acceptor (the pilot or its corporation) ConConfirmFailContractAcceptor
