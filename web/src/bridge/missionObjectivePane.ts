@@ -16,9 +16,7 @@
 // client's, read from its install at run time (the words store). A block whose words are not to hand is
 // left out, and the page shows only what it can say.
 //
-// Not done: the client's warning about low security on the way (it plots the route); the
-// links to a dungeon's fitted-type restrictions; a heraldry agent's
-// own loyalty points.
+// Not done: the client's warning about low security on the way (it plots the route).
 
 import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
@@ -29,6 +27,10 @@ import type { NameKind } from "../store/names.ts";
 
 const FOLDER = "UI/Agents/StandardMission/";
 const TYPE_LOYALTY_POINTS = 29247;
+/** inventorycommon.const.typeLoyaltyPointsHeraldry: a heraldry agent's loyalty points. */
+const TYPE_LOYALTY_POINTS_HERALDRY = 73277;
+/** appConst.corpDivisionHeraldry. */
+const DIVISION_HERALDRY = 37;
 export const PANE_LABELS = Object.freeze({
   importantStandings: `${FOLDER}ImportantStandingsWarning`,
   /** Each takes missionName. */
@@ -151,7 +153,7 @@ export interface PaneContext {
   /** The pilot's own security status as crimewatchSvc keeps it, asked only where a warning turns on it; null while not known. */
   readonly ownSecurityStatus?: () => number | null;
   /** The mission's agent as agents.GetAgentByID has it (its type and its station's system); null or absent while not known. */
-  readonly agent?: { readonly agentTypeID: number | null; readonly solarSystemID?: number | null } | null;
+  readonly agent?: { readonly agentTypeID: number | null; readonly solarSystemID?: number | null; readonly divisionID?: number | null } | null;
 }
 
 /** appConst.agentTypeCareerAgent. */
@@ -195,7 +197,7 @@ export function paneNameRefs(objectives: MissionObjectives): Array<{ kind: NameK
     owner(dungeon.ownerID);
   }
   for (const item of [...objectives.agentGift, ...objectives.normalRewards, ...objectives.bonusRewards, ...objectives.collateral]) thing(item.typeID);
-  if (objectives.loyaltyPoints > 0) thing(TYPE_LOYALTY_POINTS);
+  if (objectives.loyaltyPoints > 0) { thing(TYPE_LOYALTY_POINTS); thing(TYPE_LOYALTY_POINTS_HERALDRY); }
   return refs;
 }
 
@@ -379,9 +381,14 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
 
   const rewards = entries(objectives.normalRewards);
   if (objectives.loyaltyPoints > 0) {
-    const text = words(PANE_LABELS.loyaltyPoints, { lpAmount: objectives.loyaltyPoints });
+    // _GetLoyaltyPointsDisplay 410 to 420: a heraldry agent's points are its own type, worded as a quantity of it.
+    const heraldry = context.agent?.divisionID === DIVISION_HERALDRY;
+    const lpType = heraldry ? TYPE_LOYALTY_POINTS_HERALDRY : TYPE_LOYALTY_POINTS;
+    const text = heraldry
+      ? words(PANE_LABELS.quantityAndItem, { quantity: objectives.loyaltyPoints, item: lpType })
+      : words(PANE_LABELS.loyaltyPoints, { lpAmount: objectives.loyaltyPoints });
     if (text !== null) {
-      const info = itemInfo(TYPE_LOYALTY_POINTS);
+      const info = itemInfo(lpType);
       rewards.push({ mark: null, label: null, text, ...(info ? { info } : {}) });
     }
   }
