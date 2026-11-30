@@ -177,6 +177,21 @@ test("a step's mistakes are found when it is read", () => {
   assert.match(problems("shipHealth", { shipHealth: { armour: 0.4 } }), /armour: unknown key/);
   assert.match(problems("shipHealth", { shipHealth: { armor: 40 } }), /armor: a fraction/);
   assert.match(problems("shipHealth", { shipHealth: { hull: 0 } }), /does not destroy/);
+  const fit = { name: "Hauler", ship: "Bestower", items: [["Expanded Cargohold I", 11], ["10MN Afterburner I", 19, 1]] };
+  assert.strictEqual(problems("corpFitting", { corpFitting: fit }), "");
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, hull: "x" } }), /hull: unknown key/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [] } }), /corpFitting.items/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [["Expanded Cargohold I", 0]] } }), /items\[0\]/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, ship: "" } }), /hull's type name/);
+  assert.strictEqual(problems("corpFitting", { corpFitting: { ...fit, ship: 1944 } }), "");
+  assert.strictEqual(problems("corpOffice", { corpOffice: { isk: 100000000 } }), "");
+  assert.strictEqual(problems("corpOffice", { corpOffice: {} }), "");
+  assert.match(problems("corpOffice", { corpOffice: { isk: -1 } }), /positive whole number/);
+  assert.match(problems("corpOffice", { corpOffice: { price: 1 } }), /price: unknown key/);
+  assert.strictEqual(problems("corpStock", { corpStock: { division: 1, items: [[1944, 1], ["Expanded Cargohold I", 5]] } }), "");
+  assert.match(problems("corpStock", { corpStock: { division: 8, items: [[1944]] } }), /division from 1 to 7/);
+  assert.match(problems("corpStock", { corpStock: { division: 1, items: [] } }), /corpStock.items/);
+  assert.match(problems("corpStock", { corpStock: { division: 1, items: [["Bestower", 0]] } }), /items\[0\]/);
 });
 
 test("goods the colony refuses are a refusal, and a pin must be one it knows", () => {

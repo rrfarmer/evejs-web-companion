@@ -11,8 +11,11 @@
 //   POST /companion/colony/stock { characterID, planetID, pin, type, quantity }   goods in a pin
 //   POST /companion/fleet/form  { bossCharacterID, memberCharacterIDs }   a fleet, and an invitation to each member
 //   POST /companion/ship/health { characterID, shield?, armor?, hull? }   a ship in space left at these fractions
+//   POST /companion/fitting/corp { characterID, name, ship, items: [[type, flag, quantity?]] }   a corporation fitting
+//   POST /companion/corp/office { characterID, isk? }   the corporation's office where the pilot is docked
+//   POST /companion/corp/stock  { characterID, division, items: [[type, quantity?]] }   goods in one of its divisions
 //
-// The last two go through the server's own calls and notices, so the pilots' sessions hear of them as
+// Fleets, health, fittings and offices go through the server's own calls and notices, so the pilots' sessions hear of them as
 // they would hear of a fleet invitation, or of damage taken.
 
 const { pinTypesFor, planPins, rewindColony, summarize } = require("./colonyPlan");
@@ -214,6 +217,107 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     return { statusCode: 200, body: { ok: true, shipID, layers: transition.data.afterLayers } };
   }
 
+  // A fitting saved to the pilot's corporation library, through corpFittingMgr.SaveFitting on the
+  // pilot's own session, so the server's rules about who may save one still apply. Types go by name,
+// or by type ID where a name is not unique (the server knows three types named Bestower).
+  function corpFitting({ body }) {
+    const characterID = positive(body && body.characterID);
+    if (!characterID) return refused("A positive characterID is required.");
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (!body.name || !body.ship || items.length === 0) return refused("name, ship and items are required.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const types = serverRequire("services/inventory/itemTypeRegistry");
+    const typeOf = (name) => {
+      const found = types.resolveItemByName(String(name));
+      if (!found.success) throw new Error(`no single item type named ${name}`);
+      return Number(found.match.typeID);
+    };
+    let fitting;
+    try {
+      fitting = { name: String(body.name), description: "", shipTypeID: typeOf(body.ship),
+        fitData: items.map(([name, flag, quantity = 1]) => [typeOf(name), positive(flag), positive(quantity)]) };
+    } catch (error) {
+      return refused(reasonOf(error));
+    }
+    const CorpFittingMgr = serverRequire("services/fitting/corpFittingMgrService");
+    let fittingID;
+    try {
+      // An owner of 0 is the session's own corporation, as the fitting window sends it.
+      fittingID = new CorpFittingMgr().Handle_SaveFitting([0, fitting], session);
+    } catch (error) {
+      return refused(`the fitting was refused: ${reasonOf(error)}`);
+    }
+    const corporationID = positive(session.corpid || session.corporationID);
+    return { statusCode: 200, body: { ok: true, fittingID, corporationID, shipTypeID: fitting.shipTypeID } };
+  }
+
+  const officeHere = (corporationID, stationID) => Object.values(
+    (serverRequire("services/corporation/corporationRuntimeState").getCorporationRuntime(corporationID) || {}).offices || {},
+  ).find((office) => positive(office.stationID) === stationID && !office.impounded) || null;
+  // The office's ID as GetMyCorporationsOffices hands it to the client, which is where its hangars' goods are.
+  const officeIDOf = (office) => positive(office.itemID) || positive(office.officeID);
+
+  // An office for the pilot's corporation at the station the pilot is docked in. The corporation's
+  // wallet is paid that much ISK first, then officeManager.RentOffice runs on the pilot's own
+  // session, so the role a rent needs and the price are the server's.
+  async function corpOffice({ body }) {
+    const characterID = positive(body && body.characterID);
+    if (!characterID) return refused("A positive characterID is required.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const corporationID = positive(session.corpid || session.corporationID);
+    const stationID = positive(session.stationid || session.stationID);
+    if (!corporationID || !stationID) return refused("The pilot must be docked in a station, in a corporation.");
+    // The wallet finds a corporation through its saved record, which a corporation made a moment ago
+    // (/corpcreate in the same recipe) does not have until the table is next written out.
+    gameStore().flushTableSync("corporationRuntime");
+    const isk = positive(body.isk);
+    if (isk) {
+      const wallet = serverRequire("services/corporation/corpWalletState");
+      const paid = await wallet.adjustCorporationWalletDivisionBalanceAsync(corporationID, wallet.CORPORATION_WALLET_KEY_START, isk,
+        { description: "Gridcheck setup" });
+      if (paid && paid.success === false) return refused(`the corporation wallet refused ${isk} ISK: ${paid.errorMsg || "no reason given"}`);
+    }
+    if (!officeHere(corporationID, stationID)) {
+      const OfficeManager = serverRequire("services/corporation/officeManagerService");
+      try {
+        await new OfficeManager().Handle_RentOffice([], session);
+      } catch (error) {
+        return refused(`the rent was refused: ${reasonOf(error)}`);
+      }
+    }
+    const office = officeHere(corporationID, stationID);
+    if (!office) return refused(`no office was rented for corporation ${corporationID} at ${stationID}`);
+    return { statusCode: 200, body: { ok: true, corporationID, stationID, officeID: officeIDOf(office) } };
+  }
+
+  // Goods put straight into a division of the pilot's corporation office here, as colonyStock puts
+  // goods in a pin: packaged, owned by the corporation. Division n is flag 114 + n (flagCorpSAG1..7).
+  function corpStock({ body }) {
+    const characterID = positive(body && body.characterID);
+    const division = positive(body && body.division);
+    const items = Array.isArray(body && body.items) ? body.items : [];
+    if (!characterID || !(division >= 1 && division <= 7) || items.length === 0) return refused("characterID, a division from 1 to 7 and items are required.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const corporationID = positive(session.corpid || session.corporationID);
+    const stationID = positive(session.stationid || session.stationID);
+    const office = corporationID && stationID ? officeHere(corporationID, stationID) : null;
+    if (!office) return refused("The pilot's corporation has no office where the pilot is docked: rent one with corpOffice first.");
+    const types = serverRequire("services/inventory/itemTypeRegistry");
+    const itemStore = serverRequire("services/inventory/itemStore");
+    const placed = [];
+    for (const [name, quantity = 1] of items) {
+      const found = types.resolveItemByName(String(name));
+      if (!found.success) return refused(`no single item type named ${name}`);
+      const granted = itemStore.grantItemToOwnerLocation(corporationID, officeIDOf(office), 114 + division, found.match, positive(quantity), { singleton: 0 });
+      if (!granted || !granted.success) return refused(`the item store refused ${name}: ${(granted && granted.errorMsg) || "no reason given"}`);
+      placed.push(`${positive(quantity)} ${found.match.name}`);
+    }
+    return { statusCode: 200, body: { ok: true, corporationID, officeID: officeIDOf(office), flag: 114 + division, placed } };
+  }
+
   return {
     routes: {
       "GET /companion/colonies": colonies,
@@ -223,6 +327,9 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
       "POST /companion/colony/stock": stock,
       "POST /companion/fleet/form": formFleet,
       "POST /companion/ship/health": shipHealth,
+      "POST /companion/fitting/corp": corpFitting,
+      "POST /companion/corp/office": corpOffice,
+      "POST /companion/corp/stock": corpStock,
     },
   };
 }
