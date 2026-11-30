@@ -55,6 +55,19 @@
 // on every tick. After the first DRONE_STATE_ASKS the asking goes on every
 // DRONE_STATE_SLOW_RETRY_MS for as long as the drone is in space with no state.
 //
+// ⚠ BUT A LOST DRONE HAS NO STATE TO GIVE. The server states only the drones a
+// ship controls (droneRuntime buildDroneStateRows: controllerID > 0), and when
+// a session ends it lets go of every drone that session's ship flew
+// (handleControllerLost), telling it with an OnDroneStateChange of owner 0,
+// which michelle (1497) answers by dropping the state. So a pilot that signs in
+// with drones still out finds them in its park's first state with no row at
+// all, as the retail client does, and no asking changes that: they wait to be
+// reconnected or scooped. Seen 2026-11-29: a BFF rebuild with five drones out,
+// and the asking every 30 s for minutes. A drone already without a state in
+// the park's first state is asked about DRONE_STATE_ASKS times, in case the
+// first answer left it out, and then left alone. Once it has a state, it is
+// treated as any other drone.
+//
 // ⚠ NOT THE CLIENT'S EITHER: a bound park without a valid state asks for the
 // whole state again, and goes on asking until it has one. The client asks once
 // when its park loses its place (Park.RequestReset) and never again; if that
@@ -179,6 +192,11 @@ function createPilotSpace({
 
   // The pilot's drones the park has no state for, each with since when, and how often and when last the whole state was asked for.
   const strays = new Map();
+  // See "A LOST DRONE HAS NO STATE TO GIVE" above: the pilot's drones that had no state in the park's first state and
+  // have had none since. Null until the park has had a state.
+  let lostAtStart = null;
+  // Whether it has been said that the asking about them stopped, so that it is said once.
+  let lostAtStartTold = false;
   /** The pilot's own drones in the park (its slim items) that have no state of their own. */
   function statelessDrones() {
     const charID = Number(session.attributes?.charid);
@@ -193,16 +211,28 @@ function createPilotSpace({
   /** See "NOT THE CLIENT'S" above: a drone stateless past the grace asks for the whole state, and asks again while it stays so. */
   function lostDrones() {
     const stray = new Set(statelessDrones());
+    if (park.validState) {
+      lostAtStart ??= new Set(stray);
+      // One that has had a state, or has gone, is no longer one of them.
+      for (const id of lostAtStart) if (!stray.has(id)) lostAtStart.delete(id);
+    }
     // A drone that has its state again, or has gone, starts over if it strays again.
     for (const id of strays.keys()) if (!stray.has(id)) strays.delete(id);
     const at = now();
     const due = [];
+    const leftAlone = [];
     for (const id of stray) {
       if (!strays.has(id)) strays.set(id, { since: at, asks: 0, askedAt: null });
       const each = strays.get(id);
       const wait = each.asks === 0 ? DRONE_STATE_GRACE_MS
         : each.asks < DRONE_STATE_ASKS ? DRONE_STATE_RETRY_MS : DRONE_STATE_SLOW_RETRY_MS;
-      if (at - (each.askedAt ?? each.since) >= wait) due.push(id);
+      if (at - (each.askedAt ?? each.since) < wait) continue;
+      if (lostAtStart !== null && lostAtStart.has(id) && each.asks >= DRONE_STATE_ASKS) leftAlone.push(id);
+      else due.push(id);
+    }
+    if (leftAlone.length > 0 && !lostAtStartTold) {
+      lostAtStartTold = true;
+      onError(new Error(`${leftAlone.length} of the pilot's drones in space have had no state since the park's first state (${leftAlone.join(", ")}), after ${DRONE_STATE_ASKS} asks: no ship controls them (left in space when a session ended), and they are not asked about again`), "drone state");
     }
     if (due.length === 0 || remotePark === null) return;
     for (const id of due) {

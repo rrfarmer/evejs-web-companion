@@ -521,6 +521,56 @@ test("quoteShipRepair asks the shop by the page's own call for the hull and its 
   }]);
 });
 
+test("quoteShipRepair asks about the hull the session flies even where the hangar panel was never loaded", async () => {
+  // Seen live 2026-11-29: a fleet companion fled to a station with its armour
+  // hurt, and the quote asked the shop about its modules only. The hull id came
+  // from the hangar panel's read, which a companion never makes, so the shop
+  // answered nothing damaged and the ship undocked unrepaired.
+  const store = createClientStore();
+  const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+    if (path === "/api/bridge/flight/status") {
+      return dockedAt({});
+    }
+    if (path === "/api/bridge/fitting") {
+      return { status: 200, body: fittingPanel() };
+    }
+    if (path === "/api/bridge/call" && body.service === "repairSvc") {
+      return shopAnswers("GetRepairQuotes", { type: "dict", entries: [] });
+    }
+    return { status: 404, body: { ok: false } };
+  });
+  const flow = createAppFlow(store, { fetch });
+
+  await flow.loadFlightStatus();
+  await flow.quoteShipRepair();
+
+  assert.deepEqual(callsOfTheShop(requests), [theShopsCall("GetRepairQuotes", [[9001, 5001]], false)]);
+});
+
+test("quoteShipRepair asks about the hull now flown, not one the hangar panel last saw", async () => {
+  const store = createClientStore();
+  const { fetch, requests } = makeFakeFetch((path, _method, body) => {
+    if (path === "/api/bridge/flight/status") {
+      return dockedAt({});
+    }
+    if (path === "/api/bridge/fitting") {
+      return { status: 200, body: fittingPanel() };
+    }
+    if (path === "/api/bridge/call" && body.service === "repairSvc") {
+      return shopAnswers("GetRepairQuotes", { type: "dict", entries: [] });
+    }
+    // A hangar read from before the pilot boarded hull 9001.
+    return { status: 200, body: inventoryPanel({ activeShipID: 200 }) };
+  });
+  const flow = createAppFlow(store, { fetch });
+
+  await flow.loadInventory();
+  await flow.loadFlightStatus();
+  await flow.quoteShipRepair();
+
+  assert.deepEqual(callsOfTheShop(requests), [theShopsCall("GetRepairQuotes", [[9001, 5001]], false)]);
+});
+
 test("quoteShipRepair with no hull to quote asks nothing and answers null", async () => {
   const store = createClientStore();
   const { fetch, requests } = makeFakeFetch((path) => {

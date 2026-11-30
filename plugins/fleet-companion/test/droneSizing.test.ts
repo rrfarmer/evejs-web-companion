@@ -14,6 +14,10 @@ import { decodeDroneBay } from "../../../web/src/bridge/drones.ts";
 import {
   DRONE_SIZING_ATTRIBUTE_IDS,
   MIN_SWITCH_INTERVAL_MS,
+  bigDroneRule,
+  isBattleshipOrLargerGroup,
+  isBigDrone,
+  stacksAllowedBy,
   droneFactsFromAttributes,
   expectedAppliedDps,
   expectedShotMultiplier,
@@ -424,4 +428,218 @@ test("sizeSwitchVerdict cannot judge a drone whose type or facts are unknown", (
   assert.equal(sizeSwitchVerdict({ ...SWITCH_BASE, flightTypeIDs: [null], target: FRIGATE }), null);
   assert.equal(sizeSwitchVerdict({ ...SWITCH_BASE, flightTypeIDs: [999], target: FRIGATE }), null);
   assert.equal(sizeSwitchVerdict({ ...SWITCH_BASE, flightTypeIDs: [2454], target: FRIGATE, limits: null }), null);
+});
+
+// ── heavies and sentries are for battleships ─────────────────────────────────
+//
+// The live case (2026-11-29): Myrmidons carrying five each of Hobgoblin I,
+// Hammerhead I and Ogre I put Ogres on a rat that was not a battleship, because
+// on dps alone the Ogres won. The group name decides that now, never the dps.
+
+const MYRMIDON = { bandwidthMbit: 100, maxActive: 5 };
+const LIVE_BAY = bay([21, 2454, 5], [22, 2183, 5], [23, 2444, 5]);
+const CRUISER: TargetFacts = { signatureRadius: 150, speed: 150, distanceFromShipM: 15000 };
+
+test("group names: battleship class and larger, whole words, unknown stays unknown", () => {
+  for (const name of [
+    "Asteroid Serpentis Battleship",
+    "Mission Generic Battleships",
+    "Asteroid Guristas Commander Battleship",
+    "Asteroid Guristas Dreadnought",
+    "Irregular Super Carrier",
+    "Asteroid Rogue Drone Supercarrier",
+    "Asteroid Serpentis Titan",
+    "Hidden Zenith Amarr Capital",
+    "Irregular Force Auxiliary",
+    "Battleship",
+  ]) {
+    assert.equal(isBattleshipOrLargerGroup(name), true, name);
+  }
+  for (const name of [
+    "Asteroid Serpentis BattleCruiser",
+    "Mission Generic Battle Cruisers",
+    "Deadspace Serpentis Cruiser",
+    "Asteroid Angel Cartel Frigate",
+    "Asteroid Guristas Destroyer",
+    "Pirate Entities",
+    "Sentry Gun",
+  ]) {
+    assert.equal(isBattleshipOrLargerGroup(name), false, name);
+  }
+  assert.equal(isBattleshipOrLargerGroup(null), null);
+  assert.equal(isBattleshipOrLargerGroup(undefined), null);
+});
+
+test("the rule: a smaller or unknown target never, battleships only allowed, small rats on grid last resort", () => {
+  assert.equal(bigDroneRule([false], [false]), "never");
+  assert.equal(bigDroneRule([null], [null]), "never");
+  assert.equal(bigDroneRule([], []), "never");
+  assert.equal(bigDroneRule([true, false], [true, false]), "never", "launch sized for a mixed grid");
+  assert.equal(bigDroneRule([true], [true, true]), "allowed");
+  assert.equal(bigDroneRule([true], [true, false]), "lastResort");
+  assert.equal(bigDroneRule([true], [true, null]), "lastResort", "an unresolved rat counts as small");
+});
+
+test("heavies and sentries are big by bandwidth, lights and mediums are not", () => {
+  assert.equal(isBigDrone(ogre), true);
+  assert.equal(isBigDrone(garde), true);
+  assert.equal(isBigDrone(hammerhead), false);
+  assert.equal(isBigDrone(hobgoblin), false);
+});
+
+test("a cruiser never gets heavies, even where they would out-damage the rest", () => {
+  // The live bug, pinned: on dps alone the Ogres win on this cruiser.
+  assert.equal(sizedLaunch(LIVE_BAY, FACTS, MYRMIDON, [CRUISER])?.primaryTypeID, 2444);
+  const plan = sizedLaunch(LIVE_BAY, FACTS, MYRMIDON, [CRUISER], "never");
+  assert.ok(plan !== null);
+  assert.notEqual(plan.primaryTypeID, 2444);
+  assert.ok(plan.stacks.every((stack) => stack.itemID !== 23), "no Ogre in the flight");
+});
+
+test("a frigate never gets heavies or sentries, even with nothing else aboard", () => {
+  const plan = planLaunch(bay([23, 2444, 5], [24, 23561, 5]), FACTS, MYRMIDON, FRIGATE, "never");
+  assert.deepEqual(plan.stacks, []);
+  assert.equal(plan.primaryTypeID, null);
+});
+
+test("a battleship with only battleships on grid gets the heavies", () => {
+  const plan = sizedLaunch(LIVE_BAY, FACTS, MYRMIDON, [BATTLESHIP], "allowed");
+  assert.equal(plan?.primaryTypeID, 2444);
+});
+
+test("a battleship with smaller rats on grid gets the smaller drones while they can hurt it", () => {
+  const plan = sizedLaunch(LIVE_BAY, FACTS, MYRMIDON, [BATTLESHIP], "lastResort");
+  assert.ok(plan !== null);
+  assert.notEqual(plan.primaryTypeID, 2444);
+  assert.ok(plan.stacks.every((stack) => stack.itemID !== 23));
+});
+
+test("a battleship with smaller rats on grid gets heavies when nothing smaller is aboard", () => {
+  const plan = sizedLaunch(bay([23, 2444, 5]), FACTS, MYRMIDON, [BATTLESHIP], "lastResort");
+  assert.equal(plan?.primaryTypeID, 2444);
+});
+
+test("an unsized launch keeps big drones in under the rule, unknown types still go", () => {
+  const stacks = bay([21, 2454, 5], [23, 2444, 5], [25, 999, 2]);
+  assert.deepEqual(stacksAllowedBy(stacks, FACTS, "never").map((s) => s.itemID), [21, 25]);
+  assert.deepEqual(stacksAllowedBy(stacks, FACTS, "lastResort").map((s) => s.itemID), [21, 25]);
+  assert.deepEqual(stacksAllowedBy(stacks, FACTS, "allowed").map((s) => s.itemID), [21, 23, 25]);
+  assert.deepEqual(stacksAllowedBy(bay([23, 2444, 5]), FACTS, "lastResort").map((s) => s.itemID), [23]);
+  assert.deepEqual(stacksAllowedBy(bay([23, 2444, 5]), FACTS, "never"), []);
+});
+
+test("sizeSwitchVerdict: lights on a cruiser never go up to heavies, however long the fight", () => {
+  // No mediums aboard, so the only bigger size there is to go up to is the Ogre.
+  const lightsAndHeavies = bay([21, 2454, 5], [23, 2444, 5]);
+  const unruled = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: lightsAndHeavies,
+    limits: MYRMIDON,
+    flightTypeIDs: [2454, 2454, 2454, 2454, 2454],
+    target: CRUISER,
+    remainingEhp: 1_000_000,
+  });
+  assert.equal(unruled?.switch, true, "on dps alone it would go up to Ogres");
+  const verdict = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: lightsAndHeavies,
+    limits: MYRMIDON,
+    flightTypeIDs: [2454, 2454, 2454, 2454, 2454],
+    target: CRUISER,
+    remainingEhp: 1_000_000,
+    bigDrones: "never",
+  });
+  assert.notEqual(verdict?.switch, true);
+});
+
+test("sizeSwitchVerdict: heavies out on a cruiser come home, even with nothing else aboard", () => {
+  const verdict = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay(),
+    limits: MYRMIDON,
+    flightTypeIDs: [2444, 2444, 2444, 2444],
+    target: CRUISER,
+    bigDrones: "never",
+  });
+  assert.equal(verdict?.switch, true);
+  const soon = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay(),
+    limits: MYRMIDON,
+    flightTypeIDs: [2444, 2444, 2444, 2444],
+    target: CRUISER,
+    bigDrones: "never",
+    lastSwitchAtMs: NOW - 1000,
+  });
+  assert.equal(soon?.switch, false, "the minimum interval still holds");
+});
+
+test("sizeSwitchVerdict: heavies on a battleship with small rats on grid swap for mediums", () => {
+  const verdict = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay([22, 2183, 5]),
+    limits: MYRMIDON,
+    flightTypeIDs: [2444, 2444, 2444, 2444],
+    target: BATTLESHIP,
+    remainingEhp: 200_000,
+    bigDrones: "lastResort",
+  });
+  assert.equal(verdict?.switch, true);
+  const alone = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay([22, 2183, 5]),
+    limits: MYRMIDON,
+    flightTypeIDs: [2444, 2444, 2444, 2444],
+    target: BATTLESHIP,
+    remainingEhp: 200_000,
+    bigDrones: "allowed",
+  });
+  assert.equal(alone?.switch, false, "battleships alone: the heavies stay");
+});
+
+// ── bigger drones wait for the small rats ────────────────────────────────────
+//
+// The live case (2026-11-29): a kill order of cruisers and scrambling frigates.
+// Lights went up to mediums for a cruiser, back down to lights when a frigate
+// was called 40 s later, and up again after it died.
+
+const LIGHTS_OUT = [2454, 2454, 2454, 2454, 2454];
+const UP_BASE = {
+  ...SWITCH_BASE,
+  bay: bay([22, 2183, 5]),
+  limits: MYRMIDON,
+  flightTypeIDs: LIGHTS_OUT,
+  target: CRUISER,
+  remainingEhp: 1_000_000,
+  bigDrones: "never" as const,
+};
+
+test("sizeSwitchVerdict: lights on a long cruiser go up to mediums with no small rats left", () => {
+  assert.equal(sizeSwitchVerdict(UP_BASE)?.switch, true);
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [] })?.switch, true);
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [CRUISER, BATTLESHIP] })?.switch, true);
+});
+
+test("sizeSwitchVerdict: lights stay out while a frigate the mediums would miss is on grid", () => {
+  const verdict = sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [CRUISER, FRIGATE] });
+  assert.equal(verdict?.switch, false);
+  assert.match(verdict?.why ?? "", /smaller rats/);
+});
+
+test("sizeSwitchVerdict: a hostile that cannot be judged holds the move up too", () => {
+  const unknown: TargetFacts = { ...FRIGATE, signatureRadius: null };
+  assert.equal(sizeSwitchVerdict({ ...UP_BASE, otherHostiles: [unknown] })?.switch, false);
+});
+
+test("sizeSwitchVerdict: small rats on grid never hold the move down", () => {
+  const verdict = sizeSwitchVerdict({
+    ...SWITCH_BASE,
+    bay: bay([21, 2454, 5]),
+    limits: MYRMIDON,
+    flightTypeIDs: [2183, 2183, 2183, 2183, 2183],
+    target: FRIGATE,
+    bigDrones: "never",
+    otherHostiles: [FRIGATE, CRUISER],
+  });
+  assert.equal(verdict?.switch, true);
 });
