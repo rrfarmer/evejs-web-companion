@@ -989,9 +989,48 @@
     return "";
   }
   /** ContractEntrySearch.GetContractLabel (499 to 512): the title, and "(auction)" after an auction's. */
+  /**
+   * ContractEntrySearch.GetContractLabel (contractentry.py 492 to 506): GetContractTitle, drawn in 0xFFFFA600; for one
+   * blueprint ' (' Copy / Original lower-cased ')', for an auction ' (' Auction lower-cased ')'. The tooltip's bold label is it too.
+   */
   function searchLabel(entry: ContractSearchEntry): string {
-    const title = contractTitle(entry.contract, entry.items, titleWord);
-    return entry.contract.type === 2 ? `${title} (${titleWord(SEARCH_WORDS.auction).toLowerCase() || "auction"})` : title;
+    let label = plainText(contractTitle(entry.contract, entry.items, titleWord));
+    const one = entry.items.length === 1 ? entry.items[0]! : null;
+    if (one && contractItemStyle(one.typeID, !!one.copy) !== null) {
+      label += ` (${(one.copy ? listWord("UI/Generic/Copy", "Copy") : listWord("UI/Generic/Original", "Original")).toLowerCase()})`;
+    }
+    if (entry.contract.type === 2) label += ` (${(titleWord(SEARCH_WORDS.auction) || "auction").toLowerCase()})`;
+    return label;
+  }
+  /**
+   * contractutils.GetContractTimeLeftText (102 to 111) and ConFmtDate (74 to 99): an outstanding contract's time left -
+   * ContractExpired once past; for an auction in words (WrittenDateTimeQuantity/Day of the whole days, else LessThanADay,
+   * else LessThanAnHour); else DayToHour (days and hours), Day where no hours are over, Hour under a day, LessThanAnHour
+   * under an hour - and nothing for a contract that is not outstanding.
+   */
+  const TIME_LEFT_WORDS = ["UI/Contracts/Util/ContractExpired", "UI/Contracts/Util/ContractExpiredEmphasized", "/Carbon/UI/Common/WrittenDateTimeQuantity/Day",
+    "/Carbon/UI/Common/WrittenDateTimeQuantity/Hour", "UI/Contracts/Util/LessThanADay", "UI/Contracts/Util/LessThanAnHour", "UI/Contracts/Util/DayToHour"];
+  $effect(() => { flow.requestWords(TIME_LEFT_WORDS); });
+  function conFmtDate(ms: number, isText: boolean): string {
+    if (ms < 0) return listWord("UI/Contracts/Util/ContractExpiredEmphasized", "Expired");
+    const d = Math.floor(ms / 86_400_000), h = Math.floor((ms - d * 86_400_000) / 3_600_000);
+    const day = (units: number) => listWord("/Carbon/UI/Common/WrittenDateTimeQuantity/Day", `${units} day${units === 1 ? "" : "s"}`, { units });
+    if (isText) {
+      if (d >= 1) return day(d);
+      if (h >= 1) return listWord("UI/Contracts/Util/LessThanADay", "Less than a day");
+      return listWord("UI/Contracts/Util/LessThanAnHour", "Less than an hour");
+    }
+    let res = "";
+    if (d >= 1) res = h > 0 ? listWord("UI/Contracts/Util/DayToHour", `${d}d ${h}h`, { days: d, hours: h }) : day(d);
+    else if (h >= 1) res = listWord("/Carbon/UI/Common/WrittenDateTimeQuantity/Hour", `${h} hours`, { units: h });
+    if (Math.floor(ms / 3_600_000) === 0) res = listWord("UI/Contracts/Util/LessThanAnHour", "Less than an hour");
+    return res;
+  }
+  function contractTimeLeftText(c: ContractRow): string {
+    if (c.status !== 0) return "";
+    const left = c.dateExpired === null ? -1 : Number(c.dateExpired / 10000n - 11644473600000n) - Date.now();
+    if (left < 0) return listWord("UI/Contracts/Util/ContractExpired", "Expired");
+    return conFmtDate(left, c.type === 2);
   }
   let chosenMineView = $state<"assigned" | "outstanding" | "accepted" | "expired" | null>(
     null,
@@ -1399,11 +1438,7 @@
   const isStationID = (id: number) => id >= 60_000_000 && id < 64_000_000;
   function searchTipLines(entry: ContractSearchEntry): { text: string; bold?: boolean; indent?: boolean; red?: boolean }[] {
     const c = entry.contract;
-    let label = plainText(contractTitle(c, entry.items, titleWord));
-    if (entry.items.length === 1 && entry.items[0]!.copy !== undefined && contractItemStyle(entry.items[0]!.typeID, !!entry.items[0]!.copy) !== null) {
-      label += ` (${(entry.items[0]!.copy ? listWord("UI/Generic/Copy", "Copy") : listWord("UI/Generic/Original", "Original")).toLowerCase()})`;
-    }
-    if (c.type === 2) label += ` (${(titleWord("UI/Contracts/Auction") || "Auction").toLowerCase()})`;
+    const label = searchLabel(entry);
     const jumps = searchJumps(c);
     const jumpsInfo = jumps === undefined ? "?" : jumps === Infinity ? (listWord("UI/Generic/NoGateToGateRoute", "No route")).toUpperCase() : jumps;
     const priv = listWord("UI/Contracts/ContractEntry/PrivateProperty", "Private property");
@@ -2956,16 +2991,16 @@
                       <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
                       <td class="r">{formatIsk(entry.contract.collateral)}</td><td class="r">{routeLength(entry.contract)?.text ?? "—"}</td>
                     {:else if searchedAuction}
-                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
+                      <td data-contract-label>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span style="color: #ffa600">{searchLabel(entry)}</span></td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
                       <td class="r" data-contract-current-bid>{iskWithDescription(String(currentBid(entry)))}</td>
                       <td class="r" data-contract-buyout>{Number(entry.contract.collateral ?? 0) > 0 ? iskWithDescription(String(entry.contract.collateral)) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)")}</td>
                       <td class="r" data-contract-bids>{entry.numBids}</td>
                     {:else}
-                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
+                      <td data-contract-label>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span style="color: #ffa600">{searchLabel(entry)}</span></td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
                       <td class="r" data-contract-price style:color={searchPrice(entry).grey ? "#999999" : "#ffffff"}>{searchPrice(entry).text}{#if searchPrice(entry).second}<br /><span data-contract-price-second>{searchPrice(entry).second}</span>{/if}</td>
                     {/if}
                     <td class="r" style:color={jumpsAway(entry.contract)?.unreachable ? "#ff6666" : null}>{jumpsAway(entry.contract)?.text ?? "—"}</td>
-                    <td>{timeLeft(entry.contract.dateExpired)}</td>
+                    <td data-contract-time-left>{contractTimeLeftText(entry.contract)}</td>
                     <td>{entry.contract.forCorp ? ownerName(entry.contract.issuerCorpID) : personName(entry.contract.issuerID)}</td>
                     <td>{dateText(entry.contract.dateIssued)}</td>
                   </tr>
