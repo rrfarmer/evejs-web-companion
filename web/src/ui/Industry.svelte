@@ -647,7 +647,8 @@
     const product = $industry.definitions[b.typeID]?.productTypeID;
     const cols: (string | number)[] = [typeName(b.typeID), b.materialEfficiency, b.timeEfficiency, b.original ? -1 : b.runs];
     if (bpFacility === null) cols.push(blueprintJumps(b) ?? "", b.facilityID !== null ? facilityName(b.facilityID) : "");
-    cols.push(blueprintLocationName(b), product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
+    if (bpShowLocation) cols.push(blueprintLocationName(b));
+    cols.push(product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
     return cols.join("\t");
   }
   function jobCopyLine(job: IndustryJobRow): string {
@@ -1291,10 +1292,40 @@
     const template = $words.templates[label];
     return typeof template === "string" ? formatTemplate(template, args, { nameOf: () => "" }) : own;
   }
+  /**
+   * BrowserBlueprints' inventory location combo (UpdateInvLocationCombo 327 to 339, GetInvLocations 293 to 302): with a
+   * facility chosen, each location holding its blueprints (by locationID here - the page's rows carry no flag), named by
+   * GetLocationName and sorted, with UI/Industry/AllInventoryLocations first unless there is just one; with All
+   * Facilities only All. The choice is kept (BrowserBlueprintsInvLocation) and falls back to the first option;
+   * IsFilteredOut keeps the chosen location's blueprints; the Location column shows only on All (showLocation).
+   */
+  let bpLocationSaved = $state<number | null>(null);
+  const bpLocationKey = $derived(`evejs.user.${$identity.accountID ?? 0}.BrowserBlueprintsInvLocation`);
+  $effect(() => {
+    let saved: number | null = null;
+    try { const raw = localStorage.getItem(bpLocationKey); saved = raw ? Number(raw) || null : null; } catch { /* default */ }
+    bpLocationSaved = saved;
+  });
+  const bpLocationOptions = $derived.by((): readonly { readonly id: number | null; readonly label: string }[] => {
+    const all = { id: null, label: industryWord("UI/Industry/AllInventoryLocations") || "All inventory locations" };
+    if (bpFacility === null) return [all];
+    const seen = new Map<number, string>();
+    for (const b of $industry.blueprints) if (b.facilityID === bpFacility && !seen.has(b.locationID)) seen.set(b.locationID, blueprintLocationName(b));
+    const located = [...seen].map(([id, label]) => ({ id, label })).sort((x, y) => x.label.localeCompare(y.label));
+    return located.length === 1 ? located : [all, ...located];
+  });
+  const bpLocation = $derived(bpLocationOptions.some((o) => o.id === bpLocationSaved) ? bpLocationSaved : bpLocationOptions[0]?.id ?? null);
+  const bpShowLocation = $derived(bpLocation === null);
+  function chooseBpLocation(event: Event): void {
+    const raw = (event.currentTarget as HTMLSelectElement).value;
+    bpLocationSaved = raw ? Number(raw) : null;
+    try { if (bpLocationSaved === null) localStorage.removeItem(bpLocationKey); else localStorage.setItem(bpLocationKey, String(bpLocationSaved)); } catch { /* kept for the window */ }
+  }
   const shownBlueprints = $derived.by(() => {
     const q = bpFilter.trim().toLowerCase();
     return $industry.blueprints.filter((b) => {
       if (bpFacility !== null && b.facilityID !== bpFacility) return false;
+      if (bpLocation !== null && b.locationID !== bpLocation) return false;
       if (!bpSettings.inUse && b.jobID !== null) return false;
       if (bpKind !== "all" && b.original !== (bpKind === "original")) return false;
       const product = $industry.definitions[b.typeID]?.productTypeID;
@@ -2688,7 +2719,7 @@
   onMount(() => { if (retail) flow.requestWords(VIEW_WORDS); });
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
     "UI/Industry/ShowBlueprintsInUse", "UI/Industry/ShowAvailableOnly", "UI/Industry/ShowBlueprintCounter", "UI/Industry/NumShowingBpInLocation",
-    "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation",
+    "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation", "UI/Industry/AllInventoryLocations",
     "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/NonFacility", "UI/Industry/Available",
     "UI/Industry/Blueprint", "UI/Industry/MaterialEfficiency", "UI/Industry/TimeEfficiency", "UI/Industry/RunsRemaining",
     "UI/Industry/Activities", "UI/Common/Group", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability",
@@ -3346,6 +3377,9 @@
         <option value={null}>{industryWord("UI/Industry/AllFacilities") || "All Facilities"}</option>
         {#each bpFacilityCounts as [id, count] (id)}<option value={id}>{facilityName(id)} ({count})</option>{/each}
       </select>
+      <select class="wide" data-blueprint-location-combo value={bpLocation === null ? "" : String(bpLocation)} onchange={chooseBpLocation}>
+        {#each bpLocationOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
+      </select>
       <select bind:value={bpKind}>
         <option value="all">{industryWord("UI/Industry/AllBlueprints") || "All Blueprints"}</option>
         <option value="original">{industryWord("UI/Industry/Originals") || "Originals"}</option>
@@ -3364,7 +3398,7 @@
           <th>{industryWord("UI/Industry/RunsRemaining") || "Runs Remaining"}</th>
           <th>{industryWord("UI/Industry/Activities") || "Activities"}</th>
           {#if bpFacility === null}<th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Industry/Facility") || "Facility"}</th>{/if}
-          <th>{industryWord("UI/Industry/InventoryLocation") || "Location"}</th>
+          {#if bpShowLocation}<th>{industryWord("UI/Industry/InventoryLocation") || "Location"}</th>{/if}
           <th>{industryWord("UI/Common/Group") || "Group"}</th>
           {#if !bpSettings.availableOnly}<th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>{/if}
         </tr></thead>
@@ -3401,7 +3435,7 @@
                 {/each}
               </td>
               {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
-              <td data-blueprint-location={b.itemID}>{blueprintLocationName(b)}</td>
+              {#if bpShowLocation}<td data-blueprint-location={b.itemID}>{blueprintLocationName(b)}</td>{/if}
               <td>{product ? resolvedName($names.resolved, "typeGroup", product, "") : ""}</td>
               {#if !bpSettings.availableOnly}<td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>{/if}
             </tr>
