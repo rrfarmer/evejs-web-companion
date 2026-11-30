@@ -98,7 +98,7 @@
     stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
     itemType: "UI/Contracts/ContractsWindow/ItemType", itemQuantity: "UI/Inventory/ItemQuantity", addItem: "UI/Contracts/ContractEntry/AddItem",
     invItemName: "UI/Inventory/InvItemNameShort", quantityHeader: "UI/Common/Quantity", addItemsAbove: "UI/Contracts/ContractsWindow/AddItemsAbove",
-    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", viewInIndustry: "UI/Industry/ViewInIndustry", compareButton: "UI/Compare/CompareButton", importRequested: "UI/Contracts/ContractsWindow/ImportRequestedItemsListOption", importHint: "UI/Market/MarketQuote/ImportShoppingListOptionHint", couldNotRead: "UI/SkillQueue/CouldNotReadLines", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
+    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", viewInIndustry: "UI/Industry/ViewInIndustry", compareButton: "UI/Compare/CompareButton", importRequested: "UI/Contracts/ContractsWindow/ImportRequestedItemsListOption", itemTypeLine: "UI/Contracts/Util/ItemTypeLine", selectItemType: "UI/Contracts/Util/SelectItemType", importHint: "UI/Market/MarketQuote/ImportShoppingListOptionHint", couldNotRead: "UI/SkillQueue/CouldNotReadLines", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -701,7 +701,7 @@
   let reqTypeText = $state("");
   let reqQty = $state("1");
   let parsedReqType = $state<number | null>(null);
-  let reqTypeChoices = $state.raw<readonly { typeID: number; name: string }[] | null>(null);
+  let reqTypeChoices = $state.raw<readonly { typeID: number; name: string; category?: string }[] | null>(null);
   $effect(() => { if (!requestItems && reqItems.size) reqItems = new Map(); });
   async function parseItemType(): Promise<number | null> {
     const text = reqTypeText.trim();
@@ -710,6 +710,9 @@
     const facts = matches.length ? await flow.typeFacts(matches.map((m) => m.typeID)).catch(() => null) : null;
     const allowed = matches.filter((m) => ![283, 314, 526, 280, 281].includes(facts?.get(m.typeID)?.groupID ?? -1));
     if (allowed.length === 1) { pickReqType(allowed[0]!); return allowed[0]!.typeID; }
+    // contractutils.SelectItemTypeDlg (123 to 139): none found says ConNoItemsFound; several are listed to choose from.
+    if (!allowed.length) flow.sayDialog("ConNoItemsFound", null, "No items were found.");
+    else flow.requestNames(allowed.map((m) => ({ kind: "type" as const, id: m.typeID })));
     reqTypeChoices = allowed.length ? allowed : null;
     return null;
   }
@@ -1325,8 +1328,10 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
               <button type="button" data-create-contract-req-add onclick={() => void addRequestItem()}>{word(WORD.addItem, "Add Item")}</button>
             </div>
             {#if reqTypeChoices}
-              <div data-create-contract-req-choices>
-                {#each reqTypeChoices as choice (choice.typeID)}<button type="button" data-create-contract-req-choice={choice.typeID} onclick={() => pickReqType(choice)}>{choice.name}</button>{/each}
+              <!-- SelectItemTypeDlg's ListWnd: captioned SelectItemType, each row ItemTypeLine (item, categoryName). -->
+              <div data-create-contract-req-choices role="listbox" aria-label={word(WORD.selectItemType, "Select Item Type")}>
+                <p><b>{word(WORD.selectItemType, "Select Item Type")}</b></p>
+                {#each reqTypeChoices as choice (choice.typeID)}<button type="button" data-create-contract-req-choice={choice.typeID} onclick={() => pickReqType(choice)}>{word(WORD.itemTypeLine, `${choice.name}${choice.category ? ` (${choice.category})` : ""}`, { item: choice.typeID, categoryName: choice.category ?? "" })}</button>{/each}
               </div>
             {/if}
             <table class="cc-items" data-create-contract-req-list>
