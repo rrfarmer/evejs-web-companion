@@ -1482,6 +1482,14 @@ function createGamePortPilots({
     return { shipID: place.shipID, typeID: entry.dogma.typeOf(place.shipID) };
   }
 
+  /** Read attributes together from the Dogma already primed by ship(). */
+  function shipAttributes(shipID, attributeIDs, sessionFields = {}, bridgeSessionID = undefined) {
+    const entry = held(bridgeSessionID, sessionFields);
+    const place = whereabouts(entry);
+    if (place.shipID !== shipID || entry.dogmaLoaded !== primedFor(entry, place)) return null;
+    return new Map(attributeIDs.map((id) => [id, entry.dogma.attribute(shipID, id)]));
+  }
+
   /** One call the client makes of its own accord on the dogma location, in the client's form and in the ledger. */
   async function ownDogmaCall(entry, method, args) {
     const form = shape("dogmaIM", method, args, null, contextFor(entry));
@@ -6685,6 +6693,7 @@ function createGamePortPilots({
     allianceTickersNamed,
     shipInfo,
     shipAttribute,
+    shipAttributes,
     // Explicit prerequisite, shared with this pilot's EXISTING inventory.
     // Preparing it does not demand a remote header or construct a StateManager.
     prepareInventoryHeader: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).inventory.prepareItemHeader(),

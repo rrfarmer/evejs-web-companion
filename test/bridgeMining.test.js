@@ -264,10 +264,7 @@ function fakeGateway(overrides = {}) {
           service,
           method,
           result: reading
-            ? keyVal([
-                ["capacity", reading.capacity],
-                ["used", reading.used],
-              ])
+            ? keyVal(Object.entries(reading))
             : keyVal([
                 ["capacity", 0],
                 ["used", 0],
@@ -473,11 +470,31 @@ test("a known hull reads only the holds its TYPE carries, as the retail client d
   }
 });
 
+test("gateway mining capacity keeps None and zero absent and only fills in a missing size from the hull", async () => {
+  const { gateway, baseUrl } = await docked(undefined, { staticData: hullStaticData() });
+  gateway.state.shipTypeID = BARGE_TYPE_ID;
+  // Wire None is explicit, unlike a missing capacity field.
+  for (const [native, expected] of [
+    [{ capacity: null, used: 0 }, { capacity: 0, used: 0 }],
+    [{ capacity: 0, used: 0 }, { capacity: 0, used: 0 }],
+    [{ used: 120 }, { capacity: 27500, used: 120 }],
+  ]) {
+    gateway.state.capacities.set(FLAG_ORE_HOLD, native);
+    const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
+    assert.equal(response.status, 200);
+    const ore = payload.holds.find((hold) => hold.key === "ore");
+    assert.deepEqual([ore.present, ore.capacity, ore.error], [expected.capacity > 0, expected, null]);
+  }
+});
+
 test("a hull type the static data does not know still reads the whole ladder", async () => {
   const { gateway, baseUrl } = await docked(undefined, { staticData: hullStaticData() });
   gateway.state.shipTypeID = 999999;
-  await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
+  const { response, payload } = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
+  assert.equal(response.status, 200);
   assert.equal(boundOf(gateway, "invbroker", "List").length, 5);
+  assert.equal(boundOf(gateway, "invbroker", "GetCapacity").length, 5);
+  assert.deepEqual(payload.holds.find((hold) => hold.key === "ice").capacity, { capacity: 1000, used: 40 });
 });
 
 test("a hull type reported for a different ship than the bound one is not trusted", async () => {
