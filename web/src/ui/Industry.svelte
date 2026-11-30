@@ -3547,6 +3547,9 @@
     {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}
     <div class="ind-scroll" tabindex="0" role="grid" onkeydown={blueprintsKeydown}>
       <table>
+        <!-- BrowserBlueprints.UpdateScroll 466 to 470: with no blueprints at the chosen facility the scroll is loaded with
+             the noContentHint alone (no headers); with some, the headers stay over the hint when the filters leave none. -->
+        {#if bpInFacility > 0}
         <thead><tr>
           <th>{industryWord("UI/Industry/Blueprint") || "Blueprint"}</th>
           <th>{industryWord("UI/Industry/MaterialEfficiency") || "Material Efficiency"}</th>
@@ -3558,6 +3561,7 @@
           <th>{industryWord("UI/Common/Group") || "Group"}</th>
           {#if !bpSettings.availableOnly}<th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>{/if}
         </tr></thead>
+        {/if}
         <tbody>
           {#each shownBlueprints as b (b.itemID)}
             {@const acts = blueprintActivities(b)}
