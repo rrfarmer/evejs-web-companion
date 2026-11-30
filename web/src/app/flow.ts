@@ -4063,6 +4063,9 @@ export interface AppFlow {
   contractBidders(contractID: number): Promise<readonly number[] | null>;
   /** contracts.ForgetAuctionContract: contractProxy.DeleteContractNotification(contractID, forCorp). */
   forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void>;
+  /** contracts.IsStationInaccessible: a structure the pilot is not docked in where structureSettings.CharacterHasService
+   * (stationID, SERVICE_DOCKING 1) is not true (or fails); a station, none or the docked structure is accessible. */
+  stationInaccessible(stationID: number | null): Promise<boolean>;
   /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
   deleteContract(contractID: number): Promise<boolean>;
   /** contracts.DeleteMultipleContracts: contractProxy.DeleteMultipleContracts(contractIDs) - (deleted, failed) - then the lists read again. */
@@ -28295,6 +28298,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions).catch(() => null));
     return detail ? (detail.bids ?? []).map((bid) => bid.bidderID) : null;
   }
+  async function stationInaccessible(stationID: number | null): Promise<boolean> {
+    if (!stationID || (stationID >= 60_000_000 && stationID < 64_000_000) || stationID === dockedStructureID()) return false;
+    try {
+      return unwrapBool(await bridgeAsk("structureSettings", "CharacterHasService", [stationID, 1])) !== true;
+    } catch {
+      return true;
+    }
+  }
   async function forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void> {
     await deleteContractNotificationCall(bridgeDo, contractID, forCorp);
   }
@@ -44367,6 +44378,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpAccountName,
     contractBidders,
     forgetAuctionContract,
+    stationInaccessible,
     deleteContract,
     askSplitQuantity: (max) => askQuantity({ min: 1, max, value: 1, hintLabel: "UI/Common/HowManyItems", hint: "How many items?" }),
     splitContractStack: (stationID, itemID, qty, forCorp, flag) => splitContractStackCall(bridgeDo, stationID, itemID, qty, forCorp, flag),

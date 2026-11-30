@@ -2307,7 +2307,7 @@
    * The grid's jump filters (contractsearch.py 341 to 358, FilterCheckBoxChange 726 to 744, OnJumpInputReturn /
    * OnRouteInputReturn, MAXJUMPROUTENUM 100), each a settings.user.ui key: ExcludeNoGateToGateJumps
    * 'contracts_search_client_excludeunreachable' (default 1) leaves out a contract with no gate route to its start or
-   * along its route (numJumps / routeLength past NUMJUMPS_UNREACHABLE; not here: IsStationInaccessible); Maximum Jumps
+   * along its route (numJumps / routeLength past NUMJUMPS_UNREACHABLE, and IsStationInaccessible of the start or end); Maximum Jumps
    * 'contracts_search_client_maxjumps' (default 0) with its input '..._maxjumps_num' (default 10, at most 100, disabled
    * while unticked) leaves out one more jumps away; Max Route, for a courier search only, '..._maxroute' / '_maxroute_num'
    * the same over a courier's route. The jumps are the autopilot's (names.autopilotJumps), 0 where the contract starts in
@@ -2402,11 +2402,25 @@
     const endClass = row.endSolarSystemID && row.endSolarSystemID !== hereSystem ? securityClasses.get(row.endSolarSystemID) ?? null : null;
     return !(startClass !== null && startClass !== mine) && !(endClass !== null && endClass !== mine);
   }
+  // contracts.IsStationInaccessible for the found contracts' structure ends (contractsearch.py 1514 to 1517), read once each.
+  let inaccessibleEnds = $state.raw<ReadonlyMap<number, boolean>>(new Map());
+  $effect(() => {
+    const ids = new Set<number>();
+    for (const entry of searchFound?.entries ?? []) {
+      for (const id of [entry.contract.startStationID, entry.contract.endStationID]) {
+        if (id && !(id >= 60_000_000 && id < 64_000_000) && !untrack(() => inaccessibleEnds.has(id))) ids.add(id);
+      }
+    }
+    for (const id of ids) {
+      void flow.stationInaccessible(id).then((shut) => { inaccessibleEnds = new Map([...inaccessibleEnds, [id, shut]]); });
+    }
+  });
   function passesJumpFilters(row: ContractRow): boolean {
     const jumps = searchJumps(row), route = searchRoute(row);
     if (maxJumpsOn && jumps !== undefined && jumps > maxJumpsNum) return false;
     if (row.type === CONTRACT_TYPE_COURIER && maxRouteOn && maxRouteNum && route !== undefined && route > maxRouteNum) return false;
-    if (excludeUnreachableOn && (jumps === Infinity || route === Infinity)) return false;
+    if (excludeUnreachableOn && (jumps === Infinity || route === Infinity
+      || inaccessibleEnds.get(row.startStationID) === true || (row.endStationID ? inaccessibleEnds.get(row.endStationID) === true : false))) return false;
     return true;
   }
   function addIgnore(c: ContractRow): void {
