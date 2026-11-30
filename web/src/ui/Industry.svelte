@@ -14,6 +14,7 @@
   import { filetimeToUnixMs } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { noticeBoard } from "./notices.ts";
+  import LabelText from "./LabelText.svelte";
   import { installTarget } from "../app/industryInstallTarget.ts";
   import { INDUSTRY_ACTIVITY_POINTERS, INDUSTRY_LOCATION_POINTERS, INDUSTRY_TAB_POINTERS } from "../play/uiPointer.ts";
   import {
@@ -185,6 +186,28 @@
   }
 
   /** How long a running job has to go, or why it has no countdown. */
+  /**
+   * mixins.GetJobTimeLeftLabel (444 to 456) through FormatTimeInterval (localization/formatters/timeIntervalFormatters.py
+   * 123 to 141): the time left - an installed job's end less now, a ready job's nought (a paused job's end less its pause
+   * date; the page has no pause date, so the end less now) - as days, hours, minutes and seconds; the parts before the
+   * first non-zero one in #AA999999, the rest in #AAFFFFFF (all bright when every part is nought); TimeIntervalWithDays
+   * where the days are not nought, else TimeInterval. Markup, for LabelText.
+   */
+  const TIME_INTERVAL = "/Carbon/UI/Common/DateTimeQuantity/TimeInterval";
+  const TIME_INTERVAL_DAYS = "/Carbon/UI/Common/DateTimeQuantity/TimeIntervalWithDays";
+  function jobTimeMarkup(job: IndustryJobRow): string {
+    const st = shownStatus(job);
+    if (st !== "ready" && st !== "running" && st !== "paused") return "-";
+    const left = st === "ready" ? 0 : Math.max(0, Math.floor(secondsUntil(job.endDate, nowMs) ?? 0));
+    const parts = [Math.floor(left / 86400), Math.floor(left / 3600) % 24, Math.floor(left / 60) % 60, left % 60];
+    const first = parts.findIndex((part) => part !== 0);
+    const color = (i: number) => (first < 0 || i >= first ? "#AAFFFFFF" : "#AA999999");
+    const args = { days: parts[0]!, hours: parts[1]!, minutes: parts[2]!, seconds: parts[3]!, colorDays: color(0), colorHours: color(1), colorMinutes: color(2), colorSeconds: color(3) };
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const own = `${first === 0 ? `${parts[0]}D ` : ""}${pad(parts[1]!)}:${pad(parts[2]!)}:${pad(parts[3]!)}`;
+    const template = $words.templates[first === 0 ? TIME_INTERVAL_DAYS : TIME_INTERVAL];
+    return typeof template === "string" ? formatTemplate(template, args, { nameOf: () => "" }) : own;
+  }
   function jobTimeText(job: IndustryJobRow): string {
     if (shownStatus(job) === "ready") {
       return "Finished — collect it";
@@ -632,7 +655,7 @@
     const sec = securityBySystem.get(job.solarSystemID);
     const jumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps;
     return [
-      isActiveJob(job.status) ? jobTimeText(job) : jobOutcomeText(job), job.runs, act ? (industryWord(act.label) || ACTIVITY_LABELS[act.id]) : "",
+      isActiveJob(job.status) ? plainText(jobTimeMarkup(job)) : jobOutcomeText(job), job.runs, act ? (industryWord(act.label) || ACTIVITY_LABELS[act.id]) : "",
       typeName(job.blueprintTypeID), jumps ?? "", sec !== undefined ? shownSecurity(sec).toFixed(1) : "", facilityName(job.facilityID),
       jobOutputName(job), jobDateText(job.startDate), jobDateText(job.endDate),
     ].join("\t");
@@ -1628,6 +1651,7 @@
   }
   const JOB_WORDS = ["UI/Industry/StatusAllActiveJobs", "UI/Industry/StatusInProgress", "UI/Industry/StatusReady",
     "UI/Industry/StatusHalted", "UI/Industry/StatusHistory", "UI/Industry/InstalledByMe", "UI/Generic/Status", "UI/Common/EntriesCopied",
+    "/Carbon/UI/Common/DateTimeQuantity/TimeInterval", "/Carbon/UI/Common/DateTimeQuantity/TimeIntervalWithDays",
     "UI/Industry/JobRuns", "UI/Industry/Activity", "UI/Industry/OutputLocation", "UI/Industry/Hangar", "UI/Inventory/UnnamedContainer",
     "UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate",
     "UI/Industry/NoJobsFound", "UI/Industry/Deliver", "UI/Industry/DeliverSelectedJobs", "UI/Industry/DeliverAllJobs",
@@ -3067,7 +3091,7 @@
                 {#if st === "ready"}
                   <button type="button" class="ind-deliver" disabled={busy} onclick={(event) => { event.stopPropagation(); deliver(job.jobID); }}><b>{industryWord("UI/Industry/Deliver") || "Deliver"}</b></button>
                 {:else if isActiveJob(job.status)}
-                  <span>{jobTimeText(job)}</span>
+                  <span data-job-time><LabelText markup={jobTimeMarkup(job)} /></span>
                   {#if st === "running"}<span class={`ind-job-gauge ${job.activity === "manufacturing" ? "mfg" : job.activity === "reaction" ? "rx" : "sci"}`} data-job-gauge style={`--flash-delay: ${shownJobs.indexOf(job) * 0.1}s`}><span style={`width: ${jobProgress(job) * 100}%`}></span></span>{/if}
                 {:else}
                   <span class={job.status === "cancelled" || (job.activity === "invention" && job.successfulRuns === 0) ? "ind-not-ready" : ""}>{jobOutcomeText(job)}</span>
