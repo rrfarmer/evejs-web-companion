@@ -130,6 +130,8 @@ Name the first step's account yourself: a world recipe leaves its last pilot as 
 | `{ "fleetForm": ["<account>"], "boss": "<account>" }` | A fleet with that boss (the held character when `boss` is left out) and an invitation to each member. A web client pilot answers it in the page: `webClick` Yes `within` the `alertdialog`. The page holds a fleet only through the call it made to join it, so the server does not join anyone itself. Everyone must be online. |
 | `{ "shipHealth": { "shield": 0, "armor": 0.4 }, "user": "<account>" }` | That pilot's ship in space left at those fractions of each layer named, with the notices real damage sends, so its client and the page see it as damage taken. A hull of 0 is refused: it sets health, it never destroys a ship. A few steps two seconds apart make health fall at a known rate. |
 | `{ "corpFitting": { "name": "Hauler", "ship": "Bestower", "items": [["Expanded Cargohold I", 11], ["10MN Afterburner I", 19, 1]] }, "user": "<account>" }` | A fitting in that pilot's corporation library (the held character when `user` is left out), saved through `corpFittingMgr.SaveFitting` on its own session, so the pilot must be online and allowed to save one: found a corporation first with `/corpcreate`. Types go by name, or by type ID where a name is not unique; each item is `[type, flag, quantity]`, quantity 1 when left out. In a scenario or a recipe. |
+| `{ "corpOffice": { "isk": 100000000 }, "user": "<account>" }` | An office for that pilot's corporation in the station it is docked in. The corporation's wallet is paid `isk` first, then `officeManager.RentOffice` runs on the pilot's own session, so the rent needs the roles and the price the server asks. In a scenario or a recipe. |
+| `{ "corpStock": { "division": 1, "items": [[1944, 1], ["Expanded Cargohold I", 5]] }, "user": "<account>" }` | Packaged goods owned by the corporation, put straight into that division of its office where the pilot is docked (flag 114 + division), as `colonyStock` puts goods in a pin. Types go by name or type ID. In a scenario or a recipe. |
 
 **A node** is `{ "role": "button", "name": "Refresh" }` first, since that's what a player or a screen
 reader sees. Otherwise `text`, `label`, `placeholder` or `css`, with `exact`, `index`, and `within` for
@@ -219,7 +221,7 @@ The recipe `ship-provision` has one pilot with every skill, docked at the Brutor
 
 | Account | Pilot | What it holds |
 | --- | --- | --- |
-| `e2eprov` | Provision Pilot, founder of Gridcheck Provisioners | The corporation fitting Gridcheck Bestower (Inertial Stabilizers I and five Expanded Cargohold I in the low slots, a 10MN Afterburner I in a mid slot), and in the personal hangar a packaged Bestower and exactly those modules. |
+| `e2eprov` | Provision Pilot, founder of Gridcheck Provisioners | The corporation fitting Gridcheck Bestower (Inertial Stabilizers I and five Expanded Cargohold I in the low slots, a 10MN Afterburner I in a mid slot), and in the personal hangar a packaged Bestower and exactly those modules. The corporation rents an office there, and its division 1 holds the same hull and modules. |
 | `e2eprovobs` | Provision Observer | Nothing: it holds the server session. |
 
 On `ship-provision`:
@@ -227,6 +229,7 @@ On `ship-provision`:
 | Scenario | What it checks |
 | --- | --- |
 | `ship-provision` | Ready Fit's Provision Ship from the personal hangar: the plan is reviewed and confirmed, and the page assembles the Bestower, boards it, fits all seven modules one by one and shows the fresh final review as COMPLETE. |
+| `ship-provision-corp` | The same from division 1 of the corporation's office: the packaged hull is withdrawn into the personal hangar first, then assembled, boarded and fitted from the corporation's stock. |
 
 They live in `tools/gridcheck-plugin/scenarios/`. To check a feature of your own, add a scenario there
 with the feature, or write one in the tree's `tools/gridcheck-scenarios/`, or pass a path.
