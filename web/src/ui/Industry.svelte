@@ -2907,12 +2907,12 @@
   }
   /**
    * CostContainerTooltipPanel, TimeContainerTooltipPanel, ProbabilityTooltipPanel, JobsSummaryTooltipPanel,
-   * AllJobsSummaryTooltipPanel and MaterialGroupTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept while the pointer is in them,
+   * AllJobsSummaryTooltipPanel, MaterialGroupTooltipPanel and FacilityActivityTooltip are interactive (UI_NORMAL), as SkillTooltipPanel is: kept while the pointer is in them,
    * taken away 250 ms after it leaves them or their container; their skill rows SkillEntry (AddSkillRow: a click Show
    * Info of the skill, a right click its menu).
    */
-  type KeptTip = "time" | "cost" | "odds" | "summary" | "group";
-  const tipCloses: Record<KeptTip, ReturnType<typeof setTimeout> | null> = { time: null, cost: null, odds: null, summary: null, group: null };
+  type KeptTip = "time" | "cost" | "odds" | "summary" | "group" | "facility";
+  const tipCloses: Record<KeptTip, ReturnType<typeof setTimeout> | null> = { time: null, cost: null, odds: null, summary: null, group: null, facility: null };
   function keepTip(which: KeptTip): void {
     const pending = tipCloses[which];
     if (pending !== null) { clearTimeout(pending); tipCloses[which] = null; }
@@ -2925,6 +2925,7 @@
       else if (which === "cost") costTip = null;
       else if (which === "odds") oddsTip = null;
       else if (which === "group") groupTip = null;
+      else if (which === "facility") facTip = null;
       else summaryTip = null;
     }, 250);
   }
@@ -4499,7 +4500,7 @@
                 {@const activity = industryWord(a.label) || ACTIVITY_LABELS[a.id]}
                 {@const label = amount === undefined ? activity : `${activity} · ${industryWord("UI/Industry/SystemCostIndex") || "System cost index"} ${(amount * 100).toFixed(2)}%`}
                 {@const detail = amount === undefined ? "" : industryWord("UI/Industry/SystemCostIndexHint")}
-                <td class="ic ind-fac-activity" data-fac-activity={a.id} onmouseenter={(event) => openFacTip(event, f.facilityID, a.id)} onmouseleave={() => (facTip = null)}>
+                <td class="ic ind-fac-activity" data-fac-activity={a.id} onmouseenter={(event) => { keepTip("facility"); openFacTip(event, f.facilityID, a.id); }} onmouseleave={() => leaveTip("facility")}>
                   {#if amount !== undefined && amount > 0}
                     <span class="ind-fac-cost-index" style:width={`${facilityCostFill(a.id, amount)}%`} aria-hidden="true"></span>
                   {/if}
@@ -4566,7 +4567,8 @@
   {@const products = facTipRow.products?.[facTip.activity as keyof NonNullable<typeof facTipRow.products>]}
   {@const own = facTipRow.modifiers[facTip.activity as keyof typeof facTipRow.modifiers]}
   {@const index = facTipRow.systemCostIndexes?.[facTip.activity as keyof NonNullable<typeof facTipRow.systemCostIndexes>]}
-  <div class="ind-summary-tip ind-time-tip ind-fac-tip" role="tooltip" use:portal style:top={`${facTip.top}px`} style:left={`${facTip.left}px`} data-fac-activity-tip>
+  <div class="ind-summary-tip ind-time-tip ind-fac-tip" role="tooltip" use:portal style:top={`${facTip.top}px`} style:left={`${facTip.left}px`} data-fac-activity-tip
+    style:pointer-events="auto" onmouseenter={() => keepTip("facility")} onmouseleave={() => leaveTip("facility")}>
     <p><b>{industryWord(CLIENT_ACTIVITIES.find((a) => a.id === facTip!.activity)?.label ?? "") || (ACTIVITY_LABELS as Readonly<Record<string, string>>)[facTip.activity] || facTip.activity}</b></p>
     {#if !supported}
       <p data-fac-not-supported>{summaryWord("UI/Industry/ActivityNotSupported", {}, "Activity not supported at this facility")}</p>
