@@ -5551,7 +5551,7 @@
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={520} minHeight={contractDetailsMinH}>
         <div data-contract-details-host style="height: 100%; overflow: auto">
-          {#if !contractsWindowOpen() && session}<Contracts store={session.store} flow={session.flow} detailsOnly />{/if}
+          {#if !contractsWindowOpen() && session}<Contracts store={session.store} flow={session.flow} detailsOnly openCreateContract={() => open("createContract")} />{/if}
         </div>
       </DesktopWindow>
     {/if}
