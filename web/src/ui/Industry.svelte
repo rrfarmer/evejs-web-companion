@@ -2706,6 +2706,32 @@
     return price ? `${price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`
       : industryWord("UI/Inventory/PriceUnavailable") || "Price unavailable";
   }
+  /**
+   * BaseView's settings cog (baseView.py 36 to 60: a UtilMenu at 4, 0, 18 px, SettingsCogwheel.png, before the title at 24):
+   * UI/Industry/InputMaterialValues, then the radio entries UI/Industry/ShowTotalRequired and ShowMissing, kept as
+   * settings.char.ui inputMaterialShowTotalRequired (default on); MaterialBase.UpdateLabel (material.py 99 to 105) shows the
+   * quantity, or the missing where it is off.
+   */
+  const totalRequiredKey = $derived(`evejs.char.${$station.online?.characterID ?? 0}.inputMaterialShowTotalRequired`);
+  let showTotalRequired = $state(true);
+  $effect(() => { const key = totalRequiredKey; try { showTotalRequired = localStorage.getItem(key) !== "0"; } catch { /* the default */ } });
+  function materialShown(m: { readonly need: number; readonly have: number | null }): number {
+    return showTotalRequired ? m.need : Math.max(0, m.need - (m.have ?? 0));
+  }
+  const viewSettingsMenu = new ContextMenu();
+  onDestroy(() => viewSettingsMenu.close());
+  function setTotalRequired(value: boolean): void {
+    showTotalRequired = value;
+    try { localStorage.setItem(totalRequiredKey, value ? "1" : "0"); } catch { /* kept for the window */ }
+  }
+  function openViewSettings(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    viewSettingsMenu.open(box.left, box.bottom, [
+      { label: industryWord("UI/Industry/InputMaterialValues") || "Input material values", caption: true },
+      { label: industryWord("UI/Industry/ShowTotalRequired") || "Show total required", checked: showTotalRequired, run: () => setTotalRequired(true) },
+      { label: industryWord("UI/Industry/ShowMissing") || "Show missing", checked: !showTotalRequired, run: () => setTotalRequired(false) },
+    ]);
+  }
   function materialAmount(n: number): string {
     const label = n < 100_000 ? "FmtThousandShort" : n < 100_000_000 ? "FmtMillionShort" : "FmtBillionShort";
     const template = $words.templates[`/Carbon/UI/Common/Formatting/${label}`];
@@ -3315,7 +3341,7 @@
   onMount(() => { if (retail) flow.requestWords(CHOICE_WORDS); });
   const viewFacility = $derived(chosenFacilityID !== null ? $industry.facilities.find((f) => f.facilityID === chosenFacilityID) ?? null : null);
   const VIEW_WORDS = ["UI/Industry/Outcome", "UI/Industry/ResearchedBlueprint", "UI/Industry/BlueprintCopy", "UI/Industry/NoOutcomeSelected",
-    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/NoInventoryContainersFound", "UI/Inventory/ItemHangar", "UI/Industry/JobDuration", "UI/Industry/TimeLeft", TIME_INTERVAL, TIME_INTERVAL_DAYS, "UI/Industry/JobCost", "UI/Industry/Runs",
+    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/InputMaterialValues", "UI/Industry/ShowTotalRequired", "UI/Industry/ShowMissing", "UI/Industry/NoInventoryContainersFound", "UI/Inventory/ItemHangar", "UI/Industry/JobDuration", "UI/Industry/TimeLeft", TIME_INTERVAL, TIME_INTERVAL_DAYS, "UI/Industry/JobCost", "UI/Industry/Runs",
     "UI/Industry/NoBlueprintSelectedCaption", "UI/Industry/NoInputItemsRequired", "UI/Industry/JobActive",
     "/Carbon/UI/Common/Formatting/FmtThousandShort", "/Carbon/UI/Common/Formatting/FmtMillionShort", "/Carbon/UI/Common/Formatting/FmtBillionShort",
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
@@ -3371,6 +3397,7 @@
     <div class="ind-cv" role="presentation" class:job={startingBlueprint !== null} class:preview={startingBlueprint !== null && startingBlueprint.itemID === null} style={`--job: ${viewColor}`} onwheel={viewWheel} onclick={viewClick}>
       <!-- BaseView.UpdateState: topContLabel is the blueprint's name alone (jobData.blueprint.GetName()); a preview is
            shown in the BlueprintCenter (IsPreview: no blueprint item), not in this line. -->
+      <button type="button" class="ind-cv-cog" data-view-settings aria-label="" onclick={openViewSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="18" height="18" /></button>
       <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
       <div class="ind-cv-main" bind:clientWidth={cvMainWidth}>
         <div class="ind-cv-inputs" style={`--bg: url(/client-res/ui/texture/classes/industry/input/${inputGroups.background}.png)`}>
@@ -3388,14 +3415,14 @@
                   disabled={busy} data-own-sound onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOptionalTip(e); }} onmouseleave={leaveOptionalTip}
                   onclick={() => void playUiEvent("ui_button_soft4_play")}>
                   <span class="glow"></span>
-                  {#if m.typeID}<span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span><small>{materialAmount(m.need)}</small>{/if}
+                  {#if m.typeID}<span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span><small>{materialAmount(materialShown(m))}</small>{/if}
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
                   role="group" data-job-material={m.typeID} draggable="true" ondragstart={(e) => dragType(e, m.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openMaterialTip(e, m); }} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
-                  <small>{materialAmount(m.need)}</small>
+                  <small>{materialAmount(materialShown(m))}</small>
                 </div>
                 {/if}
               {/each}

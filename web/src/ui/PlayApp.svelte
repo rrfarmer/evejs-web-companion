@@ -6246,6 +6246,9 @@
   /* BaseView / BlueprintCenter: the job's view, 418 high, over the browsers */
   .fly-windows :global(.ind-cv) { position: relative; height: 418px; overflow: hidden; }
   .fly-windows :global(.ind-cv-top) { position: absolute; left: 24px; top: 2px; font-size: 13px; color: rgba(255, 255, 255, 0.9); }
+  /* BaseView's settings UtilMenu: 18 x 18 at 4, 0. */
+  .fly-windows :global(.ind-cv-cog) { position: absolute; left: 4px; top: 0; width: 18px; height: 18px; min-height: 0; padding: 0; border: 0; background: none; opacity: 0.6; cursor: pointer; z-index: 2; }
+  .fly-windows :global(.ind-cv-cog:hover) { opacity: 1; }
   .fly-windows :global(.ind-cv-main) { position: absolute; left: 0; right: 0; top: 18px; height: 400px; }
   .fly-windows :global(.ind-cv-circle) { position: absolute; left: 50%; bottom: 0; width: 400px; height: 400px; margin-left: -200px;
     background: url(/client-res/ui/texture/classes/industry/center/bgcircle.png) center / 100% 100%; }
