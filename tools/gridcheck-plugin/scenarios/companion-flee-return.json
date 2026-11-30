@@ -17,6 +17,7 @@
     { "webClick": { "role": "button", "name": "Companions", "index": 0 } },
     { "webSelect": { "role": "combobox", "name": "Add a pilot" }, "option": "Flee Pilot" },
     { "webClick": { "role": "button", "name": "Add", "exact": true } },
+    { "webClick": { "role": "checkbox", "name": "Pay a station to repair armour" }, "note": "so the flee comes back out of the station" },
     { "webClick": { "role": "button", "name": "Start", "exact": true, "within": { "role": "region", "name": "Fleet companions" } } },
     { "webExpect": { "role": "button", "name": "Fleet companions - 1 flying", "index": 0 }, "timeout": 60 },
     "undock",
@@ -43,7 +44,7 @@
   "until": { "any": ["BOT what=end"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "BOT what=issue phase~clear says~warp", "note": "the companion fled" },
-    { "match": "BOT what=issue says~undock", "note": "repaired, it came out again" },
+    { "match": "BOT what=issue phase~Going says~undock", "note": "repaired, it came out again" },
     { "match": "BOT what=issue phase~Rejoining says~warpToFleetMember", "note": "and warped back to its commander" },
     { "match": "no BOT what=phase why~docked,", "note": "never stopped by the roster's word for where the commander is" },
     { "match": "no DESTROYED self", "note": "the ship lived" },
