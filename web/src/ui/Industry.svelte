@@ -3126,6 +3126,32 @@
    * runsPerCopyEdit, 1 to maxLicensedRuns). Each change makes the job anew: the page's read-only preview again.
    */
   let viewPanel = $state<"optional" | "outcome" | null>(null);
+  /**
+   * OptionalMaterial (material.py 155 to 203): its LoadTooltipPanel an interactive 250-wide tooltip
+   * (OptionalItemTooltipPanel 206 to 262: UI/Industry/SelectOptionalMaterial over a scroll of UI/Industry/UseNoOptionalItem
+   * and the options, sorted by name after it, the selected one marked, one not owned at 0.25 - a selection choosing it,
+   * a double click or Return closing it); OnClick only SOUND_BUTTON_CLICK.
+   */
+  let optionalTip = $state<{ top: number; left: number } | null>(null);
+  let optionalTipClose: ReturnType<typeof setTimeout> | null = null;
+  function keepOptionalTip(): void {
+    if (optionalTipClose !== null) { clearTimeout(optionalTipClose); optionalTipClose = null; }
+  }
+  function leaveOptionalTip(): void {
+    keepOptionalTip();
+    optionalTipClose = setTimeout(() => { optionalTipClose = null; optionalTip = null; }, 250);
+  }
+  function openOptionalTip(event: MouseEvent): void {
+    keepOptionalTip();
+    if (viewJobID !== null) return;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    optionalTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
+  }
+  function chooseOptional(typeID: number | null): void {
+    if (busy || chosenDecryptorTypeID === typeID) return;
+    chosenDecryptorTypeID = typeID;
+    rePreview();
+  }
   function rePreview(): void {
     viewPanel = null;
     confirming = false;
@@ -3337,7 +3363,8 @@
                 {#if g.id === 13}
                 <button type="button" class="ind-cv-mat optional" class:empty={m.typeID === 0} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
                   title={m.typeID ? typeName(m.typeID) : industryWord("UI/Industry/SelectOptionalMaterial") || "Select optional material"}
-                  disabled={busy} onclick={() => (viewPanel = viewPanel === "optional" ? null : "optional")}>
+                  disabled={busy} data-own-sound onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOptionalTip(e); }} onmouseleave={leaveOptionalTip}
+                  onclick={() => void playUiEvent("ui_button_soft4_play")}>
                   <span class="glow"></span>
                   {#if m.typeID}<span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span><small>{materialAmount(m.need)}</small>{/if}
                 </button>
@@ -3418,13 +3445,15 @@
             </div>
           {/if}
         {/if}
-        {#if viewPanel === "optional"}
-          <div class="ind-cv-panel opt">
-            <p>{industryWord("UI/Industry/SelectOptionalMaterial") || "Select optional material"}</p>
-            <button type="button" class:sel={chosenDecryptorTypeID === null} onclick={() => { chosenDecryptorTypeID = null; rePreview(); }}>{industryWord("UI/Industry/UseNoOptionalItem") || "Use no optional item"}</button>
+        {#if optionalTip}
+          <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${optionalTip.top}px`} style:left={`${optionalTip.left}px`} data-job-optional-tip
+            style:pointer-events="auto" onmouseenter={keepOptionalTip} onmouseleave={leaveOptionalTip}>
+            <span class="grey desc">{industryWord("UI/Industry/SelectOptionalMaterial") || "Select optional material"}</span>
+            <button type="button" class="name choice" class:sel={chosenDecryptorTypeID === null} data-optional-choice="none" onclick={() => chooseOptional(null)}
+              ondblclick={() => { optionalTip = null; }} onkeydown={(event) => { if (event.key === "Enter") optionalTip = null; }}>{industryWord("UI/Industry/UseNoOptionalItem") || "Use no optional item"}</button>
             {#each [...(decryptors ?? [])].sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID))) as d (d.typeID)}
-              <button type="button" class:sel={chosenDecryptorTypeID === d.typeID} onclick={() => { chosenDecryptorTypeID = d.typeID; rePreview(); }}>
-                <TypeIcon typeID={d.typeID} name={typeName(d.typeID)} />{typeName(d.typeID)}</button>
+              <button type="button" class="name choice" class:sel={chosenDecryptorTypeID === d.typeID} data-optional-choice={d.typeID} onclick={() => chooseOptional(d.typeID)}
+                ondblclick={() => { optionalTip = null; }} onkeydown={(event) => { if (event.key === "Enter") optionalTip = null; }}><TypeIcon typeID={d.typeID} name={typeName(d.typeID)} />{typeName(d.typeID)}</button>
             {/each}
           </div>
         {/if}
