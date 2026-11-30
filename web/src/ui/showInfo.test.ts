@@ -44,7 +44,7 @@ test("no subject, no typeID", () => {
 // The Bot Manager, Planetary Industry and the Industry Manager are out because
 // they are global windows that open from the brand strip (GlobalLaunchers.svelte).
 // CorpDecorations.CreateDecorationForm50 opens the contextual picker window.
-const NOT_IN_THE_RAIL = new Set(["botBuilder", "bots", "botManager", "pluginManager", "industryManager", "medalDesigner"]);
+const NOT_IN_THE_RAIL = new Set(["botBuilder", "bots", "botManager", "pluginManager", "medalDesigner"]);
 
 test("every OTHER tab is still launchable", () => {
   // ⚠ `launchable` is absent on every pre-existing tab and absent means yes. A

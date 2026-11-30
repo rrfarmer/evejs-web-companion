@@ -14,9 +14,10 @@ register("../../../web/src/ui/svelteSsrHook.ts", import.meta.url);
 test("UOC only appears as a plugin launcher and legacy links stay absent in both states", async (t) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const windowPlugins = ["pi-manager", "fleet-companion"];
+  // The Industry Manager is seen and left unpinned, so UOC is still the plugin that pins itself.
   const pins: PinState = {
     pins: windowPlugins.map((pluginID) => ({ kind: "plugin", pluginID })),
-    seen: windowPlugins,
+    seen: [...windowPlugins, "industry-manager"],
   };
   const disabledKey = "evejs-web-plugins-disabled:v1";
   const values = new Map([
@@ -40,7 +41,7 @@ test("UOC only appears as a plugin launcher and legacy links stay absent in both
 
   const disabled = await activatePagePlugins(PLUGINS, PLUGIN_VIEWS);
   assert.deepEqual(disabled.map(({ id, state }) => [id, state]), [
-    ["pi-manager", "active"], ["fleet-companion", "active"], ["uoc", "disabled"],
+    ["pi-manager", "active"], ["industry-manager", "active"], ["fleet-companion", "active"], ["uoc", "disabled"],
   ]);
   assert.equal(pluginPageAt("/uoc/"), undefined);
   const otherLaunchers = pluginLaunchers(pins, pluginWindowGroups(), new Set()).map(({ key }) => key);
@@ -78,7 +79,7 @@ test("UOC only appears as a plugin launcher and legacy links stay absent in both
   assert.doesNotMatch(withUoc, legacy);
   assert.match(withUoc, /<a[^>]+data-launch="plugin:uoc"[^>]+href="\/uoc\/"[^>]+target="_blank"[^>]+rel="noopener"/);
   for (const html of [withoutUoc, withUoc]) {
-    for (const key of ["botManager", "industryManager", ...otherLaunchers, "plugins"]) {
+    for (const key of ["botManager", ...otherLaunchers, "plugins"]) {
       assert.ok(html.includes(`data-launch="${key}"`), key);
     }
   }

@@ -12,7 +12,7 @@ test("the shared WC header retains stock actions without a standalone MCC launch
     props: { openIds: new Set(), onOpen: () => {} },
   } as never);
   assert.doesNotMatch(output.body, /data-launch="miningOperations"|href="\/mining-command-center"/);
-  for (const id of ["botManager", "plugins", "industryManager"]) {
+  for (const id of ["botManager", "plugins"]) {
     assert.match(output.body, new RegExp(`<button\\b[^>]*data-launch="${id}"`));
   }
 });

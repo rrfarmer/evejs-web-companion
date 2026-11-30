@@ -33,7 +33,7 @@
 // industry attributes overrides the skill-worked ones on the server. Those
 // are not readable here, so the time is the skills' estimate and says so.
 
-import type { IndustryFacilityModifier } from "../store/types.ts";
+import type { IndustryFacilityModifier } from "../../../web/src/plugin-api/index.ts";
 import type { IndustryRecipe, IndustryTypeInfo } from "./industryRecipes.ts";
 
 export const SKILL_INDUSTRY = 3380;

@@ -76,12 +76,6 @@ export const CORE_GLOBAL_LAUNCHERS: readonly GlobalLauncher[] = [
     hint: "Bot Manager — start and watch bots on every pilot and squad",
   },
   {
-    id: "industryManager",
-    label: "Build",
-    title: "Industry Manager",
-    hint: "Industry Manager — a blueprint's whole build tree, down to raw materials",
-  },
-  {
     id: "pluginManager",
     label: "Plugins",
     title: "Plugins",

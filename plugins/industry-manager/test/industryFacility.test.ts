@@ -1,4 +1,4 @@
-// Facility bonuses and job time, the server's way (bridge/industryFacility.ts).
+// Facility bonuses and job time, the server's way (lib/industryFacility.ts).
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,10 +12,9 @@ import {
   SKILL_ADVANCED_INDUSTRY,
   SKILL_INDUSTRY,
   SKILL_REACTIONS,
-} from "./industryFacility.ts";
-import { decodeRecipeClosure, type IndustryRecipe, type IndustryTypeInfo } from "./industryRecipes.ts";
-import type { JsonValue } from "./wire.ts";
-import type { IndustryFacilityModifier } from "../store/types.ts";
+} from "../lib/industryFacility.ts";
+import { decodeRecipeClosure, type IndustryRecipe, type IndustryTypeInfo } from "../lib/industryRecipes.ts";
+import type { IndustryFacilityModifier, JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 const DRONE: IndustryTypeInfo = { typeID: 2456, name: "Hobgoblin II", groupID: 100, groupName: "Combat Drone", categoryID: 18, categoryName: "Drone", volume: 5 };
 

@@ -1,6 +1,6 @@
 // WHERE YOU WERE IN THE INDUSTRY MANAGER (R109 slice 3) — which saved plan was
 // open, and which tree nodes you folded or unfolded by hand. Browser-local on
-// purpose, as app/piPlanView.ts is for PI: the plan lives on the server; how
+// purpose, as the PI Manager keeps its own: the plan lives on the server; how
 // you like to look at it is this browser's business.
 //
 // Folds are kept by IndustryNode.key — the type ids on the path from the target

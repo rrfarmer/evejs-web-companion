@@ -67,7 +67,7 @@ export interface IndustryChoices {
   readonly jobs?: ReadonlyMap<number, number>;
   /**
    * Per BLUEPRINT type: the material multiplier of the facility its job runs
-   * in, for its product (bridge/industryFacility.ts facilityMultiplier).
+   * in, for its product (industryFacility.ts facilityMultiplier).
    * Absent means 1.0, and the plan should say no bonus was counted.
    */
   readonly materialModifiers?: ReadonlyMap<number, number>;

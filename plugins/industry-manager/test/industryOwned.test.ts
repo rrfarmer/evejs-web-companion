@@ -3,9 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { groupOwned, groupWords, ownedBlueprints, ownedTerms, ownedWords, productOf } from "./industryOwned.ts";
-import type { PilotBlueprintRead } from "./industryOwned.ts";
-import type { IndustryBlueprintRow, IndustryDefinition } from "../store/types.ts";
+import { groupOwned, groupWords, ownedBlueprints, ownedTerms, ownedWords, productOf } from "../lib/industryOwned.ts";
+import type { PilotBlueprintRead } from "../lib/industryOwned.ts";
+import type { IndustryBlueprintRow, IndustryDefinition } from "../../../web/src/plugin-api/index.ts";
 
 function row(overrides: Partial<IndustryBlueprintRow>): IndustryBlueprintRow {
   return {

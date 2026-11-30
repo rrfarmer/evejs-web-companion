@@ -62,9 +62,9 @@ const HANGAR = readFileSync(new URL("./PilotHangar.svelte", import.meta.url), "u
 
 // ─── which tabs are global ───────────────────────────────────────────────────
 
-test("the Bot Manager and Industry Manager are global; an ordinary panel is not", () => {
+test("the Bot Manager and the Plugins window are global; an ordinary panel is not", () => {
   assert.equal(isGlobalTab("botManager"), true);
-  assert.equal(isGlobalTab("industryManager"), true);
+  assert.equal(isGlobalTab("pluginManager"), true);
   assert.equal(isGlobalTab("market"), false);
 });
 
@@ -108,13 +108,14 @@ test("a global tab that is not launchable is still a named tab", () => {
 test("a workspace desktop refuses to open a global tab as its own window", () => {
   // Two copies of the roster, one per pilot, is exactly what the hoist removes.
   assert.deepEqual(openWindow([], "botManager"), []);
-  assert.deepEqual(openWindow([], "industryManager"), []);
+  assert.deepEqual(openWindow([], "pluginManager"), []);
 });
 
 test("a layout saved before the hoist does not resurrect a per-pilot copy", () => {
   installStorage();
   saveLayout(140000005, {
-    wins: [win("botManager"), win("industryManager"), win("market")],
+    // The core Industry Manager's id, retired when it became a plugin's window, goes too.
+    wins: [win("botManager"), win("pluginManager"), win("industryManager"), win("market")],
     dockCollapsed: false,
     dockWidth: 340,
     targetsX: 20,
@@ -130,7 +131,7 @@ test("a global tab is still a WINDOW — the rail filters on that and must keep 
   // isWindowTab: excluding it there would delete the launcher entry instead of
   // just the desktop window. This pins that distinction.
   assert.equal(isWindowTab("botManager"), true);
-  assert.equal(isWindowTab("industryManager"), true);
+  assert.equal(isWindowTab("pluginManager"), true);
 });
 
 // ─── opening ────────────────────────────────────────────────────────────────
@@ -149,8 +150,8 @@ test("a second global window opens BESIDE the first, never in place of it", () =
   // while the Bot Manager was alone on it; adding a second window to that
   // model would have made the two evict each other — open the Industry
   // Manager and the Bot Manager you were reading vanishes.
-  const wins = openGlobal(openGlobal([], "botManager"), "industryManager");
-  assert.deepEqual(wins.map((w) => w.id), ["botManager", "industryManager"]);
+  const wins = openGlobal(openGlobal([], "botManager"), "pluginManager");
+  assert.deepEqual(wins.map((w) => w.id), ["botManager", "pluginManager"]);
   assert.notEqual(at(wins, 1).x, at(wins, 0).x, "the second must not land on the first");
   assert.equal(at(wins, 1).z > at(wins, 0).z, true, "the one just opened is on top");
 });
@@ -168,14 +169,14 @@ test("re-opening a window already open keeps where the player put it", () => {
 });
 
 test("re-opening a put-away window brings it back rather than doing nothing", () => {
-  const away = [{ ...at(openGlobal([], "industryManager"), 0), minimized: true }];
-  assert.equal(at(openGlobal(away, "industryManager"), 0).minimized, false);
+  const away = [{ ...at(openGlobal([], "pluginManager"), 0), minimized: true }];
+  assert.equal(at(openGlobal(away, "pluginManager"), 0).minimized, false);
 });
 
 test("re-opening the one underneath raises it above the other", () => {
-  const both = openGlobal(openGlobal([], "botManager"), "industryManager");
+  const both = openGlobal(openGlobal([], "botManager"), "pluginManager");
   const raised = openGlobal(both, "botManager");
-  assert.equal(byId(raised, "botManager").z > byId(raised, "industryManager").z, true);
+  assert.equal(byId(raised, "botManager").z > byId(raised, "pluginManager").z, true);
 });
 
 test("a tab that is not global is refused rather than placed here", () => {
@@ -203,10 +204,10 @@ test("the saved positions round-trip", () => {
   installStorage();
   saveGlobalWindows([
     win("botManager", { x: 120, y: 90, w: 800, h: 560 }),
-    win("industryManager", { x: 200, y: 150, w: 760, h: 500 }),
+    win("pluginManager", { x: 200, y: 150, w: 760, h: 500 }),
   ]);
   const loaded = loadGlobalWindows();
-  assert.deepEqual(loaded.map((w) => w.id), ["botManager", "industryManager"]);
+  assert.deepEqual(loaded.map((w) => w.id), ["botManager", "pluginManager"]);
   assert.equal(at(loaded, 0).x, 120);
   assert.equal(at(loaded, 1).h, 500);
 });
@@ -261,13 +262,16 @@ test("a stored id that is no longer global is dropped rather than drawn", () => 
   assert.deepEqual(loadGlobalWindows(), []);
 });
 
-test("the retired mining window is ignored when restoring other global windows", () => {
+test("retired windows are ignored when restoring other global windows", () => {
+  // The mining window was retired, and the Industry Manager is the
+  // industry-manager plugin's window now, under its own id: a browser that had
+  // the core one open restores the rest, and the plugin's opens from its menu.
   installStorage();
   localStorage.setItem(
     "evejs-web-global-windows:v2",
-    JSON.stringify([win("miningOperations"), win("botManager"), win("industryManager")]),
+    JSON.stringify([win("miningOperations"), win("botManager"), win("industryManager"), win("pluginManager")]),
   );
-  assert.deepEqual(loadGlobalWindows().map(w => w.id), ["botManager", "industryManager"]);
+  assert.deepEqual(loadGlobalWindows().map(w => w.id), ["botManager", "pluginManager"]);
 });
 
 test("one window per tab, enforced on the way IN as well as by the reducers", () => {
@@ -277,8 +281,8 @@ test("one window per tab, enforced on the way IN as well as by the reducers", ()
   localStorage.setItem(
     "evejs-web-global-windows:v2",
     JSON.stringify([
-      { id: "industryManager", x: 10, y: 10, w: 400, h: 300, z: 1, minimized: false },
-      { id: "industryManager", x: 90, y: 90, w: 400, h: 300, z: 2, minimized: false },
+      { id: "pluginManager", x: 10, y: 10, w: 400, h: 300, z: 1, minimized: false },
+      { id: "pluginManager", x: 90, y: 90, w: 400, h: 300, z: 2, minimized: false },
     ]),
   );
   const loaded = loadGlobalWindows();
@@ -306,7 +310,7 @@ test("saving an empty list clears the record", () => {
 
 test("a put-away window comes back put away, not on screen", () => {
   installStorage();
-  saveGlobalWindows([win("industryManager", { minimized: true })]);
+  saveGlobalWindows([win("pluginManager", { minimized: true })]);
   assert.equal(at(loadGlobalWindows(), 0).minimized, true);
 });
 
