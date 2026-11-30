@@ -1354,10 +1354,20 @@
       // Use Blueprint (Industry.OpenOrShowBlueprint): the blueprint in this window's view.
       { label: menuWord("UI/Industry/UseBlueprint", "Use Blueprint"), run: () => chooseBlueprint(blueprint) },
       ...(facility ? [facility] : []),
+      null,
+      // Trash It... (invItemFunctions.TrashInvItems): ConfirmTrashingSin asked, then TrashItems on the hangar.
+      { label: menuWord("UI/Inventory/ItemActions/TrashIt", "Trash It…"), run: () => void trashBlueprint(blueprint) },
     ];
     jobMenu.open(x, y, entries);
   }
   const inventoryState = store.inventory;
+  async function trashBlueprint(blueprint: IndustryBlueprintRow): Promise<void> {
+    const held = $inventoryState.hangar.rows.find((row) => row.itemID === blueprint.itemID && row.flagID === 4);
+    if (!held) return;
+    if (!(await flow.confirmTrashing([{ typeID: held.typeID, quantity: held.singleton ? 1 : held.quantity }]))) return;
+    await flow.trashItems([held.itemID], { kind: "hangar" }).catch(() => {});
+    void flow.loadIndustry().catch(() => {});
+  }
   function blueprintHangarPlace(blueprint: IndustryBlueprintRow): number | null {
     const docked = $inventoryState.structureID ?? $inventoryState.stationID;
     if (docked == null || blueprint.jobID !== null || blueprint.locationID !== docked) return null;
@@ -1387,7 +1397,10 @@
     }
     if (placeID === null) return entries;
     const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID), facilityOrigin, $routeWaypoints);
-    const facilityMenu: ContextEntry[] = [];
+    // CelestialMenu of the facility (read natively, 14291): Show Info | the route entries.
+    const facilityMenu: (ContextEntry | null)[] = [];
+    const facilityTypeID = $industry.facilities.find((row) => row.facilityID === placeID)?.typeID ?? null;
+    if (facilityTypeID !== null) facilityMenu.push({ label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID: facilityTypeID, itemID: placeID }) }, null);
     if (route.setDestination) facilityMenu.push({ label: menuWord("UI/Inflight/SetDestination", "Set Destination"), run: () => flow.setDestination(placeID) });
     if (route.addWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/AddWaypoint", "Add Waypoint"), run: () => flow.addWaypoint(placeID) });
     else if (route.removeWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/RemoveWaypoint", "Remove Waypoint"), run: () => flow.clearWaypoints(placeID) });

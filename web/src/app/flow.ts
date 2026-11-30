@@ -2548,6 +2548,12 @@ export interface AppFlow {
   /** DESTROY items. The caller must have confirmed first — this is irreversible. */
   trashItems(itemIDs: readonly number[], place: InventoryPlace): Promise<void>;
   /**
+   * invItemFunctions._IsTrashingAcceptedByUser: ConfirmTrashingSin for one item (itemWithQuantity, its type and stack
+   * as UE_TYPEIDANDQUANTITY), else ConfirmTrashingPlu (items, "<t>- " lines of the first ten, the rest counted by
+   * UI/Inventory/TrashItemsOverflowCount), asked Yes / No; true on Yes.
+   */
+  confirmTrashing(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<boolean>;
+  /**
    * A packaged container listed in this place assembled, as its menu's Assemble Container and a double click on it
    * assemble it (menusvc.AssembleContainer; item.py 838 and 839). Every open place is read again after.
    */
@@ -23780,6 +23786,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     catch (error) { if (!sayRefusalDialog(error, errorWords(error))) throw error; return false; }
     return true;
   }
+  async function confirmTrashing(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<boolean> {
+    if (!items.length) return false;
+    const OVERFLOW = "UI/Inventory/TrashItemsOverflowCount";
+    await wordsNow([QUANTITY_AND_ITEM, OVERFLOW]);
+    const templates = store.words.get().templates;
+    const template = templates[QUANTITY_AND_ITEM] ?? "{[numeric]quantity} x {[item]item.name}";
+    const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number) => resolvedName(store.names.get().resolved, kind, id, "");
+    const line = (item: { readonly typeID: number; readonly quantity: number }) => formatTemplate(template, { quantity: item.quantity, item: item.typeID }, { nameOf });
+    if (items.length === 1) {
+      return askDialog("ConfirmTrashingSin", { type: "dict", entries: [["itemWithQuantity", line(items[0]!)]] } as JsonValue, "Are you sure you want to trash this item?", "yesno");
+    }
+    const overflow = Math.max(items.length - 10, 0);
+    let report = items.slice(0, 10).map((item) => `<t>- ${line(item)}<br>`).join("");
+    if (overflow > 0) report += `<t>${formatTemplate(templates[OVERFLOW] ?? "... and {count} more", { count: overflow }, { nameOf })}<br>`;
+    return askDialog("ConfirmTrashingPlu", { type: "dict", entries: [["items", report]] } as JsonValue, "Are you sure you want to trash these items?", "yesno");
+  }
   async function trashImpoundedAt(stationID: number): Promise<boolean> {
     const scope = captureMemberOperation();
     const items = await corporationAssetItems(stationID, "impounded"); scope.current();
@@ -44222,6 +44244,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     safetyDeliveryTargets,
     deliverSafetyWrap,
     trashImpoundedAt,
+    confirmTrashing,
     corporationDetails,
     saveCorporationDetails,
     updateCorporationAbilities,
