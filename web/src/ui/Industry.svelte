@@ -696,7 +696,11 @@
       });
       // submitButton.ClickFunc: ind_jobStarted once InstallJob has gone through (a refusal raises before it)
       if (!store.industry.get().actionError) void playUiEvent("ind_jobStarted");
-      closeStartJob();
+      // The client's view keeps the job once installed (its jobData's status installed): the button then reads Stop.
+      const installed = store.industry.get().actionError ? undefined
+        : store.industry.get().jobs.find((job) => job.blueprintID === blueprint.itemID && isActiveJob(job.status));
+      if (installed) showJobInView(installed);
+      else closeStartJob();
     });
   }
 
