@@ -84,14 +84,17 @@
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
-  import { DRAG_MIME, decodeDrag, carriesOurPayload, encodeDrag } from "./dragDrop.ts";
+  import { DRAG_MIME, decodeDrag, carriesOurPayload, encodeDrag, samePlace } from "./dragDrop.ts";
+  import type { InventoryPlace } from "../store/types.ts";
   import { startItemLinksDrag, startLinkDrag } from "./linkFollowers.ts";
   import type { FacilityPlace } from "../bridge/industryMonitor.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
   // 550 and its height locked, or back to industryWndExpandedHeight.
-  let { store, flow, showAgents, onBrowserCollapse, onCreateContract }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; onBrowserCollapse?: (collapsed: boolean) => void;
+  let { store, flow, showAgents, onBrowserCollapse, onCreateContract, onOpenInventory }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; onBrowserCollapse?: (collapsed: boolean) => void;
+    /** Open the station's item hangar (Inventory.OpenOrShow of the hangar's invID). */
+    onOpenInventory?: (() => void) | undefined;
     /** Open the create contract window on these items (menusvc QuickContract), as the hangar's item menu does. */
     onCreateContract?: ((items: readonly { readonly itemID: number; readonly stationID: number }[]) => void) | null } = $props();
 
@@ -3069,6 +3072,43 @@
     const input = at(chosenInputPlace), output = at(chosenOutputPlace);
     return { ...(input ? { inputPlace: input } : {}), ...(output ? { outputPlace: output } : {}) };
   });
+  /**
+   * BaseFramedContainer.openInventoryBtn (outputFramedContainers.py 49 to 52: TOPRIGHT, 21 x 21 at 1, 1, the 16 px
+   * Vgs/Search_icon.png) - nothing on the facility box (81 to 82); on the location boxes OnOpenInventoryBtn 240 to 247
+   * opens the chosen place's inventory (Inventory.OpenOrShow of its invController's invID). OnDropData 236 to 238: what is
+   * dropped on a location box goes into that place (invController.OnDropData). GetMenu 232 to 234 calls the
+   * controller's GetMenu but gives nothing back, so the boxes have no menu.
+   */
+  function chosenPlaceOf(kind: "input" | "output"): FacilityPlace | null {
+    const key = kind === "input" ? chosenInputPlace : chosenOutputPlace;
+    return placeOptions.find((o) => o.key === key)?.place ?? null;
+  }
+  function placeAsInventory(place: FacilityPlace): InventoryPlace {
+    return place.itemID === chosenFacilityID ? { kind: "hangar" } : { kind: "container", itemID: place.itemID };
+  }
+  function openPlace(kind: "input" | "output"): void {
+    const place = chosenPlaceOf(kind);
+    if (!place) return;
+    if (place.itemID === chosenFacilityID) onOpenInventory?.();
+    else void flow.openContainer(place.itemID).catch(() => {});
+  }
+  function placeDragOver(event: DragEvent): void {
+    if (!carriesOurPayload(event.dataTransfer?.types as string[] | undefined)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  }
+  function dropOnPlace(event: DragEvent, kind: "input" | "output"): void {
+    const payload = decodeDrag(event.dataTransfer?.getData(DRAG_MIME));
+    if (!payload) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const place = chosenPlaceOf(kind);
+    if (!place || payload.kind !== "inventoryItem") return;
+    const to = placeAsInventory(place);
+    if (samePlace(payload.from, to)) return;
+    void run(() => flow.transferItems(payload.itemIDs ?? [payload.itemID], payload.from, to));
+  }
   function chooseFacility(facilityID: number | null): void {
     if (!startingBlueprint || busy) return;
     chosenFacilityID = facilityID;
@@ -3256,12 +3296,12 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div class="ind-cv-box fac" class:preview={facilityPreview} title={facilityPreview ? previewModeHint : ""}
             onclick={() => { if (facilityPreview && startingBlueprint) chooseFacility(startingBlueprint.facilityID); }}>
-            {#if facilityPreview}<span class="x">✕</span>{/if}
+            {#if facilityPreview}<span class="x">✕</span>{/if}{@render boxOpenButton(null)}
             <small>{industryWord("UI/Industry/Facility") || "Facility"}</small>
             <span class="name">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : industryWord("UI/Industry/NoneSelected") || "None Selected"}</span>
             {#if viewFacility}<span class="facpic"><TypeIcon typeID={viewFacility.typeID} name={typeName(viewFacility.typeID)} size="md" /></span>{/if}
           </div>
-          <div class="ind-cv-box inloc" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined}><small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
+          <div class="ind-cv-box inloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "input")}>{@render boxOpenButton("input")}<small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
             {@render placeCombo("input", chosenInputPlace)}</div>
           <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
@@ -3326,7 +3366,7 @@
               </div>
             {/if}
           </div>
-          <div class="ind-cv-box outloc" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined}><small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
+          <div class="ind-cv-box outloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "output")}>{@render boxOpenButton("output")}<small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
             {@render placeCombo("output", chosenOutputPlace)}</div>
           <div class="ind-cv-labels">
             <div role="group" data-job-duration onmouseenter={openTimeTip} onmouseleave={() => (timeTip = null)}><small>{industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{startingBlueprint ? formatDuration(duration) : ""}</span></div>
@@ -3520,6 +3560,9 @@
     </nav>
     {#if browserTab === "research"}<IndustryResearch {store} {flow} {showAgents} />{/if}
   {/if}
+  {#snippet boxOpenButton(kind: "input" | "output" | null)}
+    <button type="button" class="ind-box-open" data-box-open={kind ?? "facility"} aria-label="" onclick={(event) => { event.stopPropagation(); if (kind) openPlace(kind); }}><img alt="" src={clientTexture("res:/UI/Texture/Vgs/Search_icon.png")} width="16" height="16" /></button>
+  {/snippet}
   {#snippet placeCombo(kind: "input" | "output", chosen: string | null)}
     {#if startingBlueprint && viewJobID === null}
       {#if placeOptions.length}

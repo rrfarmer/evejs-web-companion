@@ -6286,6 +6286,11 @@
   .fly-windows :global(.ind-cv-box) { position: absolute; right: 13px; width: 304px; height: 44px; box-sizing: border-box; background: rgba(20, 22, 25, 0.5);
     border: 1px solid rgba(255, 255, 255, 0.12); padding: 3px 8px; }
   .fly-windows :global(.ind-cv-box small) { display: block; font-size: 10px; text-transform: uppercase; opacity: 0.5; }
+  /* BaseFramedContainer.openInventoryBtn: TOPRIGHT at 1, 1 of the box (its frame drawn inside it; the page's 1 px border
+     is outside the padding box), 21 x 21, its 16 px Search_icon. */
+  .fly-windows :global(.ind-cv-box .ind-box-open) { position: absolute; top: 0; right: 0; width: 21px; height: 21px; min-height: 0; padding: 0; border: 0; background: none;
+    display: flex; align-items: center; justify-content: center; opacity: 0.6; cursor: pointer; }
+  .fly-windows :global(.ind-cv-box .ind-box-open:hover) { opacity: 1; }
   .fly-windows :global(.ind-cv-box .name) { display: block; margin-top: 3px; font-size: 11px; max-width: 237px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .fly-windows :global(.ind-cv-box .combo) { display: block; margin-top: 3px; height: 20px; line-height: 20px; font-size: 11px; padding: 0 6px;
     background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
