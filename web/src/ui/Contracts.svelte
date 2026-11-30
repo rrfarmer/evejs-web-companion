@@ -911,6 +911,13 @@
       if (sequence === itemLookupSequence) itemLookupBusy = false;
     }
   }
+  // A dropped type whose name is not read yet: the field takes it as it arrives.
+  let droppedType = $state<number | null>(null);
+  $effect(() => {
+    if (droppedType === null) return;
+    const name = itemName(droppedType);
+    if (name) { itemText = name; droppedType = null; }
+  });
   function dropItem(event: DragEvent) {
     const transfer = event.dataTransfer;
     if (!transfer) return;
@@ -919,7 +926,14 @@
     const typeID = payload?.kind === "inventoryItem" ? payload.typeID : market;
     if (typeID) {
       event.preventDefault();
-      chooseItem(typeID);
+      // BaseSingleLineEdit.OnDropType (isTypeField, 1016 to 1029): the dropped type's name is set as the field's text
+      // (SetValueAfterDragging) - Exact Type, the advanced options and the type the search uses stay as they are.
+      resetItemLookup();
+      searchedType = null;
+      flow.requestNames([{ kind: "type", id: typeID }]);
+      const named = transfer.getData("text/plain").trim();
+      itemText = named || itemName(typeID);
+      droppedType = itemText ? null : typeID;
     }
   }
   let searching = $state(false);
