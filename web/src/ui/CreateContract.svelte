@@ -169,8 +169,10 @@
     const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(12180))];
     return { n: innerCorp ? outstanding.myCharTotal : outstanding.nonCorpForMyChar, max };
   }
+  // _OnAvailChange (createContractWnd.py 830 to 850): My Corporation (key 2) counts against session.corpid, Private
+  // (key 1) against data.assigneeID, any other choice against 0.
   const limitText = $derived.by(() => {
-    const l = limits(assignee?.id ?? null);
+    const l = limits(avail === 2 ? corpID : avail === 1 ? assignee?.id ?? null : null);
     return l ? word(WORD.display, `Outstanding contracts: ${l.n} / ${l.max}`, { numContracts: l.n, maxContracts: l.max })
       : word(WORD.unknown, "Outstanding contracts: unknown");
   });
