@@ -1233,14 +1233,64 @@
    * activity), Jumps and Facility (with All Facilities), Group, Availability. A blueprint in a job is dimmed (0.15).
    */
   let bpFacility = $state<number | null>(null);
-  let bpKind = $state<"all" | "original" | "copy">("all");
+  /**
+   * BrowserBlueprints' blueprint type combo (GetBlueprintTypeComboOptions 376 to 388: All Blueprints, Originals, Copies,
+   * Ancient Relics, Reaction Formulas) and IsFilteredOut 576 to 589: Originals and Copies leave out reaction formulas
+   * (the blueprint's group in industry.const REACTION_GROUPS - the four '... Reaction Formulas' groups) and ancient
+   * relics (category Ancient Relics). The choice is kept (BrowserBlueprintsBlueprintType, 1 to 5).
+   */
+  type BpKind = "all" | "original" | "copy" | "relic" | "formula";
+  const BP_KINDS: readonly { readonly kind: BpKind; readonly value: number; readonly label: string; readonly own: string }[] = [
+    { kind: "all", value: 1, label: "UI/Industry/AllBlueprints", own: "All Blueprints" },
+    { kind: "original", value: 2, label: "UI/Industry/Originals", own: "Originals" },
+    { kind: "copy", value: 3, label: "UI/Industry/Copies", own: "Copies" },
+    { kind: "relic", value: 4, label: "UI/Industry/AncientRelics", own: "Ancient Relics" },
+    { kind: "formula", value: 5, label: "UI/Industry/ReactionFormulas", own: "Reaction Formulas" },
+  ];
+  let bpKind = $state<BpKind>("all");
   let bpFilter = $state("");
+  /**
+   * The category / group combo (UpdateCategoryGroupCombo 406 to 416, GetGroupsByCategories 418 to 437): All Groups,
+   * then each category of the listed blueprints' products (the blueprint itself where it makes nothing) with its groups
+   * indented under it, sorted by name; kept as BrowserBlueprintsCategoryGroup. Its choice filters after the others
+   * (GetFilteredBlueprints 509 to 522). The page keys a category or group by its name - it reads names, not IDs.
+   */
+  let bpGroup = $state("");
+  const bpUserKey = (name: string) => `evejs.user.${$identity.accountID ?? 0}.${name}`;
+  let bpKindRead = "";
+  $effect(() => {
+    const key = bpUserKey("BrowserBlueprintsBlueprintType");
+    if (bpKindRead === key) return;
+    bpKindRead = key;
+    let kept: string | null = null;
+    let group: string | null = null;
+    try { kept = localStorage.getItem(key); group = localStorage.getItem(bpUserKey("BrowserBlueprintsCategoryGroup")); } catch { /* defaults */ }
+    bpKind = BP_KINDS.find((k) => String(k.value) === kept)?.kind ?? "all";
+    bpGroup = group ?? "";
+  });
+  function chooseBpKind(event: Event): void {
+    bpKind = (event.currentTarget as HTMLSelectElement).value as BpKind;
+    try { localStorage.setItem(bpUserKey("BrowserBlueprintsBlueprintType"), String(BP_KINDS.find((k) => k.kind === bpKind)?.value ?? 1)); } catch { /* kept for the window */ }
+  }
+  function chooseBpGroup(event: Event): void {
+    bpGroup = (event.currentTarget as HTMLSelectElement).value;
+    try { localStorage.setItem(bpUserKey("BrowserBlueprintsCategoryGroup"), bpGroup); } catch { /* kept for the window */ }
+  }
+  function bpProductOrBlueprint(b: { readonly typeID: number }): number {
+    return $industry.definitions[b.typeID]?.productTypeID || b.typeID;
+  }
+  function bpIsRelic(b: { readonly typeID: number }): boolean {
+    return resolvedName($names.resolved, "typeCategory", b.typeID, "") === "Ancient Relics";
+  }
+  function bpIsFormula(b: { readonly typeID: number }): boolean {
+    return / Reaction Formulas$/.test(resolvedName($names.resolved, "typeGroup", b.typeID, ""));
+  }
   $effect(() => {
     if (!retail || browserTab !== "blueprints") return;
     const refs = $industry.blueprints.flatMap(b => {
       const product = $industry.definitions[b.typeID]?.productTypeID;
       return [
-        { kind: "type" as const, id: b.typeID },
+        { kind: "type" as const, id: b.typeID }, { kind: "typeGroup" as const, id: b.typeID }, { kind: "typeCategory" as const, id: b.typeID },
         ...(product ? [{ kind: "typeGroup" as const, id: product }, { kind: "typeCategory" as const, id: product }] : []),
       ];
     });
@@ -1370,13 +1420,16 @@
     bpLocationSaved = raw ? Number(raw) : null;
     try { if (bpLocationSaved === null) localStorage.removeItem(bpLocationKey); else localStorage.setItem(bpLocationKey, String(bpLocationSaved)); } catch { /* kept for the window */ }
   }
-  const shownBlueprints = $derived.by(() => {
+  const bpBeforeGroup = $derived.by(() => {
     const q = bpFilter.trim().toLowerCase();
     return $industry.blueprints.filter((b) => {
       if (bpFacility === FACILITY_NONE ? b.facilityID !== null : bpFacility !== null && b.facilityID !== bpFacility) return false;
       if (bpLocation !== null && b.locationID !== bpLocation) return false;
       if (!bpSettings.inUse && b.jobID !== null) return false;
-      if (bpKind !== "all" && b.original !== (bpKind === "original")) return false;
+      if (bpKind === "original" || bpKind === "copy") {
+        if (bpIsFormula(b) || bpIsRelic(b)) return false;
+        if (b.original !== (bpKind === "original")) return false;
+      } else if (bpKind === "formula" ? !bpIsFormula(b) : bpKind === "relic" && !bpIsRelic(b)) return false;
       const product = $industry.definitions[b.typeID]?.productTypeID;
       if (q && !matchesIndustryFilter(q, b.itemID, [
         typeName(b.typeID),
@@ -1387,6 +1440,33 @@
       ])) return false;
       return true;
     }).sort((x, y) => typeName(x.typeID).localeCompare(typeName(y.typeID)));
+  });
+  const bpGroupOptions = $derived.by(() => {
+    const byCategory = new Map<string, Set<string>>();
+    for (const b of bpBeforeGroup) {
+      const id = bpProductOrBlueprint(b);
+      const category = resolvedName($names.resolved, "typeCategory", id, "");
+      const group = resolvedName($names.resolved, "typeGroup", id, "");
+      if (!category) continue;
+      if (!byCategory.has(category)) byCategory.set(category, new Set());
+      if (group) byCategory.get(category)!.add(group);
+    }
+    const rows: { value: string; label: string; indent: boolean }[] = [{ value: "", label: industryWord("UI/Industry/AllGroups") || "All Groups", indent: false }];
+    for (const category of [...byCategory.keys()].sort()) {
+      rows.push({ value: `c\u001f${category}`, label: category, indent: false });
+      for (const group of [...byCategory.get(category)!].sort()) rows.push({ value: `g\u001f${category}\u001f${group}`, label: group, indent: true });
+    }
+    return rows;
+  });
+  const bpGroupShown = $derived(bpGroupOptions.some((o) => o.value === bpGroup) ? bpGroup : "");
+  const shownBlueprints = $derived.by(() => {
+    if (!bpGroupShown) return bpBeforeGroup;
+    const [kind, category, group] = bpGroupShown.split("\u001f");
+    return bpBeforeGroup.filter((b) => {
+      const id = bpProductOrBlueprint(b);
+      return kind === "g" ? resolvedName($names.resolved, "typeGroup", id, "") === group && resolvedName($names.resolved, "typeCategory", id, "") === category
+        : resolvedName($names.resolved, "typeCategory", id, "") === category;
+    });
   });
   /** An activity's icon pressed on a blueprint's row (BlueprintEntry.OnActivityBtn): the job's view on that work. */
   function chooseBlueprintActivity(blueprint: BlueprintDraft, activity: IndustryActivity): void {
@@ -2767,6 +2847,7 @@
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
   onMount(() => { if (retail) flow.requestWords(VIEW_WORDS); });
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
+    "UI/Industry/AncientRelics", "UI/Industry/ReactionFormulas", "UI/Industry/AllGroups",
     "UI/Industry/ShowBlueprintsInUse", "UI/Industry/ShowAvailableOnly", "UI/Industry/ShowBlueprintCounter", "UI/Industry/NumShowingBpInLocation",
     "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation", "UI/Industry/AllInventoryLocations",
     "UI/Industry/OtherLocations", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/NonFacilityLocationsNumberOfBlueprints",
@@ -3423,19 +3504,20 @@
   <section class="ind-blueprints ind-bp-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
       <button type="button" class="ind-bp-cog" data-blueprint-settings title={industryWord("UI/Common/Settings") || "Settings"} onclick={openBpSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="16" height="16" /></button>
-      <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
+      <select data-blueprint-owner-combo><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
       <select class="wide" data-blueprint-facility-combo value={bpFacility === null ? "" : String(bpFacility)} onchange={chooseBpFacility}>
         {#each bpFacilityOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
       </select>
       <select class="wide" data-blueprint-location-combo value={bpLocation === null ? "" : String(bpLocation)} onchange={chooseBpLocation}>
         {#each bpLocationOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
       </select>
-      <select bind:value={bpKind}>
-        <option value="all">{industryWord("UI/Industry/AllBlueprints") || "All Blueprints"}</option>
-        <option value="original">{industryWord("UI/Industry/Originals") || "Originals"}</option>
-        <option value="copy">{industryWord("UI/Industry/Copies") || "Copies"}</option>
+      <select data-blueprint-type-combo value={bpKind} onchange={chooseBpKind}>
+        {#each BP_KINDS as k (k.kind)}<option value={k.kind}>{industryWord(k.label) || k.own}</option>{/each}
       </select>
-      <input type="search" aria-label="Filter blueprints" placeholder="Filter" bind:value={bpFilter} />
+      <select data-blueprint-group-combo value={bpGroupShown} onchange={chooseBpGroup}>
+        {#each bpGroupOptions as o (o.value)}<option value={o.value}>{o.indent ? "\u00a0\u00a0\u00a0" : ""}{o.label}</option>{/each}
+      </select>
+      <input type="search" aria-label="Filter blueprints" placeholder="Filter" maxlength="64" bind:value={bpFilter} />
       {@render viewModeButtons()}
     </div>
     {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}
