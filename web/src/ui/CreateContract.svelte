@@ -13,6 +13,7 @@
   import { typeIconUrl } from "./typeIcons.ts";
   import { resolvedName } from "../store/names.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
 
   let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -213,6 +214,7 @@
   let expireTime = $state(1440);
   $effect(() => {
     if (page !== 2) return;
+    if (copiedExpire !== null) { expireTime = copiedExpire; return; }
     const kept = Number(localStorage.getItem(`${settingPrefix}expiretime_${type}`) ?? 1440);
     expireTime = EXPIRE_TIMES.includes(kept) ? kept : 1440;
   });
@@ -613,6 +615,92 @@
     } finally {
       busy = false;
     }
+  }
+
+  /**
+   * CreateContractWnd.CopyContract (createContractWnd.py 160 to 221) of a contract the details window's Copy Contract
+   * gives (contractCopy.ts): the type, the start station, the expiration 1440 x the whole days between issued and
+   * expired, the days, the description the title, the availability (public 0; the corporation 2 and the alliance 3
+   * without an assignee; else private with the assignee's name), the price, reward and collateral and the requested
+   * items; a courier says ConCopyContractCourier (its Ship To stays empty, BuildPage2's setvalue ''). The sold items
+   * are looked for in the start station's hangar (copyContracts.CopyContractObject, flagHangar, not the ship): a stack
+   * of the same type and quantity for an item; blueprints by copy or original, smallest stacks first up to the
+   * quantity; any not found said as ConCopyContractMissingItems (types: '  •' NameXQuantity lines joined by <br>),
+   * any blueprint as ConCopyContractBlueprint. Not here: a corporation's contract (the division to look in).
+   */
+  let copiedExpire: number | null = null;
+  let copiedAssignee: number | null = null;
+  const contractCopy = takeContractCopy();
+  if (contractCopy) void applyCopy(contractCopy);
+  $effect(() => {
+    if (copiedAssignee === null || name !== "") return;
+    const resolved = resolvedName($names.resolved, "owner", copiedAssignee, "");
+    if (resolved) { name = resolved; assignee = { id: copiedAssignee, name: resolved }; }
+  });
+  async function applyCopy({ contract: c, items: rows }: ContractCopy): Promise<void> {
+    type = c.type;
+    startStation = c.startStationID;
+    const DAY = 864_000_000_000n;
+    copiedExpire = 1440 * Number(((c.dateExpired ?? 0n) - (c.dateIssued ?? 0n)) / DAY);
+    expireTime = copiedExpire;
+    duration = String(c.numDays);
+    description = c.title;
+    let assigneeID = c.assigneeID;
+    if (c.availability === 0) avail = 0;
+    else if (assigneeID === corpID) { avail = 2; assigneeID = null; }
+    else if (allianceID && assigneeID === allianceID) { avail = 3; assigneeID = null; }
+    else avail = 1;
+    if (assigneeID) {
+      copiedAssignee = assigneeID;
+      assignee = { id: assigneeID, name: "" };
+      flow.requestNames([{ kind: "owner", id: assigneeID }]);
+    }
+    price = String(Number(c.price ?? 0));
+    reward = String(Number(c.reward ?? 0));
+    collateral = String(Number(c.collateral ?? 0));
+    const asked = new Map<number, number>();
+    for (const row of rows) if (!row.inCrate) asked.set(row.typeID, (asked.get(row.typeID) ?? 0) + row.quantity);
+    reqItems = asked;
+    requestItems = asked.size > 0;
+    if (c.type === 3) flow.sayDialog("ConCopyContractCourier", null, "The courier contract was copied.");
+    const sold = rows.filter((row) => row.inCrate);
+    if (!sold.length) return;
+    const facts = await flow.typeFacts([...new Set(sold.map((row) => row.typeID))]).catch(() => null);
+    const isBlueprint = (typeID: number) => facts?.get(typeID)?.categoryID === 9;
+    const sellItems = new Map<number, number>(), sellCopies = new Map<number, number>(), sellOriginals = new Map<number, number>();
+    for (const row of sold) {
+      const into = isBlueprint(row.typeID) ? (row.copy ? sellCopies : sellOriginals) : sellItems;
+      into.set(row.typeID, (into.get(row.typeID) ?? 0) + row.quantity);
+    }
+    const inHangar = (await flow.contractItemsAt(c.startStationID).catch(() => [])).filter((item) => item.flagID === 4 && item.itemID !== shipID);
+    const found: number[] = [];
+    const missing: [number, number][] = [];
+    for (const [typeID, qty] of sellItems) {
+      const hit = inHangar.find((item) => item.typeID === typeID && item.stacksize === qty);
+      if (hit) found.push(hit.itemID); else missing.push([typeID, qty]);
+    }
+    for (const [wanted, findCopies] of [[sellCopies, true], [sellOriginals, false]] as const) {
+      for (const [typeID, qty] of wanted) {
+        let got = 0;
+        const picked: number[] = [];
+        for (const item of inHangar.filter((one) => one.typeID === typeID).sort((a, b) => a.stacksize - b.stacksize)) {
+          if (picked.length >= qty) break;
+          if ((item.singleton === 2) !== findCopies) continue;
+          if (got + item.stacksize > qty) break;
+          picked.push(item.itemID);
+          got += item.stacksize;
+        }
+        found.push(...picked);
+        if (got !== qty) missing.push([typeID, qty]);
+      }
+    }
+    if (missing.length) {
+      flow.requestNames(missing.map(([typeID]) => ({ kind: "type" as const, id: typeID })));
+      const types = missing.map(([typeID, quantity]) => "  •" + word("UI/Contracts/ContractsService/NameXQuantity", `${nameOf("type", typeID, String(typeID))} x ${quantity}`, { typeID, quantity })).join("<br>");
+      flow.sayDialog("ConCopyContractMissingItems", { type: "dict", entries: [["types", types]] }, "Some items of the copied contract were not found.");
+    }
+    chosen = new Set(found);
+    if (sellCopies.size || sellOriginals.size) flow.sayDialog("ConCopyContractBlueprint", null, "The contract holds blueprints.");
   }
 </script>
 

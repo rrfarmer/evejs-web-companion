@@ -50,6 +50,7 @@
   import { playUiEvent } from "../play/uiAudio.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
+  import { askContractCopy } from "./contractCopy.ts";
   import { contractLinkUrl, startItemLinksDrag } from "./linkFollowers.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
@@ -2187,7 +2188,14 @@
     const viewed: ContextEntry[] = [...history].reverse().map((h) => ({ label: h.title, run: () => void selectHistory(h.contractID) }));
     const detail = $contracts.detail;
     const related = detail ? relatedEntries(detail) : [];
+    // GetHistoryMenu 405 to 418: the issuer's Copy Contract (OpenCreateContract(None, contract)); for a corporation's
+    // contract the division entries (CopyContractDivisionName, CopyContractFromDivision) are not here.
+    const me = $station.online?.characterID ?? -1;
+    const copy: ContextEntry[] = detail && detail.contract.issuerID === me && !detail.contract.forCorp && openCreateContract
+      ? [{ label: listWord("UI/Contracts/ContractsWindow/CopyContract", "Copy Contract"), run: () => { askContractCopy({ contract: detail.contract, items: detail.items }); openCreateContract?.(); } }]
+      : [];
     historyMenu.open(box.left, box.bottom, [
+      ...copy,
       ...(related.length ? [{ label: listWord("UI/Contracts/ContractEntry/FindRelated", "Find Related"), sub: related }, null] : []),
       { label: listWord("UI/Contracts/ContractsWindow/PreviouslyViewedContracts", "Previously Viewed Contracts"), sub: viewed },
     ]);
@@ -2201,7 +2209,7 @@
   const RELATED_WORDS = ["UI/Contracts/ContractEntry/FindRelated", "UI/Contracts/ContractsWindow/SameType", "UI/Contracts/ContractsWindow/SameGroup",
     "UI/Contracts/ContractsWindow/SameCategory", "UI/Contracts/ContractsWindow/FromSameIssuer", "UI/Contracts/ContractsWindow/FromSameSolarSystem",
     "UI/Contracts/ContractsWindow/FromSameConstellation", "UI/Contracts/ContractsWindow/FromSameRegion", "UI/Contracts/ContractsWindow/ToSameSolarSystem",
-    "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer"];
+    "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer", "UI/Contracts/ContractsWindow/CopyContract"];
   $effect(() => { flow.requestWords(RELATED_WORDS); });
   let relatedPlaces = $state.raw<Record<number, { constellation: { id: number; name: string } | null; region: { id: number; name: string } | null }>>({});
   let relatedFacts = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());
