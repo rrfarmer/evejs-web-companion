@@ -16,6 +16,7 @@
   import { showInfo } from "./showInfo.ts";
   import type { InfoSubject } from "../bridge/infoWindow.ts";
   import { isCharacterOwner } from "../bridge/ownerInfo.ts";
+  import { isCorporationOwner } from "../bridge/mail.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
@@ -131,9 +132,28 @@
     if ($pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {});
     void flow.numOutstandingContracts().then((counts) => { outstanding = counts; }).catch(() => {});
   });
+  /**
+   * GetNumContractsAndLimits' innerCorp (createContractWnd.py 1203 to 1211): a corporation assignee that is the pilot's
+   * own corporation (an NPC one too), or a character whose corporation (corpmgr.GetCorporationIDForCharacter) is the
+   * pilot's own where that is no NPC corporation; its maximum is MAX_NUM_CONTRACTS (500).
+   */
+  let characterCorps = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  async function assigneeCorporation(characterID: number): Promise<number | null> {
+    if (characterCorps.has(characterID)) return characterCorps.get(characterID) ?? null;
+    const corp = await flow.npcCharacterCorporation(characterID).catch(() => null);
+    characterCorps = new Map([...characterCorps, [characterID, corp]]);
+    return corp;
+  }
+  $effect(() => { const id = assignee?.id; if (id && isCharacterOwner(id)) void assigneeCorporation(id); });
+  function isInnerCorp(assigneeID: number | null): boolean {
+    if (assigneeID === null || !(assigneeID > 0) || corpID === null) return false;
+    if (isCorporationOwner(assigneeID)) return assigneeID === corpID;
+    if (isCharacterOwner(assigneeID)) return characterCorps.get(assigneeID) === corpID && !isNpcCorporation(corpID);
+    return false;
+  }
   function limits(assigneeID: number | null): { n: number; max: number } | null {
     if (!outstanding) return null;
-    const innerCorp = assigneeID !== null && assigneeID === corpID && corpID !== null && !isNpcCorporation(corpID);
+    const innerCorp = isInnerCorp(assigneeID);
     const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(12180))];
     return { n: innerCorp ? outstanding.myCharTotal : outstanding.nonCorpForMyChar, max };
   }
@@ -351,6 +371,7 @@
       if (!ownerID) { info(word(WORD.noAlliance, "Your corporation is not in an alliance.")); return false; }
     }
     assignee = ownerID !== null && avail !== 1 ? { id: ownerID, name: "" } : assignee;
+    if (ownerID && isCharacterOwner(ownerID)) await assigneeCorporation(ownerID);
     const l = limits(ownerID);
     if (l && l.n >= l.max && l.max >= 0) {
       const skillInfo = word(WORD.increaseSkill, "", { skillType: 25235 });
