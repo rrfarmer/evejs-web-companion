@@ -457,6 +457,19 @@
     return () => { current = false; };
   });
 
+  // OnNewJobData's settings.user.ui IndustryCurrentActivityID: the activity of each job view shown, which the next blueprint
+  // shown opens on where it can (_GetDefaultActivityID).
+  const lastActivityKey = () => `evejs.user.${store.session.get().accountID ?? 0}.IndustryCurrentActivityID`;
+  function lastUsedActivity(): IndustryActivity | null {
+    let kept: string | null = null;
+    try { kept = localStorage.getItem(lastActivityKey()); } catch { /* none */ }
+    return kept !== null && (CLIENT_ACTIVITY_ORDER as readonly string[]).includes(kept) ? kept as IndustryActivity : null;
+  }
+  $effect(() => {
+    const activity = chosenActivity;
+    if (activity === null || !startingBlueprint) return;
+    try { localStorage.setItem(lastActivityKey(), activity); } catch { /* not kept */ }
+  });
   function startJobFor(blueprint: BlueprintDraft): void {
     efficiencyPreview = {};
     startingBlueprint = blueprint;
@@ -474,7 +487,7 @@
     chosenLicensedRuns = mostLicensedRuns(blueprint);
     // The work and the place the client's window gives a job as its blueprint is chosen (bridge/industry.ts,
     // jobAsChosen): the blueprint's own facility, where the page has it and it takes the work.
-    const chosen = jobAsChosen(blueprintActivities(blueprint), blueprint.facilityID, $industry.facilities);
+    const chosen = jobAsChosen(blueprintActivities(blueprint), blueprint.facilityID, $industry.facilities, lastUsedActivity());
     chosenActivity = chosen.activity;
     chosenFacilityID = chosen.facilityID;
     chosenDecryptorTypeID = null;
