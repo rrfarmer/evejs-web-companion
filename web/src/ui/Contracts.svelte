@@ -987,7 +987,9 @@
     const usePrice = retail && advanced && !courier && priceEnabled;
     let minPrice = usePrice ? asPrice(minimum) : null;
     let maxPrice = usePrice ? asPrice(maximum) : null;
-    const option = advanced && !courier ? contractOption : 0;
+    // DoSearch 1244 to 1366: the contract type option and Exclude Multiple Items are read under contractType != courier
+    // alone - the collapsed advanced controls keep their values and still apply.
+    const option = !courier ? contractOption : 0;
     let searchContractType: number | null = null;
     let excludeTrade: boolean | null = null;
     if (option === 1) searchContractType = 2;
@@ -1049,7 +1051,7 @@
         const searchArgs: Parameters<typeof flow.searchContracts>[0] = { typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
           itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
-          excludeMultiple: advanced && !courier ? excludeMultiple : false,
+          excludeMultiple: !courier ? excludeMultiple : false,
           sortBy: Number(sortChoice.split(":")[0]), sortDir: Number(sortChoice.split(":")[1]),
           minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,
           minCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "min", true) : null, maxCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "max", true) : null,
