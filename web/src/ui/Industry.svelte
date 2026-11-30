@@ -647,7 +647,7 @@
     const product = $industry.definitions[b.typeID]?.productTypeID;
     const cols: (string | number)[] = [typeName(b.typeID), b.materialEfficiency, b.timeEfficiency, b.original ? -1 : b.runs];
     if (bpFacility === null) cols.push(blueprintJumps(b) ?? "", b.facilityID !== null ? facilityName(b.facilityID) : "");
-    cols.push(product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
+    cols.push(blueprintLocationName(b), product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
     return cols.join("\t");
   }
   function jobCopyLine(job: IndustryJobRow): string {
@@ -1143,6 +1143,23 @@
     if (systems.length) void flow.industryFacilitySystems(origin, systems).then((value) => { if (current) bpSystems = value; }).catch(() => {});
     return () => { current = false; };
   });
+  /**
+   * BlueprintEntry's Location column (shown while the inventory location combo is on all, which the page always is):
+   * bpData.GetLocationName - its location's GetName, a station's StationItems ('UI/Inventory/ItemHangar') where the
+   * blueprint sits in the facility's own hangar, else the container's name.
+   */
+  function blueprintLocationName(b: IndustryBlueprintRow): string {
+    if (b.facilityID !== null && b.locationID === b.facilityID) return industryWord("UI/Inventory/ItemHangar") || "Item hangar";
+    const known = $names.resolved[nameKey("evelocation", b.locationID)];
+    if (known === undefined) flow.requestNames([{ kind: "evelocation", id: b.locationID }]);
+    return known || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+  }
+  /** GetAvailabilityText (mixins.py 168 to 176): Installed in a job, else Non-facility without a facility, else Available (impounded is not known here). */
+  function blueprintAvailability(b: IndustryBlueprintRow): string {
+    if (b.jobID !== null) return industryWord("UI/Industry/Installed") || "Installed";
+    if (b.facilityID === null) return industryWord("UI/Industry/NonFacility") || "Non-facility";
+    return industryWord("UI/Industry/Available") || "Available";
+  }
   /** A blueprint row's jumps: 0 in the pilot's system, the count, null where unreachable, undefined while unread. */
   function blueprintJumps(b: IndustryBlueprintRow): number | null | undefined {
     if (b.solarSystemID === null) return undefined;
@@ -2628,6 +2645,7 @@
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
   onMount(() => { if (retail) flow.requestWords(VIEW_WORDS); });
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
+    "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/NonFacility", "UI/Industry/Available",
     "UI/Industry/Blueprint", "UI/Industry/MaterialEfficiency", "UI/Industry/TimeEfficiency", "UI/Industry/RunsRemaining",
     "UI/Industry/Activities", "UI/Common/Group", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability",
     "UI/Industry/NoBlueprintsFound", "UI/Industry/ActivityNotAvailable"];
@@ -3301,6 +3319,7 @@
           <th>{industryWord("UI/Industry/RunsRemaining") || "Runs Remaining"}</th>
           <th>{industryWord("UI/Industry/Activities") || "Activities"}</th>
           {#if bpFacility === null}<th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Industry/Facility") || "Facility"}</th>{/if}
+          <th>{industryWord("UI/Industry/InventoryLocation") || "Location"}</th>
           <th>{industryWord("UI/Common/Group") || "Group"}</th>
           <th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>
         </tr></thead>
@@ -3337,11 +3356,12 @@
                 {/each}
               </td>
               {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
+              <td data-blueprint-location={b.itemID}>{blueprintLocationName(b)}</td>
               <td>{product ? resolvedName($names.resolved, "typeGroup", product, "") : ""}</td>
-              <td>{b.jobID !== null ? "In use" : ""}</td>
+              <td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>
             </tr>
           {:else}
-            <tr><td colspan="10" class="ind-none">{industryWord("UI/Industry/NoBlueprintsFound") || "No blueprints found"}</td></tr>
+            <tr><td colspan="11" class="ind-none">{industryWord("UI/Industry/NoBlueprintsFound") || "No blueprints found"}</td></tr>
           {/each}
         </tbody>
       </table>
