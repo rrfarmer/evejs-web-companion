@@ -1773,6 +1773,7 @@ const BAY_TYPES = {
 const bayStatics = () => ({
   ...fakeStaticData(),
   getType: (typeID) => (BAY_TYPES[typeID] ? { typeID, groupID: BAY_TYPES[typeID].groupID, volume: BAY_TYPES[typeID].volume, capacity: BAY_TYPES[typeID].capacity } : HOLD_VOLUMES[typeID] === undefined ? null : { typeID, volume: HOLD_VOLUMES[typeID] }),
+  getTypeDogma: (typeID) => (BAY_TYPES[typeID] ? { attributes: BAY_TYPES[typeID].attributes } : null),
   getTypeDogmaAttribute: (typeID, attributeID, fallback = null) => (BAY_TYPES[typeID] && BAY_TYPES[typeID].attributes[attributeID] !== undefined ? BAY_TYPES[typeID].attributes[attributeID] : fallback),
   getTypeDogmaAttributeOrDefault: (typeID, attributeID, fallback = null) => (BAY_TYPES[typeID] && BAY_TYPES[typeID].attributes[attributeID] !== undefined ? BAY_TYPES[typeID].attributes[attributeID] : attributeID === 3887 ? 0 : fallback),
 });
@@ -1788,10 +1789,24 @@ const HANGAR_SHIPS = [
   holdRow({ itemID: 9052, typeID: 77005, groupID: 902, categoryID: 6, quantity: -1, singleton: 1 }),
 ];
 
+function stubShipDogma(gamePort, flying, godma) {
+  const asked = { ship: 0, attributes: [] };
+  if (flying) gamePort.ship = async () => {
+    asked.ship++;
+    return flying;
+  };
+  gamePort.shipAttributes = (shipID, attributeIDs) => {
+    if (shipID !== flying?.shipID) return null;
+    asked.attributes.push(...attributeIDs);
+    return new Map(attributeIDs.map((id) => [id, godma[id] ?? null]));
+  };
+  return asked;
+}
+
 /** A game-port pilot flying ship 9001 of type 77002, asking the bays route. */
 async function baysOnGamePort(query, {
   shipID = 9001, constants = { ...holdConstants(), holdAttributes: async () => bayHolds() },
-  godma = { ...Object.fromEntries(BAY_FLAGS.map((flag) => [3800 + flag, 0])), 3805: 410, 3887: 30, 3934: 5000 },
+  godma = { 3805: 410, 3887: 30, 3934: 5000 },
   nativeCapacity = { 5: 777, 134: 5001 }, refuseCapacity = false, flying = { shipID: 9001, typeID: 77002 },
   statics = bayStatics(), contents = SHIP_ROWS, hangar = HANGAR_SHIPS, transport = "gameport",
 } = {}) {
@@ -1814,11 +1829,10 @@ async function baysOnGamePort(query, {
     // GetCapacity: the server's own, marked so that it is known for the server's.
     if (refuseCapacity) throw Object.assign(new Error("Refused"), { code: "CALL_REFUSED" });
     const size = Object.hasOwn(nativeCapacity, args[0]) ? nativeCapacity[args[0]] : 0;
-    return { service, method, result: { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["capacity", size], ["used", 7]] } }, notifications: [] };
+    const entries = size === undefined ? [["used", 7]] : [["capacity", size], ["used", 7]];
+    return { service, method, result: { type: "object", name: "util.KeyVal", args: { type: "dict", entries } }, notifications: [] };
   };
-  const asked = { ship: 0, attributes: [] };
-  if (flying) gamePort.ship = async () => { asked.ship += 1; return flying; };
-  gamePort.shipAttribute = async (attributeID) => { asked.attributes.push(attributeID); return godma[attributeID] ?? null; };
+  const asked = stubShipDogma(gamePort, flying, godma);
   const { baseUrl } = await startTestServer({ gateway, gamePortPilots: gamePort, pilotTransportFor: () => transport, staticData: statics, clientConstants: constants });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
   const answer = await apiRequest(baseUrl, `/api/bridge/ship/${shipID}/bays${query}`);
@@ -1829,7 +1843,7 @@ async function baysOnGamePort(query, {
 
 test("on the game port the bays of the ship being flown are known as the client knows them, and the server is asked for their contents alone", async () => {
   const { bays, calls, asked } = await baysOnGamePort("?keys=cargo,drone,ore,fleet,shipMaintenance");
-  // Live Dogma already describes the requested bays, so only contents need a call.
+  // The active hull's Dogma gives the three effective sizes and omits the two absent attributes.
   assert.deepEqual(calls.map((call) => [call.method, call.args]), [["ListByFlags", [[5, 87, 134]]]]);
   // The capacities are the held ship's effective values.
   assert.deepEqual([bays.cargo.present, bays.cargo.capacity], [true, { capacity: 410, used: 3 }]);
@@ -1861,31 +1875,45 @@ test("every bay of the route is in the client's own table, and a whole reading a
   assert.equal(Object.values(bays).every((bay) => bay.present === true || (bay.present === false && bay.capacity.capacity === 0)), true);
 });
 
-test("hangared ships use their own inventory and fall back to their own hull when it reports no size", async () => {
-  const query = "?keys=cargo,drone,ore,fleet,shipMaintenance";
-  const { bays, calls, asked } = await baysOnGamePort(query, { shipID: 9050, contents: [],
-    nativeCapacity: { 5: null, 87: 0, 134: 40, 90: null, 155: 70000 },
-  });
-  assert.deepEqual(asked.attributes, []);
-  assert.deepEqual(calls.filter((call) => call.method === "GetCapacity").map((call) => call.handle),
-    Array(5).fill("GetInventoryFromId:9050"));
-  assert.equal(bays.cargo.capacity.capacity, 900);
-  assert.equal(bays.shipMaintenance.capacity.capacity, 1000000);
-  assert.equal(bays.fleet.capacity.capacity, 70000);
-  assert.equal(bays.drone.present, false);
-  assert.equal(bays.ore.capacity.capacity, 40);
+test("a ship in the hangar that is not the one being flown has its type from the hangar's list and its bays from the type alone", async () => {
+  const { bays, calls, asked } = await baysOnGamePort("?keys=cargo,drone,ore,fleet,shipMaintenance", { shipID: 9050, contents: [] });
+  // The client has the hangar's rows already; here they are one List. Its dogma has not that ship loaded, so a
+  // capacity is the type's own (clientDogmaIM.GetCapacityForItem answers None, invCache.py 1268 on).
+  assert.deepEqual(calls.map((call) => [call.method, call.args, call.handle]), [["List", [4], "GetInventory:60003760"], ["ListByFlags", [[5, 90, 155]], "GetInventoryFromId:9050"]]);
+  // The cargo by the type's own capacity (evetypes.GetCapacity), not by the attribute, where the two differ.
+  assert.deepEqual([bays.cargo.capacity, bays.shipMaintenance.capacity, bays.fleet.capacity], [{ capacity: 900, used: 0 }, { capacity: 1000000, used: 0 }, { capacity: 10000, used: 0 }]);
+  assert.deepEqual([bays.drone.present, bays.ore.present], [false, false]);
+  assert.deepEqual(asked.attributes, [], "godma holds the ship being flown, not this one");
+
+  // A ship built of parts has a drone bay whatever its type says, as big as the attribute is by default; and
+  // with no capacity among its type's fields, its cargo is the attribute's.
+  const parts = await baysOnGamePort("?keys=cargo,drone,ore", { shipID: 9051, contents: [] });
+  assert.deepEqual([parts.bays.cargo.capacity, parts.bays.drone.present, parts.bays.drone.capacity, parts.bays.ore.present], [{ capacity: 111, used: 0 }, true, { capacity: 0, used: 0 }, false]);
+  assert.deepEqual(parts.capacityCalls, []);
+  // A bay the hull has, with no size to be found for it: that bay is the server's to say.
+  const sizeless = await baysOnGamePort("?keys=cargo,shipMaintenance", { shipID: 9052, contents: [] });
+  assert.deepEqual([sizeless.capacityCalls, sizeless.bays.cargo.capacity, sizeless.bays.shipMaintenance.capacity], [[90], { capacity: 700, used: 0 }, { capacity: 0, used: 7 }]);
 });
 
-test("a missing effective value probes the native bay in the whole list, then uses SDE only for missing sizes", async () => {
-  const { bays, capacityCalls } = await baysOnGamePort("", { godma: { 3805: 410 }, nativeCapacity: { 155: 6500, 87: null, 134: 0 } });
-  assert.ok(!capacityCalls.includes(5));
-  assert.ok(capacityCalls.includes(155));
-  assert.deepEqual(bays.fleet.capacity, { capacity: 6500, used: 7 });
+test("a missing effective size probes only carried bays and uses the catalog if the response omits capacity", async () => {
+  const { bays, capacityCalls } = await baysOnGamePort("", { godma: { 3805: 410 }, nativeCapacity: { 87: undefined, 134: 0 } });
+  assert.deepEqual(capacityCalls, [87, 134]);
+  assert.equal(bays.fleet.present, false);
   assert.deepEqual(bays.drone.capacity, { capacity: 25, used: 7 });
   assert.equal(bays.ore.present, false);
   const refused = await baysOnGamePort("?keys=drone", { godma: {}, refuseCapacity: true });
   assert.deepEqual([refused.bays.drone.present, refused.bays.drone.capacity, refused.bays.drone.error],
     [null, null, "CALL_REFUSED"]);
+});
+
+test("gateway bay reads keep native None absent and reveal a specifically requested native bay", async () => {
+  const { bays, capacityCalls } = await baysOnGamePort("?keys=drone,fleet", {
+    transport: "gateway",
+    nativeCapacity: { 87: null, 155: 6500 },
+  });
+  assert.deepEqual(capacityCalls, [87, 155]);
+  assert.deepEqual([bays.drone.present, bays.drone.capacity, bays.drone.error], [false, { capacity: 0, used: 7 }, null]);
+  assert.deepEqual(bays.fleet.capacity, { capacity: 6500, used: 7 });
 });
 
 test("where the client's way cannot be followed, a ship's bays are asked of the server as before", async () => {
@@ -1901,7 +1929,14 @@ test("where the client's way cannot be followed, a ship's bays are asked of the 
   assert.deepEqual(asIs(await baysOnGamePort(keys, { flying: null })), fromServer);
   assert.deepEqual((await baysOnGamePort(keys, { flying: { shipID: 9001, typeID: null } })).bays.cargo.capacity, { capacity: 410, used: 3 });
   // A type the static tables have not, or tables that know no type's attributes.
-  assert.deepEqual((await baysOnGamePort(keys, { flying: { shipID: 9001, typeID: 77999 } })).bays.cargo.capacity, { capacity: 410, used: 3 });
+  const unknown = await baysOnGamePort("?keys=cargo,drone,ore,fleet", {
+    flying: { shipID: 9001, typeID: 77999 },
+    godma: { 3805: 410 },
+    nativeCapacity: { 87: 0, 134: 5001, 155: 6500 },
+  });
+  assert.deepEqual(unknown.capacityCalls, [87, 134, 155]);
+  assert.deepEqual(unknown.bays.cargo.capacity, { capacity: 410, used: 3 });
+  assert.deepEqual(unknown.bays.fleet.capacity, { capacity: 6500, used: 7 });
   assert.deepEqual((await baysOnGamePort(keys, { statics: holdStatics() })).bays.cargo.capacity, { capacity: 410, used: 3 });
   // A ship that is neither flown nor in the hangar's list, or the hangar's list not answering.
   assert.deepEqual(asIs(await baysOnGamePort(keys, { shipID: 9099 })), fromServer);
@@ -1936,11 +1971,16 @@ test("one bay that cannot be reckoned is asked about by itself, and the rest are
 // ── The mining holds (GET /api/bridge/ship/ore-hold) ─────────────────────────
 
 /** A game-port pilot flying ship 9001 of type 77002 (cargo, drones, an ore hold), asking for its mining holds. */
-async function miningHoldsOnGamePort({ constants = { ...holdConstants(), holdAttributes: async () => bayHolds() }, godma = { 3805: 410, 3934: 5000, 3935: 0, 3981: 0, 3982: 0 }, nativeCapacity = { 5: 777, 134: 5001 }, flying = { shipID: 9001, typeID: 77002 }, contents = SHIP_ROWS, failing = null, transport = "gameport" } = {}) {
+async function miningHoldsOnGamePort({
+  constants = { ...holdConstants(), holdAttributes: async () => bayHolds() },
+  godma = { 3805: 410, 3934: 5000 }, nativeCapacity = { 5: 777, 134: 5001 },
+  flying = { shipID: 9001, typeID: 77002 }, contents = SHIP_ROWS, failing = null, transport = "gameport",
+  quoteItemID = null,
+} = {}) {
   const gamePort = gamePortWithQuestions(() => ({ answered: true }));
   const gateway = fakeGateway();
   const backend = transport === "gameport" ? gamePort : gateway;
-  backend.readFlightStatus = async () => ({ flight: { docked: true, inSpace: false, stationID: SELECT_SESSION_ECHO.stationID, solarSystemID: SELECT_SESSION_ECHO.solarSystemID, shipID: 9001, shipTypeID: 77002 }, notifications: [] });
+  backend.readFlightStatus = async () => ({ flight: { docked: true, inSpace: false, stationID: SELECT_SESSION_ECHO.stationID, solarSystemID: SELECT_SESSION_ECHO.solarSystemID, shipID: 9001, shipTypeID: flying?.typeID ?? 77002 }, notifications: [] });
   backend.bindObject = async (service, method, args) => ({ boundHandle: `${method}:${args[0]}`, notifications: [] });
   const calls = [];
   backend.callBoundMethod = async (service, method, args) => {
@@ -1949,17 +1989,17 @@ async function miningHoldsOnGamePort({ constants = { ...holdConstants(), holdAtt
       if (failing === args[0]) throw Object.assign(new Error("Refused"), { code: "CALL_REFUSED" });
       return { service, method, result: { type: "list", items: contents.filter((row) => !row.fields || row.fields.flagID === args[0]) }, notifications: [] };
     }
+    if (method === "GetQuotes") return { service, method, result: null, notifications: [] };
     // GetCapacity: the server's own, marked.
     return { service, method, result: { type: "object", name: "util.KeyVal", args: { type: "dict", entries: [["capacity", Object.hasOwn(nativeCapacity, args[0]) ? nativeCapacity[args[0]] : 0], ["used", 7]] } }, notifications: [] };
   };
-  const attributes = [];
-  if (flying) gamePort.ship = async () => flying;
-  gamePort.shipAttribute = async (attributeID) => { attributes.push(attributeID); return godma[attributeID] ?? null; };
-  const { baseUrl } = await startTestServer({ gateway, gamePortPilots: gamePort, pilotTransportFor: () => transport, staticData: { ...bayStatics(), getTypeDogma: (typeID) => (BAY_TYPES[typeID] ? { attributes: BAY_TYPES[typeID].attributes } : null) }, clientConstants: constants });
+  const { attributes } = stubShipDogma(gamePort, flying, godma);
+  const { baseUrl } = await startTestServer({ gateway, gamePortPilots: gamePort, pilotTransportFor: () => transport, staticData: bayStatics(), clientConstants: constants });
   await apiRequest(baseUrl, "/api/bridge/select", { method: "POST", body: { characterID: 7 } });
-  const answer = await apiRequest(baseUrl, "/api/bridge/ship/ore-hold");
+  const path = quoteItemID === null ? "/api/bridge/ship/ore-hold" : "/api/bridge/reprocessing/quote?itemIDs=" + quoteItemID;
+  const answer = await apiRequest(baseUrl, path);
   assert.equal(answer.response.status, 200, JSON.stringify(answer.payload));
-  const holds = Object.fromEntries(answer.payload.holds.map((hold) => [hold.key, hold]));
+  const holds = Object.fromEntries((answer.payload.holds ?? []).map((hold) => [hold.key, hold]));
   const named = (method) => calls.filter((call) => call.method === method).map((call) => call.flag).sort((a, b) => a - b);
   return { holds, lists: named("List"), capacities: named("GetCapacity"), attributes };
 }
@@ -1977,16 +2017,21 @@ test("on the game port the mining holds are reckoned as the client reckons them:
   assert.deepEqual(attributes.sort(), [3805, 3934, 3935, 3981, 3982]);
 });
 
-test("mining holds discover effective specialized bays and read missing live sizes from inventory", async () => {
-  const { holds, lists, capacities } = await miningHoldsOnGamePort({ godma: { 3805: 410, 3981: 7500, 3982: 0 }, nativeCapacity: { 134: 5001, 135: 1600 } });
-  assert.deepEqual(lists, [5, 134, 135, 181]);
-  assert.deepEqual(capacities, [134, 135]);
-  assert.deepEqual(holds.gas.capacity, { capacity: 1600, used: 7 });
+test("mining holds discover effective specialized bays and read missing live sizes of known bays from inventory", async () => {
+  const { holds, lists, capacities } = await miningHoldsOnGamePort({ godma: { 3805: 410, 3981: 7500, 3982: 0 }, nativeCapacity: { 134: 5001 } });
+  assert.deepEqual(lists, [5, 134, 181]);
+  assert.deepEqual(capacities, [134]);
+  assert.equal(holds.gas.present, false);
   assert.deepEqual(holds.ore.capacity, { capacity: 5001, used: 7 });
   assert.deepEqual(holds.ice.capacity, { capacity: 7500, used: 0 });
 });
 
-test("a mining hold that cannot be reckoned is asked about by itself, and where the client's way cannot be followed all are asked as before", async () => {
+test("reprocessing reads the hangar and carried mining holds to find a cargo item", async () => {
+  const { lists, capacities } = await miningHoldsOnGamePort({ quoteItemID: 9101 });
+  assert.deepEqual([lists, capacities], [[4, 5, 134], []]);
+});
+
+test("a mining hold that cannot be reckoned is asked about by itself", async () => {
   // Something in the ore hold whose volume nobody here knows: the server says how full that one is.
   const unknown = await miningHoldsOnGamePort({ contents: [...SHIP_ROWS, holdRow({ itemID: 9104, flagID: 134, typeID: 77999 })] });
   assert.deepEqual([unknown.capacities, unknown.holds.ore.capacity, unknown.holds.cargo.capacity], [[134], { capacity: 5000, used: 7 }, { capacity: 410, used: 3 }]);
@@ -1995,13 +2040,12 @@ test("a mining hold that cannot be reckoned is asked about by itself, and where 
   assert.deepEqual([dark.capacities, dark.holds.ore.capacity, dark.holds.ore.items, dark.holds.ore.error, dark.holds.cargo.capacity], [[134], { capacity: 5000, used: 7 }, null, "CALL_REFUSED", { capacity: 410, used: 3 }]);
   // A hold with no size to be found, in godma or on the type: that hold is the server's to say.
   const sizeless = await miningHoldsOnGamePort({ flying: { shipID: 9001, typeID: 77006 }, godma: {} });
-  assert.deepEqual([sizeless.lists, sizeless.capacities, sizeless.holds.cargo.capacity], [[5, 134, 135, 181, 182], [5, 134, 135, 181, 182], { capacity: 777, used: 7 }]);
+  assert.deepEqual([sizeless.lists, sizeless.capacities, sizeless.holds.cargo.capacity], [[5], [5], { capacity: 777, used: 7 }]);
   // A hold the client's own table has not is still read, and asked about.
   const partial = await miningHoldsOnGamePort({ constants: { ...holdConstants(), holdAttributes: async () => bayHolds([5, 135, 181, 182]) } });
   assert.deepEqual([partial.lists, partial.capacities, partial.holds.ore.capacity, partial.holds.cargo.capacity], [[5, 134], [134], { capacity: 5001, used: 7 }, { capacity: 410, used: 3 }]);
-  // Where live Dogma is unavailable, the inventory can still report a modified hold.
-  const all = [5, 134, 135, 181, 182];
-  const fromServer = [all, all, { capacity: 777, used: 7 }, { capacity: 5001, used: 7 }];
+  // The matching hull type still skips absent bays when the client readings are unavailable.
+  const fromServer = [[5, 134], [5, 134], { capacity: 777, used: 7 }, { capacity: 5001, used: 7 }];
   const asIs = (reading) => [reading.lists, reading.capacities, reading.holds.cargo.capacity, reading.holds.ore.capacity];
   assert.deepEqual(asIs(await miningHoldsOnGamePort({ constants: { packagedVolumes: async () => null, holdAttributes: async () => null } })), fromServer);
   assert.deepEqual(asIs(await miningHoldsOnGamePort({ flying: null })), fromServer);
@@ -2042,7 +2086,7 @@ test("on the game port a container's capacity is its type's, and what is in it i
   const { payload, calls, capacity } = await containerOnGamePort("?typeID=77020");
   assert.deepEqual(calls, [["List", [], "GetInventoryFromId:9200"]]);
   assert.deepEqual(capacity, { capacity: 1200, used: 10 + 80 + 5000 + 5 });
-  assert.deepEqual([payload.containerID, payload.list.items.length, payload.volumes], [9200, 4, { 77002: 16500, 77010: 0.01, 77011: 2, p77002: 2500 }]);
+  assert.deepEqual([payload.containerID, payload.list.items.length, payload.volumes], [9200, 4, { 77002: 16500, 77010: 0.01, 77011: 2 }]);
   // A plastic wrap is as big as what is in it.
   assert.deepEqual((await containerOnGamePort("?typeID=77099")).capacity, { capacity: 5095, used: 5095 });
   // The type is read as this file reads every whole number of a query: its leading digits.

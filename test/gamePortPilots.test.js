@@ -4377,6 +4377,18 @@ test("the pilot's ship and its type are what the session and godma already hold"
   assert.deepEqual(await dark.pilots.ship(FIELDS, dark.handle), { shipID: SHIP, typeID: null });
 });
 
+test("the pilot's ship reads selected Dogma attributes together and preserves zero and missing values", async () => {
+  const { pilots, session, handle } = await selected({ answers: { "bound:GetAllInfo": holdsAllInfo() } });
+  session.calls.length = 0;
+  await pilots.ship(FIELDS, handle);
+  const attributeIDs = [38, 1556, 1557];
+  assert.deepEqual(pilots.shipAttributes(SHIP, attributeIDs, FIELDS, handle),
+    new Map([[38, 3900], [1556, 0], [1557, null]]));
+  assert.equal(pilots.shipAttributes(SHIP + 1, attributeIDs, FIELDS, handle), null);
+  assert.equal(session.boundCalls.filter((call) => call.method === "GetAllInfo").length, 1);
+  assert.deepEqual(session.calls, []);
+});
+
 // ── the ship's own dogma, as godma holds it ──────────────────────────────────
 
 const EFFECT_OF_BEING_ONLINE = 16;

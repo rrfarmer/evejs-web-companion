@@ -10166,6 +10166,15 @@ const MINING_HOLDS = Object.freeze([
   Object.freeze({ key: "cargo", flag: ITEM_FLAG_CARGO_HOLD, label: "Cargo hold", attributeID: null }),
 ]);
 
+// When effective Dogma gives no answer, a known hull can skip the holds its type does not carry.
+function miningHoldsCarriedByHull(typeID) {
+  if (!staticData.getTypeDogma?.(typeID) || typeof staticData.getTypeDogmaAttribute !== "function") return null;
+  return new Set(MINING_HOLDS
+    .filter((hold) => hold.attributeID === null ||
+      Number(staticData.getTypeDogmaAttribute(typeID, hold.attributeID, 0)) > 0)
+    .map((hold) => hold.key));
+}
+
 /** A util.KeyVal capacity reading ({capacity, used}) as plain numbers, or null. */
 function decodeCapacityReading(result) {
   const entries =
@@ -10174,7 +10183,8 @@ function decodeCapacityReading(result) {
     const entry = entries.find((pair) => Array.isArray(pair) && pair[0] === key);
     const value = entry ? entry[1] : undefined;
     const raw = value && typeof value === "object" ? value.value : value;
-    const numeric = raw == null ? NaN : Number(raw);
+    // In GetCapacity an explicit None means zero. An omitted field has no value.
+    const numeric = Number(raw);
     return Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
   };
   const capacity = read("capacity");
@@ -10190,10 +10200,17 @@ function shipBayReading(result, effectiveSize, catalogSize) {
   return capacity == null && !native ? null : { capacity: capacity ?? null, used: native?.used ?? null };
 }
 
-async function miningHoldsOfShip(held, webSessionID, shipID) {
-  const own = await shipHoldsAsTheClient(held, webSessionID, Number(shipID));
-  const effective = new Map(await Promise.all(MINING_HOLDS.map(async ({ flag }) => [flag, await own?.capacity(flag)])));
-  return { own, effective, carries: ({ flag }) => effective.get(flag) !== 0 };
+async function miningHoldsOfShip(held, webSessionID, shipID, status) {
+  const own = await shipHoldsAsTheClient(held, webSessionID, Number(shipID), MINING_HOLDS);
+  const flight = status?.flight;
+  const typeID = own?.typeID || (Number(flight?.shipID) === Number(shipID) ? Number(flight.shipTypeID) : 0);
+  const carried = miningHoldsCarriedByHull(typeID);
+  const carries = (hold) => {
+    const size = own?.capacity(hold.flag);
+    if (size != null) return size > 0;
+    return own?.has(hold.flag) ?? (carried === null || carried.has(hold.key));
+  };
+  return { own, carries, typeID };
 }
 
 // Read the ship's mining holds. Every hold in the ladder is read independently
@@ -10215,17 +10232,15 @@ app.get("/api/bridge/ship/ore-hold", requireAuth, async (req, res, next) => {
     const spec = cargoBindSpec(held, shipID);
     // Use effective Dogma when available. If the ship's current capacity is
     // unknown, the inventory service can supply it alongside the contents.
-    const { own, effective, carries } = await miningHoldsOfShip(held, req.webSessionID, shipID);
-    const flight = status?.flight;
-    const typeID = Number(flight?.shipID) === Number(shipID) ? Number(flight.shipTypeID) : 0;
+    const { own, carries, typeID } = await miningHoldsOfShip(held, req.webSessionID, shipID, status);
     const catalogSize = (hold) => {
       const size = own?.catalogCapacity(hold.flag);
       if (size != null || !typeID) return size ?? null;
-      if (hold.attributeID == null) return staticData.getType(typeID)?.capacity ?? null;
+      if (hold.attributeID == null) return staticData.getType?.(typeID)?.capacity ?? null;
       return staticData.getTypeDogmaAttribute?.(typeID, hold.attributeID, null) ?? null;
     };
     const capacityOf = async (hold, listed) => {
-      const size = effective.get(hold.flag);
+      const size = own?.capacity(hold.flag);
       if (size != null && own?.packaged) {
         const answer = await listed.catch(() => null);
         const used = answer && usedOfListed(answer.result, hold.flag, own.packaged);
@@ -10279,7 +10294,7 @@ app.get("/api/bridge/ship/ore-hold", requireAuth, async (req, res, next) => {
               quantity: row.quantity,
             }))
           : null;
-      const size = effective.get(hold.flag);
+      const size = own?.capacity(hold.flag);
       const reading = capacity.status === "fulfilled" ? capacity.value :
         size != null ? { capacity: size, used: null } : null;
       return {
@@ -10660,30 +10675,36 @@ async function hangarShipTypeID(held, webSessionID, shipID) {
 }
 
 /** Effective Dogma belongs to the ship being flown. Keep its readings independent of the hull catalog. */
-async function shipHoldsAsTheClient(held, webSessionID, shipID) {
+async function shipHoldsAsTheClient(held, webSessionID, shipID, bays) {
   if (!gamePortPilots || !isGamePortHandle(held.bridgeSessionID) || typeof gamePortPilots.ship !== "function") return null;
   const [holds, packaged] = await Promise.all([clientConstants.holdAttributes(), clientConstants.packagedVolumes()]);
   if (!holds) return null;
   const sessionFields = { userid: held.accountID };
   const flown = await gamePortPilots.ship(sessionFields, held.bridgeSessionID);
   const active = Number(flown.shipID) === shipID;
+  const attributeIDs = bays.map(({ flag }) => holds.byFlag.get(flag)).filter((id) => id !== undefined);
+  const attributes = active
+    ? gamePortPilots.shipAttributes?.(shipID, attributeIDs, sessionFields, held.bridgeSessionID)
+    : null;
   const typeID = active ? Number(flown.typeID) || 0 : await hangarShipTypeID(held, webSessionID, shipID);
   const type = typeID > 0 ? staticData.getType(typeID) : null;
+  const knownHull = type && staticData.getTypeDogma?.(typeID) && typeof staticData.getTypeDogmaAttribute === "function";
   return {
+    active,
+    typeID,
     packaged,
-    async capacity(flag) {
-      const attributeID = holds.byFlag.get(flag);
-      if (!active || attributeID === undefined) return null;
-      const size = await gamePortPilots.shipAttribute(attributeID, sessionFields, held.bridgeSessionID);
+    has: (flag) => knownHull
+      ? shipHasHold(flag, (id) => staticData.getTypeDogmaAttribute(typeID, id, null), Number(type.groupID), holds)
+      : null,
+    capacity(flag) {
+      const size = attributes?.get(holds.byFlag.get(flag));
       return Number.isFinite(size) && size >= 0 ? size : null;
     },
     catalogCapacity(flag) {
       const attributeID = holds.byFlag.get(flag);
       if (!type || attributeID === undefined) return null;
       if (flag === holds.cargoFlag && type.capacity != null) return type.capacity;
-      if (typeof staticData.getTypeDogmaAttribute !== "function" || typeof staticData.getTypeDogmaAttributeOrDefault !== "function") return null;
-      const has = shipHasHold(flag, (id) => staticData.getTypeDogmaAttribute(typeID, id, null), Number(type.groupID), holds);
-      return has === false ? 0 : staticData.getTypeDogmaAttributeOrDefault(typeID, attributeID, null);
+      return staticData.getTypeDogmaAttributeOrDefault?.(typeID, attributeID, null) ?? null;
     },
   };
 }
@@ -10708,12 +10729,9 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
   }
   // ?keys=ore,mineral — read only these bays.
   //
-  // ⚠ THIS IS A COST CONTROL, NOT A FILTER FOR TIDINESS. The full read costs one
-  // GetCapacity per candidate flag — twenty-seven of them — which is fine once
-  // for a panel and far too much for a bot that wants to know how much room the
-  // ore hold has before it reaches into a can. Naming the two bays it cares
-  // about turns that into two calls. An unknown or empty key list means the
-  // whole enumeration, exactly as before.
+  // A client with known bays can skip absent ones. Where that information is
+  // unavailable, a full read can still ask GetCapacity for all 27 candidates.
+  // Callers that need only a few bays should name those keys.
   const requestedKeys = String(req.query.keys || "")
     .split(",")
     .map((key) => key.trim())
@@ -10731,7 +10749,7 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
   try {
     // A bay as the SERVER answers it: one capacity read for its flag. Each is
     // independent: a hull that refuses one bay must not blank the others.
-    const own = await shipHoldsAsTheClient(held, req.webSessionID, shipID);
+    const own = await shipHoldsAsTheClient(held, req.webSessionID, shipID, wanted);
     const asked = async (bay, effectiveSize = null) => {
       let outcome;
       try {
@@ -10751,10 +10769,14 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
       return { bay, capacity: reading, present: Number(reading.capacity) > 0, error: null };
     };
     const reckoned = async (bay) => {
-      const size = await own.capacity(bay.flag);
-      if (size == null) return asked(bay);
-      if (size === 0) return { bay, capacity: { capacity: 0, used: 0 }, present: false, error: null };
-      if (!own.packaged) return asked(bay, size);
+      const effectiveSize = own.capacity(bay.flag);
+      const has = effectiveSize === null ? own.has(bay.flag) : null;
+      if (effectiveSize === 0 || (effectiveSize === null && has === false))
+        return { bay, capacity: { capacity: 0, used: 0 }, present: false, error: null };
+      // A hangared ship has no effective readings in the pilot's Dogma. Its
+      // known bays can use the type for the same inventory preview as the client.
+      const size = effectiveSize ?? (!own.active && has === true ? own.catalogCapacity(bay.flag) : null);
+      if (size == null || !own.packaged) return asked(bay, effectiveSize);
       return { bay, capacity: { capacity: size, used: null }, present: true, error: null, reckoned: true };
     };
     const readings = await Promise.all(wanted.map((bay) => (own ? reckoned(bay) : asked(bay))));
@@ -10781,7 +10803,7 @@ app.get("/api/bridge/ship/:shipID/bays", requireAuth, async (req, res, next) => 
           if (!entry.present || entry.capacity.used != null || !own?.packaged) return;
           const used = usedOfListed(listed.result, entry.bay.flag, own.packaged);
           if (used != null) entry.capacity.used = used;
-          else if (entry.reckoned) readings[index] = await asked(entry.bay, entry.capacity.capacity);
+          else if (entry.reckoned) readings[index] = await asked(entry.bay, own.capacity(entry.bay.flag));
         }));
         byFlag = new Map(presentReadings.map((entry) => [entry.bay.flag, []]));
         // Each stack's unit volume as the client's GetItemVolume has it (packaged where it is not assembled), as the
@@ -11114,7 +11136,7 @@ function decodeReprocessingQuotes(result) {
  * listings are read for them: the hangar's first, and the ship's holds down the ladder only while an item is still
  * to be found. An item that is in none of them, or whose row names no place, has no place here.
  */
-async function reprocessingPlacesOf(held, webSessionID, itemIDs) {
+async function reprocessingPlacesOf(held, webSessionID, itemIDs, status) {
   const wanted = new Set(itemIDs);
   const places = new Map();
   const allFoundIn = (listed) => {
@@ -11126,7 +11148,7 @@ async function reprocessingPlacesOf(held, webSessionID, itemIDs) {
   if (allFoundIn(await boundCall(held, webSessionID, hangarBindSpec(held), "List", [ITEM_FLAG_HANGAR], null))) return places;
   const shipID = Number(held.activeShipID) || 0;
   if (shipID <= 0) return places;
-  const { carries } = await miningHoldsOfShip(held, webSessionID, shipID);
+  const { carries } = await miningHoldsOfShip(held, webSessionID, shipID, status);
   const spec = cargoBindSpec(held, shipID);
   for (const hold of MINING_HOLDS.filter(carries)) {
     if (allFoundIn(await boundCall(held, webSessionID, spec, "List", [hold.flag], null))) break;
@@ -11172,7 +11194,7 @@ app.get("/api/bridge/reprocessing/quote", requireAuth, async (req, res, next) =>
     // each answered from what is held where it is. A listing that could not be read fails nothing: the quote is
     // then asked for the items by their IDs alone.
     if (heldOnTheGamePort(held)) {
-      await reprocessingPlacesOf(held, req.webSessionID, itemIDs).catch((error) => {
+      await reprocessingPlacesOf(held, req.webSessionID, itemIDs, before).catch((error) => {
         if (error && error.code === "SESSION_NOT_FOUND") throw error;
       });
     }
