@@ -74,6 +74,8 @@
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { CONTRACT_BUTTON_LABELS, contractDetailsButtons, wallclockFiletime, type ContractButton } from "./contractDetailsButtons.ts";
+  import OwnerPicture from "./OwnerPicture.svelte";
+  import { portraitDefaultPath, portraitUrl, remoteImageUrl } from "./ownerImages.ts";
 
   // openCreateContract: contracts.OpenCreateContract, the start page's and My Contracts' Create Contract button (contractPanels.py 63, 208).
   let { store, flow, openCreateContract }: { store: ClientStore; flow: AppFlow; openCreateContract?: () => void } = $props();
@@ -2142,6 +2144,27 @@
     ignoreList = readIgnoreList();
     ignoreListOpen = true;
   }
+  /**
+   * The list's rows are listentry.User (userentry.py): a 32 square picture at the left (LoadPortrait, eveIcon.GetOwnerLogo
+   * size 32 - a character's portrait with its silhouette behind, a corporation's logo) and the name.
+   */
+  // svelte-ignore state_referenced_locally
+  const imageServer = flow.imageServer;
+  function ignoredPictures(ownerID: number): string[] {
+    if (isCharacterOwner(ownerID)) {
+      const portrait = portraitUrl($imageServer, ownerID, 32);
+      return [...(portrait ? [portrait] : []), clientTexture(portraitDefaultPath(32))];
+    }
+    // GetLogoIcon: a corporation's (or faction's) logo from the client's own art where it has one (an NPC
+    // corporation's), else the image server's; an alliance's from the image server (photo.GetAllianceLogo).
+    const resPath = $ownerLogos?.corporations[String(ownerID)] ?? $ownerLogos?.factions[String(ownerID)];
+    if (resPath) return [clientTexture(resPath)];
+    const logo = remoteImageUrl($imageServer, ownerID >= 99000000 && ownerID < 100000000 ? "Alliance" : "Corporation", ownerID, 32, ".png");
+    return logo ? [logo] : [];
+  }
+  // svelte-ignore state_referenced_locally
+  const ownerLogos = flow.ownerLogos;
+  $effect(() => { if (ignoreListOpen) flow.loadOwnerLogos(); });
   function removeIgnore(ownerID: number): void {
     const list = readIgnoreList().filter((id) => id !== ownerID);
     try { localStorage.setItem(IGNORE_KEY, JSON.stringify(list)); } catch { /* storage refused */ }
@@ -3615,7 +3638,7 @@
         <p data-ignore-header style="margin: 0; text-align: center">{titleWord("UI/Contracts/ContractsWindow/IgnoreHeader")}</p>
         <ul style="flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.1)">
           {#each ignoreList as ownerID (ownerID)}
-            <li data-ignore-owner={ownerID} ondblclick={() => removeIgnore(ownerID)} style="padding: 2px 4px; cursor: default">{ownerName(ownerID)}</li>
+            <li data-ignore-owner={ownerID} ondblclick={() => removeIgnore(ownerID)} style="display: flex; align-items: center; gap: 6px; padding: 2px 4px; cursor: default"><OwnerPicture name={ownerName(ownerID)} urls={ignoredPictures(ownerID)} size={32} />{ownerName(ownerID)}</li>
           {:else}
             <li data-ignore-none style="padding: 8px; text-align: center; opacity: 0.6">{titleWord("UI/Contracts/ContractEntry/NoIgnored") || "You are not ignoring anyone"}</li>
           {/each}
