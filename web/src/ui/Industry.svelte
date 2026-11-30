@@ -1278,24 +1278,32 @@
   let selectedJobIDs = $state<ReadonlySet<number>>(new Set());
   let lastSelectedJobID: number | null = null;
   function selectJob(event: MouseEvent, jobID: number): void {
-    if (event.shiftKey && lastSelectedJobID !== null) {
-      const ids = shownJobs.map((job) => job.jobID);
-      const from = ids.indexOf(lastSelectedJobID);
-      const to = ids.indexOf(jobID);
-      if (from >= 0 && to >= 0) {
-        selectedJobIDs = new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
-        return;
-      }
+    selectJobAt(shownJobs.findIndex((job) => job.jobID === jobID), event.ctrlKey || event.metaKey, event.shiftKey);
+  }
+  /**
+   * The job scroll's selection as carbonui Scroll.SelectNode (550 to 596): a click alone selects the row, Ctrl toggles
+   * it, Shift selects the range from the last row picked (the anchor kept), Ctrl and Shift add the range; then
+   * BrowserJobs.OnScrollSelectionChange (90 to 94) shows the first selected job in the view.
+   */
+  function selectJobAt(index: number, control: boolean, shift: boolean): void {
+    const rows = shownJobs;
+    const row = rows[index];
+    if (!row) return;
+    const anchor = lastSelectedJobID === null ? -1 : rows.findIndex((job) => job.jobID === lastSelectedJobID);
+    const picked = new Set(selectedJobIDs);
+    const ranged = shift && anchor >= 0 && anchor !== index;
+    if (ranged) {
+      if (!control) picked.clear();
+      for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); i += 1) picked.add(rows[i]!.jobID);
+    } else if (control && !shift) {
+      if (picked.has(row.jobID)) picked.delete(row.jobID); else picked.add(row.jobID);
+    } else if (!(control && shift)) {
+      picked.clear();
+      picked.add(row.jobID);
     }
-    if (event.ctrlKey || event.metaKey) {
-      const next = new Set(selectedJobIDs);
-      if (next.has(jobID)) next.delete(jobID); else next.add(jobID);
-      selectedJobIDs = next;
-    } else {
-      selectedJobIDs = new Set([jobID]);
-    }
-    lastSelectedJobID = jobID;
-    const first = shownJobs.find((job) => selectedJobIDs.has(job.jobID));
+    if (!ranged) lastSelectedJobID = row.jobID;
+    selectedJobIDs = picked;
+    const first = rows.find((job) => picked.has(job.jobID));
     if (first) showJobInView(first);
   }
   /**
@@ -1481,6 +1489,23 @@
   let facilityHomeStationID = $state<number | null>(null);
   /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
   function jobsKeydown(event: KeyboardEvent): void {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      // Scroll.BrowseNodes (1827 to 1857): from the selection - Shift grows or shrinks it from the end away from the
+      // anchor, else one past its last row (first going up) - and ActivateIdx selects there with the keys held.
+      const rows = shownJobs;
+      const sel = rows.map((job, i) => (selectedJobIDs.has(job.jobID) ? i : -1)).filter((i) => i >= 0);
+      if (!sel.length) return;
+      event.preventDefault();
+      const up = event.key === "ArrowUp";
+      const anchor = lastSelectedJobID === null ? sel[0]! : rows.findIndex((job) => job.jobID === lastSelectedJobID);
+      const next = !event.ctrlKey && event.shiftKey
+        ? (up ? (sel[0]! < anchor ? sel[0]! - 1 : sel[sel.length - 1]! - 1) : (sel[0]! < anchor ? sel[0]! + 1 : sel[sel.length - 1]! + 1))
+        : (sel.length > 1 && up ? sel[0]! : sel[sel.length - 1]!) + (up ? -1 : 1);
+      if (next < 0 || next >= rows.length) return;
+      selectJobAt(next, event.ctrlKey, event.shiftKey);
+      (event.currentTarget as HTMLElement).querySelector(`[data-job-row="${rows[next]!.jobID}"]`)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (event.key !== "Enter" || !selectedReadyJobs.length) return;
     event.preventDefault();
     deliverAll(selectedReadyJobs.map((job) => job.jobID));
