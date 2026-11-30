@@ -144,6 +144,16 @@
     if ($pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {});
     void flow.numOutstandingContracts().then((counts) => { outstanding = counts; }).catch(() => {});
   });
+  // createContractWnd.OnDeleteContracts sets numOutstandingContracts to None: a contract deleted while the window is open
+  // is counted again (here, when the outstanding list the contracts window holds gets shorter).
+  $effect(() => {
+    let last = store.contracts.get().outstanding.length;
+    return store.contracts.subscribe((state) => {
+      const now = state.outstanding.length;
+      if (now < last) void flow.numOutstandingContracts().then((counts) => { outstanding = counts; }).catch(() => {});
+      last = now;
+    });
+  });
   /**
    * GetNumContractsAndLimits' innerCorp (createContractWnd.py 1203 to 1211): a corporation assignee that is the pilot's
    * own corporation (an NPC one too), or a character whose corporation (corpmgr.GetCorporationIDForCharacter) is the

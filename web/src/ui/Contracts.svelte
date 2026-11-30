@@ -2839,7 +2839,11 @@
       const values = { contractname: contractTitle(c, detail.items, titleWord) };
       if (!(await flow.askClientDialogWith("ConConfirmDeleteContract", values, "Are you sure you want to delete this contract?").catch(() => false))) return;
     }
-    await run(async () => { if (!(await flow.deleteContract(c.contractID))) throw new Error("The contract was not deleted."); });
+    // contracts.DeleteContract answers True once the call returns (447 to 451: OnDeleteContracts only for a deletion), so
+    // contractsDetailsWnd.Delete closes the window either way; a refusal (UserError) leaves it open.
+    let answered = false;
+    await run(async () => { await flow.deleteContract(c.contractID); answered = true; });
+    if (answered && $contracts.detail?.contract.contractID === c.contractID) flow.closeContract();
   }
 
   /** True while THIS contract's accept is in flight. */
