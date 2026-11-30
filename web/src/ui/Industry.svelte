@@ -585,7 +585,27 @@
     input.value = "1";
     rePreview();
   }
-  $effect(() => { void startingBlueprint; void chosenActivity; runsBlank = false; });
+  // Runs per Copy the same way (OnRunsPerCopyEdit 307 to 315; its BlueprintSingleLineEdit, min 1, max maxLicensedRuns).
+  let perCopyBlank = $state(false);
+  function perCopyInput(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.value === "") { perCopyBlank = true; return; }
+    perCopyBlank = false;
+    let value = Math.floor(Number(input.value));
+    if (!Number.isFinite(value) || !startingBlueprint) return;
+    const most = mostLicensedRuns(startingBlueprint);
+    if (value > most) { value = most; input.value = String(value); }
+    if (value >= 1) chosenLicensedRuns = value;
+  }
+  function perCopyBlur(event: FocusEvent): void {
+    const input = event.currentTarget as HTMLInputElement;
+    if (!perCopyBlank && input.value !== "" && Number(input.value) >= 1) return;
+    perCopyBlank = false;
+    chosenLicensedRuns = 1;
+    input.value = "1";
+    rePreview();
+  }
+  $effect(() => { void startingBlueprint; void chosenActivity; runsBlank = false; perCopyBlank = false; });
   function blueprintsKeydown(event: KeyboardEvent): void {
     if ((/^[0-9]$/.test(event.key) || event.key === "Backspace") && startingBlueprint && chosenActivity && startingBlueprint.jobID === null) {
       event.preventDefault();
@@ -2759,7 +2779,7 @@
               <input type="number" min="1" max={maxRuns} value={runsBlank ? "" : chosenRuns} data-runs-blank={runsBlank || undefined} disabled={busy || viewJobID !== null} oninput={runsInput} onchange={rePreview} onblur={runsBlur} /></label>
             {#if chosenActivity === "copying"}
               <label class="ind-cv-runs percopy"><small>{industryWord("UI/Industry/RunsPerCopy") || "Runs per Copy"}</small>
-                <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} bind:value={chosenLicensedRuns} disabled={busy || viewJobID !== null} onchange={rePreview} /></label>
+                <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} value={perCopyBlank ? "" : chosenLicensedRuns} data-runs-blank={perCopyBlank || undefined} disabled={busy || viewJobID !== null} oninput={perCopyInput} onchange={rePreview} onblur={perCopyBlur} /></label>
             {/if}
           {/if}
           {#if showEfficiency}
