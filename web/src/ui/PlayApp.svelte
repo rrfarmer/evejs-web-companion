@@ -46,6 +46,7 @@
   import type { Colony, DamageEvent } from "../store/types.ts";
   import { emptyPlanetSurface } from "../bridge/planetDeployment.ts";
   import { get as storeValue } from "svelte/store";
+  import { createContractIcon } from "./contractCopy.ts";
   import { assetsSearchTarget } from "./assetsSearch.ts";
   import { contractsSearchTarget } from "./contractsSearch.ts";
   import { marketDetailsTarget } from "./marketDetails.ts";
@@ -5422,7 +5423,7 @@
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
           title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : captions[win.id] ?? tabLabel(win.id)}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
-          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "log" ? clientTexture("res:/ui/Texture/WindowIcons/log.png") : win.id === "journal" ? clientTexture("res:/ui/Texture/WindowIcons/journal.png") : win.id === "help" ? clientTexture("res:/ui/Texture/WindowIcons/help.png") : win.id === "auraGuidance" ? clientTexture("res:/UI/Texture/classes/careerPortal/aura/aura_icon_32x32.png") : null}
+          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "log" ? clientTexture("res:/ui/Texture/WindowIcons/log.png") : win.id === "journal" ? clientTexture("res:/ui/Texture/WindowIcons/journal.png") : win.id === "help" ? clientTexture("res:/ui/Texture/WindowIcons/help.png") : win.id === "auraGuidance" ? clientTexture("res:/UI/Texture/classes/careerPortal/aura/aura_icon_32x32.png") : win.id === "createContract" ? clientTexture($createContractIcon) : null}
           killable={win.id !== "drones"}
           resizable={win.id !== "fitting" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help"}
           resizeWidth={!sheetCollapsed}

@@ -1,7 +1,15 @@
 // contracts.OpenCreateContract(None, contract) from the details window's history menu (contractsDetailsWnd.py
 // GetHistoryMenu 405 to 425): the contract the create window copies as it opens (CreateContractWnd copyContract,
 // CopyContract 160 to 221). Taken once by the create window as it mounts.
+import { writable } from "svelte/store";
 import type { ContractItemRow, ContractRow } from "../store/types.ts";
+
+/**
+ * CreateContractWnd's window icon (default_iconNum res:/ui/Texture/WindowIcons/contracts.png; GotoPage's SetMainIcon
+ * GetContractIcon: conTypeNothing on the first step, the contract type's after), as the window frame shows it - a
+ * client texture path; the create window sets it as its step changes.
+ */
+export const createContractIcon = writable("res:/ui/Texture/WindowIcons/contracts.png");
 
 export interface ContractCopy {
   readonly contract: ContractRow;

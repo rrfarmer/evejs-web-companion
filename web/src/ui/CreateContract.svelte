@@ -28,7 +28,7 @@
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import { SHIP_TRAIT_FALLBACKS, SHIP_TRAIT_LABELS, shipTraitLines } from "../bridge/shipTraitLines.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
-  import { markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
+  import { createContractIcon, markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
 
   let { store, flow, onClose, openIndustry }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -127,7 +127,10 @@
   const allianceID = $derived($station.online?.allianceID ?? null);
   const title = $derived(word(WORD.pageOfTotal, `${word(TITLES[page][0], TITLES[page][1])} (${page + 1} of 4)`,
     { pageTitle: word(TITLES[page][0], TITLES[page][1]), pageNum: page + 1, numPages: 4 }));
-  const icon = $derived(clientTexture(`res:/ui/Texture/WindowIcons/${ICONS[page === 0 ? 0 : type]}.png`));
+  // GotoPage's SetMainIcon(GetContractIcon(...)) sets the window's icon, which the window header (carbonui
+  // window/header/default.py: the caption icon, on_icon_changed) draws beside the caption - not in the window's body.
+  $effect(() => { createContractIcon.set(`res:/ui/Texture/WindowIcons/${ICONS[page === 0 ? 0 : type]}.png`); });
+  onDestroy(() => createContractIcon.set("res:/ui/Texture/WindowIcons/contracts.png"));
 
   // GetNumContractsAndLimits: NUM_CONTRACTS_BY_SKILL[Contracting] + NUM_CONTRACTS_BY_ADVSKILL[Advanced Contracting]
   // (Corporation Contracting's NUM_CONTRACTS_BY_SKILL_CORP for a corp contract - not offered: no corp roles on the
@@ -1159,7 +1162,7 @@
 </script>
 
 <div class="cc" data-create-contract>
-  <header class="cc-top"><img src={icon} width="64" height="64" alt="" data-create-contract-icon /><h2 data-create-contract-title>{title}</h2></header>
+  <header class="cc-top"><h2 data-create-contract-title>{title}</h2></header>
   {#if page === 0}
     <form class="cc-form" onsubmit={(event) => { event.preventDefault(); void next(); }}>
       <h3>{word(WORD.contractType, "Contract Type")}</h3>
