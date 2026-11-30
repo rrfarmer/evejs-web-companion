@@ -16,8 +16,7 @@
 // client's, read from its install at run time (the words store). A block whose words are not to hand is
 // left out, and the page shows only what it can say.
 //
-// Not done: the client's warning about low security on the way (it plots the route); the banner about
-// reduced payouts in high security; the
+// Not done: the client's warning about low security on the way (it plots the route); the
 // links to a dungeon's fitted-type restrictions; a blueprint's properties after its name; a heraldry agent's
 // own loyalty points.
 
@@ -73,6 +72,9 @@ export const PANE_LABELS = Object.freeze({
   /** Takes timeRemaining, the game's time left. */
   bonusHeader: `${FOLDER}BonusRewardsHeader`,
   bonusPassed: `${FOLDER}BonusTimePassed`,
+  /** The reduced-payouts banner (high security, an ISK reward): the title, and the body taking taxPercent. */
+  reducedPayoutsTitle: `${FOLDER}ReducedPayoutsBannerTitle`,
+  reducedPayouts: `${FOLDER}ReducedPayoutsBanner`,
   collateralTitle: `${FOLDER}CollateralTitle`,
   collateralHeader: `${FOLDER}CollateralHeader`,
   /** FmtISK: takes amount. */
@@ -101,7 +103,9 @@ export interface PaneRow {
 }
 
 export interface PaneBlock {
-  readonly kind: "warning" | "heading" | "overview" | "objective" | "items";
+  readonly kind: "warning" | "heading" | "overview" | "objective" | "items" | "notice";
+  /** A notice's icon (res: path), drawn at 16 px before its text. */
+  readonly icon?: string;
   /** The heading's state, for its colour. */
   readonly state?: "open" | "complete" | "failed";
   /** A mission a game master finished by hand (the client says so above the heading). */
@@ -132,7 +136,16 @@ export interface PaneContext {
   readonly securityOf: (solarSystemID: number) => number | null;
   /** The pilot's own security status as crimewatchSvc keeps it, asked only where a warning turns on it; null while not known. */
   readonly ownSecurityStatus?: () => number | null;
+  /** The mission's agent as agents.GetAgentByID has it (its type and its station's system); null or absent while not known. */
+  readonly agent?: { readonly agentTypeID: number | null; readonly solarSystemID?: number | null } | null;
 }
+
+/** appConst.agentTypeCareerAgent. */
+const AGENT_TYPE_CAREER = 12;
+/** security.common.const.AGENT_MISSION_SECURITY_TAX_RATE. */
+const AGENT_MISSION_SECURITY_TAX_RATE = 0.2;
+/** GetIconFile(27413). */
+const REDUCED_PAYOUTS_ICON = "res:/ui/Texture/classes/Menu/Icons/info_glyph.png";
 
 /** The names the pane will ask for, so the page can fetch them before it is drawn. */
 export function paneNameRefs(objectives: MissionObjectives): Array<{ kind: NameKind; id: number }> {
@@ -354,6 +367,21 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     return reward(bonus, header);
   });
   section(PANE_LABELS.bonusTitle, null, bonuses);
+
+  // agentDialogueUtil.GetMissionObjectiveHTML 380 to 391: an agent other than a career agent whose system is of the
+  // safe security class (SecurityClassFromLevel: 0.95 and above), where the rewards or the bonuses pay ISK, has a
+  // banner after the bonuses - its title as a subheader, the info glyph and the tax in platinum grey.
+  const agent = context.agent ?? null;
+  const systemID = agent?.solarSystemID ?? null;
+  if (agent && agent.agentTypeID !== null && agent.agentTypeID !== AGENT_TYPE_CAREER && systemID) {
+    const security = context.securityOf(systemID);
+    const pays = (item: MissionItem) => item.typeID === TYPE_CREDITS && Number(item.quantity) > 0;
+    if (security !== null && security >= 0.95 && (objectives.normalRewards.some(pays) || objectives.bonusRewards.some(pays))) {
+      const title = words(PANE_LABELS.reducedPayoutsTitle);
+      const text = words(PANE_LABELS.reducedPayouts, { taxPercent: Math.round(AGENT_MISSION_SECURITY_TAX_RATE * 100) });
+      if (title !== null && text !== null) blocks.push({ kind: "notice", title, text, rows: [], icon: REDUCED_PAYOUTS_ICON });
+    }
+  }
 
   section(PANE_LABELS.collateralTitle, words(PANE_LABELS.collateralHeader), entries(objectives.collateral));
 

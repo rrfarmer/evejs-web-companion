@@ -436,7 +436,13 @@
       say: (message) => sayOfMission(agentID, message),
       securityOf,
       ownSecurityStatus,
+      agent: $agents.agentRecords[agentID] ?? null,
     });
+  });
+  // The reduced-payouts banner turns on the agent's system's security class: ask for it once the record has it.
+  $effect(() => {
+    const systemID = conversationOwner === null ? null : $agents.agentRecords[conversationOwner]?.solarSystemID ?? null;
+    if (systemID) flow.requestSystemSecurity([systemID]);
   });
   // A place's name has its system's security rating before it (bridge/locationWrapper.ts).
   const securityOf = (solarSystemID: number): number | null => $names.systemSecurity[solarSystemID] ?? null;
@@ -782,6 +788,9 @@
         <h2 class="mission-objectives-title {block.state}">{plainText(block.title)}</h2>
       {:else if block.kind === "overview"}
         <div class="note"><LabelText markup={missionMarkup(block.text ?? "")} followerOf={objectiveFollower} /></div>
+      {:else if block.kind === "notice"}
+        <h3 class="mission-block-title">{plainText(block.title ?? "")}</h3>
+        <div class="mission-notice" data-mission-notice>{#if block.icon}<img src={clientTexture(block.icon)} alt="" width="16" height="16" />{/if}<span><LabelText markup={missionMarkup(block.text ?? "")} followerOf={objectiveFollower} /></span></div>
       {:else}
         {@const dungeon = block.dungeonID == null ? null : dungeonData?.[block.dungeonID]}
         <h3 class="mission-block-title">{plainText(block.title ?? "")}</h3>
@@ -997,6 +1006,9 @@
 {/if}
 
 <style>
+  /* GetMissionObjectiveHTML's reduced-payouts banner: the info glyph at 16 px, 6 px before the text in platinum grey. */
+  .mission-notice { display: flex; align-items: flex-start; gap: 6px; color: #f2f2f2; margin: 4px 0 8px; }
+  .mission-notice img { flex: none; }
   .agent-header { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: start; gap: 12px; }
   .agent-header-name { display: flex; align-items: center; gap: 0.4rem; font-size: 18px; }
   .agent-header-info { display: inline-flex; padding: 0; border: 0; background: transparent; min-height: 0; }

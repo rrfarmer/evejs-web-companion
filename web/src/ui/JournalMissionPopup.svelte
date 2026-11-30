@@ -140,11 +140,17 @@
     messageText: id => speak(id) || null, say,
     securityOf: id => $names.systemSecurity[id] ?? null,
     ownSecurityStatus: () => $station.ownSecurityStatus,
+    agent: $agents.agentRecords[agentID] ?? null,
   }) : []);
   $effect(() => {
     flow.requestWords([...Object.values(labels), ...PANE_WORD_LABELS, ...Object.keys(LINK_WORDS), ...mapLocationMenuWords]);
     flow.requestAgentRecord(agentID);
     flow.loadOwnerLogos();
+  });
+  // The reduced-payouts banner turns on the agent's system's security class: ask for it once the record has it.
+  $effect(() => {
+    const systemID = $agents.agentRecords[agentID]?.solarSystemID ?? null;
+    if (systemID) flow.requestSystemSecurity([systemID]);
   });
   $effect(() => {
     if (!detail) return;
@@ -175,7 +181,8 @@
       {@const dungeon = block.dungeonID == null ? null : dungeonData?.[block.dungeonID]}
       {#if block.title}<h3 class={block.state ?? ""}>{plainText(block.title)}</h3>{/if}
       {#if block.text}
-        <div class="objective-text" class:warning={block.kind === "warning"}>
+        <div class="objective-text" class:warning={block.kind === "warning"} class:notice={block.kind === "notice"} data-mission-notice={block.kind === "notice" || undefined}>
+          {#if block.icon}<img src={clientTexture(block.icon)} alt="" width="16" height="16" />{/if}
           <div class:ended={!!block.outcome}><LabelText markup={missionMarkup(block.text)} {followerOf} /></div>
           {#if block.outcome}<LabelText markup={missionMarkup(block.outcome)} {followerOf} />{/if}
         </div>
@@ -220,6 +227,8 @@
 </article>
 
 <style>
+  .objective-text.notice { display: flex; align-items: flex-start; gap: 6px; color: #f2f2f2; }
+  .objective-text.notice img { flex: none; }
   article { padding: 0.85rem 1rem; }
   h2 { margin: 0; font-size: 1.1rem; }
   h3 { margin: 0.85rem 0 0.2rem; font-size: 0.95rem; }
