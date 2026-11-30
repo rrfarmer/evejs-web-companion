@@ -216,7 +216,8 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
   }
 
   // A fitting saved to the pilot's corporation library, through corpFittingMgr.SaveFitting on the
-  // pilot's own session, so the server's rules about who may save one still apply. Types go by name.
+  // pilot's own session, so the server's rules about who may save one still apply. Types go by name,
+// or by type ID where a name is not unique (the server knows three types named Bestower).
   function corpFitting({ body }) {
     const characterID = positive(body && body.characterID);
     if (!characterID) return refused("A positive characterID is required.");

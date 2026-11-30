@@ -183,6 +183,7 @@ test("a step's mistakes are found when it is read", () => {
   assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [] } }), /corpFitting.items/);
   assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [["Expanded Cargohold I", 0]] } }), /items\[0\]/);
   assert.match(problems("corpFitting", { corpFitting: { ...fit, ship: "" } }), /hull's type name/);
+  assert.strictEqual(problems("corpFitting", { corpFitting: { ...fit, ship: 1944 } }), "");
 });
 
 test("goods the colony refuses are a refusal, and a pin must be one it knows", () => {

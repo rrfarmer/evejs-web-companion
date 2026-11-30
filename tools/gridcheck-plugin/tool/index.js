@@ -358,13 +358,14 @@ const STEPS = {
       }
       for (const key of Object.keys(value)) if (!["name", "ship", "items"].includes(key)) ctx.problem(`corpFitting.${key}`, "unknown key; corpFitting takes name, ship and items");
       if (typeof value.name !== "string" || !value.name) ctx.problem("corpFitting.name", "the fitting's name");
-      if (typeof value.ship !== "string" || !value.ship) ctx.problem("corpFitting.ship", "the hull's type name");
+      const typeGiven = (type) => (typeof type === "string" && type !== "") || (Number.isSafeInteger(type) && type > 0);
+      if (!typeGiven(value.ship)) ctx.problem("corpFitting.ship", "the hull's type name, or its type ID where the name is not unique");
       const items = value.items;
       if (!Array.isArray(items) || items.length === 0) ctx.problem("corpFitting.items", "a list of [type name, flag, quantity?]");
       else items.forEach((item, index) => {
         const [name, flag, quantity = 1] = Array.isArray(item) ? item : [];
-        if (typeof name !== "string" || !name || !Number.isSafeInteger(flag) || flag <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
-          ctx.problem(`corpFitting.items[${index}]`, "[type name, flag, quantity?], with a positive whole flag and quantity");
+        if (!typeGiven(name) || !Number.isSafeInteger(flag) || flag <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
+          ctx.problem(`corpFitting.items[${index}]`, "[type name or type ID, flag, quantity?], with a positive whole flag and quantity");
         }
       });
       if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of the online pilot; default the held character");
