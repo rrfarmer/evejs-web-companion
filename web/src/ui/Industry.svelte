@@ -2582,14 +2582,14 @@
           {/if}
           {#if startingBlueprint}
             <span class="ind-cv-icon"><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
-            {#if runsRemainingCaption}
+            {#if runsRemainingCaption && viewJobID === null}
               <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
             <label class="ind-cv-runs"><small>{industryWord("UI/Industry/JobRuns") || "Job Runs"}</small>
-              <input type="number" min="1" max={maxRuns} bind:value={chosenRuns} disabled={busy} onchange={rePreview} /></label>
+              <input type="number" min="1" max={maxRuns} bind:value={chosenRuns} disabled={busy || viewJobID !== null} onchange={rePreview} /></label>
             {#if chosenActivity === "copying"}
               <label class="ind-cv-runs percopy"><small>{industryWord("UI/Industry/RunsPerCopy") || "Runs per Copy"}</small>
-                <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} bind:value={chosenLicensedRuns} disabled={busy} onchange={rePreview} /></label>
+                <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} bind:value={chosenLicensedRuns} disabled={busy || viewJobID !== null} onchange={rePreview} /></label>
             {/if}
           {/if}
           {#if showEfficiency}
@@ -2659,11 +2659,11 @@
           {/each}
         </div>
       {/if}
-      <div class="ind-js-acts">
+      <div class="ind-js-acts" class:locked={viewJobID !== null} data-activities-locked={viewJobID !== null || undefined}>
         {#each CLIENT_ACTIVITIES as a (a.id)}
           {@const on = startingBlueprint !== null && blueprintActivities(startingBlueprint).includes(a.id)}
           {@const unsupported = on && activityUnsupported(a.id)}
-          <button type="button" class:sel={on && chosenActivity === a.id} class:unsupported disabled={!on || busy} data-ui-pointer={a.id === "reaction" ? undefined : INDUSTRY_ACTIVITY_POINTERS[a.id]}
+          <button type="button" class:sel={on && chosenActivity === a.id} class:unsupported class:on disabled={!on || busy || viewJobID !== null} data-ui-pointer={a.id === "reaction" ? undefined : INDUSTRY_ACTIVITY_POINTERS[a.id]}
             data-activity-unsupported={unsupported || undefined}
             style={`--sel: ${ACTIVITY_DIM[a.id] ?? "#1a3a5b"}; --act-error: ${ACTIVITY_ERROR_COLORS[a.id] ?? "#3678bf"}`} title={activityHint(a.id, a.label, ACTIVITY_LABELS[a.id] ?? a.id, unsupported)}
             onclick={() => { if (startingBlueprint) chooseBlueprintActivity(startingBlueprint, a.id); }}>

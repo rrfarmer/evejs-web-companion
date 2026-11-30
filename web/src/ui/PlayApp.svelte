@@ -6305,6 +6305,9 @@
   .fly-windows :global(.ind-js-acts button:disabled) { cursor: default; }
   .fly-windows :global(.ind-js-acts button:disabled img) { opacity: 0.2; }
   .fly-windows :global(.ind-js-acts button.sel) { background: var(--sel); }
+  /* activitySelectionButtons.UpdateState: an installed job's group disabled at opacity 0.5, its buttons drawn as they were. */
+  .fly-windows :global(.ind-js-acts.locked) { opacity: 0.5; }
+  .fly-windows :global(.ind-js-acts.locked button.on:disabled img) { opacity: 1; }
   /* ActivityToggleButtonGroupButton's ErrorFrame (an activity the job's facility does not do): hatchPattern in the activity's colour at brightness 0.75, padded 2, under the icon. */
   .fly-windows :global(.ind-js-acts button.unsupported) { position: relative; }
   .fly-windows :global(.ind-js-acts button.unsupported)::before { content: ""; position: absolute; inset: 2px; pointer-events: none; background: var(--act-error);
