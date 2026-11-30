@@ -2282,6 +2282,28 @@
   onMount(() => { if (retail) flow.requestWords(MATERIAL_TIP_WORDS); });
   let materialTip = $state<{ typeID: number; need: number; have: number | null; short: boolean; top: number; left: number } | null>(null);
   let materialPrices = $state<ReadonlyMap<number, number | null> | null>(null);
+  /**
+   * Material.UpdateState (material.py 114 to 133): a material whose readiness changes on the same job sends
+   * ind_insufficientMaterials (ready to short) or ind_sufficientMaterials (short to ready); MaterialBase.OnMouseEnter /
+   * OnMouseExit (83 to 90): SOUND_BUTTON_HOVER, and bgGlow faded to OPACITY_HOVER 1.5 in 0.15 s, back to 0.5 in 0.3 s.
+   */
+  let materialReadyKey = "";
+  const materialReady = new Map<number, boolean>();
+  $effect(() => {
+    const key = startingBlueprint ? `${startingBlueprint.itemID ?? "type"}:${startingBlueprint.typeID}:${chosenActivity}` : "";
+    const lines = inputGroups.groups.flatMap((g) => g.lines).filter((m) => m.have !== null && m.typeID > 0);
+    if (key !== materialReadyKey) { materialReadyKey = key; materialReady.clear(); }
+    let fell = false, rose = false;
+    for (const m of lines) {
+      const ready = !m.short;
+      const was = materialReady.get(m.typeID);
+      if (was === true && !ready) fell = true;
+      if (was === false && ready) rose = true;
+      materialReady.set(m.typeID, ready);
+    }
+    if (fell) void playUiEvent("ind_insufficientMaterials");
+    if (rose) void playUiEvent("ind_sufficientMaterials");
+  });
   function openMaterialTip(event: MouseEvent, m: { typeID: number; need: number; have: number | null; short: boolean }): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     materialTip = { typeID: m.typeID, need: m.need, have: m.have, short: m.short, top: Math.round(box.bottom + 4), left: Math.round(box.left) };
@@ -3370,7 +3392,7 @@
                 </button>
                 {:else}
                 <div class={`ind-cv-mat ${ready ? "ready" : "short"}`} style={`left: ${38 + (i % g.perRow) * 48}px; top: ${g.contTop + 66 * Math.floor(i / g.perRow)}px`}
-                  role="group" data-job-material={m.typeID} draggable="true" ondragstart={(e) => dragType(e, m.typeID)} onmouseenter={(e) => openMaterialTip(e, m)} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
+                  role="group" data-job-material={m.typeID} draggable="true" ondragstart={(e) => dragType(e, m.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openMaterialTip(e, m); }} onmouseleave={() => (materialTip = null)} oncontextmenu={(e) => void openMaterialMenu(e, m)} onclick={() => void clickMaterial(m.typeID)}>
                   <span class="glow"></span><span class="pic"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} size="md" /></span>
                   <span class="gauge"><span style={`width: ${m.have === null ? 100 : Math.min(1, m.have / Math.max(1, m.need)) * 100}%`}></span></span>
                   <small>{materialAmount(m.need)}</small>

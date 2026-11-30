@@ -6266,6 +6266,9 @@
   .fly-windows :global(.ind-cv-mat .glow) { position: absolute; inset: 0; background: #3372b6; opacity: 0.5;
     -webkit-mask: url(/client-res/ui/texture/classes/industry/input/bgglow.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/input/bgglow.png) center / 100% 100%; }
   .fly-windows :global(.ind-cv-mat.short .glow) { background: #ff4600; }
+  /* MaterialBase.OnMouseEnter / Exit: bgGlow to OPACITY_HOVER 1.5 (over-bright) in 0.15 s, back to 0.5 in 0.3 s. */
+  .fly-windows :global(.ind-cv-mat .glow) { transition: opacity 0.3s, filter 0.3s; }
+  .fly-windows :global(.ind-cv-mat:hover .glow) { opacity: 1; filter: brightness(1.5); transition: opacity 0.15s, filter 0.15s; }
   .fly-windows :global(.ind-cv-mat::before) { content: ""; position: absolute; inset: 0; background: #666666;
     -webkit-mask: url(/client-res/ui/texture/classes/industry/input/bgframe.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/input/bgframe.png) center / 100% 100%; }
   .fly-windows :global(.ind-cv-mat.short::before) { background: #ff4600; }
