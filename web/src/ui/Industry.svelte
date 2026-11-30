@@ -1538,8 +1538,45 @@
     viewMode = mode;
     try { localStorage.setItem(viewModeKey, String(mode)); } catch { /* kept for the window */ }
   }
+  /**
+   * BrowserJobs' activity combo (browserJobs.py 74, GetActivityOptions 268 to 271): All Activities, then industry.ACTIVITIES
+   * in its order - manufacturing, material research, time research, copying, invention, reaction; kept by the combo's
+   * prefsKey IndustryBlueprintActivity. Its filter field is a QuickFilterEdit as the blueprint list's (76 to 77: maxLength
+   * 64, width 144, OnClearFilter re-filling the list): the typed text applied 0.4 s after the first key, at once on
+   * Return, blur or the clear button.
+   */
+  const JOB_ACTIVITY_ORDER: readonly IndustryActivity[] = ["manufacturing", "research_material", "research_time", "copying", "invention", "reaction"];
+  const jobActivityOptions = $derived(JOB_ACTIVITY_ORDER.map((id) => CLIENT_ACTIVITIES.find((a) => a.id === id)!));
   let jobActivity = $state<IndustryActivity | "">("");
+  const jobActivityKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintActivity`);
+  let jobActivityRead = "";
+  $effect(() => {
+    const key = jobActivityKey;
+    if (jobActivityRead === key) return;
+    jobActivityRead = key;
+    let kept: string | null = null;
+    try { kept = localStorage.getItem(key); } catch { /* default */ }
+    jobActivity = JOB_ACTIVITY_ORDER.find((id) => id === kept) ?? "";
+  });
+  function chooseJobActivity(event: Event): void {
+    jobActivity = (event.currentTarget as HTMLSelectElement).value as IndustryActivity | "";
+    try { localStorage.setItem(jobActivityKey, jobActivity); } catch { /* kept for the window */ }
+  }
   let jobFilter = $state("");
+  let jobFilterInput = $state("");
+  let jobFilterTimer: ReturnType<typeof setTimeout> | null = null;
+  function applyJobFilter(): void {
+    if (jobFilter !== jobFilterInput) jobFilter = jobFilterInput;
+  }
+  function typeJobFilter(event: Event): void {
+    jobFilterInput = (event.currentTarget as HTMLInputElement).value;
+    if (jobFilterTimer !== null) return;
+    jobFilterTimer = setTimeout(() => { jobFilterTimer = null; applyJobFilter(); }, 400);
+  }
+  function clearJobFilter(): void {
+    jobFilterInput = "";
+    applyJobFilter();
+  }
   /**
    * JobEntry.OnStatusChanged (211 to 225), from BrowserJobs.UpdateJobEntry on OnIndustryJobClient: the row is updated in
    * place, not filtered again, and a status past STATUS_READY sets its columns to opacity 0.3 and sweeps AnimFlash across
@@ -3314,13 +3351,17 @@
         <option value="paused">{industryWord("UI/Industry/StatusHalted") || "Halted"}</option>
         <option value="history">{industryWord("UI/Industry/StatusHistory") || "History"}</option>
       </select>
-      <select bind:value={jobActivity} data-job-activity>
+      <select value={jobActivity} onchange={chooseJobActivity} data-job-activity>
         <option value="">{industryWord("UI/Industry/AllActivities") || "All Activities"}</option>
-        {#each CLIENT_ACTIVITIES as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
+        {#each jobActivityOptions as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
       </select>
       <!-- UpdateInstallerCombo: the installer combo shows only while the owner is the corporation (IsCorpSelected);
            the page lists the pilot's own jobs, so it is not drawn. -->
-      <input type="search" aria-label="Filter jobs" placeholder="Filter" bind:value={jobFilter} />
+      <span class="ind-quick-filter" data-job-filter>
+        <input type="text" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={jobFilterInput}
+          oninput={typeJobFilter} onblur={applyJobFilter} onkeydown={(event) => { if (event.key === "Enter") applyJobFilter(); }} />
+        {#if jobFilterInput}<button type="button" class="ind-quick-filter-clear" data-job-filter-clear title={industryWord("UI/Calendar/Hints/Clear") || "Clear"} onclick={clearJobFilter}>×</button>{/if}
+      </span>
       {@render viewModeButtons()}
     </div>
     {#if $industry.jobsError}<p class="error">{$industry.jobsError}</p>{/if}
