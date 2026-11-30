@@ -511,7 +511,34 @@
     startJobFor(blueprint);
     if (!cannotAsk) askToConfirm();
   }
+  // OnScrollKeyDown's Left / Right (industryWnd.OnIndustryLeftOrRightKey, SelectPreviousActivity / SelectNextActivity 372 to
+  // 408): the view's activity steps through its blueprint's activities in industry.ACTIVITIES order, stopping at the ends,
+  // not for an installed job. OnScrollChar's digits and Backspace (blueprintCenter.OnBlueprintBrowserNumericInput 84 to
+  // 96): typed into Job Runs - the first after a second's pause replacing it (SelectAll), the next ones within a second
+  // added on.
+  let runsTyped: { text: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  function typeRuns(key: string): void {
+    const before = runsTyped?.text ?? "";
+    if (runsTyped) clearTimeout(runsTyped.timer);
+    const text = key === "Backspace" ? before.slice(0, -1) : (before + key).replace(/^0+/, "");
+    runsTyped = { text, timer: setTimeout(() => { runsTyped = null; }, 1000) };
+    if (!text) return;
+    chosenRuns = Math.min(Math.max(1, Number(text)), maxRuns);
+    rePreview();
+  }
   function blueprintsKeydown(event: KeyboardEvent): void {
+    if ((/^[0-9]$/.test(event.key) || event.key === "Backspace") && startingBlueprint && chosenActivity && startingBlueprint.jobID === null) {
+      event.preventDefault();
+      typeRuns(event.key);
+      return;
+    }
+    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && startingBlueprint && chosenActivity && startingBlueprint.jobID === null) {
+      event.preventDefault();
+      const acts = CLIENT_ACTIVITY_ORDER.filter((activity) => blueprintActivities(startingBlueprint!).includes(activity));
+      const at = acts.indexOf(chosenActivity) + (event.key === "ArrowRight" ? 1 : -1);
+      if (at >= 0 && at < acts.length) chooseBlueprintActivity(startingBlueprint, acts[at]!);
+      return;
+    }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     const rows = shownBlueprints;
     if (!rows.length) return;
