@@ -313,8 +313,6 @@ function registerProvisioningRoutes(d) {
         if (!expected || !selected || hash(selected) !== hash(expected) ||
             selected.typeID !== move.typeID || selected.singleton !== boarding) fail("TARGET_HULL_CHANGED");
         if (boarding && (!target.complete || hash(target.rows) !== hash(current.target.rows))) fail("TARGET_HULL_CHANGED");
-        // Assembly is proven against the whole hangar, so the whole hangar must be as last read.
-        if (!boarding && hash(fresh) !== hash(current.hangar)) fail("PROVISIONING_STATE_CHANGED");
         checked = { hangar: fresh, source: current.source.pin.descriptor.kind === "hangar" ? { ...current.source, rows: fresh } : current.source };
       } else {
         const withdrawal = action.kind === "WITHDRAW_HULL";
@@ -334,17 +332,13 @@ function registerProvisioningRoutes(d) {
           if (destination.some(r => !withdrawal && (r.flagID !== move.flag || r.ownerID !== scope.characterID || r.locationID !== move.shipID)) ||
               hash(selectedFlag(destination)) !== hash(selectedFlag(expected))) fail("PROVISIONING_STATE_CHANGED");
         }
-        // The proof compares the whole hangar (a hull withdrawal) or the whole personal
-        // stock (a fitting from the hangar). A shared corporate warehouse is only
-        // compared by the selected stack, checked above.
         const personalStock = current.source.pin.descriptor.kind === "hangar";
-        if ((withdrawal && hash(destination) !== hash(current.hangar)) ||
-            (personalStock && hash(fresh.rows) !== hash(current.source.rows))) fail("PROVISIONING_STATE_CHANGED");
         checked = { source: fresh, hangar: withdrawal ? destination : personalStock ? fresh.rows : current.hangar };
       }
       currentHeld(held, sessionID);
       assertShipScope(current, scope);
-      // The action's before-state is this read, not the previous step's.
+      // The proof uses this read as its before-state, including any unrelated
+      // stock changes since the last step. The selected items still match.
       return { ...current, context: scope, ...checked };
     }
     return { context, read, readShip, refreshShip, checkShipAction, readSkills: () => gateway.getSkills(held.accountID, held.characterID), plan, readMovement, dispatch,

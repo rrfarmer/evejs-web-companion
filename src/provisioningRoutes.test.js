@@ -11,7 +11,7 @@ const wireList = items => ({ type: "list", items });
 const wireObject = fields => ({ type: "object", args: { type: "dict", entries: Object.entries(fields) } });
 const bestower = { name: "Bestower", typeID: 1944, groupID: 28,
   fitItems: [[1403, 11, 1], [1317, 12, 1], [1317, 13, 1], [1317, 14, 1], [1317, 15, 1], [1317, 16, 1], [12056, 19, 1]] };
-function fixture(hull = null) {
+function fixture(hull = null, { personalStock = false } = {}) {
   const routes = new Map(), operations = new Map();
   const held = { accountID: 7, characterID: 10, corporationID: 30, activeShipID: 50, stationID: 60, bridgeSessionID: "own-generation" };
   const division = hull ? 7 : 1, divisionFlag = 114 + division;
@@ -33,18 +33,21 @@ function fixture(hull = null) {
   const mutationFence = createPilotMutationFence({ heldSessions: new Map([["tab", held]]), assertWritable: engine.assertWritable });
   const row = (itemID, typeID, quantity, locationID, flagID, ownerID = 10, singleton = 0) =>
     ({ itemID, typeID, quantity, locationID, flagID, ownerID, singleton });
+  const stockLocationID = personalStock ? held.stationID : 777;
+  const stockRow = (itemID, typeID, quantity) => row(itemID, typeID, quantity, stockLocationID,
+    personalStock ? 4 : divisionFlag, personalStock ? held.characterID : held.corporationID);
   const provisionStock = hull ? [
-    row(101, hull.typeID, 1, 777, divisionFlag, 30),
+    stockRow(101, hull.typeID, 1),
     ...(hull.fitItems ? [...new Set(fitItems.map(([typeID]) => typeID))].map((typeID, index) =>
-      row(102 + index, typeID, fitItems.filter(item => item[0] === typeID).length, 777, divisionFlag, 30)) :
-      [row(102, 2, 1, 777, divisionFlag, 30), row(103, 7, 1, 777, divisionFlag, 30),
-        ...(hull.drones ? [row(104, 5, hull.drones, 777, divisionFlag, 30)] : [])]),
+      stockRow(102 + index, typeID, fitItems.filter(item => item[0] === typeID).length)) :
+      [stockRow(102, 2, 1), stockRow(103, 7, 1),
+        ...(hull.drones ? [stockRow(104, 5, hull.drones)] : [])]),
   ] : [];
   let splitItemID = 600;
   function withdrawStock(id, sourceID, quantity) {
-    assert.equal(sourceID, 777);
+    assert.equal(sourceID, stockLocationID);
     const index = provisionStock.findIndex(item => item.itemID === id);
-    assert.ok(index >= 0, "the transfer uses exact reviewed corporate stock");
+    assert.ok(index >= 0, "the transfer uses the selected stock stack");
     const item = provisionStock[index];
     assert.ok(item.quantity >= quantity);
     if (item.quantity === quantity) return provisionStock.splice(index, 1)[0];
@@ -58,7 +61,8 @@ function fixture(hull = null) {
     if (key === "ship") return [row(70, 2, 1, 50, 27, 10, 1), row(90, 3, state.aboard, 50, 5), row(91, 6, 7, 50, 5)]
       .filter(r => flag === undefined || r.flagID === flag);
     if (key === "hangar") return [row(50, 1, 1, 60, 4, 10, 1), row(300, 4, -1, 60, 4, 10, 1),
-      ...(state.stock ? [row(100, 3, state.stock, 60, 4)] : []), ...state.assembled, ...state.hangarExtra];
+      ...(state.stock ? [row(100, 3, state.stock, 60, 4)] : []),
+      ...state.assembled, ...state.hangarExtra, ...(personalStock ? provisionStock : [])];
     if (key === "corp") return [...(state.stock ? [row(100, 3, state.stock, 777, divisionFlag, 30)] : []), ...provisionStock];
     if (key === "container") return state.stock ? [row(100, 3, state.stock, 300, 0)] : [];
     throw new Error(`unexpected inventory ${key}`);
@@ -154,9 +158,15 @@ function fixture(hull = null) {
     heldCall: async (asked, session, service, method, args, kwargs) => {
       state.rpc.push(method);
       if (hull && service === "ship" && method === "AssembleShip") {
-        const item = state.assembled.find(row => row.itemID === args[0][0]);
-        assert.equal(item?.singleton, 0);
-        item.singleton = 1;
+        const itemID = args[0][0];
+        if (personalStock) {
+          const item = withdrawStock(itemID, held.stationID, 1);
+          state.assembled.push({ ...item, singleton: 1 });
+        } else {
+          const item = state.assembled.find(row => row.itemID === itemID);
+          assert.equal(item?.singleton, 0);
+          item.singleton = 1;
+        }
         state.shipActions.push("assemble hull");
         return { result: null };
       }
@@ -187,7 +197,7 @@ function fixture(hull = null) {
     await fns[1](req, res, error => { throw error; }); return res.body;
   }
   const input = { providerCharacterID: 11, corporationID: 20, fittingID: 4,
-    source: hull ? { kind: "corp", corporationID: 30, division } : { kind: "hangar" } };
+    source: hull && !personalStock ? { kind: "corp", corporationID: 30, division } : { kind: "hangar" } };
   return { state, held, engine, operations, invoke, input, items, provisionStock,
     adapter: () => registered.adapter({ webSessionID: "tab", account: { accountID: 7 } }, held) };
 }
@@ -247,23 +257,28 @@ test("an ambiguous change to the exact corporate stack blocks fitting without re
   assert.deepEqual(f.state.fitted.map(r => r.flagID), [11, 12]);
 });
 
-test("an unrelated personal hangar change between steps is refused before the next move is sent", async () => {
-  const f = fixture(bestower), review = await f.invoke("ship-review", f.input);
-  // The first hangar read after the withdrawal is the step's own readback; the
-  // second is the check before assembly. The pilot's hangar changes in between.
+for (const [step, after, personalStock] of [
+  ["WITHDRAW_HULL", null, false],
+  ["ASSEMBLE_HULL", "withdraw hull", false],
+  ["FIT_ITEM", "board hull", true],
+]) test(`an unrelated hangar change before ${step} becomes part of its checked before-state`, async () => {
+  const f = fixture(bestower, { personalStock }), review = await f.invoke("ship-review", f.input);
+  // The second read is the step's own check. The hangar changed after the
+  // fresh Apply review or the preceding step's readback.
   let hangarReads = 0;
   f.state.beforeInventoryRead = (method, _args, spec) => {
-    if (method !== "List" || spec.key !== "hangar" || !f.state.shipActions.includes("withdraw hull")) return;
+    if (method !== "List" || spec.key !== "hangar" || (after && !f.state.shipActions.includes(after))) return;
     if (++hangarReads === 2) f.state.hangarExtra.push({ itemID: 160, typeID: 4, quantity: 3, locationID: 60, flagID: 4, ownerID: 10, singleton: 0 });
   };
-  await assert.rejects(f.invoke("provision-ship", { ...review, confirm: true }), { code: "PROVISIONING_STATE_CHANGED" });
-  assert.deepEqual(f.state.shipActions, ["withdraw hull"]);
+  const result = await f.invoke("provision-ship", { ...review, confirm: true });
+  assert.equal(result.state, "COMPLETE");
+  assert.equal(result.result.equipment, "VERIFIED");
+  assert.equal(f.state.fitted.length, 7);
   const row = f.engine.journal.get(review.reviewID);
-  assert.equal(row.reason, "PROVISIONING_STATE_CHANGED");
-  assert.deepEqual(row.actions.map(a => [a.kind, a.state]), [["WITHDRAW_HULL", "VERIFIED"]]);
-  // Nothing was sent unproven, so once the hangar is back as it was the run reconciles to READY.
-  f.state.beforeInventoryRead = null; f.state.hangarExtra.length = 0;
-  assert.equal((await f.invoke("reconcile", { operationID: review.reviewID })).state, "READY");
+  const checked = row.actions.find(a => a.kind === step);
+  assert.equal(checked.state, "VERIFIED");
+  assert.equal(checked.before.hangar.find(item => item.itemID === 160)?.quantity, 3);
+  if (personalStock) assert.equal(checked.before.source.rows.find(item => item.itemID === 160)?.quantity, 3);
 });
 
 for (const change of ["source", "slot", "roles"]) test(`fitting refuses changed ${change} before dispatch`, async () => {
