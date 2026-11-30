@@ -5336,6 +5336,45 @@ test("a tank falling too fast to last the align leaves the drones and warps at o
   assert.match(decision.why, /falling too fast/);
 });
 
+// Seen live 2026-11-30: five flees in one site crossed the 30% floor with under
+// 20 s of tank left, and every warp went out with the drones still in space.
+// At 1.8% a second, 64% is the last reading that leaves time to recall and align.
+const FAST_FALL_ABOVE_FLOOR: readonly (readonly [number, number])[] = [[1000, 0.75], [4000, 0.696], [7000, 0.642]];
+
+test("a tank falling fast starts the flee above the floor, while the drones can still come home", () => {
+  const decision = ticks(FALLING_REQUEST, FAST_FALL_ABOVE_FLOOR);
+  assert.notEqual(decision.memory.flee, null);
+  assert.equal(decision.action.kind, "recallDrones");
+});
+
+test("the same fall with no drones out does not start the flee yet", () => {
+  let memory: CompanionLadderMemory = freshLadderMemory();
+  for (const [atMs, health] of FAST_FALL_ABOVE_FLOOR) {
+    memory = decideCompanionAction(FALLING_REQUEST, fleeObs({ health, myDroneIDs: [] }), memory, atMs).memory;
+  }
+  assert.equal(memory.flee, null);
+});
+
+test("one heavy volley does not send a ship above its floor home", () => {
+  const decision = ticks(FALLING_REQUEST, [[1000, 0.9], [3000, 0.6]]);
+  assert.equal(decision.memory.flee, null);
+});
+
+test("a second floor of zero keeps the floor as the only flee trigger", () => {
+  const request: FleetCompanionRequest = { ...FALLING_REQUEST, abandonDronesHealthFloor: 0 };
+  assert.equal(ticks(request, FAST_FALL_ABOVE_FLOOR).memory.flee, null);
+});
+
+test("a fall that would reach the second floor before a recall finishes starts the flee", () => {
+  // 0.5% a second. From 32% zero is 64 s away and the 15% floor 34 s: stay.
+  const clear = ticks(FALLING_REQUEST, [[1000, 0.35], [4000, 0.335], [7000, 0.32]]);
+  assert.equal(clear.memory.flee, null);
+  // From 22% zero is 44 s away, but the 15% floor is 14 s away: go now.
+  const near = ticks({ ...FALLING_REQUEST, fleeHealthFloor: 0.2 }, [[1000, 0.25], [4000, 0.235], [7000, 0.22]]);
+  assert.notEqual(near.memory.flee, null);
+  assert.equal(near.action.kind, "recallDrones");
+});
+
 test("a tank falling slowly still waits for the drones", () => {
   const decision = ticks(FALLING_REQUEST, [[1000, 0.31], [3000, 0.305], [5000, 0.29]]);
   assert.equal(decision.action.kind, "recallDrones");
