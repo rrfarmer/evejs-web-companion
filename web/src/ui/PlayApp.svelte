@@ -6397,6 +6397,8 @@
   .fly-windows :global(.ind-cv-connector img) { position: absolute; left: 8px; top: 8px; width: 20px; height: 20px; pointer-events: none; }
   :global(.ind-mat-tip .desc) { padding-bottom: 8px; }
   :global(.ind-mat-tip .choice) { padding: 2px 0; }
+  :global(.ind-mat-tip button.choice) { display: flex; align-items: center; gap: 6px; width: 250px; min-height: 29px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  :global(.ind-mat-tip button.choice:hover) { background: rgba(255, 255, 255, 0.06); }
   :global(.ind-mat-tip .choice.sel) { background: rgba(255, 255, 255, 0.1); }
   :global(.ind-cost-tip) { width: auto; min-width: 300px; max-width: 420px; display: flex; flex-direction: column; }
   :global(.ind-cost-tip .row) { display: grid; grid-template-columns: 1fr auto auto; padding: 0 4px 1px; }

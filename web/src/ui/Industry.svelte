@@ -2646,9 +2646,33 @@
     return Number.isFinite(n) ? n : 0;
   });
   const outcomeIsBlueprint = $derived(chosenActivity === "copying" || chosenActivity === "invention");
+  /**
+   * OutcomeTooltipPanel (industryTooltips.py 230 to 278): an interactive tooltip (UI_NORMAL) - for a job whose product
+   * is selectable and not installed (IsProductSelectable: an invention of several) UI/Industry/SelectOutcome over a
+   * scroll of its products (each the type's icon and name, the selected one marked, sorted by name), a selection
+   * setting the job's product (OnScrollSelectionChange), a double click or Return closing it; else the outcome, its
+   * price and volume. The icon container takes the hover even with no product (its opacity 0, still UI_NORMAL).
+   */
+  const productSelectable = $derived(chosenActivity === "invention" && productChoices.length > 1 && viewJobID === null);
+  let outcomeTipClose: ReturnType<typeof setTimeout> | null = null;
+  function keepOutcomeTip(): void {
+    if (outcomeTipClose !== null) { clearTimeout(outcomeTipClose); outcomeTipClose = null; }
+  }
+  function leaveOutcomeTip(): void {
+    keepOutcomeTip();
+    outcomeTipClose = setTimeout(() => { outcomeTipClose = null; outcomeTip = null; }, 250);
+  }
+  function chooseOutcomeProduct(typeID: number): void {
+    if (busy || chosenProductTypeID === typeID) return;
+    chosenProductTypeID = typeID;
+    rePreview();
+  }
   function openOutcomeTip(event: MouseEvent): void {
-    if (!outcome || outcome.typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return;
+    keepOutcomeTip();
+    if (chosenActivity === "research_material" || chosenActivity === "research_time") return;
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (productSelectable) { outcomeTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) }; return; }
+    if (!outcome || outcome.typeID === null) return;
     outcomeTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
     if (materialPrices === null) void flow.cfgAveragePrices().then((prices) => { materialPrices = prices; }).catch(() => {});
     const typeID = outcome.typeID;
@@ -3404,15 +3428,6 @@
             {/each}
           </div>
         {/if}
-        {#if viewPanel === "outcome"}
-          <div class="ind-cv-panel out">
-            <p>{industryWord("UI/Industry/SelectOutcome") || "Select outcome"}</p>
-            {#each [...productChoices].sort((a, b) => typeName(a).localeCompare(typeName(b))) as typeID (typeID)}
-              <button type="button" class:sel={chosenProductTypeID === typeID} onclick={() => { chosenProductTypeID = typeID; rePreview(); }}>
-                <TypeIcon typeID={typeID} name={typeName(typeID)} />{typeName(typeID)}</button>
-            {/each}
-          </div>
-        {/if}
         <div class="ind-cv-outputs" class:on={startingBlueprint !== null}>
           <span class="bgflip"></span>
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -3460,16 +3475,20 @@
               <span class="probgrad left" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
               <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
             {/if}
-            {#if outcomePreviewShip !== null}{#key outcomePreviewShip}<div class="preview3d" role="group" data-job-outcome data-outcome-preview onmouseenter={(e) => openOutcomeTip(e)} onmouseleave={() => (outcomeTip = null)} oncontextmenu={(e) => void openOutcomeMenu(e)}><ShipInfoPreview typeID={outcomePreviewShip} factionID={null} active expanded /></div>{/key}
-            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={() => (outcomeTip = null)} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
-            {#if outcomeTip && outcome?.typeID != null}
-              <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip>
-                {#if chosenActivity === "invention" && productChoices.length > 1}
+            {#if outcomePreviewShip !== null}{#key outcomePreviewShip}<div class="preview3d" role="group" data-job-outcome data-outcome-preview onmouseenter={(e) => openOutcomeTip(e)} onmouseleave={leaveOutcomeTip} oncontextmenu={(e) => void openOutcomeMenu(e)}><ShipInfoPreview typeID={outcomePreviewShip} factionID={null} active expanded /></div>{/key}
+            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
+            {#if outcome?.typeID == null && productSelectable}<span class="pic" role="group" data-job-outcome data-outcome-empty onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip}></span>{/if}
+            {#if outcomeTip && (productSelectable || outcome?.typeID != null)}
+              <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip
+                style:pointer-events="auto" onmouseenter={keepOutcomeTip} onmouseleave={leaveOutcomeTip}>
+                {#if productSelectable}
                   <span class="grey desc">{industryWord("UI/Industry/SelectOutcome") || "Select outcome"}</span>
                   {#each [...productChoices].sort((a, b) => typeName(a).localeCompare(typeName(b))) as typeID (typeID)}
-                    <span class="name choice" class:sel={typeID === outcome.typeID}><TypeIcon typeID={typeID} name={typeName(typeID)} />{typeName(typeID)}</span>
+                    <button type="button" class="name choice" class:sel={typeID === chosenProductTypeID} data-outcome-choice={typeID}
+                      onclick={() => chooseOutcomeProduct(typeID)} ondblclick={() => { outcomeTip = null; }}
+                      onkeydown={(event) => { if (event.key === "Enter") outcomeTip = null; }}><TypeIcon typeID={typeID} name={typeName(typeID)} />{typeName(typeID)}</button>
                   {/each}
-                {:else}
+                {:else if outcome?.typeID != null}
                   <span class="item"><span class="name"><TypeIcon typeID={outcome.typeID} name={typeName(outcome.typeID)} />{typeName(outcome.typeID)}</span><span data-outcome-quantity>{outcome.amount}</span></span>
                   <span class="gap8"></span>
                   <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-outcome-price>{iskWithFractions((materialPrices?.get(outcome.typeID) ?? 0) * outcomeQuantity)}</span></span>
@@ -3478,10 +3497,6 @@
                   {/if}
                 {/if}
               </div>
-            {/if}
-            {#if chosenActivity === "invention" && productChoices.length > 1}
-              <button type="button" class="pick" title={industryWord("UI/Industry/SelectOutcome") || "Select outcome"} disabled={busy}
-                onclick={() => (viewPanel = viewPanel === "outcome" ? null : "outcome")}></button>
             {/if}
             <b class="qty" class:preview={outcomePreviewShip !== null}>{outcome?.amount ?? ""}</b>
             {#if outcome?.copy}
