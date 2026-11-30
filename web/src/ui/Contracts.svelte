@@ -3262,10 +3262,16 @@
         {/if}
         <label class="con-location-scope">
           {titleWord(SEARCH_WORDS.locationFilter) || "Location"}
-          <select value={startPicker ? 10 : locationScope} onchange={(event) => setLocationScope(Number(event.currentTarget.value))}>
+          <!-- PopulateLocationCombo (806 to 836): a picked location (an id over 100) put first as well, the six options, then
+               where locations were picked an empty row ('', None) and the picked ones, the newest first. -->
+          <select value={startPicker ? 10 : locationScope} onchange={(event) => { if (event.currentTarget.value !== "") setLocationScope(Number(event.currentTarget.value)); }}>
+            {#if locationScope > 100 && recentPlaces.some((place) => place.id === locationScope)}
+              <option value={locationScope} data-location-chosen>{recentPlaces.find((place) => place.id === locationScope)?.name}</option>
+            {/if}
             {#each LOCATION_SCOPES as option (option.id)}
               <option value={option.id}>{titleWord(option.label) || option.fallback}</option>
             {/each}
+            {#if recentPlaces.length}<option value="" disabled data-location-separator></option>{/if}
             {#each recentPlaces as place (place.id)}
               <option value={place.id}>{place.name}</option>
             {/each}
