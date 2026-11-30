@@ -2549,7 +2549,7 @@
    * The details window's buttons (contractsDetailsWnd.py Init's AddButton calls by status and party, Close last), in the
    * ButtonGroup [data-contract-buttons]. Accept runs the client's accept questions while the contract is in the board or
    * offered-to-you list (the page's own accept flow holds the id); Close closes the details. The others are drawn and not
-   * yet wired (disabled). isContractMgr is false: the page is not told the session's corporation roles.
+   * yet wired (disabled). isContractMgr is session.corprole & corpRoleContractManager (72057594037927936).
    */
   const CONTRACT_BUTTON_WORDS = [...Object.values(CONTRACT_BUTTON_LABELS).map((entry) => entry.label), "UI/Contracts/ContractsService/ConfirmFailLoseCollateral"];
   $effect(() => { flow.requestWords(CONTRACT_BUTTON_WORDS); });
@@ -2565,7 +2565,7 @@
       charID: online?.characterID ?? -1,
       corpID: online?.corporationID ?? -1,
       allianceID: online?.allianceID ?? null,
-      isContractMgr: false,
+      isContractMgr: (BigInt(online?.corpRole ?? "0") & 72057594037927936n) === 72057594037927936n,
     }, wallclockFiletime(buttonClock));
   });
   const canAccept = $derived(openContractRow !== null && detailButtons.includes("accept"));

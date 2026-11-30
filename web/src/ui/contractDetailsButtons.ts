@@ -34,7 +34,7 @@ export interface ContractButtonSession {
   readonly charID: number;
   readonly corpID: number;
   readonly allianceID: number | null;
-  /** session.corprole & corpRoleContractManager: the page is not told the session's roles, so false. */
+  /** session.corprole & corpRoleContractManager (72057594037927936). */
   readonly isContractMgr: boolean;
 }
 
