@@ -807,6 +807,7 @@
   async function goToSearchPage(page: number): Promise<void> {
     if (!lastSearchArgs || page < 0 || page >= searchNumPages || page === searchPage) return;
     searchPage = page;
+    selectedSearch = new Set();
     const kept = searchPageCache.get(page);
     if (kept) { searchFound = kept; return; }
     const args = lastSearchArgs;
@@ -832,6 +833,7 @@
   }
   function search(typeID: number | null, fromItemMenu = false): void {
     resetItemLookup();
+    selectedSearch = new Set();
     const sequence = ++searchSequence;
     const scope = locationScope;
     const stationID = hereStation;
@@ -1280,20 +1282,44 @@
     "UI/Contracts/ContractEntry/DeleteMultipleContracts", "UI/Contracts/ContractsService/MultipleContractsDeleted",
     "UI/Contracts/ContractsService/MultipleContractsDeletedAndFailed", "UI/Contracts/ContractsService/MultipleContractsFailedToDelete"];
   $effect(() => { flow.requestWords(MULTI_WORDS); });
-  function clickMine(event: MouseEvent, row: ContractRow, rows: readonly ContractRow[]): void {
-    const next = new Set(selectedMine);
-    if (event.shiftKey && lastClickedMine !== null) {
-      const ids = rows.map((r) => r.contractID);
-      const from = ids.indexOf(lastClickedMine), to = ids.indexOf(row.contractID);
-      if (from >= 0 && to >= 0) for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(id);
+  /** The scroll's SelectNode for a click on `id`: Shift from the last clicked, Ctrl toggles, else that row alone. */
+  function nextSelection(event: MouseEvent, id: number, ids: readonly number[], current: ReadonlySet<number>, last: number | null): Set<number> {
+    const next = new Set(current);
+    if (event.shiftKey && last !== null) {
+      const from = ids.indexOf(last), to = ids.indexOf(id);
+      if (from >= 0 && to >= 0) for (const one of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(one);
     } else if (event.ctrlKey || event.metaKey) {
-      if (next.has(row.contractID)) next.delete(row.contractID); else next.add(row.contractID);
+      if (next.has(id)) next.delete(id); else next.add(id);
     } else {
       next.clear();
-      next.add(row.contractID);
+      next.add(id);
     }
+    return next;
+  }
+  function clickMine(event: MouseEvent, row: ContractRow, rows: readonly ContractRow[]): void {
+    selectedMine = nextSelection(event, row.contractID, rows.map((r) => r.contractID), selectedMine, lastClickedMine);
     lastClickedMine = row.contractID;
-    selectedMine = next;
+  }
+  /**
+   * The search list is the same kind of scroll (ContractEntrySearch is a ContractEntry: OnClick 241 to 244 SelectNode,
+   * GetMenu 67 to 72 GetMenuForMultipleNodes for a right-click on one of several selected rows); a new search or page
+   * loads new content and so no selection.
+   */
+  let selectedSearch = $state.raw<ReadonlySet<number>>(new Set());
+  let lastClickedSearch: number | null = null;
+  function clickSearch(event: MouseEvent, entry: ContractSearchEntry, entries: readonly ContractSearchEntry[]): void {
+    selectedSearch = nextSelection(event, entry.contract.contractID, entries.map((e) => e.contract.contractID), selectedSearch, lastClickedSearch);
+    lastClickedSearch = entry.contract.contractID;
+  }
+  async function contextSearch(event: MouseEvent, entry: ContractSearchEntry, entries: readonly ContractSearchEntry[]): Promise<void> {
+    const id = entry.contract.contractID;
+    if (!(selectedSearch.size > 1 && selectedSearch.has(id))) {
+      selectedSearch = new Set([id]);
+      lastClickedSearch = id;
+      await openContractMenu(event, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null, entry.items);
+      return;
+    }
+    openMultipleMenu(event, entries.map((e) => e.contract).filter((c) => selectedSearch.has(c.contractID)), (ids) => { selectedSearch = new Set(ids); });
   }
   function sayInfo(text: string): void {
     flow.sayDialog("CustomInfo", { type: "dict", entries: [["info", text]] }, text);
@@ -1305,10 +1331,13 @@
       await openContractMenu(event, row);
       return;
     }
+    openMultipleMenu(event, rows.filter((r) => selectedMine.has(r.contractID)), (ids) => { selectedMine = new Set(ids); });
+  }
+  /** GetMenuForMultipleNodes (139 to 156) for the selected rows `nodes`; `keep` leaves only the given rows selected. */
+  function openMultipleMenu(event: MouseEvent, nodes: readonly ContractRow[], keep: (ids: readonly number[]) => void): void {
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
     const me = $station.online?.characterID ?? -1;
-    const nodes = rows.filter((r) => selectedMine.has(r.contractID));
     const mine = nodes.filter((r) => r.issuerID === me);
     if (!mine.length) {
       rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/Delete", "Delete"), disabled: listWord("UI/Contracts/ContractEntry/ContractsNotIssuedByCharacter", "None of these contracts were issued by you.") }]);
@@ -1316,7 +1345,7 @@
     }
     if (mine.length !== nodes.length) {
       sayInfo(listWord("UI/Contracts/ContractEntry/NoAllContractsNotIssuedByCharacter", "Not all of these contracts were issued by you."));
-      selectedMine = new Set(mine.map((r) => r.contractID));
+      keep(mine.map((r) => r.contractID));
     }
     if (mine.length === 1) {
       rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/Delete", "Delete"), run: () => void (async () => { await flow.openContract(mine[0]!.contractID); await deleteAsTheClientAsks(); })() }]);
@@ -1335,6 +1364,7 @@
           : listWord("UI/Contracts/ContractsService/MultipleContractsDeleted", `${deleted.length} deleted`, { numDeleted: deleted.length })
         : listWord("UI/Contracts/ContractsService/MultipleContractsFailedToDelete", `${failed.length} failed to delete`, { numFailed: failed.length }));
       selectedMine = new Set();
+      selectedSearch = new Set();
     });
   }
   /**
@@ -3028,7 +3058,7 @@
             {#if searchPage < searchNumPages - 1}<button type="button" data-contract-search-page="forward" style="width: 20px; height: 20px; padding: 0; border: 0; background: none" onclick={() => void goToSearchPage(searchPage + 1)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_224.png")} width="16" height="16" alt="" /></button>{/if}
           </div>
         {/if}
-        <div class="con-scroll">
+        <div class="con-scroll con-search-list">
           <table>
             <thead><tr>
               {#each [...searchHeaders, "UI/Contracts/ContractsSearch/columnJumps", "UI/Contracts/ContractsSearch/columnTimeLeft", SEARCH_WORDS.issuer, "UI/Contracts/ContractsSearch/columnCreated", "UI/Contracts/ContractsWindow/InfoByIssuer"] as label (label)}
@@ -3039,9 +3069,9 @@
             <tbody>
               {#if searchFound && shownSearchEntries.length > 0}
                 {#each sortedSearchEntries as entry (entry.contract.contractID)}
-                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
+                  <tr data-contract-row={entry.contract.contractID} class:selected={selectedSearch.has(entry.contract.contractID)} onclick={(e) => clickSearch(e, entry, sortedSearchEntries)} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
                     onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
-                    oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null, entry.items)}>
+                    oncontextmenu={(e) => void contextSearch(e, entry, sortedSearchEntries)}>
                     {#if courier}
                       <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span data-contract-pickup style="color: #ffa600">{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</span></td><td><span data-contract-dropoff style="color: #ffa600">{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}<span data-security-dot style="color: {locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}">•</span>{" "}{/if}{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).name}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}</span>{/if}</span></td>
                       <td class="r" data-contract-volume>{courierVolume(entry.contract.volume)}</td><td class="r" data-contract-reward style="color: #ffffff">{courierAmount(entry.contract.reward)}</td>

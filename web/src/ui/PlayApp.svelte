@@ -5885,6 +5885,7 @@
   .fly-windows :global(.con-my-filters button) { margin-left: auto; font-size: 12px; padding: 4px 10px; }
   .fly-windows :global(.con-my-list) { min-height: 300px; }
   .fly-windows :global(.con-my-list tbody tr.selected td) { background: rgba(255, 255, 255, 0.12); }
+  .fly-windows :global(.con-search-list tbody tr.selected td) { background: rgba(255, 255, 255, 0.12); }
   /* the paging carets sit with Get Contracts at the right, the first of them pushing the three over */
   .fly-windows :global(.con-my-filters [data-contract-page]), .fly-windows :global(.con-my-filters [data-contract-get]) { margin-left: 4px; }
   .fly-windows :global(.con-my-filters [data-contract-page="back"]) { margin-left: auto; padding: 4px 8px; }
