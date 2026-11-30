@@ -876,10 +876,26 @@
     if (page > 2) return;
     busy = true;
     try {
-      if (page === 0 ? await finishPage0() : page === 1 ? await finishStep1() : (type !== 3 || await finishCourier()) && finishStep2()) page += 1;
+      if (page === 0 ? await finishPage0() : page === 1 ? await finishStep1() : (type !== 3 || await finishCourier()) && finishStep2()) {
+        page += 1;
+        if (page === 2) savedOptions = { price, reward, collateral, description, expireTime, duration };
+      }
     } finally {
       busy = false;
     }
+  }
+
+  /**
+   * OnStepChange(-1): GotoPage(currPage - 1) without FinishStep, so the Select Options form (price, reward, collateral,
+   * expiration, days, description) is not processed into self.data - BuildPage2 shows data's values again when it is
+   * next built, and what was typed there since its last Next is gone. The picked items (ChangeItemSelection) and the
+   * requested items are written as they change and stay; the first step hides Previous (BuildPage0).
+   */
+  let savedOptions: { price: string; reward: string; collateral: string; description: string; expireTime: number; duration: string } | null = null;
+  function previous(): void {
+    if (busy || page === 0) return;
+    if (page === 2 && savedOptions) ({ price, reward, collateral, description, expireTime, duration } = savedOptions);
+    page -= 1;
   }
 
   /**
@@ -1147,7 +1163,7 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
   <footer class="cc-buttons">
     <button type="button" data-create-contract-button="cancel" onclick={() => void cancel()}>{word(WORD.cancel, "Cancel")}</button>
     {#if page > 0}
-      <button type="button" data-create-contract-button="previous" onclick={() => { page = Math.max(0, page - 1); }}>{word(WORD.previous, "Previous")}</button>
+      <button type="button" data-create-contract-button="previous" onclick={previous}>{word(WORD.previous, "Previous")}</button>
     {/if}
     <button type="button" data-create-contract-button="next" disabled={busy}
       onclick={() => void next()}>{page === 3 ? word(WORD.finish, "Finish") : word(WORD.next, "Next")}</button>
