@@ -1221,7 +1221,34 @@
   }
   let jobActivity = $state<IndustryActivity | "">("");
   let jobFilter = $state("");
+  /**
+   * JobEntry.OnStatusChanged (211 to 225), from BrowserJobs.UpdateJobEntry on OnIndustryJobClient: the row is updated in
+   * place, not filtered again, and a status past STATUS_READY sets its columns to opacity 0.3 and sweeps AnimFlash across
+   * it in the activity's colour (COLOR_MANUFACTURING, else COLOR_SCIENCE). So a job that leaves the active states while
+   * the list is open stays listed, dimmed, until the list is filled again (a filter change, UpdateScroll).
+   */
+  let changedJobs = $state(new Map<number, string>());
+  const lastJobStatus = new Map<number, IndustryJobStatus>();
+  $effect(() => {
+    const jobs = $industry.jobs;
+    const added = new Map<number, string>();
+    for (const job of jobs) {
+      const before = lastJobStatus.get(job.jobID);
+      if (before !== undefined && before !== job.status && isActiveJob(before) && !isActiveJob(job.status)) {
+        added.set(job.jobID, job.activity === "manufacturing" ? "rgb(255, 153, 0)" : "rgb(51, 114, 182)");
+      }
+      lastJobStatus.set(job.jobID, job.status);
+    }
+    if (added.size) changedJobs = new Map([...untrack(() => changedJobs), ...added]);
+  });
+  $effect(() => { void jobStatus; void jobActivity; void jobFilter; changedJobs = new Map(); });
+  /** AnimFlash's sweep: from -500 px to the row's width + 500 in width / 600 s. */
+  function jobRowSweep(node: HTMLElement): void {
+    node.style.setProperty("--sweep-w", `${node.offsetWidth}px`);
+    node.style.setProperty("--sweep-dur", `${Math.max(0.5, node.offsetWidth / 600)}s`);
+  }
   const filteredJobs = $derived.by(() => $industry.jobs.filter((job) => {
+    if (changedJobs.has(job.jobID)) return true;
     const st = shownStatus(job);
     if (jobActivity && job.activity !== jobActivity) return false;
     if (jobFilter && !matchesIndustryFilter(jobFilter, job.blueprintID, [
@@ -2987,7 +3014,8 @@
             {@const sec = securityBySystem.get(job.solarSystemID)}
             {@const act = CLIENT_ACTIVITIES.find((a) => a.id === job.activity)}
             {@const jobJumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps}
-            <tr class:selected={selectedJobIDs.has(job.jobID)} data-job-row={job.jobID} onclick={(event) => selectJob(event, job.jobID)} oncontextmenu={(event) => void openJobMenu(event, job)}>
+            <tr class:selected={selectedJobIDs.has(job.jobID)} class:ind-job-changed={changedJobs.has(job.jobID)} data-job-row={job.jobID} data-job-changed={changedJobs.has(job.jobID) || undefined} style={changedJobs.has(job.jobID) ? `--sweep-color: ${changedJobs.get(job.jobID)}` : undefined} onclick={(event) => selectJob(event, job.jobID)} oncontextmenu={(event) => void openJobMenu(event, job)}>
+              {#if changedJobs.has(job.jobID)}<td class="ind-job-sweep-cell" aria-hidden="true"><span class="ind-job-sweep" use:jobRowSweep></span></td>{/if}
               <td class="ic"><img class="ind-status" alt="" src={`/client-res/ui/texture/classes/industry/status/${jobStatusIcon(job)}.png`} /></td>
               <td class="ind-job-state">
                 {#if st === "ready"}

@@ -6177,6 +6177,21 @@
   .fly-windows :global(.ind-job-state) { min-width: 90px; }
   .fly-windows :global(.ind-job-gauge) { display: block; height: 6px; margin-top: 1px; background: rgba(255, 255, 255, 0.05); }
   .fly-windows :global(.ind-job-gauge span) { display: block; height: 100%; position: relative; overflow: hidden; }
+  /* JobEntry.OnStatusChanged past STATUS_READY: the columns at 0.3 and AnimFlash - a 500 px gradient in the activity's
+     colour (alpha 0, 0.4 at 0.9, 0) with the CenterBar arrows tiled at 0.15, swept from -500 px to the row's width + 500
+     in width / 600 s, fading in and out (ANIM_WAVE). */
+  .fly-windows :global(.ind-jobs-client tr.ind-job-changed) { position: relative; }
+  .fly-windows :global(.ind-jobs-client tr.ind-job-changed > td:not(.ind-job-sweep-cell)) { opacity: 0.3; }
+  .fly-windows :global(.ind-job-sweep-cell) { position: absolute; inset: 0; padding: 0 !important; overflow: hidden; pointer-events: none; }
+  .fly-windows :global(.ind-job-sweep) { position: absolute; top: 0; bottom: 0; width: 500px; left: -500px; opacity: 0;
+    background: url("/client-res/ui/texture/classes/industry/centerbar/arrows.png") left center / 375px 100% repeat-x,
+      linear-gradient(90deg, transparent 0%, var(--sweep-color) 90%, transparent 100%);
+    background-blend-mode: normal; animation: ind-job-sweep var(--sweep-dur, 1.5s) linear 1 forwards; }
+  @keyframes -global-ind-job-sweep {
+    0% { transform: translateX(0); opacity: 0; }
+    50% { opacity: 0.4; }
+    100% { transform: translateX(calc(var(--sweep-w, 900px) + 1000px)); opacity: 0; }
+  }
   /* _UpdateJobCountersThread: every INTERVAL_FLASH (5 s) a running job's gauge flashes (Gauge.AnimFlash(1.0, 3.0,
      timeOffset = the row's place * 0.1): a white gradient, alpha 0 to 0.5 at 0.9 and back to 0, swept across the fill in
      2.6 s while it fades out over 3 s. */
