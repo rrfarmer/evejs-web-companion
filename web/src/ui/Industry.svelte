@@ -470,7 +470,24 @@
     if (activity === null || !startingBlueprint) return;
     try { localStorage.setItem(lastActivityKey(), activity); } catch { /* not kept */ }
   });
+  // submitButton.SubmitButton (150 to 222) for a job already installed: GetText Stop for an installed or paused job -
+  // Confirm once pressed (isStopPending), the second press cancelling it (CancelJob) - and Deliver for a ready one
+  // (CompleteJob, ind_jobDelivered), blinking. viewJobID: the job the view shows (showJobInView), none for a new job.
+  let viewJobID = $state<number | null>(null);
+  let stopPending = $state(false);
+  const viewJob = $derived(viewJobID === null ? null : $industry.jobs.find((job) => job.jobID === viewJobID && isActiveJob(job.status)) ?? null);
+  onMount(() => { if (retail) flow.requestWords(["UI/Industry/Stop", "UI/Industry/Deliver", "UI/Common/Confirm"]); });
+  function pressJobButton(): void {
+    const job = viewJob;
+    if (!job) return;
+    if (job.status === "ready") { deliverAll([job.jobID]); return; }
+    if (!stopPending) { stopPending = true; return; }
+    stopPending = false;
+    cancelJob(job.jobID);
+  }
   function startJobFor(blueprint: BlueprintDraft): void {
+    viewJobID = null;
+    stopPending = false;
     efficiencyPreview = {};
     startingBlueprint = blueprint;
     confirming = false;
@@ -1208,6 +1225,7 @@
     // RecreateJob's licensedRuns: a copying job's runs per copy, within the blueprint's own limit.
     if (job.activity === "copying" && job.licensedRuns > 0) chosenLicensedRuns = Math.min(job.licensedRuns, mostLicensedRuns(blueprint));
     if (job.productTypeID) chosenProductTypeID = job.productTypeID;
+    if (isActiveJob(job.status)) viewJobID = job.jobID;
   }
   /** UpdateDeliverButtons: Deliver All Jobs shows while a listed job is ready, Deliver Selected while a selected one is. */
   const selectedReadyJobs = $derived(readyJobs.filter((job) => selectedJobIDs.has(job.jobID)));
@@ -2634,9 +2652,14 @@
             {#each jobErrors as [label, own, args] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, args ?? {}, own)}</p>{/each}
           </div>
         {/if}
+        {#if viewJob}
+        <button type="button" class="ind-js-submit" class:ready={viewJob.status === "ready"} data-job-state={viewJob.status} style={`--job: ${viewColor}`} disabled={busy}
+          onclick={pressJobButton}>{viewJob.status === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
+        {:else}
         <button type="button" class="ind-js-submit" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
           title={typePreview || efficiencyOpen ? previewModeHint : confirming ? "" : "Waiting for the job's preview"}
           onclick={confirmInstall}>{industryWord("UI/Industry/Start") || "Start"}</button>
+        {/if}
       {/if}
     </div>
     {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label="" onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
