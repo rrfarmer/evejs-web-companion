@@ -5210,8 +5210,10 @@ export async function importSkillPlanText(
 export async function importMultibuy(
   text: string,
   options: ApiOptions = {},
+  /** The create contract window's finder: only the market types contractscommon.CanRequestType allows. */
+  contract = false,
 ): Promise<{ readonly found: readonly (readonly [number, number])[]; readonly failedLines: readonly string[] }> {
-  const data = await postJson("/api/client-data/multibuy-import", { text }, options);
+  const data = await postJson("/api/client-data/multibuy-import", contract ? { text, contract: true } : { text }, options);
   const found: (readonly [number, number])[] = [];
   for (const entry of Array.isArray(data.found) ? (data.found as JsonValue[]) : []) {
     if (!Array.isArray(entry)) continue;

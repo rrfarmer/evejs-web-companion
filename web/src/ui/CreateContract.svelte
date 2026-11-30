@@ -86,7 +86,7 @@
     stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
     itemType: "UI/Contracts/ContractsWindow/ItemType", itemQuantity: "UI/Inventory/ItemQuantity", addItem: "UI/Contracts/ContractEntry/AddItem",
     invItemName: "UI/Inventory/InvItemNameShort", quantityHeader: "UI/Common/Quantity", addItemsAbove: "UI/Contracts/ContractsWindow/AddItemsAbove",
-    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", viewInIndustry: "UI/Industry/ViewInIndustry", compareButton: "UI/Compare/CompareButton", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
+    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", viewInIndustry: "UI/Industry/ViewInIndustry", compareButton: "UI/Compare/CompareButton", importRequested: "UI/Contracts/ContractsWindow/ImportRequestedItemsListOption", importHint: "UI/Market/MarketQuote/ImportShoppingListOptionHint", couldNotRead: "UI/SkillQueue/CouldNotReadLines", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -489,8 +489,8 @@
    * groupCommodities 526, groupGeneral 280 or groupFrozen 281; one taken, several listed for SelectItemTypeDlg's choice),
    * Quantity (1 at first) and Add Item (AddRequestItem: the type and its quantity put in reqItems, the fields reset); the
    * list (PopulateReqItemScroll: Name / Quantity, AddItemsAbove while empty) whose right-click menu has Remove Item
-   * (GetReqItemMenu, RemoveRequestItem). Not here: ImportRequestedList (the clipboard's multibuy list) and the type's
-   * own menu entries in the item menu.
+   * (GetReqItemMenu, RemoveRequestItem). ImportRequestedList is below. Not here: the type's own menu entries in the
+   * item menu.
    */
   let reqItems = $state.raw<ReadonlyMap<number, number>>(new Map());
   let reqTypeText = $state("");
@@ -525,6 +525,20 @@
     reqQty = "1";
   }
   const reqItemMenu = new ContextMenu();
+  /**
+   * ImportRequestedList (createContractWnd.py): the clipboard read as a multibuy list by the contract type finder
+   * (contracts.GetContractTypeIDFinder: the market types CanRequestType allows); each type found added to reqItems
+   * (summed onto one already there), then the lines not read said (ShowFailedLines, CouldNotReadLines).
+   */
+  async function importRequestedList(): Promise<void> {
+    const text = await navigator.clipboard?.readText().catch(() => null) ?? null;
+    const found = await flow.importContractRequestList(text).catch(() => []);
+    if (!found.length) return;
+    const next = new Map(reqItems);
+    for (const [typeID, qty] of found) next.set(typeID, (next.get(typeID) ?? 0) + qty);
+    flow.requestNames(found.map(([typeID]) => ({ kind: "type" as const, id: typeID })));
+    reqItems = next;
+  }
   function openReqItemMenu(event: MouseEvent, typeID: number): void {
     event.preventDefault();
     reqItemMenu.open(event.clientX, event.clientY, [{ label: word(WORD.removeItem, "Remove Item"), run: () => { const next = new Map(reqItems); next.delete(typeID); reqItems = next; } }]);
@@ -904,6 +918,11 @@
         {#if requestItems}
           <div class="cc-req" data-create-contract-request>
             <div class="cc-req-top">
+              <button type="button" data-create-contract-req-import style="width: 32px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer"
+                title={`${plainText(word("UI/Contracts/ContractsWindow/ImportRequestedItemsListOption", "Import a list of requested items from the clipboard"))}
+
+${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type to a line, with how many before or after its name.", { type1: 1230, type2: 34 }))}`}
+                onclick={() => void importRequestedList()}><img src={clientTexture("res:/UI/Texture/Shared/pasteFrom.png")} width="28" height="28" alt="" /></button>
               <label><span>{word(WORD.itemType, "Item type")}</span><input type="text" data-create-contract-req-type value={reqTypeText}
                 oninput={(event) => { reqTypeText = event.currentTarget.value; parsedReqType = null; reqTypeChoices = null; }}
                 onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); void parseItemType(); } }}

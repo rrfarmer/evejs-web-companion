@@ -5863,6 +5863,11 @@ export interface AppFlow {
   /** Its import of a shopping list from the clipboard's text, or null where the clipboard could not be read. */
   importMultiBuy(n: number, text: string | null): Promise<void>;
   /**
+   * The create contract window's ImportRequestedList: the clipboard's text read as a list of the types that may be
+   * requested (GetContractTypeIDFinder), each with its quantity; the lines not read said under CouldNotReadLines.
+   */
+  importContractRequestList(text: string | null): Promise<readonly (readonly [number, number])[]>;
+  /**
    * The requirement window's apply-points button where the pilot has free points (ApplySkillPointsButton.ClickFunc):
    * the window put away and the Apply Skill Points window opened for its levels.
    */
@@ -16047,6 +16052,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const info = `${templateWords("UI/SkillQueue/CouldNotReadLines", {}, "These lines were not understood:")}<br>${read.failedLines.join("<br>")}`;
       sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info);
     }
+  }
+
+  async function importContractRequestList(text: string | null): Promise<readonly (readonly [number, number])[]> {
+    if (text === null) {
+      sayDialog("CustomInfo", { type: "dict", entries: [["info", "The browser did not let the clipboard be read."]] }, "The browser did not let the clipboard be read.");
+      return [];
+    }
+    const read = await api.importMultibuy(text, callOptions, true);
+    if (read.failedLines.length > 0) {
+      await wordsNow(["UI/SkillQueue/CouldNotReadLines"]).catch(() => {});
+      const info = `${templateWords("UI/SkillQueue/CouldNotReadLines", {}, "These lines were not understood:")}<br>${read.failedLines.join("<br>")}`;
+      sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info);
+    }
+    return read.found;
   }
 
   async function editMultiBuy(n: number, edit: { readonly typeID: number; readonly qty: number } | { readonly multiplier: number } | { readonly remove: number } | { readonly useCorp: boolean } | { readonly stationID: number }): Promise<void> {
@@ -41819,6 +41838,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     answerMultiBuy,
     fittingInfo,
     importMultiBuy,
+    importContractRequestList,
     savedFittings: readonlySignal(savedFittingsSignal),
     communityFittingsEnabled: readonlySignal(communityFittingsEnabledSignal),
     loadSavedFittings,

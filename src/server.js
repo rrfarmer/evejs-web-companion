@@ -15125,6 +15125,7 @@ app.get("/api/client-data/type-prices", requireAuth, async (req, res, next) => {
 // market's types' English names (getMarketTypeNames). No session: the market's names do not vary by player.
 const MULTIBUY_IMPORT_MAX_TEXT = 100_000;
 let multibuyImport = null;
+let contractRequestImport = null;
 app.post("/api/client-data/multibuy-import", requireAuth, (req, res, next) => {
   const text = req.body && typeof req.body.text === "string" ? req.body.text : null;
   if (text === null || text.length > MULTIBUY_IMPORT_MAX_TEXT) {
@@ -15132,6 +15133,21 @@ app.post("/api/client-data/multibuy-import", requireAuth, (req, res, next) => {
     return;
   }
   try {
+    // contract: the create contract window's ImportRequestedList (createContractWnd.py; contracts.GetContractTypeIDFinder
+    // 939 to 948): the market's types that contractscommon.CanRequestType allows - none of groupLivestock 283,
+    // groupMiscellaneous 314, groupCommodities 526, groupGeneral 280 or groupFrozen 281.
+    if (req.body && req.body.contract === true) {
+      if (contractRequestImport === null) {
+        const names = new Map();
+        for (const [name, typeID] of staticData.getMarketTypeNames()) {
+          const groupID = Number(staticData.getType(typeID)?.groupID);
+          if (![283, 314, 526, 280, 281].includes(groupID)) names.set(name, typeID);
+        }
+        contractRequestImport = createMultibuyImport(names);
+      }
+      res.json({ ok: true, ...contractRequestImport.getTypesAndQty(text) });
+      return;
+    }
     if (multibuyImport === null) multibuyImport = createMultibuyImport(staticData.getMarketTypeNames());
     res.json({ ok: true, ...multibuyImport.getTypesAndQty(text) });
   } catch (error) {
