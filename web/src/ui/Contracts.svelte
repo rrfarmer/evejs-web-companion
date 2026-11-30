@@ -2115,7 +2115,7 @@
     if (!detail || !c || c.type !== 2) return [];
     const bids = detail.bids ?? [];
     const me = $station.online?.characterID ?? -1, myCorp = $station.online?.corporationID ?? -1;
-    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void }[] = [];
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void; tail?: string }[] = [];
     rows.push({ key: "starting", label: listWord("UI/Contracts/ContractsWindow/StartingBid", "Starting Bid"), value: iskWithDescription(c.price) });
     rows.push({ key: "buyout", label: listWord("UI/Contracts/ContractsWindow/BuyoutPrice", "Buyout Price"),
       value: Number(c.collateral ?? 0) > 0 ? iskWithDescription(c.collateral) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") });
@@ -2142,7 +2142,8 @@
         }
         if (expired && high !== null) {
           const winner = high;
-          rows.push({ key: "winner", label: "", value: `${ownerName(winner)} ${listWord("UI/Contracts/ContractsWindow/WonThisAuction", "won this auction")}`,
+          // ShowInfoLinkWithMore: the winner's name is the showinfo link, WonThisAuction follows it as plain text.
+          rows.push({ key: "winner", label: "", value: ownerName(winner), tail: listWord("UI/Contracts/ContractsWindow/WonThisAuction", "won this auction"),
             link: () => showInfo({ kind: "character", characterID: winner }) });
         }
       }
@@ -3702,7 +3703,7 @@
         <table class="guests" data-contract-auction>
           <tbody>
             {#each auctionRows as row (row.key)}
-              <tr data-auction-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.link}<button type="button" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}</td></tr>
+              <tr data-auction-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.link}<button type="button" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#if row.tail}{" "}<span data-auction-tail>{row.tail}</span>{/if}</td></tr>
             {/each}
           </tbody>
         </table>
