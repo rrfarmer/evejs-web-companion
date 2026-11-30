@@ -630,6 +630,41 @@
    * job's runs; leaving it empty or under the minimum sets the minimum (OnKillFocus: SetValue(minValue)).
    */
   let runsBlank = $state(false);
+  /**
+   * BlueprintCenter.OnIndustryWndMouseWheel / OnIndustryWndClick (blueprintCenter.py 384 to 397, scattered by
+   * industryWnd.OnMouseWheel / OnClick 359 to 366 for a wheel or click the window's parts do not take): the wheel steps the
+   * Job Runs edit (baseSingleLineEditNumber.OnMouseWheel 304 to 311: (dz / 120) ** 3, the SOUND_VALUECHANGE_TICK
+   * msg_ContextMenuEnter_play) and focuses it; a click focuses it. Not for a shown installed job (the edit disabled).
+   */
+  let runsEditEl = $state<HTMLInputElement | null>(null);
+  let wheelPreview: ReturnType<typeof setTimeout> | null = null;
+  function viewWheel(event: WheelEvent): void {
+    if (!startingBlueprint || viewJobID !== null || busy || !runsEditEl) return;
+    if ((event.target as Element | null)?.closest("input, select, textarea, .ind-scroll")) return;
+    event.preventDefault();
+    const notches = Math.max(1, Math.round(Math.abs(event.deltaY) / 100));
+    const step = Math.sign(-event.deltaY) * notches ** 3;
+    if (!step) return;
+    void playUiEvent("msg_ContextMenuEnter_play");
+    runsBlank = false;
+    chosenRuns = Math.min(Math.max(1, chosenRuns + step), maxRuns);
+    runsEditEl.focus();
+    if (wheelPreview !== null) clearTimeout(wheelPreview);
+    wheelPreview = setTimeout(() => { wheelPreview = null; rePreview(); }, 300);
+  }
+  function viewClick(event: MouseEvent): void {
+    if (!startingBlueprint || viewJobID !== null || !runsEditEl) return;
+    const taken = (event.target as Element | null)?.closest("button, input, select, textarea, a, label, [role], [data-job-material], [data-job-outcome]");
+    if (taken && !taken.classList.contains("ind-cv")) return;
+    runsEditEl.focus();
+  }
+  /**
+   * BlueprintCenter.ReconstructGauge / UpdateGaugeValue (189 to 200, 261 to 265): a BlueprintGaugeCircular, radius 64,
+   * line 4, from the job's colour to it at half brightness, its value the job's GetGaugeValue (mixins.py 597 to 601: runs
+   * over maxRuns, 0 where maxRuns is unknown or the hard cap 1000000); its mouse enter / exit ind_circleMouseEnter /
+   * ind_circleMouseExit (399 to 424).
+   */
+  const runsGaugeValue = $derived(!startingBlueprint || !maxRuns || maxRuns >= 1_000_000 ? 0 : Math.min(1, chosenRuns / maxRuns));
   function runsInput(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
     if (input.value === "") { runsBlank = true; return; }
@@ -3215,7 +3250,7 @@
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
          Research - one browser shown at a time; the job's view (Start a job) stays above them -->
-    <div class="ind-cv" class:job={startingBlueprint !== null} class:preview={startingBlueprint !== null && startingBlueprint.itemID === null} style={`--job: ${viewColor}`}>
+    <div class="ind-cv" role="presentation" class:job={startingBlueprint !== null} class:preview={startingBlueprint !== null && startingBlueprint.itemID === null} style={`--job: ${viewColor}`} onwheel={viewWheel} onclick={viewClick}>
       <!-- BaseView.UpdateState: topContLabel is the blueprint's name alone (jobData.blueprint.GetName()); a preview is
            shown in the BlueprintCenter (IsPreview: no blueprint item), not in this line. -->
       <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
@@ -3484,12 +3519,18 @@
             {/if}
           {/if}
           {#if startingBlueprint}
+            <svg class="ind-cv-gauge" width="136" height="136" viewBox="-68 -68 136 136" data-runs-gauge={runsGaugeValue.toFixed(3)} aria-hidden="true"
+              onmouseenter={() => void playUiEvent("ind_circleMouseEnter")} onmouseleave={() => void playUiEvent("ind_circleMouseExit")}>
+              <defs><linearGradient id="ind-runs-gauge-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--job)" /><stop offset="1" stop-color="var(--job)" stop-opacity="0.5" /></linearGradient></defs>
+              <circle class="track" r="62" />
+              <circle class="value" r="62" stroke="url(#ind-runs-gauge-grad)" stroke-dasharray={`${2 * Math.PI * 62 * runsGaugeValue} ${2 * Math.PI * 62}`} transform="rotate(-90)" />
+            </svg>
             <span class="ind-cv-icon" role="img" data-center-blueprint title={typeName(startingBlueprint.typeID)} onmouseenter={() => void playUiEvent("ui_button_soft1_play")} oncontextmenu={(event) => void openCenterBlueprintMenu(event)}><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
             {#if runsRemainingCaption && viewJobID === null}
               <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
             <label class="ind-cv-runs"><small>{industryWord("UI/Industry/JobRuns") || "Job Runs"}</small>
-              <input type="number" min="1" max={maxRuns} value={runsBlank ? "" : chosenRuns} data-runs-blank={runsBlank || undefined} disabled={busy || viewJobID !== null} oninput={runsInput} onchange={rePreview} onblur={runsBlur} /></label>
+              <input type="number" min="1" max={maxRuns} value={runsBlank ? "" : chosenRuns} data-runs-blank={runsBlank || undefined} bind:this={runsEditEl} disabled={busy || viewJobID !== null} oninput={runsInput} onchange={rePreview} onblur={runsBlur} /></label>
             {#if chosenActivity === "copying"}
               <label class="ind-cv-runs percopy"><small>{industryWord("UI/Industry/RunsPerCopy") || "Runs per Copy"}</small>
                 <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} value={perCopyBlank ? "" : chosenLicensedRuns} data-runs-blank={perCopyBlank || undefined} disabled={busy || viewJobID !== null} oninput={perCopyInput} onchange={rePreview} onblur={perCopyBlur} /></label>

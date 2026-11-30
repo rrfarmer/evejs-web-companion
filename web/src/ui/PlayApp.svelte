@@ -6839,6 +6839,10 @@
     background: #141619; opacity: 0.5; -webkit-mask: url(/client-res/ui/texture/classes/industry/center/bgframe.png) center / 100% 100%;
     mask: url(/client-res/ui/texture/classes/industry/center/bgframe.png) center / 100% 100%; }
   .fly-windows :global(.ind-cv-icon) { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; }
+  /* BlueprintGaugeCircular: radius 64, line 4, from the top clockwise, the job's colour fading to half. */
+  .fly-windows :global(.ind-cv-gauge) { position: absolute; left: -68px; top: -68px; overflow: visible; pointer-events: none; }
+  .fly-windows :global(.ind-cv-gauge circle) { fill: none; stroke-width: 4; pointer-events: stroke; }
+  .fly-windows :global(.ind-cv-gauge .track) { stroke: rgba(255, 255, 255, 0.08); }
   /* BlueprintCenter for a preview job (IsPreview): the ErrorFrame, the icon at 0.65, dots and patterns in COLOR_NOTREADY */
   .fly-windows :global(.ind-cv-error) { position: absolute; left: -40px; top: -40px; width: 80px; height: 80px; display: none; pointer-events: none;
     background: #ff4600; -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) repeat;
