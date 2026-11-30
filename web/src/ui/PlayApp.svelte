@@ -303,6 +303,31 @@
   // are; the contracts window draws them into its body. Its close closes the details.
   const CONTRACT_DETAILS_WINDOW = "contractdetails";
   let contractDetailsWin = $state<(WindowRect & { id: string; z: number; minimized: boolean }) | null>(null);
+  // Init 389 to 394: SetMinSize([520, the TOTOP / TOBOTTOM parts' heights + 110, + 160 where the item list can grow
+  // (isResizable)]) - a growing item scroll and the buttons (added after) are not counted; the window is raised to it.
+  let contractDetailsMinH = $state(200);
+  $effect(() => {
+    if (!contractDetailsWin) return;
+    let observer: ResizeObserver | null = null, frame = 0;
+    const measure = (section: HTMLElement) => {
+      const growing = [...section.querySelectorAll<HTMLElement>(".table-wrap:not([data-contract-fixed])")];
+      const buttons = section.querySelector<HTMLElement>("[data-contract-buttons]");
+      const counted = section.scrollHeight - growing.reduce((sum, el) => sum + el.offsetHeight, 0) - (buttons?.offsetHeight ?? 0);
+      const minH = Math.max(200, Math.round(counted + 110 + (growing.length ? 160 : 0)));
+      contractDetailsMinH = minH;
+      const open = contractDetailsWin;
+      if (open && open.h < minH) open.h = Math.min(flightDesktopSize().h, minH);
+    };
+    const find = () => {
+      const section = document.querySelector<HTMLElement>("[data-contract-details-host] > section");
+      if (!section) { frame = requestAnimationFrame(find); return; }
+      untrack(() => measure(section));
+      observer = new ResizeObserver(() => measure(section));
+      observer.observe(section);
+    };
+    find();
+    return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
+  });
   const contractsForDetails = $derived(session?.store.contracts);
   $effect(() => {
     const open = ($contractsForDetails?.detail ?? null) !== null && wins.some((w) => w.id === "contracts");
@@ -5509,7 +5534,7 @@
         onFocus={() => { popup.z = topZ() + 1; activeWinKey = popup.id; }} onClose={() => session?.flow.closeContract()}
         onToggleMinimize={() => { popup.minimized = true; activeWinKey = null; }}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
-        onGeometryCommit={() => keepPlace(popup)} minWidth={520} minHeight={200}>
+        onGeometryCommit={() => keepPlace(popup)} minWidth={520} minHeight={contractDetailsMinH}>
         <div data-contract-details-host style="height: 100%; overflow: auto"></div>
       </DesktopWindow>
     {/if}
