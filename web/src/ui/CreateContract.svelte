@@ -10,7 +10,7 @@
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import { formatTemplate, LIST_DELIMITER, plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, LIST_DELIMITER, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
   import { formatNumeric } from "../bridge/pyNumbers.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -103,7 +103,7 @@
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
-  const word = (key: string, fallback: string, values: Record<string, string | number> = {}): string =>
+  const word = (key: string, fallback: string, values: TemplateArguments = {}): string =>
     plainText(formatTemplate($words.templates[key] ?? "", values, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") || resolvedName($names.resolved, "evelocation", id, "") })) || fallback;
 
   // const.conTypeItemExchange 1, conTypeAuction 2, conTypeCourier 3; the options in BuildPage0's order.
@@ -940,7 +940,9 @@
     const depositAmt = avail === 0 ? Math.trunc(Math.min(Math.max(base * depositPct, minDeposit), 100_000_000)) : 0;
     return { tax, taxAmt, fee, feeAmt, depositPct: avail === 0 ? depositPct : 0, depositAmt, minDeposit, accounting };
   }
-  const percent = (fraction: number) => (fraction * 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  // The fees' percentages are Python floats (ret.salesTax * 100.0 and the like): [numeric] with no places writes a float to two.
+  const percent = (fraction: number) => (fraction * 100).toFixed(2);
+  const asFloat = (value: number) => ({ type: "float", value });
   /** A row's value with a Show Info link in it (BuildPage3: the private assignee's showinfo link, Location by GetShowInfoLink). */
   type ConfirmRow = readonly [string, string, { readonly text: string; readonly subject: InfoSubject }?];
   const confirmRows = $derived.by((): (ConfirmRow | null)[] => {
@@ -967,17 +969,17 @@
     if (avail > 0) {
       rows.push([word(WORD.salesTax, "Sales Tax"), word(WORD.noneParen, "(None)")], [word(WORD.brokersFee, "Broker's Fee"), fmtIsk(10000)], [word(WORD.deposit, "Deposit"), fmtIsk(0)]);
     } else {
-      let taxText = word(WORD.iskPercent, `${fmtIsk(fees.taxAmt)} (${percent(fees.tax)}%)`, { numISK: fmtIsk(fees.taxAmt), percentage: fees.tax * 100 });
+      let taxText = word(WORD.iskPercent, `${fmtIsk(fees.taxAmt)} (${percent(fees.tax)}%)`, { numISK: fmtIsk(fees.taxAmt), percentage: asFloat(fees.tax * 100) });
       // GetFeeTextAndAmounts: a courier pays no sales tax (NoneParen).
       if (type === 3) taxText = word(WORD.noneParen, "(None)");
       if (type === 2) {
         const top = contractFees(c < p ? 10_000_000_000_000 : c, r, expireTime / 1440);
-        taxText = word(WORD.percentOfSales, `${percent(0.01 - fees.accounting * 0.001)}% of the sales price, at most ${iskWithDescription(top.taxAmt)}`, { percent: 100 * (0.01 - fees.accounting * 0.001), formattedISKWithUnits: iskWithDescription(top.taxAmt) });
+        taxText = word(WORD.percentOfSales, `${percent(0.01 - fees.accounting * 0.001)}% of the sales price, at most ${iskWithDescription(top.taxAmt)}`, { percent: asFloat(100 * (0.01 - fees.accounting * 0.001)), formattedISKWithUnits: iskWithDescription(top.taxAmt) });
       }
       const feeText = fees.feeAmt === 10000 ? word(WORD.iskMinimum, `${fmtIsk(fees.feeAmt)} (minimum)`, { numISK: fmtIsk(fees.feeAmt) })
-        : word(WORD.iskPercent, `${fmtIsk(fees.feeAmt)} (${percent(fees.fee)}%)`, { numISK: fmtIsk(fees.feeAmt), percentage: fees.fee * 100 });
+        : word(WORD.iskPercent, `${fmtIsk(fees.feeAmt)} (${percent(fees.fee)}%)`, { numISK: fmtIsk(fees.feeAmt), percentage: asFloat(fees.fee * 100) });
       const depositText = fees.depositAmt === fees.minDeposit ? word(WORD.iskMinimum, `${fmtIsk(fees.depositAmt)} (minimum)`, { numISK: fmtIsk(fees.depositAmt) })
-        : word(WORD.iskPercent, `${fmtIsk(fees.depositAmt)} (${percent(fees.depositPct)}%)`, { numISK: fmtIsk(fees.depositAmt), percentage: fees.depositPct * 100 });
+        : word(WORD.iskPercent, `${fmtIsk(fees.depositAmt)} (${percent(fees.depositPct)}%)`, { numISK: fmtIsk(fees.depositAmt), percentage: asFloat(fees.depositPct * 100) });
       rows.push([word(WORD.salesTax, "Sales Tax"), taxText], [word(WORD.brokersFee, "Broker's Fee"), feeText], [word(WORD.deposit, "Deposit"), depositText]);
     }
     rows.push(null);

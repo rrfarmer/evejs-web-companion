@@ -173,6 +173,13 @@ function isLongValue(value: JsonValue | undefined): boolean {
   return record.type === "long" && typeof record.value === "string" && /^-?\d+$/.test(record.value);
 }
 
+/** A Python float the page gives as {type: "float", value}: written as a float even where it has no fraction (1.0). */
+function isFloatValue(value: JsonValue | undefined): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, JsonValue>;
+  return record.type === "float" && typeof record.value === "number";
+}
+
 /** A number the server sent, however the bridge spelled it; null when it is not one. */
 function numberOf(value: JsonValue | undefined): number | null {
   if (typeof value === "number") {
@@ -186,6 +193,7 @@ function numberOf(value: JsonValue | undefined): number | null {
     if (record.type === "long" && typeof record.value === "string" && /^-?\d+$/.test(record.value)) {
       return Number(record.value);
     }
+    if (record.type === "float" && typeof record.value === "number" && Number.isFinite(record.value)) return record.value;
   }
   return null;
 }
@@ -273,12 +281,13 @@ export function formatInterval(ticks: number): string {
  * "5"). A JavaScript number cannot say which it was, so it is taken for a float; a value given as a long (the wire's
  * {type: "long"}, a Python int) is written as an int (`whole`).
  */
-function formatNumber(value: number, token: TemplateToken, whole = false): string {
+function formatNumber(value: number, token: TemplateToken, whole = false, float = false): string {
   // FormatNumeric with no decimalPlaces writes a float to two places (3698585's localization, through gridcheck: 0.5
   // "0.50", 522.8489 "522.85", 12.0 "12.00") and an int as it is. A number with a fraction is a float; one without
   // cannot be told from an int here and is written as one.
   const said = /^\d+$/.test(token.settings.decimalPlaces ?? "") ? Number(token.settings.decimalPlaces) : null;
-  const places = whole ? null : said ?? (Number.isInteger(value) ? null : 2);
+  // A value given as {type: "float", value} (isFloatValue) is a float even where it has no fraction (1.0).
+  const places = whole ? null : said ?? (float || !Number.isInteger(value) ? 2 : null);
   if (token.modifiers.includes("useGrouping")) {
     return value.toLocaleString("en-US", places === null ? {} : { minimumFractionDigits: places, maximumFractionDigits: places });
   }
@@ -333,7 +342,7 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: For
         ? ""
         : token.property === "distance" && context.writeDistance
           ? context.writeDistance(value, places(3))
-          : isk ?? formatNumber(value, token, isLongValue(given));
+          : isk ?? formatNumber(value, token, isLongValue(given), isFloatValue(given));
       break;
     }
     case "item":
