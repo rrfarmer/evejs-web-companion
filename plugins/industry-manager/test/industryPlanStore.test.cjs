@@ -5,12 +5,15 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
-const { lazyCompanionDb, MIGRATIONS } = require("./companionDb");
-const { createIndustryPlanStore, guardChoices, MAX_RUNS } = require("./industryPlanStore");
+const { lazyIndustryDb, MIGRATIONS, DB_FILENAME } = require("../backend/industryDb.cjs");
+const { createIndustryPlanStore, guardChoices, MAX_RUNS } = require("../backend/industryPlanStore.cjs");
 
 function memoryStore() {
-  const handle = lazyCompanionDb({ filename: ":memory:" });
+  const handle = lazyIndustryDb({ filename: ":memory:" });
   let n = 0;
   let clock = 0;
   const store = createIndustryPlanStore({
@@ -21,13 +24,32 @@ function memoryStore() {
   return { store, handle };
 }
 
-test("the industry_plans table arrives by migration, after pi_plans", () => {
+test("building the store opens nothing", () => {
+  let opened = 0;
+  createIndustryPlanStore({ db: { get: () => { opened += 1; return null; } } });
+  assert.equal(opened, 0);
+});
+
+test("the plugin's own database arrives by migration, with its plans and its handover record", () => {
   const { handle } = memoryStore();
   const db = handle.get();
   assert.equal(db.pragma("user_version", { simple: true }), MIGRATIONS.length);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
-  assert.ok(tables.includes("pi_plans"));
   assert.ok(tables.includes("industry_plans"));
+  assert.ok(tables.includes("industry_handover"));
+  assert.equal(tables.includes("pi_plans"), false, "the companion's other tables are not the plugin's");
+});
+
+test("the file is created in the data directory, on first use only", () => {
+  const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "evejs-industry-db-")), "industry-manager");
+  const handle = lazyIndustryDb({ dataDir });
+  assert.equal(fs.existsSync(path.join(dataDir, DB_FILENAME)), false);
+  try {
+    createIndustryPlanStore({ db: handle }).list();
+    assert.equal(fs.existsSync(path.join(dataDir, DB_FILENAME)), true);
+  } finally {
+    handle.close();
+  }
 });
 
 test("a new plan is intent: product, runs, choices, note, active, revision 1", () => {

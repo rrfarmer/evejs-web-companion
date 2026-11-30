@@ -74,7 +74,6 @@ const { createSeasonalCampaignDefinitions } = require("./seasonalCampaignDefinit
 const botScriptStoreModule = require("./botScriptStore");
 const { lazyCompanionDb } = require("./companionDb");
 const { createPilotRouteSettings } = require("./pilotRouteSettings");
-const { createIndustryPlanStore } = require("./industryPlanStore");
 const industryRecipes = require("./industryRecipes");
 const botHostModule = require("./botHost");
 const { createAccountCache } = require("./accountCache");
@@ -125,22 +124,6 @@ const BOTSCRIPT_STATUS = {
   BOTCATEGORY_LIMIT_REACHED: 409,
   BOTCATEGORY_NOT_FOUND: 404,
 };
-// The same for a saved Industry Manager plan (src/industryPlanStore.js).
-const INDUSTRY_PLAN_STATUS = {
-  INDUSTRY_PLAN_INVALID: 400,
-  INDUSTRY_PLAN_LIMIT_REACHED: 409,
-  INDUSTRY_PLAN_REV_CONFLICT: 409,
-  INDUSTRY_PLAN_NOT_FOUND: 404,
-};
-function sendIndustryPlanError(res, error, next) {
-  const status = error && INDUSTRY_PLAN_STATUS[error.code];
-  if (status) {
-    res.status(status).json({ ok: false, error: error.code, message: error.message });
-    return;
-  }
-  next(error);
-}
-
 function sendBotScriptError(res, error, next) {
   const status = error && BOTSCRIPT_STATUS[error.code];
   if (status) {
@@ -425,10 +408,6 @@ const botScripts =
 const pilotRouteSettings = options.pilotRouteSettings || createPilotRouteSettings({
   filePath: options.eveStore ? null : path.join(config.dataDir, "pilot-route-settings.json"),
 });
-// Saved Industry Manager plans (R109), in the same file. A second lazy handle
-// is a second connection to it, which WAL and the busy timeout are there for.
-const industryPlans =
-  options.industryPlanStore || createIndustryPlanStore({ db: lazyCompanionDb({ dataDir: config.dataDir }) });
 // Persistent-session handles (goal R2): webSessionID -> the opaque
 // bridgeSessionID the gateway minted, held server-side only. The browser
 // never sees the handle; it just gets its character/station state back.
@@ -532,10 +511,11 @@ const pluginHost = options.pluginHost || createPluginHost({
   runEvents: botHost.pluginRunEvents,
   activateWebStack: true,
   handoffs: {
-    // ⚠ TRANSITIONAL, AND THE ONE PLACE CORE NAMES A PLUGIN. The PI Manager's
-    // saved plans lived in this database before it was a plugin; they are handed
-    // to its backend once, raw, and it keeps them from then on. The tables stay
-    // here untouched. Remove this once every deployment has run it.
+    // ⚠ TRANSITIONAL, AND THE ONLY PLACE CORE NAMES A PLUGIN. The PI Manager's
+    // and the Industry Manager's saved plans lived in this database before they
+    // were plugins; they are handed to each backend once, raw, and it keeps them
+    // from then on. The tables stay here untouched. Remove an entry once every
+    // deployment has run it.
     "pi-manager": () => {
       const db = lazyCompanionDb({ dataDir: config.dataDir });
       try {
@@ -543,6 +523,14 @@ const pluginHost = options.pluginHost || createPluginHost({
           plans: db.get().prepare("SELECT * FROM pi_plans").all(),
           expansions: db.get().prepare("SELECT * FROM pi_expansion_plans").all(),
         };
+      } finally {
+        db.close();
+      }
+    },
+    "industry-manager": () => {
+      const db = lazyCompanionDb({ dataDir: config.dataDir });
+      try {
+        return { plans: db.get().prepare("SELECT * FROM industry_plans").all() };
       } finally {
         db.close();
       }
@@ -15346,36 +15334,9 @@ app.get("/api/pi/planets-near", requireAuth, (req, res, next) => {
   }
 });
 
-// R109 slice 3 -- saved Industry Manager plans. Same four routes as PI plans.
-app.get("/api/industry/plans", requireAuth, (req, res, next) => {
-  try {
-    res.json({ ok: true, plans: industryPlans.list() });
-  } catch (error) {
-    sendIndustryPlanError(res, error, next);
-  }
-});
-app.post("/api/industry/plans", requireAuth, (req, res, next) => {
-  try {
-    res.json({ ok: true, plan: industryPlans.create(req.body || {}) });
-  } catch (error) {
-    sendIndustryPlanError(res, error, next);
-  }
-});
-app.post("/api/industry/plans/:planID", requireAuth, (req, res, next) => {
-  try {
-    const { baseRev, ...fields } = req.body || {};
-    res.json({ ok: true, plan: industryPlans.update(req.params.planID, fields, baseRev) });
-  } catch (error) {
-    sendIndustryPlanError(res, error, next);
-  }
-});
-app.post("/api/industry/plans/:planID/delete", requireAuth, (req, res, next) => {
-  try {
-    res.json({ ok: true, removed: industryPlans.remove(req.params.planID) });
-  } catch (error) {
-    sendIndustryPlanError(res, error, next);
-  }
-});
+// Saved Industry Manager plans are the Industry Manager plugin's now, answered by
+// its own backend (plugins/industry-manager/backend.ts) under
+// /api/plugins/industry-manager/.
 
 app.get("/api/industry/blueprints/search", requireAuth, async (req, res, next) => {
   try {
