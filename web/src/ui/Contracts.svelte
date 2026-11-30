@@ -186,7 +186,7 @@
     "UI/Contracts/ContractsWindow/Finished", "UI/Contracts/Auction", "UI/Contracts/ContractsWindow/ItemExchange",
     "UI/Contracts/ContractsWindow/Courier", "UI/Common/All", "UI/Common/Contract", "UI/Common/Type", "UI/Common/From", "UI/Common/To",
     "UI/Contracts/ContractsWindow/DateIssued", "UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsWindow/DateAccepted",
-    "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractsWindow/NoContractsFound",
+    "UI/Contracts/ContractsWindow/DateCompleted", "UI/Contracts/ContractEntry/NoContractsFound", "UI/Contracts/ContractsWindow/FetchingData", "UI/Contracts/ContractsWindow/InfoByIssuer",
     "UI/Journal/JournalWindow/Contracts/RequiresAttentionFilter", "UI/Journal/JournalWindow/Contracts/Overdue", "UI/Contracts/Util/ContractExpired",
     "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore", "UI/Contracts/ContractsSearch/comboAll", "UI/Contracts/ContractsSearch/comboSellContracts",
     "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
@@ -1397,17 +1397,25 @@
       : myStatus === "inProgress" ? [["UI/Contracts/ContractsWindow/DateAccepted", "Date Accepted"], ["UI/Contracts/ContractsWindow/TimeLeft", "Time Left"]]
       : myStatus === "attention" ? [["UI/Contracts/ContractsWindow/Status", "Status"], ["UI/Contracts/ContractsWindow/TimeLeft", "Time Left"]]
       : [["UI/Contracts/ContractsWindow/Status", "Status"], ["UI/Contracts/ContractsWindow/DateCompleted", "Date Completed"]];
-    return ([["UI/Common/Contract", "Contract"], ["UI/Common/Type", "Type"], ["UI/Common/From", "From"], ["UI/Common/To", "To"], ...tail] as [string, string][])
+    // _GetScrollHeaders ends with InfoByIssuer: _GetListEntry's last column is the contract's title.
+    return ([["UI/Common/Contract", "Contract"], ["UI/Common/Type", "Type"], ["UI/Common/From", "From"], ["UI/Common/To", "To"], ...tail,
+      ["UI/Contracts/ContractsWindow/InfoByIssuer", "Info by Issuer"]] as [string, string][])
       .map(([label, own]) => ({ label, text: titleWord(label) || own }));
   });
+  /** _GetListEntry's outstanding Date Issued: '-' for an auction another pilot issued, else FmtDate 'ss'. */
+  function myIssuedText(row: ContractRow): string {
+    return row.type === 2 && row.issuerID !== ($station.online?.characterID ?? -1) ? "-" : dateText(row.dateIssued);
+  }
+  /** _GetListEntry's in-progress Time Left: dateAccepted + DAY x numDays, not the expiry. */
+  const myInProgressDue = (row: ContractRow): bigint | null => row.dateAccepted == null ? null : row.dateAccepted + 864000000000n * BigInt(row.numDays ?? 0);
   function myCellTexts(row: ContractRow): string[] {
     const to = (row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)";
     const head = [plainText(contractTitle(row, row.items ?? [], titleWord)), contractTypeLabel(row.type), ownerName(row.forCorp ? row.issuerCorpID : row.issuerID), to];
-    const tail = myStatus === "outstanding" ? [dateText(row.dateIssued), timeLeft(row.dateExpired)]
-      : myStatus === "inProgress" ? [dateText(row.dateAccepted), timeLeft(row.dateExpired)]
+    const tail = myStatus === "outstanding" ? [myIssuedText(row), timeLeft(row.dateExpired)]
+      : myStatus === "inProgress" ? [dateText(row.dateAccepted), timeLeft(myInProgressDue(row))]
       : myStatus === "attention" ? [contractStatusLabel(row.status), attentionTimeLeft(row)]
       : [contractStatusLabel(row.status), dateText(row.dateCompleted)];
-    return [...head, ...tail];
+    return [...head, ...tail, row.title ?? ""];
   }
   function myTimeLeftValue(row: ContractRow): number {
     const now = BigInt(Math.round(Date.now() + 11644473600000)) * 10000n;
@@ -3262,13 +3270,15 @@
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
-              {#if myStatus === "outstanding"}<td>{dateText(row.dateIssued)}</td><td>{timeLeft(row.dateExpired)}</td>
-              {:else if myStatus === "inProgress"}<td>{dateText(row.dateAccepted)}</td><td>{timeLeft(row.dateExpired)}</td>
+              {#if myStatus === "outstanding"}<td>{myIssuedText(row)}</td><td>{timeLeft(row.dateExpired)}</td>
+              {:else if myStatus === "inProgress"}<td>{dateText(row.dateAccepted)}</td><td>{timeLeft(myInProgressDue(row))}</td>
               {:else if myStatus === "attention"}<td>{contractStatusLabel(row.status)}</td><td data-contract-attention-left style="color: red">{attentionTimeLeft(row)}</td>
               {:else}<td>{contractStatusLabel(row.status)}</td><td>{dateText(row.dateCompleted)}</td>{/if}
+              <td data-contract-my-info>{row.title ?? ""}</td>
             </tr>
           {:else}
-            <tr><td colspan="6" class="con-none">{$contracts.loaded ? titleWord("UI/Contracts/ContractsWindow/NoContractsFound") || "No contracts found" : "Looking up your contracts…"}</td></tr>
+            <!-- DoFetchContracts: FetchingData while it reads, NoContractsFound (ContractEntry's) where none came. -->
+            <tr><td colspan="7" class="con-none">{$contracts.loaded ? titleWord("UI/Contracts/ContractEntry/NoContractsFound") || "No contracts found" : titleWord("UI/Contracts/ContractsWindow/FetchingData") || "Fetching data..."}</td></tr>
           {/each}
         </tbody>
       </table>
