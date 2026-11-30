@@ -3198,8 +3198,18 @@
             {@const picked = startingBlueprint?.itemID != null && selectedBlueprintIDs.has(startingBlueprint.itemID) ? selectedBlueprintIDs.has(b.itemID!) : inView}
             <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} oncontextmenu={(event) => void openBlueprintMenu(event, b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name">{#if rowTech(b.typeID)}{@const bpTech = rowTech(b.typeID)!}<img class="ind-row-tech bp" data-row-tech alt="" title={bpTech.hint} src={clientTexture(bpTech.path)} />{/if}<BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
-              <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
-              <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
+              <!-- BlueprintEntry._AddColumnMETE: ContainerME / ContainerTE (views/containersMETE.py), showBG False, half opacity
+                   at nought; the icon and the "N%" label over the gauge in Details, the gauge alone in List (isCompact). -->
+              <td class="ind-mete-cell"><span class="ind-mete" class:zero={!b.materialEfficiency} data-mete="me" data-mete-value={b.materialEfficiency}>
+                <img class="ic" alt="" src={clientTexture("res:/UI/Texture/Classes/Industry/iconME.png")} width="17" height="17" />
+                <span class="val" class:on={b.materialEfficiency > 0}>{b.materialEfficiency}%</span>
+                <span class="bar"><span style={`width: ${Math.min(100, b.materialEfficiency * 10)}%`}></span></span>
+              </span></td>
+              <td class="ind-mete-cell"><span class="ind-mete" class:zero={!b.timeEfficiency} data-mete="te" data-mete-value={b.timeEfficiency}>
+                <img class="ic" alt="" src={clientTexture("res:/UI/Texture/Classes/Industry/iconTE.png")} width="16" height="16" />
+                <span class="val" class:on={b.timeEfficiency > 0}>{b.timeEfficiency}%</span>
+                <span class="bar"><span style={`width: ${Math.min(100, b.timeEfficiency * 5)}%`}></span></span>
+              </span></td>
               <td>{#if b.original}<img class="ind-inf" alt="∞" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{b.runs}{/if}</td>
               <td class="ind-acts">
                 {#each CLIENT_ACTIVITIES as a (a.id)}

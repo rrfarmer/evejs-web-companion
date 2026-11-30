@@ -6117,6 +6117,20 @@
   .fly-windows :global(.ind-bp-client.ind-listmode .ind-scroll tbody tr) { height: 22px; }
   .fly-windows :global(.ind-jobs-client.ind-listmode .ind-scroll tbody tr) { height: 20px; }
   .fly-windows :global(.ind-listmode .ind-bp-name .bp-icon) { display: none; }
+  /* BaseContainerMETE in a blueprint row (padding 3,2,3,6, showBG False): the icon at 2,3 (opacity 0.6), the value at the
+     right, 4 down (COLOR_FRAME at nought, COLOR_READY above), the 6 px gauge at the bottom over white at 0.05 in
+     COLOR_READY; half opacity at nought; in List (isCompact) the gauge alone. */
+  .fly-windows :global(.ind-mete-cell) { width: 80px; min-width: 80px; }
+  .fly-windows :global(.ind-mete) { position: relative; display: block; height: 28px; margin: 2px 3px 6px; }
+  .fly-windows :global(.ind-mete.zero) { opacity: 0.5; }
+  .fly-windows :global(.ind-mete .ic) { position: absolute; left: 2px; top: 3px; opacity: 0.6; }
+  .fly-windows :global(.ind-mete .val) { position: absolute; right: 2px; top: 4px; font-weight: bold; color: rgb(102, 102, 102); line-height: 1; }
+  .fly-windows :global(.ind-mete .val.on) { color: rgb(51, 114, 182); }
+  .fly-windows :global(.ind-mete .bar) { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255, 255, 255, 0.05); }
+  .fly-windows :global(.ind-mete .bar span) { display: block; height: 100%; background: rgb(51, 114, 182); }
+  .fly-windows :global(.ind-listmode .ind-mete) { height: 6px; margin: 0 3px; }
+  .fly-windows :global(.ind-listmode .ind-mete .ic),
+  .fly-windows :global(.ind-listmode .ind-mete .val) { display: none; }
   /* The tech level icon (AddColumnBlueprintLabel): a Sprite at the cell's top left, 16 px in the icon list and 12 in the
      list; a job row has it in both modes, a blueprint row only in the list. */
   .fly-windows :global(.ind-bp-name) { position: relative; }
