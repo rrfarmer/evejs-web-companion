@@ -206,7 +206,10 @@
   function jobTimeMarkup(job: IndustryJobRow): string {
     const st = shownStatus(job);
     if (st !== "ready" && st !== "running" && st !== "paused") return "-";
-    const left = st === "ready" ? 0 : Math.max(0, Math.floor(secondsUntil(job.endDate, nowMs) ?? 0));
+    return intervalMarkup(st === "ready" ? 0 : Math.max(0, Math.floor(secondsUntil(job.endDate, nowMs) ?? 0)));
+  }
+  function intervalMarkup(seconds: number): string {
+    const left = Math.max(0, Math.floor(seconds));
     const parts = [Math.floor(left / 86400), Math.floor(left / 3600) % 24, Math.floor(left / 60) % 60, left % 60];
     const first = parts.findIndex((part) => part !== 0);
     const color = (i: number) => (first < 0 || i >= first ? "#AAFFFFFF" : "#AA999999");
@@ -3238,7 +3241,7 @@
   onMount(() => { if (retail) flow.requestWords(CHOICE_WORDS); });
   const viewFacility = $derived(chosenFacilityID !== null ? $industry.facilities.find((f) => f.facilityID === chosenFacilityID) ?? null : null);
   const VIEW_WORDS = ["UI/Industry/Outcome", "UI/Industry/ResearchedBlueprint", "UI/Industry/BlueprintCopy", "UI/Industry/NoOutcomeSelected",
-    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/NoInventoryContainersFound", "UI/Inventory/ItemHangar", "UI/Industry/JobDuration", "UI/Industry/JobCost", "UI/Industry/Runs",
+    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/NoInventoryContainersFound", "UI/Inventory/ItemHangar", "UI/Industry/JobDuration", "UI/Industry/TimeLeft", TIME_INTERVAL, TIME_INTERVAL_DAYS, "UI/Industry/JobCost", "UI/Industry/Runs",
     "UI/Industry/NoBlueprintSelectedCaption", "UI/Industry/NoInputItemsRequired", "UI/Industry/JobActive",
     "/Carbon/UI/Common/Formatting/FmtThousandShort", "/Carbon/UI/Common/Formatting/FmtMillionShort", "/Carbon/UI/Common/Formatting/FmtBillionShort",
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
@@ -3486,7 +3489,11 @@
           <div class="ind-cv-box outloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "output")}>{@render boxOpenButton("output")}<small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
             {@render placeCombo("output", chosenOutputPlace)}</div>
           <div class="ind-cv-labels">
-            <div role="group" data-job-duration onmouseenter={openTimeTip} onmouseleave={() => (timeTip = null)}><small>{industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{startingBlueprint ? formatDuration(duration) : ""}</span></div>
+            <!-- TimeContainer (OutputCont.py 109 to 161): UI/Industry/TimeLeft and the time left, read again every 200 ms, for an
+                 installed job; else UI/Industry/JobDuration and the job's time - both GetJobTimeLeftLabel's FormatTimeInterval;
+                 SOUND_BUTTON_HOVER on entering. CostContainer (164 to 252) the same sound; its wallet combo shows only with more
+                 than one account to pay from (the page pays from the pilot's own). -->
+            <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openTimeTip(e); }} onmouseleave={() => (timeTip = null)}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
             {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
               <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip>
                 {#if shownTimeModifiers?.length}
@@ -3507,7 +3514,7 @@
                 {/if}
               </div>
             {/if}
-            <div role="group" data-job-cost onmouseenter={openCostTip} onmouseleave={() => (costTip = null)}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openCostTip(e); }} onmouseleave={() => (costTip = null)}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
             {#if costTip && costLines.length}
               <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip>
                 {#each costLines as line, at (at)}
