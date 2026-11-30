@@ -896,21 +896,7 @@
     setAdvanced(true);
     if (submit) search(typeID);
   }
-  async function pickItem() {
-    const text = itemText.trim();
-    if (!text) return;
-    resetItemLookup();
-    const sequence = itemLookupSequence;
-    itemLookupBusy = true;
-    try {
-      const found = await flow.marketTypeMatches(text, { categoryID: advanced ? categoryID : null, groupID: advanced && groupID > 0 ? groupID : null });
-      if (sequence === itemLookupSequence) itemChoices = found.matches;
-    } catch (cause) {
-      if (sequence === itemLookupSequence) error = cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      if (sequence === itemLookupSequence) itemLookupBusy = false;
-    }
-  }
+
   // A dropped type whose name is not read yet: the field takes it as it arrives.
   let droppedType = $state<number | null>(null);
   $effect(() => {
@@ -3301,7 +3287,8 @@
                 if (event.dataTransfer?.types.some(type => type === DRAG_MIME || type === MARKET_ITEM_DRAG_MIME)) event.preventDefault();
               }}
               ondrop={dropItem} />
-            <button type="button" disabled={!itemText.trim() || itemLookupBusy || searching} onclick={() => void pickItem()}>Pick Item</button>
+            <!-- ConstructTypeNameEdit (543 to 546): the field alone with its clear button (here the search input's own); the
+                 type list comes from Search with Exact Type Match (SelectItemTypeDlg), no button of its own. -->
           </div>
           {#if itemChoices}
             <!-- contractutils.SelectItemTypeDlg (123 to 139): a ListWnd captioned SelectItemType of every matching type, each row
