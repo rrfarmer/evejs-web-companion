@@ -83,7 +83,8 @@
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
-  import { DRAG_MIME, decodeDrag, carriesOurPayload } from "./dragDrop.ts";
+  import { DRAG_MIME, decodeDrag, carriesOurPayload, encodeDrag } from "./dragDrop.ts";
+  import { startItemLinksDrag } from "./linkFollowers.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
@@ -1978,6 +1979,22 @@
     event.dataTransfer.setData("text/plain", text);
     event.dataTransfer.effectAllowed = "copy";
   }
+  /**
+   * BlueprintEntry.GetDragData (blueprintEntry.py 253 to 259): each selected row's bpData.GetDragData (industry mixins
+   * 231 to 243) - the blueprint item itself (an InvItem node) where it is within range (IsWithinRange: at the station or
+   * structure docked at), else a GenericDraggableForTypeID node of its type and item. The page gives every one's link
+   * (the link drag a chat or note takes) and, where they are all within range, the inventory's item drag from their
+   * place. Job rows drag nothing (JobEntry has no GetDragData).
+   */
+  function dragBlueprints(event: DragEvent, blueprint: IndustryBlueprintRow): void {
+    if (!event.dataTransfer || blueprint.itemID === null) return;
+    const rows = selectedBlueprintIDs.has(blueprint.itemID) ? shownBlueprints.filter((b) => b.itemID !== null && selectedBlueprintIDs.has(b.itemID)) : [blueprint];
+    startItemLinksDrag(event, rows.map((b) => ({ url: `showinfo:${b.typeID}//${b.itemID}`, text: typeName(b.typeID) })));
+    if (!(blueprint.itemID !== null && rows.every((b) => b.facilityID !== null && b.facilityID === dockedFacilityID && b.locationID === blueprint.locationID))) return;
+    const from = blueprint.locationID === dockedFacilityID ? { kind: "hangar" as const } : { kind: "container" as const, itemID: blueprint.locationID };
+    event.dataTransfer.setData(DRAG_MIME, encodeDrag({ kind: "inventoryItem", itemID: blueprint.itemID, typeID: blueprint.typeID, itemIDs: rows.map((b) => b.itemID!), from }));
+    event.dataTransfer.effectAllowed = "copyMove";
+  }
   function openFacilityMenu(event: MouseEvent, facilityID: number): void {
     event.preventDefault();
     jobMenu.open(event.clientX, event.clientY, facilityPlaceMenu(facilityID));
@@ -3711,7 +3728,7 @@
                  button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
             {@const picked = startingBlueprint?.itemID != null && selectedBlueprintIDs.has(startingBlueprint.itemID) ? selectedBlueprintIDs.has(b.itemID!) : inView}
-            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} oncontextmenu={(event) => void openBlueprintMenu(event, b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
+            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} draggable="true" ondragstart={(event) => dragBlueprints(event, b)} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} oncontextmenu={(event) => void openBlueprintMenu(event, b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name">{#if rowTech(b.typeID)}{@const bpTech = rowTech(b.typeID)!}<img class="ind-row-tech bp" data-row-tech alt="" title={bpTech.hint} src={clientTexture(bpTech.path)} />{/if}<BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <!-- BlueprintEntry._AddColumnMETE: ContainerME / ContainerTE (views/containersMETE.py), showBG False, half opacity
                    at nought; the icon and the "N%" label over the gauge in Details, the gauge alone in List (isCompact). -->
