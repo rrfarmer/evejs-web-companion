@@ -672,7 +672,7 @@
       // BuildPage3_AddCourierOptions: Reward, Collateral, Destination, Days To Complete, Volume (NumericVolume), Items.
       const v = chosenVolume > 0 && chosenVolume < 1 ? chosenVolume.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 });
       rows.push([word(WORD.reward, "Reward"), iskWithDescription(r)], [word(WORD.collateral, "Collateral"), iskWithDescription(c)],
-        [word(WORD.destination, "Destination"), endStation?.name ?? ""], [word(WORD.daysToComplete, "Days To Complete"), String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)))],
+        endStation ? [word(WORD.destination, "Destination"), endStation.name, { text: endStation.name, subject: { kind: "spaceObject", itemID: endStation.id, typeID: null } }] : [word(WORD.destination, "Destination"), ""], [word(WORD.daysToComplete, "Days To Complete"), String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)))],
         [word(WORD.itemVolume, "Volume"), word(WORD.numericVolume, `${v} m³`, { volume: v })], [word(WORD.items, "Items"), forSale]);
     }
     return rows;
