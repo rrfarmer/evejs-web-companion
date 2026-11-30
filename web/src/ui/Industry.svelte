@@ -2196,12 +2196,30 @@
     // industry/material.py 91 (MISSING_MATERIAL where a material's place holds less than the job takes), worded as
     // industryCommon 89 to 90.
     ["UI/Industry/Errors/MissingMaterial", "You are missing materials required for this job."],
+    // industry/job.py _get_errors 512 to 513, 549 to 550 and 569 to 570: no facility, a facility not the blueprint's, and
+    // the job's total cost above the paying account's balance (the pilot's wallet here; not a corporation's division).
+    ["UI/Industry/Errors/MissingFacility", "No facility is selected."],
+    ["UI/Industry/Errors/BlueprintWrongFacility", "The blueprint is not in this facility."],
+    ["UI/Industry/Errors/AccountFunds", "You cannot afford this job."],
   ];
+  // The job's accounts, as industrySvc gives the client's job (job.py 565 to 570 reads accounts[account] against
+  // total_cost): the pilot's wealth, read again for each new job the view shows.
+  let cashHeld = $state<number | null>(null);
+  let cashReadFor: BlueprintDraft | null = null;
+  $effect(() => {
+    const draft = startingBlueprint;
+    if (draft === null || viewJobID !== null || draft === cashReadFor) return;
+    cashReadFor = draft;
+    void flow.pilotWealth().then((value) => { if (cashReadFor === draft) cashHeld = value; }).catch(() => {});
+  });
   onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
   const shownMissingSkills = $derived(timePreview ? efficiencyQuote?.missingSkills ?? null : reckonedMissingSkills);
   const runTooLong = $derived(!!startingBlueprint && chosenRuns > 0 && duration - duration / chosenRuns > MAX_RUN_LENGTH);
   const jobErrors = $derived([!!startingBlueprint && (shownMissingSkills?.length ?? 0) > 0, slotsFull, facilityTooFar, facilityLacksActivity, runTooLong,
-    !!startingBlueprint && viewJobID === null && materialLines.some((m) => m.short)]
+    !!startingBlueprint && viewJobID === null && materialLines.some((m) => m.short),
+    !!startingBlueprint && viewJobID === null && startingBlueprint.itemID !== null && chosenFacilityID === null,
+    !!startingBlueprint && viewJobID === null && startingBlueprint.itemID !== null && chosenFacilityID !== null && startingBlueprint.facilityID !== null && startingBlueprint.facilityID !== chosenFacilityID,
+    !!startingBlueprint && viewJobID === null && reckonedCost != null && cashHeld !== null && cashHeld < reckonedCost.total]
     .flatMap((on, at) => (on ? [JOB_ERROR_WORDS[at]!] : [])));
   let submitTip = $state<{ top: number; left: number } | null>(null);
   function openSubmitTip(event: MouseEvent): void {
