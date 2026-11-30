@@ -3812,6 +3812,13 @@ export interface AppFlow {
    * issuer is ignored), OnContractCompleted, OnContractRejected, OnContractFailed, OnContractOutbid and OnContractBuyout,
    * each its label (ContractMessage*), when it came, and the contract read again (GetContract) for its title and link.
    */
+  /**
+   * contracts.NeocomBlink (contracts.py 191 to 207): contractProxy.GetLoginInfo's assignedToMe (contractID, issuerID),
+   * needsAttention (contractID and its second column) and how many are in progress.
+   */
+  contractLoginInfo(): Promise<{ readonly assignedToMe: readonly { readonly contractID: number; readonly issuerID: number }[]; readonly needsAttention: readonly { readonly contractID: number; readonly second: number }[]; readonly inProgress: number }>;
+  /** OnContractAccepted (contracts.py 244): the contract a pilot took on (DispatchAcceptedNotication), and how many have come. */
+  readonly contractAccepted: ReadableSignal<{ readonly contractID: number; readonly n: number } | null>;
   readonly contractMessages: ReadableSignal<readonly { readonly label: string; readonly atMs: number; readonly contract: ContractRow; readonly items: readonly ContractItemRow[] }[]>;
   /** The owners' logos read, once. */
   loadOwnerLogos(): void;
@@ -8384,6 +8391,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const label = method ? CONTRACT_MESSAGE_LABELS[method] : undefined;
       const contractID = Number(unwrapLong(args[0] as JsonValue) ?? args[0]);
       if (method && label && Number.isSafeInteger(contractID) && contractID > 0) void noteContractMessage(method, label, contractID, receivedAtMs);
+      if (method === "OnContractAccepted" && Number.isSafeInteger(contractID) && contractID > 0) {
+        contractAcceptedSignal.set({ contractID, n: (contractAcceptedSignal.get()?.n ?? 0) + 1 });
+      }
     }
     if (method === "OnCorporationApplicationChanged" && Number(args[1]) === onlineCharacterID()) {
       corporationApplicationsChangedSignal.set(corporationApplicationsChangedSignal.get() + 1);
@@ -27407,6 +27417,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     OnContractOutbid: "UI/Contracts/ContractsService/ContractMessageOutbid", OnContractBuyout: "UI/Contracts/ContractsService/ContractMessageBuyout",
   };
   const contractMessagesSignal = createSignal<readonly { readonly label: string; readonly atMs: number; readonly contract: ContractRow; readonly items: readonly ContractItemRow[] }[]>([]);
+  const contractAcceptedSignal = createSignal<{ readonly contractID: number; readonly n: number } | null>(null);
+  async function contractLoginInfo(): Promise<{ readonly assignedToMe: readonly { readonly contractID: number; readonly issuerID: number }[]; readonly needsAttention: readonly { readonly contractID: number; readonly second: number }[]; readonly inProgress: number }> {
+    const info = await bridgeAsk("contractProxy", "GetLoginInfo", []);
+    const num = (v: JsonValue | undefined) => Number(unwrapLong(v as JsonValue) ?? v ?? 0) || 0;
+    const rows = (key: string) => readRowsetRows(readKeyVal(info, key));
+    const secondColumn = (row: Readonly<Record<string, JsonValue>>) => { const keys = Object.keys(row); return keys.length > 1 ? num(row[keys[1]!]) : 0; };
+    return {
+      assignedToMe: rows("assignedToMe").map((row) => ({ contractID: num(row.contractID), issuerID: num(row.issuerID) })).filter((r) => r.contractID > 0),
+      needsAttention: rows("needsAttention").map((row) => ({ contractID: num(row.contractID), second: secondColumn(row) })).filter((r) => r.contractID > 0),
+      inProgress: rows("inProgress").length,
+    };
+  }
   async function noteContractMessage(method: string, label: string, contractID: number, atMs: number): Promise<void> {
     const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions).catch(() => null) as JsonValue);
     if (!detail) return;
@@ -44140,6 +44162,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadCorporationFactions,
     ownerLogos: readonlySignal(ownerLogosSignal),
     contractMessages: readonlySignal(contractMessagesSignal),
+    contractAccepted: readonlySignal(contractAcceptedSignal),
+    contractLoginInfo,
     corpLogoLibrary: readonlySignal(corpLogoLibrarySignal),
     imageServer: readonlySignal(imageServerSignal),
     loadImageServer,

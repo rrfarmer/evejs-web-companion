@@ -1616,6 +1616,58 @@
       else view?.neocomBlink("contracts", hint);
     });
   });
+  // OnContractAccepted (contracts.py 244 to 247): DispatchAcceptedNotication - notificationTypeContractAccepted 1008,
+  // ContractAcceptedFormatter: subject UI/Contracts/ContractsWindow/Contracts, subtext Notifications/NotificationNames/ContractAccepted.
+  $effect(() => {
+    const current = session;
+    if (!current) return;
+    const accepted = current.flow.contractAccepted;
+    let seen = accepted.get()?.n ?? 0;
+    current.flow.requestWords(["Notifications/NotificationNames/ContractAccepted"]);
+    return accepted.subscribe((a) => {
+      if (!a || a.n === seen) return;
+      seen = a.n;
+      const t = current.store.words.get().templates;
+      const say = (label: string, own: string) => (typeof t[label] === "string" ? plainText(String(t[label])) : "") || own;
+      raiseClientNotification({ typeID: 1008, title: say("UI/Contracts/ContractsWindow/Contracts", "Contracts"), detail: say("Notifications/NotificationNames/ContractAccepted", "Contract accepted"), tab: "contracts" });
+    });
+  });
+  // contracts.OnNotificationUiReady -> NeocomBlink (191 to 207), once a pilot is in: GetLoginInfo's assignedToMe whose
+  // issuer is not ignored raise 1006 (ContractAssignedToYou for one, ContractsAssignedToYou otherwise) and its
+  // needsAttention 1007 (ContractNeedsAttentionFormatter: ContractNeedsAttention for one, ContractsNeedAttention otherwise).
+  const contractLoginDone = new Set<number>();
+  $effect(() => {
+    const current = session;
+    if (!current || stage !== "game") return;
+    return current.store.station.subscribe((st) => {
+      const characterID = st.online?.characterID ?? null;
+      if (!characterID || contractLoginDone.has(characterID)) return;
+      contractLoginDone.add(characterID);
+      contractLoginPass(current);
+    });
+  });
+  function contractLoginPass(current: NonNullable<typeof session>): void {
+    const labels = ["UI/Contracts/ContractsWindow/Contracts", "UI/Contracts/ContractsWindow/ContractAssignedToYou", "UI/Contracts/ContractsService/ContractsAssignedToYou",
+      "UI/Contracts/ContractsWindow/ContractNeedsAttention", "UI/Contracts/ContractsService/ContractsNeedAttention"];
+    current.flow.requestWords(labels);
+    void current.flow.contractLoginInfo().then((info) => {
+      let ignored: unknown = [];
+      try { ignored = JSON.parse(localStorage.getItem(`evejs.user.${current.store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
+      const ignore = new Set(Array.isArray(ignored) ? ignored : []);
+      const assigned = info.assignedToMe.filter((c) => !ignore.has(c.issuerID)).length;
+      const t = current.store.words.get().templates;
+      const say = (label: string, own: string, args: Record<string, number> = {}) =>
+        (typeof t[label] === "string" ? plainText(formatTemplate(String(t[label]), args, { nameOf: () => "" })) : "") || own;
+      const title = say("UI/Contracts/ContractsWindow/Contracts", "Contracts");
+      if (assigned > 0) raiseClientNotification({ typeID: 1006, title, tab: "contracts", detail: assigned === 1
+        ? say("UI/Contracts/ContractsWindow/ContractAssignedToYou", "A contract has been assigned to you")
+        : say("UI/Contracts/ContractsService/ContractsAssignedToYou", `${assigned} contracts have been assigned to you`, { numContracts: assigned }) });
+      const attention = info.needsAttention.length;
+      if (attention > 0) raiseClientNotification({ typeID: 1007, title, tab: "contracts", detail: attention === 1
+        ? say("UI/Contracts/ContractsWindow/ContractNeedsAttention", "A contract needs attention")
+        : say("UI/Contracts/ContractsService/ContractsNeedAttention", `${attention} contracts need attention`, { numContracts: attention }) });
+    }).catch(() => {});
+  }
   $effect(() => {
     const current = session;
     if (!current) return;
