@@ -1718,7 +1718,9 @@
    * MoreWithTrailing at two or more, ItemsRequiredWithItemList and its items, and OpenForItems where either list has two.
    * Not here: the one item's dynamic attributes and blueprint info (AddDynamicItemAttributes / AddBlueprintInfo).
    */
-  const SEARCH_TIP_WORDS = ["UI/Contracts/ContractsService/BoldGenericLabel", "UI/Contracts/ContractEntry/ContractTypeWithType",
+  // ItemTypeLine formats {item} as the type's name: the listed types' names are asked for as the list opens.
+  $effect(() => { if (itemChoices?.length) flow.requestNames(itemChoices.map((choice) => ({ kind: "type" as const, id: choice.typeID }))); });
+  const SEARCH_TIP_WORDS = ["UI/Contracts/Util/SelectItemType", "UI/Contracts/Util/ItemTypeLine", "UI/Contracts/ContractsService/BoldGenericLabel", "UI/Contracts/ContractEntry/ContractTypeWithType",
     "UI/Contracts/ContractEntry/ContractLocation", "UI/Contracts/ContractEntry/PrivateProperty", "UI/Contracts/ContractEntry/DropOffStation",
     "UI/Contracts/ContractEntry/IssuerWithName", "UI/Contracts/ContractEntry/IssuerDescriptionWithDescription", "UI/Contracts/ContractEntry/ItemsWithItemList",
     "UI/Contracts/ContractEntry/ItemsRequiredWithItemList", "UI/Common/MoreWithTrailing", "UI/Contracts/ContractEntry/OpenForItems",
@@ -3288,13 +3290,15 @@
             <button type="button" disabled={!itemText.trim() || itemLookupBusy || searching} onclick={() => void pickItem()}>Pick Item</button>
           </div>
           {#if itemChoices}
-            <div class="con-place-choices" aria-label="Select Item Type">
-              {#each itemChoices.slice(0, 50) as choice (choice.typeID)}
-                <button type="button" onclick={() => chooseItem(choice.typeID, choice.name)}>{choice.name}{choice.category ? ` (${choice.category})` : ""}</button>
+            <!-- contractutils.SelectItemTypeDlg (123 to 139): a ListWnd captioned SelectItemType of every matching type, each row
+                 ItemTypeLine (item, categoryName). -->
+            <div class="con-place-choices" role="listbox" aria-label={listWord("UI/Contracts/Util/SelectItemType", "Select Item Type")} data-select-item-type>
+              <p><b>{listWord("UI/Contracts/Util/SelectItemType", "Select Item Type")}</b></p>
+              {#each itemChoices as choice (choice.typeID)}
+                <button type="button" onclick={() => chooseItem(choice.typeID, choice.name)}>{listWord("UI/Contracts/Util/ItemTypeLine", `${choice.name}${choice.category ? ` (${choice.category})` : ""}`, { item: choice.typeID, categoryName: choice.category })}</button>
               {:else}
                 <p role="status">No matching item types.</p>
               {/each}
-              {#if itemChoices.length > 50}<p role="status">Refine the item name to see more matches.</p>{/if}
             </div>
           {/if}
         {/if}
