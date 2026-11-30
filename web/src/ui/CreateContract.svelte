@@ -244,6 +244,24 @@
   });
   const chosenItems = $derived(shownItems.filter((item) => chosen.has(item.itemID)));
   const chosenVolume = $derived(chosenItems.reduce((sum, item) => sum + (item.volume ?? 0), 0));
+  /**
+   * WriteSelectItems' row label '%s<t>%s<t>%s<t>%s' % (name, stacksize, volume, itemName): the stack size as a bare
+   * integer and GetItemVolume's float as Python 2 str() gives it ('%.12g', '.0' added to a whole number).
+   */
+  function pyFloatText(value: number): string {
+    if (!Number.isFinite(value)) return Number.isNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+    if (value === 0) return "0.0";
+    const exp = Number(value.toExponential(11).split("e")[1]);
+    let text: string;
+    if (exp < -4 || exp >= 12) {
+      const [mantissa, power] = value.toExponential(11).split("e") as [string, string];
+      const n = Number(power);
+      text = `${mantissa.replace(/\.?0+$/, "")}e${n < 0 ? "-" : "+"}${String(Math.abs(n)).padStart(2, "0")}`;
+    } else {
+      text = value.toFixed(Math.max(0, 11 - exp)).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+    }
+    return /[.e]/.test(text) ? text : `${text}.0`;
+  }
   function itemDetails(item: PickItem): string {
     const isContainer = [12, 340, 448, 649].includes(item.groupID) && item.singleton;
     return item.categoryID === 6 || isContainer ? nameOf("evelocation", item.itemID, "") : "";
@@ -1052,8 +1070,8 @@
             <tr data-create-contract-item={item.itemID} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
               <td><input type="checkbox" checked={chosen.has(item.itemID)} onchange={(event) => toggleItem(item.itemID, event.currentTarget.checked)} /></td>
               <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
-              <td class="num">{item.stacksize.toLocaleString("en-US")}</td>
-              <td class="num">{item.volume === null ? "" : item.volume.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
+              <td class="num">{String(item.stacksize)}</td>
+              <td class="num">{item.volume === null ? "" : pyFloatText(item.volume)}</td>
               <td>{itemDetails(item)}</td>
             </tr>
           {/each}
