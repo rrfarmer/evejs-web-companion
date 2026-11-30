@@ -1429,9 +1429,10 @@
    * contract has a start station and Drop-off Station where its end station is another (contractentry.py 76 to 81), each
    * the station's CelestialMenu as a submenu - here its route entries, as the Industry window's Facility submenu has
    * them (nav/waypoints celestialRouteEntries: Set Destination, Add Waypoint or Remove Waypoint); not the rest of the
-   * station's celestial menu. Ignore From This Issuer for another's contract (addIgnore). Not here: Dismiss / Get Items /
-   * Get Money of the requires-attention view, Forget Contract, the ignore list window (OpenIgnoreList), and several
-   * rows' menu.
+   * station's celestial menu. Ignore From This Issuer for another's contract (addIgnore). Forget Contract where
+   * offerForgetAuction allows it. Dismiss / Get Items / Get Money (contractentry.py 84 to 89) are offered only where the
+   * entry's node has canDismiss / canGetItems / canGetMoney, and no code in this client build sets them - so never.
+   * Several rows' menu is contextMine's.
    */
   const rowMenu = new ContextMenu();
   const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/ForgetContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
