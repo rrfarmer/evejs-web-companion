@@ -2311,9 +2311,20 @@
     materialTip = { typeID: m.typeID, need: m.need, have: m.have, short: m.short, top: Math.round(box.bottom + 4), left: Math.round(box.left) };
     if (materialPrices === null) void flow.cfgAveragePrices().then((prices) => { materialPrices = prices; }).catch(() => {});
   }
+  /**
+   * MaterialTooltipPanel.Reconstruct on the job's on_updated: the tooltip made again as the job changes (its runs by the
+   * wheel or the runs field while the pointer stays on the material) - the material's line as it now is, the one it
+   * opened on where the material has gone.
+   */
+  const materialTipLine = $derived.by(() => {
+    if (!materialTip) return null;
+    const typeID = materialTip.typeID;
+    const now = inputGroups.groups.flatMap((g) => g.lines).find((m) => m.typeID === typeID);
+    return now ? { typeID, need: now.need, have: now.have, short: now.short } : materialTip;
+  });
   const materialTipPrice = $derived.by(() => {
-    if (!materialTip) return "";
-    return iskWithFractions((materialPrices?.get(materialTip.typeID) ?? 0) * materialTip.need);
+    if (!materialTipLine) return "";
+    return iskWithFractions((materialPrices?.get(materialTipLine.typeID) ?? 0) * materialTipLine.need);
   });
   /**
    * outcomeItemContainer.OutcomeItemContainer.LoadIconContTooltipPanel -> industryTooltips.OutcomeTooltipPanel (margin 8,
@@ -3481,9 +3492,10 @@
             </div>
           {/each}
           {#if materialTip}
+            {@const line = materialTipLine ?? materialTip}
             <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${materialTip.top}px`} style:left={`${materialTip.left}px`} data-job-material-tip>
-              <span class="item"><span class="name"><TypeIcon typeID={materialTip.typeID} name={typeName(materialTip.typeID)} />{typeName(materialTip.typeID)}</span>
-                <span class="qty" style:color={materialTip.short && materialTip.have !== null ? "rgb(255, 70, 0)" : "rgb(51, 114, 182)"} data-material-quantity>{materialTip.have !== null ? materialTip.have.toLocaleString("en-US") : "-"} / {materialTip.need.toLocaleString("en-US")}</span></span>
+              <span class="item"><span class="name"><TypeIcon typeID={line.typeID} name={typeName(line.typeID)} />{typeName(line.typeID)}</span>
+                <span class="qty" style:color={line.short && line.have !== null ? "rgb(255, 70, 0)" : "rgb(51, 114, 182)"} data-material-quantity>{line.have !== null ? line.have.toLocaleString("en-US") : "-"} / {line.need.toLocaleString("en-US")}</span></span>
               <span class="gap"></span>
               <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-material-price>{materialTipPrice}</span></span>
             </div>
