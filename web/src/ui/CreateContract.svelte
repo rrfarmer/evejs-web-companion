@@ -5,6 +5,7 @@
   // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
   // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
   // confirmation and CreateContract) are not ported: Next on them is disabled.
+  import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import type { AppFlow } from "../app/flow.ts";
@@ -614,6 +615,41 @@
     reqTypeChoices = null;
     if (reqTypeText.trim()) await parseItemType();
   }
+  /**
+   * The Name field is an isCharCorpOrAllianceField (baseSingleLineEdit.py OndDropCharCorpOrAlliance, SetValueAfterDragging):
+   * a dragged character, corporation or alliance sets the field to its name - the name change ticks Private
+   * (OnChangePrivateName) - and Next searches that name as typed (FinishPage0 does not use the dragged value). Here a
+   * dragged pilot (CHARACTER_DRAG_MIME) or a dropped Show Info link of a character, corporation (type 2) or alliance
+   * (16159).
+   */
+  async function dropOwnerName(event: DragEvent): Promise<void> {
+    const characterID = droppedCharacter(event);
+    let ownerID = characterID ?? 0, ownerName = "";
+    if (!ownerID) {
+      const raw = event.dataTransfer?.getData(LINK_DRAG_TYPE);
+      if (!raw) return;
+      let link: unknown;
+      try { link = JSON.parse(raw); } catch { return; }
+      const one = Array.isArray(link) ? (link.length === 1 ? link[0] : null) : link;
+      const url = one && typeof (one as { url?: unknown }).url === "string" ? (one as { url: string }).url : "";
+      const m = /^showinfo:(\d+)\/\/(\d+)/.exec(url);
+      if (!m) return;
+      const typeID = Number(m[1]), itemID = Number(m[2]);
+      if (!(typeID === 2 || typeID === 16159 || isCharacterOwner(itemID))) return;
+      ownerID = itemID;
+      ownerName = plainText(String((one as { text?: unknown }).text ?? ""));
+    }
+    event.preventDefault();
+    if (!ownerName) {
+      flow.requestNames([{ kind: "owner", id: ownerID }]);
+      for (let wait = 0; wait < 20 && !resolvedName($names.resolved, "owner", ownerID, ""); wait++) await new Promise((done) => setTimeout(done, 100));
+      ownerName = resolvedName($names.resolved, "owner", ownerID, "");
+    }
+    if (!ownerName) return;
+    name = ownerName;
+    choices = null;
+    avail = 1;
+  }
   function openReqItemMenu(event: MouseEvent, typeID: number): void {
     event.preventDefault();
     reqItemMenu.open(event.clientX, event.clientY, [{ label: word(WORD.removeItem, "Remove Item"), run: () => { const next = new Map(reqItems); next.delete(typeID); reqItems = next; } }]);
@@ -895,7 +931,9 @@
       <label><input type="radio" name="cc-avail" data-create-contract-avail="1" checked={avail === 1} onchange={() => { avail = 1; }} />{word(WORD.private, "Private")}</label>
       <label class="cc-indent">{word(WORD.name, "Name")}
         <input type="text" data-create-contract-name style="width: 120px" value={name}
-          oninput={(event) => { name = event.currentTarget.value; choices = null; if (name.trim()) avail = 1; }} /></label>
+          oninput={(event) => { name = event.currentTarget.value; choices = null; if (name.trim()) avail = 1; }}
+          ondragover={(event) => { if (event.dataTransfer?.types.some((t) => t === CHARACTER_DRAG_MIME || t === LINK_DRAG_TYPE)) event.preventDefault(); }}
+          ondrop={(event) => void dropOwnerName(event)} /></label>
       <label class="cc-indent">{word(WORD.searchBy, "Search By")}
         <select style="width: 120px" value={searchBy} onchange={(event) => { searchBy = Number(event.currentTarget.value); localStorage.setItem(searchByKey, String(searchBy)); }}>
           {#each MATCH as [m, own], value (m)}<option {value}>{word(`UI/Search/UniversalSearch/${m}`, own)}</option>{/each}
