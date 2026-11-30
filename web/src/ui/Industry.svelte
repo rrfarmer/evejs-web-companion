@@ -60,6 +60,10 @@
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import { isStation } from "../bridge/placeChanges.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
   import { changeQuickbar } from "./marketQuickbar.ts";
   import { addType } from "../bridge/marketQuickbar.ts";
   import { showInfo } from "./showInfo.ts";
@@ -1404,9 +1408,29 @@
     if (route.setDestination) facilityMenu.push({ label: menuWord("UI/Inflight/SetDestination", "Set Destination"), run: () => flow.setDestination(placeID) });
     if (route.addWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/AddWaypoint", "Add Waypoint"), run: () => flow.addWaypoint(placeID) });
     else if (route.removeWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/RemoveWaypoint", "Remove Waypoint"), run: () => flow.clearWaypoints(placeID) });
+    // CelestialMenu's station entries after a line (read natively, 14291): Save Location... (a station, as the page's
+    // other station menus offer it) then Set Home Station (celestialCheckers.OfferSetHomeStation: docked, a station).
+    const stationPlace = isStation(placeID);
+    const docked = $station.online?.stationID != null || $station.online?.structureID != null;
+    if (stationPlace && facilityTypeID !== null) {
+      facilityMenu.push({ label: menuWord("UI/Inflight/BookmarkLocation", "Save Location…"), run: () => {
+        facilityHomeStationID = null;
+        flow.requestNames([{ kind: "type", id: facilityTypeID }]);
+        facilityBookmark = { itemID: placeID, name: () => facilityName(placeID), typeName: () => typeName(facilityTypeID), askIfKnown: true };
+      } });
+    }
+    if (stationPlace && docked) {
+      facilityMenu.push(null, { label: menuWord("UI/Menusvc/SetHomeStation", "Set Home Station"), run: () => {
+        facilityBookmark = null;
+        facilityHomeStationID = placeID;
+      } });
+    }
     entries.push({ label: menuWord("UI/Industry/Facility", "Facility"), sub: facilityMenu });
     return entries;
   }
+  /** The facility submenu's Save Location... and Set Home Station: the page's shared bookmark and home station windows. */
+  let facilityBookmark = $state<BookmarkPlace | null>(null);
+  let facilityHomeStationID = $state<number | null>(null);
   /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
   function jobsKeydown(event: KeyboardEvent): void {
     if (event.key !== "Enter" || !selectedReadyJobs.length) return;
@@ -3499,6 +3523,15 @@
       {/if}
     {/if}
   </div>
+{/if}
+
+{#if facilityBookmark}
+  <BookmarkWindow {store} {flow} place={facilityBookmark} onDone={() => facilityBookmark = null} />
+{/if}
+{#if facilityHomeStationID !== null}
+  {#key facilityHomeStationID}
+    <HomeStationPanel {store} {flow} targetStationID={facilityHomeStationID} onClose={() => facilityHomeStationID = null} />
+  {/key}
 {/if}
 
 <style>
