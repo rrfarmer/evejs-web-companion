@@ -396,9 +396,12 @@
   let expireTime = $state(1440);
   $effect(() => {
     if (page !== 2) return;
-    if (copiedExpire !== null) { expireTime = copiedExpire; return; }
-    const kept = Number(localStorage.getItem(`${settingPrefix}expiretime_${type}`) ?? 1440);
-    expireTime = EXPIRE_TIMES.includes(kept) ? kept : 1440;
+    // The Expiration / Auction Time combo (an auction's without the last option); a value it does not list - a copied
+    // contract's whole days (0 for one ended within a day), a kept setting - selects its first option, as
+    // Combo._SelectEntry does.
+    const options = type === 2 ? EXPIRE_TIMES.slice(0, -1) : EXPIRE_TIMES;
+    const wanted = copiedExpire ?? Number(localStorage.getItem(`${settingPrefix}expiretime_${type}`) ?? 1440);
+    expireTime = options.includes(wanted) ? wanted : options[0]!;
   });
   const expireOptions = $derived((type === 2 ? EXPIRE_TIMES.slice(0, -1) : EXPIRE_TIMES).map((t) => {
     const weeks = Math.floor(t / 10080), days = Math.floor(t / 1440);
