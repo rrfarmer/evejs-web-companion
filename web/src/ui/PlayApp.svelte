@@ -6099,7 +6099,7 @@
     text-transform: uppercase; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
   .fly-windows :global(.ind-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.85); }
   /* Tab.Blink: the activity indicator marked new (5 s) and the label's glow waved 0 to 1 three times over 1 s each. */
-  .fly-windows :global(.ind-tabs button.ind-tab-blink) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.5); animation: -global-ind-tab-glow 1s ease-in-out 3; }
+  .fly-windows :global(.ind-tabs button.ind-tab-blink) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.5); animation: ind-tab-glow 1s ease-in-out 3; }
   @keyframes -global-ind-tab-glow { 0%, 100% { text-shadow: none; } 50% { text-shadow: 0 0 6px rgba(255, 255, 255, 0.9); } }
   .fly-windows :global(.ind-layout.retail[data-tab="blueprints"] > section:is(.ind-jobs, .ind-facilities)),
   .fly-windows :global(.ind-layout.retail[data-tab="facilities"] > section:is(.ind-jobs, .ind-blueprints)),
@@ -6448,6 +6448,12 @@
   .fly-windows :global(.ind-cv-outcome .pick) { position: absolute; left: 131.5px; top: 69px; width: 64px; height: 64px; background: none; border: 0; cursor: pointer; z-index: 2; }
   .fly-windows :global(.ind-cv-runs.percopy) { top: 134px; }
   .fly-windows :global(.ind-cv-box.preview) { border-color: #ff4600; cursor: pointer; }
+  /* ErrorFrame (views/errorFrame.py): the box's Output/hatchPattern.png sprite inside a 1 px padding, coloured (1.0, 0.275,
+     0.0), its opacity waved between 0.3 and 0.35 over 3 s for as long as it shows. */
+  .fly-windows :global(.ind-cv-box.preview::after) { content: ""; position: absolute; inset: 1px; pointer-events: none; background: rgb(255, 70, 0);
+    -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) center / 100% 100%;
+    animation: ind-error-frame 3s ease-in-out infinite; }
+  @keyframes -global-ind-error-frame { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.35; } }
   .fly-windows :global(.ind-cv-box .x) { position: absolute; right: 46px; top: 2px; font-size: 11px; color: #ff3030; }
   .fly-windows :global(.ind-scroll tr.ind-sel td) { background: rgba(51, 114, 182, 0.3); }
   .fly-windows :global(.ind-fac-client .ind-scroll tbody tr) { cursor: pointer; }

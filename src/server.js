@@ -16687,6 +16687,8 @@ app.get("/api/client-data/type-meta", requireAuth, async (req, res, next) => {
           groupID: whole(type.groupID),
           categoryID: whole(type.effectiveSource ? type.categoryID : groupCategories?.[whole(type.groupID)]),
           ...(whole(type.groupID) === 9 ? { volume: type.volume ?? null, mass: type.mass ?? null } : {}),
+          // cfg.IsCargoContainer's groups (cargo, secure, audit log, freight): the capacity industryCommon.CheckLocationCapacity reads.
+          ...([12, 340, 448, 649].includes(whole(type.groupID)) ? { capacity: type.capacity ?? null } : {}),
         }
         : null;
     }

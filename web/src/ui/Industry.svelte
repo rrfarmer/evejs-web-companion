@@ -3042,6 +3042,27 @@
     if (place.itemID === chosenFacilityID) return industryWord("UI/Inventory/ItemHangar") || "Item hangar";
     return resolvedName($names.resolved, "evelocation", place.itemID, "") || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
   }
+  /**
+   * industryCommon.CheckLocationCapacity (421 to 427): a cargo container (cfg.IsCargoContainer) whose capacity is less
+   * than the output's volume (each product's GetTypeVolume at its quantity, rounded to 2 places) cannot be the output
+   * location - InventoryOutputContainer passes it over, and MatchLocation's checkCapacity too.
+   */
+  let placeCapacities = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  $effect(() => {
+    const typeIDs = [...new Set(facilityPlaces.filter((p) => p.itemID !== chosenFacilityID).map((p) => p.typeID))];
+    if (!typeIDs.length) { placeCapacities = new Map(); return; }
+    let current = true;
+    void flow.typeFacts(typeIDs).then((facts) => {
+      if (!current || !facts) return;
+      placeCapacities = new Map(typeIDs.map((id) => [id, facts.get(id)?.capacity ?? null]));
+    }).catch(() => {});
+    return () => { current = false; };
+  });
+  const outputVolume = $derived(outcomeVolume?.volume != null ? Math.round(outcomeVolume.volume * outcomeQuantity * 100) / 100 : null);
+  function holdsOutput(place: FacilityPlace): boolean {
+    const capacity = placeCapacities.get(place.typeID);
+    return capacity == null || outputVolume === null || outputVolume <= capacity;
+  }
   const placeOptions = $derived([...facilityPlaces].map((place) => ({ place, key: `${place.itemID}:${place.flagID}`, container: place.itemID !== chosenFacilityID, name: placeName(place) }))
     .sort((x, y) => x.place.flagID - y.place.flagID || Number(x.container) - Number(y.container) || x.name.localeCompare(y.name)));
   let placesKept = $state(0);
@@ -3049,8 +3070,12 @@
     if (!startingBlueprint || !chosenActivity || chosenFacilityID === null) return null;
     return `evejs.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}_f:${chosenFacilityID}_${kind}`;
   }
+  function optionsFor(kind: "input" | "output") {
+    return kind === "output" ? placeOptions.filter((o) => holdsOutput(o.place)) : placeOptions;
+  }
   function chosenPlace(kind: "input" | "output"): string | null {
     void placesKept;
+    const placeOptions = optionsFor(kind);
     const key = placeKey(kind);
     let kept: string | null = null;
     try { kept = key ? localStorage.getItem(key) : null; } catch { /* the default */ }
@@ -3565,9 +3590,9 @@
   {/snippet}
   {#snippet placeCombo(kind: "input" | "output", chosen: string | null)}
     {#if startingBlueprint && viewJobID === null}
-      {#if placeOptions.length}
+      {#if optionsFor(kind).length}
         <select class="combo" data-job-place={kind} value={chosen ?? ""} onchange={(event) => choosePlace(kind, event)}>
-          {#each placeOptions as o (o.key)}<option value={o.key}>{o.container ? "\u00a0\u00a0\u00a0" : ""}{o.name}</option>{/each}
+          {#each optionsFor(kind) as o (o.key)}<option value={o.key}>{o.container ? "\u00a0\u00a0\u00a0" : ""}{o.name}</option>{/each}
         </select>
       {:else}<span class="combo" data-job-place={kind}>{industryWord("UI/Industry/NoInventoryContainersFound") || "No inventory containers found"}</span>{/if}
     {/if}

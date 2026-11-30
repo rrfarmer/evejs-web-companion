@@ -4453,6 +4453,8 @@ export interface TypeMetaFacts {
   readonly categoryID: number | null;
   readonly volume?: number | null;
   readonly mass?: number | null;
+  /** A cargo container's capacity (cfg.IsCargoContainer's groups), as industryCommon.CheckLocationCapacity reads it. */
+  readonly capacity?: number | null;
 }
 
 /** Types' meta level, meta group, tech level, market group, group and category, and the meta groups' names' messages. */
@@ -4517,6 +4519,7 @@ export async function getTypeMeta(typeIDs: readonly number[], options: ApiOption
       groupID: numberOrNull(row.groupID),
       categoryID: numberOrNull(row.categoryID),
       ...(row.groupID === 9 ? { volume: numberOrNull(row.volume), mass: numberOrNull(row.mass) } : {}),
+      ...([12, 340, 448, 649].includes(Number(row.groupID)) ? { capacity: numberOrNull(row.capacity) } : {}),
     });
   }
   const metaGroupNameIDs = new Map<number, number | null>();
