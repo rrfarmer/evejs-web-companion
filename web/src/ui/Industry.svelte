@@ -3102,7 +3102,20 @@
     const percent = (amount - 1) * 100;
     return { text: `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`, color: percent > 0 ? "#8dc169" : percent < 0 ? "#ff454b" : "#808080" };
   }
+  /**
+   * SkillTooltipPanel (industryTooltips.py 362 to 385) is interactive (UI_NORMAL): kept while the pointer is in it, its
+   * rows SkillEntry (a click Show Info of the skill, a hilite on hover).
+   */
+  let skillTipClose: ReturnType<typeof setTimeout> | null = null;
+  function keepSkillTip(): void {
+    if (skillTipClose !== null) { clearTimeout(skillTipClose); skillTipClose = null; }
+  }
+  function leaveSkillTip(): void {
+    keepSkillTip();
+    skillTipClose = setTimeout(() => { skillTipClose = null; skillTip = null; }, 250);
+  }
   function openSkillTip(event: MouseEvent): void {
+    keepSkillTip();
     const required = shownRequiredSkills;
     if (!required) return;
     playUiEvent("ui_button_soft1_play");
@@ -3638,19 +3651,20 @@
           <span class="ind-cv-error"></span>
           {#if startingBlueprint && skillIconFrame}
             <span class="ind-cv-skill" role="img" aria-label={summaryWord("UI/Industry/RequiredSkills", {}, "Required skills")} data-job-skill-icon={skillIconFrame}
-              onmouseenter={openSkillTip} onmouseleave={() => (skillTip = null)}>
+              onmouseenter={openSkillTip} onmouseleave={leaveSkillTip}>
               <span class="pattern"></span><span class="fill"></span>
               <img alt="" src={`/client-res/ui/texture/classes/skills/${skillIconFrame.toLowerCase()}.png`} />
             </span>
             {#if skillTip && shownRequiredSkills}
-              <div class="ind-summary-tip ind-skill-tip" role="tooltip" use:portal style:top={`${skillTip.top}px`} style:left={`${skillTip.left}px`} data-job-skill-tip>
+              <div class="ind-summary-tip ind-skill-tip" role="tooltip" use:portal style:top={`${skillTip.top}px`} style:left={`${skillTip.left}px`} data-job-skill-tip
+                style:pointer-events="auto" onmouseenter={keepSkillTip} onmouseleave={leaveSkillTip}>
                 {#if shownRequiredSkills.length === 0}
                   <p class="none">{summaryWord("UI/Industry/NoSkillRequirements", {}, "No skill requirements")}</p>
                 {:else}
                   <p>{summaryWord("UI/Industry/RequiredSkills", {}, "Required skills")}</p>
                   <ul>
                     {#each shownRequiredSkills as skill (skill.typeID)}
-                      <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} />
+                      <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} onShowInfo={() => showInfo({ kind: "type", typeID: skill.typeID })} />
                     {/each}
                   </ul>
                   {#if skillTipOmega}

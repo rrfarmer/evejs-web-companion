@@ -14,6 +14,7 @@
     boxes,
     word,
     name = null,
+    onShowInfo = null,
   }: {
     skill: number;
     level: number;
@@ -23,6 +24,8 @@
     word: (label: string, args?: Readonly<Record<string, string | number>>) => string;
     /** SkillEntry without a level (showLevel False, industryTooltips AddSkillRow): the skill's name alone, no mark. */
     name?: string | null;
+    /** SkillEntry.OnClick (shipTree/infoBubble.py): Show Info of the skill - where the row is in an interactive tooltip. */
+    onShowInfo?: (() => void) | null;
   } = $props();
 
   /** RequiredSkillRow's hint for each mark. */
@@ -33,7 +36,8 @@
   };
 </script>
 
-<li class="skill-row">
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<li class="skill-row" class:clickable={onShowInfo !== null} data-skill-row={skill} onclick={() => onShowInfo?.()}>
   <span class="skill-name">{name ?? word("UI/InfoWindow/RequiredSkillNameAndLevel", { skill, level: romanLevel(level), levelColor: "#ffffff" })}</span>
   {#if mark !== null}
     <span class="skill-mark" class:book={mark !== "level-short"} title={word(MARK_LABELS[mark])}></span>
@@ -49,6 +53,9 @@
 
 <style>
   .skill-row { display: flex; align-items: center; gap: 0.5rem; }
+  /* SkillEntry's hilite fill on hover. */
+  .skill-row.clickable { cursor: pointer; }
+  .skill-row.clickable:hover { background: rgba(255, 255, 255, 0.06); }
   .skill-name { flex: 1; }
   .skill-mark { width: 12px; height: 14px; flex: none; }
   .skill-mark.book { background: #e0a43c; border-radius: 1px 3px 3px 1px; }
