@@ -667,6 +667,9 @@
     return range.on && range[part] !== "" && Number.isFinite(n) && n ? (millions ? n * 1_000_000 : n) : null;
   }
   let searchedAuction = $state(false);
+  // svelte-ignore state_referenced_locally
+  const SEARCH_RESIZER_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contractSearch_resizer`;
+  let searchLeftWidth = $state((() => { try { const v = Number(localStorage.getItem(SEARCH_RESIZER_KEY)); return v >= 180 && v <= 280 ? v : 200; } catch { return 200; } })());
   // The mode the drawn results were searched in: OnButtonSelected (561 to 566) rebuilds the filters and the sort combo
   // only - the scroll keeps its rows, each drawn by its own entry class, until the next search.
   // svelte-ignore state_referenced_locally
@@ -3266,7 +3269,7 @@
          right the result scroll, item exchange's columns (Contract, Location, Price, Jumps, Time Left, Issuer, Created),
          and the found line (labelNumberContractsFound; NoSearch before one). -->
     <div class="con-search">
-      <form class="con-search-left" onsubmit={(event) => {
+      <form class="con-search-left" style:flex-basis={`${searchLeftWidth}px`} style:background="rgba(255, 255, 255, 0.05)" onsubmit={(event) => {
         event.preventDefault();
         // DoSearch reads the drop-off as it stands (fltDropOffID while the field has a name) and parses nothing; only the
         // field's own Return (OnDropOffReturn) looks the name up first.
@@ -3506,6 +3509,23 @@
         <span class="con-search-fill"></span>
         <button type="submit" class="con-search-btn" disabled={busy || searching || placeBusy || startPicker || itemLookupBusy}>{titleWord("UI/Contracts/ContractsSearch/buttonSearch") || "Search"}</button>
       </form>
+      <!-- DragResizeCont (contractsearch.py 108): the left panel dragged between 180 and 280 (200 at first), kept as
+           contractSearch_resizer. -->
+      <div class="con-search-resizer" role="separator" aria-orientation="vertical" data-contract-search-resizer
+        style="flex: 0 0 4px; cursor: ew-resize; align-self: stretch"
+        onpointerdown={(event) => {
+          const startX = event.clientX, startWidth = searchLeftWidth;
+          const target = event.currentTarget as HTMLElement;
+          try { target.setPointerCapture(event.pointerId); } catch { /* a pointer the page does not hold */ }
+          const move = (e: PointerEvent) => { searchLeftWidth = Math.min(280, Math.max(180, Math.round(startWidth + e.clientX - startX))); };
+          const up = () => {
+            target.removeEventListener("pointermove", move);
+            target.removeEventListener("pointerup", up);
+            try { localStorage.setItem(SEARCH_RESIZER_KEY, String(searchLeftWidth)); } catch { /* kept for the window */ }
+          };
+          target.addEventListener("pointermove", move);
+          target.addEventListener("pointerup", up);
+        }}></div>
       <div class="con-search-right">
         <div class="con-view-modes" style="display: flex; gap: 0; margin: 4px 0 0 6px">
           <button type="button" data-contract-view="details" class:selected={!simpleView} aria-pressed={!simpleView} title={titleWord("UI/Common/Details") || "Details"}
