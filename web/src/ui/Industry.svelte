@@ -3449,7 +3449,7 @@
             {/each}
           </svg>
           {#each materialLinework.circles as c (c.id)}
-            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => openOneGroupTip(e, c.id)} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e, c.id)}>
+            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOneGroupTip(e, c.id); }} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e, c.id)}>
               <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
                 {#each c.segments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={c.color} stroke-opacity={segment.opacity} />{/each}
               </svg>
@@ -3458,7 +3458,7 @@
           {/each}
         {/if}
         {#if startingBlueprint && inputGroups.groups.length}
-          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={openGroupTip} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e)}>
+          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openGroupTip(e); }} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e)}>
             <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
               {#each connectorSegments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={groupReadiness.all ? "rgb(51, 114, 182)" : "rgb(255, 70, 0)"} stroke-opacity={segment.opacity} />{/each}
             </svg>
