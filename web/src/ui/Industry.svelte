@@ -78,7 +78,9 @@
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
   // 550 and its height locked, or back to industryWndExpandedHeight.
-  let { store, flow, showAgents, onBrowserCollapse }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; onBrowserCollapse?: (collapsed: boolean) => void } = $props();
+  let { store, flow, showAgents, onBrowserCollapse, onCreateContract }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; onBrowserCollapse?: (collapsed: boolean) => void;
+    /** Open the create contract window on these items (menusvc QuickContract), as the hangar's item menu does. */
+    onCreateContract?: ((items: readonly { readonly itemID: number; readonly stationID: number }[]) => void) | null } = $props();
 
   // svelte-ignore state_referenced_locally
   const industry = store.industry;
@@ -1314,7 +1316,23 @@
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
     if (blueprint.itemID !== null && !selectedBlueprintIDs.has(blueprint.itemID)) selectBlueprintAt(shownBlueprints.indexOf(blueprint), false, false);
-    jobMenu.open(x, y, await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID));
+    const entries = await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID);
+    // GetMenuFromItemIDTypeID's invItem (the hangar item, bpData.GetItem()): InvItemMenu's OfferCreateContract
+    // (itemCheckers.py 283 to 299) - the pilot's own, not in a job, directly in the personal hangar of the station
+    // docked at - QuickContract, as the page's hangar menu offers it.
+    if (!$inventoryState.loaded) await flow.loadInventory().catch(() => {});
+    const place = blueprintHangarPlace(blueprint);
+    if (onCreateContract && place !== null) {
+      entries.splice(entries.length - 1, 0, { label: menuWord("UI/Inventory/ItemActions/CreateContract", "Create Contract"),
+        run: () => onCreateContract?.([{ itemID: blueprint.itemID, stationID: place }]) });
+    }
+    jobMenu.open(x, y, entries);
+  }
+  const inventoryState = store.inventory;
+  function blueprintHangarPlace(blueprint: IndustryBlueprintRow): number | null {
+    const docked = $inventoryState.structureID ?? $inventoryState.stationID;
+    if (docked == null || blueprint.jobID !== null || blueprint.locationID !== docked) return null;
+    return $inventoryState.hangar.rows.some((row) => row.itemID === blueprint.itemID && row.flagID === 4) ? docked : null;
   }
   /**
    * menusvc.GetMenuFromItemIDTypeID(blueprintID, blueprintTypeID, includeMarketDetails=True) (2281 to 2352) for a

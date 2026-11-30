@@ -271,7 +271,8 @@
 {:else if tab === "provisioning"}
   <ProvisioningPanel {store} {flow} />
 {:else if tab === "industry"}
-  <Industry {store} {flow} showAgents={onOpen ? () => onOpen?.("agents") : undefined} onBrowserCollapse={onIndustryBrowserCollapse} />
+  <Industry {store} {flow} showAgents={onOpen ? () => onOpen?.("agents") : undefined} onBrowserCollapse={onIndustryBrowserCollapse}
+    onCreateContract={onOpen ? (items) => { askContractItems(items); onOpen?.("createContract"); } : null} />
 {:else if tab === "academyShips"}
   <AcademyShips {store} {flow} openShipTree={onOpen ? () => { shipTreeSelection(flow).set(AIR_FACTION); onOpen?.("shipTree"); } : undefined} />
 {:else if tab === "shipTree"}
