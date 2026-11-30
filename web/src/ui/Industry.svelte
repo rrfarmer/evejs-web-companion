@@ -1832,7 +1832,7 @@
    */
   const jobMenu = new ContextMenu();
   onDestroy(() => jobMenu.close());
-  const JOB_MENU_WORDS = ["UI/Commands/ShowInfo", "UI/Industry/ViewInIndustry", "UI/Inventory/ItemActions/ViewTypesMarketDetails",
+  const JOB_MENU_WORDS = ["UI/Commands/ShowInfo", "UI/Industry/ViewInIndustry", "UI/Industry/RemoveBlueprint", "UI/Inventory/ItemActions/ViewTypesMarketDetails",
     "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/AssetSearch/KeywordTypeExact",
     "UI/Industry/Facility", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint"];
   onMount(() => { if (retail) flow.requestWords(JOB_MENU_WORDS); });
@@ -2011,6 +2011,22 @@
     if (!event.dataTransfer || !typeID) return;
     startLinkDrag(event, `showinfo:${typeID}`, typeName(typeID));
     event.dataTransfer.setData("text/plain", typeName(typeID));
+  }
+  /**
+   * BlueprintItemIcon (blueprintCenter.py 488 to 527), the view's blueprint: GetMenu 495 to 501 -
+   * GetMenuFromItemIDTypeID(blueprintID, its type, includeMarketDetails) without View in Industry, then
+   * UI/Industry/RemoveBlueprint (OnIndustryRemoveBlueprint: the view emptied); OnMouseEnter SOUND_BUTTON_HOVER
+   * (ui_button_soft1_play); GetHint ItemIcon's - the type's name.
+   */
+  async function openCenterBlueprintMenu(event: MouseEvent): Promise<void> {
+    event.preventDefault();
+    const blueprint = startingBlueprint;
+    if (!blueprint) return;
+    const x = event.clientX, y = event.clientY;
+    const entries = (await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID)).filter((e) => e === null || e.label !== menuWord("UI/Industry/ViewInIndustry", "View in Industry"));
+    if (startingBlueprint !== blueprint) return;
+    entries.push({ label: menuWord("UI/Industry/RemoveBlueprint", "Remove Blueprint"), run: () => closeStartJob() });
+    jobMenu.open(x, y, entries);
   }
   function openFacilityMenu(event: MouseEvent, facilityID: number): void {
     event.preventDefault();
@@ -3468,7 +3484,7 @@
             {/if}
           {/if}
           {#if startingBlueprint}
-            <span class="ind-cv-icon"><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
+            <span class="ind-cv-icon" role="img" data-center-blueprint title={typeName(startingBlueprint.typeID)} onmouseenter={() => void playUiEvent("ui_button_soft1_play")} oncontextmenu={(event) => void openCenterBlueprintMenu(event)}><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
             {#if runsRemainingCaption && viewJobID === null}
               <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
