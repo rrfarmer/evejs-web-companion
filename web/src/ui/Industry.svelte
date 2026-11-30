@@ -1930,6 +1930,15 @@
         run: () => findInPersonalAssets(assetSearchTextForType(industryWord("UI/Inventory/AssetSearch/KeywordTypeExact"), typeName(typeID))) });
     }
     if (placeID === null) return entries;
+    entries.push({ label: menuWord("UI/Industry/Facility", "Facility"), sub: facilityPlaceMenu(placeID) });
+    return entries;
+  }
+  /**
+   * A facility's menu: menusvc.GetMenuFromItemIDTypeID(facilityID, typeID) - its CelestialMenu (read natively, 14291) -
+   * the blueprint and job rows' Facility submenu and FacilityEntry.GetMenu (facilityEntry.py 165 to 166), the
+   * Facilities tab's row menu.
+   */
+  function facilityPlaceMenu(placeID: number): (ContextEntry | null)[] {
     const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID), facilityOrigin, $routeWaypoints);
     // CelestialMenu of the facility (read natively, 14291): Show Info | the route entries.
     const facilityMenu: (ContextEntry | null)[] = [];
@@ -1955,8 +1964,11 @@
         facilityHomeStationID = placeID;
       } });
     }
-    entries.push({ label: menuWord("UI/Industry/Facility", "Facility"), sub: facilityMenu });
-    return entries;
+    return facilityMenu;
+  }
+  function openFacilityMenu(event: MouseEvent, facilityID: number): void {
+    event.preventDefault();
+    jobMenu.open(event.clientX, event.clientY, facilityPlaceMenu(facilityID));
   }
   /** The facility submenu's Save Location... and Set Home Station: the page's shared bookmark and home station windows. */
   let facilityBookmark = $state<BookmarkPlace | null>(null);
@@ -4025,7 +4037,7 @@
           {#each shownFacilities as f (f.facilityID)}
             {@const sec = securityBySystem.get(f.solarSystemID)}
             {@const jumps = f.solarSystemID === facilityOrigin ? 0 : facilitySystems?.get(f.solarSystemID)?.jumps}
-            <tr class:ind-sel={startingBlueprint !== null && chosenFacilityID === f.facilityID} onclick={() => chooseFacility(f.facilityID)}>
+            <tr class:ind-sel={startingBlueprint !== null && chosenFacilityID === f.facilityID} data-facility-row={f.facilityID} onclick={() => chooseFacility(f.facilityID)} oncontextmenu={(event) => openFacilityMenu(event, f.facilityID)}>
               <td class="r">
                 {#if jumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
