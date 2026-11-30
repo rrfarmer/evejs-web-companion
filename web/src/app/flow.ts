@@ -3977,7 +3977,7 @@ export interface AppFlow {
    * contracts.FindRelated for a type (the type menu's Find in Contracts): the public item exchanges and auctions of
    * that type, in every region, cheapest first, as the contract search sends it.
    */
-  findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number }>;
+  findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number }>;
   searchContracts(filters: {
     readonly typeID?: number | null;
     /** The search's Issuer field (contractsearch fltIssuerID): an owner ID, or null. */
@@ -3990,6 +3990,8 @@ export interface AppFlow {
     /** The Sort Page By combo's (sortBy, sortDir) - contractscommon SORT_*; the page's default is the client's (SORT_PRICE or SORT_ID, 0). */
     readonly sortBy?: number | null;
     readonly sortDir?: number | null;
+    /** The page's first contract: page x CONTRACTS_PER_PAGE (100; contractsearch.py 1366). */
+    readonly startNum?: number;
     readonly minReward?: number | null;
     readonly maxReward?: number | null;
     readonly minCollateral?: number | null;
@@ -28012,7 +28014,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * type ID in an EveJS search list, its name, the type 10, public (0), excludeMultiple as
    * the box is (unticked: False), every other filter None, sorted by price, lowest first (SORT_PRICE, 0), from the first.
    */
-  async function findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number }> {
+  async function findContractsOfType(typeID: number): Promise<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number }> {
     return searchContracts({ typeID });
   }
 
@@ -28021,7 +28023,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     itemCategoryID = null, itemGroupID = null, searchHint = null, itemTypeIDs = null, itemTypeName = null,
     availability = CONTRACT_AVAILABILITY.public, issuerID = null, contractType = null, excludeTrade = null, excludeMultiple = false,
     minReward = null, maxReward = null, minCollateral = null, maxCollateral = null, minVolume = null, maxVolume = null,
-    sortBy = null, sortDir = null,
+    sortBy = null, sortDir = null, startNum = 0,
   }: Parameters<AppFlow["searchContracts"]>[0]): ReturnType<AppFlow["findContractsOfType"]> {
     if (typeID !== null && itemTypeName === null) await resolveNamesNow([{ kind: "type", id: typeID }]);
     const typeName = itemTypeName ?? (typeID === null ? null : nameCache.get(nameKey("type", typeID)) ?? null);
@@ -28051,7 +28053,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       searchHint: courier ? null : searchHint,
       sortBy: sortBy ?? (courier ? 0 : 1),
       sortDir: sortDir ?? 0,
-      startNum: 0,
+      startNum,
     });
     const decoded = decodeContractSearchEntries(answered);
     requestNames(decoded.entries.flatMap((entry) => [

@@ -271,7 +271,7 @@ export interface ContractSearchEntry {
  * A SearchContracts result read with each entry's items (the search entry's `items`: itemTypeID, quantity, inCrate),
  * which an item exchange's or an auction's row is named by (GetContractTitle).
  */
-export function decodeContractSearchEntries(result: JsonValue): { readonly entries: readonly ContractSearchEntry[]; readonly numFound: number } {
+export function decodeContractSearchEntries(result: JsonValue): { readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number } {
   const entries: ContractSearchEntry[] = [];
   for (const entry of listItems(readKeyVal(result, "contracts"))) {
     const inner = readKeyVal(entry, "contract");
@@ -288,7 +288,9 @@ export function decodeContractSearchEntries(result: JsonValue): { readonly entri
     });
     entries.push({ contract, items, numBids: toNumber(readKeyVal(entry, "numBids")), bids });
   }
-  return { entries, numFound: toNumber(readKeyVal(result, "numFound")) };
+  // The search's own maxResults (contractsearch.py 1374 to 1379: a found count at it reads '<max>+'); absent where not sent.
+  const maxResults = toNumber(readKeyVal(result, "maxResults"));
+  return { entries, numFound: toNumber(readKeyVal(result, "numFound")), ...(maxResults > 0 ? { maxResults } : {}) };
 }
 
 /**

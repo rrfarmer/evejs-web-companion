@@ -784,7 +784,38 @@
     }
   }
   let searching = $state(false);
-  let searchFound = $state.raw<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number } | null>(null);
+  let searchFound = $state.raw<{ readonly entries: readonly ContractSearchEntry[]; readonly numFound: number; readonly maxResults?: number } | null>(null);
+  /**
+   * The search's paging (contractsearch.py SearchContracts 1366 and 1375 to 1382, DoPage / GoToPage 910 to 945, UpdatePaging
+   * 654 to 683; CONTRACTS_PER_PAGE 100, PAGINGRANGE 10): numPages = ceil(numFound / 100), at least 1; a page is read with
+   * startNum page x 100 and kept (pageData) until the next search; the back and forward icons (Icons/38_16_223, 38_16_224)
+   * hidden on the first and last page and both with one page; up to ten page links from (currentPage - 1) // 10 x 10, the
+   * current one selected; the found line says '<maxResults>+' where numFound has reached maxResults.
+   */
+  let lastSearchArgs: Parameters<typeof flow.searchContracts>[0] | null = null;
+  let searchPage = $state(0);
+  let searchPageCache = new Map<number, NonNullable<typeof searchFound>>();
+  const searchNumPages = $derived(searchFound ? Math.max(1, Math.ceil(searchFound.numFound / 100)) : 0);
+  const searchPageLinks = $derived.by(() => {
+    const from = Math.floor(searchPage / 10) * 10;
+    const out: number[] = [];
+    for (let p = from; p < from + 10 && p < searchNumPages; p++) out.push(p);
+    return out;
+  });
+  const searchFoundCount = $derived(searchFound ? (searchFound.maxResults && searchFound.numFound >= searchFound.maxResults ? `${searchFound.maxResults}+` : searchFound.numFound) : 0);
+  async function goToSearchPage(page: number): Promise<void> {
+    if (!lastSearchArgs || page < 0 || page >= searchNumPages || page === searchPage) return;
+    searchPage = page;
+    const kept = searchPageCache.get(page);
+    if (kept) { searchFound = kept; return; }
+    const args = lastSearchArgs;
+    searching = true;
+    try {
+      const result = await flow.searchContracts({ ...args, startNum: page * 100 });
+      searchPageCache.set(page, result);
+      if (searchPage === page) searchFound = result;
+    } finally { searching = false; }
+  }
   let searchSequence = 0;
   function setCourier(value: boolean) {
     if (courier !== value) searchFound = null;
@@ -831,6 +862,7 @@
       localStorage.setItem(searchPref + "maxPrice", String(maximum ?? ""));
     }
     searchFound = null;
+    searchPage = 0;
     searching = true;
     void run(async () => {
       try {
@@ -840,7 +872,8 @@
         }
         if (fromItemMenu && typeID !== null) {
           const result = await flow.findContractsOfType(typeID);
-          if (sequence === searchSequence) searchFound = result;
+          // its own first page (findContractsOfType asks no other): no paging args are kept for it
+          if (sequence === searchSequence) { lastSearchArgs = null; searchPage = 0; searchPageCache = new Map([[0, result]]); searchFound = result; }
           return;
         }
         let selected = useExact && typeID !== null ? typeID : null;
@@ -869,15 +902,16 @@
           }
         }
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
-        const result = await flow.searchContracts({ typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
+        const searchArgs: Parameters<typeof flow.searchContracts>[0] = { typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
           itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
           excludeMultiple: advanced && !courier ? excludeMultiple : false,
           sortBy: Number(sortChoice.split(":")[0]), sortDir: Number(sortChoice.split(":")[1]),
           minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,
           minCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "min", true) : null, maxCollateral: advanced && courier ? rangeValue(courierRanges.Collateral, "max", true) : null,
-          minVolume: advanced && courier ? rangeValue(courierRanges.Volume, "min", false) : null, maxVolume: advanced && courier ? rangeValue(courierRanges.Volume, "max", false) : null });
-        if (sequence === searchSequence) searchFound = result;
+          minVolume: advanced && courier ? rangeValue(courierRanges.Volume, "min", false) : null, maxVolume: advanced && courier ? rangeValue(courierRanges.Volume, "max", false) : null };
+        const result = await flow.searchContracts(searchArgs);
+        if (sequence === searchSequence) { lastSearchArgs = searchArgs; searchPage = 0; searchPageCache = new Map([[0, result]]); searchFound = result; }
       } catch (cause) {
         if (sequence === searchSequence) throw cause;
       } finally {
@@ -2792,9 +2826,16 @@
         </label>
         <p class="con-found">
           {#if searching}Searching for contracts…
-          {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFound.numFound }) || `${searchFound.numFound} contracts found`}{#if searchFilteredOut}<span data-contract-filtered-out={searchFilteredOut}>{titleWord("UI/Contracts/ContractsSearch/ContractsFilteredOut", { numFilteredOut: searchFilteredOut }) || `(${searchFilteredOut} filtered out)`}</span>{/if}
+          {:else if searchFound}{titleWord("UI/Contracts/ContractsSearch/labelNumberContractsFound", { num: searchFoundCount }) || `${searchFoundCount} contracts found`}{#if searchFilteredOut}<span data-contract-filtered-out={searchFilteredOut}>{titleWord("UI/Contracts/ContractsSearch/ContractsFilteredOut", { numFilteredOut: searchFilteredOut }) || `(${searchFilteredOut} filtered out)`}</span>{/if}
           {:else if !error}{titleWord("UI/Contracts/ContractsSearch/NoSearch") || "No search made"}{/if}
         </p>
+        {#if searchNumPages > 1}
+          <div class="con-search-paging" data-contract-search-paging style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 2px 0">
+            {#if searchPage > 0}<button type="button" data-contract-search-page="back" style="width: 20px; height: 20px; padding: 0; border: 0; background: none" onclick={() => void goToSearchPage(searchPage - 1)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_223.png")} width="16" height="16" alt="" /></button>{/if}
+            {#each searchPageLinks as p (p)}<button type="button" data-contract-search-page={p + 1} class:selected={p === searchPage} aria-current={p === searchPage ? "page" : undefined} style="min-width: 20px; padding: 0 2px; border: 0; background: none; color: inherit; font-weight: {p === searchPage ? 'bold' : 'normal'}" onclick={() => void goToSearchPage(p)}>{p + 1}</button>{/each}
+            {#if searchPage < searchNumPages - 1}<button type="button" data-contract-search-page="forward" style="width: 20px; height: 20px; padding: 0; border: 0; background: none" onclick={() => void goToSearchPage(searchPage + 1)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_224.png")} width="16" height="16" alt="" /></button>{/if}
+          </div>
+        {/if}
         <div class="con-scroll">
           <table>
             <thead><tr>
