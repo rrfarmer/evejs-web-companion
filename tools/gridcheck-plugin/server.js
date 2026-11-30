@@ -269,6 +269,9 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     const corporationID = positive(session.corpid || session.corporationID);
     const stationID = positive(session.stationid || session.stationID);
     if (!corporationID || !stationID) return refused("The pilot must be docked in a station, in a corporation.");
+    // The wallet finds a corporation through its saved record, which a corporation made a moment ago
+    // (/corpcreate in the same recipe) does not have until the table is next written out.
+    gameStore().flushTableSync("corporationRuntime");
     const isk = positive(body.isk);
     if (isk) {
       const wallet = serverRequire("services/corporation/corpWalletState");
