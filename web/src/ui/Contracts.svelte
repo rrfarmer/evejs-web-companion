@@ -636,9 +636,17 @@
     const stored = localStorage.getItem(searchPref + `sort_${courier ? 3 : 10}`);
     return stored && sortOptions.some((o) => o.value === stored) ? stored : courier ? "0:0" : "1:0";
   });
+  // ComboChange 584 to 589: the scroll's sort is set to the chosen column (CONTRACT_SEARCH_MAPPINGS, columnCreated for any
+  // other) in its direction, and a search already drawn is made again.
+  const SORT_COLUMN: Readonly<Record<number, string>> = { 0: "UI/Contracts/ContractsSearch/columnCreated", 2: "UI/Contracts/ContractsSearch/columnTimeLeft",
+    1: "UI/Contracts/ContractsSearch/columnPrice", 8: "UI/Contracts/ContractsSearch/columnReward", 9: "UI/Contracts/ContractsSearch/columnCollateral" };
   function setSortChoice(value: string): void {
     localStorage.setItem(searchPref + `sort_${courier ? 3 : 10}`, value);
     sortChoiceRev += 1;
+    const [by, dir] = value.split(":").map(Number);
+    searchSort = { by: SORT_COLUMN[by ?? 0] ?? "UI/Contracts/ContractsSearch/columnCreated", reversed: dir === 1 };
+    try { localStorage.setItem(SEARCH_SORT_KEY, JSON.stringify(searchSort)); } catch { /* kept for the window */ }
+    if (searchFound !== null) search(searchedType);
   }
   type CourierRange = { on: boolean; min: string; max: string };
   const readRange = (name: string): CourierRange => ({ on: localStorage.getItem(searchPref + `flt${name}_cbChecked`) !== "0",
