@@ -141,6 +141,9 @@
 
   // Bumped whenever a pilot's store moves, so the owned list re-reads.
   let storeTick = $state(0);
+  // Bumped whenever a pilot's names move. Names land after the industry read that asked for them, and in batches
+  // from every other window too, so they get a tick of their own that only the names read.
+  let namesTick = $state(0);
   let refreshing = $state(false);
 
   // The "Any" search.
@@ -314,6 +317,7 @@
 
   /** A facility's name, from any online pilot's names (its Industry read asks for them). */
   function facilityName(facilityID: number): string {
+    void namesTick;
     for (const { session } of onlineSessions()) {
       const name = resolvedName(session.store.names.get().resolved, "station", facilityID, "");
       if (name) return name;
@@ -1024,6 +1028,7 @@
           readNewcomers();
         }),
         session.store.skills.subscribe(() => (storeTick += 1)),
+        session.store.names.subscribe(() => (namesTick += 1)),
       ]),
     );
     return () => {
