@@ -77,6 +77,8 @@ export interface MissionItem {
   readonly quantity: string;
   readonly specificItem: boolean;
   readonly blueprint: boolean;
+  /** extra's blueprintInfo, as _ProcessTypeAndQuantity reads it: the runs left, a copy or not, material and productivity levels. */
+  readonly blueprintInfo?: { readonly runs: number; readonly copy: boolean; readonly materialLevel: number; readonly productivityLevel: number } | null;
 }
 
 export interface MissionBonus extends MissionItem {
@@ -243,6 +245,13 @@ function dungeon(value: JsonValue): MissionDungeon | null {
   };
 }
 
+/** extra's blueprintInfo dict: each field read as blueprintInfo.get(key, 0) reads it. */
+function blueprintInfoOf(info: Value): MissionItem["blueprintInfo"] {
+  if (!isDict(info)) return null;
+  const field = (key: string): number => real(read(info, key)) ?? (read(info, key) === true ? 1 : 0);
+  return { runs: field("licensedProductionRunsRemaining"), copy: field("copy") !== 0, materialLevel: field("materialLevel"), productivityLevel: field("productivityLevel") };
+}
+
 /** (typeID, quantity, extra); kept only for a quantity above nought, as the client keeps them. */
 function item(typeID: Value, quantity: Value, extra: Value): MissionItem | null {
   const amount = unwrapLong(quantity) ?? (real(quantity) === null ? null : BigInt(Math.trunc(real(quantity) as number)));
@@ -254,6 +263,7 @@ function item(typeID: Value, quantity: Value, extra: Value): MissionItem | null 
     quantity: amount.toString(),
     specificItem: Boolean(integer(read(extra, "specificItemID"))),
     blueprint: isDict(read(extra, "blueprintInfo")),
+    blueprintInfo: blueprintInfoOf(read(extra, "blueprintInfo")),
   };
 }
 

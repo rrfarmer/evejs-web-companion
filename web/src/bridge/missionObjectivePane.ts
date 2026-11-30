@@ -17,10 +17,10 @@
 // left out, and the page shows only what it can say.
 //
 // Not done: the client's warning about low security on the way (it plots the route); the
-// links to a dungeon's fitted-type restrictions; a blueprint's properties after its name; a heraldry agent's
+// links to a dungeon's fitted-type restrictions; a heraldry agent's
 // own loyalty points.
 
-import { formatTemplate, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
+import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
 import { INTERVAL_WORD_LABELS, intervalWriters } from "./timeInterval.ts";
 import { LOCATION_WORD_LABELS, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
@@ -82,6 +82,20 @@ export const PANE_LABELS = Object.freeze({
   /** A ship in space to go to: takes typeID and locationID. */
   itemLocation: "UI/Agents/Items/ItemLocation",
   quantityAndItem: QUANTITY_AND_ITEM,
+  /** _ProcessTypeAndQuantity's properties after an item's name: specific items, a blueprint's runs, copy or original, levels. */
+  specificItems: "UI/Agents/Items/SpecificItems",
+  /** Takes runsRemaining. */
+  blueprintMultirun: "UI/Agents/Items/BlueprintInfoMultirun",
+  blueprintSingleRun: "UI/Agents/Items/BlueprintInfoSingleRun",
+  blueprintCopy: "UI/Agents/Items/BlueprintInfoCopy",
+  blueprintOriginal: "UI/Agents/Items/BlueprintInfoOriginal",
+  /** Takes materialLevel. */
+  blueprintMaterialLevel: "UI/Agents/Items/BlueprintInfoMaterialLevel",
+  /** Takes productivityLevel. */
+  blueprintProductivityLevel: "UI/Agents/Items/ProductivityLevel",
+  /** Takes itemAndQuantity and propertyList. */
+  itemAndProperties: "UI/Agents/Items/NumItemsAndProperties",
+  listDelimiter: LIST_DELIMITER,
   fittedRestrictions: `${FOLDER}DungeonObjectiveSpecialFittingRestrictions`,
 });
 
@@ -331,7 +345,23 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     if (item.typeID === null) return null;
     if (item.typeID === TYPE_CREDITS) return words(PANE_LABELS.isk, { amount: item.quantity });
     if (isCharacter(item.typeID)) return words(PANE_LABELS.referral, { agentID: item.typeID });
-    return words(PANE_LABELS.quantityAndItem, { quantity: item.quantity, item: item.typeID });
+    const itemAndQuantity = words(PANE_LABELS.quantityAndItem, { quantity: item.quantity, item: item.typeID });
+    // _ProcessTypeAndQuantity 246 to 279: with extra, a specific item or a blueprint's properties follow the name,
+    // FormatGenericList-joined (ListGenericDelimiter, no conjunction) into NumItemsAndProperties.
+    const blueprint = item.blueprintInfo ?? null;
+    if (itemAndQuantity === null || (!item.specificItem && blueprint === null)) return itemAndQuantity;
+    const props: (string | null)[] = [];
+    if (item.specificItem) props.push(words(PANE_LABELS.specificItems));
+    if (blueprint !== null) {
+      if (blueprint.runs > 1) props.push(words(PANE_LABELS.blueprintMultirun, { runsRemaining: blueprint.runs }));
+      else if (blueprint.runs === 1) props.push(words(PANE_LABELS.blueprintSingleRun));
+      props.push(words(blueprint.copy ? PANE_LABELS.blueprintCopy : PANE_LABELS.blueprintOriginal));
+      if (blueprint.materialLevel) props.push(words(PANE_LABELS.blueprintMaterialLevel, { materialLevel: blueprint.materialLevel }));
+      if (blueprint.productivityLevel) props.push(words(PANE_LABELS.blueprintProductivityLevel, { productivityLevel: blueprint.productivityLevel }));
+    }
+    const delimiter = context.templates[PANE_LABELS.listDelimiter];
+    if (props.some((p) => p === null) || delimiter == null) return itemAndQuantity;
+    return words(PANE_LABELS.itemAndProperties, { itemAndQuantity, propertyList: props.join(delimiter) }) ?? itemAndQuantity;
   };
   const reward = (item: MissionItem, label: string | null = null): PaneRow[] => {
     const text = itemText(item);
