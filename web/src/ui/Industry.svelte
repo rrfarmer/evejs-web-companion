@@ -1250,10 +1250,52 @@
     for (const b of $industry.blueprints) if (b.facilityID !== null) counts.set(b.facilityID, (counts.get(b.facilityID) ?? 0) + 1);
     return [...counts].sort((x, y) => facilityName(x[0]).localeCompare(facilityName(y[0])));
   });
+  /**
+   * BrowserBlueprints.GetSettingsMenu (127 to 132), the cog's menu: Show Blueprints in Use, Show Available Blueprints
+   * Only and Show Blueprint Counter, each kept (settings.user.ui industryShowBlueprintsInUse, ...AvailableBlueprintsOnly,
+   * ...BlueprintCounter, all on by default). IsFilteredOut hides a blueprint in a job while the first is off (and an
+   * impounded one while the second is on, which the page cannot tell); the Availability column shows only while the
+   * second is off (showImpounded); the counter under the list (UpdateFilterText) while the third is on.
+   */
+  const BP_SETTINGS = { inUse: "industryShowBlueprintsInUse", availableOnly: "industryShowAvailableBlueprintsOnly", counter: "industryShowBlueprintCounter" } as const;
+  type BpSetting = keyof typeof BP_SETTINGS;
+  let bpSettings = $state<Record<BpSetting, boolean>>({ inUse: true, availableOnly: true, counter: true });
+  const bpSettingKey = (name: BpSetting) => `evejs.user.${$identity.accountID ?? 0}.${BP_SETTINGS[name]}`;
+  $effect(() => {
+    const read = (name: BpSetting): boolean => {
+      try { const saved = localStorage.getItem(bpSettingKey(name)); return saved === null ? true : saved === "1"; } catch { return true; }
+    };
+    bpSettings = { inUse: read("inUse"), availableOnly: read("availableOnly"), counter: read("counter") };
+  });
+  function toggleBpSetting(name: BpSetting): void {
+    bpSettings = { ...bpSettings, [name]: !bpSettings[name] };
+    try { localStorage.setItem(bpSettingKey(name), bpSettings[name] ? "1" : "0"); } catch { /* kept for the window */ }
+  }
+  const bpSettingsMenu = new ContextMenu();
+  onDestroy(() => bpSettingsMenu.close());
+  function openBpSettings(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    bpSettingsMenu.open(box.left, box.bottom, [
+      { label: industryWord("UI/Industry/ShowBlueprintsInUse") || "Show Blueprints in Use", checkbox: true, checked: bpSettings.inUse, run: () => toggleBpSetting("inUse") },
+      { label: industryWord("UI/Industry/ShowAvailableOnly") || "Show Available Blueprints Only", checkbox: true, checked: bpSettings.availableOnly, run: () => toggleBpSetting("availableOnly") },
+      { label: industryWord("UI/Industry/ShowBlueprintCounter") || "Show Blueprint Counter", checkbox: true, checked: bpSettings.counter, run: () => toggleBpSetting("counter") },
+    ]);
+  }
+  /** UpdateFilterText's numbers: the blueprints in the chosen facility (numBpInFacility) and all the pilot's (GetTotalNumBlueprints). */
+  const bpInFacility = $derived($industry.blueprints.filter((b) => bpFacility === null ? b.facilityID !== null : b.facilityID === bpFacility).length);
+  /** GetFacilityLabelFromID: All Facilities; Current Station for the one docked at; else the facility's name. */
+  const bpLocationLabel = $derived(bpFacility === null ? (industryWord("UI/Industry/AllFacilities") || "All Facilities")
+    : bpFacility === ($station.online?.stationID ?? $station.online?.structureID ?? null) ? (industryWord("UI/Industry/CurrentStation") || "Current Station")
+    : facilityName(bpFacility));
+  function bpCounterMarkup(label: string, args: Record<string, string | number>, own: string): string {
+    const template = $words.templates[label];
+    return typeof template === "string" ? formatTemplate(template, args, { nameOf: () => "" }) : own;
+  }
   const shownBlueprints = $derived.by(() => {
     const q = bpFilter.trim().toLowerCase();
     return $industry.blueprints.filter((b) => {
       if (bpFacility !== null && b.facilityID !== bpFacility) return false;
+      if (!bpSettings.inUse && b.jobID !== null) return false;
       if (bpKind !== "all" && b.original !== (bpKind === "original")) return false;
       const product = $industry.definitions[b.typeID]?.productTypeID;
       if (q && !matchesIndustryFilter(q, b.itemID, [
@@ -2645,6 +2687,8 @@
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
   onMount(() => { if (retail) flow.requestWords(VIEW_WORDS); });
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
+    "UI/Industry/ShowBlueprintsInUse", "UI/Industry/ShowAvailableOnly", "UI/Industry/ShowBlueprintCounter", "UI/Industry/NumShowingBpInLocation",
+    "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation",
     "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/NonFacility", "UI/Industry/Available",
     "UI/Industry/Blueprint", "UI/Industry/MaterialEfficiency", "UI/Industry/TimeEfficiency", "UI/Industry/RunsRemaining",
     "UI/Industry/Activities", "UI/Common/Group", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability",
@@ -3296,6 +3340,7 @@
   {#if retail}
   <section class="ind-blueprints ind-bp-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
+      <button type="button" class="ind-bp-cog" data-blueprint-settings title={industryWord("UI/Common/Settings") || "Settings"} onclick={openBpSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="16" height="16" /></button>
       <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
       <select class="wide" bind:value={bpFacility}>
         <option value={null}>{industryWord("UI/Industry/AllFacilities") || "All Facilities"}</option>
@@ -3321,7 +3366,7 @@
           {#if bpFacility === null}<th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Industry/Facility") || "Facility"}</th>{/if}
           <th>{industryWord("UI/Industry/InventoryLocation") || "Location"}</th>
           <th>{industryWord("UI/Common/Group") || "Group"}</th>
-          <th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>
+          {#if !bpSettings.availableOnly}<th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>{/if}
         </tr></thead>
         <tbody>
           {#each shownBlueprints as b (b.itemID)}
@@ -3358,7 +3403,7 @@
               {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
               <td data-blueprint-location={b.itemID}>{blueprintLocationName(b)}</td>
               <td>{product ? resolvedName($names.resolved, "typeGroup", product, "") : ""}</td>
-              <td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>
+              {#if !bpSettings.availableOnly}<td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>{/if}
             </tr>
           {:else}
             <tr><td colspan="11" class="ind-none">{industryWord("UI/Industry/NoBlueprintsFound") || "No blueprints found"}</td></tr>
@@ -3366,6 +3411,12 @@
         </tbody>
       </table>
     </div>
+    {#if bpSettings.counter}
+      <div class="ind-bp-counter" data-blueprint-counter>
+        <span class="cur"><LabelText markup={bpCounterMarkup("UI/Industry/NumShowingBpInLocation", { numVisible: shownBlueprints.length, numInLocation: bpInFacility, locationName: bpLocationLabel, color: "#FF9A9A9A" }, `${shownBlueprints.length} / ${bpInFacility} in ${bpLocationLabel}`)} /></span>
+        <span class="tot"><LabelText markup={bpCounterMarkup("UI/Industry/NumTotalBlueprints", { numBp: $industry.blueprints.length, color: "#FF9A9A9A" }, `${$industry.blueprints.length} blueprints`)} /></span>
+      </div>
+    {/if}
   </section>
   {:else}
   <section class="ind-blueprints">

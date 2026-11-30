@@ -6099,6 +6099,12 @@
   .fly-windows :global(.ind-fac-top) { display: flex; gap: 4px; margin-bottom: 4px; }
   .fly-windows :global(.ind-fac-top select) { width: 140px; font-size: 12px; padding: 2px 4px; }
   .fly-windows :global(.ind-fac-top input) { margin-left: auto; width: 160px; font-size: 12px; padding: 2px 6px; }
+  /* BrowserBlueprints' cog (UtilMenu, 20 wide, the icon 16) and the counter under the list (TextDetail, padTop 8): the
+     location's count at the left, the total at the right. */
+  .fly-windows :global(.ind-bp-cog) { width: 20px; height: 20px; padding: 2px; border: 0; background: none; cursor: pointer; flex: none; }
+  .fly-windows :global(.ind-bp-cog img) { display: block; }
+  .fly-windows :global(.ind-bp-counter) { display: flex; gap: 8px; padding-top: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.75); }
+  .fly-windows :global(.ind-bp-counter .cur) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   /* ViewModeButtons (16 high, TORIGHT): Details and List, the chosen one lit (ButtonIcon SetSelected). */
   .fly-windows :global(.ind-viewmode) { display: inline-flex; align-items: center; margin-left: 4px; }
   .fly-windows :global(.ind-viewmode button) { width: 16px; height: 16px; padding: 0; border: 0; background: none; opacity: 0.5; cursor: pointer; }
