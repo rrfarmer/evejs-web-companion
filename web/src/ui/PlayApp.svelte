@@ -6220,8 +6220,11 @@
   .fly-windows :global(.ind-job-gauge.sci span) { background: #3372b6; }
   .fly-windows :global(.ind-deliver) { width: 100%; font-size: 12px; padding: 2px 6px; }
   .fly-windows :global(.ind-not-ready) { color: #ff4600; }
-  .fly-windows :global(.ind-jobs-bottom) { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
-  .fly-windows :global(.ind-jobs-bottom button) { font-size: 12px; padding: 4px 10px; }
+  /* BrowserJobs' bottomButtons, a carbonui ButtonGroup: centred (AxisAlignment.CENTER), every button as wide as the widest
+     (ButtonSizeMode.EQUAL), 8 px apart (Density.NORMAL) and 32 px high (HEIGHT_NORMAL). */
+  .fly-windows :global(.ind-jobs-bottom) { display: flex; justify-content: center; margin-top: 4px; }
+  .fly-windows :global(.ind-jobs-bottom-group) { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .fly-windows :global(.ind-jobs-bottom button) { font-size: 12px; padding: 0 10px; height: 32px; min-height: 32px; }
   /* The jobs scroll: headers sort on a click (the sorted one lit, with its direction), rows select */
   .fly-windows :global(.ind-jobs-client .ind-scroll th) { cursor: pointer; user-select: none; }
   .fly-windows :global(.ind-jobs-client .ind-scroll th.sorted) { color: rgba(255, 255, 255, 0.9); }

@@ -3420,12 +3420,12 @@
       </table>
     </div>
     {#if readyJobs.length}
-      <div class="ind-jobs-bottom">
+      <div class="ind-jobs-bottom"><div class="ind-jobs-bottom-group">
         {#if selectedReadyJobs.length}
           <button type="button" data-deliver="selected" disabled={busy} onclick={() => deliverAll(selectedReadyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverSelectedJobs") || "Deliver Selected"}</button>
         {/if}
         <button type="button" data-deliver="all" disabled={busy} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
-      </div>
+      </div></div>
     {/if}
   </section>
   {:else}
