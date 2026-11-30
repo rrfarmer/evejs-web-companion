@@ -1,7 +1,7 @@
 "use strict";
 
-// Saved Industry Manager plans (R109 slice 3), in the companion's own database
-// (src/companionDb.js, table industry_plans). Shaped after the PI Manager's piPlanStore on
+// Saved Industry Manager plans (R109 slice 3), in the plugin's own database
+// (industryDb.cjs, table industry_plans). Shaped after the PI Manager's piPlanStore on
 // purpose: a plan is INTENT, kept on the server so it outlives one browser.
 //
 // What a plan holds: the product, how many runs of its blueprint, a note,
@@ -197,7 +197,7 @@ function guardFields(input, partial) {
 }
 
 /**
- * `db` is a lazy handle ({ get() } from companionDb.lazyCompanionDb) so that
+ * `db` is a lazy handle ({ get() } from industryDb.lazyIndustryDb) so that
  * building the store never opens the file.
  */
 function createIndustryPlanStore({ db, now = () => new Date().toISOString(), uuid = () => crypto.randomUUID() }) {

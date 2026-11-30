@@ -10,17 +10,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { decodeBlueprintSearch, decodeRecipeClosure, EMPTY_INDUSTRY_BOOK } from "./industryRecipes.ts";
-import type { IndustryRecipeBook } from "./industryRecipes.ts";
+import { decodeBlueprintSearch, decodeRecipeClosure, EMPTY_INDUSTRY_BOOK } from "../lib/industryRecipes.ts";
+import type { IndustryRecipeBook } from "../lib/industryRecipes.ts";
 import {
   assumedTerms,
   materialQuantity,
   resolveIndustryChain,
   shortLines,
   splitRuns,
-} from "./industryChain.ts";
-import type { IndustryChain, IndustryLine } from "./industryChain.ts";
-import type { JsonValue } from "./wire.ts";
+} from "../lib/industryChain.ts";
+import type { IndustryChain, IndustryLine } from "../lib/industryChain.ts";
+import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 // Types in the hand-written book:
 //   900 Widget II  <- 1x Widget(101) + 5x Plate(203)      (T2, invented, 10 runs/copy)

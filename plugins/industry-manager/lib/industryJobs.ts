@@ -7,7 +7,7 @@
 //
 // A running, paused or ready job will put its product in a hangar; until it is
 // delivered it is counted as in production, which the resolver treats like
-// stock (bridge/industryChain.ts). Delivered, it is stock, and the next stock
+// stock (industryChain.ts). Delivered, it is stock, and the next stock
 // read sees it there. Units are runs times what one run makes, from the recipe.
 //
 // ---------------------------------------------------------------------------
@@ -18,13 +18,11 @@
 // item). Starting one is the Industry panel's job, behind its own confirm; this
 // only says which pilot holds the blueprint to start it with.
 
-import type { IndustryJobRow } from "../store/types.ts";
-import { isActiveJob } from "./industry.ts";
+import { isActiveJob, type IndustryJobRow, type PilotStockStack } from "../../../web/src/plugin-api/index.ts";
 import type { IndustryChain, IndustryLine } from "./industryChain.ts";
 import type { PlanInvention } from "./industryInvention.ts";
 import type { IndustryRecipeBook } from "./industryRecipes.ts";
 import type { OwnedBlueprint } from "./industryOwned.ts";
-import type { PilotStockStack } from "./stockHoldings.ts";
 
 /** Units being made per product type, and how many of them are ready to deliver. */
 export interface JobSupply {
@@ -348,7 +346,7 @@ function checkInstall(
  * Whether `line` can be started now, and from which copy. `jumpsBetween` is
  * the fewest stargate jumps between two systems, or null when unknown.
  * Copies are tried where their pilot is docked first, then best first (`owned`
- * is already best-first, bridge/industryOwned.ts). With `planned`, only copies
+ * is already best-first, industryOwned.ts). With `planned`, only copies
  * at its material efficiency are tried: the line's materials were worked out
  * at that efficiency, and a job from any other copy would use different
  * amounts. When none passes, the copy that got furthest says why.

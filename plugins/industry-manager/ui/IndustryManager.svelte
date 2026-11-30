@@ -12,36 +12,48 @@
   // ⚠ NOTHING HERE SELECTS A PILOT. The blueprint list is each already-online
   // pilot's industry read. Plans and recipes are asked through an online
   // pilot's session, or, with nobody online, a throwaway sign-in of a hangar
-  // account (app/industryPlans.ts), exactly as PI's saved plans are.
+  // account (lib/industryPlans.ts), exactly as PI's saved plans are.
   //
   // ⚠ A PLAN IS INTENT. The server keeps the product, the runs, the note and
   // the choices; every number on screen is worked again by
-  // bridge/industryChain.ts each time, so a plan reopened next week is never
+  // lib/industryChain.ts each time, so a plan reopened next week is never
   // a week stale.
   import { onMount, untrack } from "svelte";
-  import type { Session } from "../app/sessions.ts";
-  import type { ApiOptions } from "../app/api.ts";
   import {
-    getIndustryInventionTerms,
-    getIndustryRecipeClosure,
-    listActiveServerBots,
-    loadSystemGraph,
-    searchIndustryBlueprints,
-  } from "../app/api.ts";
-  import {
-    chanceWords,
+    countWords,
     decodeInventionTerms,
     decryptorEffectWords,
-    inventionShortfalls,
+    distancesFrom,
+    formatJobDuration,
+    getIndustryInventionTerms,
+    getIndustryRecipeClosure,
+    installTarget,
+    listActiveServerBots,
+    loadKnownCharacters,
+    loadSystemGraph,
     NO_INVENTION_TERMS,
-    planInventions,
+    pageFetch,
+    resolvedName,
+    searchIndustryBlueprints,
+    systemGraphOnce,
+    type ApiOptions,
     type DecryptorTerms,
-    type Inventor,
+    type Holding,
+    type IndustryFacilityRow,
     type InventionTerms,
-  } from "../bridge/industryInvention.ts";
-  import { readIndustryStock, type IndustryStock } from "../app/industryStockRead.ts";
-  import type { OnlinePilot } from "../app/corpStockRead.ts";
-  import { installTarget } from "../app/industryInstallTarget.ts";
+    type OnlinePilot,
+    type Session,
+    type SystemGraph,
+    type TabID,
+  } from "../../../web/src/plugin-api/index.ts";
+  import { TypeIcon } from "../../../web/src/plugin-api/ui.ts";
+  import {
+    chanceWords,
+    inventionShortfalls,
+    planInventions,
+    type Inventor,
+  } from "../lib/industryInvention.ts";
+  import { readIndustryStock, type IndustryStock } from "../lib/industryStockRead.ts";
   import {
     installBlockWords,
     installCheck,
@@ -51,12 +63,7 @@
     startNext,
     type InstallCheck,
     type InstallPilot,
-  } from "../bridge/industryJobs.ts";
-  import { distancesFrom, type SystemGraph } from "../nav/routeSolver.ts";
-  import { systemGraphOnce } from "../nav/systemGraphKept.ts";
-  import { pageFetch } from "../app/pageFetch.ts";
-  import type { TabID } from "./tabs.ts";
-  import { loadKnownCharacters } from "../app/knownCharacters.ts";
+  } from "../lib/industryJobs.ts";
   import {
     askAsAnyone,
     createIndustryPlan,
@@ -74,7 +81,7 @@
     type IndustryPlanChoices,
     type IndustryPlanFields,
     type SavedIndustryPlan,
-  } from "../app/industryPlans.ts";
+  } from "../lib/industryPlans.ts";
   import {
     loadIndustryPlanView,
     pruneIndustryPlanView,
@@ -82,20 +89,20 @@
     withFolds,
     withOpenIndustryPlan,
     type IndustryPlanView,
-  } from "../app/industryPlanView.ts";
+  } from "../lib/industryPlanView.ts";
   import {
     decodeBlueprintSearch,
     decodeRecipeClosure,
     type IndustryBlueprintMatch,
     type IndustryRecipe,
     type IndustryRecipeBook,
-  } from "../bridge/industryRecipes.ts";
+  } from "../lib/industryRecipes.ts";
   import {
     resolveIndustryChain,
     shortLines,
     type IndustryLine,
     type IndustryNode,
-  } from "../bridge/industryChain.ts";
+  } from "../lib/industryChain.ts";
   import {
     groupOwned,
     groupWords,
@@ -104,8 +111,7 @@
     type OwnedBlueprint,
     ownedWords,
     type PilotBlueprintRead,
-  } from "../bridge/industryOwned.ts";
-  import { countWords, type Holding } from "../bridge/stockHoldings.ts";
+  } from "../lib/industryOwned.ts";
   import {
     heldByType,
     holdingsByType,
@@ -113,12 +119,8 @@
     planStanding,
     staleWords,
     type PlanStanding,
-  } from "../bridge/industryStock.ts";
-  import TypeIcon from "./TypeIcon.svelte";
-  import { formatDuration } from "../bridge/industry.ts";
-  import { characterTimeMultiplier, facilityMultiplier, jobSeconds, type JobPlace } from "../bridge/industryFacility.ts";
-  import { resolvedName } from "../store/names.ts";
-  import type { IndustryFacilityRow } from "../store/types.ts";
+  } from "../lib/industryStock.ts";
+  import { characterTimeMultiplier, facilityMultiplier, jobSeconds, type JobPlace } from "../lib/industryFacility.ts";
 
   let {
     sessions = [],
@@ -281,7 +283,7 @@
     return found;
   });
   /**
-   * Per blueprint, the copy a job would run from (bridge/industryJobs.ts
+   * Per blueprint, the copy a job would run from (lib/industryJobs.ts
    * plannedCopies): the plan's materials are worked out at its efficiencies.
    */
   const planned = $derived(plannedCopies(owned, installPilots, jumpsBetween, reactionBlueprints));
@@ -291,7 +293,7 @@
     const blueprintTypeID = line.blueprint?.blueprintTypeID;
     return blueprintTypeID === undefined ? null : planned.get(blueprintTypeID)?.copy ?? null;
   }
-  // --- Where each job runs (bridge/industryFacility.ts) -----------------------
+  // --- Where each job runs (lib/industryFacility.ts) -------------------------
   // A job runs where its copy sits when an owned copy is in reach (the server
   // installs it nowhere else); otherwise at the plan's "Build at" facility for
   // that work, if one is chosen and an online pilot's read lists it. Its
@@ -405,7 +407,7 @@
       jobSeconds(recipe, jobRunCount, line.blueprint?.timeEfficiency ?? 0, where.place, product, book!.skillTimePercent));
     if (each.some((seconds) => seconds === null)) return null;
     const longest = Math.max(...(each as number[]));
-    return line.jobRuns.length === 1 ? formatDuration(longest) : `${line.jobRuns.length} jobs, up to ${formatDuration(longest)}`;
+    return line.jobRuns.length === 1 ? formatJobDuration(longest) : `${line.jobRuns.length} jobs, up to ${formatJobDuration(longest)}`;
   }
 
   /** What a line's time is worked with, for its tooltip. */
@@ -516,7 +518,7 @@
   const productName = $derived(productTypeID === null ? null : nameFor(productTypeID) ?? draftName);
   const folds = $derived(openPlanID === null ? {} : view.folds[openPlanID] ?? {});
   let draftFolds = $state<Record<string, boolean>>({});
-  /** One row per owned blueprint, however many copies (bridge/industryOwned.ts). */
+  /** One row per owned blueprint, however many copies (lib/industryOwned.ts). */
   const ownedGroups = $derived(groupOwned(owned));
   /** Those whose name holds the filter text. */
   const ownedShown = $derived.by(() => {
@@ -725,7 +727,7 @@
   /**
    * Open the Industry panel of the pilot whose copy passed installCheck or
    * inventionCheck, with the job and its facility filled in. The cost and the
-   * confirm stay that panel's (app/industryInstallTarget.ts).
+   * confirm stay that panel's (web/src/app/industryInstallTarget.ts).
    */
   function setUp(check: InstallCheck): void {
     if (!check.ok) return;
@@ -1042,7 +1044,7 @@
   onMount(() => {
     void loadPlans();
     void loadInventionTerms();
-    // (The map is one for the page: where a pilot's flow has read it, nothing is asked. nav/systemGraphKept.ts.)
+    // (The map is one for the page: where a pilot's flow has read it, nothing is asked. web/src/nav/systemGraphKept.ts.)
     void systemGraphOnce(pageFetch(), () => ask((options) => loadSystemGraph(options)))
       .then((graph) => {
         systemGraph = graph;

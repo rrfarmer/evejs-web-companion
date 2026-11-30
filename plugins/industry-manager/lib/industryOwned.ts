@@ -18,7 +18,7 @@
 // copy): that is the one a player would install. Which pilot holds it is kept
 // for the row that names it.
 
-import type { IndustryBlueprintRow, IndustryDefinition } from "../store/types.ts";
+import type { IndustryBlueprintRow, IndustryDefinition } from "../../../web/src/plugin-api/index.ts";
 import type { BlueprintTerms } from "./industryChain.ts";
 
 /** One pilot's industry read, as the panel passes it in. */

@@ -147,6 +147,8 @@ export {
   createBotScript,
   findMapLocations,
   getBotScript,
+  getIndustryInventionTerms,
+  getIndustryRecipeClosure,
   getPiSchematics,
   getPlanetRichness,
   getPlanetsNear,
@@ -155,10 +157,13 @@ export {
   listServerBots,
   loadBotCorpDivisionNames,
   loadRosterPlanets,
+  loadRosterStock,
+  loadSystemGraph,
   login,
   logout,
   pluginGetJson,
   pluginPostJson,
+  searchIndustryBlueprints,
   startPluginRun,
   startServerBot,
   stopServerBot,
@@ -170,9 +175,13 @@ export { readCorpStock } from "../app/corpStockRead.ts";
 export type { BotPilot, CorpItemFilter, OnlinePilot } from "../app/corpStockRead.ts";
 export type { AppFlow } from "../app/flow.ts";
 export { loadHangarPrefs, onHangarPrefsSaved } from "../app/hangarPrefs.ts";
+// A job handed to the game's own Industry window to set up: the pilot's panel
+// opens with it filled in, and the player starts it there.
+export { installTarget } from "../app/industryInstallTarget.ts";
 export { loadKnownAccounts, loadKnownCharacters } from "../app/knownCharacters.ts";
 export type { KnownCharacter } from "../app/knownCharacters.ts";
 export type { Session } from "../app/sessions.ts";
+export { pageFetch } from "../app/pageFetch.ts";
 export { createPilotReach } from "../app/pilotReach.ts";
 export type { PilotReach } from "../app/pilotReach.ts";
 export { skipWhileBusy } from "../app/skipWhileBusy.ts";
@@ -195,6 +204,11 @@ export {
 } from "../bridge/colonyAttention.ts";
 export type { ColonyAttention, ColonyFindingUrgency } from "../bridge/colonyAttention.ts";
 export { extractorReroute } from "../bridge/colonyRoutes.ts";
+// A job's length in seconds, in words. Named apart from planets.ts's
+// formatDuration below, which takes milliseconds.
+export { formatDuration as formatJobDuration, isActiveJob } from "../bridge/industry.ts";
+export { decodeInventionTerms, decryptorEffectWords, NO_INVENTION_TERMS } from "../bridge/industryInvention.ts";
+export type { DecryptorTerms, InventionTerms } from "../bridge/industryInvention.ts";
 export { commodityName, decodeRecipeBook, madeThings, recipeFor, tierOf } from "../bridge/piRecipes.ts";
 export type { PiRecipeBook, PiSchematic, PiTier } from "../bridge/piRecipes.ts";
 export { colonyPlaceWords, decodeColonyReport, formatDuration, serverNow, summarizeColony } from "../bridge/planets.ts";
@@ -208,6 +222,20 @@ export {
 } from "../bridge/stockHoldings.ts";
 export type { CorpStockRead, Holding, HoldingSource, PilotStockStack } from "../bridge/stockHoldings.ts";
 export type { JsonValue } from "../bridge/wire.ts";
+export { resolvedName } from "../store/names.ts";
 export type { WritableSignal } from "../store/signals.ts";
+export { distancesFrom } from "../nav/routeSolver.ts";
+export type { SystemGraph } from "../nav/routeSolver.ts";
 export { PROGRAM_DONE_PHASE } from "../nav/scriptDecide.ts";
-export type { Colony, ColonyPin, ColonyPinKind, ColonyReport } from "../store/types.ts";
+export { systemGraphOnce } from "../nav/systemGraphKept.ts";
+export type {
+  Colony,
+  ColonyPin,
+  ColonyPinKind,
+  ColonyReport,
+  IndustryBlueprintRow,
+  IndustryDefinition,
+  IndustryFacilityModifier,
+  IndustryFacilityRow,
+  IndustryJobRow,
+} from "../store/types.ts";
