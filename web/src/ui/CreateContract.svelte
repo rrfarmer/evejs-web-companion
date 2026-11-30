@@ -209,7 +209,8 @@
   });
   const stationOptions = $derived(([...(stations ?? [])]
     .map((row) => ({ id: row.stationID, name: nameOf("evelocation", row.stationID, String(row.stationID)), count: row.stationID === here ? row.itemCount - 1 : row.itemCount }))
-    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))));
+    // SortListOfTuples (sortUtil: sorted by the key, stable): stationName.lower() compared by code point, not by locale.
+    .sort((a, b) => { const x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; })));
   /**
    * The items scroll's order (scroll id 'itemsScroll', settings.user.ui scrollsortby): unsorted until a header is
    * clicked, then by that column's text (Type the name, Qty the stack size, Volume, Details) lowercased, read as a
