@@ -50,6 +50,7 @@
   import { playUiEvent } from "../play/uiAudio.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
+  import { contractLinkUrl, startItemLinksDrag } from "./linkFollowers.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { ROLE_GML, sessionHasRole } from "../bridge/gmWrites.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
@@ -941,7 +942,10 @@
   $effect(() => {
     void $contractsSearchRequests;
     const wanted = contractsSearchTarget.take();
-    if (wanted !== null && (wanted.groupID || wanted.categoryID || wanted.issuer || wanted.location || wanted.endLocation || wanted.courier)) {
+    if (wanted?.showContractID) {
+      const contractID = wanted.showContractID;
+      untrack(() => open(contractID));
+    } else if (wanted !== null && (wanted.groupID || wanted.categoryID || wanted.issuer || wanted.location || wanted.endLocation || wanted.courier)) {
       // contractsearch.FindRelated with more than a type: advanced shown, public, the type filters reset and the location
       // All Regions, then the issuer, the type or category or group, the start place and the drop-off set, and searched.
       chosenTab = "search";
@@ -1223,6 +1227,16 @@
     return sub;
   }
   $effect(() => { flow.requestWords(ROW_MENU_WORDS); });
+  /**
+   * ContractEntry is a drag object (isDragObject 64; GetDragData 227 to 230 the scroll's selected nodes, the dragged row
+   * where it is not selected); Load (264 to 278, 458 to 462) gives each node its contractID, solarSystemID the start and
+   * name GetContractTitle, which an edit field (eveEditPlainText 85 to 87) makes a link at format_contract_url.
+   */
+  function dragContracts(event: DragEvent, contractID: number, rows: readonly { readonly contract: ContractRow; readonly items: readonly ContractItemRow[] }[], selected: ReadonlySet<number>): void {
+    const picked = rows.filter((r) => selected.has(contractID) ? selected.has(r.contract.contractID) : r.contract.contractID === contractID);
+    startItemLinksDrag(event, picked.map((r) => ({ url: contractLinkUrl(r.contract.startSolarSystemID, r.contract.contractID),
+      text: plainText(contractTitle(r.contract, r.items, titleWord)).replaceAll("&gt;", ">") })));
+  }
   /** ContractEntry.OnDblClick (222 to 225): PlaySound(SOUND_BUTTON_CLICK), then ViewContract. */
   function viewByDoubleClick(contractID: number): void {
     void playUiEvent("ui_button_soft4_play");
@@ -3069,7 +3083,7 @@
             <tbody>
               {#if searchFound && shownSearchEntries.length > 0}
                 {#each sortedSearchEntries as entry (entry.contract.contractID)}
-                  <tr data-contract-row={entry.contract.contractID} class:selected={selectedSearch.has(entry.contract.contractID)} onclick={(e) => clickSearch(e, entry, sortedSearchEntries)} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
+                  <tr data-contract-row={entry.contract.contractID} class:selected={selectedSearch.has(entry.contract.contractID)} draggable="true" ondragstart={(e) => dragContracts(e, entry.contract.contractID, sortedSearchEntries, selectedSearch)} onclick={(e) => clickSearch(e, entry, sortedSearchEntries)} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
                     onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
                     oncontextmenu={(e) => void contextSearch(e, entry, sortedSearchEntries)}>
                     {#if courier}
@@ -3185,7 +3199,7 @@
         </tr></thead>
         <tbody>
           {#each shownMyRows as row (row.contractID)}
-            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => viewByDoubleClick(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
+            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} draggable="true" ondragstart={(e) => dragContracts(e, row.contractID, shownMyRows.map((r) => ({ contract: r, items: r.items ?? [] })), selectedMine)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => viewByDoubleClick(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>

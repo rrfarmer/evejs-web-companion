@@ -20,6 +20,8 @@ export interface RelatedSearch {
   readonly endLocation?: { readonly id: number; readonly name: string } | null;
   /** contractType conTypeCourier: the courier search; else auctions and item exchanges (CONTYPE_AUCTIONANDITEMECHANGE). */
   readonly courier?: boolean;
+  /** Not a search: ShowContract, the contract's details. */
+  readonly showContractID?: number;
 }
 
 export interface ContractsSearchTarget {
@@ -53,6 +55,11 @@ export function createContractsSearchTarget(): ContractsSearchTarget {
 }
 
 export const contractsSearchTarget: ContractsSearchTarget = createContractsSearchTarget();
+
+/** contracts.ShowContract(contractID) (contracts.py 319 to 323), as a contract link asks it: the contract's details. */
+export function showContract(contractID: number): void {
+  contractsSearchTarget.askRelated({ typeID: null, showContractID: contractID });
+}
 
 /** contracts.FindRelated(typeID, None, None, None, None, None): the contracts window searching the type. */
 export function findInContracts(typeID: number | null): void {

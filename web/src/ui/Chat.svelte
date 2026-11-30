@@ -29,7 +29,7 @@
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag } from "./dragDrop.ts";
   import { droppedFittingDrag, isFittingDrag } from "./fittingDrag.ts";
   import type { DroppedLink } from "../app/flow.ts";
-  import { itemLinksFromDrop, LINK_WORDS, linkFollowerOf, startLinkDrag, type ItemLink } from "./linkFollowers.ts";
+  import { contractLinksFromDrop, itemLinksFromDrop, LINK_WORDS, linkFollowerOf, startLinkDrag, type ItemLink } from "./linkFollowers.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { doubleClickOwner } from "./ownerDoubleClick.ts";
   import { dragCharacter } from "./characterDrag.ts";
@@ -342,7 +342,8 @@
       }
       if (Array.isArray(link)) {
         const pointers = helpPointerLinksFromDrop(link);
-        const links = pointers.length ? pointers : itemLinksFromDrop(link);
+        const items = pointers.length ? [] : itemLinksFromDrop(link);
+        const links = pointers.length ? pointers : items.length ? items : contractLinksFromDrop(link);
         if (links.length > 0) void insertItemLinks(links, pointers.length ? " » " : undefined).catch(() => {});
         return;
       }
