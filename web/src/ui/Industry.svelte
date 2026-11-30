@@ -1201,6 +1201,23 @@
     if (!(value in JOB_STATUS_SETTING)) return;
     try { localStorage.setItem(jobStatusKey, String(JOB_STATUS_SETTING[value])); } catch { /* keep it for the window */ }
   }
+  /**
+   * viewModeButtons.ViewModeButtons (settingsID IndustryBlueprintBrowserViewMode, shared by the blueprint and job
+   * browsers): Details (VIEWMODE_ICONLIST 1, the default; 38_16_189) and List (VIEWMODE_LIST 2; 38_16_190), the choice
+   * kept. In the icon list the rows are 36 high with the blueprint's 32 px icon and 20 px activity icons; in the list
+   * 22 (blueprints) or 20 (jobs) high, no blueprint icon, the activity icons 14 (blueprints) or 16 (jobs) px.
+   */
+  let viewMode = $state<1 | 2>(1);
+  const viewModeKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserViewMode`);
+  $effect(() => {
+    let saved = 1;
+    try { saved = Number(localStorage.getItem(viewModeKey)) || 1; } catch { /* default */ }
+    viewMode = saved === 2 ? 2 : 1;
+  });
+  function setViewMode(mode: 1 | 2): void {
+    viewMode = mode;
+    try { localStorage.setItem(viewModeKey, String(mode)); } catch { /* kept for the window */ }
+  }
   let jobActivity = $state<IndustryActivity | "">("");
   let jobFilter = $state("");
   const filteredJobs = $derived.by(() => $industry.jobs.filter((job) => {
@@ -2911,8 +2928,14 @@
     </nav>
     {#if browserTab === "research"}<IndustryResearch {store} {flow} {showAgents} />{/if}
   {/if}
+  {#snippet viewModeButtons()}
+    <span class="ind-viewmode" role="group">
+      <button type="button" class:sel={viewMode === 1} data-view-mode-button="1" title={industryWord("UI/Inventory/Details") || "Details"} onclick={() => setViewMode(1)}><img alt="" src={clientTexture("res:/UI/Texture/Icons/38_16_189.png")} width="16" height="16" /></button>
+      <button type="button" class:sel={viewMode === 2} data-view-mode-button="2" title={industryWord("UI/Inventory/List") || "List"} onclick={() => setViewMode(2)}><img alt="" src={clientTexture("res:/UI/Texture/Icons/38_16_190.png")} width="16" height="16" /></button>
+    </span>
+  {/snippet}
   {#if retail}
-  <section class="ind-jobs ind-jobs-client">
+  <section class="ind-jobs ind-jobs-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
       <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
       <select bind:value={jobStatus} onchange={saveJobStatus} data-job-status>
@@ -2929,6 +2952,7 @@
       <!-- UpdateInstallerCombo: the installer combo shows only while the owner is the corporation (IsCorpSelected);
            the page lists the pilot's own jobs, so it is not drawn. -->
       <input type="search" aria-label="Filter jobs" placeholder="Filter" bind:value={jobFilter} />
+      {@render viewModeButtons()}
     </div>
     {#if $industry.jobsError}<p class="error">{$industry.jobsError}</p>{/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -3127,7 +3151,7 @@
   {/if}
 
   {#if retail}
-  <section class="ind-blueprints ind-bp-client">
+  <section class="ind-blueprints ind-bp-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
       <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
       <select class="wide" bind:value={bpFacility}>
@@ -3140,6 +3164,7 @@
         <option value="copy">{industryWord("UI/Industry/Copies") || "Copies"}</option>
       </select>
       <input type="search" aria-label="Filter blueprints" placeholder="Filter" bind:value={bpFilter} />
+      {@render viewModeButtons()}
     </div>
     {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}
     <div class="ind-scroll" tabindex="0" role="grid" onkeydown={blueprintsKeydown}>

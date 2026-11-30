@@ -6099,6 +6099,32 @@
   .fly-windows :global(.ind-fac-top) { display: flex; gap: 4px; margin-bottom: 4px; }
   .fly-windows :global(.ind-fac-top select) { width: 140px; font-size: 12px; padding: 2px 4px; }
   .fly-windows :global(.ind-fac-top input) { margin-left: auto; width: 160px; font-size: 12px; padding: 2px 6px; }
+  /* ViewModeButtons (16 high, TORIGHT): Details and List, the chosen one lit (ButtonIcon SetSelected). */
+  .fly-windows :global(.ind-viewmode) { display: inline-flex; align-items: center; margin-left: 4px; }
+  .fly-windows :global(.ind-viewmode button) { width: 16px; height: 16px; padding: 0; border: 0; background: none; opacity: 0.5; cursor: pointer; }
+  .fly-windows :global(.ind-viewmode button.sel) { opacity: 1; }
+  .fly-windows :global(.ind-viewmode img) { display: block; }
+  /* VIEWMODE_ICONLIST: rows 36 high, the blueprint's 32 px icon, 20 px activity icons. */
+  .fly-windows :global(.ind-bp-client:not(.ind-listmode) .ind-scroll tbody tr),
+  .fly-windows :global(.ind-jobs-client:not(.ind-listmode) .ind-scroll tbody tr) { height: 36px; }
+  .fly-windows :global(.ind-bp-client:not(.ind-listmode) .ind-bp-name .bp-icon),
+  .fly-windows :global(.ind-bp-client:not(.ind-listmode) .ind-bp-name .bp-icon *),
+  .fly-windows :global(.ind-jobs-client:not(.ind-listmode) .ind-bp-name .bp-icon),
+  .fly-windows :global(.ind-jobs-client:not(.ind-listmode) .ind-bp-name .bp-icon *) { width: 32px; height: 32px; }
+  .fly-windows :global(.ind-bp-client:not(.ind-listmode) .ind-acts img),
+  .fly-windows :global(.ind-jobs-client:not(.ind-listmode) img.ind-act) { width: 20px; height: 20px; }
+  /* VIEWMODE_LIST: rows 22 (blueprints) or 20 (jobs) high, no blueprint icon, activity icons 14 / 16 px. */
+  .fly-windows :global(.ind-bp-client.ind-listmode .ind-scroll tbody tr) { height: 22px; }
+  .fly-windows :global(.ind-jobs-client.ind-listmode .ind-scroll tbody tr) { height: 20px; }
+  .fly-windows :global(.ind-listmode .ind-bp-name .bp-icon) { display: none; }
+  /* The rows hold to the entries' GetDynamicHeight: cells centred, no baseline gap, the activity buttons no taller than their icon. */
+  .fly-windows :global(.ind-bp-client .ind-scroll td),
+  .fly-windows :global(.ind-jobs-client .ind-scroll td) { padding-top: 0; padding-bottom: 0; vertical-align: middle; line-height: 16px; }
+  .fly-windows :global(.ind-bp-client .ind-bp-name),
+  .fly-windows :global(.ind-jobs-client .ind-bp-name) { vertical-align: middle; }
+  .fly-windows :global(.ind-bp-client .ind-acts button) { min-height: 0; min-width: 0; line-height: 0; vertical-align: middle; }
+  .fly-windows :global(.ind-bp-client.ind-listmode .ind-acts img) { width: 14px; height: 14px; }
+  .fly-windows :global(.ind-jobs-client.ind-listmode img.ind-act) { width: 16px; height: 16px; }
   .fly-windows :global(.ind-scroll) { max-height: 420px; overflow: auto; border: 1px solid rgba(255, 255, 255, 0.08); }
   .fly-windows :global(.ind-scroll table) { width: 100%; border-collapse: collapse; font-size: 12px; }
   .fly-windows :global(.ind-scroll th) { position: sticky; top: 0; background: #1b1d20; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6);
