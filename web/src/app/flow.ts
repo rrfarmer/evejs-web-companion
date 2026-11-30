@@ -27676,11 +27676,33 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       forCorp: false, multiContract: false,
     };
     const struct = { type: "object", name: "contracts.contractStruct.ContractStruct", args: { type: "dict", entries: strDictOrder(Object.keys(fields)).map((key) => [key, fields[key]!]) } } as unknown as JsonValue;
-    const answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: null });
-    const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
-    const ids = items.map((item) => Number(unwrapLong(item as JsonValue) ?? item)).filter((id) => Number.isSafeInteger(id) && id > 0);
-    await loadContracts(store.contracts.get().page).catch(() => {});
-    return ids;
+    // CreateContractWnd.CreateContract (createContractWnd.py 856 to 920): loading.ProgressWnd CreatingContract 2 of 10
+    // while it is made and 10 of 10 after, whatever happened; NotEnoughCargoSpace asks ConAskRemoveToHangar (YESNO) and
+    // on Yes makes it again with confirm=CREATECONTRACT_CONFIRM_CHARGESTOHANGAR (1) - its answer kept in `contractID`,
+    // not `contractIDs`, so no new contract is shown and the window stays open - and on No the error stands.
+    const progressLabel = "UI/Contracts/ContractsWindow/CreatingContract";
+    await wordsNow([progressLabel]).catch(() => {});
+    const progressTitle = templateWords(progressLabel, {}, "Creating Contract");
+    progressWnd(progressTitle, "", 2, 10);
+    try {
+      let answer: JsonValue;
+      try {
+        answer = await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: null });
+      } catch (error) {
+        if (refusalDialogOf(error)?.dialog !== "NotEnoughCargoSpace") throw error;
+        await wordsNow(["dialog:ConAskRemoveToHangar/title", "dialog:ConAskRemoveToHangar/body"]).catch(() => {});
+        if (!(await askDialog("ConAskRemoveToHangar", null, "Not enough cargo space: move the charges to the hangar?", "yesno"))) throw error;
+        await bridgeDo("contractProxy", "CreateContract", [struct], { confirm: 1 });
+        await loadContracts(store.contracts.get().page).catch(() => {});
+        return [];
+      }
+      const items = isListValue(answer) ? answer.items : Array.isArray(answer) ? answer : [];
+      const ids = items.map((item) => Number(unwrapLong(item as JsonValue) ?? item)).filter((id) => Number.isSafeInteger(id) && id > 0);
+      await loadContracts(store.contracts.get().page).catch(() => {});
+      return ids;
+    } finally {
+      progressWnd(progressTitle, "", 10, 10);
+    }
   }
 
   async function contractEstPrice(items: readonly { readonly typeID: number; readonly quantity: number }[]): Promise<number> {

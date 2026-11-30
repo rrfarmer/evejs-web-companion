@@ -683,7 +683,8 @@
    * ContractStruct (assignedToID the assignee for a private one, minutesExpire, numDays, startStationID, price, reward,
    * collateral, title the description, description '', itemList [itemID, quantity] each, startStationDivision flagHangar 4,
    * requestItemTypeList, forCorp False, multiContract False) - then ShowCreatedContracts: the first new contract opened in
-   * the contracts window and this window closed. Not here: ConAskRemoveToHangar on NotEnoughCargoSpace.
+   * the contracts window and this window closed (flow.createContract puts up the CreatingContract progress window and
+   * asks ConAskRemoveToHangar on NotEnoughCargoSpace).
    */
   async function finish(): Promise<void> {
     if (!(await flow.askClientDialogWith("ConConfirmCreateContract", {}, "Create this contract?", true).catch(() => false))) return;
