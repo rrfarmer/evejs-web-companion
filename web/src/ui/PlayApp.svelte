@@ -6176,7 +6176,19 @@
   .fly-windows :global(.ind-status), .fly-windows :global(.ind-act) { width: 16px; height: 16px; vertical-align: middle; }
   .fly-windows :global(.ind-job-state) { min-width: 90px; }
   .fly-windows :global(.ind-job-gauge) { display: block; height: 6px; margin-top: 1px; background: rgba(255, 255, 255, 0.05); }
-  .fly-windows :global(.ind-job-gauge span) { display: block; height: 100%; }
+  .fly-windows :global(.ind-job-gauge span) { display: block; height: 100%; position: relative; overflow: hidden; }
+  /* _UpdateJobCountersThread: every INTERVAL_FLASH (5 s) a running job's gauge flashes (Gauge.AnimFlash(1.0, 3.0,
+     timeOffset = the row's place * 0.1): a white gradient, alpha 0 to 0.5 at 0.9 and back to 0, swept across the fill in
+     2.6 s while it fades out over 3 s. */
+  .fly-windows :global(.ind-job-gauge span::after) { content: ""; position: absolute; top: 0; bottom: 0; left: -100%; width: 100%;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0) 100%);
+    opacity: 0; animation: ind-gauge-flash 5s linear infinite; animation-delay: var(--flash-delay, 0s); }
+  @keyframes -global-ind-gauge-flash {
+    0% { left: -100%; opacity: 1; }
+    52% { left: 100%; opacity: 0.13; }
+    60% { left: 100%; opacity: 0; }
+    100% { left: 100%; opacity: 0; }
+  }
   .fly-windows :global(.ind-job-gauge.mfg span) { background: #ff9900; }
   .fly-windows :global(.ind-job-gauge.rx span) { background: #12e6c9; }
   .fly-windows :global(.ind-job-gauge.sci span) { background: #3372b6; }

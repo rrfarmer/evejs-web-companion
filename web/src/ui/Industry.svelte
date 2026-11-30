@@ -923,9 +923,10 @@
 
   onMount(() => {
     void run(() => flow.loadIndustry()).then(() => { initialLoadFinished = true; });
+    // BrowserJobs._UpdateJobCountersThread: each visible row's values every INTERVAL_UPDATE (500 ms).
     const timer = setInterval(() => {
       nowMs = Date.now();
-    }, 1000);
+    }, 500);
     return () => clearInterval(timer);
   });
   /** The play page's windows (PlayApp's "retailChrome"): the browsers under the client's tabs (industryWnd.Industry). */
@@ -2993,7 +2994,7 @@
                   <button type="button" class="ind-deliver" disabled={busy} onclick={(event) => { event.stopPropagation(); deliver(job.jobID); }}><b>{industryWord("UI/Industry/Deliver") || "Deliver"}</b></button>
                 {:else if isActiveJob(job.status)}
                   <span>{jobTimeText(job)}</span>
-                  {#if st === "running"}<span class={`ind-job-gauge ${job.activity === "manufacturing" ? "mfg" : job.activity === "reaction" ? "rx" : "sci"}`}><span style={`width: ${jobProgress(job) * 100}%`}></span></span>{/if}
+                  {#if st === "running"}<span class={`ind-job-gauge ${job.activity === "manufacturing" ? "mfg" : job.activity === "reaction" ? "rx" : "sci"}`} data-job-gauge style={`--flash-delay: ${shownJobs.indexOf(job) * 0.1}s`}><span style={`width: ${jobProgress(job) * 100}%`}></span></span>{/if}
                 {:else}
                   <span class={job.status === "cancelled" || (job.activity === "invention" && job.successfulRuns === 0) ? "ind-not-ready" : ""}>{jobOutcomeText(job)}</span>
                 {/if}
