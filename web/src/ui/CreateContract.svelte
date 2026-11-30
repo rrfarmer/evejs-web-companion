@@ -392,7 +392,7 @@
    * YESNO, Yes suppressible, stopping on No; a courier over const_conCourierMaxVolume 1200000 m³ refuses
    * (ConExceedsMaxVolume max, vol) and over const_conCourierWarningVolume 20000 m³ asks ConNeedFreighter (vol); no start
    * station says UserErrorSelectStartingPointForContract, a courier or auction with no items
-   * UserErrorSelectItemsForContract. Not here: the insured ship questions (insurance.GetContractForShip) and LockItems.
+   * UserErrorSelectItemsForContract; an insured ship ConInsuredShip / ConInsuredShipCorp. Not here: LockItems.
    */
   async function finishStep1(): Promise<boolean> {
     const picked = chosenItems;
@@ -420,6 +420,18 @@
     }
     if (!startStation) { info(word(WORD.selectStart, "Select a starting point for the contract.")); return false; }
     if ((type === 3 || type === 2) && picked.length === 0) { info(word(WORD.selectItems, "Select the items for the contract.")); return false; }
+    // FinishStep1 for an auction or an item exchange: each assembled ship's insurance (insurance.GetContractForShip);
+    // one the corporation's (or for the corporation) on a contract that is not public asks ConInsuredShipCorp, any other
+    // ConInsuredShip (example the ship's type; YESNO), stopping on No
+    if (type === 1 || type === 2) {
+      for (const item of picked) {
+        if (item.categoryID !== 6 || !item.singleton) continue;
+        const owner = await flow.shipInsuranceOwner(item.itemID).catch(() => null);
+        if (owner === null) continue;
+        const dialog = owner === corpID && avail !== 0 ? "ConInsuredShipCorp" : "ConInsuredShip";
+        if (!(await flow.askClientDialogWith(dialog, { example: item.typeID }, "This ship is insured; the insurance ends with the contract. Go on?").catch(() => false))) return false;
+      }
+    }
     return true;
   }
 

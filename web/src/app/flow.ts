@@ -3911,6 +3911,8 @@ export interface AppFlow {
    */
   contractItemsAt(locationID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   /** contracts.GetItemsInContainer(stationID, containerID, False, flagHangar): the items in one of the pilot's ships or containers there, by type name. */
+  /** insurance.GetContractForShip(itemID) (insuranceSvc.GetContractForShip): the insured ship's contract owner, null for none. */
+  shipInsuranceOwner(itemID: number): Promise<number | null>;
   contractItemsInContainer(stationID: number, containerID: number): Promise<readonly { readonly itemID: number; readonly typeID: number; readonly flagID: number; readonly groupID: number; readonly categoryID: number; readonly stacksize: number; readonly singleton: number; readonly volume: number | null }[]>;
   /**
    * createContractWnd.CalcEstPrice: each chosen item's GetTypePrice (the average price, else the type's base price) over
@@ -43681,6 +43683,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     contractStations,
     contractItemsAt,
     contractItemsInContainer,
+    async shipInsuranceOwner(itemID) {
+      const answer = await bridgeAsk("insuranceSvc", "GetContractForShip", [itemID]).catch(() => null);
+      if (!answer || typeof answer !== "object") return null;
+      const owner = Number(unwrapLong(readKeyVal(answer, "ownerID") ?? readRowField(answer, "ownerID")));
+      return Number.isSafeInteger(owner) && owner > 0 ? owner : null;
+    },
     contractEstPrice,
     createContract,
     searchDockables,
