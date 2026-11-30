@@ -1176,8 +1176,8 @@
   }
   /**
    * BrowserJobs on the play page (browserJobs.py, jobEntry.py, industry/mixins.py): its top row - Owner (Owned by Me),
-   * Status (All Active Jobs, In Progress, Ready, Halted, History), Activity (All Activities and the six), Installer
-   * (personal jobs: by me) - and the scroll's columns: the status icon (industryUIConst.GetStatusIconAndColor), Status
+   * Status (All Active Jobs, In Progress, Ready, Halted, History), Activity (All Activities and the six) - the
+   * Installer combo only for the corporation's jobs (UpdateInstallerCombo), so not here - and the scroll's columns: the status icon (industryUIConst.GetStatusIconAndColor), Status
    * (JobStateContainer: a Deliver button on a ready job, else GetJobStateLabel - the time left over a progress gauge
    * coloured by the activity, or Succeeded / Failed / Cancelled), Runs ("x N"), Activity (its icon), Blueprint, Jumps,
    * Security, Facility, Output Location, Install Date, End Date; Deliver Selected / Deliver All Jobs at the bottom.
@@ -2926,7 +2926,8 @@
         <option value="">{industryWord("UI/Industry/AllActivities") || "All Activities"}</option>
         {#each CLIENT_ACTIVITIES as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
       </select>
-      <select><option>{industryWord("UI/Industry/InstalledByMe") || "Installed by Me"}</option></select>
+      <!-- UpdateInstallerCombo: the installer combo shows only while the owner is the corporation (IsCorpSelected);
+           the page lists the pilot's own jobs, so it is not drawn. -->
       <input type="search" aria-label="Filter jobs" placeholder="Filter" bind:value={jobFilter} />
     </div>
     {#if $industry.jobsError}<p class="error">{$industry.jobsError}</p>{/if}
