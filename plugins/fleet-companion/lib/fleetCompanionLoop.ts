@@ -985,6 +985,14 @@ export interface FleetCompanionObservation extends ScriptObservation {
    */
   readonly myDroneIDs?: readonly number[];
   /**
+   * Drones on this grid that are this pilot's own (owner is its character) and
+   * that no ship controls: the ones it left in space when it warped off, which
+   * the server let go of (controller cleared, owner kept, as retail does) and
+   * which it can take back with a reconnect. Absent or empty means none in view.
+   * Free -- folded from the same snapshot as `myDroneIDs`.
+   */
+  readonly lostDroneIDs?: readonly number[];
+  /**
    * The ship is in space and the scene read came back with no ship in it (or the
    * BFF said `stateValid: false`): a dead ballpark, not a quiet grid.
    *
@@ -1326,6 +1334,12 @@ export type FleetCompanionAction =
    * caller must not read "still on grid" as "the recall was refused".
    */
   | { readonly kind: "recallDrones"; readonly droneIDs: readonly number[] }
+  /**
+   * Rung 6: take control again of this pilot's own drones that nobody controls
+   * (`entity.CmdReconnectToDrones`, the ship menu's "Reconnect to Lost Drones").
+   * ENTITY ids, from `lostDroneIDs`. See `decideLostDroneRecovery`.
+   */
+  | { readonly kind: "reconnectDrones"; readonly droneIDs: readonly number[] }
   /**
    * Rung 6: point drones at a ship. ENTITY ids, like `recallDrones`.
    *
@@ -1922,6 +1936,12 @@ export interface CompanionLadderMemory {
    */
   readonly droneSizeRecalledIDs: readonly number[];
   /**
+   * Lost drones being brought home: reconnected (or asked to be) and then
+   * recalled. See `decideLostDroneRecovery`. Optional so a memory built before
+   * this existed reads as "nothing under way".
+   */
+  readonly droneRecovery?: LostDroneRecovery | null;
+  /**
    * The drone assist modules this rung has switched on (or tried to) for the
    * fight now on. Tried ONCE each: a module the server will not run is not
    * asked again every tick. Cleared as the rung switches them back off.
@@ -2502,6 +2522,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     droneRotationRole: null,
     droneSizeSwitchAtMs: null,
     droneSizeRecalledIDs: [],
+    droneRecovery: null,
     droneAssistLit: [],
     jobOverRecall: null,
     droneLaunch: null,
@@ -3219,6 +3240,7 @@ function decideCompanionStep(
     droneRotationRole: memory.droneRotationRole ?? null,
     droneSizeSwitchAtMs: memory.droneSizeSwitchAtMs,
     droneSizeRecalledIDs: memory.droneSizeRecalledIDs,
+    droneRecovery: memory.droneRecovery ?? null,
     droneAssistLit: memory.droneAssistLit,
     jobOverRecall: memory.jobOverRecall,
     droneLaunch: memory.droneLaunch,
@@ -10430,7 +10452,7 @@ function withObservedDroneFlights(
 ): CompanionLadderMemory {
   // The drone a rotation is bringing home is not part of the flight an order
   // names (see the engage in `decideDrones`), so it is not a change of flight.
-  const homeward = homewardIDs(memory.droneRotation);
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
   const sameFlight = (observed: readonly number[], ordered: readonly number[]): boolean => {
     const flying = observed.filter((id) => ordered.includes(id) || !homeward.includes(id));
     return flying.length === ordered.length && flying.every((id) => ordered.includes(id));
@@ -10886,6 +10908,140 @@ function gridSeenClear(obs: FleetCompanionObservation): boolean {
   return obs.hostileOnGrid === false;
 }
 
+/**
+ * Lost drones this pilot is taking back. `askedIDs` are the drones a reconnect
+ * named (kept while they are in view, so the recall can tell them from the
+ * flight once they read as controlled); `recalledIDs` the ones already sent
+ * home. Each stamp is the last time that call went.
+ */
+export interface LostDroneRecovery {
+  readonly askedIDs: readonly number[];
+  readonly askedAtMs: number;
+  readonly recalledIDs: readonly number[];
+  readonly recalledAtMs: number | null;
+}
+
+/**
+ * How long a reconnect that brought nothing back waits before it is asked
+ * again. The server answers a full flight or too little bandwidth with a notice
+ * and no error, so without this a refused reconnect would be the tick's one
+ * call on every tick.
+ */
+export const LOST_DRONE_RECONNECT_RETRY_MS = 30_000;
+
+/** The recovering drones that have been sent home and are still in view: no order may name them. */
+function recoveringHomewardIDs(memory: CompanionLadderMemory): readonly number[] {
+  return memory.droneRecovery?.recalledIDs ?? [];
+}
+
+/**
+ * Rung 6, first: take back drones this pilot left in space, and bring them home.
+ *
+ * ⚠ WHY THIS EXISTS. A ship that warps off grid with drones out loses them:
+ * the server clears their controller and keeps their owner
+ * (droneRuntime.js `stopDronesOfDepartedControllers` -> `abandonDroneInSpace`),
+ * which is retail's behaviour, and retail's answer is the ship menu's
+ * "Reconnect to Lost Drones" once the pilot is back on their grid. Nothing in
+ * the companion ever asked that, so a pilot that fled with drones out and came
+ * back to the site left them orbiting nothing, still its own, until somebody
+ * else scooped them.
+ *
+ * Two calls, on two ticks: reconnect the lost drones in view (as many as there
+ * are control slots free), then, once they read as this ship's, recall them.
+ * The recall is the operator's choice ("reconnect and recall them"): they come
+ * back to the bay and the launch branch decides as for any drone in it.
+ *
+ * Not while warping: the client offers the reconnect only to a ship that is not
+ * (celestialCheckers.OfferReconnectToLostDrones), and a drone taken mid-warp
+ * would be let go again as the ship left its grid.
+ *
+ * A destroyed ship's drones are not chased: the capsule never reaches this rung
+ * (rung 0 docks it), and a new hull only meets them if it is sent back there.
+ */
+function decideLostDroneRecovery(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
+  const out = obs.myDroneIDs ?? [];
+  const lost = obs.lostDroneIDs ?? [];
+  const held = memory.droneRecovery ?? null;
+  if (held === null && lost.length === 0) {
+    return { decision: null, memory };
+  }
+
+  // Forget what is out of view (home in the bay, or scooped by somebody), and
+  // a recall that ran past its give-up: those drones are then simply part of
+  // the flight, for the rest of the rung to order like any other.
+  let recovery: LostDroneRecovery | null = held;
+  if (recovery !== null) {
+    const inView = (id: number): boolean => out.includes(id) || lost.includes(id);
+    const recallSpent =
+      recovery.recalledAtMs !== null && nowMs - recovery.recalledAtMs >= DRONE_RECALL_GIVE_UP_MS;
+    const recalledIDs = recallSpent ? [] : recovery.recalledIDs.filter(inView);
+    const askedIDs = recovery.askedIDs.filter(
+      (id) => inView(id) && !(recallSpent && recovery!.recalledIDs.includes(id)),
+    );
+    recovery =
+      askedIDs.length === 0 && recalledIDs.length === 0
+        ? null
+        : { ...recovery, askedIDs, recalledIDs, recalledAtMs: recalledIDs.length === 0 ? null : recovery.recalledAtMs };
+  }
+  memory = recovery === held ? memory : { ...memory, droneRecovery: recovery };
+
+  // Reconnected: send them home.
+  const toRecall = (recovery?.askedIDs ?? []).filter(
+    (id) => out.includes(id) && !(recovery?.recalledIDs ?? []).includes(id),
+  );
+  if (recovery !== null && toRecall.length > 0) {
+    const next: LostDroneRecovery = {
+      ...recovery,
+      recalledIDs: [...recovery.recalledIDs, ...toRecall],
+      recalledAtMs: nowMs,
+    };
+    const after = { ...memory, droneRecovery: next };
+    return {
+      decision: {
+        action: { kind: "recallDrones", droneIDs: toRecall },
+        phase: "Drones",
+        why: `Bringing home ${toRecall.length === 1 ? "a drone" : `${toRecall.length} drones`} this pilot left here earlier.`,
+        memory: after,
+      },
+      memory: after,
+    };
+  }
+
+  // Lost and in view: take them back.
+  const ship = obs.snapshot?.ship ?? null;
+  if (lost.length === 0 || ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return { decision: null, memory };
+  }
+  const waiting = recovery !== null && nowMs - recovery.askedAtMs < LOST_DRONE_RECONNECT_RETRY_MS;
+  const candidates = lost.filter((id) => !(waiting && recovery!.askedIDs.includes(id)));
+  const cap = obs.droneLimits?.maxActive ?? null;
+  const room = cap === null ? candidates.length : Math.max(0, cap - out.length);
+  if (candidates.length === 0 || room === 0) {
+    return { decision: null, memory };
+  }
+  const asking = candidates.slice(0, room);
+  const next: LostDroneRecovery = {
+    askedIDs: [...new Set([...(recovery?.askedIDs ?? []), ...asking])],
+    askedAtMs: nowMs,
+    recalledIDs: recovery?.recalledIDs ?? [],
+    recalledAtMs: recovery?.recalledAtMs ?? null,
+  };
+  const after = { ...memory, droneRecovery: next };
+  return {
+    decision: {
+      action: { kind: "reconnectDrones", droneIDs: asking },
+      phase: "Drones",
+      why: `Reconnecting to ${asking.length === 1 ? "a drone" : `${asking.length} drones`} this pilot left here earlier.`,
+      memory: after,
+    },
+    memory: after,
+  };
+}
+
 function decideDrones(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
@@ -10899,6 +11055,12 @@ function decideDrones(
   if (obs.inSpace !== true || obs.snapshot == null) {
     return { decision: null, memory };
   }
+  const recovering = decideLostDroneRecovery(obs, memory, nowMs);
+  if (recovering.decision !== null) {
+    return recovering;
+  }
+  memory = recovering.memory;
+  nothing = { decision: null, memory };
   const out = obs.myDroneIDs ?? [];
   const role = wantedDroneRole(obs, memory);
   // A job-over recall is over once its drones are home, or once there is a job
@@ -10965,7 +11127,9 @@ function decideDrones(
   memory = rotation.memory;
   nothing = { decision: null, memory };
   const rotationUnderWay = rotationBusy(memory.droneRotation);
-  const homeward = homewardIDs(memory.droneRotation);
+  // Lost drones called home are left out of every order too: an engage would
+  // turn them round. See `decideLostDroneRecovery`.
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
 
   // --- the job is over: bring them home -----------------------------------
   //

@@ -1422,6 +1422,41 @@ function gridHarness(options: {
   return { store, flow: createAppFlow(store, { fetch: fakeFetch }), calls };
 }
 
+// A drone this pilot left in space when it warped off: its owner is kept and
+// nobody controls it (droneRuntime.js abandonDroneInSpace). Back on its grid the
+// companion asks for it with the client's own "Reconnect to Lost Drones" call,
+// and for nobody else's.
+const LOST_DRONE_ID = 9301;
+const SOMEONE_ELSES_DRONE_ID = 9302;
+
+function looseDrone(itemID: number, ownerID: number): unknown {
+  return {
+    itemID, kind: "drone", typeID: 2185, radius: 5,
+    position: { x: 3_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+    isNpc: false, isSelf: false, ownerID, controllerID: null,
+    droneActivity: null, targetEntityID: null,
+  };
+}
+
+test("this pilot's own lost drone on grid is reconnected through the real observe(), and nobody else's", async () => {
+  const { store, flow, calls } = gridHarness({
+    entities: [looseDrone(LOST_DRONE_ID, OWN_CHARACTER_ID), looseDrone(SOMEONE_ELSES_DRONE_ID, HUMAN_FLEET_MEMBER)],
+  });
+  await companionOf(flow).startFleetCompanion(DEFAULT_COMPANION_SETUP);
+  await waitForCompanionTick(() => companionState(store).get().why);
+  const reconnects = () =>
+    calls.filter((call) => call.path === "/api/bridge/call" && call.body.method === "CmdReconnectToDrones");
+  for (let waited = 0; reconnects().length === 0 && waited < 3_000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  companionOf(flow).stopFleetCompanion();
+  const first = reconnects()[0];
+  assert.ok(first !== undefined, `no reconnect was asked: ${String(companionState(store).get().why)}`);
+  assert.equal(first.body.service, "entity");
+  assert.deepEqual(first.body.args, [[LOST_DRONE_ID]]);
+});
+
 /** Did anything ask `/api/names` for THIS type id's group name? */
 function askedForGroupOf(calls: readonly RecordedCall[], typeID: number): boolean {
   return calls.some((call) => {

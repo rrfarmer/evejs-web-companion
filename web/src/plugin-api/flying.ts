@@ -74,7 +74,7 @@ export { known } from "../bridge/shipStats.ts";
 export { decodeSpaceSnapshot, decodeTargetIDs, isSceneBlind } from "../bridge/space.ts";
 
 // --- Doing things: each takes `flow.flying.bridgeDo` ------------------------
-export { returnDronesToBay, salvageWithDrones } from "../bridge/boundEntityWrites.ts";
+export { reconnectToDrones, returnDronesToBay, salvageWithDrones } from "../bridge/boundEntityWrites.ts";
 export { applyFitting } from "../bridge/fitModule.ts";
 export { acceptFleetInvite, leaveFleet, tagFleetTarget } from "../bridge/fleetWrites.ts";
 export { moveItems, officeAt } from "../bridge/inventoryWrites.ts";

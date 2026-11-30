@@ -9,6 +9,7 @@ import {
   FLEET_COMPANION_CADENCE_MS,
   FLEET_COMPANION_READ_GRACE_MS,
   GATE_CALL_HOLD_MS,
+  LOST_DRONE_RECONNECT_RETRY_MS,
   COMPANION_RESEND_WAIT_TICKS,
   COMPANION_RETRY_BACKOFF_TICKS,
   COMPANION_ESCAPE_RETRY_BACKOFF_TICKS,
@@ -13765,4 +13766,104 @@ test("a deactivate the server has not answered yet does not hold the next tick, 
   await controller.tick();
   assert.equal(issued.filter((action) => action.kind === "deactivate").length, 2);
   controller.stop();
+});
+
+// --- lost drones: reconnect, then recall ---------------------------------------
+//
+// A ship that warps off grid with drones out loses them: the server clears the
+// controller and keeps the owner (droneRuntime.js abandonDroneInSpace), as retail
+// does. Back on their grid, the pilot takes them back and brings them home.
+
+const LOST_A = 700101;
+const LOST_B = 700102;
+
+test("lost drones of this pilot on grid are reconnected", () => {
+  const decision = decideCompanionAction(WITH_DRONES, droneObs({ lostDroneIDs: [LOST_A, LOST_B] }), undefined, 1_000_000);
+  assert.deepEqual(decision.action, { kind: "reconnectDrones", droneIDs: [LOST_A, LOST_B] });
+  assert.equal(decision.phase, "Drones");
+});
+
+test("lost drones are reconnected on a quiet grid too", () => {
+  const decision = decideCompanionAction(
+    WITH_DRONES,
+    droneObs({ hostileOnGrid: false, lostDroneIDs: [LOST_A] }),
+    undefined,
+    1_000_000,
+  );
+  assert.deepEqual(decision.action, { kind: "reconnectDrones", droneIDs: [LOST_A] });
+});
+
+test("reconnected drones are recalled once, and no order names them while they fly home", () => {
+  const T0 = 1_000_000;
+  const asked = decideCompanionAction(WITH_DRONES, droneObs({ lostDroneIDs: [LOST_A, LOST_B] }), undefined, T0);
+  // The next read: both are this ship's now.
+  const back = droneObs({ myDroneIDs: [LOST_A, LOST_B], lostDroneIDs: [] });
+  const recall = decideCompanionAction(WITH_DRONES, back, asked.memory, T0 + 350);
+  assert.deepEqual(recall.action, { kind: "recallDrones", droneIDs: [LOST_A, LOST_B] });
+  // Flying home: not recalled again, not reconnected, not sent at anything.
+  let memory = recall.memory;
+  for (const nowMs of [T0 + 700, T0 + 5_000, T0 + 20_000]) {
+    const next = decideCompanionAction(WITH_DRONES, back, memory, nowMs);
+    const named = "droneIDs" in next.action ? (next.action.droneIDs as readonly number[]) : [];
+    assert.ok(
+      !(["recallDrones", "reconnectDrones", "engageDrones"].includes(next.action.kind) && named.some((id) => id === LOST_A || id === LOST_B)),
+      `${nowMs}: ${JSON.stringify(next.action)}`,
+    );
+    memory = next.memory;
+  }
+  // Aboard: out of view, and the recovery is over.
+  const home = decideCompanionAction(WITH_DRONES, droneObs({ myDroneIDs: [], lostDroneIDs: [] }), memory, T0 + 25_000);
+  assert.equal(home.memory.droneRecovery ?? null, null);
+});
+
+test("a reconnect that brought nothing back is not asked again until its retry wait is out", () => {
+  const T0 = 1_000_000;
+  const lost = droneObs({ lostDroneIDs: [LOST_A] });
+  const first = decideCompanionAction(WITH_DRONES, lost, undefined, T0);
+  assert.equal(first.action.kind, "reconnectDrones");
+  let memory = first.memory;
+  for (const nowMs of [T0 + 350, T0 + 10_000, T0 + LOST_DRONE_RECONNECT_RETRY_MS - 1]) {
+    const next = decideCompanionAction(WITH_DRONES, lost, memory, nowMs);
+    assert.notEqual(next.action.kind, "reconnectDrones", String(nowMs));
+    memory = next.memory;
+  }
+  const again = decideCompanionAction(WITH_DRONES, lost, memory, T0 + LOST_DRONE_RECONNECT_RETRY_MS);
+  assert.deepEqual(again.action, { kind: "reconnectDrones", droneIDs: [LOST_A] });
+});
+
+test("a lost drone is not asked for while every control slot is taken, and only as many as fit are", () => {
+  const full = decideCompanionAction(
+    WITH_DRONES,
+    droneObs({
+      myDroneIDs: [DRONE_A, DRONE_B],
+      lostDroneIDs: [LOST_A, LOST_B],
+      droneLimits: { bandwidthMbit: 50, maxActive: 2 },
+    }),
+    undefined,
+    1_000_000,
+  );
+  assert.notEqual(full.action.kind, "reconnectDrones");
+  const one = decideCompanionAction(
+    WITH_DRONES,
+    droneObs({
+      myDroneIDs: [DRONE_A],
+      lostDroneIDs: [LOST_A, LOST_B],
+      droneLimits: { bandwidthMbit: 50, maxActive: 2 },
+    }),
+    undefined,
+    1_000_000,
+  );
+  assert.deepEqual(one.action, { kind: "reconnectDrones", droneIDs: [LOST_A] });
+});
+
+test("a lost drone is not asked for while the ship is warping", () => {
+  const snapshot = gridWithEntities([TACKLE]) as unknown as { ship: Record<string, unknown> };
+  const warping = { ...snapshot, ship: { ...snapshot.ship, mode: "WARP" } } as unknown as SpaceSnapshot;
+  const decision = decideCompanionAction(
+    WITH_DRONES,
+    droneObs({ snapshot: warping, lostDroneIDs: [LOST_A] }),
+    undefined,
+    1_000_000,
+  );
+  assert.notEqual(decision.action.kind, "reconnectDrones");
 });
