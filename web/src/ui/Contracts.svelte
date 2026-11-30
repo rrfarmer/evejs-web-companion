@@ -725,7 +725,9 @@
     issuerID = issuer?.id ?? null;
     issuerText = issuer?.name ?? "";
     issuerChoices = null;
-    localStorage.setItem(searchPref + "issuerID", String(issuerID ?? ""));
+    // contracts_search_issuer_id is set by a search that sends the issuer (DoSearch 1151 to 1153) and cleared by an edit
+    // (OnIssuerChange); a pick alone keeps it as it was.
+    if (issuerID === null) localStorage.setItem(searchPref + "issuerID", "");
   }
   /**
    * contractsearch.ParseIssuers (on Enter, and from SearchContracts while the field has text and no ID): searchOld.Search
@@ -1043,6 +1045,7 @@
           }
         }
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
+        if (advanced && issuerID !== null) localStorage.setItem(searchPref + "issuerID", String(issuerID));
         const searchArgs: Parameters<typeof flow.searchContracts>[0] = { typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
           locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
           itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
