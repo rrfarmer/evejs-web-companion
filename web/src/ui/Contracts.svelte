@@ -191,6 +191,20 @@
    * on offer), My Contracts, Contract Search, in that order.
    */
   const retail = getContext("retailChrome") === true;
+  // In the play window the details are their own window (ContractDetailsWindow): the section is moved into the body
+  // PlayApp draws for it, and taken out with it.
+  function detailsWindowBody(node: HTMLElement) {
+    if (!retail) return;
+    let frame = 0;
+    const place = () => {
+      const host = document.querySelector("[data-contract-details-host]");
+      if (host) host.appendChild(node);
+      else frame = requestAnimationFrame(place);
+    };
+    place();
+    return { destroy() { cancelAnimationFrame(frame); node.remove(); } };
+  }
+  $effect(() => { if (retail) flow.requestWords(["UI/Common/Contract"]); });
   const RETAIL_TAB_WORDS = ["Tooltips/Neocom/Contracts", "UI/Contracts/ContractsWindow/MyContracts",
     // StartPagePanel's (contractPanels.py): its caption and the entries the page's counts can fill
     "UI/Contracts/ContractEntry/MyStartPage", "UI/Contracts/ContractsService/RequireAttention", "UI/Contracts/ContractsService/RequiresAttentionDesc",
@@ -3864,7 +3878,7 @@
   {/if}
 
   {#if $contracts.detail !== null}
-    <section class="bulk">
+    <section class="bulk" use:detailsWindowBody>
       <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon draggable="true" ondragstart={dragDetailContract} />{detailHeader.text}{/if}
         <button type="button" data-contract-history title={listWord("UI/Common/History", "History")} style="margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; opacity: 0.8"
           onmouseenter={(event) => { (event.currentTarget as HTMLElement).style.opacity = "1"; }} onmouseleave={(event) => { (event.currentTarget as HTMLElement).style.opacity = "0.8"; }}

@@ -298,6 +298,27 @@
   let journalPopups = $state<JournalPopupWindow[]>([]);
   let journalConversations = $state<JournalPopupWindow[]>([]);
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
+  // contracts.ShowContract (contracts.py 319 to 323): ContractDetailsWindow, a window of its own (windowID
+  // 'contractdetails', caption UI/Common/Contract, SetMinSize 520 x 200, one at a time) - open while a contract's details
+  // are; the contracts window draws them into its body. Its close closes the details.
+  const CONTRACT_DETAILS_WINDOW = "contractdetails";
+  let contractDetailsWin = $state<(WindowRect & { id: string; z: number; minimized: boolean }) | null>(null);
+  const contractsForDetails = $derived(session?.store.contracts);
+  $effect(() => {
+    const open = ($contractsForDetails?.detail ?? null) !== null && wins.some((w) => w.id === "contracts");
+    untrack(() => {
+      if (open && !contractDetailsWin) {
+        const desktop = flightDesktopSize();
+        const size = keptPlace(CONTRACT_DETAILS_WINDOW) ?? { x: Math.max(0, (desktop.w - 520) / 2 + 40), y: Math.max(0, (desktop.h - 560) / 2), w: 520, h: 560 };
+        contractDetailsWin = { x: size.x, y: size.y, w: Math.min(desktop.w, Math.max(520, size.w)), h: Math.min(desktop.h, Math.max(200, size.h)),
+          id: CONTRACT_DETAILS_WINDOW, z: topZ() + 1, minimized: false };
+        activeWinKey = CONTRACT_DETAILS_WINDOW;
+      } else if (!open && contractDetailsWin) {
+        contractDetailsWin = null;
+        if (activeWinKey === CONTRACT_DETAILS_WINDOW) activeWinKey = null;
+      }
+    });
+  });
   const FITTED_RESTRICTIONS_CAPTION = "UI/Agents/Dialogue/DungeonDisallowedFittedTypesRestrictionsCaption";
   let fittedRestrictions = $state<(WindowRect & { id: string; z: number; minimized: boolean; serial: number; listID: number; nameID: number | null }) | null>(null);
   const journalWords = $derived(session?.store.words);
@@ -5481,6 +5502,17 @@
             onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} />{/key}
         </DesktopWindow>
     {/each}
+    {#if contractDetailsWin}
+      {@const popup = contractDetailsWin}
+      <DesktopWindow win={popup} title={plainText($journalWords?.templates["UI/Common/Contract"] ?? "") || "Contract"}
+        icon={clientTexture("res:/ui/Texture/WindowIcons/contracts.png")} focused={activeWinKey === popup.id}
+        onFocus={() => { popup.z = topZ() + 1; activeWinKey = popup.id; }} onClose={() => session?.flow.closeContract()}
+        onToggleMinimize={() => { popup.minimized = true; activeWinKey = null; }}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={520} minHeight={200}>
+        <div data-contract-details-host style="height: 100%; overflow: auto"></div>
+      </DesktopWindow>
+    {/if}
     {#if fittedRestrictions}
       {@const popup = fittedRestrictions}
       <DesktopWindow win={popup} title={plainText($journalWords?.templates[FITTED_RESTRICTIONS_CAPTION] ?? "Fitting Restrictions")}
