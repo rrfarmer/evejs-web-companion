@@ -14,6 +14,8 @@
   import { resolvedName } from "../store/names.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
+  import type { InfoSubject } from "../bridge/infoWindow.ts";
+  import { isCharacterOwner } from "../bridge/ownerInfo.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
@@ -618,7 +620,9 @@
     return { tax, taxAmt, fee, feeAmt, depositPct: avail === 0 ? depositPct : 0, depositAmt, minDeposit, accounting };
   }
   const percent = (fraction: number) => (fraction * 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const confirmRows = $derived.by((): (readonly [string, string] | null)[] => {
+  /** A row's value with a Show Info link in it (BuildPage3: the private assignee's showinfo link, Location by GetShowInfoLink). */
+  type ConfirmRow = readonly [string, string, { readonly text: string; readonly subject: InfoSubject }?];
+  const confirmRows = $derived.by((): (ConfirmRow | null)[] => {
     if (page !== 3) return [];
     const p = Math.trunc(amount(price)), r = Math.trunc(amount(reward)), c = Math.trunc(amount(collateral));
     const typeText = type === 1 ? word(WORD.typeExchange, "Item Exchange") : type === 2 ? word(WORD.typeAuction, "Auction") : word(WORD.typeCourier, "Courier");
@@ -627,11 +631,15 @@
     const expireAt = new Date(confirmTime + expireTime * 60000), pad = (n: number) => String(n).padStart(2, "0");
     const at = `${expireAt.getUTCFullYear()}.${pad(expireAt.getUTCMonth() + 1)}.${pad(expireAt.getUTCDate())} ${pad(expireAt.getUTCHours())}:${pad(expireAt.getUTCMinutes())}`;
     const span = expireOptions.find((o) => o.value === expireTime)?.text ?? "";
-    const rows: (readonly [string, string] | null)[] = [
+    const assigneeName = assignee?.name || nameOf("evelocation", assignee?.id ?? 0, "");
+    const assigneeSubject: InfoSubject | null = avail > 0 && assignee?.id ? (avail === 2 ? { kind: "corporation", corporationID: assignee.id } : avail === 3 ? { kind: "alliance", allianceID: assignee.id }
+      : isCharacterOwner(assignee.id) ? { kind: "character", characterID: assignee.id } : { kind: "corporation", corporationID: assignee.id }) : null;
+    const stationName = nameOf("evelocation", startStation, String(startStation));
+    const rows: (ConfirmRow | null)[] = [
       [word(WORD.contractType, "Contract Type"), typeText],
       [word(WORD.descriptionRow, "Description"), description || word(WORD.noneParen, "(None)")],
-      [word(WORD.availability, "Availability"), availText],
-      [word(WORD.location, "Location"), nameOf("evelocation", startStation, String(startStation))],
+      assigneeSubject && assigneeName ? [word(WORD.availability, "Availability"), availText, { text: assigneeName, subject: assigneeSubject }] : [word(WORD.availability, "Availability"), availText],
+      startStation ? [word(WORD.location, "Location"), stationName, { text: stationName, subject: { kind: "spaceObject", itemID: startStation, typeID: null } }] : [word(WORD.location, "Location"), word(WORD.noneParen, "(None)")],
       [word(WORD.expiration, "Expiration"), word(WORD.timeLeft, `${span} (${at})`, { timeLeft: at, expireTime: span })],
     ];
     const fees = contractFees(p, r, expireTime / 1440);
@@ -880,7 +888,7 @@
             {#if row === null}
               <tr><td colspan="2"><hr /></td></tr>
             {:else}
-              <tr data-create-contract-row><th>{row[0]}</th><td style="white-space: pre-line">{row[1]}</td></tr>
+              <tr data-create-contract-row><th>{row[0]}</th><td style="white-space: pre-line">{#if row[2] && row[1].includes(row[2].text)}{row[1].slice(0, row[1].indexOf(row[2].text))}<button type="button" class="evelink showInfo" data-create-contract-link onclick={() => showInfo(row[2]!.subject)}>{row[2].text}</button>{row[1].slice(row[1].indexOf(row[2].text) + row[2].text.length)}{:else}{row[1]}{/if}</td></tr>
             {/if}
           {/each}
         </tbody>
