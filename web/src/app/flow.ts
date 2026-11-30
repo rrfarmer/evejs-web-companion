@@ -6165,6 +6165,14 @@ export interface AppFlow {
    * the store holds is not worked out again. Never throws.
    */
   requestAutopilotJumps(fromSystemID: number, toSystemIDs: readonly number[]): void;
+  /**
+   * contracts.GetRouteSecurityWarning(start, end): the autopilot's path between them (GetAutopilotPathBetween); with
+   * none, the end's no-route words' label (GetNoRouteFoundText: a Triglavian or wormhole system, or one reached from
+   * Jita, NoGateToGateRoute, else Unreachable); with one, the security classes along it (get_modified_security_class -
+   * here the level each system was made with) other than the current system's, in the order a Python set of them
+   * iterates (ascending). Null where the map could not be read.
+   */
+  courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null>;
   /** The autopilot's settings as the pilot has set them: only what has been set is there (nav/autopilotSettings.ts). */
   autopilotSettings(): StoredAutopilotSettings;
   /**
@@ -35168,6 +35176,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .catch(() => {});
   }
 
+  async function courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null> {
+    const graph = await loadRouteGraph().catch(() => null);
+    if (!graph) return null;
+    const settings = await pathfinderSettings(graph, autopilotSettings()).catch(() => null);
+    const map = await pathfinderMap(graph).catch(() => null);
+    if (!settings || !map) return null;
+    const path = autopilotPath(map, startSystemID, endSystemID, settings);
+    if (!path || path.length === 0) {
+      if (endSystemID >= 31000000 || graph.isTriglavian?.(endSystemID)) return { classes: [], noRoute: "UI/Generic/NoGateToGateRoute" };
+      const fromJita = endSystemID === 30000142 ? [30000142] : autopilotPath(map, 30000142, endSystemID);
+      return { classes: [], noRoute: fromJita && fromJita.length ? "UI/Generic/NoGateToGateRoute" : "UI/Generic/Unreachable" };
+    }
+    const classOf = (systemID: number): SecurityClass | null => { const level = graph.security(systemID); return level === null ? null : securityClass(pseudoSecurity(level)); };
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    const mine = here === null ? null : classOf(here);
+    const classes = new Set<SecurityClass>();
+    for (const systemID of path) { const c = classOf(systemID); if (c !== null) classes.add(c); }
+    return { classes: [...classes].filter((c) => c !== mine).sort((a, b) => a - b), noRoute: null };
+  }
+
   // Wire the framework-agnostic controller to the BFF calls and the store. The
   // loop reads flight-status each cycle (pushed to the flight slice too, so the
   // Flight readout stays in sync) and pushes its progress into the travel slice.
@@ -45240,6 +45268,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requestAgentSolarSystem,
     requestSystemSecurity,
     requestAutopilotJumps,
+    courierRouteSecurity,
     autopilotSettings,
     routeSettings: routeSettingsView,
     setAutopilotRouteType: (routeType) => changeAutopilotSettings((stored) => withRouteType(stored, routeType)),

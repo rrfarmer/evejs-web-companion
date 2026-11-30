@@ -10,7 +10,7 @@
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, LIST_DELIMITER, plainText } from "../bridge/clientWords.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -520,7 +520,7 @@
    * (SetCollateralToEstPrice), Expiration, Days To Complete (intonly 1 to 365, settings.char.ui contracts_duration_3, one
    * at first) and Description (Optional); a line; the courier hint (UpdateCourierHint, each second): the autopilot jumps
    * from the start to the end (CourierHintNoJumps / OneJump / ManyJumps with the reward per jump, none where
-   * unreachable) and CourierHintIskM3 (the reward per m³ of the items' volume). Not here: GetRouteSecurityWarning, a
+   * unreachable), CourierHintIskM3 (the reward per m³ of the items' volume) and GetRouteSecurityWarning (routeWarning). Not here: a
    * dragged location and the plastic wrap's end station (GetEndStationIDForCourierWrapID).
    */
   let shipToText = $state("");
@@ -598,8 +598,34 @@
       const v = chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 1 });
       lines.push("- " + word(WORD.hintIskM3, `${fmtIsk(r / chosenVolume)} per m³ (${v} m³)`, { volume: v, numISK: fmtIsk(r / chosenVolume) }));
     }
+    if (routeWarning) lines.push("- " + routeWarning);
     return lines;
   });
+  /**
+   * UpdateCourierHint's last line, contracts.GetRouteSecurityWarning(start, end): with no autopilot path the end's
+   * no-route words upper-cased; else RouteWillTakeYouThrough with the path's security classes other than the current
+   * system's (GetSecurityClassText: NullSec, LowSec, HighSec, SafeSec, UnknownSystem otherwise) joined as
+   * FormatGenericList joins them (ListGenericDelimiter); nothing where there are none. Not here: their colours
+   * (0xffbb0000, 0xffbbbb00, 0xff00bb00, 0xff0000bb) and the server's modified security levels.
+   */
+  let routeWarning = $state("");
+  $effect(() => {
+    const end = endStation?.solarSystemID ?? null, start = startSystem;
+    routeWarning = "";
+    if (page !== 2 || type !== 3 || !end || !start) return;
+    void flow.courierRouteSecurity(start, end).then((found) => {
+      if (!found || endStation?.solarSystemID !== end || startSystem !== start) return;
+      if (found.noRoute) { routeWarning = word(found.noRoute, found.noRoute === "UI/Generic/Unreachable" ? "Unreachable" : "No gate-to-gate route").toUpperCase(); return; }
+      if (!found.classes.length) return;
+      const classText = (c: number) => c === 0 ? word("UI/Common/NullSec", "Null Sec") : c === 1 ? word("UI/Common/LowSec", "Low Sec") : c === 2 ? word("UI/Common/HighSec", "High Sec")
+        : c === 3 ? word("UI/Common/SafeSec", "Safe Sec") : word("UI/Contracts/ContractsWindow/UnknownSystem", "Unknown");
+      const delimiter = $words.templates[LIST_DELIMITER];
+      const list = found.classes.map(classText).join(typeof delimiter === "string" && delimiter !== "" ? delimiter : ", ");
+      routeWarning = word("UI/Contracts/ContractsService/RouteWillTakeYouThrough", `This route will take you through ${list} space`, { listOfSecurityRatings: list });
+    }).catch(() => {});
+  });
+  $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/RouteWillTakeYouThrough", "UI/Common/NullSec", "UI/Common/LowSec", "UI/Common/HighSec", "UI/Common/SafeSec",
+    "UI/Contracts/ContractsWindow/UnknownSystem", "UI/Generic/NoGateToGateRoute", "UI/Generic/Unreachable", LIST_DELIMITER]); });
 
   /**
    * FinishStep2_CourierContract: Ship To typed but not looked up is looked up first and stops where it finds no one
