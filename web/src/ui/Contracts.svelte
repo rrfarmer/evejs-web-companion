@@ -919,6 +919,19 @@
       }
     });
   }
+  /**
+   * contractsearch.ResetFields (1033 to 1058), which FindRelated runs with reset (1076 to 1088; the service's FindRelated
+   * and OpenAvailableTab both reset): the price, volume, collateral and reward fields emptied, the drop-off and the
+   * issuer cleared. The client has no Reset button, and ResetCheckboxes (1060 to 1070) is never called, so the security
+   * and exclude boxes stay as they are; ResetTypeFilters runs only for a contract type other than courier.
+   */
+  function resetSearchFields(): void {
+    minimum = maximum = undefined;
+    for (const r of COURIER_RANGES) { setRange(r.name, "min", ""); setRange(r.name, "max", ""); }
+    dropoff = null;
+    dropoffText = "";
+    setIssuer(null);
+  }
   // A search asked for from outside (contractsSearch.ts): the Contract Search tab, searching the type.
   // svelte-ignore state_referenced_locally
   const contractsSearchRequests = contractsSearchTarget.requests;
@@ -934,14 +947,13 @@
         setCourier(wanted.courier === true);
         setAdvanced(true);
         setAvailability(CONTRACT_AVAILABILITY.public);
-        itemText = "";
-        setExactType(false);
-        setCategory("");
-        minimum = maximum = undefined;
-        for (const filter of SECURITY_FILTERS) setSecurity(filter.key, true);
+        if (wanted.courier !== true) {
+          itemText = "";
+          setExactType(false);
+          setCategory("");
+        }
+        resetSearchFields();
         setLocationScope(7);
-        dropoff = null;
-        dropoffText = "";
         setIssuer(wanted.issuer ?? null);
         if (wanted.typeID) {
           itemText = itemName(wanted.typeID);
@@ -964,11 +976,8 @@
           setExactType(true);
           setAvailability(CONTRACT_AVAILABILITY.public);
           locationScope = 7;
-          dropoff = null;
-          dropoffText = "";
-          minimum = maximum = undefined;
+          resetSearchFields();
           setCategory("");
-          for (const filter of SECURITY_FILTERS) setSecurity(filter.key, true);
           setAdvanced(true);
         }
         search(wanted.typeID, true);
