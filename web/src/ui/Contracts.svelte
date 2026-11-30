@@ -836,7 +836,8 @@
       if (sequence !== placeSequence) return;
       if (places.length === 1) choosePlace(endpoint, places[0]!, submit);
       else if (places.length > 1) placeChoices = { endpoint, places, submit };
-      else placeError = "No matching locations.";
+      // SearchLocation (1014 to 1015): nothing found raises UserError NoLocationFound with the typed name.
+      else flow.sayDialog("NoLocationFound", { type: "dict", entries: [["name", text]] }, `No location named "${text}" was found.`);
     } catch (cause) {
       if (sequence === placeSequence) placeError = cause instanceof Error ? cause.message : String(cause);
     } finally {
