@@ -2906,13 +2906,13 @@
     costTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
   }
   /**
-   * CostContainerTooltipPanel, TimeContainerTooltipPanel, ProbabilityTooltipPanel, JobsSummaryTooltipPanel and
-   * AllJobsSummaryTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept while the pointer is in them,
+   * CostContainerTooltipPanel, TimeContainerTooltipPanel, ProbabilityTooltipPanel, JobsSummaryTooltipPanel,
+   * AllJobsSummaryTooltipPanel and MaterialGroupTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept while the pointer is in them,
    * taken away 250 ms after it leaves them or their container; their skill rows SkillEntry (AddSkillRow: a click Show
    * Info of the skill, a right click its menu).
    */
-  type KeptTip = "time" | "cost" | "odds" | "summary";
-  const tipCloses: Record<KeptTip, ReturnType<typeof setTimeout> | null> = { time: null, cost: null, odds: null, summary: null };
+  type KeptTip = "time" | "cost" | "odds" | "summary" | "group";
+  const tipCloses: Record<KeptTip, ReturnType<typeof setTimeout> | null> = { time: null, cost: null, odds: null, summary: null, group: null };
   function keepTip(which: KeptTip): void {
     const pending = tipCloses[which];
     if (pending !== null) { clearTimeout(pending); tipCloses[which] = null; }
@@ -2924,6 +2924,7 @@
       if (which === "time") timeTip = null;
       else if (which === "cost") costTip = null;
       else if (which === "odds") oddsTip = null;
+      else if (which === "group") groupTip = null;
       else summaryTip = null;
     }, 250);
   }
@@ -3499,7 +3500,7 @@
             {/each}
           </svg>
           {#each materialLinework.circles as c (c.id)}
-            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOneGroupTip(e, c.id); }} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e, c.id)}>
+            <div class="ind-cv-connector small" role="group" data-material-group-circle={c.id} style:left={`${c.x - 15}px`} style:top={`${c.y - 15}px`} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("group"); openOneGroupTip(e, c.id); }} onmouseleave={() => leaveTip("group")} oncontextmenu={(e) => void openGroupMenu(e, c.id)}>
               <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
                 {#each c.segments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={c.color} stroke-opacity={segment.opacity} />{/each}
               </svg>
@@ -3508,20 +3509,22 @@
           {/each}
         {/if}
         {#if startingBlueprint && inputGroups.groups.length}
-          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openGroupTip(e); }} onmouseleave={() => (groupTip = null)} oncontextmenu={(e) => void openGroupMenu(e)}>
+          <div class="ind-cv-connector" role="group" data-material-groups={groupReadiness.count + "/" + inputGroups.groups.length} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("group"); openGroupTip(e); }} onmouseleave={() => leaveTip("group")} oncontextmenu={(e) => void openGroupMenu(e)}>
             <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
               {#each connectorSegments as segment, i (i)}<path d={segment.d} fill="none" stroke-width="3" stroke={groupReadiness.all ? "rgb(51, 114, 182)" : "rgb(255, 70, 0)"} stroke-opacity={segment.opacity} />{/each}
             </svg>
             <img alt="" src={`/client-res/ui/texture/classes/industry/input/${groupReadiness.all ? "circleready" : "circlenotready"}.png`} />
           </div>
           {#if groupTip}
-            <div class="ind-summary-tip ind-mat-tip ind-group-tip" role="tooltip" use:portal style:top={`${groupTip.top}px`} style:left={`${groupTip.left}px`} data-material-groups-tip>
+            <div class="ind-summary-tip ind-mat-tip ind-group-tip" role="tooltip" use:portal style:top={`${groupTip.top}px`} style:left={`${groupTip.left}px`} data-material-groups-tip
+              style:pointer-events="auto" onmouseenter={() => keepTip("group")} onmouseleave={() => leaveTip("group")}>
               {#each inputGroups.groups.filter((g) => groupTip?.only === undefined || g.id === groupTip.only) as g (g.id)}
                 {@const listed = g.lines.filter((m) => m.typeID > 0).sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID)))}
                 <span class="group" data-material-group={g.id}><img alt="" src={`/client-res/ui/texture/classes/industry/groups/${IND_GROUP_ICON[g.id]}.png`} />{summaryWord(GROUP_LABELS[g.id]?.[0] ?? "", {}, GROUP_LABELS[g.id]?.[1] ?? "")}</span>
                 {#if listed.length}
                   {#each listed as m (m.typeID)}
-                    <span class="item"><span class="name"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} />{typeName(m.typeID)}</span>
+                    <!-- MaterialIconAndLabel (UI_NORMAL): GetMenu - Buy This Type of the missing quantity, then the type's menu. -->
+                    <span class="item" role="group" data-group-item={m.typeID} oncontextmenu={(e) => { e.preventDefault(); void openMaterialMenu(e, m); }}><span class="name"><TypeIcon typeID={m.typeID} name={typeName(m.typeID)} />{typeName(m.typeID)}</span>
                       <span class="qty" style:color={m.short && m.have !== null ? "rgb(255, 70, 0)" : "rgb(51, 114, 182)"}>{m.have !== null ? m.have.toLocaleString("en-US") : "-"} / {m.need.toLocaleString("en-US")}</span></span>
                   {/each}
                   <span class="gap10"></span>
