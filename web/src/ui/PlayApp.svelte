@@ -6855,7 +6855,7 @@
   .fly-windows :global(.ind-cv.preview .ind-cv-wedges :is(.top, .bottom) .dots) { -webkit-mask-image: url(/client-res/ui/texture/classes/industry/center/dotstopbottom.png); mask-image: url(/client-res/ui/texture/classes/industry/center/dotstopbottom.png); }
   .fly-windows :global(.ind-cv.preview .ind-cv-wedges :is(.left, .right) .dots) { -webkit-mask-image: url(/client-res/ui/texture/classes/industry/center/dotsleftright.png); mask-image: url(/client-res/ui/texture/classes/industry/center/dotsleftright.png); }
   .fly-windows :global(.ind-cv-icon .type-icon), .fly-windows :global(.ind-cv-icon img) { width: 64px; height: 64px; display: block; }
-  .fly-windows :global(.ind-cv-remaining) { position: absolute; top: -110px; left: -60px; width: 120px; text-align: center; }
+  .fly-windows :global(.ind-cv-remaining) { position: absolute; top: -110px; left: -60px; width: 120px; text-align: center; cursor: pointer; }
   .fly-windows :global(.ind-cv-remaining small), .fly-windows :global(.ind-cv-runs small) { display: block; font-size: 10px; text-transform: uppercase; opacity: 0.5; }
   .fly-windows :global(.ind-cv-remaining span) { font-size: 13px; }
   .fly-windows :global(.ind-cv-runs) { position: absolute; left: -38px; top: 88px; width: 76px; text-align: center; }

@@ -3527,7 +3527,9 @@
             </svg>
             <span class="ind-cv-icon" role="img" data-center-blueprint title={typeName(startingBlueprint.typeID)} onmouseenter={() => void playUiEvent("ui_button_soft1_play")} oncontextmenu={(event) => void openCenterBlueprintMenu(event)}><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
             {#if runsRemainingCaption && viewJobID === null}
-              <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
+              <!-- OnRunsRemainingContClicked (blueprintCenter.py 79 to 81): while the runs edit takes input, its value set to the
+                   job's maxRuns. -->
+              <div class="ind-cv-remaining" role="button" tabindex="-1" data-runs-remaining onclick={() => { if (busy || viewJobID !== null) return; runsBlank = false; chosenRuns = maxRuns; rePreview(); }} onkeydown={() => {}}><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
             <label class="ind-cv-runs"><small>{industryWord("UI/Industry/JobRuns") || "Job Runs"}</small>
               <input type="number" min="1" max={maxRuns} value={runsBlank ? "" : chosenRuns} data-runs-blank={runsBlank || undefined} bind:this={runsEditEl} disabled={busy || viewJobID !== null} oninput={runsInput} onchange={rePreview} onblur={runsBlur} /></label>
