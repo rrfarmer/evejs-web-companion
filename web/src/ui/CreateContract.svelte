@@ -166,7 +166,7 @@
   function limits(assigneeID: number | null): { n: number; max: number } | null {
     if (!outstanding) return null;
     const innerCorp = isInnerCorp(assigneeID);
-    const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(12180))];
+    const max = innerCorp ? 500 : NUM_BY_SKILL[Math.min(5, level(25235))] + NUM_BY_ADVSKILL[Math.min(5, level(73912))];
     return { n: innerCorp ? outstanding.myCharTotal : outstanding.nonCorpForMyChar, max };
   }
   // _OnAvailChange (createContractWnd.py 830 to 850): My Corporation (key 2) counts against session.corpid, Private

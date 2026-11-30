@@ -404,6 +404,21 @@
     }
     const w = (label: string, args: Record<string, number>, own: string) => titleWord(label, args) || own;
     const out: StartEntry[] = [];
+    // StartPagePanel.Init's first entry (contractPanels.py 61 to 71) from contracts.CollectMyPageInfo (contracts.py 726 to
+    // 744): numContractsLeft = Contracting's and Advanced Contracting's allowance less the outstanding non-corporation
+    // contracts; YouCanCreate (a link to the create window) and YouCanCreateNew with the allowance, YouCanCreateForCorp
+    // with MAX_NUM_CONTRACTS 500 less the corporation's outstanding for a player corporation, YouCanCreateOnBehalfOfCorp
+    // with Corporation Contracting's allowance less those for the corporation for a contract manager.
+    const total = NUM_CONTRACTS_BY_SKILL[Math.min(5, skillLevel(25235))]! + NUM_CONTRACTS_BY_ADVSKILL[Math.min(5, skillLevel(73912))]!;
+    const left = Math.max(total - p.numOutstandingContractsNonCorp, 0);
+    const descLines = [w("UI/Contracts/ContractsService/YouCanCreateNew", { numContracts: total }, `You can have ${total} outstanding contracts.`)];
+    if (myCorpID !== null && !isNpcCorporation(myCorpID)) descLines.push(w("UI/Contracts/ContractsService/YouCanCreateForCorp", { numContracts: Math.max(500 - p.numOutstandingContracts, 0) }, ""));
+    if ((BigInt($station.online?.corpRole ?? "0") & 72057594037927936n) === 72057594037927936n) {
+      const forCorp = Math.max(NUM_CONTRACTS_BY_SKILL_CORP[Math.min(5, skillLevel(25233))]! - p.numOutstandingContractsForCorp, 0);
+      descLines.push(w("UI/Contracts/ContractsService/YouCanCreateOnBehalfOfCorp", { numContracts: forCorp }, ""));
+    }
+    out.push({ key: "create", icon: "contracts", run: openCreateContract ? () => openCreateContract?.() : null, links: [],
+      header: w("UI/Contracts/ContractsService/YouCanCreate", { numContracts: left }, `You can create ${left} more contracts`), text: descLines.filter(Boolean).join("\n") });
     if (p.numRequiresAttention > 0) out.push({ key: "attention", icon: "warning", run: () => showContracts("attention", false),
       header: w("UI/Contracts/ContractsService/RequireAttention", { numContracts: p.numRequiresAttention }, `${p.numRequiresAttention} contracts require attention`),
       text: titleWord("UI/Contracts/ContractsService/RequiresAttentionDesc"), links: [] });
@@ -434,6 +449,13 @@
       header: w("UI/Contracts/ContractsService/InProgressCorp", { numContracts: p.numInProgressCorp }, `${p.numInProgressCorp} corporation contracts in progress`), text: titleWord("UI/Contracts/ContractsService/InProgressCorpDesc"), links: [] });
     return out;
   });
+  // contractscommon.py 29 to 32: the contracts one may have outstanding by Contracting (25235), Advanced Contracting (73912) and Corporation Contracting (25233) level.
+  const NUM_CONTRACTS_BY_SKILL = [1, 5, 9, 13, 17, 21], NUM_CONTRACTS_BY_ADVSKILL = [0, 4, 8, 12, 16, 20], NUM_CONTRACTS_BY_SKILL_CORP = [10, 20, 30, 40, 50, 60];
+  // svelte-ignore state_referenced_locally
+  const pilotSkills = store.skills;
+  const skillLevel = (typeID: number) => $pilotSkills.skills?.find((skill) => skill.typeID === typeID)?.level ?? 0;
+  $effect(() => { if (retail && $pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {}); });
+  $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/YouCanCreate", "UI/Contracts/ContractsService/YouCanCreateNew", "UI/Contracts/ContractsService/YouCanCreateForCorp", "UI/Contracts/ContractsService/YouCanCreateOnBehalfOfCorp"]); });
   const startIconUrl = (icon: string) => icon === "64_16" ? clientTexture("res:/ui/Texture/Icons/64_64_16.png") : `/client-res/ui/texture/windowicons/${icon}.png`;
   const SEARCH_WORDS = {
     tab: "UI/Contracts/ContractsSearch/ContractSearch",

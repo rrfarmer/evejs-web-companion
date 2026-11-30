@@ -3938,6 +3938,7 @@ export interface AppFlow {
     readonly numRequiresAttention: number; readonly numRequiresAttentionCorp: number;
     readonly numBiddingOn: number; readonly numBiddingOnCorp: number;
     readonly numInProgress: number; readonly numInProgressCorp: number;
+    readonly numOutstandingContracts: number; readonly numOutstandingContractsNonCorp: number; readonly numOutstandingContractsForCorp: number;
     readonly outstandingContracts: readonly (readonly [number, number, number, number])[] | null;
   }>;
   /**
@@ -43768,7 +43769,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       });
       return { numRequiresAttention: n("numRequiresAttention"), numRequiresAttentionCorp: n("numRequiresAttentionCorp"),
         numBiddingOn: n("numBiddingOn"), numBiddingOnCorp: n("numBiddingOnCorp"), numInProgress: n("numInProgress"), numInProgressCorp: n("numInProgressCorp"),
-        outstandingContracts };
+        numOutstandingContracts: n("numOutstandingContracts"), numOutstandingContractsNonCorp: n("numOutstandingContractsNonCorp"),
+        numOutstandingContractsForCorp: n("numOutstandingContractsForCorp"), outstandingContracts };
     },
     async contractListForOwner(ownerID, status, startContractID = null) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID }));
