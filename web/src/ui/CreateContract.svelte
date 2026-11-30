@@ -301,7 +301,7 @@
     event.preventDefault();
     const entries: ContextEntry[] = [];
     if (item.stacksize > 1) entries.push({ label: word("UI/Generic/SplitStack", "Split Stack"), run: () => void splitItem(item) });
-    entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo(item.categoryID === 6 ? { kind: "ship", itemID: item.itemID, typeID: item.typeID } : { kind: "type", typeID: item.typeID, itemID: item.itemID }) });
+    entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showItemInfo(item) });
     if ((item.categoryID === 9 || item.categoryID === 34) && openIndustry) entries.push({ label: word("UI/Industry/ViewInIndustry", "View in Industry"), run: () => { flow.requestItemIndustryBlueprint(item.itemID, item.typeID); openIndustry?.(); } });
     if (COMPARE_CATEGORIES.includes(item.categoryID)) entries.push({ label: word("UI/Compare/CompareButton", "Compare"), run: () => typeCompareTarget.ask([{ typeID: item.typeID, itemID: null }]) });
     itemRowMenu.open(event.clientX, event.clientY, entries);
@@ -312,6 +312,15 @@
    * the fitting window's simulation (tryFit FAKE_ITEM_GUID). A double-click only selects the node (Generic OnDblClick,
    * no OnDblClick on the node), its two clicks toggling the checkbox twice.
    */
+  /**
+   * listentry.Item.Load: an entry with a typeID shows its InfoIcon (infoIcon.py Icons/38_16_208.png, 2 in from the
+   * right, CENTERRIGHT), whose click is Item.ShowInfo - the info window of the item (typeID, itemID). Not here: the
+   * tooltip (Item.LoadTooltipPanel: a hull's traits, a mutated item's dynamic attributes).
+   */
+  const ITEM_INFO_ICON = clientTexture("res:/ui/Texture/Icons/38_16_208.png");
+  function showItemInfo(item: PickItem): void {
+    showInfo(item.categoryID === 6 ? { kind: "ship", itemID: item.itemID, typeID: item.typeID } : { kind: "type", typeID: item.typeID, itemID: item.itemID });
+  }
   function dragItemRow(event: DragEvent, item: PickItem): void {
     if (!event.dataTransfer) return;
     const text = nameOf("type", item.typeID, String(item.typeID));
@@ -1085,7 +1094,8 @@
               <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
               <td class="num">{String(item.stacksize)}</td>
               <td class="num">{item.volume === null ? "" : pyFloatText(item.volume)}</td>
-              <td>{itemDetails(item)}</td>
+              <td class="cc-details">{itemDetails(item)}<img class="cc-info" src={ITEM_INFO_ICON} width="16" height="16" alt="" data-create-contract-info={item.itemID}
+                onclick={(event) => { event.stopPropagation(); showItemInfo(item); }} /></td>
             </tr>
           {/each}
         </tbody>
@@ -1217,6 +1227,8 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
   .cc-items th { text-align: left; font-weight: normal; opacity: 0.7; }
   .cc-items td img { vertical-align: middle; margin-right: 4px; }
   .cc-items .num { text-align: right; }
+  .cc-items .cc-details { position: relative; padding-right: 20px; }
+  .cc-items td img.cc-info { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; cursor: pointer; }
   .cc-hint { opacity: 0.6; text-align: center; }
   .cc-volume { margin-top: auto; text-align: right; padding: 0 6px; }
   .cc-options { gap: 8px; padding-top: 8px; }
