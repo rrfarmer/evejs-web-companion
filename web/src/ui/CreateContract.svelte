@@ -22,6 +22,10 @@
   import { isCharacterOwner } from "../bridge/ownerInfo.ts";
   import { isCorporationOwner } from "../bridge/mail.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
+  import { showMarketDetails } from "./marketDetails.ts";
+  import { findInPersonalAssets } from "./assetsSearch.ts";
+  import { findInContracts } from "./contractsSearch.ts";
+  import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
 
@@ -710,9 +714,59 @@
     choices = null;
     avail = 1;
   }
-  function openReqItemMenu(event: MouseEvent, typeID: number): void {
+  /**
+   * PopulateReqItemScroll's rows are listentry.Item (label '%s<t>%s' % (name, qty) - the quantity a bare integer, the
+   * type's icon, no InfoIcon: showinfo False; ignoreRightClick so the right click does not click). A click selects the
+   * row (Generic: Ctrl adds or takes one, Shift a range). GetReqItemMenu: GetSelectedNodes (the row selected first
+   * where it is not) each give Remove Item - RemoveRequestItem of every selected row - and, one row alone,
+   * GetMenuFromItemIDTypeID(None, typeID, includeMarketDetails=True): Show Info, View in Industry for a blueprint
+   * category, View Market Details where it has a market group, Find in Contracts and Find Personal Assets where it is
+   * published, Compare for compareCategories.
+   */
+  $effect(() => { flow.requestWords(["UI/Generic/SplitStack", "UI/Commands/ShowInfo", "UI/Industry/ViewInIndustry", "UI/Compare/CompareButton",
+    "UI/Inventory/ItemActions/ViewTypesMarketDetails", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/AssetSearch/KeywordTypeExact"]); });
+  let reqSelected = $state.raw<ReadonlySet<number>>(new Set());
+  let reqLastIndex: number | null = null;
+  function clickReqRow(event: MouseEvent, index: number, typeID: number): void {
+    const order = [...reqItems.keys()];
+    if (event.shiftKey && reqLastIndex !== null) {
+      const [from, to] = reqLastIndex < index ? [reqLastIndex, index] : [index, reqLastIndex];
+      reqSelected = new Set(order.slice(from, to + 1));
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const next = new Set(reqSelected);
+      if (next.has(typeID)) next.delete(typeID); else next.add(typeID);
+      reqSelected = next;
+    } else {
+      reqSelected = new Set([typeID]);
+    }
+    reqLastIndex = index;
+  }
+  async function openReqItemMenu(event: MouseEvent, index: number, typeID: number): Promise<void> {
     event.preventDefault();
-    reqItemMenu.open(event.clientX, event.clientY, [{ label: word(WORD.removeItem, "Remove Item"), run: () => { const next = new Map(reqItems); next.delete(typeID); reqItems = next; } }]);
+    const x = event.clientX, y = event.clientY;
+    if (!reqSelected.has(typeID)) { reqSelected = new Set([typeID]); reqLastIndex = index; }
+    const selected = [...reqSelected].filter((id) => reqItems.has(id));
+    const entries: ContextEntry[] = [{ label: word(WORD.removeItem, "Remove Item"), run: () => {
+      const next = new Map(reqItems);
+      for (const id of selected) next.delete(id);
+      reqItems = next;
+      reqSelected = new Set();
+    } }];
+    if (selected.length === 1) {
+      const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+      entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) });
+      if ((facts?.categoryID === 9 || facts?.categoryID === 34) && openIndustry) entries.push({ label: word("UI/Industry/ViewInIndustry", "View in Industry"), run: () => { flow.requestIndustryBlueprintPreview(typeID, true); openIndustry?.(); } });
+      if (facts?.marketGroupID != null) entries.push({ label: word("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"), run: () => showMarketDetails(typeID) });
+      if (facts?.published === true) {
+        entries.push({ label: word("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts"), run: () => findInContracts(typeID) });
+        entries.push({ label: word("UI/Inventory/ItemActions/FindPersonalAssets", "Find Personal Assets"),
+          run: () => findInPersonalAssets(assetSearchTextForType(word("UI/Inventory/AssetSearch/KeywordTypeExact", ""), nameOf("type", typeID, String(typeID)))) });
+      }
+      if (facts?.categoryID != null && COMPARE_CATEGORIES.includes(facts.categoryID)) entries.push({ label: word("UI/Compare/CompareButton", "Compare"), run: () => typeCompareTarget.ask([{ typeID, itemID: null }]) });
+    }
+    reqItemMenu.open(x, y, entries);
   }
 
   function finishStep2(): boolean {
@@ -1182,10 +1236,10 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
             <table class="cc-items" data-create-contract-req-list>
               <thead><tr><th>{word(WORD.invItemName, "Name")}</th><th>{word(WORD.quantityHeader, "Quantity")}</th></tr></thead>
               <tbody>
-                {#each [...reqItems] as [typeID, qty] (typeID)}
-                  <tr data-create-contract-req-item={typeID} oncontextmenu={(event) => openReqItemMenu(event, typeID)}>
+                {#each [...reqItems] as [typeID, qty], index (typeID)}
+                  <tr data-create-contract-req-item={typeID} class:selected={reqSelected.has(typeID)} onclick={(event) => clickReqRow(event, index, typeID)} oncontextmenu={(event) => void openReqItemMenu(event, index, typeID)}>
                     <td>{#if typeIconUrl(typeID)}<img src={typeIconUrl(typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", typeID, String(typeID))}</td>
-                    <td class="num">{qty.toLocaleString("en-US")}</td>
+                    <td class="num">{String(qty)}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -1228,6 +1282,7 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
   .cc-items td img { vertical-align: middle; margin-right: 4px; }
   .cc-items .num { text-align: right; }
   .cc-items .cc-details { position: relative; padding-right: 20px; }
+  .cc-items tr.selected td { background: rgba(255, 255, 255, 0.12); }
   .cc-items td img.cc-info { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); margin: 0; cursor: pointer; }
   .cc-hint { opacity: 0.6; text-align: center; }
   .cc-volume { margin-top: auto; text-align: right; padding: 0 6px; }
