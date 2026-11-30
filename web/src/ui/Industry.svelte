@@ -506,7 +506,14 @@
    * Not here: a row in use (its job's view), Shift-Down's last row, Left / Right and the numbers typed.
    */
   function selectBlueprint(blueprint: IndustryBlueprintRow): void {
-    if (blueprint.jobID !== null || busy) return;
+    if (busy) return;
+    // _OnBlueprintSelected 146 to 150: a blueprint in use shows its job where that job is not yet completed
+    // (JobDataWithBlueprint), as the Jobs browser's row does.
+    if (blueprint.jobID !== null) {
+      const job = $industry.jobs.find((row) => row.jobID === blueprint.jobID);
+      if (job && isActiveJob(job.status) && !(startingBlueprint?.itemID === blueprint.itemID && chosenActivity === job.activity)) showJobInView(job);
+      return;
+    }
     if (startingBlueprint?.itemID === blueprint.itemID && chosenActivity !== null) return;
     startJobFor(blueprint);
     if (!cannotAsk) askToConfirm();
