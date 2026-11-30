@@ -2906,20 +2906,25 @@
     costTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
   }
   /**
-   * CostContainerTooltipPanel and TimeContainerTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept
-   * while the pointer is in them, taken away 250 ms after it leaves them or their container; the time tooltip's skill
-   * rows SkillEntry (AddSkillRow: a click Show Info of the skill, a right click its menu).
+   * CostContainerTooltipPanel, TimeContainerTooltipPanel, ProbabilityTooltipPanel, JobsSummaryTooltipPanel and
+   * AllJobsSummaryTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept while the pointer is in them,
+   * taken away 250 ms after it leaves them or their container; their skill rows SkillEntry (AddSkillRow: a click Show
+   * Info of the skill, a right click its menu).
    */
-  const tipCloses: Record<"time" | "cost", ReturnType<typeof setTimeout> | null> = { time: null, cost: null };
-  function keepTip(which: "time" | "cost"): void {
+  type KeptTip = "time" | "cost" | "odds" | "summary";
+  const tipCloses: Record<KeptTip, ReturnType<typeof setTimeout> | null> = { time: null, cost: null, odds: null, summary: null };
+  function keepTip(which: KeptTip): void {
     const pending = tipCloses[which];
     if (pending !== null) { clearTimeout(pending); tipCloses[which] = null; }
   }
-  function leaveTip(which: "time" | "cost"): void {
+  function leaveTip(which: KeptTip): void {
     keepTip(which);
     tipCloses[which] = setTimeout(() => {
       tipCloses[which] = null;
-      if (which === "time") timeTip = null; else costTip = null;
+      if (which === "time") timeTip = null;
+      else if (which === "cost") costTip = null;
+      else if (which === "odds") oddsTip = null;
+      else summaryTip = null;
     }, 250);
   }
   type CostLine = { kind: "row" | "band" | "total" | "gap"; left?: string; mid?: string; right?: string; color?: string; indent?: boolean; height?: number; strong?: boolean };
@@ -3574,11 +3579,12 @@
             {#if outcomeOmega}<span class="omega" class:restricted={$station.cloneGrade === CLONE_GRADE_ALPHA} data-outcome-omega><span class="omega-icon"><img alt="" src={clientTexture("res:/UI/Texture/Classes/CloneGrade/omega_icon.png")} width="40" height="40" /></span></span>{/if}
             <div class="cap"><b>{industryWord("UI/Industry/Outcome") || "Outcome"}</b><span>{outcome?.label ?? ""}</span>
               {#if chosenActivity === "invention" && inventionOdds}
-                <em class="prob" role="note" data-job-probability onmouseenter={openOddsTip} onmouseleave={() => (oddsTip = null)}>{summaryWord("UI/Industry/SuccessProbabilityPerRun", { probability: inventionOdds.chance * 100, color: viewColor }, `Success probability: ${(inventionOdds.chance * 100).toFixed(1)}% per run`)}</em>
+                <em class="prob" role="note" data-job-probability onmouseenter={(e) => { keepTip("odds"); openOddsTip(e); }} onmouseleave={() => leaveTip("odds")}>{summaryWord("UI/Industry/SuccessProbabilityPerRun", { probability: inventionOdds.chance * 100, color: viewColor }, `Success probability: ${(inventionOdds.chance * 100).toFixed(1)}% per run`)}</em>
               {/if}
             </div>
             {#if oddsTip && inventionOdds}
-              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${oddsTip.top}px`} style:left={`${oddsTip.left}px`} data-job-probability-tip>
+              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${oddsTip.top}px`} style:left={`${oddsTip.left}px`} data-job-probability-tip
+                style:pointer-events="auto" onmouseenter={() => keepTip("odds")} onmouseleave={() => leaveTip("odds")}>
                 <p class="ind-tip-caption">{summaryWord("UI/Industry/ModifierProbabilityCaption", {}, "Probability modifiers")}</p>
                 <dl>
                   {#each inventionOdds.modifiers as modifier (modifier.reference)}
@@ -3589,7 +3595,7 @@
                 </dl>
                 <ul>
                   {#each inventionOdds.skills as skill (skill)}
-                    <RequiredSkillRow {skill} level={1} mark={null} boxes={oddsTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+                    <RequiredSkillRow {skill} level={1} mark={null} boxes={oddsTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} onShowInfo={() => skillRowInfo(skill)} onMenu={(event) => void openSkillRowMenu(skill, event)} />
                   {/each}
                 </ul>
               </div>
@@ -3710,11 +3716,6 @@
                 {/if}
               </div>
             {/if}
-            {#if skillRowMenu !== null}
-              {@const menuFor = skillRowMenu}
-              <SkillRowMenu {store} {flow} skill={menuFor.typeID} entries={menuFor.entries} x={menuFor.x} y={menuFor.y}
-                onClose={() => { skillRowMenu = null; }} onApplied={() => { if (shownRequiredSkills) void flow.industrySkillBars(shownRequiredSkills.map((skill) => skill.typeID), new Map(shownRequiredSkills.map((skill) => [skill.typeID, skill.level]))).then((bars) => { skillTipBars = bars; }).catch(() => {}); }} />
-            {/if}
           {/if}
           {#if startingBlueprint}
             <svg class="ind-cv-gauge" width="136" height="136" viewBox="-68 -68 136 136" data-runs-gauge={runsGaugeValue.toFixed(3)} aria-hidden="true"
@@ -3780,7 +3781,7 @@
       </div>
     </div>
     <div class="ind-js">
-      <div class="ind-js-summary" role="group" data-jobs-summary onmouseenter={openSummaryTip} onmouseleave={() => (summaryTip = null)}>
+      <div class="ind-js-summary" role="group" data-jobs-summary onmouseenter={(e) => { keepTip("summary"); openSummaryTip(e); }} onmouseleave={() => leaveTip("summary")}>
         {#if startingBlueprint}
           <small>{industryWord(`UI/Industry/${stripKind === "manufacturing" ? "Manufacturing" : stripKind === "reaction" ? "Reaction" : "Science"}Jobs`)}</small><span data-jobs-count={stripKind} data-slots-full={slotsFull || undefined}>{jobsOf(stripKind)} / <span style:color={SUMMARY_COLORS[stripKind]}>{slotLimit(stripKind)}</span>{#if slotsFull}<i class="ind-js-error"></i>{/if}</span>
           <small>{industryWord("UI/Industry/ControlRange") || "Control Range"}</small><span data-jobs-range data-facility-distance={facilityTooFar || undefined} style={`color: ${viewColor}`}>{jobsSummary ? controlRange(jobsSummary.ranges[stripKind]) : "-"}{#if facilityTooFar}<i class="ind-js-error range"></i>{/if}</span>
@@ -3791,20 +3792,26 @@
         {/if}
       </div>
       {#if summaryTip && jobsSummary}
-        <div class="ind-summary-tip" role="tooltip" use:portal style:top={`${summaryTip.top}px`} style:left={`${summaryTip.left}px`} data-jobs-summary-tip>
+        <div class="ind-summary-tip" role="tooltip" use:portal style:top={`${summaryTip.top}px`} style:left={`${summaryTip.left}px`} data-jobs-summary-tip
+          style:pointer-events="auto" onmouseenter={() => keepTip("summary")} onmouseleave={() => leaveTip("summary")}>
           {#each INDUSTRY_SUMMARY_SKILLS.filter((entry) => !startingBlueprint || entry.kind === stripKind) as entry, at (entry.kind)}
             <p class:gap={at > 0}>{summaryWord(SUMMARY_LINES[entry.kind][0], { used: jobsOf(entry.kind), max: slotLimit(entry.kind) }, `${jobsOf(entry.kind)} / ${slotLimit(entry.kind)}`)}</p>
             <ul>
               {#each entry.slots as skill (skill)}
-                <RequiredSkillRow {skill} level={1} mark={null} boxes={jobsSummary.boxes.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+                <RequiredSkillRow {skill} level={1} mark={null} boxes={jobsSummary.boxes.get(skill) ?? []} name={typeName(skill)} word={summaryWord} onShowInfo={() => skillRowInfo(skill)} onMenu={(event) => void openSkillRowMenu(skill, event)} />
               {/each}
             </ul>
             {#if startingBlueprint}
               <p class="gap">{summaryWord(SUMMARY_LINES[entry.kind][1], { range: controlRange(jobsSummary.ranges[entry.kind]) }, controlRange(jobsSummary.ranges[entry.kind]))}</p>
-              <ul><RequiredSkillRow skill={entry.range} level={1} mark={null} boxes={jobsSummary.boxes.get(entry.range) ?? []} name={typeName(entry.range)} word={summaryWord} /></ul>
+              <ul><RequiredSkillRow skill={entry.range} level={1} mark={null} boxes={jobsSummary.boxes.get(entry.range) ?? []} name={typeName(entry.range)} word={summaryWord} onShowInfo={() => skillRowInfo(entry.range)} onMenu={(event) => void openSkillRowMenu(entry.range, event)} /></ul>
             {/if}
           {/each}
         </div>
+      {/if}
+      {#if skillRowMenu !== null}
+        {@const menuFor = skillRowMenu}
+        <SkillRowMenu {store} {flow} skill={menuFor.typeID} entries={menuFor.entries} x={menuFor.x} y={menuFor.y}
+          onClose={() => { skillRowMenu = null; }} onApplied={() => { if (shownRequiredSkills) void flow.industrySkillBars(shownRequiredSkills.map((skill) => skill.typeID), new Map(shownRequiredSkills.map((skill) => [skill.typeID, skill.level]))).then((bars) => { skillTipBars = bars; }).catch(() => {}); }} />
       {/if}
       <div class="ind-js-acts" class:locked={viewJobID !== null} data-activities-locked={viewJobID !== null || undefined}>
         {#each CLIENT_ACTIVITIES as a (a.id)}
