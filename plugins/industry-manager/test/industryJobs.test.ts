@@ -3,13 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { installBlockWords, installCheck, inventionCheck, jobSupply, plannedCopies, startNext, type InstallPilot } from "./industryJobs.ts";
-import { inventionNeed, type PlanInvention } from "./industryInvention.ts";
-import { decodeRecipeClosure } from "./industryRecipes.ts";
-import { resolveIndustryChain } from "./industryChain.ts";
-import type { IndustryJobRow } from "../store/types.ts";
-import type { OwnedBlueprint } from "./industryOwned.ts";
-import type { JsonValue } from "./wire.ts";
+import { installBlockWords, installCheck, inventionCheck, jobSupply, plannedCopies, startNext, type InstallPilot } from "../lib/industryJobs.ts";
+import { inventionNeed, type PlanInvention } from "../lib/industryInvention.ts";
+import { decodeRecipeClosure } from "../lib/industryRecipes.ts";
+import { resolveIndustryChain } from "../lib/industryChain.ts";
+import type { IndustryJobRow, JsonValue } from "../../../web/src/plugin-api/index.ts";
+import type { OwnedBlueprint } from "../lib/industryOwned.ts";
 
 // Widget II <- Widget + Gizmo(reaction, 200/run) ; Widget <- Tritanium.
 const BOOK = decodeRecipeClosure({

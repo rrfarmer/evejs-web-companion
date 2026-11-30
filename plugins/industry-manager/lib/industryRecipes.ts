@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // FROM THE PRODUCT SIDE.
 //
-// `industry.ts` decodes recipes keyed by BLUEPRINT, which is what the install
+// Core's `web/src/bridge/industry.ts` decodes recipes keyed by BLUEPRINT, which is what the install
 // flow needs: "this blueprint, what does it do". A build tree asks the other way
 // round, once per node: "this product, what makes it". The BFF answers that with
 // a closure (every recipe reachable from the asked products) so one read is the
@@ -23,7 +23,7 @@
 // A type the server could not name is `name: null`, and the UI shows the
 // fallback tile (R7d). A run time the table did not state is null, not zero.
 
-import type { JsonValue } from "./wire.ts";
+import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 /** The two activities that turn materials into something a tree can use. */
 export type IndustryBuildActivity = "manufacturing" | "reaction";
@@ -99,7 +99,7 @@ export interface IndustryRecipeBook {
   readonly readable: boolean;
   /**
    * Per skill a manufacturing recipe asks for: its own time bonus per level
-   * (dogma 1982, negative), for the job time (bridge/industryFacility.ts).
+   * (dogma 1982, negative), for the job time (industryFacility.ts).
    */
   readonly skillTimePercent: ReadonlyMap<number, number>;
 }

@@ -11,11 +11,10 @@ import {
   multibuyText,
   planStanding,
   staleWords,
-} from "./industryStock.ts";
-import { decodeRecipeClosure } from "./industryRecipes.ts";
-import { resolveIndustryChain } from "./industryChain.ts";
-import type { Holding } from "./stockHoldings.ts";
-import type { JsonValue } from "./wire.ts";
+} from "../lib/industryStock.ts";
+import { decodeRecipeClosure } from "../lib/industryRecipes.ts";
+import { resolveIndustryChain } from "../lib/industryChain.ts";
+import type { Holding, JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 const PILOT = 90000001;
 const STATION = 60000004;

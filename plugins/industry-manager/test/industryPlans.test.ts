@@ -21,7 +21,7 @@ import {
   withoutIndustryPlan,
   type IndustryPlanDeps,
   type SavedIndustryPlan,
-} from "./industryPlans.ts";
+} from "../lib/industryPlans.ts";
 import {
   EMPTY_INDUSTRY_PLAN_VIEW,
   loadIndustryPlanView,
@@ -30,8 +30,8 @@ import {
   setIndustryPlanViewStorage,
   withFolds,
   withOpenIndustryPlan,
-} from "./industryPlanView.ts";
-import type { JsonValue } from "../bridge/wire.ts";
+} from "../lib/industryPlanView.ts";
+import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 const ROW = {
   planID: "plan-1",

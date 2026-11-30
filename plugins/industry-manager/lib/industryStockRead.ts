@@ -12,14 +12,24 @@
 // player's own clicks behind them.
 //
 // ⚠ CORP HANGARS NEED A PILOT OF THAT CORP ONLINE, here or flown by a server
-// bot (app/corpStockRead.ts), because corp goods are in no pilot's snapshot. A
+// bot (web/src/app/corpStockRead.ts), because corp goods are in no pilot's snapshot. A
 // corp nobody can read through says so; it is not reported as empty.
 
-import { loadRosterStock as apiLoadRosterStock, login as apiLogin, logout as apiLogout, ROSTER_PLANETS_MAX_IDS } from "./api.ts";
-import type { JsonValue } from "../bridge/wire.ts";
-import { readCorpStock, type BotPilot, type OnlinePilot } from "./corpStockRead.ts";
-import { holdingsFromCorpReads, type CorpStockRead, type Holding, type PilotStockStack } from "../bridge/stockHoldings.ts";
-import { decodeRosterStock } from "../bridge/industryStock.ts";
+import {
+  holdingsFromCorpReads,
+  loadRosterStock as apiLoadRosterStock,
+  login as apiLogin,
+  logout as apiLogout,
+  readCorpStock,
+  ROSTER_PLANETS_MAX_IDS,
+  type BotPilot,
+  type CorpStockRead,
+  type Holding,
+  type JsonValue,
+  type OnlinePilot,
+  type PilotStockStack,
+} from "../../../web/src/plugin-api/index.ts";
+import { decodeRosterStock } from "./industryStock.ts";
 
 /** A hangar pilot whose stock counts. */
 export interface StockPilot {

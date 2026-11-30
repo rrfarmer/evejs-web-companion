@@ -671,7 +671,7 @@ export interface IndustryFacilityRow {
   readonly activities: readonly IndustryActivity[];
   /**
    * Per activity, the facility's own time and material modifiers, as the
-   * server prices a job with them (bridge/industryFacility.ts). Absent for an
+   * server prices a job with them (plugins/industry-manager/lib/industryFacility.ts). Absent for an
    * activity it lists none for.
    */
   readonly modifiers: Readonly<Partial<Record<IndustryActivity, IndustryFacilityModifiers>>>;

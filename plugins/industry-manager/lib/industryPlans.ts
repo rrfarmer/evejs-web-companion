@@ -1,6 +1,6 @@
-// SAVED INDUSTRY PLANS (R109 slice 3) — the Industry Manager's intent, kept on
-// the server (src/industryPlanStore.js, table industry_plans) so it outlives
-// this browser. Shaped after app/piPlans.ts.
+// SAVED INDUSTRY PLANS (R109 slice 3) — the Industry Manager's intent, kept by
+// the plugin's backend (backend.ts) so it outlives this browser. Shaped after
+// the PI Manager's saved plans.
 //
 // ⚠ A PLAN IS WHAT YOU ASKED FOR, NOT WHAT THE RESOLVER SAID: a product, how
 // many runs, a note, active or done, and the player's choices. Everything else
@@ -15,23 +15,22 @@
 // ⚠ DECODED ON THE WAY IN. A row that fails the shape check is dropped here.
 
 import {
+  login as apiLogin,
+  logout as apiLogout,
+  type ApiOptions,
+  type DecryptorTerms,
+  type JsonValue,
+} from "../../../web/src/plugin-api/index.ts";
+import {
   createIndustryPlan as apiCreate,
   deleteIndustryPlan as apiDelete,
   listIndustryPlans as apiList,
-  login as apiLogin,
-  logout as apiLogout,
   updateIndustryPlan as apiUpdate,
-  type ApiOptions,
   type IndustryPlanChoices,
   type IndustryPlanFields,
-} from "./api.ts";
-import type { JsonValue } from "../bridge/wire.ts";
-import type { BlueprintTerms, IndustryChoices } from "../bridge/industryChain.ts";
-import {
-  INVENTED_MATERIAL_EFFICIENCY,
-  INVENTED_TIME_EFFICIENCY,
-  type DecryptorTerms,
-} from "../bridge/industryInvention.ts";
+} from "./industryApi.ts";
+import type { BlueprintTerms, IndustryChoices } from "./industryChain.ts";
+import { INVENTED_MATERIAL_EFFICIENCY, INVENTED_TIME_EFFICIENCY } from "./industryInvention.ts";
 
 export type { IndustryPlanChoices, IndustryPlanFields };
 

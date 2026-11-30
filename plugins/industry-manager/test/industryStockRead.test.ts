@@ -3,9 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { readIndustryStock, type IndustryStockDeps } from "./industryStockRead.ts";
-import type { CorpStockRead } from "../bridge/stockHoldings.ts";
-import type { JsonValue } from "../bridge/wire.ts";
+import { readIndustryStock, type IndustryStockDeps } from "../lib/industryStockRead.ts";
+import type { CorpStockRead, JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 const PILOT_A = 90000001;
 const PILOT_B = 90000002;

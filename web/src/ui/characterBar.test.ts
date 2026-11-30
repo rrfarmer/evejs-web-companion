@@ -60,16 +60,15 @@ test("the bar carries a door onto each global window", () => {
   const body = renderLauncherBar({});
   assert.match(body, /data-launch="botManager"/);
   assert.match(body, /data-launch="plugins"/);
-  assert.match(body, /data-launch="industryManager"/);
   assert.doesNotMatch(body, /data-launch="companion"/, "the fleet companions window is a plugin's, with its own door");
 });
 
 test("the button says whether its window is already open", () => {
   // The bar doubles as the answer to "is that thing on screen somewhere?" — a
   // window that is merely put away still counts as open.
-  const open = renderLauncherBar({ globalOpenIds: new Set(["industryManager"]) });
-  assert.match(open, /aria-pressed="true"[^>]*data-launch="industryManager"|data-launch="industryManager"[^>]*aria-pressed="true"/);
-  assert.match(open, /data-launch="botManager"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-launch="botManager"/);
+  const open = renderLauncherBar({ globalOpenIds: new Set(["botManager"]) });
+  assert.match(open, /aria-pressed="true"[^>]*data-launch="botManager"|data-launch="botManager"[^>]*aria-pressed="true"/);
+  assert.equal(open.match(/aria-pressed="true"/g)?.length, 1, "only the open window's button says so");
   assert.doesNotMatch(renderLauncherBar({}), /aria-pressed="true"/);
 });
 
