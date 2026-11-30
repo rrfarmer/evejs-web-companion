@@ -1024,33 +1024,62 @@
         let selected = useExact && typeID !== null ? typeID : null;
         let itemTypeName = selected === null ? typedItem || null : itemText.trim() || null;
         let itemTypeIDs: readonly number[] | null = null;
+        let syntaxCategoryID: number | null = usedCategory?.id ?? null, syntaxGroupID: number | null = itemGroupID;
         if (typedItem && (selected === null || usedCategory !== null)) {
-          const { exact, matches } = await flow.marketTypeMatches(typedItem, { categoryID: usedCategory?.id ?? null, groupID: itemGroupID });
+          // DoSearch 1253 to 1344: the '|' meta levels and the 'group:' / 'category:' prefix are read off the name first; the
+          // prefix's group or category replaces the combos'; the matches are then kept to those meta groups (else tech levels).
+          const syntax = await flow.contractTypeSyntax(typedItem);
           if (sequence !== searchSequence) return;
-          if (!matches.length) throw new Error(`No matching item types for “${typedItem}”.`);
-          if (useExact) {
-            const match = selected === null
-              ? exact ?? matches.find(option => option.name.toLowerCase() === typedItem.toLowerCase()) ?? (matches.length === 1 ? matches[0] : null)
-              : matches.find(option => option.typeID === selected);
-            if (!match) {
-              if (selected !== null) throw new Error(`No matching item types for “${typedItem}” in the selected category or group.`);
-              itemChoices = matches;
-              submitItemChoice = true;
+          if (syntax.badLevel) {
+            flow.sayDialog("ConMetalevelNotFound", { type: "dict", entries: [["level", syntax.badLevel.level], ["legal", syntax.badLevel.legal]] },
+              `Unknown meta level “${syntax.badLevel.level}”: use ${syntax.badLevel.legal}.`);
+            return;
+          }
+          if (syntax.prefix) { syntaxCategoryID = syntax.categoryID; syntaxGroupID = syntax.groupID; }
+          const lookup = syntax.name.trim();
+          if (lookup) {
+            let { exact, matches } = await flow.marketTypeMatches(lookup, { categoryID: syntaxCategoryID, groupID: syntaxGroupID });
+            if (sequence !== searchSequence) return;
+            if (syntax.metaLevels.length && matches.length) {
+              const meta = await flow.contractTypeMeta(matches.map(match => match.typeID));
+              if (sequence !== searchSequence) return;
+              const kept = (id: number) => {
+                const facts = meta.get(id);
+                if (!facts) return false;
+                return facts.metaGroupID ? syntax.metaLevels.includes(facts.metaGroupID) : syntax.metaLevels.includes(facts.techLevel);
+              };
+              matches = matches.filter(match => kept(match.typeID));
+              if (exact && !kept(exact.typeID)) exact = null;
+            }
+            if (!matches.length) {
+              flow.sayDialog("ConNoTypeMatchFound", { type: "dict", entries: [["name", lookup]] }, `No item type matches “${lookup}”.`);
               return;
             }
-            selected = match.typeID;
-            itemTypeName = match.name;
-            itemText = match.name;
-            searchedType = match.typeID;
-          } else {
-            itemTypeIDs = matches.map(match => match.typeID);
+            if (useExact) {
+              const match = selected === null
+                ? exact ?? matches.find(option => option.name.toLowerCase() === lookup.toLowerCase()) ?? (matches.length === 1 ? matches[0] : null)
+                : matches.find(option => option.typeID === selected);
+              if (!match) {
+                if (selected !== null) throw new Error(`No matching item types for “${typedItem}” in the selected category or group.`);
+                itemChoices = matches;
+                submitItemChoice = true;
+                return;
+              }
+              selected = match.typeID;
+              // the prefix is kept in the shown name ('%s:%s' % (groupOrCategory, name))
+              itemTypeName = syntax.prefix ? `${syntax.prefix}:${match.name}` : match.name;
+              itemText = itemTypeName;
+              searchedType = match.typeID;
+            } else {
+              itemTypeIDs = matches.map(match => match.typeID);
+            }
           }
         }
         if (!courier) localStorage.setItem(searchPref + "itemType", itemTypeName ?? typedItem);
         if (advanced && issuerID !== null) localStorage.setItem(searchPref + "issuerID", String(issuerID));
         const searchArgs: Parameters<typeof flow.searchContracts>[0] = { typeID: selected, itemTypeIDs, itemTypeName, courier, minPrice, maxPrice, securityClasses,
-          locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: usedCategory?.id ?? null,
-          itemGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
+          locationID: await searchStartID(scope, stationID, systemID), endLocationID, availability: searchAvailability, itemCategoryID: syntaxCategoryID,
+          itemGroupID: syntaxGroupID, searchHint: usedCategory?.hint ?? null, issuerID: advanced ? issuerID : null, contractType: searchContractType, excludeTrade,
           excludeMultiple: !courier ? excludeMultiple : false,
           sortBy: Number(sortChoice.split(":")[0]), sortDir: Number(sortChoice.split(":")[1]),
           minReward: advanced && courier ? rangeValue(courierRanges.Reward, "min", true) : null, maxReward: advanced && courier ? rangeValue(courierRanges.Reward, "max", true) : null,

@@ -3740,6 +3740,15 @@ export interface AppFlow {
   corporationAssetContext(): Promise<{ readonly allowed: boolean; readonly rows: readonly CorpAssetLocation[]; readonly regionID: number | null; readonly solarSystemID: number | null; readonly regionNames: ReadonlyMap<number, string>; readonly divisionNames: readonly string[] }>;
   /** ShowSearch's category combo (published categories by name) and PopulateGroupCombo's (a category's published groups by name). */
   corporationAssetCategories(): Promise<readonly { readonly id: number; readonly name: string }[]>;
+  /**
+   * contractsearch.DoSearch's item type syntax (1253 to 1307): a '|' suffix of meta level names (tech i, tech ii,
+   * tech iii, storyline, faction, officer, deadspace by metaGroups.get_name, lowered), an unknown one answered as badLevel
+   * with the legal names sorted; then a ':' prefix naming a group (itemGroupID and its category) or a category
+   * (itemCategoryID alone), the category winning, kept lowered as prefix - left in the name where nothing matches.
+   */
+  contractTypeSyntax(text: string): Promise<{ readonly name: string; readonly prefix: string; readonly groupID: number | null; readonly categoryID: number | null; readonly metaLevels: readonly (number | null)[]; readonly badLevel: { readonly level: string; readonly legal: string } | null }>;
+  /** The types' meta group and tech level (the client's types records), for the meta-level filter. */
+  contractTypeMeta(typeIDs: readonly number[]): Promise<ReadonlyMap<number, { readonly metaGroupID: number | null; readonly techLevel: number | null } | null>>;
   /** GetMarketTypes against the search's Item Type text: an exact name, and the names holding it with their categories. */
   marketTypeMatches(text: string, scope?: { readonly categoryID: number | null; readonly groupID: number | null }): Promise<{ readonly exact: { readonly typeID: number; readonly name: string } | null; readonly matches: readonly { readonly typeID: number; readonly name: string; readonly category: string }[] }>;
   corporationAssetGroups(categoryID: number): Promise<readonly { readonly id: number; readonly name: string }[]>;
@@ -23566,6 +23575,58 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // categories.sort() over [name, categoryID, published]; then the published ones.
     return rows.map(row => ({ id: row.categoryID, name: plainText(templates[`#${row.nameID}`] ?? ""), published: row.published }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id)).filter(row => row.published).map(({ id, name }) => ({ id, name }));
+  }
+  // metaGroups.get_name for the meta groups DoSearch offers (groupIDsByName 1262 to 1267).
+  const CONTRACT_META_GROUPS: readonly (readonly [number, string])[] = [[1, "Tech I"], [2, "Tech II"], [14, "Tech III"], [3, "Storyline"], [4, "Faction"], [5, "Officer"], [6, "Deadspace"]];
+  let contractGroupNames: { readonly groups: readonly { readonly id: number; readonly categoryID: number; readonly name: string }[]; readonly categories: readonly { readonly id: number; readonly name: string }[] } | null = null;
+  async function contractGroupAndCategoryNames(): Promise<NonNullable<typeof contractGroupNames>> {
+    if (contractGroupNames) return contractGroupNames;
+    const categories = await api.getCategories(callOptions);
+    const groupRows = (await Promise.all(categories.map(async (category) => (await api.getCategoryGroups(category.categoryID, callOptions)).map((row) => ({ ...row, categoryID: category.categoryID })))) ).flat();
+    await wordsNow([...categories.map((row) => `#${row.nameID}`), ...groupRows.map((row) => `#${row.nameID}`)]);
+    const templates = store.words.get().templates;
+    contractGroupNames = {
+      // evetypes.IterateGroups / IterateCategories: by ID.
+      groups: groupRows.map((row) => ({ id: row.groupID, categoryID: row.categoryID, name: plainText(templates[`#${row.nameID}`] ?? "") })).sort((a, b) => a.id - b.id),
+      categories: categories.map((row) => ({ id: row.categoryID, name: plainText(templates[`#${row.nameID}`] ?? "") })).sort((a, b) => a.id - b.id),
+    };
+    return contractGroupNames;
+  }
+  async function contractTypeSyntax(text: string): ReturnType<AppFlow["contractTypeSyntax"]> {
+    let name = text;
+    const metaLevels: (number | null)[] = [];
+    if (name.includes("|")) {
+      const parts = name.split("|");
+      name = parts[0]!;
+      const byName = new Map(CONTRACT_META_GROUPS.map(([id, label]) => [label.toLowerCase(), id]));
+      const legal = CONTRACT_META_GROUPS.map(([, label]) => label).sort().join(", ");
+      for (const metaName of (parts[1] ?? "").toLowerCase().split(",")) {
+        const level = byName.get(metaName) ?? null;
+        if (metaName && level === null) return { name, prefix: "", groupID: null, categoryID: null, metaLevels, badLevel: { level: metaName, legal } };
+        metaLevels.push(level);
+      }
+    }
+    let prefix = "", groupID: number | null = null, categoryID: number | null = null;
+    if (name.includes(":")) {
+      const parts = name.split(":");
+      const wanted = parts[0]!.toLowerCase();
+      const names = await contractGroupAndCategoryNames();
+      let found = false;
+      const group = names.groups.find((row) => row.name.toLowerCase() === wanted);
+      if (group) { groupID = group.id; categoryID = group.categoryID; found = true; }
+      const category = names.categories.find((row) => row.name.toLowerCase() === wanted);
+      if (category) { groupID = null; categoryID = category.id; found = true; }
+      if (found) { name = parts[1] ?? ""; prefix = wanted; }
+    }
+    return { name, prefix, groupID, categoryID, metaLevels, badLevel: null };
+  }
+  async function contractTypeMeta(typeIDs: readonly number[]): ReturnType<AppFlow["contractTypeMeta"]> {
+    const out = new Map<number, { readonly metaGroupID: number | null; readonly techLevel: number | null } | null>();
+    for (let at = 0; at < typeIDs.length; at += 500) {
+      const facts = await api.getTypeMeta(typeIDs.slice(at, at + 500), callOptions);
+      for (const [typeID, meta] of facts.types) out.set(typeID, meta ? { metaGroupID: meta.metaGroupID, techLevel: meta.techLevel } : null);
+    }
+    return out;
   }
   async function corporationAssetGroups(categoryID: number): Promise<readonly { readonly id: number; readonly name: string }[]> {
     const rows = (await api.getCategoryGroups(categoryID, callOptions)).filter(row => row.published);
@@ -44159,6 +44220,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
     corporationAssetContext: () => corporationAssetLocations(null),
     corporationAssetGroups,
+    contractTypeSyntax,
+    contractTypeMeta,
     corporationAssetSearch,
     corporationLockedLocations,
     corporationLockedItems,
