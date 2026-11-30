@@ -40,7 +40,8 @@
     type ContractSearchEntry,
   } from "../bridge/contracts.ts";
   import { contractsSearchTarget, type RelatedSearch } from "./contractsSearch.ts";
-  import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
+  import { CHARACTER_DRAG_MIME, dragCharacter, droppedCharacter } from "./characterDrag.ts";
+  import MemberUserActions from "./MemberUserActions.svelte";
   import { isCharacterOwner } from "../bridge/ownerInfo.ts";
   import { isCorporationOwner } from "../bridge/mail.ts";
   import TypeIcon from "./TypeIcon.svelte";
@@ -2165,6 +2166,26 @@
   // svelte-ignore state_referenced_locally
   const ownerLogos = flow.ownerLogos;
   $effect(() => { if (ignoreListOpen) flow.loadOwnerLogos(); });
+  /**
+   * User.GetMenu (userentry.py 419 to 440): GetMenuFromItemIDTypeID(ownerID, invtype) - a character's CharacterMenu, here
+   * the page's (MemberUserActions, as the corporation member lists' plain User entries have it); a corporation's Show
+   * Info. User.GetDragData (586): the row's node, as the page drags a character (dragCharacter) or a corporation's
+   * Show Info link. Not here: several rows selected at once (_GetMultiMenu) and a corporation's contact entries.
+   */
+  let ignoreMenuFor = $state<number | null>(null);
+  function openIgnoreMenu(event: MouseEvent, ownerID: number): void {
+    event.preventDefault();
+    if (isCharacterOwner(ownerID)) { ignoreMenuFor = ownerID; return; }
+    ignoreMenuFor = null;
+    ignoreItemMenu.open(event.clientX, event.clientY, [{ label: titleWord("UI/Commands/ShowInfo") || "Show Info", info: true, run: () => showInfo({ kind: "corporation", corporationID: ownerID }) }]);
+  }
+  const ignoreItemMenu = new ContextMenu();
+  onDestroy(() => ignoreItemMenu.close());
+  function dragIgnored(event: DragEvent, ownerID: number): void {
+    if (isCharacterOwner(ownerID)) { dragCharacter(event, ownerID, ownerName(ownerID)); return; }
+    event.dataTransfer?.setData("application/x-evejs-link", JSON.stringify({ url: `showinfo:2//${ownerID}`, text: ownerName(ownerID) }));
+    event.dataTransfer?.setData("text/plain", ownerName(ownerID));
+  }
   function removeIgnore(ownerID: number): void {
     const list = readIgnoreList().filter((id) => id !== ownerID);
     try { localStorage.setItem(IGNORE_KEY, JSON.stringify(list)); } catch { /* storage refused */ }
@@ -3638,13 +3659,18 @@
         <p data-ignore-header style="margin: 0; text-align: center">{titleWord("UI/Contracts/ContractsWindow/IgnoreHeader")}</p>
         <ul style="flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.1)">
           {#each ignoreList as ownerID (ownerID)}
-            <li data-ignore-owner={ownerID} ondblclick={() => removeIgnore(ownerID)} style="display: flex; align-items: center; gap: 6px; padding: 2px 4px; cursor: default"><OwnerPicture name={ownerName(ownerID)} urls={ignoredPictures(ownerID)} size={32} />{ownerName(ownerID)}</li>
+            <li data-ignore-owner={ownerID} draggable="true" ondragstart={(event) => dragIgnored(event, ownerID)} oncontextmenu={(event) => openIgnoreMenu(event, ownerID)}
+              ondblclick={() => { if (ignoreMenuFor === ownerID) ignoreMenuFor = null; removeIgnore(ownerID); }} style="display: flex; align-items: center; gap: 6px; padding: 2px 4px; cursor: default"><OwnerPicture name={ownerName(ownerID)} urls={ignoredPictures(ownerID)} size={32} />{ownerName(ownerID)}</li>
           {:else}
             <li data-ignore-none style="padding: 8px; text-align: center; opacity: 0.6">{titleWord("UI/Contracts/ContractEntry/NoIgnored") || "You are not ignoring anyone"}</li>
           {/each}
         </ul>
+        <!-- Kept mounted, as the member lists keep it: it closes itself (onDone) as it first runs. -->
+        <div data-ignore-menu={ignoreMenuFor ?? ""}>
+          <MemberUserActions {store} {flow} ownerIDs={ignoreMenuFor !== null ? [ignoreMenuFor] : []} active={ignoreMenuFor !== null} onDone={() => { ignoreMenuFor = null; }} />
+        </div>
         <footer style="display: flex; justify-content: center">
-          <button type="button" data-ignore-close style="min-width: 81px" onclick={() => { ignoreListOpen = false; }}>{titleWord("UI/Generic/Close") || "Close"}</button>
+          <button type="button" data-ignore-close style="min-width: 81px" onclick={() => { ignoreListOpen = false; ignoreMenuFor = null; }}>{titleWord("UI/Generic/Close") || "Close"}</button>
         </footer>
       </div>
     </div>
