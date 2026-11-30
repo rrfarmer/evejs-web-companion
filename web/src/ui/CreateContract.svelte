@@ -78,7 +78,7 @@
     iskPercent: "UI/Contracts/ContractsService/ISKFollowedByPercent", iskMinimum: "UI/Contracts/ContractsService/ISKMinimumQuantity",
     percentOfSales: "UI/Contracts/ContractsService/PercentOfSalesPriceAtTax", buyoutPrice: "UI/Contracts/ContractsWindow/BuyoutPrice",
     itemsForSale: "UI/Contracts/ContractEntry/ItemsForSale", itemsRequired: "UI/Contracts/ContractEntry/ItemsRequired",
-    nameXQuantity: "UI/Contracts/ContractsService/NameXQuantity", typeExchange: "UI/Contracts/ContractsWindow/ItemExchange",
+    nameXQuantity: "UI/Contracts/ContractsService/NameXQuantity", nameXQuantityChild: "UI/Contracts/ContractsService/NameXQuantityChild",typeExchange: "UI/Contracts/ContractsWindow/ItemExchange",
     typeAuction: "UI/Contracts/ContractsWindow/Auction", typeCourier: "UI/Contracts/ContractsWindow/Courier",
     thousands: "UI/Contracts/Util/AmountInThousandsDetailed", millions: "UI/Contracts/Util/AmountInMillionDetailed",
     billions: "UI/Contracts/Util/AmountInBillionsDetailed", trillions: "UI/Contracts/Util/AmountInTrillionsDetailed",
@@ -396,6 +396,9 @@
    */
   async function finishStep1(): Promise<boolean> {
     const picked = chosenItems;
+    // FinishStep1 starts data.childItems afresh and keeps each container's things [itemID, typeID, stacksize] as it reads them.
+    const children = new Map<number, readonly { readonly typeID: number; readonly stacksize: number }[]>();
+    childItems = children;
     for (const item of picked) {
       if (item.groupID === 29) { flow.sayDialog("ConIllegalType", null, "That item cannot be put in a contract."); return false; }
       if (item.itemID === shipID) { flow.sayDialog("ConCannotTradeCurrentShip", null, "You cannot trade the ship you are flying."); return false; }
@@ -403,6 +406,7 @@
       if (isContainer) {
         const inside = await flow.contractItemsInContainer(startStation, item.itemID).catch(() => []);
         if (inside.length) {
+          children.set(item.itemID, inside.map((row) => ({ typeID: row.typeID, stacksize: row.stacksize })));
           const itemsText = inside.map((row) => nameOf("type", row.typeID, String(row.typeID))).join(", ");
           const volume = inside.reduce((sum, row) => sum + (row.volume ?? 0), 0);
           const dialog = item.categoryID === 6 ? "ConNonEmptyShip" : "ConNonEmptyContainer2";
@@ -560,6 +564,8 @@
    * item menu.
    */
   let reqItems = $state.raw<ReadonlyMap<number, number>>(new Map());
+  /** data.childItems: the things inside each picked container or ship, as FinishStep1 read them (contracts.GetItemsInContainer). */
+  let childItems = $state.raw<ReadonlyMap<number, readonly { readonly typeID: number; readonly stacksize: number }[]>>(new Map());
   let reqTypeText = $state("");
   let reqQty = $state("1");
   let parsedReqType = $state<number | null>(null);
@@ -703,7 +709,8 @@
    * Broker Relations level, plus 0.05% a day past the first, at least 10,000, at most 100,000,000 x (1 - 0.05 x Broker
    * Relations), times 1 + 0.05 a day past the first; the deposit 1% x the multiplier, at least 100,000 (10,000 for a
    * courier), at most 100,000,000, for a public contract only; a private one pays the minimum broker's fee and no tax or
-   * deposit. Not here: the faction warfare fee adjustment (GetAdjustedFeePercentage) and child items of containers.
+   * deposit. A picked container's or ship's things follow it in the item lists (data.childItems, NameXQuantityChild).
+   * Not here: the faction warfare fee adjustment (GetAdjustedFeePercentage).
    */
   const confirmTime = $derived(page === 3 ? Date.now() : 0);
   let startRegion = $state.raw<{ id: number; name: string } | null>(null);
@@ -782,7 +789,11 @@
       rows.push([word(WORD.salesTax, "Sales Tax"), taxText], [word(WORD.brokersFee, "Broker's Fee"), feeText], [word(WORD.deposit, "Deposit"), depositText]);
     }
     rows.push(null);
-    const forSale = chosenItems.map((item) => word(WORD.nameXQuantity, `${nameOf("type", item.typeID, "")} x ${item.stacksize.toLocaleString("en-US")}`, { typeID: item.typeID, quantity: item.stacksize.toLocaleString("en-US") })).join("\n");
+    // BuildPage3's item lists: each item NameXQuantity, then the things in it (data.childItems) NameXQuantityChild, quantity as read.
+    const forSale = chosenItems.flatMap((item) => [
+      word(WORD.nameXQuantity, `${nameOf("type", item.typeID, "")} x ${item.stacksize.toLocaleString("en-US")}`, { typeID: item.typeID, quantity: item.stacksize.toLocaleString("en-US") }),
+      ...(childItems.get(item.itemID) ?? []).map((child) => word(WORD.nameXQuantityChild, `    ${nameOf("type", child.typeID, "")} x ${child.stacksize}`, { typeID: child.typeID, quantity: child.stacksize })),
+    ]).join("\n");
     if (type === 1) {
       rows.push([word(WORD.iWillPay, "I will pay"), iskWithDescription(r)], [word(WORD.iWillReceive, "I will receive"), iskWithDescription(p)],
         [word(WORD.itemsForSale, "Items For Sale"), forSale],
@@ -833,6 +844,7 @@
   function resetWizard(): void {
     chosen = new Set();
     reqItems = new Map();
+    childItems = new Map();
     requestItems = false;
     startStation = here ?? 0;
     endStation = null;
