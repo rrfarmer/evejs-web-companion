@@ -1944,13 +1944,18 @@
     return { icon: `/client-res/ui/texture/windowicons/${CONTRACT_ICONS[detail.contract.type] ?? "contracts"}.png`,
       text: listWord("UI/Contracts/ContractsService/ContractTitleAndType", `${title} (${type})`, { contractTitle: title, contractType: type }) };
   });
+  /** ContractDraggableIcon.GetDragData (contractDraggableIcon.py): one ContractEntry of the start system, the contract and the header's ContractTitleAndType - a contract link where it is dropped. */
+  function dragDetailContract(event: DragEvent): void {
+    const detail = $contracts.detail;
+    if (!detail || !detailHeader) return;
+    startItemLinksDrag(event, [{ url: contractLinkUrl(detail.contract.startSolarSystemID, detail.contract.contractID), text: plainText(detailHeader.text).replaceAll("&gt;", ">") }]);
+  }
   const contractFinished = $derived($contracts.detail ? [3, 4].includes($contracts.detail.contract.status) : false);
   /**
    * The details window's history (contractsDetailsWnd HistoryAdd / HistoryRemove, settings.user.ui 'contracts_history',
    * HISTORY_LENGTH 10): each contract opened is put last with its start system and its ContractTitleAndType title, the
    * oldest dropped past ten. The caption's MenuIcon (24 px: ui_77_32_49, alpha 0.8, 1.0 on hover, hint UI/Common/History)
-   * opens GetHistoryMenu: Find Related and the issuer's Copy Contract entries (not here: the create contract window and
-   * contracts.FindRelated's searches by group, category, issuer and place are not ported), then
+   * opens GetHistoryMenu: Find Related (contracts.FindRelated's searches) and the issuer's Copy Contract entries (not here: Copy Contract), then
    * PreviouslyViewedContracts, a submenu of the history newest first, each opening its contract (SelectHistory ->
    * ShowContract); a contract that is no longer found is removed (Init's HistoryRemove).
    */
@@ -3349,7 +3354,7 @@
 
   {#if $contracts.detail !== null}
     <section class="bulk">
-      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon />{detailHeader.text}{/if}
+      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon draggable="true" ondragstart={dragDetailContract} />{detailHeader.text}{/if}
         <button type="button" data-contract-history title={listWord("UI/Common/History", "History")} style="margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; opacity: 0.8"
           onmouseenter={(event) => { (event.currentTarget as HTMLElement).style.opacity = "1"; }} onmouseleave={(event) => { (event.currentTarget as HTMLElement).style.opacity = "0.8"; }}
           onclick={(event) => openHistoryMenu(event)}><img src={HISTORY_ICON} width="24" height="24" alt="" /></button></h2>
