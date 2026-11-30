@@ -347,7 +347,7 @@
 {:else if tab === "contracts"}
   <Contracts {store} {flow} openCreateContract={onOpen ? () => onOpen?.("createContract") : undefined} />
 {:else if tab === "createContract"}
-  <CreateContract {store} {flow} {onClose} />
+  <CreateContract {store} {flow} {onClose} openIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
 {:else if tab === "assets"}
   <PersonalAssets {store} {flow} />
 {:else if tab === "agents"}

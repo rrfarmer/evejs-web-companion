@@ -14,9 +14,11 @@
   import { resolvedName } from "../store/names.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
+  import { typeCompareTarget } from "./typeCompare.ts";
+  import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
 
-  let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
+  let { store, flow, onClose, openIndustry }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -84,7 +86,7 @@
     stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
     itemType: "UI/Contracts/ContractsWindow/ItemType", itemQuantity: "UI/Inventory/ItemQuantity", addItem: "UI/Contracts/ContractEntry/AddItem",
     invItemName: "UI/Inventory/InvItemNameShort", quantityHeader: "UI/Common/Quantity", addItemsAbove: "UI/Contracts/ContractsWindow/AddItemsAbove",
-    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
+    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", viewInIndustry: "UI/Industry/ViewInIndustry", compareButton: "UI/Compare/CompareButton", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -244,7 +246,9 @@
    * ContractItemSelect.GetMenu (422 to 427): Split Stack (UI/Generic/SplitStack) for a stack of more than one - QtyPopup
    * HowManyItems from 1, then contracts.SplitStack(stationID, itemID, qty, forCorp, flag); a true answer takes qty off
    * the selected stack (OnItemSplit, gone at nought) and lists the items again - then the item's menu
-   * (GetMenuFromItemIDTypeID; here its Show Info only).
+   * (GetMenuFromItemIDTypeID(itemID, typeID), menusvc.py 2285 to 2355, with no invItem and no market details: Show Info,
+   * View in Industry for a blueprint category (industryCommon.IsBlueprintCategory: 9 and 34; Industry.OpenOrShowBlueprint),
+   * Compare for a compare category (CompareType); not here: the GM / WM Extras submenu it puts first for a GM role).
    */
   const itemRowMenu = new ContextMenu();
   let itemsReload = $state(0);
@@ -253,6 +257,8 @@
     const entries: ContextEntry[] = [];
     if (item.stacksize > 1) entries.push({ label: word("UI/Generic/SplitStack", "Split Stack"), run: () => void splitItem(item) });
     entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo(item.categoryID === 6 ? { kind: "ship", itemID: item.itemID, typeID: item.typeID } : { kind: "type", typeID: item.typeID, itemID: item.itemID }) });
+    if ((item.categoryID === 9 || item.categoryID === 34) && openIndustry) entries.push({ label: word("UI/Industry/ViewInIndustry", "View in Industry"), run: () => { flow.requestItemIndustryBlueprint(item.itemID, item.typeID); openIndustry?.(); } });
+    if (COMPARE_CATEGORIES.includes(item.categoryID)) entries.push({ label: word("UI/Compare/CompareButton", "Compare"), run: () => typeCompareTarget.ask([{ typeID: item.typeID, itemID: null }]) });
     itemRowMenu.open(event.clientX, event.clientY, entries);
   }
   async function splitItem(item: PickItem): Promise<void> {
