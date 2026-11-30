@@ -358,20 +358,83 @@
    * (ShowContracts / OpenAssignedToMe), here to My Contracts' view. What you can still create, bids and the ignore
    * list are not read and not shown.
    */
-  const startEntries = $derived.by(() => {
-    const s = $contracts.summary;
-    if (!retail || !s) return [];
-    const out: { icon: string; header: string; text: string; view: "assigned" | "outstanding" | "accepted" }[] = [];
-    if (s.needsAttention > 0) out.push({ icon: "warning", view: "outstanding",
-      header: titleWord("UI/Contracts/ContractsService/RequireAttention", { numContracts: s.needsAttention }) || `${s.needsAttention} contracts require attention`,
-      text: titleWord("UI/Contracts/ContractsService/RequiresAttentionDesc") });
-    if (s.assignedToMe > 0) out.push({ icon: "info", view: "assigned",
-      header: titleWord("UI/Contracts/ContractsService/AssignedPersonal", { numContracts: s.assignedToMe }) || `${s.assignedToMe} contracts assigned to you`, text: "" });
-    if (s.inProgress > 0) out.push({ icon: "info", view: "accepted",
-      header: titleWord("UI/Contracts/ContractsService/InProgress", { numContracts: s.inProgress }) || `${s.inProgress} contracts in progress`,
-      text: titleWord("UI/Contracts/ContractsService/InProgressDesc") });
+  /**
+   * StartPagePanel.Init (contractPanels.py 72 to 157) from contracts.CollectMyPageInfo, in its order: RequireAttention
+   * and RequireAttentionCorp (warning.png, ShowContracts status -1); AssignedPersonal and AssignedCorp (info.png, no link:
+   * the outstanding contracts assigned to the pilot or the corporation, their ignored issuers left out) with their
+   * links - AuctionItemExchange / AssignedCourier, AssignedCorpAuctionItemExchange / AssignedCorpCourier - each
+   * OpenAssignedToMe (the Contract Search for that type, available to Me or My Corporation); BiddingOn (icon 64_16,
+   * ShowContracts status 10); InProgress (info.png, status 1); BiddingOnCorp; InProgressCorp; then the ignore list's.
+   * ShowContracts is My Contracts with that status, for the pilot or the corporation.
+   */
+  type StartEntry = { key: string; icon: string; header: string; text: string; run: (() => void) | null; links: { label: string; run: () => void }[] };
+  let pageInfo = $state.raw<Awaited<ReturnType<AppFlow["contractMyPageInfo"]>> | null>(null);
+  $effect(() => {
+    void $contracts.summary;
+    if (!retail) return;
+    void flow.contractMyPageInfo().then((info) => { pageInfo = info; }).catch(() => { pageInfo = null; });
+  });
+  const START_WORDS = ["UI/Contracts/ContractsService/RequireAttentionCorp", "UI/Contracts/ContractsService/RequireAttentionCorpDesc",
+    "UI/Contracts/ContractsService/AuctionItemExchange", "UI/Contracts/ContractsService/AssignedCourier", "UI/Contracts/ContractsService/AssignedCorp",
+    "UI/Contracts/ContractsService/AssignedCorpAuctionItemExchange", "UI/Contracts/ContractsService/AssignedCorpCourier",
+    "UI/Contracts/ContractsService/BiddingOn", "UI/Contracts/ContractsService/BiddingOnDesc", "UI/Contracts/ContractsService/BiddingOnCorp",
+    "UI/Contracts/ContractsService/BiddingOnCorpDesc", "UI/Contracts/ContractsService/InProgressCorp", "UI/Contracts/ContractsService/InProgressCorpDesc"];
+  $effect(() => { flow.requestWords(START_WORDS); });
+  function showContracts(status: "attention" | "bidOnBy" | "inProgress", forCorp: boolean): void {
+    chosenTab = "mine";
+    myStatus = status;
+    const name = forCorp ? corpName : meName;
+    if (name && (ownerText || meName) !== name) setOwnerText(name);
+  }
+  function openAssignedToMe(courier: boolean, forCorp: boolean): void {
+    chosenTab = "search";
+    setCourier(courier);
+    setAvailability(forCorp ? CONTRACT_AVAILABILITY.corporation : CONTRACT_AVAILABILITY.personal);
+    search(null);
+  }
+  const startEntries = $derived.by((): StartEntry[] => {
+    const p = pageInfo;
+    if (!retail || !p) return [];
+    const ignored = new Set(ignoreList);
+    let meOther = 0, meCourier = 0, corpOther = 0, corpCourier = 0;
+    for (const [issuerID, issuerCorpID, assigneeID, type] of p.outstandingContracts ?? []) {
+      if (ignored.has(issuerID) || ignored.has(issuerCorpID)) continue;
+      if (assigneeID === meID) { if (type === 3) meCourier++; else meOther++; }
+      else if (type === 3) corpCourier++; else corpOther++;
+    }
+    const w = (label: string, args: Record<string, number>, own: string) => titleWord(label, args) || own;
+    const out: StartEntry[] = [];
+    if (p.numRequiresAttention > 0) out.push({ key: "attention", icon: "warning", run: () => showContracts("attention", false),
+      header: w("UI/Contracts/ContractsService/RequireAttention", { numContracts: p.numRequiresAttention }, `${p.numRequiresAttention} contracts require attention`),
+      text: titleWord("UI/Contracts/ContractsService/RequiresAttentionDesc"), links: [] });
+    if (p.numRequiresAttentionCorp > 0) out.push({ key: "attentionCorp", icon: "warning", run: () => showContracts("attention", true),
+      header: w("UI/Contracts/ContractsService/RequireAttentionCorp", { numContracts: p.numRequiresAttentionCorp }, `${p.numRequiresAttentionCorp} corporation contracts require attention`),
+      text: titleWord("UI/Contracts/ContractsService/RequireAttentionCorpDesc"), links: [] });
+    if (meOther + meCourier > 0) {
+      const links: StartEntry["links"] = [];
+      if (meOther > 0) links.push({ label: w("UI/Contracts/ContractsService/AuctionItemExchange", { numContracts: meOther }, `${meOther} auction / item exchange`), run: () => openAssignedToMe(false, false) });
+      if (meCourier > 0) links.push({ label: w("UI/Contracts/ContractsService/AssignedCourier", { numContracts: meCourier }, `${meCourier} courier`), run: () => openAssignedToMe(true, false) });
+      out.push({ key: "assigned", icon: "info", run: null, text: "", links,
+        header: w("UI/Contracts/ContractsService/AssignedPersonal", { numContracts: meOther + meCourier }, `${meOther + meCourier} contracts assigned to you`) });
+    }
+    if (corpOther + corpCourier > 0) {
+      const links: StartEntry["links"] = [];
+      if (corpOther > 0) links.push({ label: w("UI/Contracts/ContractsService/AssignedCorpAuctionItemExchange", { numContracts: corpOther }, `${corpOther} auction / item exchange`), run: () => openAssignedToMe(false, true) });
+      if (corpCourier > 0) links.push({ label: w("UI/Contracts/ContractsService/AssignedCorpCourier", { numContracts: corpCourier }, `${corpCourier} courier`), run: () => openAssignedToMe(true, true) });
+      out.push({ key: "assignedCorp", icon: "info", run: null, text: "", links,
+        header: w("UI/Contracts/ContractsService/AssignedCorp", { numContracts: corpOther + corpCourier }, `${corpOther + corpCourier} contracts assigned to your corporation`) });
+    }
+    if (p.numBiddingOn > 0) out.push({ key: "bidding", icon: "64_16", run: () => showContracts("bidOnBy", false),
+      header: w("UI/Contracts/ContractsService/BiddingOn", { numAuctions: p.numBiddingOn }, `Bidding on ${p.numBiddingOn} auctions`), text: titleWord("UI/Contracts/ContractsService/BiddingOnDesc"), links: [] });
+    if (p.numInProgress > 0) out.push({ key: "inProgress", icon: "info", run: () => showContracts("inProgress", false),
+      header: w("UI/Contracts/ContractsService/InProgress", { numContracts: p.numInProgress }, `${p.numInProgress} contracts in progress`), text: titleWord("UI/Contracts/ContractsService/InProgressDesc"), links: [] });
+    if (p.numBiddingOnCorp > 0) out.push({ key: "biddingCorp", icon: "64_16", run: () => showContracts("bidOnBy", true),
+      header: w("UI/Contracts/ContractsService/BiddingOnCorp", { numAuctions: p.numBiddingOnCorp }, `Corporation bidding on ${p.numBiddingOnCorp} auctions`), text: titleWord("UI/Contracts/ContractsService/BiddingOnCorpDesc"), links: [] });
+    if (p.numInProgressCorp > 0) out.push({ key: "inProgressCorp", icon: "info", run: () => showContracts("inProgress", true),
+      header: w("UI/Contracts/ContractsService/InProgressCorp", { numContracts: p.numInProgressCorp }, `${p.numInProgressCorp} corporation contracts in progress`), text: titleWord("UI/Contracts/ContractsService/InProgressCorpDesc"), links: [] });
     return out;
   });
+  const startIconUrl = (icon: string) => icon === "64_16" ? clientTexture("res:/ui/Texture/Icons/64_64_16.png") : `/client-res/ui/texture/windowicons/${icon}.png`;
   const SEARCH_WORDS = {
     tab: "UI/Contracts/ContractsSearch/ContractSearch",
     contract: "UI/Contracts/ContractsSearch/columnContract",
@@ -2858,11 +2921,12 @@
     <!-- StartPagePanel: its caption (EveCaptionLarge MyStartPage, 14 in, 8 down) and its entries -->
     <div class="con-start">
       <h3 class="con-start-cap">{titleWord("UI/Contracts/ContractEntry/MyStartPage") || "My Start Page"}</h3>
-      {#each startEntries as e (e.view)}
-        <div class="con-start-entry">
-          <img alt="" src={`/client-res/ui/texture/windowicons/${e.icon}.png`} />
-          <button type="button" class="con-start-head" onclick={() => { chosenTab = "mine"; chosenMineView = e.view; if (e.icon === "warning") myStatus = "attention"; }}>{e.header}</button>
+      {#each startEntries as e (e.key)}
+        <div class="con-start-entry" data-contract-start-entry={e.key}>
+          <img alt="" src={startIconUrl(e.icon)} />
+          {#if e.run}<button type="button" class="con-start-head" onclick={e.run}>{e.header}</button>{:else}<span class="con-start-head">{e.header}</span>{/if}
           {#if e.text}<p class="con-start-text">{e.text}</p>{/if}
+          {#each e.links as link, i (i)}<p class="con-start-text">- <button type="button" class="con-start-link" onclick={link.run}>{link.label}</button></p>{/each}
         </div>
       {/each}
       {#if ignoreList.length > 0}

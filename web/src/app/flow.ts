@@ -3930,6 +3930,17 @@ export interface AppFlow {
   /** contracts.GetMyBids(forCorp).list: the auctions the pilot (or its corporation) bid on, as contractProxy.GetMyBids gives them. */
   contractMyBids(forCorp: boolean): Promise<readonly ContractRow[]>;
   /**
+   * contracts.CollectMyPageInfo (contractProxy.CollectMyPageInfo): the start page's counts - requiring attention, bidding
+   * on and in progress, each the pilot's and the corporation's - and the outstanding contracts assigned to the pilot or
+   * the corporation as [issuerID, issuerCorpID, assigneeID, type] (null where EveJS sent none).
+   */
+  contractMyPageInfo(): Promise<{
+    readonly numRequiresAttention: number; readonly numRequiresAttentionCorp: number;
+    readonly numBiddingOn: number; readonly numBiddingOnCorp: number;
+    readonly numInProgress: number; readonly numInProgressCorp: number;
+    readonly outstandingContracts: readonly (readonly [number, number, number, number])[] | null;
+  }>;
+  /**
    * My Contracts for an owner the Owner field names (contractPanels._GetContractsToShow): GetContractListForOwner(ownerID,
    * status, None, None, num=100, startContractID=None) for Outstanding 0, In Progress 1 and Finished 4.
    */
@@ -43743,6 +43754,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     dockableSolarSystem,
     async contractMyBids(forCorp) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetMyBids", [forCorp]));
+    },
+    async contractMyPageInfo() {
+      const info = await bridgeAsk("contractProxy", "CollectMyPageInfo", []);
+      const n = (key: string) => Number(unwrapLong(readKeyVal(info, key) as JsonValue) ?? readKeyVal(info, key) ?? 0) || 0;
+      const raw = readKeyVal(info, "outstandingContracts");
+      const list = isListValue(raw as JsonValue) ? (raw as { items: JsonValue[] }).items : Array.isArray(raw) ? raw as JsonValue[] : null;
+      const outstandingContracts = list === null ? null : list.flatMap((entry) => {
+        const parts = isListValue(entry) ? entry.items : Array.isArray(entry) ? entry : null;
+        if (!parts || parts.length < 4) return [];
+        const num = (v: JsonValue | undefined) => Number(unwrapLong(v as JsonValue) ?? v ?? 0) || 0;
+        return [[num(parts[0]), num(parts[1]), num(parts[2]), num(parts[3])] as const];
+      });
+      return { numRequiresAttention: n("numRequiresAttention"), numRequiresAttentionCorp: n("numRequiresAttentionCorp"),
+        numBiddingOn: n("numBiddingOn"), numBiddingOnCorp: n("numBiddingOnCorp"), numInProgress: n("numInProgress"), numInProgressCorp: n("numInProgressCorp"),
+        outstandingContracts };
     },
     async contractListForOwner(ownerID, status, startContractID = null) {
       return decodeContractList(await bridgeAsk("contractProxy", "GetContractListForOwner", [ownerID, status, null, null], { num: 100, startContractID }));

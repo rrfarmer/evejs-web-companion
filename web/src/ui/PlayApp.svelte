@@ -5852,6 +5852,8 @@
   .fly-windows :global(.con-start-entry) { position: relative; padding: 8px 0 8px 50px; min-height: 32px; }
   .fly-windows :global(.con-start-entry img) { position: absolute; left: 4px; top: 8px; width: 32px; height: 32px; }
   .fly-windows :global(.con-start-head) { background: none; border: none; padding: 0; font-size: 15px; color: #8fd4ff; cursor: pointer; text-align: left; }
+  .fly-windows :global(span.con-start-head) { color: inherit; cursor: default; }
+  .fly-windows :global(.con-start-link) { background: none; border: none; padding: 0; font: inherit; color: #8fd4ff; cursor: pointer; }
   .fly-windows :global(.con-start-text) { margin: 2px 0 0; font-size: 12px; color: rgba(255, 255, 255, 0.7); }
   /* ContractSearchPanel: the 200 filter column (the toggle, the type field, Search at its foot) and the result scroll */
   .fly-windows :global(.con-search) { display: flex; gap: 8px; min-height: 380px; margin-top: 8px; }
