@@ -5,6 +5,7 @@
   // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
   // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
   // confirmation and CreateContract) are not ported: Next on them is disabled.
+  import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -591,6 +592,28 @@
     flow.requestNames(found.map(([typeID]) => ({ kind: "type" as const, id: typeID })));
     reqItems = next;
   }
+  /**
+   * The Item Type field is an isTypeField (baseSingleLineEdit.py OnDropType 1016 to 1027): a dragged inventory item's or
+   * market item's published type sets the field to the type's name (SetValueAfterDragging), then it is parsed as typed
+   * (ParseItemType, which keeps the market types CanRequestType allows).
+   */
+  async function dropReqType(event: DragEvent): Promise<void> {
+    const transfer = event.dataTransfer;
+    if (!transfer) return;
+    const payload = decodeDrag(transfer.getData(DRAG_MIME));
+    const market = decodeMarketItemDrag(transfer.getData(MARKET_ITEM_DRAG_MIME)).keys().next().value;
+    const typeID = payload?.kind === "inventoryItem" ? payload.typeID : market;
+    if (!typeID) return;
+    event.preventDefault();
+    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    if (facts && facts.published === false) return;
+    flow.requestNames([{ kind: "type", id: typeID }]);
+    for (let wait = 0; wait < 20 && !nameOf("type", typeID, ""); wait++) await new Promise((done) => setTimeout(done, 100));
+    reqTypeText = nameOf("type", typeID, "");
+    parsedReqType = null;
+    reqTypeChoices = null;
+    if (reqTypeText.trim()) await parseItemType();
+  }
   function openReqItemMenu(event: MouseEvent, typeID: number): void {
     event.preventDefault();
     reqItemMenu.open(event.clientX, event.clientY, [{ label: word(WORD.removeItem, "Remove Item"), run: () => { const next = new Map(reqItems); next.delete(typeID); reqItems = next; } }]);
@@ -991,7 +1014,9 @@ ${plainText(word("UI/Market/MarketQuote/ImportShoppingListOptionHint", "One type
               <label><span>{word(WORD.itemType, "Item type")}</span><input type="text" data-create-contract-req-type value={reqTypeText}
                 oninput={(event) => { reqTypeText = event.currentTarget.value; parsedReqType = null; reqTypeChoices = null; }}
                 onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); void parseItemType(); } }}
-                onblur={() => { if (!parsedReqType && reqTypeText.trim()) void parseItemType(); }} /></label>
+                onblur={() => { if (!parsedReqType && reqTypeText.trim()) void parseItemType(); }}
+                ondragover={(event) => { if (event.dataTransfer?.types.some((t) => t === DRAG_MIME || t === MARKET_ITEM_DRAG_MIME)) event.preventDefault(); }}
+                ondrop={(event) => void dropReqType(event)} /></label>
               <label><span>{word(WORD.itemQuantity, "Quantity")}</span><input type="number" min="1" data-create-contract-req-qty style="width: 50px" bind:value={reqQty} /></label>
               <button type="button" data-create-contract-req-add onclick={() => void addRequestItem()}>{word(WORD.addItem, "Add Item")}</button>
             </div>
