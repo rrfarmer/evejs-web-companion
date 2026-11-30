@@ -390,9 +390,10 @@
    */
   type StartEntry = { key: string; icon: string; header: string; text: string; run: (() => void) | null; links: { label: string; run: () => void }[] };
   let pageInfo = $state.raw<Awaited<ReturnType<AppFlow["contractMyPageInfo"]>> | null>(null);
+  // contractsWnd.Load (118 to 127): the start page is read again (startPageParent.Init) each time its tab is selected.
   $effect(() => {
     void $contracts.summary;
-    if (!retail) return;
+    if (!retail || tab !== "board") return;
     void flow.contractMyPageInfo().then((info) => { pageInfo = info; }).catch(() => { pageInfo = null; });
   });
   const START_WORDS = ["UI/Contracts/ContractsService/RequireAttentionCorp", "UI/Contracts/ContractsService/RequireAttentionCorpDesc",
@@ -3146,6 +3147,9 @@
 {/snippet}
 
 <section class="panel">
+  <!-- The play window's caption is the window's own (Tooltips/Neocom/Contracts); ContractsWindow draws no heading and no
+       Refresh in its body - each tab reads again as contractsWnd.Load does. -->
+  {#if !retail}
   <header class="panel-head">
     <h2 class="panel-title">Contracts</h2>
     <p class="controls">
@@ -3154,6 +3158,7 @@
       </button>
     </p>
   </header>
+  {/if}
 
   {#if error}
     <p class="error">{error}</p>
