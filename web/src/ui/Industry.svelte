@@ -552,12 +552,40 @@
   function typeRuns(key: string): void {
     const before = runsTyped?.text ?? "";
     if (runsTyped) clearTimeout(runsTyped.timer);
-    const text = key === "Backspace" ? before.slice(0, -1) : (before + key).replace(/^0+/, "");
+    let text = key === "Backspace" ? before.slice(0, -1) : (before + key).replace(/^0+/, "");
+    // BaseSingleLineEditNumbers.Insert: a text past the edit's maximum becomes the maximum.
+    if (text && Number(text) > maxRuns) text = String(maxRuns);
     runsTyped = { text, timer: setTimeout(() => { runsTyped = null; }, 1000) };
+    // An emptied edit shows nothing and leaves the job's runs (OnRunsEdit: int('') is a ValueError, ignored).
+    runsBlank = !text;
     if (!text) return;
     chosenRuns = Math.min(Math.max(1, Number(text)), maxRuns);
     rePreview();
   }
+  /**
+   * Job Runs as the client's BlueprintSingleLineEdit (SingleLineEditInteger, min 1, max the job's maxRuns): typing
+   * past the maximum puts the maximum in the edit (Insert / CheckBounds); an emptied edit shows nothing and keeps the
+   * job's runs; leaving it empty or under the minimum sets the minimum (OnKillFocus: SetValue(minValue)).
+   */
+  let runsBlank = $state(false);
+  function runsInput(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.value === "") { runsBlank = true; return; }
+    runsBlank = false;
+    let value = Math.floor(Number(input.value));
+    if (!Number.isFinite(value)) return;
+    if (value > maxRuns) { value = maxRuns; input.value = String(value); }
+    if (value >= 1) chosenRuns = value;
+  }
+  function runsBlur(event: FocusEvent): void {
+    const input = event.currentTarget as HTMLInputElement;
+    if (!runsBlank && input.value !== "" && Number(input.value) >= 1) return;
+    runsBlank = false;
+    chosenRuns = 1;
+    input.value = "1";
+    rePreview();
+  }
+  $effect(() => { void startingBlueprint; void chosenActivity; runsBlank = false; });
   function blueprintsKeydown(event: KeyboardEvent): void {
     if ((/^[0-9]$/.test(event.key) || event.key === "Backspace") && startingBlueprint && chosenActivity && startingBlueprint.jobID === null) {
       event.preventDefault();
@@ -2728,7 +2756,7 @@
               <div class="ind-cv-remaining"><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>
             {/if}
             <label class="ind-cv-runs"><small>{industryWord("UI/Industry/JobRuns") || "Job Runs"}</small>
-              <input type="number" min="1" max={maxRuns} bind:value={chosenRuns} disabled={busy || viewJobID !== null} onchange={rePreview} /></label>
+              <input type="number" min="1" max={maxRuns} value={runsBlank ? "" : chosenRuns} data-runs-blank={runsBlank || undefined} disabled={busy || viewJobID !== null} oninput={runsInput} onchange={rePreview} onblur={runsBlur} /></label>
             {#if chosenActivity === "copying"}
               <label class="ind-cv-runs percopy"><small>{industryWord("UI/Industry/RunsPerCopy") || "Runs per Copy"}</small>
                 <input type="number" min="1" max={mostLicensedRuns(startingBlueprint)} bind:value={chosenLicensedRuns} disabled={busy || viewJobID !== null} onchange={rePreview} /></label>
