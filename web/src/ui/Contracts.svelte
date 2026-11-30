@@ -1413,7 +1413,7 @@
   /**
    * The list's selection (the scroll's: a click selects one row, Ctrl toggles a row, Shift selects from the last clicked)
    * and contractentry.GetMenuForMultipleNodes (139 to 156) for a right-click on one of several selected rows: of them the
-   * pilot's own (issuerID; a corporation's forCorp contract only for a contract manager - the page is not told the roles);
+   * pilot's own (issuerID; a corporation's forCorp contract for a contract manager, session.corprole);
    * none - Delete disabled with the hint ContractsNotIssuedByCharacter; some - message_player
    * NoAllContractsNotIssuedByCharacter and only the pilot's left selected; one - Delete; several - DeleteMultipleContracts
    * (numToDelete): contracts.DeleteMultipleContracts asks ConfirmDeleteMultipleContracts (numContracts), then
@@ -1481,8 +1481,10 @@
   function openMultipleMenu(event: MouseEvent, nodes: readonly ContractRow[], keep: (ids: readonly number[]) => void): void {
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
-    const me = $station.online?.characterID ?? -1;
-    const mine = nodes.filter((r) => r.issuerID === me);
+    const me = $station.online?.characterID ?? -1, myCorp = $station.online?.corporationID ?? -1;
+    // mySelectedNodes (142): the pilot's own, or the corporation's forCorp ones for a contract manager (corpRoleContractManager).
+    const isContractMgr = (BigInt($station.online?.corpRole ?? "0") & 72057594037927936n) === 72057594037927936n;
+    const mine = nodes.filter((r) => r.issuerID === me || (r.issuerCorpID === myCorp && r.forCorp && isContractMgr));
     if (!mine.length) {
       rowMenu.open(x, y, [{ label: listWord("UI/Contracts/ContractEntry/Delete", "Delete"), disabled: listWord("UI/Contracts/ContractEntry/ContractsNotIssuedByCharacter", "None of these contracts were issued by you.") }]);
       return;
