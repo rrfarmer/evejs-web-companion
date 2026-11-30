@@ -1,0 +1,182 @@
+{
+  "description": "Industry Manager plugin: Start next hands a job to the pilot's own Industry window, from the copy a job can run from. The pilot holds one Rifter Blueprint where the recipe docks it (a station that offers no industry on this server, so a job there cannot start) and, after moving to Amamake IV (an NPC station with a factory), a second copy and every mineral the Rifter needs. Start next picks the Amamake IV copy, and Set up in Industry opens the Industry window with the Rifter job filled in.",
+  "recipe": "ship-provision",
+  "watch": {
+    "pilot": "e2eprov"
+  },
+  "setup": [
+    {
+      "login": {
+        "user": "e2eprovobs",
+        "name": "Provision Observer"
+      },
+      "note": "the held session: never a pilot the web client flies"
+    },
+    "webUp",
+    {
+      "webLogin": "e2eprov"
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "▶ ALL",
+        "index": 0
+      }
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "Go to first pilot"
+      }
+    },
+    {
+      "wait": 8,
+      "note": "drone recovery checks a pilot that has just signed in"
+    },
+    {
+      "pilotSlash": "/createitem Rifter Blueprint 1",
+      "user": "e2eprov",
+      "note": "a copy where the recipe docks the pilot"
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "Plugins",
+        "exact": false,
+        "index": 0
+      }
+    },
+    {
+      "webClick": {
+        "role": "menuitem",
+        "name": "Industry Manager"
+      }
+    },
+    {
+      "webExpect": {
+        "role": "list",
+        "name": "Your blueprints"
+      },
+      "text": "Rifter",
+      "timeout": 30
+    },
+    {
+      "webShot": "one copy at the recipe station"
+    },
+    {
+      "pilotSlash": "/tr me 60004819",
+      "user": "e2eprov",
+      "note": "Amamake IV: an NPC station with a factory (the recipe's station offers no industry)"
+    },
+    {
+      "wait": 10
+    },
+    {
+      "pilotSlash": "/createitem Rifter Blueprint 1",
+      "user": "e2eprov"
+    },
+    {
+      "pilotSlash": "/createitem Tritanium 100000",
+      "user": "e2eprov"
+    },
+    {
+      "pilotSlash": "/createitem Pyerite 100000",
+      "user": "e2eprov"
+    },
+    {
+      "pilotSlash": "/createitem Mexallon 100000",
+      "user": "e2eprov"
+    },
+    {
+      "pilotSlash": "/createitem Isogen 100000",
+      "user": "e2eprov"
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "Refresh",
+        "within": {
+          "role": "region",
+          "name": "Industry Manager"
+        }
+      }
+    },
+    {
+      "wait": 5
+    },
+    {
+      "webExpect": {
+        "role": "list",
+        "name": "Your blueprints"
+      },
+      "text": "Rifter",
+      "timeout": 30
+    },
+    {
+      "webShot": "two copies read"
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "Rifter Blueprint Rifter",
+        "exact": false,
+        "index": 0
+      }
+    },
+    {
+      "webExpect": {
+        "role": "heading",
+        "name": "Start next"
+      },
+      "timeout": 30
+    },
+    {
+      "webShot": "start next"
+    },
+    {
+      "webClick": {
+        "role": "button",
+        "name": "Set up in Industry"
+      },
+      "timeout": 30
+    },
+    {
+      "webExpect": {
+        "text": "Rifter"
+      },
+      "timeout": 30
+    },
+    {
+      "webExpect": {
+        "role": "heading",
+        "name": "Start a job with Rifter Blueprint"
+      },
+      "timeout": 30
+    },
+    {
+      "webShot": "the Industry window with the job"
+    }
+  ],
+  "until": {
+    "any": [
+      "WEB what=up"
+    ],
+    "from": "start",
+    "timeout": 30,
+    "grace": 1
+  },
+  "expect": [
+    {
+      "match": "WEB what=up",
+      "note": "the web client ran against this tree's server"
+    },
+    {
+      "match": "PILOT online=true",
+      "note": "the pilot came online"
+    },
+    {
+      "match": "no WEB_ERROR what=exception",
+      "note": "the page threw nothing"
+    }
+  ]
+}
