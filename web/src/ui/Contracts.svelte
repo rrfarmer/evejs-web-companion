@@ -200,13 +200,32 @@
    * (issued to, outstanding), waiting (issued by, outstanding), taken on (in progress), expired (finished). The Owner
    * field (me / my corporation) is not built.
    */
-  let myType = $state<number | null>(null);
-  let myAction = $state<"both" | "by" | "to">("both");
+  // MyContractsPanel._OnClose (contractPanels.py 183 to 190) keeps the filters in settings.user.ui - mycontracts_filter_type,
+  // _tofrom and _status - and ConstructFilters selects them again (an unset one the combo's first option).
+  const MY_FILTER_KEY = (name: string) => `evejs.user.${store.session.get().accountID ?? 0}.mycontracts_filter_${name}`;
+  function keptMyFilter<T>(name: string, allowed: readonly T[], fallback: T): T {
+    try {
+      const raw = localStorage.getItem(MY_FILTER_KEY(name));
+      if (raw === null) return fallback;
+      const value = JSON.parse(raw) as T;
+      return allowed.includes(value) ? value : fallback;
+    } catch { return fallback; }
+  }
+  let myType = $state<number | null>(keptMyFilter<number | null>("type", [null, 1, 2, 3], null));
+  let myAction = $state<"both" | "by" | "to">(keptMyFilter<"both" | "by" | "to">("tofrom", ["both", "by", "to"], "both"));
+  onDestroy(() => {
+    try {
+      localStorage.setItem(MY_FILTER_KEY("type"), JSON.stringify(myType));
+      localStorage.setItem(MY_FILTER_KEY("tofrom"), JSON.stringify(myAction));
+      localStorage.setItem(MY_FILTER_KEY("status"), JSON.stringify(myStatus));
+    } catch { /* storage refused */ }
+  });
   // The Status combo's options (contractPanels.py 246 to 257): Outstanding, In Progress, Finished (GetContractListForOwner with
   // conStatusFinished) and Requires Attention (conStatusRequiresAttention -1: contracts.GetMyExpiredContractList's mySelf);
   // and Bid On By (conStatusBidOnBy 10: contracts.GetMyBids(forCorp).list, read when chosen and on Get Contracts; its columns
   // _GetListEntry's last branch, Status and Date Completed).
-  let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">("outstanding");
+  let myStatus = $state<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">(
+    keptMyFilter<"outstanding" | "inProgress" | "finished" | "attention" | "bidOnBy">("status", ["outstanding", "inProgress", "finished", "attention", "bidOnBy"], "outstanding"));
   let myBids = $state.raw<readonly ContractRow[]>([]);
   let myBidsAsked = $state(0);
   $effect(() => {
