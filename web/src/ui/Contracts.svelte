@@ -2668,10 +2668,11 @@
     }, wallclockFiletime(buttonClock));
   });
   const canAccept = $derived(openContractRow !== null && detailButtons.includes("accept"));
-  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems", "placeBid"]);
+  const WIRED_BUTTONS: ReadonlySet<ContractButton> = new Set(["close", "delete", "reject", "complete", "fail", "getMoney", "getItems", "placeBid", "acceptForCorp"]);
   function pressContractButton(which: ContractButton): void {
     if (which === "close") flow.closeContract();
     else if (which === "accept") void acceptAsTheClientAsks();
+    else if (which === "acceptForCorp") void acceptAsTheClientAsks(true);
     else if (which === "delete") void deleteAsTheClientAsks();
     else if (which === "reject") void rejectAsTheClientAsks();
     else if (which === "complete") void completeAsTheClientAsks();
@@ -2876,13 +2877,13 @@
    * rather than closing over one, so the click can never fire against a
    * contract other than the one whose terms are on screen.
    */
-  function acceptOpenContract(): void {
+  function acceptOpenContract(forCorp = false): void {
     const contractID = $contracts.detail?.contract.contractID ?? 0;
     if (contractID <= 0) {
       return;
     }
     confirmingAccept = false;
-    void run(() => flow.acceptContract(contractID));
+    void run(() => flow.acceptContract(contractID, forCorp));
   }
 
   /**
@@ -2898,7 +2899,8 @@
    */
   const ACCEPT_WORDS = ["UI/Contracts/ContractsService/StructureMayBeInaccessible", "UI/Common/Confirm", "UI/Contracts/ContractsWindow/Accept", "UI/Common/You", "UI/Contracts/ContractsService/ConfirmItemsGet",
     "UI/Contracts/ContractsService/ConfirmAcceptItemsPay", "UI/Contracts/ContractsService/ConfirmAcceptPayMoney",
-    "UI/Contracts/ContractsService/ConfirmAcceptGetMoney", "UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount"];
+    "UI/Contracts/ContractsService/ConfirmAcceptGetMoney", "UI/Contracts/ContractsService/YouWillHaveToProvideCollateralAmount",
+    "UI/Contracts/ContractsService/YouOnBehalfOfYourCorp", "UI/Contracts/ContractsWindow/ConfirmAcceptCorpItems"];
   $effect(() => { flow.requestWords(ACCEPT_WORDS); });
   // svelte-ignore state_referenced_locally
   const inventoryState = store.inventory;
@@ -2918,12 +2920,19 @@
     const question = listWord("UI/Contracts/ContractsService/StructureMayBeInaccessible", `${stationName(endpoint)} may be inaccessible to you.`, { structureID: endpoint, typeID: info.typeID ?? 0, linkinfo: "" });
     return await flow.askClientDialogWith("CustomQuestion", { header: listWord("UI/Common/Confirm", "Confirm"), question }, question).catch(() => false);
   }
-  async function acceptAsTheClientAsks(): Promise<void> {
+  /** forCorp (Accept For Corp): youoryourcorp is YouOnBehalfOfYourCorp (the corporation's name, GetMyCorpAccountName's
+   * wallet), ConfirmAcceptCorpItems follows the asked items, and AcceptContract(contractID, True). */
+  async function acceptAsTheClientAsks(forCorp = false): Promise<void> {
     const detail = $contracts.detail;
     if (!detail || detail.contract.contractID <= 0) return;
     const c = detail.contract;
+    const corpID = $station.online?.corporationID ?? 0;
+    const wallet = forCorp ? await flow.corpAccountName().catch(() => "") : "";
+    if (forCorp) flow.requestNames([{ kind: "owner", id: corpID }]);
     const values: Record<string, string | number> = {
-      youoryourcorp: listWord("UI/Common/You", "you"),
+      youoryourcorp: forCorp
+        ? listWord("UI/Contracts/ContractsService/YouOnBehalfOfYourCorp", `${ownerName(corpID)} (${wallet})`, { corpName: ownerName(corpID), wallet })
+        : listWord("UI/Common/You", "you"),
       contractname: contractTitle(c, detail.items, titleWord),
     };
     // CheckEndpointAccess of the start, then the end where it differs: a station passes; a structure the pilot is not docked
@@ -2960,6 +2969,7 @@
       const pays = detail.items.filter((item) => !item.inCrate).map(line).join("");
       values.itemsget = gets ? listWord("UI/Contracts/ContractsService/ConfirmItemsGet", gets, { items: gets }) : "";
       values.itemspay = pays ? listWord("UI/Contracts/ContractsService/ConfirmAcceptItemsPay", pays, { items: pays }) : "";
+      if (pays && forCorp) values.itemspay += listWord("UI/Contracts/ContractsWindow/ConfirmAcceptCorpItems", "");
       if (!gets && Number(c.reward ?? 0) === 0 && (pays || Number(c.price ?? 0) > 0)) dialog = "ConConfirmAcceptItemExchangeGift";
       values.payorgetmoney = Number(c.price ?? 0) > 0
         ? listWord("UI/Contracts/ContractsService/ConfirmAcceptPayMoney", iskWithDescription(c.price), { numISK: iskWithDescription(c.price) })
@@ -2975,7 +2985,7 @@
       return;
     }
     const yes = await flow.askClientDialogWith(dialog, values, `Accept ${values.contractname}?`).catch(() => false);
-    if (yes) acceptOpenContract();
+    if (yes) acceptOpenContract(forCorp);
   }
 
   onMount(() => {
@@ -3906,7 +3916,7 @@
               type="button"
               class="danger"
               disabled={busy || acceptingOpen}
-              onclick={acceptOpenContract}
+              onclick={() => acceptOpenContract()}
             >
               {acceptingOpen ? "Taking it on…" : "Yes, take this contract on"}
             </button>

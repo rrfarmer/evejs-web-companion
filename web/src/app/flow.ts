@@ -4054,7 +4054,11 @@ export interface AppFlow {
    * accepted contract leaves "waiting for you", joins "taken on", and changes
    * every count in the summary, and only the server knows all of that.
    */
-  acceptContract(contractID: number): Promise<void>;
+  /** AcceptContract(contractID, forCorp): forCorp for Accept For Corp (the corporation takes it on). */
+  acceptContract(contractID: number, forCorp?: boolean): Promise<void>;
+  /** corporation.GetMyCorpAccountName: the name of the wallet division session.corpAccountKey names (1000 the master
+   * wallet, division 8 of GetDivisionNames); "" where the session names none. */
+  corpAccountName(): Promise<string>;
   /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
   deleteContract(contractID: number): Promise<boolean>;
   /** contracts.DeleteMultipleContracts: contractProxy.DeleteMultipleContracts(contractIDs) - (deleted, failed) - then the lists read again. */
@@ -28283,13 +28287,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return placed;
   }
 
-  async function acceptContract(contractID: number): Promise<void> {
+  async function corpAccountName(): Promise<string> {
+    const key = store.station.get().online?.corpAccountKey ?? null;
+    if (key === null || key < 1000 || key > 1006) return "";
+    const corporation = await bridgeAsk("corpRegistry", "GetCorporation", []).catch(() => null);
+    await wordsNow(ROLE_DIVISION_LABELS);
+    return corporation === null ? store.words.get().templates[ROLE_DIVISION_LABELS[key - 1000 + 7]!] ?? "" : roleDivisionNamer(corporation, store.words.get().templates)(key - 1000 + 8);
+  }
+  async function acceptContract(contractID: number, forCorp = false): Promise<void> {
     store.apply({ type: "contracts/accepting", contractID });
     let accepted: number;
     try {
-      // The details window's Accept, as the client's contracts service makes it (bridge/contractWrites.ts): for
-      // the character, never for the corporation, whose roles this page is not told.
-      accepted = await acceptContractCall(bridgeDo, contractID, false);
+      // The details window's Accept or Accept For Corp, as the client's contracts service makes it (bridge/contractWrites.ts).
+      accepted = await acceptContractCall(bridgeDo, contractID, forCorp);
     } catch (error) {
       throwIfRequestRetired(error);
       store.apply({ type: "contracts/accepting", contractID: null });
@@ -44343,6 +44353,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     searchContracts,
     closeContract,
     acceptContract,
+    corpAccountName,
     deleteContract,
     askSplitQuantity: (max) => askQuantity({ min: 1, max, value: 1, hintLabel: "UI/Common/HowManyItems", hint: "How many items?" }),
     splitContractStack: (stationID, itemID, qty, forCorp, flag) => splitContractStackCall(bridgeDo, stationID, itemID, qty, forCorp, flag),
