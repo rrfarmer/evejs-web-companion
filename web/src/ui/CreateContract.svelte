@@ -5,6 +5,7 @@
   // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
   // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
   // confirmation and CreateContract) are not ported: Next on them is disabled.
+  import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
@@ -460,6 +461,34 @@
     if (!found.length) shipToNone = word(WORD.noResults, `No results for "${text}".`, { searchStr: text });
     shipToChoices = found.length ? found : null;
     return false;
+  }
+  /**
+   * EndStationSetValueAfterDragging (createContractWnd.py 534 to 538) and IsDockableLocation (1141 to 1146): a dragged
+   * location - here a dropped Show Info link - is taken as Ship To's text, the end left to be searched, where it is a
+   * station or a structure that is no NPC's and no flex structure (Ansiblex, Pharolux, Tenebrex); anything else refused.
+   */
+  async function dropShipTo(event: DragEvent): Promise<void> {
+    const raw = event.dataTransfer?.getData(LINK_DRAG_TYPE);
+    if (!raw) return;
+    event.preventDefault();
+    let link: unknown;
+    try { link = JSON.parse(raw); } catch { return; }
+    const one = Array.isArray(link) ? (link.length === 1 ? link[0] : null) : link;
+    const url = one && typeof (one as { url?: unknown }).url === "string" ? (one as { url: string }).url : "";
+    const name = one && typeof (one as { text?: unknown }).text === "string" ? (one as { text: string }).text : "";
+    const m = /^showinfo:\d+\/\/(\d+)/.exec(url);
+    const itemID = m ? Number(m[1]) : 0;
+    if (!(itemID > 0) || !name) return;
+    let dockable = itemID >= 60_000_000 && itemID < 64_000_000;
+    if (!dockable) {
+      const info = await flow.structureInfo(itemID).catch(() => null);
+      dockable = info !== null && info.ownerID !== null && !isNpcCorporation(info.ownerID) && ![35841, 35840, 37534].includes(info.typeID ?? 0);
+    }
+    if (!dockable) return;
+    shipToText = plainText(name);
+    endStation = null;
+    shipToChoices = null;
+    shipToNone = "";
   }
   function pickShipTo(place: { id: number; name: string; solarSystemID: number | null }): void {
     endStation = { id: place.id, name: place.name, solarSystemID: place.solarSystemID };
@@ -924,7 +953,9 @@
     <div class="cc-form cc-options" data-create-contract-options>
       <label><span>{word(WORD.shipTo, "Ship To")}</span><input type="text" data-create-contract-field="endStationName" maxlength="80" style="width: 120px" value={shipToText}
         oninput={(event) => { shipToText = event.currentTarget.value; endStation = null; shipToChoices = null; shipToNone = ""; }}
-        onblur={() => { if (!endStation && shipToText.trim()) void searchShipTo(); }} />
+        onblur={() => { if (!endStation && shipToText.trim()) void searchShipTo(); }}
+        ondragover={(event) => { if (event.dataTransfer?.types.includes(LINK_DRAG_TYPE)) event.preventDefault(); }}
+        ondrop={(event) => void dropShipTo(event)} />
         <button type="button" data-create-contract-search="endStation" onclick={() => void searchShipTo()}>{word(WORD.search, "Search")}</button></label>
       {#if shipToChoices}
         <div data-create-contract-ship-to-choices>
