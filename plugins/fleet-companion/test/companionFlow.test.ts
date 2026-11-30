@@ -264,8 +264,6 @@ function chatHarness(
   options: {
     readonly humanMemberCharacterID?: number;
     readonly chatEntries?: readonly unknown[];
-    /** The station the roster says the commander is docked in; absent says nothing. */
-    readonly commanderStationID?: number;
     readonly characterNames?: Readonly<Record<number, string>>;
   } = {},
 ) {
@@ -306,9 +304,6 @@ function chatHarness(
                     keyVal([
                       ["charID", ALLOWED_CHAT_SENDER],
                       ["role", 1],
-                      ...(options.commanderStationID === undefined
-                        ? []
-                        : [["stationID", options.commanderStationID] as const]),
                     ]),
                   ],
                 ],
@@ -693,11 +688,6 @@ test("a chat order older than FLEET_BROADCAST_TTL_MS does not reach the loop", a
   const { store, flow, calls } = chatHarness({
     humanMemberCharacterID: HUMAN_FLEET_MEMBER,
     chatEntries: [alignChatLine(FLEET_BROADCAST_TTL_MS + 5_000)],
-    // The commander is docked, by the roster's own word. Off this grid and
-    // somewhere unknown, it would be warped to (rung 9b, the rejoin) and the
-    // pilot would not be idle; docked, there is nothing to rejoin, so "Standing
-    // by" is still the answer to the question this test asks.
-    commanderStationID: STATION,
   });
   const request: FleetCompanionRequest = {
     ...DEFAULT_FLEET_COMPANION_REQUEST,
@@ -712,10 +702,13 @@ test("a chat order older than FLEET_BROADCAST_TTL_MS does not reach the loop", a
       !calls.some((each) => each.startsWith("beyonce.CmdAlignTo") || each === "/api/bridge/flight/align"),
       "a chat order past its TTL must not be obeyed -- a lapsed order is exactly as stale as a lapsed broadcast",
     );
+    // With the order dropped as stale the pilot is back on its own ladder: the
+    // commander is off this grid, so that is the rejoin warp (rung 9b), which no
+    // longer stands down for what the roster says.
     assert.equal(
       companionState(store).get().phase,
-      "Standing by",
-      "with the order dropped as stale, this supervised pilot has nothing to obey",
+      "Rejoining the fleet",
+      "with the order dropped as stale, this supervised pilot falls back to its own ladder",
     );
   } finally {
     companionOf(flow).stopFleetCompanion();
