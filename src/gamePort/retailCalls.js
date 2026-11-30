@@ -237,6 +237,11 @@ const manyContracts = (args, kwargs) => (args.length === 1 && Array.isArray(args
   args[0].every((id) => Number.isSafeInteger(id) && id > 0) && Object.keys(kwargs).length === 0
   ? {}
   : { status: "differs", note: "The client names the contracts to delete in one list, and nothing else: DeleteMultipleContracts(contractIDs)." });
+/** contracts.SplitStack (693 to 701): the station, the item, a whole quantity above nought, forCorp and the item's flag; nothing else. */
+const splitContractStack = (args, kwargs) => (args.length === 5 && Number.isSafeInteger(args[0]) && args[0] > 0 && Number.isSafeInteger(args[1]) && args[1] > 0 &&
+  Number.isSafeInteger(args[2]) && args[2] > 0 && (typeof args[3] === "boolean" || args[3] === 0 || args[3] === 1) && Number.isSafeInteger(args[4]) && Object.keys(kwargs).length === 0
+  ? {}
+  : { status: "differs", note: "The client names the station, the item, the quantity, forCorp and the flag, and nothing else: SplitStack(stationID, itemID, qty, forCorp, flag)." });
 /** contracts.CompleteContract / RejectContract / FailContract (483, 547, 517): the contract's ID and the status it ends in, conStatusFinished 4, conStatusRejected 6 or conStatusFailed 7; nothing else. */
 const oneContractEnding = (args, kwargs) => (args.length === 2 && Number.isSafeInteger(args[0]) && args[0] > 0 && [4, 6, 7].includes(args[1]) && Object.keys(kwargs).length === 0
   ? {}
@@ -3170,6 +3175,8 @@ const RETAIL_CALLS = Object.freeze({
     "GetContractProxySvc().DeleteContract(contractID): the details window's Delete (contractsDetailsWnd.py 555) once the service has asked ConConfirmDeleteContract of an unexpired contract that is not rejected (contracts.py 433 to 443); OnDeleteContracts is scattered when it answers true."),
   "contractProxy.DeleteMultipleContracts": judged(`${CONTRACTS_SVC}:460`, manyContracts,
     "GetContractProxySvc().DeleteMultipleContracts(contractIDs): My Contracts' row menu for several of the pilot's own (contractentry.GetMenuForMultipleNodes, DeteleMultiple) after ConfirmDeleteMultipleContracts; it answers (deleted, failed)."),
+  "contractProxy.SplitStack": judged(`${CONTRACTS_SVC}:695`, splitContractStack,
+    "GetContractProxySvc().SplitStack(stationID, itemID, qty, forCorp, flag): the create contract window's Pick Items row menu (contractentry.ContractItemSelect.SplitStack) after QtyPopup HowManyItems; a true answer takes qty off the selection (OnItemSplit) and lists the items again."),
   "contractProxy.CompleteContract": judged(`${CONTRACTS_SVC}:547`, oneContractEnding,
     "GetContractProxySvc().CompleteContract(contractID, status): the details window's Reject (contracts.py 525 to 547, conStatusRejected, after ConConfirmRejectContract / ...Corp / ...Alliance), Complete (483, conStatusFinished, after ConConfirmComplete) and Fail (517, conStatusFailed, after ConConfirmFailContract*)."),
   "contractProxy.FinishAuction": judged(`${CONTRACTS_SVC}:678`, oneAuctionClaim,

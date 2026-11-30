@@ -124,6 +124,12 @@ export async function deleteMultipleContracts(act: Ask, contractIDs: readonly nu
   return { deleted: ids(parts[0]), failed: ids(parts[1]) };
 }
 
+/** contracts.SplitStack (693 to 701): contractProxy.SplitStack(stationID, itemID, qty, forCorp, flag); true when it went through. */
+export async function splitContractStack(act: Ask, stationID: number, itemID: number, qty: number, forCorp: boolean, flag: number): Promise<boolean> {
+  const answer = await act("contractProxy", "SplitStack", [stationID, itemID, qty, forCorp, flag]);
+  return answer === true || answer === 1;
+}
+
 /**
  * contracts.ContractsSvc.RejectContract / CompleteContract / FailContract: contractProxy.CompleteContract(contractID, status)
  * with conStatusRejected 6, conStatusFinished 4 or conStatusFailed 7; true when it went through.

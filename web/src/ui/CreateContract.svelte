@@ -12,7 +12,8 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { resolvedName } from "../store/names.ts";
-  import { ContextMenu } from "../play/contextMenu.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { showInfo } from "./showInfo.ts";
   import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
 
   let { store, flow, onClose }: { store: ClientStore; flow: AppFlow; onClose?: () => void } = $props();
@@ -83,7 +84,7 @@
     stationsHeader: "UI/Common/LocationTypes/Stations", structuresHeader: "UI/Common/LocationTypes/Structures",
     itemType: "UI/Contracts/ContractsWindow/ItemType", itemQuantity: "UI/Inventory/ItemQuantity", addItem: "UI/Contracts/ContractEntry/AddItem",
     invItemName: "UI/Inventory/InvItemNameShort", quantityHeader: "UI/Common/Quantity", addItemsAbove: "UI/Contracts/ContractsWindow/AddItemsAbove",
-    removeItem: "UI/Generic/RemoveItem", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
+    removeItem: "UI/Generic/RemoveItem", splitStack: "UI/Generic/SplitStack", showInfo: "UI/Commands/ShowInfo", howManyItems: "UI/Common/HowManyItems", mustClickAdd: "UI/Contracts/ContractsService/UserErrorMustClickAddItem",
   } as const;
   const MATCH = [["PartialTerms", "Partial Terms"], ["ExactTerms", "Exact Terms"], ["ExactPhrase", "Exact Phrase"]] as const;
   $effect(() => { flow.requestWords([...Object.values(WORD), ...MATCH.map(([name]) => `UI/Search/UniversalSearch/${name}`)]); });
@@ -166,6 +167,7 @@
   });
   $effect(() => {
     if (page !== 1) return;
+    void itemsReload;
     const station = startStation;
     items = null;
     itemsError = "";
@@ -221,6 +223,45 @@
     const next = new Set(chosen);
     if (on) next.add(itemID); else next.delete(itemID);
     chosen = next;
+  }
+  /**
+   * ContractItemSelect.OnClick (contractentry.py 395 to 414): a click anywhere on the row toggles its checkbox; with
+   * Shift, and a row clicked before, every row after the lower of the two up to the higher takes the new state.
+   */
+  let lastPicked: number | null = null;
+  function clickItemRow(event: MouseEvent, index: number, item: PickItem): void {
+    const on = !chosen.has(item.itemID);
+    const next = new Set(chosen);
+    if (on) next.add(item.itemID); else next.delete(item.itemID);
+    if (event.shiftKey && lastPicked !== null) {
+      const [low, high] = [lastPicked, index].sort((a, b) => a - b);
+      shownItems.forEach((row, i) => { if (i > low! && i <= high!) { if (on) next.add(row.itemID); else next.delete(row.itemID); } });
+    }
+    chosen = next;
+    lastPicked = index;
+  }
+  /**
+   * ContractItemSelect.GetMenu (422 to 427): Split Stack (UI/Generic/SplitStack) for a stack of more than one - QtyPopup
+   * HowManyItems from 1, then contracts.SplitStack(stationID, itemID, qty, forCorp, flag); a true answer takes qty off
+   * the selected stack (OnItemSplit, gone at nought) and lists the items again - then the item's menu
+   * (GetMenuFromItemIDTypeID; here its Show Info only).
+   */
+  const itemRowMenu = new ContextMenu();
+  let itemsReload = $state(0);
+  function openItemRowMenu(event: MouseEvent, item: PickItem): void {
+    event.preventDefault();
+    const entries: ContextEntry[] = [];
+    if (item.stacksize > 1) entries.push({ label: word("UI/Generic/SplitStack", "Split Stack"), run: () => void splitItem(item) });
+    entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo(item.categoryID === 6 ? { kind: "ship", itemID: item.itemID, typeID: item.typeID } : { kind: "type", typeID: item.typeID, itemID: item.itemID }) });
+    itemRowMenu.open(event.clientX, event.clientY, entries);
+  }
+  async function splitItem(item: PickItem): Promise<void> {
+    const qty = await flow.askSplitQuantity(item.stacksize);
+    if (!qty) return;
+    if (await flow.splitContractStack(startStation, item.itemID, qty, false, item.flagID).catch(() => false)) {
+      if (qty >= item.stacksize) { const next = new Set(chosen); next.delete(item.itemID); chosen = next; }
+      itemsReload += 1;
+    }
   }
 
   /**
@@ -788,8 +829,8 @@
           {/each}
         </tr></thead>
         <tbody>
-          {#each shownItems as item (item.itemID)}
-            <tr data-create-contract-item={item.itemID}>
+          {#each shownItems as item, index (item.itemID)}
+            <tr data-create-contract-item={item.itemID} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
               <td><input type="checkbox" checked={chosen.has(item.itemID)} onchange={(event) => toggleItem(item.itemID, event.currentTarget.checked)} /></td>
               <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
               <td class="num">{item.stacksize.toLocaleString("en-US")}</td>
