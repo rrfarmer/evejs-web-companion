@@ -2193,11 +2193,15 @@
     ["UI/Industry/Errors/FacilityDistance", "The facility is out of your control range."],
     ["UI/Industry/Errors/FacilityActivity", "The facility cannot do this activity."],
     ["UI/Industry/Errors/RunLength", "A job can not be longer than 30 days.", { numDays: MAX_RUN_LENGTH / 86400 }],
+    // industry/material.py 91 (MISSING_MATERIAL where a material's place holds less than the job takes), worded as
+    // industryCommon 89 to 90.
+    ["UI/Industry/Errors/MissingMaterial", "You are missing materials required for this job."],
   ];
   onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
   const shownMissingSkills = $derived(timePreview ? efficiencyQuote?.missingSkills ?? null : reckonedMissingSkills);
   const runTooLong = $derived(!!startingBlueprint && chosenRuns > 0 && duration - duration / chosenRuns > MAX_RUN_LENGTH);
-  const jobErrors = $derived([!!startingBlueprint && (shownMissingSkills?.length ?? 0) > 0, slotsFull, facilityTooFar, facilityLacksActivity, runTooLong]
+  const jobErrors = $derived([!!startingBlueprint && (shownMissingSkills?.length ?? 0) > 0, slotsFull, facilityTooFar, facilityLacksActivity, runTooLong,
+    !!startingBlueprint && viewJobID === null && materialLines.some((m) => m.short)]
     .flatMap((on, at) => (on ? [JOB_ERROR_WORDS[at]!] : [])));
   let submitTip = $state<{ top: number; left: number } | null>(null);
   function openSubmitTip(event: MouseEvent): void {
