@@ -60,6 +60,8 @@
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { changeQuickbar } from "./marketQuickbar.ts";
+  import { addType } from "../bridge/marketQuickbar.ts";
   import { showInfo } from "./showInfo.ts";
   import { buyMarketType, showMarketDetails } from "./marketDetails.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
@@ -1316,16 +1318,43 @@
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
     if (blueprint.itemID !== null && !selectedBlueprintIDs.has(blueprint.itemID)) selectBlueprintAt(shownBlueprints.indexOf(blueprint), false, false);
-    const entries = await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID);
-    // GetMenuFromItemIDTypeID's invItem (the hangar item, bpData.GetItem()): InvItemMenu's OfferCreateContract
-    // (itemCheckers.py 283 to 299) - the pilot's own, not in a job, directly in the personal hangar of the station
-    // docked at - QuickContract, as the page's hangar menu offers it.
+    const typeEntries = await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID);
     if (!$inventoryState.loaded) await flow.loadInventory().catch(() => {});
     const place = blueprintHangarPlace(blueprint);
-    if (onCreateContract && place !== null) {
-      entries.splice(entries.length - 1, 0, { label: menuWord("UI/Inventory/ItemActions/CreateContract", "Create Contract"),
-        run: () => onCreateContract?.([{ itemID: blueprint.itemID, stationID: place }]) });
+    if (place === null) { jobMenu.open(x, y, typeEntries); return; }
+    // GetMenuFromItemIDTypeID with invItem (bpData.GetItem(), the hangar item) is InvItemMenu(invItem), sorted by
+    // menu group with a line between groups, the Facility entry falling in with Use Blueprint. Read from the 3698585
+    // client on a Hobgoblin I Blueprint in the Jita 4-4 hangar (gridcheck, native-blueprint-menu-14291): Show Info |
+    // View Market Details, Buy This Type, Create Contract, Find in Contracts, Find in Personal Assets, Add to Market
+    // Quickbar | Use Blueprint, Facility | Trash It... - no View in Industry (that is the type menu's, not the item's).
+    const typeID = blueprint.typeID;
+    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    const onMarket = facts?.marketGroupID != null;
+    const trade: ContextEntry[] = [];
+    if (onMarket) {
+      trade.push({ label: menuWord("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details"),
+        path: "UI/Inventory/ItemActions/ViewTypesMarketDetails", run: () => showMarketDetails(typeID) });
+      trade.push({ label: menuWord("UI/Inventory/ItemActions/BuyThisType", "Buy This Type"), run: () => buyMarketType(typeID) });
     }
+    // OfferCreateContract (itemCheckers.py 283 to 299): the pilot's own, directly in the personal hangar - QuickContract.
+    if (onCreateContract) trade.push({ label: menuWord("UI/Inventory/ItemActions/CreateContract", "Create Contract"),
+      run: () => onCreateContract?.([{ itemID: blueprint.itemID, stationID: place }]) });
+    if (facts?.published === true) {
+      trade.push({ label: menuWord("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts"), run: () => findInContracts(typeID) });
+      trade.push({ label: menuWord("UI/Inventory/ItemActions/FindPersonalAssets", "Find in Personal Assets"),
+        run: () => findInPersonalAssets(assetSearchTextForType(industryWord("UI/Inventory/AssetSearch/KeywordTypeExact"), typeName(typeID))) });
+    }
+    if (onMarket) trade.push({ label: menuWord("UI/Inventory/ItemActions/AddTypeToMarketQuickbar", "Add to Market Quickbar"),
+      run: () => { changeQuickbar((q) => addType(q, typeID)); } });
+    const facility = typeEntries.find((entry) => entry !== null && entry.sub !== undefined) ?? null;
+    const entries: (ContextEntry | null)[] = [
+      { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: blueprint.itemID }) },
+      ...(trade.length ? [null, ...trade] : []),
+      null,
+      // Use Blueprint (Industry.OpenOrShowBlueprint): the blueprint in this window's view.
+      { label: menuWord("UI/Industry/UseBlueprint", "Use Blueprint"), run: () => chooseBlueprint(blueprint) },
+      ...(facility ? [facility] : []),
+    ];
     jobMenu.open(x, y, entries);
   }
   const inventoryState = store.inventory;
