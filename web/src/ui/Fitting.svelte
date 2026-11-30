@@ -102,9 +102,9 @@
   import { INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS, intervalWriters } from "../bridge/timeInterval.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
   import { fmtDist } from "../space/overview.ts";
-  import { hullTree, NON_EMPIRE, type HullFacts, type ShipTraitBonus, type ShipTraits } from "../bridge/hullBrowser.ts";
+  import { hullTree, NON_EMPIRE, type HullFacts, type ShipTraits } from "../bridge/hullBrowser.ts";
+  import { shipTraitLines } from "../bridge/shipTraitLines.ts";
   import { showInfo } from "./showInfo.ts";
-  import type { JsonValue } from "../bridge/wire.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
@@ -924,11 +924,6 @@
    */
   // svelte-ignore state_referenced_locally
   const shipTraits = flow.shipTraits;
-  /** A message of the client's by its number, made plain; none where the page has not got it. */
-  const messageText = (messageID: number | null): string => {
-    const template = messageID === null ? undefined : $words.templates[`#${messageID}`];
-    return typeof template === "string" ? plainText(template) : "";
-  };
   /**
    * TraitsContainer (traits.py 34 to 125) as lines of a hint: a caption for each skill the bonuses go with, by the
    * skill's number (SkillNameCaption), then for the role's (RoleBonus) and the others (MiscBonus); under each its bonuses
@@ -936,33 +931,12 @@
    * name; TraitWithoutNumber where it has no number). The markup is made plain, its tab a space.
    */
   function traitLines(traits: ShipTraits): string[] {
-    const traitWords = (label: string, args: Record<string, JsonValue>): string => {
-      const template = $words.templates[label];
-      const text = typeof template === "string" && template !== "" ? template : FITTING_BROWSER_WORDS[label] ?? "";
-      return plainText(formatTemplate(text.split("<t>").join(" "), args, { nameOf: (kind, id) => String($names.resolved[nameKey(kind, id)] ?? id) }));
-    };
-    const bonusLine = (bonus: ShipTraitBonus): string => {
-      const bonusText = messageText(bonus.nameID);
-      if (bonus.bonus === null) return traitWords("UI/InfoWindow/TraitWithoutNumber", { color: "", bonusText });
-      // round(bonus, 1), and an int where int(bonus) == bonus (Python 2 rounds a half away from nought): given as a long,
-      // which the numeric tag writes as an int ("5", where the float would be "5.0").
-      const value: JsonValue = Number.isInteger(bonus.bonus)
-        ? { type: "long", value: String(bonus.bonus) }
-        : (Math.sign(bonus.bonus) * Math.round(Math.abs(bonus.bonus) * 10)) / 10;
-      const unit = messageText(bonus.unitID === null ? null : $shipTraits.unitNameIDs.get(bonus.unitID) ?? null);
-      return traitWords("UI/InfoWindow/TraitWithNumber", { color: "", value, unit, bonusText });
-    };
-    const lines: string[] = [];
-    const add = (caption: string, bonuses: readonly ShipTraitBonus[]): void => {
-      lines.push(caption);
-      for (const bonus of [...bonuses].sort((left, right) => left.importance - right.importance)) lines.push(`  ${bonusLine(bonus)}`);
-    };
-    for (const skill of [...traits.skills].sort((left, right) => left.skillTypeID - right.skillTypeID)) {
-      add(traitWords("UI/ShipTree/SkillNameCaption", { skillName: hullName(skill.skillTypeID) }), skill.bonuses);
-    }
-    if (traits.role.length > 0) add(fitWord("UI/ShipTree/RoleBonus"), traits.role);
-    if (traits.misc.length > 0) add(fitWord("UI/ShipTree/MiscBonus"), traits.misc);
-    return lines;
+    return shipTraitLines(traits, $shipTraits, {
+      template: (label) => { const template = $words.templates[label]; return typeof template === "string" ? template : undefined; },
+      fallback: (label) => FITTING_BROWSER_WORDS[label] ?? "",
+      nameOf: (kind, id) => String($names.resolved[nameKey(kind as Parameters<typeof nameKey>[0], id)] ?? id),
+      typeName: hullName,
+    });
   }
   // A hull's menu (HullTypeListGroup.GetMenu, 693 to 695: menusvc.GetMenuFromItemIDTypeID(None, typeID,
   // includeMarketDetails=True), 2281 to 2352) on its right click: Show Info, and View Market Details where the type has a

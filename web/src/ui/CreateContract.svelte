@@ -26,6 +26,7 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
+  import { SHIP_TRAIT_FALLBACKS, SHIP_TRAIT_LABELS, shipTraitLines } from "../bridge/shipTraitLines.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
 
@@ -322,6 +323,24 @@
    * tooltip (Item.LoadTooltipPanel: a hull's traits, a mutated item's dynamic attributes).
    */
   const ITEM_INFO_ICON = clientTexture("res:/ui/Texture/Icons/38_16_208.png");
+  /**
+   * Item.LoadTooltipPanel: a type with traits (HasTraits) shows its TraitsContainer - here the hull's traits as the
+   * fitting window's hull browser writes them (bridge/shipTraitLines.ts), asked as the row is pointed at. Not here: a
+   * mutated item's dynamic attributes (AddDynamicItemAttributes).
+   */
+  // svelte-ignore state_referenced_locally
+  const shipTraits = flow.shipTraits;
+  $effect(() => { flow.requestWords([...SHIP_TRAIT_LABELS]); });
+  function rowTooltip(item: PickItem): string | undefined {
+    const traits = item.categoryID === 6 ? $shipTraits.traits.get(item.typeID) : null;
+    if (!traits) return undefined;
+    return shipTraitLines(traits, $shipTraits, {
+      template: (label) => { const template = $words.templates[label]; return typeof template === "string" ? template : undefined; },
+      fallback: (label) => SHIP_TRAIT_FALLBACKS[label] ?? "",
+      nameOf: (kind, id) => resolvedName($names.resolved, kind as Parameters<typeof resolvedName>[1], id, String(id)),
+      typeName: (typeID) => nameOf("type", typeID, ""),
+    }).join("\n");
+  }
   function showItemInfo(item: PickItem): void {
     showInfo(item.categoryID === 6 ? { kind: "ship", itemID: item.itemID, typeID: item.typeID } : { kind: "type", typeID: item.typeID, itemID: item.itemID });
   }
@@ -1143,7 +1162,9 @@
         </tr></thead>
         <tbody>
           {#each shownItems as item, index (item.itemID)}
-            <tr data-create-contract-item={item.itemID} draggable="true" ondragstart={(event) => dragItemRow(event, item)} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
+            <tr data-create-contract-item={item.itemID} draggable="true" title={rowTooltip(item)}
+              onpointerenter={() => { if (item.categoryID === 6) void flow.requestShipTraits([item.typeID]).catch(() => {}); }}
+              ondragstart={(event) => dragItemRow(event, item)} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
               <td><input type="checkbox" checked={chosen.has(item.itemID)} onchange={(event) => toggleItem(item.itemID, event.currentTarget.checked)} /></td>
               <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
               <td class="num">{String(item.stacksize)}</td>
