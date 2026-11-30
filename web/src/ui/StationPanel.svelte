@@ -1558,7 +1558,15 @@
     };
     void tick().then(() => alignPopover(true));
     const owned = saleOrRepackageSelection(row, place, ship);
-    if (onCreateContract && owned.some(item => item.itemID === row.itemID)) opened.createContractItems = owned.map(item => ({ itemID: item.itemID, stationID: item.locationID! }));
+    // MergeMenus keeps an entry only every item gives: Create Contract where each item's type is_contractable
+    if (onCreateContract && owned.some(item => item.itemID === row.itemID)) {
+      void flow.contractableTypes(owned.map(item => item.typeID)).then(async contractable => {
+        if (menu !== opened || !owned.every(item => contractable.has(item.typeID))) return;
+        opened.createContractItems = owned.map(item => ({ itemID: item.itemID, stationID: item.locationID! }));
+        await tick();
+        alignPopover(false);
+      }).catch(() => {});
+    }
     const assembled = owned.filter(item => item.singleton && canRepackageAssetType(item.typeID, item.categoryID, item.groupID, false));
     const packageTypes = assembled.length
       ? flow.repackableAssetTypes([...new Set(assembled.map(item => item.typeID))]).catch(() => new Set<number>())

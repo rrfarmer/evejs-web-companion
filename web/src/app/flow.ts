@@ -2971,6 +2971,8 @@ export interface AppFlow {
   repackageAssets(items: readonly PersonalAssetSelection[]): Promise<void>;
   repackableAssetTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
   marketableInventoryTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
+  /** inventoryrestrictions is_contractable: the types on neither TYPE_LIST_NON_CONTRACTABLE_ITEMS (337) nor TYPE_LIST_SOULBOUND_ITEMS (142). */
+  contractableTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
   answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void>;
   readonly assetRepairShop: ReadableSignal<AssetRepairShop | null>;
   openAssetRepair(items?: readonly PersonalAssetSelection[]): Promise<void>;
@@ -43464,6 +43466,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     repackageAssets,
     repackableAssetTypes,
     marketableInventoryTypes,
+    async contractableTypes(typeIDs) {
+      const lists: Record<number, readonly number[] | null> = {};
+      const types = [...new Set(typeIDs)];
+      for (let at = 0; at < types.length; at += 32) Object.assign(lists, await api.loadTypeListsHolding(types.slice(at, at + 32), [337, 142], callOptions));
+      return new Set(types.filter((typeID) => { const holding = lists[typeID]; return Array.isArray(holding) && !holding.includes(337) && !holding.includes(142); }));
+    },
     answerAssetSale,
     watchMarketProgression,
     findMarketTypes: (q: string, categoryID?: number) => api.findMarketTypes(q, callOptions, categoryID),
