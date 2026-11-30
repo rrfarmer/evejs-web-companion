@@ -306,6 +306,19 @@
     if (COMPARE_CATEGORIES.includes(item.categoryID)) entries.push({ label: word("UI/Compare/CompareButton", "Compare"), run: () => typeCompareTarget.ask([{ typeID: item.typeID, itemID: null }]) });
     itemRowMenu.open(event.clientX, event.clientY, entries);
   }
+  /**
+   * listentry.Item isDragObject (GetDragData: the row's node): a ContractItemSelect node dropped on an edit field is
+   * evelink.type_link(typeID, itemID) (eveEditPlainText OnDropData), the type name its text. Not here: the drag on to
+   * the fitting window's simulation (tryFit FAKE_ITEM_GUID). A double-click only selects the node (Generic OnDblClick,
+   * no OnDblClick on the node), its two clicks toggling the checkbox twice.
+   */
+  function dragItemRow(event: DragEvent, item: PickItem): void {
+    if (!event.dataTransfer) return;
+    const text = nameOf("type", item.typeID, String(item.typeID));
+    event.dataTransfer.setData(LINK_DRAG_TYPE, JSON.stringify({ url: `showinfo:${item.typeID}//${item.itemID}`, text }));
+    event.dataTransfer.setData("text/plain", text);
+    event.dataTransfer.effectAllowed = "copy";
+  }
   async function splitItem(item: PickItem): Promise<void> {
     const qty = await flow.askSplitQuantity(item.stacksize);
     if (!qty) return;
@@ -1067,7 +1080,7 @@
         </tr></thead>
         <tbody>
           {#each shownItems as item, index (item.itemID)}
-            <tr data-create-contract-item={item.itemID} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
+            <tr data-create-contract-item={item.itemID} draggable="true" ondragstart={(event) => dragItemRow(event, item)} onclick={(event) => { if (!(event.target as HTMLElement).closest("input")) clickItemRow(event, index, item); }} oncontextmenu={(event) => openItemRowMenu(event, item)}>
               <td><input type="checkbox" checked={chosen.has(item.itemID)} onchange={(event) => toggleItem(item.itemID, event.currentTarget.checked)} /></td>
               <td>{#if typeIconUrl(item.typeID)}<img src={typeIconUrl(item.typeID)} width="16" height="16" alt="" />{/if}{nameOf("type", item.typeID, String(item.typeID))}</td>
               <td class="num">{String(item.stacksize)}</td>
