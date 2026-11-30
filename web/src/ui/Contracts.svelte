@@ -1860,8 +1860,26 @@
     "UI/Contracts/ContractsWindow/Contractor", "UI/Contracts/ContractsWindow/Status", "UI/Contracts/ContractsWindow/Location",
     "UI/Generic/CurrentStation", "UI/Generic/CurrentSystem", "UI/Common/NumJumpsAway", "UI/Contracts/ContractsWindow/DateIssued",
     "UI/Contracts/ContractsWindow/CompleteBefore", "UI/Contracts/ContractEntry/Overdue", "UI/Contracts/ContractsWindow/DateCompleted",
-    "UI/Contracts/ContractsWindow/ExpirationDate"];
+    "UI/Contracts/ContractsWindow/ExpirationDate", "UI/Contracts/ContractsWindow/CurrentRegion", "UI/Contracts/ContractEntry/OtherRegion",
+    "UI/Contracts/ContractEntry/MightBeInaccessible", "UI/Contracts/ContractsService/RouteWillTakeYouThrough", "UI/Common/NullSec", "UI/Common/LowSec",
+    "UI/Common/HighSec", "UI/Common/SafeSec", "UI/Generic/NoGateToGateRoute", "UI/Generic/Unreachable"];
   $effect(() => { flow.requestWords(BASIC_INFO_WORDS); });
+  let detailRouteWarning = $state.raw<{ systemID: number; text: string } | null>(null);
+  $effect(() => {
+    const start = $contracts.detail?.contract.startSolarSystemID ?? 0, here = hereSystem;
+    if (!start || here === null || detailRouteWarning?.systemID === start) return;
+    void flow.courierRouteSecurity(here, start).then((found) => {
+      if (!found) return;
+      let text = "";
+      if (found.noRoute) text = listWord(found.noRoute, "No route").toUpperCase();
+      else if (found.classes.length) {
+        const name = (k: number) => k === 0 ? listWord("UI/Common/NullSec", "Null Sec") : k === 1 ? listWord("UI/Common/LowSec", "Low Sec") : k === 2 ? listWord("UI/Common/HighSec", "High Sec") : listWord("UI/Common/SafeSec", "Safe Sec");
+        const list = found.classes.map(name).join(", ");
+        text = listWord("UI/Contracts/ContractsService/RouteWillTakeYouThrough", `Route will take you through: ${list}`, { listOfSecurityRatings: list });
+      }
+      detailRouteWarning = { systemID: start, text };
+    }).catch(() => {});
+  });
   $effect(() => {
     const region = $contracts.detail?.contract.startRegionID;
     if (region) flow.requestNames([{ kind: "evelocation", id: region }]);
@@ -1882,7 +1900,7 @@
     if (!detail) return [];
     const c = detail.contract;
     const me = $station.online?.characterID ?? -1, myCorp = $station.online?.corporationID ?? -1;
-    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void; lines?: string[]; dot?: { text: string; color: string } }[] = [];
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; link?: () => void; lines?: (string | { text: string; color?: string; tail?: { text: string; color: string } })[]; dot?: { text: string; color: string } }[] = [];
     rows.push({ key: "info", label: listWord("UI/Contracts/ContractsWindow/InfoByIssuer", "Info by Issuer"),
       value: c.title ? listWord("UI/Contracts/ContractsWindow/ContractDescription", c.title, { description: c.title }) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)"), color: "#999999" });
     rows.push({ key: "type", label: listWord("UI/Common/Type", "Type"), value: clientTypeText(c.type) });
@@ -1895,8 +1913,12 @@
         value: listWord("UI/Contracts/ContractsWindow/PrivateWithLink", `Private (${ownerName(assignee)})`, { showInfoName: ownerName(assignee) }) });
     } else {
       const regionName = c.startRegionID ? resolvedName($names.resolved, "evelocation", c.startRegionID, "") : "";
+      // RegionInfo: the start region and CurrentRegion where it is the session's region, else OtherRegion.
+      const hereRegion = hereSystem !== null ? flow.systemRegion(hereSystem) : null;
+      const currentOrOther = c.startRegionID && c.startRegionID === hereRegion ? listWord("UI/Contracts/ContractsWindow/CurrentRegion", "Current Region") : listWord("UI/Contracts/ContractEntry/OtherRegion", "Other Region");
       rows.push({ key: "availability", label: listWord("UI/Contracts/ContractsWindow/Availability", "Availability"),
-        value: `${listWord("UI/Common/LocationTypes/Region", "Region")}: ${regionName}` });
+        value: listWord("UI/Contracts/ContractsService/RegionInfo", `${listWord("UI/Common/LocationTypes/Region", "Region")}: ${regionName} (${currentOrOther})`,
+          { regionHeader: listWord("UI/Common/LocationTypes/Region", "Region"), region: c.startRegionID ?? 0, currentOrOther }) });
     }
     if (c.acceptorID && (c.status !== 1 || c.issuerID === me || (c.forCorp && c.issuerCorpID === myCorp) || c.acceptorID === me || c.acceptorID === myCorp)) {
       const acceptor = c.acceptorID;
@@ -1905,11 +1927,17 @@
     }
     rows.push({ key: "status", label: listWord("UI/Contracts/ContractsWindow/Status", "Status"), value: clientStatusText(c.status),
       bold: c.status === 7, color: c.status === 7 ? "#ff0000" : undefined });
-    const lines: string[] = [];
+    const lines: NonNullable<(typeof rows)[number]["lines"]> = [];
+    // A structure start (not a station) MightBeInaccessible in 0xffbb0000: after CurrentSystem, else a line of its own.
+    const structureStart = !!c.startStationID && !(c.startStationID >= 60_000_000 && c.startStationID < 64_000_000);
+    const inaccessible = { text: listWord("UI/Contracts/ContractEntry/MightBeInaccessible", "Might be inaccessible"), color: "#bb0000" };
     if (c.startStationID && hereStation !== null && c.startStationID === hereStation) lines.push(listWord("UI/Generic/CurrentStation", "Current Station"));
-    else if (c.startSolarSystemID && hereSystem !== null && c.startSolarSystemID === hereSystem) lines.push(listWord("UI/Generic/CurrentSystem", "Current System"));
+    else if (c.startSolarSystemID && hereSystem !== null && c.startSolarSystemID === hereSystem) lines.push(structureStart ? { text: listWord("UI/Generic/CurrentSystem", "Current System"), tail: inaccessible } : listWord("UI/Generic/CurrentSystem", "Current System"));
+    else if (structureStart) lines.push(inaccessible);
     const jumps = hereSystem !== null ? $names.autopilotJumps[`${hereSystem}:${c.startSolarSystemID}`] : undefined;
     if (typeof jumps === "number") lines.push(listWord("UI/Common/NumJumpsAway", `${jumps} jumps away`, { numJumps: jumps }));
+    // GetRouteSecurityWarning(here, start): its words as a line of their own.
+    if (detailRouteWarning && detailRouteWarning.systemID === c.startSolarSystemID && detailRouteWarning.text) lines.push(detailRouteWarning.text);
     const sec = c.startSolarSystemID ? flow.systemSecurity(c.startSolarSystemID) : null;
     rows.push({ key: "location", label: listWord("UI/Contracts/ContractsWindow/Location", "Location"),
       value: c.startStationID ? stationName(c.startStationID) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)"),
@@ -3608,7 +3636,7 @@
             {#each basicInfo as row (row.key)}
               <tr data-basic-row={row.key}>
                 <th>{row.label}</th>
-                <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line (line)}<br /><span style="color: var(--text, inherit)">{line}</span>{/each}</td>
+                <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span style="color: var(--text, inherit)">{line}</span>{:else}<span style:color={line.color ?? "var(--text, inherit)"}>{line.text}</span>{#if line.tail} - <span style:color={line.tail.color}>{line.tail.text}</span>{/if}{/if}{/each}</td>
               </tr>
             {/each}
             {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3 && $contracts.detail.contract.type !== 2}
