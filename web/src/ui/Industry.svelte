@@ -78,6 +78,8 @@
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import IndustryResearch from "./IndustryResearch.svelte";
   import RequiredSkillRow from "./RequiredSkillRow.svelte";
+  import SkillRowMenu from "./SkillRowMenu.svelte";
+  import { skillMenuEntries, type SkillMenuEntry } from "../bridge/skillMenu.ts";
   import { portal } from "./portal.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { CLONE_GRADE_ALPHA } from "../bridge/cloneGrade.ts";
@@ -3114,6 +3116,19 @@
     keepSkillTip();
     skillTipClose = setTimeout(() => { skillTipClose = null; skillTip = null; }, 250);
   }
+  /** SkillEntry.OnClick: PlaySound(SOUND_BUTTON_CLICK), then Show Info of the skill. */
+  function skillRowInfo(typeID: number): void {
+    playUiEvent("ui_button_soft4_play");
+    showInfo({ kind: "type", typeID });
+  }
+  /** SkillEntry.GetMenu: menusvc.GetMenuForSkill(typeID) (bridge/skillMenu.ts), its facts read for the skill. */
+  let skillRowMenu = $state<{ readonly typeID: number; readonly entries: readonly SkillMenuEntry[]; readonly x: number; readonly y: number } | null>(null);
+  async function openSkillRowMenu(typeID: number, event: MouseEvent): Promise<void> {
+    const { clientX: x, clientY: y } = event;
+    const info = (await flow.skillRowInfoFor([typeID]))?.get(typeID);
+    if (info === undefined) return;
+    skillRowMenu = { typeID, entries: skillMenuEntries(typeID, info.menu), x, y };
+  }
   function openSkillTip(event: MouseEvent): void {
     keepSkillTip();
     const required = shownRequiredSkills;
@@ -3664,7 +3679,7 @@
                   <p>{summaryWord("UI/Industry/RequiredSkills", {}, "Required skills")}</p>
                   <ul>
                     {#each shownRequiredSkills as skill (skill.typeID)}
-                      <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} onShowInfo={() => showInfo({ kind: "type", typeID: skill.typeID })} />
+                      <RequiredSkillRow skill={skill.typeID} level={skill.level} mark={skillMark(skill.typeID, skill.level)} boxes={skillTipBars?.get(skill.typeID) ?? []} word={summaryWord} onShowInfo={() => skillRowInfo(skill.typeID)} onMenu={(event) => void openSkillRowMenu(skill.typeID, event)} />
                     {/each}
                   </ul>
                   {#if skillTipOmega}
@@ -3675,6 +3690,11 @@
                   {/if}
                 {/if}
               </div>
+            {/if}
+            {#if skillRowMenu !== null}
+              {@const menuFor = skillRowMenu}
+              <SkillRowMenu {store} {flow} skill={menuFor.typeID} entries={menuFor.entries} x={menuFor.x} y={menuFor.y}
+                onClose={() => { skillRowMenu = null; }} onApplied={() => { if (shownRequiredSkills) void flow.industrySkillBars(shownRequiredSkills.map((skill) => skill.typeID), new Map(shownRequiredSkills.map((skill) => [skill.typeID, skill.level]))).then((bars) => { skillTipBars = bars; }).catch(() => {}); }} />
             {/if}
           {/if}
           {#if startingBlueprint}

@@ -15,6 +15,7 @@
     word,
     name = null,
     onShowInfo = null,
+    onMenu = null,
   }: {
     skill: number;
     level: number;
@@ -26,6 +27,8 @@
     name?: string | null;
     /** SkillEntry.OnClick (shipTree/infoBubble.py): Show Info of the skill - where the row is in an interactive tooltip. */
     onShowInfo?: (() => void) | null;
+    /** SkillEntry.GetMenu (shipTree/infoBubble.py): menusvc.GetMenuForSkill at the pointer, where the row is in an interactive tooltip. */
+    onMenu?: ((event: MouseEvent) => void) | null;
   } = $props();
 
   /** RequiredSkillRow's hint for each mark. */
@@ -37,7 +40,8 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<li class="skill-row" class:clickable={onShowInfo !== null} data-skill-row={skill} onclick={() => onShowInfo?.()}>
+<li class="skill-row" class:clickable={onShowInfo !== null} data-skill-row={skill} onclick={() => onShowInfo?.()}
+  oncontextmenu={(event) => { if (onMenu !== null) { event.preventDefault(); onMenu(event); } }}>
   <span class="skill-name">{name ?? word("UI/InfoWindow/RequiredSkillNameAndLevel", { skill, level: romanLevel(level), levelColor: "#ffffff" })}</span>
   {#if mark !== null}
     <span class="skill-mark" class:book={mark !== "level-short"} title={word(MARK_LABELS[mark])}></span>
