@@ -2090,6 +2090,52 @@
     return rows;
   });
   /**
+   * contractsDetailsWnd.py, conTypeLoan (330 to 380): in progress, TimeLeft - Overdue in red, or TimeLeftWithoutCaption
+   * while time is left; Price (columnPrice) and Collateral bold in COL_PAY, or NoneParen; ISKBorrowed in COL_GET when there
+   * is a reward. In progress, a read-only note: ContractTypeNotSupported in 0xffff4444 (h4), LoanContractNotSupported,
+   * ClickFail, NoCollateralISK (the reward) or NoCollateral, WeApologize.
+   */
+  const LOAN_WORDS = ["UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsService/TimeLeftWithoutCaption", "UI/Contracts/ContractsService/Overdue",
+    "UI/Contracts/ContractsSearch/columnPrice", "UI/Contracts/ContractsWindow/Collateral", "UI/Contracts/ContractEntry/ISKBorrowed",
+    "UI/Contracts/ContractsService/ContractTypeNotSupported", "UI/Contracts/ContractsService/LoanContractNotSupported", "UI/Contracts/ContractsService/ClickFail",
+    "UI/Contracts/ContractsService/NoCollateralISK", "UI/Contracts/ContractsService/NoCollateral", "UI/Contracts/ContractsService/WeApologize"];
+  $effect(() => { flow.requestWords(LOAN_WORDS); });
+  const loanRows = $derived.by(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 4) return [];
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean }[] = [];
+    if (c.status === 1 && c.dateAccepted !== null) {
+      const nowMs = Date.now();
+      const due = Number(c.dateAccepted / 10000n - 11644473600000n) + c.numDays * 86400000;
+      const dueFt = BigInt(Math.round(due + 11644473600000)) * 10000n;
+      rows.push(due > nowMs
+        ? { key: "timeleft", label: listWord("UI/Contracts/ContractsWindow/TimeLeft", "Time Left"), value: listWord("UI/Contracts/ContractsService/TimeLeftWithoutCaption", `${spanText(due - nowMs)} (${shortDateTime(dueFt)})`, { timeLeft: spanText(due - nowMs), expireTime: shortDateTime(dueFt) }) }
+        : { key: "timeleft", label: listWord("UI/Contracts/ContractsWindow/TimeLeft", "Time Left"), value: listWord("UI/Contracts/ContractsService/Overdue", `Overdue (${spanText(nowMs - due)})`, { time: spanText(nowMs - due) }), color: "#ff0000" });
+    }
+    const none = listWord("UI/Contracts/ContractEntry/NoneParen", "(None)");
+    rows.push(Number(c.price ?? 0) > 0
+      ? { key: "price", label: listWord("UI/Contracts/ContractsSearch/columnPrice", "Price"), value: iskWithDescription(c.price), color: "#cc2222", bold: true }
+      : { key: "price", label: listWord("UI/Contracts/ContractsSearch/columnPrice", "Price"), value: none });
+    rows.push(Number(c.collateral ?? 0) > 0
+      ? { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: iskWithDescription(c.collateral), color: "#cc2222", bold: true }
+      : { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: none });
+    if (Number(c.reward ?? 0) > 0) rows.push({ key: "borrowed", label: listWord("UI/Contracts/ContractEntry/ISKBorrowed", "ISK Borrowed"), value: iskWithDescription(c.reward), color: "#00bb00" });
+    return rows;
+  });
+  const loanNote = $derived.by(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 4 || c.status !== 1) return null;
+    const reward = Number(c.reward ?? 0);
+    return {
+      head: listWord("UI/Contracts/ContractsService/ContractTypeNotSupported", "Contract type not supported"),
+      lines: [listWord("UI/Contracts/ContractsService/LoanContractNotSupported", "Loan contracts are no longer supported."),
+        listWord("UI/Contracts/ContractsService/ClickFail", "Click Fail to end the contract."),
+        Number(c.collateral ?? 0) ? listWord("UI/Contracts/ContractsService/NoCollateral", "No collateral will be lost.")
+          : listWord("UI/Contracts/ContractsService/NoCollateralISK", `No collateral; ${reward} ISK`, { reward }),
+        listWord("UI/Contracts/ContractsService/WeApologize", "We apologize for the inconvenience.")],
+    };
+  });
+  /**
    * contractsDetailsWnd.py, conTypeAuction: StartingBid (FmtISKWithDescription of the price), BuyoutPrice (of the
    * collateral, or NoneParen), CurrentBid (BidsSoFar - the highest bid and how many - or ContractEntry/NoBids), TimeLeft
    * (ConFmtDate to dateExpired while outstanding, else ContractsWindow/Finished); then, unless cancelled (5), a blank
@@ -3717,6 +3763,15 @@
           </tbody>
         </table>
       {/if}
+      {#if loanRows.length}
+        <table class="guests" data-contract-loan>
+          <tbody>
+            {#each loanRows as row (row.key)}
+              <tr data-loan-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{row.value}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
       {#if exchangeMoney.length}
         <table class="guests" data-contract-money>
           <tbody>
@@ -3772,6 +3827,15 @@
         {/each}
       {:else}
         <p class="note">This contract lists no items.</p>
+      {/if}
+
+      {#if loanNote}
+        <div data-contract-loan-note style="margin-top: 6px">
+          <h4 style="color: #ff4444; margin: 0 0 4px">{loanNote.head}</h4>
+          <p>{loanNote.lines[0]}<br />{loanNote.lines[1]}</p>
+          <p>{loanNote.lines[2]}</p>
+          <p>{loanNote.lines[3]}</p>
+        </div>
       {/if}
 
       {#if $contracts.acceptError}
