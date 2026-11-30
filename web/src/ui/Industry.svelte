@@ -2905,6 +2905,23 @@
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     costTip = { top: Math.round(box.bottom + 4), left: Math.round(box.left) };
   }
+  /**
+   * CostContainerTooltipPanel and TimeContainerTooltipPanel are interactive (UI_NORMAL), as SkillTooltipPanel is: kept
+   * while the pointer is in them, taken away 250 ms after it leaves them or their container; the time tooltip's skill
+   * rows SkillEntry (AddSkillRow: a click Show Info of the skill, a right click its menu).
+   */
+  const tipCloses: Record<"time" | "cost", ReturnType<typeof setTimeout> | null> = { time: null, cost: null };
+  function keepTip(which: "time" | "cost"): void {
+    const pending = tipCloses[which];
+    if (pending !== null) { clearTimeout(pending); tipCloses[which] = null; }
+  }
+  function leaveTip(which: "time" | "cost"): void {
+    keepTip(which);
+    tipCloses[which] = setTimeout(() => {
+      tipCloses[which] = null;
+      if (which === "time") timeTip = null; else costTip = null;
+    }, 250);
+  }
   type CostLine = { kind: "row" | "band" | "total" | "gap"; left?: string; mid?: string; right?: string; color?: string; indent?: boolean; height?: number; strong?: boolean };
   const RED = "#ff454b", GREEN = "#8dc169";
   function signedIsk(amount: number): { text: string; color: string | undefined } {
@@ -3618,9 +3635,10 @@
                  installed job; else UI/Industry/JobDuration and the job's time - both GetJobTimeLeftLabel's FormatTimeInterval;
                  SOUND_BUTTON_HOVER on entering. CostContainer (164 to 252) the same sound; its wallet combo shows only with more
                  than one account to pay from (the page pays from the pilot's own). -->
-            <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openTimeTip(e); }} onmouseleave={() => (timeTip = null)}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
+            <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("time"); openTimeTip(e); }} onmouseleave={() => leaveTip("time")}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
             {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
-              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip>
+              <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip
+                style:pointer-events="auto" onmouseenter={() => keepTip("time")} onmouseleave={() => leaveTip("time")}>
                 {#if shownTimeModifiers?.length}
                   <p class="ind-tip-caption">{summaryWord("UI/Industry/ModifierTimeCaption", {}, "Time modifiers")}</p>
                   <dl>
@@ -3633,15 +3651,16 @@
                 {#if shownTimeSkills?.length}
                   <ul>
                     {#each shownTimeSkills as skill (skill)}
-                      <RequiredSkillRow {skill} level={1} mark={null} boxes={timeTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} />
+                      <RequiredSkillRow {skill} level={1} mark={null} boxes={timeTipBars?.get(skill) ?? []} name={typeName(skill)} word={summaryWord} onShowInfo={() => skillRowInfo(skill)} onMenu={(event) => void openSkillRowMenu(skill, event)} />
                     {/each}
                   </ul>
                 {/if}
               </div>
             {/if}
-            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openCostTip(e); }} onmouseleave={() => (costTip = null)}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("cost"); openCostTip(e); }} onmouseleave={() => leaveTip("cost")}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
             {#if costTip && costLines.length}
-              <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip>
+              <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip
+                style:pointer-events="auto" onmouseenter={() => keepTip("cost")} onmouseleave={() => leaveTip("cost")}>
                 {#each costLines as line, at (at)}
                   {#if line.kind === "gap"}<span class="gap" style:height={`${line.height}px`}></span>
                   {:else if line.kind === "band"}<span class="band" data-cost-band>{line.left}</span>
