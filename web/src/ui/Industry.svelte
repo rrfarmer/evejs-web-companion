@@ -567,11 +567,51 @@
     const rows = shownBlueprints;
     if (!rows.length) return;
     event.preventDefault();
-    const at = rows.findIndex((row) => row.itemID === startingBlueprint?.itemID);
-    const next = at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)));
-    const row = rows[next]!;
-    selectBlueprint(row);
-    (event.currentTarget as HTMLElement).querySelector(`[data-blueprint-row="${row.itemID}"]`)?.scrollIntoView({ block: "nearest" });
+    const up = event.key === "ArrowUp";
+    // Scroll.BrowseNodes: from the selection - Shift extends it from its far end (lastSelected the anchor), else one
+    // past its last row (first going up) - and ActivateIdx selects there with the keys held (SelectNode).
+    const sel = rows.map((row, index) => (selectedBlueprintIDs.has(row.itemID!) ? index : -1)).filter((index) => index >= 0);
+    let next: number;
+    if (!sel.length) {
+      const at = rows.findIndex((row) => row.itemID === startingBlueprint?.itemID);
+      next = at < 0 ? 0 : at + (up ? -1 : 1);
+    } else if (!event.ctrlKey && event.shiftKey) {
+      const anchor = lastBlueprintIndex ?? sel[0]!;
+      next = up ? (sel[0]! < anchor ? sel[0]! - 1 : sel[sel.length - 1]! - 1) : (sel[0]! < anchor ? sel[0]! + 1 : sel[sel.length - 1]! + 1);
+    } else {
+      next = (sel.length > 1 && up ? sel[0]! : sel[sel.length - 1]!) + (up ? -1 : 1);
+    }
+    if (next < 0 || next >= rows.length) return;
+    selectBlueprintAt(next, event.ctrlKey, event.shiftKey, !up && event.shiftKey);
+    (event.currentTarget as HTMLElement).querySelector(`[data-blueprint-row="${rows[next]!.itemID}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+  // The blueprint scroll is multi-select (carbonui Scroll, default_multiSelect 1; SelectNode 550 to 596): a click alone
+  // selects the row; Ctrl toggles it; Shift selects the range from the last row picked (that anchor kept), Ctrl and
+  // Shift adding the range to what is selected. BrowserBlueprints.OnScrollSelectionChange 607 to 612 shows the first
+  // selected row in the view - the last while Shift and Down are held.
+  let selectedBlueprintIDs = $state(new Set<number>());
+  let lastBlueprintIndex: number | null = null;
+  function selectBlueprintAt(index: number, control: boolean, shift: boolean, lastShown = false): void {
+    const rows = shownBlueprints;
+    const row = rows[index];
+    if (!row || row.itemID === null) return;
+    const picked = new Set(selectedBlueprintIDs);
+    const ranged = shift && lastBlueprintIndex !== null && lastBlueprintIndex !== index && lastBlueprintIndex < rows.length;
+    if (ranged) {
+      if (!control) picked.clear();
+      const [from, to] = [Math.min(lastBlueprintIndex!, index), Math.max(lastBlueprintIndex!, index)];
+      for (let i = from; i <= to; i += 1) if (rows[i]!.itemID !== null) picked.add(rows[i]!.itemID!);
+    } else if (control && !shift) {
+      if (picked.has(row.itemID)) picked.delete(row.itemID); else picked.add(row.itemID);
+    } else if (!(control && shift)) {
+      picked.clear();
+      picked.add(row.itemID);
+    }
+    if (!ranged) lastBlueprintIndex = index;
+    selectedBlueprintIDs = picked;
+    const entries = rows.filter((entry) => entry.itemID !== null && picked.has(entry.itemID));
+    const shown = lastShown ? entries[entries.length - 1] : entries[0];
+    if (shown) selectBlueprint(shown);
   }
   function chooseBlueprint(blueprint: IndustryBlueprintRow): void {
     if (viewCollapsed) setViewCollapsed(false);
@@ -2945,7 +2985,8 @@
             <!-- BrowserBlueprints.OnActivitySelected: the view's blueprint row selected, and in it the view's activity's
                  button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
-            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={inView} data-blueprint-row={b.itemID} onclick={() => selectBlueprint(b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
+            {@const picked = startingBlueprint?.itemID != null && selectedBlueprintIDs.has(startingBlueprint.itemID) ? selectedBlueprintIDs.has(b.itemID!) : inView}
+            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name"><BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
