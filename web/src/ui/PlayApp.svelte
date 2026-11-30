@@ -6117,6 +6117,12 @@
   .fly-windows :global(.ind-bp-client.ind-listmode .ind-scroll tbody tr) { height: 22px; }
   .fly-windows :global(.ind-jobs-client.ind-listmode .ind-scroll tbody tr) { height: 20px; }
   .fly-windows :global(.ind-listmode .ind-bp-name .bp-icon) { display: none; }
+  /* The tech level icon (AddColumnBlueprintLabel): a Sprite at the cell's top left, 16 px in the icon list and 12 in the
+     list; a job row has it in both modes, a blueprint row only in the list. */
+  .fly-windows :global(.ind-bp-name) { position: relative; }
+  .fly-windows :global(.ind-row-tech) { position: absolute; left: 0; top: 0; width: 16px; height: 16px; z-index: 1; pointer-events: auto; }
+  .fly-windows :global(.ind-listmode .ind-row-tech) { width: 12px; height: 12px; }
+  .fly-windows :global(.ind-bp-client:not(.ind-listmode) .ind-row-tech.bp) { display: none; }
   /* The rows hold to the entries' GetDynamicHeight: cells centred, no baseline gap, the activity buttons no taller than their icon. */
   .fly-windows :global(.ind-bp-client .ind-scroll td),
   .fly-windows :global(.ind-jobs-client .ind-scroll td) { padding-top: 0; padding-bottom: 0; vertical-align: middle; line-height: 16px; }

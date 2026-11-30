@@ -1925,6 +1925,15 @@
   });
   const outcomeMeta = new Map<number, number | null>();
   let outcomeMetaRev = $state(0);
+  /** uix.GetTechLevelIconPathAndHint of a list row's blueprint type (BlueprintEntry / JobEntry AddColumnBlueprintLabel). */
+  function rowTech(typeID: number): { path: string; hint: string } | null {
+    void outcomeMetaRev;
+    if (!outcomeMeta.has(typeID)) {
+      outcomeMeta.set(typeID, null);
+      void flow.typeFacts([typeID]).then((m) => { outcomeMeta.set(typeID, m?.get(typeID)?.metaGroupID ?? null); outcomeMetaRev += 1; }).catch(() => {});
+    }
+    return techLevelIcon(outcomeMeta.get(typeID));
+  }
   const outcomeTech = $derived.by(() => {
     void outcomeMetaRev;
     const typeID = outcome?.typeID ?? null;
@@ -2991,7 +3000,7 @@
               </td>
               <td>x {job.runs}</td>
               <td class="ic">{#if act}<img class="ind-act" alt="" title={industryWord(act.label) || ACTIVITY_LABELS[act.id]} src={`/client-res/ui/texture/classes/industry/${act.icon}.png`} />{/if}</td>
-              <td><span class="ind-bp-name"><BlueprintIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} style={blueprintStyle(job.blueprintTypeID, !job.blueprintCopy, job.activity)} />{typeName(job.blueprintTypeID)}</span></td>
+              <td><span class="ind-bp-name">{#if rowTech(job.blueprintTypeID)}{@const jobTech = rowTech(job.blueprintTypeID)!}<img class="ind-row-tech" data-row-tech alt="" title={jobTech.hint} src={clientTexture(jobTech.path)} />{/if}<BlueprintIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} style={blueprintStyle(job.blueprintTypeID, !job.blueprintCopy, job.activity)} />{typeName(job.blueprintTypeID)}</span></td>
               <td class="r" data-job-jumps={job.jobID}>
                 {#if jobJumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
@@ -3188,7 +3197,7 @@
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
             {@const picked = startingBlueprint?.itemID != null && selectedBlueprintIDs.has(startingBlueprint.itemID) ? selectedBlueprintIDs.has(b.itemID!) : inView}
             <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} oncontextmenu={(event) => void openBlueprintMenu(event, b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
-              <td><span class="ind-bp-name"><BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
+              <td><span class="ind-bp-name">{#if rowTech(b.typeID)}{@const bpTech = rowTech(b.typeID)!}<img class="ind-row-tech bp" data-row-tech alt="" title={bpTech.hint} src={clientTexture(bpTech.path)} />{/if}<BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
               <td>{#if b.original}<img class="ind-inf" alt="∞" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{b.runs}{/if}</td>
