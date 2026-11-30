@@ -31,6 +31,8 @@ import { showInfo, subjectOfShowInfoLink } from "./showInfo.ts";
 import { parseAccessGroupUrl, showAccessGroupInfo } from "./accessGroupInfo.ts";
 import { COMBAT_REPORT_LABEL, parseCombatReportUrl } from "../bridge/combatLog.ts";
 import { showContract } from "./contractsSearch.ts";
+import { contractLinkUrl, parseContractUrl } from "../bridge/contractLink.ts";
+export { contractLinkUrl };
 
 /**
  * A link in a text dragged (carbonui label.GetDragData: a TextLink of its url and its text, the tags stripped), for a
@@ -91,12 +93,6 @@ export const LINK_WORDS: Readonly<Record<string, string>> = {
   "UI/Contracts/ShowContract": "Show Contract",
 };
 
-/** contracts/link.py: format_contract_url (u'contract:{}//{}' of the start system and the contract) and parse_contract_url. */
-export const contractLinkUrl = (solarSystemID: number, contractID: number): string => `contract:${solarSystemID}//${contractID}`;
-export function parseContractUrl(url: string): { readonly solarSystemID: number; readonly contractID: number } | null {
-  const m = /^contract:(\d+)\/\/(\d+)$/.exec(url);
-  return m ? { solarSystemID: Number(m[1]), contractID: Number(m[2]) } : null;
-}
 /** Several contract rows dropped at once (eveEditPlainText.OnDropDataDelegate: a link for each ContractEntry node). */
 export function contractLinksFromDrop(payload: unknown): ItemLink[] {
   if (!Array.isArray(payload)) return [];
