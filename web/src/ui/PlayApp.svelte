@@ -6860,8 +6860,12 @@
   .fly-windows :global(.ind-cv-remaining span) { font-size: 13px; }
   .fly-windows :global(.ind-cv-runs) { position: absolute; left: -38px; top: 88px; width: 76px; text-align: center; }
   .fly-windows :global(.ind-cv-runs input) { width: 76px; box-sizing: border-box; text-align: center; font-size: 13px; padding: 2px; }
-  .fly-windows :global(.ind-cv-mete) { position: absolute; left: 73.5px; width: 79px; height: 30px; box-sizing: border-box;
-    background: url(/client-res/ui/texture/classes/industry/center/bgmete.png) center / 100% 23px no-repeat; }
+  .fly-windows :global(.ind-cv-mete) { position: absolute; left: 73.5px; width: 79px; height: 30px; box-sizing: border-box; }
+  /* The bgMETE sprite, faded to 1.5 (brighter) over 0.3 s while hovered where the preview can be entered (the open button
+     shows then), back to 1 on leaving. */
+  .fly-windows :global(.ind-cv-mete::before) { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: url(/client-res/ui/texture/classes/industry/center/bgmete.png) center / 100% 23px no-repeat; transition: filter 0.3s; }
+  .fly-windows :global(.ind-cv-mete:has(.ind-cv-mete-open):hover::before) { filter: brightness(1.5); }
   .fly-windows :global(.ind-cv-mete.me) { top: -40px; }
   .fly-windows :global(.ind-cv-mete.te) { top: 10px; }
   .fly-windows :global(.ind-cv-mete img) { position: absolute; left: 8px; top: 3px; width: 16px; height: 16px; opacity: 0.6; }

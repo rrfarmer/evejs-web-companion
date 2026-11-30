@@ -3585,7 +3585,10 @@
               {@const name = industryWord(`UI/Industry/${label}`) || own}
               {@const hint = industryWord(`UI/Industry/${label}Hint`)}
               {@const editing = efficiencyPreview[key] !== undefined}
-              <div class={`ind-cv-mete ${icon}`} class:editing>
+              <!-- BaseContainerMETE.OnMouseEnter / OnClick (containersMETE.py 112 to 126): SOUND_BUTTON_HOVER on entering the
+                   box, its bgMETE sprite faded to 1.5 while the preview can be entered (IsPreviewEnabled) and back to 1 on
+                   leaving; SOUND_BUTTON_CLICK on the click that enters it. -->
+              <div class={`ind-cv-mete ${icon}`} class:editing role="group" onmouseenter={() => void playUiEvent("ui_button_soft1_play")}>
                 <img alt="" src={`/client-res/ui/texture/classes/industry/icon${icon}.png`} />
                 {#if editing}
                   <input class="ind-cv-mete-edit" type="number" aria-label={name}
@@ -3602,9 +3605,9 @@
                     title={previewModeHint}
                     onclick={() => closeEfficiencyPreview(key)}>×</button>
                 {:else if canEditEfficiency}
-                  <button class="ind-cv-mete-open" type="button" aria-label={`${name} ${value}%`}
+                  <button class="ind-cv-mete-open" type="button" data-own-sound aria-label={`${name} ${value}%`}
                     title={[name, hint, industryWord("UI/Industry/EnterPreviewModeHint") || "Click to preview"].filter(Boolean).join("\n")}
-                    onclick={() => { efficiencyPreview[key] = value; }}>
+                    onclick={() => { void playUiEvent("ui_button_soft4_play"); efficiencyPreview[key] = value; }}>
                     <b class:ready={value > 0} class:negative={value < 0}>{value}%</b>
                   </button>
                 {:else}
