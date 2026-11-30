@@ -1295,12 +1295,37 @@
   async function openJobMenu(event: MouseEvent, job: IndustryJobRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
-    const typeID = job.blueprintTypeID;
+    const entries = await blueprintTypeMenu(job.blueprintID, job.blueprintTypeID, job.facilityID);
+    if (sessionHasRole($station.online?.role, ROLE_GML)) {
+      entries.push(null,
+        { label: "GM: Complete Job", run: () => void run(() => flow.deliverIndustryJob(job.jobID)) },
+        { label: "GM: Cancel Job", run: () => void run(() => flow.cancelIndustryJob(job.jobID)) },
+        null,
+        { label: `jobID: ${job.jobID}`, run: () => { void navigator.clipboard?.writeText(String(job.jobID)).catch(() => {}); } });
+    }
+    jobMenu.open(x, y, entries);
+  }
+  /**
+   * A blueprint row's menu (blueprintEntry.py 180 to 184, BlueprintEntry.GetMenu): the blueprint's id-and-type menu
+   * with the market details, then a Facility submenu, the CelestialMenu of the blueprint's facility. A right-click
+   * on a row outside the selection selects it first, as the scroll's entry does.
+   */
+  async function openBlueprintMenu(event: MouseEvent, blueprint: IndustryBlueprintRow): Promise<void> {
+    event.preventDefault();
+    const x = event.clientX, y = event.clientY;
+    if (blueprint.itemID !== null && !selectedBlueprintIDs.has(blueprint.itemID)) selectBlueprintAt(shownBlueprints.indexOf(blueprint), false, false);
+    jobMenu.open(x, y, await blueprintTypeMenu(blueprint.itemID, blueprint.typeID, blueprint.facilityID));
+  }
+  /**
+   * menusvc.GetMenuFromItemIDTypeID(blueprintID, blueprintTypeID, includeMarketDetails=True) (2281 to 2352) for a
+   * blueprint, and BlueprintEntry.GetMenu / JobEntry.GetMenu's Facility submenu (CelestialMenu of the facility).
+   */
+  async function blueprintTypeMenu(itemID: number | null, typeID: number, placeID: number | null): Promise<(ContextEntry | null)[]> {
     const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
     const entries: (ContextEntry | null)[] = [
-      { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: job.blueprintID }) },
+      { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: itemID ?? undefined }) },
       { label: menuWord("UI/Industry/ViewInIndustry", "View in Industry"), run: () => {
-        const blueprint = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
+        const blueprint = $industry.blueprints.find((row) => row.itemID === itemID);
         if (blueprint) chooseBlueprint(blueprint);
       } },
     ];
@@ -1313,21 +1338,14 @@
       entries.push({ label: menuWord("UI/Inventory/ItemActions/FindPersonalAssets", "Find Personal Assets"),
         run: () => findInPersonalAssets(assetSearchTextForType(industryWord("UI/Inventory/AssetSearch/KeywordTypeExact"), typeName(typeID))) });
     }
-    const placeID = job.facilityID;
+    if (placeID === null) return entries;
     const route = celestialRouteEntries(placeID, isWaypointPlace(placeID) || isPlayerItemID(placeID), facilityOrigin, $routeWaypoints);
     const facilityMenu: ContextEntry[] = [];
     if (route.setDestination) facilityMenu.push({ label: menuWord("UI/Inflight/SetDestination", "Set Destination"), run: () => flow.setDestination(placeID) });
     if (route.addWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/AddWaypoint", "Add Waypoint"), run: () => flow.addWaypoint(placeID) });
     else if (route.removeWaypoint) facilityMenu.push({ label: menuWord("UI/Inflight/RemoveWaypoint", "Remove Waypoint"), run: () => flow.clearWaypoints(placeID) });
     entries.push({ label: menuWord("UI/Industry/Facility", "Facility"), sub: facilityMenu });
-    if (sessionHasRole($station.online?.role, ROLE_GML)) {
-      entries.push(null,
-        { label: "GM: Complete Job", run: () => void run(() => flow.deliverIndustryJob(job.jobID)) },
-        { label: "GM: Cancel Job", run: () => void run(() => flow.cancelIndustryJob(job.jobID)) },
-        null,
-        { label: `jobID: ${job.jobID}`, run: () => { void navigator.clipboard?.writeText(String(job.jobID)).catch(() => {}); } });
-    }
-    jobMenu.open(x, y, entries);
+    return entries;
   }
   /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
   function jobsKeydown(event: KeyboardEvent): void {
@@ -2986,7 +3004,7 @@
                  button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
             {@const picked = startingBlueprint?.itemID != null && selectedBlueprintIDs.has(startingBlueprint.itemID) ? selectedBlueprintIDs.has(b.itemID!) : inView}
-            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
+            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={picked} data-blueprint-selected={picked || undefined} data-blueprint-row={b.itemID} onclick={(event) => selectBlueprintAt(shownBlueprints.indexOf(b), event.ctrlKey, event.shiftKey)} oncontextmenu={(event) => void openBlueprintMenu(event, b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name"><BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
