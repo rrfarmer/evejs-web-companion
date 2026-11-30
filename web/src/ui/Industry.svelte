@@ -500,6 +500,28 @@
    * something is wanting for the asking (no place the page has, an invention with several to choose of), the form
    * waits for the pilot.
    */
+  /**
+   * BrowserBlueprints.OnScrollSelectionChange / SelectActivity (606 to 627): a row selected - clicked, or moved to by Up /
+   * Down - shows its blueprint at once (industryWnd._OnBlueprintSelected: nothing where that blueprint is already shown).
+   * Not here: a row in use (its job's view), Shift-Down's last row, Left / Right and the numbers typed.
+   */
+  function selectBlueprint(blueprint: IndustryBlueprintRow): void {
+    if (blueprint.jobID !== null || busy) return;
+    if (startingBlueprint?.itemID === blueprint.itemID && chosenActivity !== null) return;
+    startJobFor(blueprint);
+    if (!cannotAsk) askToConfirm();
+  }
+  function blueprintsKeydown(event: KeyboardEvent): void {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const rows = shownBlueprints;
+    if (!rows.length) return;
+    event.preventDefault();
+    const at = rows.findIndex((row) => row.itemID === startingBlueprint?.itemID);
+    const next = at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)));
+    const row = rows[next]!;
+    selectBlueprint(row);
+    (event.currentTarget as HTMLElement).querySelector(`[data-blueprint-row="${row.itemID}"]`)?.scrollIntoView({ block: "nearest" });
+  }
   function chooseBlueprint(blueprint: IndustryBlueprintRow): void {
     if (viewCollapsed) setViewCollapsed(false);
     startJobFor(blueprint);
@@ -2821,7 +2843,7 @@
       <input type="search" aria-label="Filter blueprints" placeholder="Filter" bind:value={bpFilter} />
     </div>
     {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}
-    <div class="ind-scroll">
+    <div class="ind-scroll" tabindex="0" role="grid" onkeydown={blueprintsKeydown}>
       <table>
         <thead><tr>
           <th>{industryWord("UI/Industry/Blueprint") || "Blueprint"}</th>
@@ -2840,7 +2862,7 @@
             <!-- BrowserBlueprints.OnActivitySelected: the view's blueprint row selected, and in it the view's activity's
                  button selected (ActivityButtonIcon: the icon in colorSelected, the activity's colour). -->
             {@const inView = chosenActivity !== null && startingBlueprint?.itemID === b.itemID}
-            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={inView} data-blueprint-row={b.itemID} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
+            <tr class={b.jobID !== null ? "ind-busy" : ""} class:selected={inView} data-blueprint-row={b.itemID} onclick={() => selectBlueprint(b)} ondblclick={() => { if (b.jobID === null) chooseBlueprint(b); }}>
               <td><span class="ind-bp-name"><BlueprintIcon typeID={b.typeID} name={typeName(b.typeID)} style={blueprintStyle(b.typeID, b.original)} />{typeName(b.typeID)}</span></td>
               <td><span class="ind-gauge" title={`${b.materialEfficiency}`}><span style={`width: ${b.materialEfficiency * 10}%`}></span></span> {b.materialEfficiency}</td>
               <td><span class="ind-gauge" title={`${b.timeEfficiency}`}><span style={`width: ${b.timeEfficiency * 5}%`}></span></span> {b.timeEfficiency}</td>
