@@ -1248,7 +1248,27 @@
     { kind: "formula", value: 5, label: "UI/Industry/ReactionFormulas", own: "Reaction Formulas" },
   ];
   let bpKind = $state<BpKind>("all");
+  /**
+   * The filter field (browserBlueprints.py 100 to 101: a QuickFilterEdit, maxLength 64). quickFilter.py: the hint
+   * UI/Common/Search, a clear button hinted UI/Calendar/Hints/Clear, and the list re-filtered 0.4 s after the first key
+   * (SetQuickFilterInput / _SetQuickFilterInput), at once on Return or when the field loses focus (RegisterInput), and
+   * only when the text has changed (DoReload's lastStrFilter).
+   */
   let bpFilter = $state("");
+  let bpFilterInput = $state("");
+  let bpFilterTimer: ReturnType<typeof setTimeout> | null = null;
+  function applyBpFilter(): void {
+    if (bpFilter !== bpFilterInput) bpFilter = bpFilterInput;
+  }
+  function typeBpFilter(event: Event): void {
+    bpFilterInput = (event.currentTarget as HTMLInputElement).value;
+    if (bpFilterTimer !== null) return;
+    bpFilterTimer = setTimeout(() => { bpFilterTimer = null; applyBpFilter(); }, 400);
+  }
+  function clearBpFilter(): void {
+    bpFilterInput = "";
+    applyBpFilter();
+  }
   /**
    * The category / group combo (UpdateCategoryGroupCombo 406 to 416, GetGroupsByCategories 418 to 437): All Groups,
    * then each category of the listed blueprints' products (the blueprint itself where it makes nothing) with its groups
@@ -2847,7 +2867,7 @@
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
   onMount(() => { if (retail) flow.requestWords(VIEW_WORDS); });
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
-    "UI/Industry/AncientRelics", "UI/Industry/ReactionFormulas", "UI/Industry/AllGroups",
+    "UI/Industry/AncientRelics", "UI/Industry/ReactionFormulas", "UI/Industry/AllGroups", "UI/Common/Search", "UI/Calendar/Hints/Clear",
     "UI/Industry/ShowBlueprintsInUse", "UI/Industry/ShowAvailableOnly", "UI/Industry/ShowBlueprintCounter", "UI/Industry/NumShowingBpInLocation",
     "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation", "UI/Industry/AllInventoryLocations",
     "UI/Industry/OtherLocations", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/NonFacilityLocationsNumberOfBlueprints",
@@ -3517,7 +3537,11 @@
       <select data-blueprint-group-combo value={bpGroupShown} onchange={chooseBpGroup}>
         {#each bpGroupOptions as o (o.value)}<option value={o.value}>{o.indent ? "\u00a0\u00a0\u00a0" : ""}{o.label}</option>{/each}
       </select>
-      <input type="search" aria-label="Filter blueprints" placeholder="Filter" maxlength="64" bind:value={bpFilter} />
+      <span class="ind-quick-filter" data-blueprint-filter>
+        <input type="text" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={bpFilterInput}
+          oninput={typeBpFilter} onblur={applyBpFilter} onkeydown={(event) => { if (event.key === "Enter") applyBpFilter(); }} />
+        {#if bpFilterInput}<button type="button" class="ind-quick-filter-clear" data-blueprint-filter-clear title={industryWord("UI/Calendar/Hints/Clear") || "Clear"} onclick={clearBpFilter}>×</button>{/if}
+      </span>
       {@render viewModeButtons()}
     </div>
     {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}

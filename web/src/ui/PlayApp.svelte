@@ -6099,6 +6099,11 @@
   .fly-windows :global(.ind-fac-top) { display: flex; gap: 4px; margin-bottom: 4px; }
   .fly-windows :global(.ind-fac-top select) { width: 140px; font-size: 12px; padding: 2px 4px; }
   .fly-windows :global(.ind-fac-top input) { margin-left: auto; width: 160px; font-size: 12px; padding: 2px 6px; }
+  /* The blueprint list's QuickFilterEdit (width 144) and its clear button. */
+  .fly-windows :global(.ind-quick-filter) { margin-left: auto; position: relative; display: inline-flex; align-items: center; }
+  .fly-windows :global(.ind-quick-filter input) { margin-left: 0; width: 144px; padding-right: 18px; }
+  .fly-windows :global(.ind-quick-filter-clear) { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); min-height: 0; padding: 0 3px; border: 0; background: none; color: rgba(255,255,255,0.6); font-size: 12px; line-height: 1; cursor: pointer; }
+  .fly-windows :global(.ind-quick-filter-clear:hover) { color: #fff; }
   /* BrowserBlueprints' cog (UtilMenu, 20 wide, the icon 16) and the counter under the list (TextDetail, padTop 8): the
      location's count at the left, the total at the right. */
   .fly-windows :global(.ind-bp-cog) { width: 20px; height: 20px; padding: 2px; border: 0; background: none; cursor: pointer; flex: none; }
