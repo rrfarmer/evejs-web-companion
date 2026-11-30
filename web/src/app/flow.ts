@@ -3389,6 +3389,8 @@ export interface AppFlow {
   askClientDialog(dialog: string, fallback: string, suppressYes?: boolean): Promise<boolean>;
   /** A solar system's security status from the route graph, null until the graph is read (asked for then). */
   systemSecurity(solarSystemID: number): number | null;
+  /** A solar system's region from the route graph (its constellation's parent), null until the graph is read (asked for then). */
+  systemRegion(solarSystemID: number): number | null;
   structureInfo(structureID: number, refresh?: boolean): Promise<{ readonly solarSystemID: number | null; readonly typeID: number | null; readonly ownerID: number | null } | null>;
   /**
    * InBayDroneDamageTracker.FetchInBayDroneDamageToServer: the bay drones' layers (dogmaLM.GetLayerDamageValuesByItems),
@@ -43844,6 +43846,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     systemSecurity(solarSystemID: number): number | null {
       if (!routeGraph) { void loadRouteGraph().catch(() => null); return null; }
       return routeGraph.security(solarSystemID) ?? null;
+    },
+    systemRegion(solarSystemID: number): number | null {
+      if (!routeGraph) { void loadRouteGraph().catch(() => null); return null; }
+      return routeGraph.parentOf?.(routeGraph.parentOf?.(solarSystemID) ?? 0) ?? null;
     },
     async askClientDialog(dialog: string, fallback: string, suppressYes = false) {
       await wordsNow([`dialog:${dialog}/title`, `dialog:${dialog}/body`]).catch(() => {});

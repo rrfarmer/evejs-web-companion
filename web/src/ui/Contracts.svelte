@@ -1431,6 +1431,31 @@
     }
     return lines;
   }
+  /**
+   * ContractEntrySearch.GetLocationText (contractentry.py 515 to 523): the start system's security dot
+   * (contracts.GetSystemSecurityDot: a bullet in get_security_status_color of the system's status) and its name, a red
+   * ' <!> ' after a structure's (not a station's) start, and where the contract starts in another region than the
+   * pilot's that region's name in red on a second line. The Jumps cell (Load 476 to 487) says NoGateToGateRoute upper-case
+   * in red past NUMJUMPS_UNREACHABLE.
+   */
+  $effect(() => {
+    const systems = new Set<number>(), regions = new Set<number>();
+    for (const entry of searchFound?.entries ?? []) {
+      if (entry.contract.startSolarSystemID) systems.add(entry.contract.startSolarSystemID);
+      if (entry.contract.startRegionID) regions.add(entry.contract.startRegionID);
+    }
+    if (systems.size) flow.requestSystemSecurity([...systems]);
+    if (regions.size) flow.requestNames([...regions].map((id) => ({ kind: "evelocation" as const, id })));
+  });
+  function searchLocation(entry: ContractSearchEntry): { dot: string | null; name: string; structure: boolean; region: string | null } {
+    const c = entry.contract;
+    const level = $names.systemSecurity?.[c.startSolarSystemID];
+    const hereRegion = hereSystem !== null ? flow.systemRegion(hereSystem) : null;
+    const region = c.startRegionID && c.startRegionID !== hereRegion
+      ? resolvedName($names.resolved, "evelocation", c.startRegionID, "") || null : null;
+    return { dot: typeof level === "number" ? securityStatusColor(level) : null, name: systemName(c.startSolarSystemID),
+      structure: !!c.startStationID && !(c.startStationID >= 60_000_000 && c.startStationID < 64_000_000), region };
+  }
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY, typeID = item.typeID;
@@ -2912,15 +2937,15 @@
                       <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
                       <td class="r">{formatIsk(entry.contract.collateral)}</td><td class="r">{routeLength(entry.contract)?.text ?? "—"}</td>
                     {:else if searchedAuction}
-                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
                       <td class="r" data-contract-current-bid>{iskWithDescription(String(currentBid(entry)))}</td>
                       <td class="r" data-contract-buyout>{Number(entry.contract.collateral ?? 0) > 0 ? iskWithDescription(String(entry.contract.collateral)) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)")}</td>
                       <td class="r" data-contract-bids>{entry.numBids}</td>
                     {:else}
-                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
                       <td class="r">{formatIsk(entry.contract.price)}</td>
                     {/if}
-                    <td class="r">{jumpsAway(entry.contract)?.text ?? "—"}</td>
+                    <td class="r" style:color={jumpsAway(entry.contract)?.unreachable ? "#ff6666" : null}>{jumpsAway(entry.contract)?.text ?? "—"}</td>
                     <td>{timeLeft(entry.contract.dateExpired)}</td>
                     <td>{entry.contract.forCorp ? ownerName(entry.contract.issuerCorpID) : personName(entry.contract.issuerID)}</td>
                     <td>{dateText(entry.contract.dateIssued)}</td>
