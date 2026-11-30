@@ -1677,20 +1677,29 @@
   $effect(() => { flow.requestWords(SEARCH_TIP_WORDS); });
   let searchTip = $state<{ entry: ContractSearchEntry; x: number; y: number } | null>(null);
   const isStationID = (id: number) => id >= 60_000_000 && id < 64_000_000;
-  function searchTipLines(entry: ContractSearchEntry): { text: string; bold?: boolean; indent?: boolean; red?: boolean }[] {
+  // A line's parts: PrivateProperty is '<font size=10 color=red> ...</font>', NoGateToGateRoute (upper case) 0xffff6666.
+  type TipPart = { text: string; color?: string; small?: boolean };
+  function searchTipLines(entry: ContractSearchEntry): { text: string; bold?: boolean; indent?: boolean; parts?: TipPart[] }[] {
     const c = entry.contract;
     const label = searchLabel(entry);
     const jumps = searchJumps(c);
-    const jumpsInfo = jumps === undefined ? "?" : jumps === Infinity ? (listWord("UI/Generic/NoGateToGateRoute", "No route")).toUpperCase() : jumps;
-    const priv = listWord("UI/Contracts/ContractEntry/PrivateProperty", "Private property");
-    let where = titleWord("UI/Contracts/ContractEntry/ContractLocation", { location: c.startSolarSystemID, numJumpsInfo: jumpsInfo }) || `Location: ${systemName(c.startSolarSystemID)} (${jumpsInfo} jumps)`;
-    if (c.startStationID && !isStationID(c.startStationID)) where += ` ${priv}`;
-    const lines: { text: string; bold?: boolean; indent?: boolean; red?: boolean }[] = [
+    const noRoute = jumps === Infinity ? listWord("UI/Generic/NoGateToGateRoute", "No route").toUpperCase() : null;
+    const jumpsInfo = jumps === undefined ? "?" : noRoute ?? jumps;
+    const priv: TipPart = { text: ` ${listWord("UI/Contracts/ContractEntry/PrivateProperty", "Private property")}`, color: "#ff0000", small: true };
+    const where = titleWord("UI/Contracts/ContractEntry/ContractLocation", { location: c.startSolarSystemID, numJumpsInfo: jumpsInfo }) || `Location: ${systemName(c.startSolarSystemID)} (${jumpsInfo} jumps)`;
+    const whereParts: TipPart[] = noRoute && where.includes(noRoute)
+      ? [{ text: where.slice(0, where.indexOf(noRoute)) }, { text: noRoute, color: "#ff6666" }, { text: where.slice(where.indexOf(noRoute) + noRoute.length) }]
+      : [{ text: where }];
+    if (c.startStationID && !isStationID(c.startStationID)) whereParts.push(priv);
+    const lines: { text: string; bold?: boolean; indent?: boolean; parts?: TipPart[] }[] = [
       { text: label, bold: true },
       { text: titleWord("UI/Contracts/ContractEntry/ContractTypeWithType", { contractType: clientTypeText(c.type) }) || `Contract Type: ${clientTypeText(c.type)}` },
-      { text: where },
+      { text: where, parts: whereParts },
     ];
-    if (c.type === 3 && c.endStationID && !isStationID(c.endStationID)) lines.push({ text: `${listWord("UI/Contracts/ContractEntry/DropOffStation", "Drop-off Station")} ${priv}` });
+    if (c.type === 3 && c.endStationID && !isStationID(c.endStationID)) {
+      const drop = listWord("UI/Contracts/ContractEntry/DropOffStation", "Drop-off Station");
+      lines.push({ text: drop, parts: [{ text: drop }, priv] });
+    }
     const issuer = ownerName(c.forCorp ? c.issuerCorpID : c.issuerID);
     lines.push({ text: titleWord("UI/Contracts/ContractEntry/IssuerWithName", { issuerName: issuer }) || `Issuer: ${issuer}` });
     if (c.title) lines.push({ text: titleWord("UI/Contracts/ContractEntry/IssuerDescriptionWithDescription", { description: c.title }) || `Description: ${c.title}` });
@@ -3442,7 +3451,7 @@
         {#if searchTip}
           {@const tip = searchTip}
           <div data-contract-search-tip role="tooltip" style="position: fixed; left: {tip.x + 14}px; top: {tip.y + 14}px; z-index: 60; width: 250px; padding: 6px 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15); font-size: 12px; pointer-events: none">
-            {#each searchTipLines(tip.entry) as line, i (i)}<div style="font-weight: {line.bold ? 'bold' : 'normal'}; padding-left: {line.indent ? 10 : 0}px; color: {line.bold ? '#ffa600' : 'inherit'}">{line.text}</div>{/each}
+            {#each searchTipLines(tip.entry) as line, i (i)}<div style="font-weight: {line.bold ? 'bold' : 'normal'}; padding-left: {line.indent ? 10 : 0}px; color: {line.bold ? '#ffa600' : 'inherit'}">{#if line.parts}{#each line.parts as part, pi (pi)}<span style:color={part.color} style:font-size={part.small ? "10px" : undefined}>{part.text}</span>{/each}{:else}{line.text}{/if}</div>{/each}
           </div>
         {/if}
         {#if searchNumPages > 1}
