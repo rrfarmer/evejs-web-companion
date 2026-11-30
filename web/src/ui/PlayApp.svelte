@@ -6090,6 +6090,9 @@
   .fly-windows :global(.ind-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;
     text-transform: uppercase; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
   .fly-windows :global(.ind-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.85); }
+  /* Tab.Blink: the activity indicator marked new (5 s) and the label's glow waved 0 to 1 three times over 1 s each. */
+  .fly-windows :global(.ind-tabs button.ind-tab-blink) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.5); animation: -global-ind-tab-glow 1s ease-in-out 3; }
+  @keyframes -global-ind-tab-glow { 0%, 100% { text-shadow: none; } 50% { text-shadow: 0 0 6px rgba(255, 255, 255, 0.9); } }
   .fly-windows :global(.ind-layout.retail[data-tab="blueprints"] > section:is(.ind-jobs, .ind-facilities)),
   .fly-windows :global(.ind-layout.retail[data-tab="facilities"] > section:is(.ind-jobs, .ind-blueprints)),
   .fly-windows :global(.ind-layout.retail[data-tab="jobs"] > section:is(.ind-blueprints, .ind-facilities)),

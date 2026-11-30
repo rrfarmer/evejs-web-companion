@@ -996,6 +996,47 @@
   /** The play page's windows (PlayApp's "retailChrome"): the browsers under the client's tabs (industryWnd.Industry). */
   const retail = getContext("retailChrome") === true;
   let browserTab = $state<"blueprints" | "facilities" | "jobs" | "research">("blueprints");
+  /**
+   * industryWnd.py 85 to 90: the browsers' TabGroup (groupID IndustryWindowBrowsers) - its selected tab kept in
+   * settings.user.tabgroups and selected again when the window opens (TabGroup.AutoSelect), each tab hinted
+   * (UI/Industry/TabBlueprints, TabFacilities, TabJobs, UI/Journal/JournalWindow/Agents/ResearchHint).
+   * OnIndustryJobClient 454 to 456: a job installed or ready while another tab is selected blinks the Jobs tab
+   * (Tab.Blink: the activity indicator marked new for 5 s, the label's glow waved three times over 1 s each).
+   */
+  const browserTabKey = $derived(`evejs.user.${$identity.accountID ?? 0}.tabgroups.IndustryWindowBrowsers`);
+  let browserTabRead = "";
+  $effect(() => {
+    const key = browserTabKey;
+    if (browserTabRead === key) return;
+    browserTabRead = key;
+    let kept: string | null = null;
+    try { kept = localStorage.getItem(key); } catch { /* the first tab */ }
+    const tab = INDUSTRY_TABS.find((t) => t.id === kept);
+    if (tab) browserTab = tab.id;
+  });
+  function chooseBrowserTab(id: "blueprints" | "facilities" | "jobs" | "research"): void {
+    browserTab = id;
+    if (id === "jobs") jobsTabBlink = 0;
+    try { localStorage.setItem(browserTabKey, id); } catch { /* kept for the window */ }
+  }
+  let jobsTabBlink = $state(0);
+  let jobsTabBlinkTimer: ReturnType<typeof setTimeout> | null = null;
+  const blinkJobStatus = new Map<number, string>();
+  let blinkJobsSeen = false;
+  $effect(() => {
+    const jobs = $industry.jobs;
+    let blink = false;
+    for (const job of jobs) {
+      const before = blinkJobStatus.get(job.jobID);
+      if (blinkJobsSeen && before !== job.status && (job.status === "running" || job.status === "ready")) blink = true;
+      blinkJobStatus.set(job.jobID, job.status);
+    }
+    if (jobs.length) blinkJobsSeen = true;
+    if (!blink || untrack(() => browserTab) === "jobs") return;
+    jobsTabBlink = untrack(() => jobsTabBlink) + 1;
+    if (jobsTabBlinkTimer !== null) clearTimeout(jobsTabBlinkTimer);
+    jobsTabBlinkTimer = setTimeout(() => { jobsTabBlinkTimer = null; jobsTabBlink = 0; }, 5000);
+  });
   // industryWnd ExpandView / CollapseView (255 to 288): expandViewBtn (Neocom/arrowDown.png, 7 px in 16, at the body's top
   // right, turned up while the view shows) hides the top - the job's view and its strip - or shows it, kept as
   // settings.user.ui industryWndIsViewCollapsed; a blueprint shown from outside (OpenOrShowBlueprint) or by a double-click
@@ -1057,12 +1098,13 @@
     viewCollapsed = collapsed;
     try { localStorage.setItem(viewCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
   }
-  const INDUSTRY_TABS: readonly { id: "blueprints" | "facilities" | "jobs" | "research"; label: string; own: string }[] = [
-    { id: "blueprints", label: "UI/Industry/Blueprints", own: "Blueprints" },
-    { id: "facilities", label: "UI/Industry/Facilities", own: "Facilities" },
-    { id: "jobs", label: "UI/Industry/Jobs", own: "Jobs" },
-    { id: "research", label: "UI/Journal/JournalWindow/Agents/Research", own: "Research" },
+  const INDUSTRY_TABS: readonly { id: "blueprints" | "facilities" | "jobs" | "research"; label: string; own: string; hint: string }[] = [
+    { id: "blueprints", label: "UI/Industry/Blueprints", own: "Blueprints", hint: "UI/Industry/TabBlueprints" },
+    { id: "facilities", label: "UI/Industry/Facilities", own: "Facilities", hint: "UI/Industry/TabFacilities" },
+    { id: "jobs", label: "UI/Industry/Jobs", own: "Jobs", hint: "UI/Industry/TabJobs" },
+    { id: "research", label: "UI/Journal/JournalWindow/Agents/Research", own: "Research", hint: "UI/Journal/JournalWindow/Agents/ResearchHint" },
   ];
+  onMount(() => { if (retail) flow.requestWords(INDUSTRY_TABS.map((t) => t.hint)); });
   /**
    * BrowserFacilities on the play page (browserFacilities.py, facilityEntry.py): its top row - the Owner combo (All
    * Facilities, Public Facilities, Corp-Owned: a facility owned by the pilot's corporation or not), the Activity
@@ -3329,7 +3371,9 @@
     {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label="" onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
     <nav class="ind-tabs">
       {#each INDUSTRY_TABS as t (t.id)}
-        <button type="button" class:active={browserTab === t.id} data-ui-pointer={INDUSTRY_TAB_POINTERS[t.id]} onclick={() => (browserTab = t.id)}>{industryWord(t.label) || t.own}</button>
+        {#key t.id === "jobs" ? jobsTabBlink : 0}
+        <button type="button" class:active={browserTab === t.id} class:ind-tab-blink={t.id === "jobs" && jobsTabBlink > 0 && browserTab !== "jobs"} data-industry-tab={t.id} title={industryWord(t.hint) || undefined} data-ui-pointer={INDUSTRY_TAB_POINTERS[t.id]} onclick={() => chooseBrowserTab(t.id)}>{industryWord(t.label) || t.own}</button>
+        {/key}
       {/each}
     </nav>
     {#if browserTab === "research"}<IndustryResearch {store} {flow} {showAgents} />{/if}
