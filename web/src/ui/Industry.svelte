@@ -13,6 +13,7 @@
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { noticeBoard } from "./notices.ts";
   import { installTarget } from "../app/industryInstallTarget.ts";
   import { INDUSTRY_ACTIVITY_POINTERS, INDUSTRY_LOCATION_POINTERS, INDUSTRY_TAB_POINTERS } from "../play/uiPointer.ts";
   import {
@@ -606,7 +607,46 @@
     rePreview();
   }
   $effect(() => { void startingBlueprint; void chosenActivity; runsBlank = false; perCopyBlank = false; });
+  /**
+   * Scroll.Copy (Ctrl+C on a scroll): the selected rows, else all, each its decoClass.GetCopyData line - tabs between the
+   * columns, tags stripped - one per line, to the clipboard, then UI/Common/EntriesCopied with the count.
+   * BlueprintEntry.GetCopyData: the label, material and time efficiency, runs remaining (-1 for an original), the jumps
+   * and the facility where the facility column shows, the group. JobEntry.GetCopyData: the state label, the runs, the
+   * activity, the blueprint, the jumps, the security, the facility, the output location, the start and end dates.
+   */
+  function copyRows(lines: readonly string[]): void {
+    if (!lines.length) return;
+    void navigator.clipboard?.writeText(lines.map((line) => plainText(line)).join("\n")).catch(() => {});
+    const count = lines.length;
+    noticeBoard.post({ kind: "info", title: plainText(summaryWord("UI/Common/EntriesCopied", { numEntries: count }, `${count} entries copied`)) });
+  }
+  function blueprintCopyLine(b: IndustryBlueprintRow): string {
+    const product = $industry.definitions[b.typeID]?.productTypeID;
+    const cols: (string | number)[] = [typeName(b.typeID), b.materialEfficiency, b.timeEfficiency, b.original ? -1 : b.runs];
+    if (bpFacility === null) cols.push("", b.facilityID !== null ? facilityName(b.facilityID) : "");
+    cols.push(product ? resolvedName($names.resolved, "typeGroup", product, "") : "");
+    return cols.join("\t");
+  }
+  function jobCopyLine(job: IndustryJobRow): string {
+    const act = CLIENT_ACTIVITIES.find((a) => a.id === job.activity);
+    const sec = securityBySystem.get(job.solarSystemID);
+    const jumps = job.solarSystemID === facilityOrigin ? 0 : jobSystems?.get(job.solarSystemID)?.jumps;
+    return [
+      isActiveJob(job.status) ? jobTimeText(job) : jobOutcomeText(job), job.runs, act ? (industryWord(act.label) || ACTIVITY_LABELS[act.id]) : "",
+      typeName(job.blueprintTypeID), jumps ?? "", sec !== undefined ? shownSecurity(sec).toFixed(1) : "", facilityName(job.facilityID),
+      jobOutputName(job), jobDateText(job.startDate), jobDateText(job.endDate),
+    ].join("\t");
+  }
+  function isCopyKey(event: KeyboardEvent): boolean {
+    return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "c";
+  }
   function blueprintsKeydown(event: KeyboardEvent): void {
+    if (isCopyKey(event)) {
+      event.preventDefault();
+      const picked = shownBlueprints.filter((b) => b.itemID !== null && selectedBlueprintIDs.has(b.itemID));
+      copyRows((picked.length ? picked : shownBlueprints).map(blueprintCopyLine));
+      return;
+    }
     if ((/^[0-9]$/.test(event.key) || event.key === "Backspace") && startingBlueprint && chosenActivity && startingBlueprint.jobID === null) {
       event.preventDefault();
       typeRuns(event.key);
@@ -1534,6 +1574,12 @@
   let facilityHomeStationID = $state<number | null>(null);
   /** The scroll's Confirm (Enter): DeliverJobs of the selected rows. */
   function jobsKeydown(event: KeyboardEvent): void {
+    if (isCopyKey(event)) {
+      event.preventDefault();
+      const picked = shownJobs.filter((job) => selectedJobIDs.has(job.jobID));
+      copyRows((picked.length ? picked : shownJobs).map(jobCopyLine));
+      return;
+    }
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       // Scroll.BrowseNodes (1827 to 1857): from the selection - Shift grows or shrinks it from the end away from the
       // anchor, else one past its last row (first going up) - and ActivateIdx selects there with the keys held.
@@ -1581,7 +1627,7 @@
     return `${d.getUTCFullYear()}.${p(d.getUTCMonth() + 1)}.${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
   }
   const JOB_WORDS = ["UI/Industry/StatusAllActiveJobs", "UI/Industry/StatusInProgress", "UI/Industry/StatusReady",
-    "UI/Industry/StatusHalted", "UI/Industry/StatusHistory", "UI/Industry/InstalledByMe", "UI/Generic/Status",
+    "UI/Industry/StatusHalted", "UI/Industry/StatusHistory", "UI/Industry/InstalledByMe", "UI/Generic/Status", "UI/Common/EntriesCopied",
     "UI/Industry/JobRuns", "UI/Industry/Activity", "UI/Industry/OutputLocation", "UI/Industry/Hangar", "UI/Inventory/UnnamedContainer",
     "UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate",
     "UI/Industry/NoJobsFound", "UI/Industry/Deliver", "UI/Industry/DeliverSelectedJobs", "UI/Industry/DeliverAllJobs",
