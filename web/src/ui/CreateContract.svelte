@@ -614,30 +614,41 @@
       const v = chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 1 });
       lines.push("- " + word(WORD.hintIskM3, `${fmtIsk(r / chosenVolume)} per m³ (${v} m³)`, { volume: v, numISK: fmtIsk(r / chosenVolume) }));
     }
-    if (routeWarning) lines.push("- " + routeWarning);
     return lines;
   });
   /**
    * UpdateCourierHint's last line, contracts.GetRouteSecurityWarning(start, end): with no autopilot path the end's
    * no-route words upper-cased; else RouteWillTakeYouThrough with the path's security classes other than the current
    * system's (GetSecurityClassText: NullSec, LowSec, HighSec, SafeSec, UnknownSystem otherwise) joined as
-   * FormatGenericList joins them (ListGenericDelimiter); nothing where there are none. Not here: their colours
-   * (0xffbb0000, 0xffbbbb00, 0xff00bb00, 0xff0000bb) and the server's modified security levels.
+   * FormatGenericList joins them (ListGenericDelimiter); nothing where there are none. Each class in its colour
+   * (<color=0xffbb0000> null, 0xffbbbb00 low, 0xff00bb00 high, 0xff0000bb safe; UnknownSystem none) and the no-route
+   * words in 0xffbb0000, as the hint's label draws them. Not here: the server's modified security levels.
    */
-  let routeWarning = $state("");
+  type HintPart = { readonly text: string; readonly color?: string };
+  let routeWarning = $state.raw<readonly HintPart[]>([]);
+  const CLASS_COLOURS: Readonly<Record<number, string>> = { 0: "#bb0000", 1: "#bbbb00", 2: "#00bb00", 3: "#0000bb" };
   $effect(() => {
     const end = endStation?.solarSystemID ?? null, start = startSystem;
-    routeWarning = "";
+    routeWarning = [];
     if (page !== 2 || type !== 3 || !end || !start) return;
     void flow.courierRouteSecurity(start, end).then((found) => {
       if (!found || endStation?.solarSystemID !== end || startSystem !== start) return;
-      if (found.noRoute) { routeWarning = word(found.noRoute, found.noRoute === "UI/Generic/Unreachable" ? "Unreachable" : "No gate-to-gate route").toUpperCase(); return; }
+      if (found.noRoute) { routeWarning = [{ text: word(found.noRoute, found.noRoute === "UI/Generic/Unreachable" ? "Unreachable" : "No gate-to-gate route").toUpperCase(), color: "#bb0000" }]; return; }
       if (!found.classes.length) return;
       const classText = (c: number) => c === 0 ? word("UI/Common/NullSec", "Null Sec") : c === 1 ? word("UI/Common/LowSec", "Low Sec") : c === 2 ? word("UI/Common/HighSec", "High Sec")
         : c === 3 ? word("UI/Common/SafeSec", "Safe Sec") : word("UI/Contracts/ContractsWindow/UnknownSystem", "Unknown");
       const delimiter = $words.templates[LIST_DELIMITER];
-      const list = found.classes.map(classText).join(typeof delimiter === "string" && delimiter !== "" ? delimiter : ", ");
-      routeWarning = word("UI/Contracts/ContractsService/RouteWillTakeYouThrough", `This route will take you through ${list} space`, { listOfSecurityRatings: list });
+      const joiner = typeof delimiter === "string" && delimiter !== "" ? plainText(delimiter) : ", ";
+      // The sentence worded around a stand-in for the list, which is then put back as its coloured class names.
+      const MARK = "\u0001";
+      const [before = "", after = ""] = word("UI/Contracts/ContractsService/RouteWillTakeYouThrough", `This route will take you through ${MARK} space`, { listOfSecurityRatings: MARK }).split(MARK);
+      const parts: HintPart[] = [{ text: before }];
+      found.classes.forEach((c, index) => {
+        if (index > 0) parts.push({ text: joiner });
+        parts.push(CLASS_COLOURS[c] ? { text: classText(c), color: CLASS_COLOURS[c] } : { text: classText(c) });
+      });
+      parts.push({ text: after });
+      routeWarning = parts;
     }).catch(() => {});
   });
   $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/RouteWillTakeYouThrough", "UI/Common/NullSec", "UI/Common/LowSec", "UI/Common/HighSec", "UI/Common/SafeSec",
@@ -1263,7 +1274,7 @@
       <label><span>{word(WORD.daysToComplete, "Days To Complete")}</span><input type="number" min="1" max="365" data-create-contract-field="duration" style="width: 60px" bind:value={duration} /></label>
       <label><span>{word(WORD.description, "Description (Optional)")}</span><input type="text" data-create-contract-field="description" style="width: 220px" bind:value={description} /></label>
       <hr />
-      <p class="cc-courier-hint" data-create-contract-courier-hint style="white-space: pre-line; font-size: 10px">{courierHint.join("\n")}</p>
+      <p class="cc-courier-hint" data-create-contract-courier-hint style="white-space: pre-line; font-size: 10px">{courierHint.join("\n")}{#if routeWarning.length}{courierHint.length ? "\n" : ""}- {#each routeWarning as part, index (index)}{#if part.color}<span style:color={part.color} data-create-contract-route-class>{part.text}</span>{:else}{part.text}{/if}{/each}{/if}</p>
     </div>
   {:else if page === 2 && (type === 1 || type === 2)}
     <div class="cc-form cc-options" data-create-contract-options>
