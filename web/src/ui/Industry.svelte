@@ -3621,7 +3621,10 @@
                       onkeydown={(event) => { if (event.key === "Enter") outcomeTip = null; }}><TypeIcon typeID={typeID} name={typeName(typeID)} />{typeName(typeID)}</button>
                   {/each}
                 {:else if outcome?.typeID != null}
-                  <span class="item"><span class="name"><TypeIcon typeID={outcome.typeID} name={typeName(outcome.typeID)} />{typeName(outcome.typeID)}</span><span data-outcome-quantity>{outcome.amount}</span></span>
+                  <!-- AddOutcomeRow: a MaterialIconAndLabel (UI_NORMAL) - GetMenu Buy This Type of the product's missing quantity (a
+                       product Material has none available: its whole quantity), then the type's menu. -->
+                  {@const outcomeTypeID = outcome.typeID}
+                  <span class="item" role="group" data-outcome-item={outcomeTypeID} oncontextmenu={(e) => { e.preventDefault(); void openTypeMenu(e, outcomeTypeID, outcomeQuantity); }}><span class="name"><TypeIcon typeID={outcome.typeID} name={typeName(outcome.typeID)} />{typeName(outcome.typeID)}</span><span data-outcome-quantity>{outcome.amount}</span></span>
                   <span class="gap8"></span>
                   <span class="price"><span class="grey">{industryWord("UI/Industry/TotalEstimatedPrice") || "Total Estimated Price"}</span><span data-outcome-price>{iskWithFractions((materialPrices?.get(outcome.typeID) ?? 0) * outcomeQuantity)}</span></span>
                   {#if !outcomeIsBlueprint && outcomeVolume?.typeID === outcome.typeID && outcomeVolume.volume !== null}
