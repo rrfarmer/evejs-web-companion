@@ -632,6 +632,12 @@
   function closePlayWindow(id: TabID, playSound = false): void {
     const close = () => {
       if (playSound) void playUiEvent("ui_object_close_play");
+      // industryWnd.CloseByUser (367 to 370): ind_windowClosed; Close (107 to 110): industrySvc.DisconnectJob of the shown
+      // job (flow.industryWindowClosed), which the play page did not send.
+      if (id === "industry" && wins.some((w) => w.id === "industry")) {
+        void playUiEvent("ind_windowClosed");
+        void session?.flow.industryWindowClosed();
+      }
       wins = closeWindow(wins, id);
     };
     const guard = closeGuards.get(id);
@@ -2392,6 +2398,8 @@
       return;
     }
     if (tab === "finder" || tab === "theatersOfWar") mapInFront = false;
+    // Window.ApplyAttributes 234 to 236: the window's soundOpen played as it is made - industryWnd's ind_windowOpened.
+    if (tab === "industry" && !wins.some((w) => w.id === "industry")) void playUiEvent("ind_windowOpened");
     wins = openFly(wins, tab);
     raiseApp(tab);
   }
