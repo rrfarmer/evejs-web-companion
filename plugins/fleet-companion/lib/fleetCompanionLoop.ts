@@ -2191,6 +2191,17 @@ export interface CompanionLadderMemory {
    */
   readonly rejoin: CompanionRejoin | null;
   /**
+   * Where the fight was when this pilot left it for repairs: the fleet-mates on
+   * its grid at that moment, in roster order (`fightMatesHere`). The rejoin warp
+   * (`decideRejoinCommander`) goes to the first of them still out there before
+   * it goes to the commander, because the commander need not be at the fight.
+   * Null when no flee or ordered repair took this pilot away from fleet-mates.
+   *
+   * Dropped on landing beside one of them, on being back with the commander, and
+   * one by one as the server says a mate is not there to warp to.
+   */
+  readonly fightMates: readonly number[] | null;
+  /**
    * The solar system a `destination` order is taking this pilot to, or null.
    *
    * ⚠ A LATCH, AND A LONGER-LIVED ONE THAN `areaJob`. A multi-jump trip outlasts
@@ -2529,6 +2540,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     followRangeIssuedM: null,
     followOrder: null,
     rejoin: null,
+    fightMates: null,
     destinationSystemID: null,
     destinationRoutedFor: null,
     stopHeardAtMs: null,
@@ -3233,6 +3245,9 @@ function decideCompanionStep(
     // Carried, and dropped the moment the commander is on this grid: the rejoin
     // has done its job, so its spent tries must not count against the next one.
     rejoin: memory.rejoin === null || COMBAT_POSITION_LADDER.commanderShip(obs) === null ? memory.rejoin : null,
+    // And the fight left behind, once the pilot is back with the commander --
+    // but not while the flee is still taking it away from that same grid.
+    fightMates: memory.flee === null && COMBAT_POSITION_LADDER.commanderShip(obs) !== null ? null : memory.fightMates,
     destinationSystemID: memory.destinationSystemID,
     destinationRoutedFor: memory.destinationRoutedFor,
     stopHeardAtMs: memory.stopHeardAtMs,
@@ -6769,8 +6784,10 @@ function decideFlee(
     // launched it.
     droneRotation: emptyCompanionDroneRotation(),
     droneRotationRole: null,
-    // A rejoin under way is over: the return leg after this flee starts its own.
+    // A rejoin under way is over: the return leg after this flee starts its own,
+    // and goes back to whoever is fighting here now.
     rejoin: null,
+    fightMates: fightMatesHere(obs),
   };
   return flyTheFlee(request, obs, started, latched, nowMs);
 }
@@ -6837,7 +6854,8 @@ function withRepairOrder(
   };
   // As a flee's latch does: the rotation and a rejoin under way end here, and
   // the leg recalls every drone before it warps.
-  return { ...cleared, flee: ordered, droneRotation: emptyCompanionDroneRotation(), droneRotationRole: null, rejoin: null };
+  return { ...cleared, flee: ordered, droneRotation: emptyCompanionDroneRotation(), droneRotationRole: null, rejoin: null,
+    fightMates: obs.docked === true ? memory.fightMates : fightMatesHere(obs) };
 }
 
 /**
@@ -9402,6 +9420,8 @@ function decideFollow(
 const REJOIN_PHASE = "Rejoining the fleet";
 /** The rejoin readout while the warp is out. */
 const REJOIN_WHY = "Rejoining the fleet: warping to the commander.";
+/** The rejoin readout while the warp back to a fleet-mate at the fight is out. */
+const REJOIN_MATE_WHY = "Going back to the fight: warping to a fleet-mate who is still there.";
 /**
  * Tries before the rejoin backs off: refusals, lost answers, warps that never
  * started and landings without the commander all count. The formation order's
@@ -9470,10 +9490,23 @@ const REJOIN_NOT_HERE_RECHECK_MS = 60_000;
  * operator's own number. Under the mark it goes anyway, and the trace says so
  * (`rejoin-under-mark`, with the tank, the mark and the repairer's state).
  *
- * ⚠ ONLY ON A POSITIVE READING DOES IT STAND DOWN FOR WHERE THE COMMANDER IS.
- * The roster says each member's system and station (`fleetCommanderWhereabouts`);
- * a commander docked, or in another system, is not warped to. When the roster
- * does not say, the warp is tried and the server's answer decides.
+ * ⚠ BACK TO THE FIGHT FIRST, THEN THE COMMANDER. A pilot that left a fight for
+ * repairs remembers the fleet-mates it left there (`fightMates`) and warps to the
+ * first of them still out there, skipping any on its own grid (a mate standing by
+ * outside the same station is not the fight). The commander need not be at the
+ * fight: one docked, or holding off-grid, while the rest of the fleet shoots
+ * would otherwise take the pilot away from it. Landing beside a mate ends that
+ * memory; from there the ladder does what it does on any grid -- fights what is
+ * here, or, when nothing is, comes back to this rung for the commander.
+ *
+ * ⚠ THE ROSTER NEVER STOPS THE WARP; THE SERVER DOES. It used to stand down for
+ * a commander the roster called docked or in another system. Seen live
+ * 2026-11-30 17:51-17:57: three repaired pilots read "The commander is docked,
+ * so there is nothing to warp to." for six minutes each while the commander
+ * fought at the site, never having docked since the fleet formed. The roster is
+ * only what each member last reported, so it is asked nothing here: the warp
+ * goes out, and a commander who really is docked or elsewhere is refused as
+ * "not here", which is waited out below at the cost of one call a minute.
  *
  * ⚠ BOUNDED LIKE THE FORMATION ORDER. One warp per landing: a warp the server
  * took is waited on until the ship is seen in warp (or `REJOIN_WARP_START_WAIT_TICKS`
@@ -9520,10 +9553,13 @@ function decideRejoinCommander(
   if (obs.hostileOnGrid === true && (obs.myDroneIDs ?? []).length > 0) {
     return null;
   }
-  const target = rejoinTarget(obs);
-  if (target.characterID === null) {
-    return target.why === null ? null : waiting("Standing by", target.why, memory);
+  memory = withFightMatesSettled(memory);
+  const target = rejoinTarget(obs, memory);
+  if (target === null) {
+    return null;
   }
+  const who = target.mate ? "a fleet-mate still at the fight" : "the commander";
+  const rejoinWhy = target.mate ? REJOIN_MATE_WHY : REJOIN_WHY;
   if (memory.fleeTripsSpent >= request.maxFleeAttempts) {
     return waiting("Standing by",
       "The commander is not on this grid, and this pilot has used all its flee round trips, so it is staying put.", memory);
@@ -9548,7 +9584,7 @@ function decideRejoinCommander(
   let previous = memory.rejoin?.characterID === characterID ? memory.rejoin : null;
   const place = commanderPlaceKey(obs, characterID);
   const backOff = (rejoin: CompanionRejoin): CompanionDecision => waiting("Standing by",
-    `Cannot warp to the commander: ${rejoin.reason ?? "the warp did not work"}. Trying again shortly.`,
+    `Cannot warp to ${who}: ${rejoin.reason ?? "the warp did not work"}. Trying again shortly.`,
     { ...memory, rejoin: { ...rejoin, cooldown: COMPANION_RETRY_BACKOFF_TICKS } });
 
   // The server said the commander is not here: nothing is sent until the roster
@@ -9574,8 +9610,8 @@ function decideRejoinCommander(
     const givenUp = previous.tries >= MAX_COMPANION_REJOIN_TRIES;
     if (previous.cooldown > 1) {
       return waiting(givenUp ? "Standing by" : REJOIN_PHASE, givenUp
-        ? `Cannot warp to the commander: ${previous.reason ?? "the warp did not work"}. Trying again shortly.`
-        : "The warp to the commander got no answer. Sending it again in a moment.",
+        ? `Cannot warp to ${who}: ${previous.reason ?? "the warp did not work"}. Trying again shortly.`
+        : `The warp to ${who} got no answer. Sending it again in a moment.`,
       { ...memory, rejoin: { ...previous, cooldown: previous.cooldown - 1 } });
     }
     // The wait is over: a back-off starts the tries over, a resend keeps them.
@@ -9586,7 +9622,7 @@ function decideRejoinCommander(
   } else if (previous !== null && previous.deferrals >= MAX_COMPANION_SESSION_DEFERRALS) {
     return backOff({ ...previous, reason: "a session change kept blocking it" });
   } else if (previous?.deferralWait) {
-    return waiting(REJOIN_PHASE, "Waiting for the session change to clear before warping to the commander.", {
+    return waiting(REJOIN_PHASE, `Waiting for the session change to clear before warping to ${who}.`, {
       ...memory, rejoin: { ...previous, deferralWait: false },
     });
   } else if (previous !== null && previous.status === "uncertain") {
@@ -9597,7 +9633,7 @@ function decideRejoinCommander(
     if (lost.tries >= MAX_COMPANION_REJOIN_TRIES) {
       return backOff(lost);
     }
-    return waiting(REJOIN_PHASE, "The warp to the commander got no answer. Sending it again in a moment.", {
+    return waiting(REJOIN_PHASE, `The warp to ${who} got no answer. Sending it again in a moment.`, {
       ...memory, rejoin: { ...lost, cooldown: COMPANION_RESEND_WAIT_TICKS },
     });
   } else if (previous !== null && previous.status === "refused") {
@@ -9608,7 +9644,7 @@ function decideRejoinCommander(
     // Taken (or still pending), and not yet seen in warp: the ship is aligning.
     // ONE WARP PER LANDING, so nothing is sent until it is seen or the wait ends.
     if (previous.waited + 1 < REJOIN_WARP_START_WAIT_TICKS) {
-      return waiting(REJOIN_PHASE, REJOIN_WHY, { ...memory, rejoin: { ...previous, waited: previous.waited + 1 } });
+      return waiting(REJOIN_PHASE, rejoinWhy, { ...memory, rejoin: { ...previous, waited: previous.waited + 1 } });
     }
     previous = { ...previous, tries: previous.tries + 1, reason: "the warp never started" };
     if (previous.tries >= MAX_COMPANION_REJOIN_TRIES) {
@@ -9623,7 +9659,7 @@ function decideRejoinCommander(
   const warp: CompanionDecision = {
     action: { kind: "warpToFleetMember", characterID },
     phase: REJOIN_PHASE,
-    why: REJOIN_WHY,
+    why: rejoinWhy,
     memory: { ...memory, rejoin: sent },
   };
   // The drones come home first, on the rules a fleet order to leave keeps.
@@ -9635,37 +9671,71 @@ function decideRejoinCommander(
     ...held,
     phase: REJOIN_PHASE,
     why: held.action.kind === "recallDrones"
-      ? "Rejoining the fleet: calling the drones home before warping to the commander."
-      : "Rejoining the fleet: waiting for the drones to come home before warping to the commander.",
+      ? `Rejoining the fleet: calling the drones home before warping to ${who}.`
+      : `Rejoining the fleet: waiting for the drones to come home before warping to ${who}.`,
   };
 }
 
 /**
- * The commander a rejoin warps to: the first the roster names that is not this
- * pilot and is not positively docked or in another system. `why` says, when
- * there is none, whether that is worth a readout.
+ * Whom a rejoin warps to: the first fleet-mate the pilot left fighting
+ * (`fightMates`) that is still in the fleet, is not a commander and is not on this
+ * grid; otherwise the first commander the roster names. Never this pilot, never
+ * someone the roster no longer lists. Null when there is nobody.
+ *
+ * ⚠ NO ROSTER WHEREABOUTS. See `decideRejoinCommander`: the server's answer to
+ * the warp is what says a member is docked or elsewhere.
  */
-function rejoinTarget(obs: FleetCompanionObservation): { readonly characterID: number | null; readonly why: string | null } {
+function rejoinTarget(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): { readonly characterID: number; readonly mate: boolean } | null {
   const roster = obs.fleetMemberCharacterIDs ?? [];
-  const here = obs.flightStatus?.solarSystemID ?? null;
-  const where = obs.fleetCommanderWhereabouts ?? null;
-  let why: string | null = null;
-  for (const commanderID of commandersFor(obs)) {
-    if (commanderID === obs.myCharacterID || !roster.includes(commanderID)) {
-      continue;
+  const me = obs.myCharacterID ?? null;
+  const commanders = commandersFor(obs);
+  const onGrid = fleetShipsOnGrid(obs).map((entity) => entity.characterID);
+  for (const mateID of memory.fightMates ?? []) {
+    if (mateID !== me && roster.includes(mateID) && !commanders.includes(mateID) && !onGrid.includes(mateID)) {
+      return { characterID: mateID, mate: true };
     }
-    const at = where?.find((entry) => entry.characterID === commanderID) ?? null;
-    if (at !== null && at.solarSystemID !== null && here !== null && at.solarSystemID !== here) {
-      why ??= "The commander is in another solar system, so there is nothing to warp to.";
-      continue;
-    }
-    if (at !== null && at.stationID !== null) {
-      why ??= "The commander is docked, so there is nothing to warp to.";
-      continue;
-    }
-    return { characterID: commanderID, why: null };
   }
-  return { characterID: null, why };
+  for (const commanderID of commanders) {
+    if (commanderID !== me && roster.includes(commanderID)) {
+      return { characterID: commanderID, mate: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * The fleet-mates on this grid, in roster order: where the fight is, recorded
+ * as the pilot leaves it. Null when there are none (or the roster is unread).
+ */
+function fightMatesHere(obs: FleetCompanionObservation): readonly number[] | null {
+  const here = fleetShipsOnGrid(obs).map((entity) => entity.characterID);
+  const mates = (obs.fleetMemberCharacterIDs ?? []).filter((characterID) => here.includes(characterID));
+  return mates.length === 0 ? null : mates;
+}
+
+/**
+ * The rejoin's answer about a fleet-mate, applied to `fightMates`: a warp to a
+ * mate that LANDED is the pilot back at the fight, so the memory is done; a mate
+ * the server says is not there to warp to has left the fight, so it is struck
+ * off and the next is tried. Anything else is left to the rejoin record.
+ */
+function withFightMatesSettled(memory: CompanionLadderMemory): CompanionLadderMemory {
+  const mates = memory.fightMates;
+  const rejoin = memory.rejoin;
+  if (mates === null || rejoin === null || !mates.includes(rejoin.characterID)) {
+    return memory;
+  }
+  if (rejoin.seen) {
+    return { ...memory, fightMates: null, rejoin: null };
+  }
+  if (rejoin.notHere === true) {
+    const left = mates.filter((characterID) => characterID !== rejoin.characterID);
+    return { ...memory, fightMates: left.length === 0 ? null : left, rejoin: null };
+  }
+  return memory;
 }
 
 /**
@@ -12416,8 +12486,9 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           followAnchorID: null,
           followRangeIssuedM: null,
           followOrder: null,
-          // No rejoin warp went out from this run.
+          // No rejoin warp went out from this run, and no fight was left in it.
           rejoin: null,
+          fightMates: null,
           destinationSystemID: null,
           destinationRoutedFor: null,
           stopHeardAtMs: null,

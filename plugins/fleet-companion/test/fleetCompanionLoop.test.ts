@@ -3664,10 +3664,10 @@ test("the stand-down clears its record once everything it lit is off, issuing NO
   const decision = decideCompanionAction(
     REQUEST,
     // Nothing in the record is cycling any more -- ended on its own, or already
-    // switched off over the last few ticks. The commander is docked, so the
-    // rejoin warp (rung 9b) has nowhere to go and the tick stays a plain wait.
+    // switched off over the last few ticks. This pilot is the commander, so the
+    // rejoin warp (rung 9b) has nobody to go to and the tick stays a plain wait.
     tankObs({ hostileOnGrid: false, snapshot: gridWithShipsAndActive([], []),
-      fleetCommanderWhereabouts: [{ characterID: HUMAN, solarSystemID: null, stationID: 60000001 }] }),
+      fleetCommanderCharacterIDs: [COMPANION] }),
     memory,
   );
   assert.equal(decision.action.kind, "wait");
@@ -13213,17 +13213,13 @@ test("a not-here refusal is asked again once the roster puts the commander somew
   state.now += 2_000;
   await companion.tick();
   assert.equal(counter.warps, 1);
-  // In the next system the roster says so, and the rejoin stands down for it.
+  // The roster moves: that is a change from where the warp was refused. Where it
+  // moved to says nothing more -- the server answers that.
   state.where = [{ characterID: HUMAN, solarSystemID: SYSTEM_B, stationID: null }];
   state.now += 2_000;
   await companion.tick();
-  assert.equal(counter.warps, 1);
-  // The roster moves again: that is a change from where the warp was refused.
-  state.where = COMMANDER_UNSAID;
-  state.now += 2_000;
-  await companion.tick();
   assert.equal(counter.warps, 2, "the whereabouts changed, so it asks again");
-  // And that refusal waits in turn.
+  // And that refusal waits in turn while the roster stands.
   state.now += 2_000;
   await companion.tick();
   assert.equal(counter.warps, 2);
@@ -13280,26 +13276,110 @@ test("a lost answer is resent after a short wait, and counts as a try", async ()
   assert.match(companion.snapshot().why ?? "", /^Cannot warp to the commander: the server did not answer\./);
 });
 
-test("the rejoin goes only where the roster does not say the commander is docked or elsewhere", () => {
-  const docked = decideCompanionAction(REQUEST, rejoinObs({
-    fleetCommanderWhereabouts: [{ characterID: HUMAN, solarSystemID: HOME_SYSTEM, stationID: 60000001 }],
-  }));
-  assert.deepEqual(docked.action, { kind: "wait" });
-  assert.match(docked.why, /commander is docked/);
+// Seen live 2026-11-30 17:51-17:57: three repaired pilots stood by for six
+// minutes each reading "The commander is docked, so there is nothing to warp
+// to." while the commander fought at the site. The roster is only what each
+// member last reported; the server's answer to the warp is what decides.
+test("the rejoin warps to the commander whatever the roster says, and lets the server decide", () => {
+  for (const where of [
+    [{ characterID: HUMAN, solarSystemID: HOME_SYSTEM, stationID: 60000001 }],
+    [{ characterID: HUMAN, solarSystemID: SYSTEM_B, stationID: null }],
+    [{ characterID: HUMAN, solarSystemID: HOME_SYSTEM, stationID: null }],
+    null,
+  ]) {
+    const decision = decideCompanionAction(REQUEST, rejoinObs({ fleetCommanderWhereabouts: where }));
+    assert.deepEqual(decision.action, REJOIN_WARP, JSON.stringify(where));
+  }
+});
 
-  const elsewhere = decideCompanionAction(REQUEST, rejoinObs({
-    fleetCommanderWhereabouts: [{ characterID: HUMAN, solarSystemID: SYSTEM_B, stationID: null }],
-  }));
-  assert.deepEqual(elsewhere.action, { kind: "wait" });
-  assert.match(elsewhere.why, /another solar system/);
+// --- rung 9b: back to the fight, which need not be where the commander is -------
 
-  const here = decideCompanionAction(REQUEST, rejoinObs({
-    fleetCommanderWhereabouts: [{ characterID: HUMAN, solarSystemID: HOME_SYSTEM, stationID: null }],
-  }));
-  assert.deepEqual(here.action, REJOIN_WARP);
+/** `grid` with fleet ships added beside it (the pilot's own ship stays the grid's). */
+function withFleetShips(
+  grid: SpaceSnapshot,
+  ships: readonly { readonly itemID: number; readonly characterID: number }[],
+): SpaceSnapshot {
+  return { ...grid, entities: [...grid.entities, ...gridWithFleetShips(ships).entities.filter((entity) => !entity.isSelf)] };
+}
 
-  const unsaid = decideCompanionAction(REQUEST, rejoinObs({ fleetCommanderWhereabouts: null }));
-  assert.deepEqual(unsaid.action, REJOIN_WARP, "not knowing is a reason to try, not to stay");
+const MATE_SHIP = 200020;
+const WITH_MATE = { fleetMemberCharacterIDs: [HUMAN, COMPANION, MATE] } as const;
+
+test("a flee remembers the fleet-mates on the grid it leaves, in roster order", () => {
+  const decision = decideCompanionAction(REQUEST, fleeObs({
+    ...WITH_MATE,
+    snapshot: withFleetShips(gridWithStation(200_000), [
+      { itemID: MATE_SHIP, characterID: MATE },
+      { itemID: FC_SHIP, characterID: HUMAN },
+    ]),
+  }));
+  assert.equal(decision.phase, "Getting clear");
+  assert.deepEqual(decision.memory.fightMates, [HUMAN, MATE]);
+});
+
+test("a flee from a grid with no fleet-mates remembers none", () => {
+  const decision = decideCompanionAction(REQUEST, fleeObs(WITH_MATE));
+  assert.equal(decision.phase, "Getting clear");
+  assert.equal(decision.memory.fightMates, null);
+});
+
+test("back from repairs, the pilot warps to a fleet-mate still at the fight before the commander", () => {
+  const memory: CompanionLadderMemory = { ...freshLadderMemory(), fightMates: [HUMAN, MATE] };
+  const decision = decideCompanionAction(REQUEST, rejoinObs(WITH_MATE), memory);
+  assert.deepEqual(decision.action, { kind: "warpToFleetMember", characterID: MATE });
+  assert.equal(decision.why, "Going back to the fight: warping to a fleet-mate who is still there.");
+});
+
+test("a remembered fleet-mate on the pilot's own grid is not the fight, so the commander is next", () => {
+  // Another pilot back from the same station, standing by beside it.
+  const memory: CompanionLadderMemory = { ...freshLadderMemory(), fightMates: [MATE] };
+  const decision = decideCompanionAction(REQUEST, rejoinObs({
+    ...WITH_MATE,
+    snapshot: withFleetShips(gridWithStation(5_000), [{ itemID: MATE_SHIP, characterID: MATE }]),
+  }), memory);
+  assert.deepEqual(decision.action, REJOIN_WARP);
+});
+
+test("a remembered fleet-mate who has left the fleet is skipped", () => {
+  const memory: CompanionLadderMemory = { ...freshLadderMemory(), fightMates: [MATE] };
+  const decision = decideCompanionAction(REQUEST, rejoinObs(), memory);
+  assert.deepEqual(decision.action, REJOIN_WARP);
+});
+
+test("landing beside the fleet-mate ends the memory of the fight", () => {
+  let memory: CompanionLadderMemory = { ...freshLadderMemory(), fightMates: [MATE] };
+  const warp = decideCompanionAction(REQUEST, rejoinObs(WITH_MATE), memory);
+  assert.deepEqual(warp.action, { kind: "warpToFleetMember", characterID: MATE });
+  memory = { ...warp.memory, rejoin: { ...warp.memory.rejoin!, status: "issued" } };
+  memory = decideCompanionAction(REQUEST, rejoinObs({ ...WITH_MATE, inWarp: true }), memory).memory;
+  assert.equal(memory.rejoin?.seen, true);
+  // Landed on the fight's grid with nothing left to shoot: the commander is next.
+  const landed = decideCompanionAction(REQUEST, rejoinObs({
+    ...WITH_MATE,
+    snapshot: withFleetShips(gridWithStation(null), [{ itemID: MATE_SHIP, characterID: MATE }]),
+  }), memory);
+  assert.equal(landed.memory.fightMates, null);
+  assert.deepEqual(landed.action, REJOIN_WARP);
+});
+
+test("a fleet-mate the server says is not there is struck off, and the next one is tried at once", () => {
+  const memory: CompanionLadderMemory = {
+    ...freshLadderMemory(),
+    fightMates: [MATE],
+    rejoin: {
+      characterID: MATE, status: "refused", tries: 1, deferrals: 0, deferralWait: false, waited: 0, seen: false,
+      reason: "You cannot warp there right now.", sentAt: "unlisted", sentAtMs: 1_000, notHere: true,
+    },
+  };
+  const decision = decideCompanionAction(REQUEST, rejoinObs(WITH_MATE), memory, 2_000);
+  assert.equal(decision.memory.fightMates, null);
+  assert.deepEqual(decision.action, REJOIN_WARP);
+});
+
+test("the fight is forgotten once the pilot is back with the commander", () => {
+  const memory: CompanionLadderMemory = { ...freshLadderMemory(), fightMates: [MATE] };
+  const decision = decideCompanionAction(REQUEST, rejoinObs({ ...WITH_MATE, snapshot: fcGrid() }), memory);
+  assert.equal(decision.memory.fightMates, null);
 });
 
 test("a pilot that is itself the commander has nobody to rejoin", () => {
