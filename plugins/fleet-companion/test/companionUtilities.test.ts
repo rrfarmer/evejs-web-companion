@@ -550,6 +550,35 @@ test("the target going away reads four ways: nothing engaged, off the grid, not 
   assert.equal(why({ targetLocked: false }), "The target is not locked: switching the stasis webifier off.");
 });
 
+test("leaving the fight stops an owned self-buff with the fight still on, and starts nothing", () => {
+  const step = decideCompanionUtilities(
+    inputs({ activeModuleIDs: [TRACKING], leaving: true }), owning("tracking", TRACKING, 0));
+  assert.deepEqual(step.call, { kind: "deactivate", moduleID: TRACKING, typeID: 5213 });
+  assert.equal(step.why, "Leaving the fight: switching the tracking computer off.");
+  // Nothing owned and leaving: no start, even with every module wanted in the fight.
+  const idle = decideCompanionUtilities(inputs({ leaving: true }), FRESH_COMPANION_UTILITIES);
+  assert.equal(idle.call, null);
+});
+
+test("the same owned tracking computer keeps running in an ordinary fight", () => {
+  const step = decideCompanionUtilities(
+    inputs({ facts: only(utility(TRACKING, "tracking")), activeModuleIDs: [TRACKING] }), owning("tracking", TRACKING, 0));
+  assert.equal(step.call, null);
+  assert.deepEqual(step.memory.owned.map((own) => own.itemID), [TRACKING]);
+});
+
+test("the rung stands an owned module down while a flee is latched, instead of forgetting it", () => {
+  const memory = { flee: {}, abandonment: null, utilities: owning("sensor", SENSOR, 0) };
+  const obs = { inSpace: true, snapshot: { ship: { itemID: SHIP, activeModuleIDs: [SENSOR] }, entities: [] } };
+  const request = { weaponModuleIDs: [], capacitorFloor: 0.2 };
+  const step = decideUtilityRung(request as never, obs as never, null, memory as never, T0);
+  assert.deepEqual(step.call, { kind: "deactivate", moduleID: SENSOR, typeID: 5212 });
+  // In warp nothing is issued and the self-buff stays owned, to stop on landing.
+  const warping = decideUtilityRung(request as never, { ...obs, inWarp: true } as never, null, memory as never, T0);
+  assert.equal(warping.call, null);
+  assert.deepEqual(warping.memory.utilities?.owned.map((own) => own.itemID), [SENSOR]);
+});
+
 test("the rung's early returns trace nothing", () => {
   const rung = (memory: object, obs: object) =>
     decideUtilityRung({} as never, obs as never, null, memory as never, T0);

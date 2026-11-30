@@ -5,7 +5,12 @@
   const recovery = flow.droneRecovery;
 </script>
 
-{#if $recovery.phase !== "ready"}
+{#if $recovery.phase === "ready" && "leftBehind" in $recovery}
+  <div class="recovery" role="status">
+    <strong>DRONES LEFT IN SPACE</strong>
+    <span>{$recovery.leftBehind}</span>
+  </div>
+{:else if $recovery.phase !== "ready"}
   <div class="recovery" role="status">
     <strong>{$recovery.phase === "blocked" ? "DRONE RECOVERY BLOCKED" : "Drone recovery"}</strong>
     <span>{$recovery.reason ?? ($recovery.phase === "recovering"

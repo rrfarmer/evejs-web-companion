@@ -529,9 +529,9 @@ test("a write by the generic call is blocked before transition readiness as a ro
   assert.equal(stopsSent(), 1, "and with the change done, it is sent");
 });
 
-// The flight routes' gate (src/server.js): no order to the ship while the pilot's login check for lost drones is
-// unresolved, the stop excepted. The page orders its ship by the generic call now (the plan's Phase 6b).
-test("an order to the ship by the generic call is held back while the pilot's lost drones are looked for, as a flight route's is, and the stop is not", async () => {
+// The flight routes and the generic call's orders to the ship (src/server.js) are never held by a pending lost-drone
+// recovery: seen 2026-11-29, two pilots whose recovery never closed could not dock even their capsules.
+test("an order to the ship goes while the pilot's lost drones are looked for: docking, warping off and leaving are never held", async () => {
   const gateway = fakeGateway();
   gateway.state.inSpace = true;
   gateway.state.shipMode = "STOP";
@@ -546,27 +546,19 @@ test("an order to the ship by the generic call is held back while the pilot's lo
   const before = sent().length;
 
   const route = await apiRequest(baseUrl, "/api/bridge/flight/warp", { method: "POST", body: { destinationID: GATE_ID } });
-  assert.deepEqual([route.response.status, route.payload.error], [409, "DRONE_RECOVERY_PENDING"], "a flight route");
-  // Every write of the page's own on beyonce was a flight route's (bridgeCallPolicy.js): each of them but the stop.
-  const orders = [...PAGE_WRITE_PAIR_KEYS].filter((pair) => pair.startsWith("beyonce.") && pair !== "beyonce.CmdStop").map((pair) => pair.slice("beyonce.".length));
-  assert.ok(orders.length >= 9 && ["CmdWarpToStuff", "CmdWarpToStuffAutopilot", "CmdFollowBall", "CmdOrbit", "CmdAlignTo", "CmdGotoPoint"].every((each) => orders.includes(each)), orders.join(", "));
+  assert.notEqual(route.payload.error, "DRONE_RECOVERY_PENDING", "a flight route");
+  // Every write of the page's own on beyonce (bridgeCallPolicy.js).
+  const orders = [...PAGE_WRITE_PAIR_KEYS].filter((pair) => pair.startsWith("beyonce.")).map((pair) => pair.slice("beyonce.".length));
+  assert.ok(orders.length >= 10 && ["CmdStop", "CmdWarpToStuff", "CmdWarpToStuffAutopilot", "CmdFollowBall", "CmdOrbit", "CmdAlignTo", "CmdGotoPoint"].every((each) => orders.includes(each)), orders.join(", "));
   for (const method of orders) {
-    const held = await byTheCall("beyonce", method);
-    assert.deepEqual([held.response.status, held.payload.error], [409, "DRONE_RECOVERY_PENDING"], method);
+    const order = await byTheCall("beyonce", method);
+    assert.notEqual(order.payload.error, "DRONE_RECOVERY_PENDING", method);
   }
-  assert.equal(sent().length, before, "nothing of them is sent");
-
-  const read = await byTheCall("charMgr", "GetPublicInfo3", [], {});
-  assert.equal(read.response.status, 200, "a read by the call is not held back");
-  const stop = await byTheCall("beyonce", "CmdStop");
-  assert.equal(stop.response.status, 200, JSON.stringify(stop.payload));
-  assert.equal(sent().filter((method) => method === "CmdStop").length, 1, "the stop is sent");
-
-  const ready = await apiRequest(baseUrl, "/api/bridge/drone-recovery/ready", { method: "POST", body: { checkID: selected.payload.droneRecoveryCheckID } });
-  assert.equal(ready.response.status, 200, JSON.stringify(ready.payload));
-  const after = await byTheCall("beyonce", "CmdSetSpeedFraction", [1]);
-  assert.equal(after.response.status, 200, JSON.stringify(after.payload));
-  assert.equal(sent().filter((method) => method === "CmdSetSpeedFraction").length, 1, "and with the check done, an order is");
+  assert.ok(sent().length > before, "they are sent");
+  assert.ok(sent().includes("CmdWarpToStuffAutopilot"), `a warp off is sent: ${sent().join(", ")}`);
+  // And the recovery is still pending: a move leaves the drones, it does not prove them home.
+  const released = await apiRequest(baseUrl, "/api/bridge/release", { method: "POST", body: {} });
+  assert.equal(released.response.status, 200, `leaving is never held: ${JSON.stringify(released.payload)}`);
 });
 
 test("an uncertain jump timeout stays latched and blocks a repeated write", async () => {

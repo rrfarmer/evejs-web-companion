@@ -1024,18 +1024,35 @@ test("supervision returning CLEARS the abandonment and remembers who is here", (
 
 test("a station beyond the warp floor is warped to", () => {
   const decision = decideCompanionAction(REQUEST, alone({ snapshot: gridWithStation(200_000) }));
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(decision.phase, "Getting safe");
 });
 
-test("a station nearer than the autopilot's warp is taken from is closed on, not warped to", () => {
-  // The companion warps by the client's autopilot's own call, which this server stops ten kilometres short and
-  // refused from 160.0 km and nearer (measured 2026-10-11). The floor of that call is 162.5 km for a small hull.
-  for (const metres of [153_000, 160_000, 162_499]) {
+test("the warp to a station to dock at is the menu's at nought, from the menu warp's own floor", () => {
+  // A retail pilot's Dock warps at nought (autopilot.py `__NavigateSystemTo`, `const.minWarpEndDistance`), which
+  // this server lands inside the docking radius; the autopilot's call would stop ten kilometres short and leave a
+  // fleeing ship to fly that in under fire. So the floor is the menu warp's: 152.5 km for a small hull, where the
+  // autopilot's was 162.5 km.
+  for (const metres of [100_000, 150_000, 152_499]) {
     const decision = decideCompanionAction(REQUEST, alone({ snapshot: gridWithStation(metres) }));
     assert.deepEqual(decision.action, { kind: "approach", targetID: 60000001 }, `${metres} m off the station`);
   }
-  assert.deepEqual(decideCompanionAction(REQUEST, alone({ snapshot: gridWithStation(162_500) })).action, { kind: "warp", targetID: 60000001 });
+  for (const metres of [152_500, 155_000, 162_499]) {
+    const decision = decideCompanionAction(REQUEST, alone({ snapshot: gridWithStation(metres) }));
+    assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 }, `${metres} m off the station`);
+  }
+});
+
+test("a fleeing ship warps to its station at nought, not by the autopilot's call that stops 10 km short", () => {
+  const decision = decideCompanionAction(REQUEST, obs({
+    snapshot: gridWithStation(200_000),
+    shieldRatio: 0.05,
+    armorRatio: 0.05,
+    hullRatio: 0.05,
+    health: 0.05,
+  }));
+  assert.equal(decision.phase, "Getting clear");
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 test("a station too close for the server to warp to is approached", () => {
@@ -1235,7 +1252,7 @@ test("a re-seated abandonment does NOT claim the ship already reached safety", a
   const companion = createFleetCompanion(deps);
   companion.start(REQUEST, { abandonedAtMs: Date.now(), supervisorCharacterIDs: [HUMAN] });
   await companion.tick();
-  assert.deepEqual(issued, [{ kind: "warp", targetID: 60000001 }]);
+  assert.deepEqual(issued, [{ kind: "warp", targetID: 60000001, range: 0 }]);
 });
 
 test("a ladder stop ends the run and KEEPS the sentence that says which one", async () => {
@@ -4836,7 +4853,7 @@ function fleeObs(overrides: Partial<FleetCompanionObservation> = {}): FleetCompa
 
 test("a ship below its floor warps to the nearest station", () => {
   const decision = decideCompanionAction(REQUEST, fleeObs());
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(decision.phase, "Getting clear");
 });
 
@@ -4884,17 +4901,18 @@ test("an armour-tanked ship does not run away over an empty shield", () => {
   assert.equal(decision.memory.flee, null);
 });
 
-// ⚠ THE REPAIRER COMES FIRST, AND THAT IS THE ASKED-FOR ORDER. Rung 3 sits
-// above the flee, so the first tick of a hurt layer switches its own repairer
-// on ("turning on armor repair") and the door is only reached once that is
-// already cycling and the layer is still going.
-test("the hurt layer's own repairer is reached for before the door is", () => {
-  const decision = decideCompanionAction(
-    ARMOUR_TANKED,
-    fleeObs({ health: 0.05, shieldRatio: 0.05, armorRatio: 0.2, hullRatio: 1 }),
-  );
-  assert.deepEqual(decision.action, { kind: "activate", moduleID: ARMOR_REPAIRER, targetID: 0 });
-  assert.equal(decision.phase, "Tanking up");
+// ⚠ ONCE THE TANK ITSELF IS BELOW THE FLOOR, THE WARP GOES FIRST. The report
+// above asked for the repairer while the shield empties and for leaving once
+// the armour went below the line. With the armour already under it, the first
+// tick sends the warp (`fleeFirstCall`, seen live 2026-11-29: five seconds of
+// modules before the warp at 6% armour) and the repairer takes the next one.
+test("the hurt layer's own repairer comes on the tick after the warp is sent", () => {
+  const hurt = fleeObs({ health: 0.05, shieldRatio: 0.05, armorRatio: 0.2, hullRatio: 1 });
+  const warp = decideCompanionAction(ARMOUR_TANKED, hurt);
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001, range: 0 });
+  const repair = decideCompanionAction(ARMOUR_TANKED, hurt, warp.memory);
+  assert.deepEqual(repair.action, { kind: "activate", moduleID: ARMOR_REPAIRER, targetID: 0 });
+  assert.equal(repair.phase, "Tanking up");
 });
 
 /** The same grid, with one of this ship's own modules already cycling. */
@@ -5181,6 +5199,66 @@ test("a fleeing ship still lights an idle hardener first", () => {
   assert.equal(decision.phase, "Tanking up");
 });
 
+// Seen live 2026-11-29: a companion restarted at 6% armour on a hostile grid
+// lit two hardeners and a repairer, one per tick, before the flee got a tick to
+// send its warp. Below the floor the first call to leave goes out first; the
+// hardeners take the ticks after it. See `fleeFirstCall`.
+
+/** A station 200 km off and a rack the snapshot can read. */
+function gridWithStationAndActive(activeModuleIDs: readonly number[]): SpaceSnapshot {
+  const grid = gridWithStation(200_000);
+  return { ...grid, ship: { ...grid.ship, activeModuleIDs } } as unknown as SpaceSnapshot;
+}
+
+test("a ship already below its floor warps before it lights a hardener", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const decision = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.056, hostileOnGrid: true, snapshot: gridWithStationAndActive([]) }),
+  );
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
+  assert.equal(decision.phase, "Getting clear");
+  assert.equal(decision.trace?.health?.code, "flee-leaving");
+});
+
+test("a warp that did not take is retried between hardeners, not instead of them", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const hurt = (active: readonly number[]) =>
+    fleeObs({ health: 0.056, hostileOnGrid: true, snapshot: gridWithStationAndActive(active) });
+  const warp = decideCompanionAction(request, hurt([]));
+  assert.equal(warp.action.kind, "warp");
+  // Still on grid next tick (a scram, say): the hardener gets this one.
+  const harden = decideCompanionAction(request, hurt([]), warp.memory);
+  assert.deepEqual(harden.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  const again = decideCompanionAction(request, hurt([HARDENER_1]), harden.memory);
+  assert.deepEqual(again.action, { kind: "warp", targetID: 60000001, range: 0 });
+});
+
+test("below the floor the drone recall goes out before a hardener, and the wait is the hardener's", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const hurt = fleeObs({ health: 0.25, hostileOnGrid: true, myDroneIDs: [DRONE_A], snapshot: gridWithStationAndActive([]) });
+  const recall = decideCompanionAction(request, hurt);
+  assert.deepEqual(recall.action, { kind: "recallDrones", droneIDs: [DRONE_A] });
+  const harden = decideCompanionAction(request, hurt, recall.memory);
+  assert.deepEqual(harden.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  // Drones home: the warp goes out ahead of anything else.
+  const warp = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.25, hostileOnGrid: true, myDroneIDs: [], snapshot: gridWithStationAndActive([HARDENER_1]) }),
+    harden.memory,
+  );
+  assert.deepEqual(warp.action, { kind: "warp", targetID: 60000001, range: 0 });
+});
+
+test("above the floor the tank still goes up first", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, defenseModuleIDs: [HARDENER_1] };
+  const decision = decideCompanionAction(
+    request,
+    fleeObs({ health: 0.9, hostileOnGrid: true, snapshot: gridWithStationAndActive([]) }),
+  );
+  assert.deepEqual(decision.action, { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+});
+
 // --- the drones come home, and do not go back out -----------------------------
 
 test("a flee recalls what is in space before it warps", () => {
@@ -5198,7 +5276,7 @@ test("a flee recalls what is in space before it warps", () => {
 test("a ship below its second floor warps at once and sends no recall", () => {
   const request: FleetCompanionRequest = { ...REQUEST, fleeHealthFloor: 0.3, abandonDronesHealthFloor: 0.15 };
   const decision = decideCompanionAction(request, fleeObs({ health: 0.1, myDroneIDs: [DRONE_A] }));
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(decision.phase, "Getting clear");
 });
 
@@ -5209,7 +5287,7 @@ test("a ship that crosses its second floor while waiting stops waiting", () => {
   const holding = decideCompanionAction(request, fleeObs({ health: 0.2, myDroneIDs: [DRONE_A] }), recall.memory);
   assert.equal(holding.action.kind, "wait", "between the floors the wait stands");
   const done = decideCompanionAction(request, fleeObs({ health: 0.12, myDroneIDs: [DRONE_A] }), holding.memory);
-  assert.deepEqual(done.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(done.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 test("an unreadable health mid-wait keeps the wait rather than leaving the drones", () => {
@@ -5254,7 +5332,7 @@ function ticks(request: FleetCompanionRequest, readings: readonly (readonly [num
 
 test("a tank falling too fast to last the align leaves the drones and warps at once", () => {
   const decision = ticks(FALLING_REQUEST, [[1000, 0.4], [3000, 0.36], [5000, 0.29]]);
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.match(decision.why, /falling too fast/);
 });
 
@@ -5267,7 +5345,7 @@ test("a fast fall that starts during the wait stops the wait", () => {
   const recall = ticks(FALLING_REQUEST, [[1000, 0.29], [3000, 0.29]]);
   assert.equal(recall.action.kind, "wait");
   const dropping = decideCompanionAction(FALLING_REQUEST, fleeObs({ health: 0.2, myDroneIDs: [DRONE_A] }), recall.memory, 5000);
-  assert.deepEqual(dropping.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(dropping.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 test("readings too close together say nothing about a rate", () => {
@@ -5288,7 +5366,7 @@ test("a second floor of zero keeps the drones however fast the tank falls", () =
 
 test("drones left for a falling tank are not called in when a later reading falls slower", () => {
   const left = ticks(FALLING_REQUEST, [[1000, 0.4], [3000, 0.36], [5000, 0.29]]);
-  assert.deepEqual(left.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(left.action, { kind: "warp", targetID: 60000001, range: 0 });
   // At 12 s the 0.4 reading has left the window: 0.36 to 0.29 over 9 s lasts about 37 s.
   const later = decideCompanionAction(FALLING_REQUEST, fleeObs({ health: 0.29, myDroneIDs: [DRONE_A] }), left.memory, 12_000);
   assert.notEqual(later.action.kind, "recallDrones");
@@ -5477,7 +5555,7 @@ function capsuleObs(overrides: Partial<FleetCompanionObservation> = {}): FleetCo
 test("a pilot in its capsule drops the flee and docks the capsule at the nearest station", () => {
   const decision = decideCompanionAction(REQUEST, capsuleObs(), fleeing({ safeSpotWarpIssued: true }));
   assert.equal(decision.phase, "Ship lost");
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(decision.memory.flee, null);
   assert.notEqual(decision.memory.shipLost, null);
 });
@@ -5503,7 +5581,7 @@ test("a docked capsule ends the run, saying the ship was destroyed", async () =>
 
 test("a capsule does not wait on the dead ship's drones before it leaves", () => {
   const decision = decideCompanionAction(REQUEST, capsuleObs({ myDroneIDs: [900101, 900102] }));
-  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
 });
 
 // The incident's own sequence: no station on the grid, a warp to the sun seen
@@ -8766,7 +8844,7 @@ test("a trip still yields to the flee — a dying companion leaves, it does not 
     started.memory,
   );
   assert.equal(dying.phase, "Getting clear");
-  assert.deepEqual(dying.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(dying.action, { kind: "warp", targetID: 60000001, range: 0 });
   // ⚠ AND THE TRIP IS NOT LOST, ONLY OUTRANKED. Nothing about being hurt says
   // the operator changed their mind about where this pilot was going.
   assert.equal(dying.memory.destinationSystemID, SYSTEM_B);
@@ -10085,6 +10163,23 @@ test("FOLLOW lights it too — keeping up with a commander who is pulling away",
 const FORMATION_ANCHOR = 2;
 const holdingFormation: CompanionLadderMemory = { ...freshLadderMemory(), followAnchorID: FORMATION_ANCHOR };
 
+/**
+ * `grid` with the formation anchor (the commander's ship) on it, `metres` away
+ * centre to centre (radii 0, so that is also the surface distance), moving at
+ * `speed` m/s. Far by default: well past the follow range, so a calm formation
+ * follow still wants to catch up.
+ */
+function withCommanderAt(grid: SpaceSnapshot, metres = 20_000, speed = 0): SpaceSnapshot {
+  const g = grid as unknown as { entities: unknown[] };
+  return {
+    ...grid,
+    entities: [...g.entities, {
+      itemID: FORMATION_ANCHOR, kind: "ship", isSelf: false, characterID: HUMAN,
+      position: { x: metres, y: 0, z: 0 }, velocity: { x: speed, y: 0, z: 0 }, radius: 0, mode: "GOTO",
+    }],
+  } as unknown as SpaceSnapshot;
+}
+
 test("FOLLOW with hostiles on grid stands a lit prop mod down — holding formation, not a trip", () => {
   const decision = decideCompanionAction(
     withProps(),
@@ -10142,7 +10237,7 @@ test("FOLLOW with hostiles on grid and its own route running lights it, formatio
 test("FOLLOW with no hostiles on grid lights it, as before", () => {
   const decision = decideCompanionAction(
     withProps(),
-    obs({ snapshot: gridInMode("FOLLOW"), hostileOnGrid: false }),
+    obs({ snapshot: withCommanderAt(gridInMode("FOLLOW")), hostileOnGrid: false }),
     holdingFormation,
   );
   assert.deepEqual(decision.action, { kind: "activate", moduleID: MWD.itemID, targetID: 0 });
@@ -10151,7 +10246,7 @@ test("FOLLOW with no hostiles on grid lights it, as before", () => {
 test("FOLLOW with hostileOnGrid unreadable (null) lights it, as before", () => {
   const decision = decideCompanionAction(
     withProps(),
-    obs({ snapshot: gridInMode("FOLLOW"), hostileOnGrid: null }),
+    obs({ snapshot: withCommanderAt(gridInMode("FOLLOW")), hostileOnGrid: null }),
     holdingFormation,
   );
   assert.deepEqual(decision.action, { kind: "activate", moduleID: MWD.itemID, targetID: 0 });
@@ -10179,9 +10274,185 @@ test("GOTO with hostiles on grid, holding formation, is the formation order land
   // No hostiles (or unreadable): the travel rule as ever, formation or not.
   for (const hostileOnGrid of [false, null]) {
     const calm = decideCompanionAction(
-      withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO"), hostileOnGrid }), holdingFormation);
+      withProps([AFTERBURNER]), obs({ snapshot: withCommanderAt(gridInMode("GOTO")), hostileOnGrid }), holdingFormation);
     assert.deepEqual(calm.action, { kind: "activate", moduleID: AFTERBURNER.itemID, targetID: 0 }, String(hostileOnGrid));
   }
+});
+
+// --- keeping up with the commander -------------------------------------------
+//
+// ⚠ FOLLOWING IS NOT A REASON TO BURN ON ITS OWN. Three companion Myrmidons lit
+// their afterburners on every follow though they kept up fine without them (seen
+// live 2026-11-29), on fits that are not cap stable. The formation follow burns
+// only while the companion would otherwise fall behind, and every travel burn
+// must leave the capacitor the tank needs. Follow range here is the default
+// 2,000 m, so a commander at x metres is (x - 2,000) past it.
+
+/** A formation follow grid: own ship at the origin with `maxVelocity`, the commander `metres` away. */
+function followGrid(opts: {
+  readonly metres: number;
+  readonly speed?: number;
+  readonly lit?: boolean;
+  readonly maxVelocity?: number;
+}): SpaceSnapshot {
+  const grid = gridInMode("FOLLOW", opts.lit === true ? [AFTERBURNER.itemID] : []);
+  return withCommanderAt({
+    ...grid,
+    ship: { ...grid.ship!, itemID: 1, maxVelocity: opts.maxVelocity ?? 150 },
+  } as unknown as SpaceSnapshot, opts.metres, opts.speed ?? 0);
+}
+
+function follow(snapshot: SpaceSnapshot, memory = holdingFormation, more: Partial<FleetCompanionObservation> = {}) {
+  return decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot, hostileOnGrid: false, ...more }), memory);
+}
+
+const LIGHT_AB = { kind: "activate", moduleID: AFTERBURNER.itemID, targetID: 0 };
+const STOP_AB = { kind: "deactivate", moduleID: AFTERBURNER.itemID, typeID: AFTERBURNER.typeID };
+
+test("keeping up: a formation follow close behind a commander no faster than this ship does not burn", () => {
+  // 1.5 km past the range, the commander at 100 m/s against this hull's 150.
+  const first = follow(followGrid({ metres: 3_500, speed: 100 }));
+  assert.notEqual(first.phase, "Propulsion");
+  assert.equal(first.trace?.props?.because, "caught-up");
+  assert.equal(first.trace?.props?.want, false);
+  // The unboosted top speed was learned off this tick, keyed by the ship.
+  assert.deepEqual(first.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+});
+
+test("falling behind: more than 5 km past the follow range lights the afterburner, and says how far", () => {
+  const behind = follow(followGrid({ metres: 8_000 }));
+  assert.deepEqual(behind.action, LIGHT_AB);
+  assert.equal(behind.trace?.props?.because, "falling-behind");
+  assert.equal(behind.why, "Falling behind the commander, 6.0 km past follow range. Lighting the prop mod to catch up.");
+});
+
+test("outpaced: a commander faster than this hull without its prop mod lights it before the gap opens", () => {
+  const learned = follow(followGrid({ metres: 2_000, maxVelocity: 150 }));
+  assert.deepEqual(learned.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+  const pulling = follow(followGrid({ metres: 2_500, speed: 200 }), learned.memory);
+  assert.deepEqual(pulling.action, LIGHT_AB);
+  assert.equal(pulling.why, "The commander is faster than this ship without its prop mod. Lighting the prop mod to keep up.");
+  // Lit, the snapshot shows the boosted speed: it must not overwrite what was learned.
+  const boosted = follow(followGrid({ metres: 2_000, speed: 200, lit: true, maxVelocity: 345 }), pulling.memory);
+  assert.notEqual(boosted.phase, "Propulsion", "stays lit while the commander is still faster");
+  assert.deepEqual(boosted.memory.propsBaseSpeed, { shipID: 1, mps: 150 });
+  // Hysteresis: still lit at 140 m/s (above 90 per cent of 150), stood down at 120.
+  const near = follow(followGrid({ metres: 2_000, speed: 140, lit: true, maxVelocity: 345 }), boosted.memory);
+  assert.notEqual(near.phase, "Propulsion");
+  const slower = follow(followGrid({ metres: 2_000, speed: 120, lit: true, maxVelocity: 345 }), near.memory);
+  assert.deepEqual(slower.action, STOP_AB);
+  // No speed learned yet: an unknown base never reads as outpaced, only the gap decides.
+  const unknown = follow(followGrid({ metres: 2_500, speed: 200, lit: true }), { ...holdingFormation, propsBaseSpeed: null });
+  assert.deepEqual(unknown.action, STOP_AB);
+});
+
+test("catching up: a lit burner stays lit to 1 km past the range, then stands down", () => {
+  const closing = follow(followGrid({ metres: 4_000, lit: true }));
+  assert.notEqual(closing.phase, "Propulsion", "2 km past: inside the 5 km light gap but still catching up");
+  assert.equal(closing.trace?.props?.because, "falling-behind");
+  const caught = follow(followGrid({ metres: 2_800, lit: true }), closing.memory);
+  assert.deepEqual(caught.action, STOP_AB);
+  assert.equal(caught.why, "Keeping up with the commander without it. Standing the prop mod down.");
+  // And unlit at the same 2 km gap it does not light again: that is the hysteresis.
+  const settled = follow(followGrid({ metres: 4_000 }));
+  assert.notEqual(settled.phase, "Propulsion");
+});
+
+test("a commander that cannot be measured lights nothing, and a lit burner is stood down", () => {
+  assert.notEqual(follow(gridInMode("FOLLOW")).phase, "Propulsion");
+  assert.deepEqual(follow(gridInMode("FOLLOW", [AFTERBURNER.itemID])).action, STOP_AB);
+});
+
+test("low capacitor refuses a travel burn and stands a lit one down; props on is not asked", () => {
+  // Falling behind, but half the capacitor is the price of lighting.
+  const low = follow(followGrid({ metres: 8_000 }), holdingFormation, { capacitorRatio: 0.45 });
+  assert.notEqual(low.phase, "Propulsion");
+  assert.deepEqual({ want: low.trace?.props?.want, because: low.trace?.props?.because }, { want: false, because: "cap-saved" });
+  assert.deepEqual(follow(followGrid({ metres: 8_000 }), holdingFormation, { capacitorRatio: 0.5 }).action, LIGHT_AB);
+  // Lit: kept down to 40 per cent, stood down under it.
+  assert.notEqual(follow(followGrid({ metres: 8_000, lit: true }), holdingFormation, { capacitorRatio: 0.45 }).phase, "Propulsion");
+  const drained = follow(followGrid({ metres: 8_000, lit: true }), holdingFormation, { capacitorRatio: 0.35 });
+  assert.deepEqual(drained.action, STOP_AB);
+  assert.equal(drained.why, "Capacitor is low: saving it for the tank. Standing the prop mod down.");
+  // Any travel, not only the formation: a heading of its own at low cap lights nothing.
+  const own = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO"), capacitorRatio: 0.3 }));
+  assert.notEqual(own.phase, "Propulsion");
+  // `props on` keeps its precedence and only the shared floor applies to it.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), obs({
+    snapshot: gridInMode("STOP"), capacitorRatio: 0.3, chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(held.action, LIGHT_AB);
+});
+
+test("aligning or in warp stands a lit prop mod down once; props on and a flee keep it", () => {
+  const warping = (active: readonly number[] | null) => {
+    const grid = gridInMode("WARP", active ?? []);
+    return obs({
+      inWarp: true,
+      snapshot: { ...grid, ship: { ...grid.ship!, activeModuleIDs: active } } as unknown as SpaceSnapshot,
+    });
+  };
+  const stop = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), holdingFormation);
+  assert.deepEqual(stop.action, STOP_AB);
+  assert.equal(stop.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // Once: the next mid-warp tick waits for the cycle to end.
+  const again = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), stop.memory);
+  assert.equal(again.phase, "In warp");
+  // Nothing lit, or the rack unreadable: the plain warp wait.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([]), holdingFormation).phase, "In warp");
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping(null), holdingFormation).phase, "In warp");
+  // `props on` is the commander's word.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]),
+    { ...holdingFormation, propsHeld: true });
+  assert.equal(held.phase, "In warp");
+  // A flee keeps its afterburner until it has arrived.
+  assert.equal(decideCompanionAction(withProps([AFTERBURNER]), warping([AFTERBURNER.itemID]), fleeing()).phase, "In warp");
+  // And after landing the latch clears like any other stop once the module reads off.
+  const landed = follow(followGrid({ metres: 2_500 }), stop.memory);
+  assert.equal(landed.memory.propsStoppingID, null);
+});
+
+// ⚠ SEEN LIVE 2026-11-29 ON THIS BRANCH'S FIRST BUILD: a companion lit its
+// afterburner on the tick its fleet warp's align began, and before that flew the
+// fleet's "align to" GOTO for a minute with it lit. Neither is helped by a prop mod.
+test("nothing lights a prop mod while aligning for a warp: snapshot WARP, a warp lining up, or a standing align order", () => {
+  const goto = gridInMode("GOTO");
+  const lining = { ...goto, ship: { ...goto.ship!, warp: { preparing: true, point: null, destinationID: null } } } as unknown as SpaceSnapshot;
+  const aligning: CompanionLadderMemory = {
+    ...freshLadderMemory(),
+    alignmentOrder: { key: "align:1", targetID: 77, status: "issued", refusals: 0 },
+  };
+  const cases: readonly [string, SpaceSnapshot, CompanionLadderMemory][] = [
+    ["snapshot already WARP, the yield not yet", gridInMode("WARP"), freshLadderMemory()],
+    ["a warp lining up", lining, freshLadderMemory()],
+    ["a standing align order", goto, aligning],
+  ];
+  for (const [label, snapshot, memory] of cases) {
+    // Even with a route of its own running, which would otherwise burn.
+    const decision = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot, travel: travelling() }), memory);
+    assert.notEqual(decision.phase, "Propulsion", label);
+    assert.equal(decision.trace?.props?.because, "aligning", label);
+  }
+  // A lit one is stood down, with the align sentence.
+  const lit = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: gridInMode("GOTO", [AFTERBURNER.itemID]) }), aligning);
+  assert.deepEqual(lit.action, STOP_AB);
+  assert.equal(lit.why, "Aligning or in warp: the prop mod does not help. Standing the prop mod down.");
+  // A refused align order is not an align: the GOTO is a heading of its own again.
+  const refused = decideCompanionAction(withProps([AFTERBURNER]), obs({ snapshot: goto }),
+    { ...aligning, alignmentOrder: { ...aligning.alignmentOrder!, status: "refused" } });
+  assert.deepEqual(refused.action, LIGHT_AB);
+  // `props on` still beats it.
+  const held = decideCompanionAction(withProps([AFTERBURNER]), obs({
+    snapshot: gridInMode("WARP"), chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(held.action, LIGHT_AB);
+});
+
+test("`props off` still beats a commander pulling away", () => {
+  const decision = follow(followGrid({ metres: 20_000, lit: true }), holdingFormation, {
+    chatMessages: [chatLine("props off", HUMAN)],
+  });
+  assert.deepEqual(decision.action, STOP_AB);
 });
 
 test("`props on` beats the hostile-FOLLOW stand-down", () => {
@@ -11109,12 +11380,87 @@ test("sizing: a called frigate gets the light drones, five of them, and not the 
   assert.match(decision.why, /hit this target hardest/);
 });
 
-test("sizing: an unread hull limit falls back to the whole combat bay", () => {
+test("sizing: an unread hull limit falls back to the whole combat bay, heavies kept in for a frigate", () => {
   const decision = decideCompanionAction(REQUEST, sizingObs({ droneLimits: null }));
   assert.deepEqual(decision.action, {
     kind: "launchDrones",
-    droneItemIDs: [SZ_LIGHT_STACK, SZ_HEAVY_STACK],
+    droneItemIDs: [SZ_LIGHT_STACK],
   });
+});
+
+// --- heavies are for battleships ---------------------------------------------
+//
+// Seen live 2026-11-29: companions put Ogres on a rat that was not a battleship.
+// The ship GROUP name (`targetGroupNames`) decides, never the dps.
+
+const SZ_GROUPS = {
+  [TYPE_FRIGATE]: "Asteroid Serpentis Frigate",
+  [TYPE_BATTLESHIP]: "Asteroid Serpentis Battleship",
+};
+
+/** A slow battleship called by tag at 10 km, and the frigate too when `withFrigate`. */
+function battleshipGrid(withFrigate: boolean): SpaceSnapshot {
+  const grid = sizingGrid() as unknown as { entities: unknown[] };
+  const [self, frigate] = grid.entities;
+  const battleship = {
+    itemID: FF_BATTLESHIP, typeID: TYPE_BATTLESHIP, kind: "ship", isSelf: false, isNpc: true, npcEntityType: "npc",
+    position: { x: 10_000, y: 0, z: 0 }, velocity: { x: 0, y: 100, z: 0 }, radius: 0, mode: null,
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+  };
+  return { ...grid, entities: withFrigate ? [self, battleship, frigate] : [self, battleship] } as unknown as SpaceSnapshot;
+}
+
+function battleshipObs(withFrigate: boolean, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return sizingObs({
+    snapshot: battleshipGrid(withFrigate),
+    fleetTargetTags: new Map([[FF_BATTLESHIP, "A"]]),
+    targetGroupNames: SZ_GROUPS,
+    signatureByTypeID: { [TYPE_FRIGATE]: 35, [TYPE_BATTLESHIP]: 400 },
+    hitPointsByTypeID: { [TYPE_BATTLESHIP]: { shield: 9000, armor: 9000, hull: 9000 } },
+    ...overrides,
+  });
+}
+
+test("sizing: a frigate with only heavies aboard gets no drones at all", () => {
+  const decision = decideCompanionAction(REQUEST, sizingObs({
+    targetGroupNames: SZ_GROUPS,
+    droneBayItemIDs: [SZ_HEAVY_STACK],
+    combatDroneBayItemIDs: [SZ_HEAVY_STACK],
+    combatDroneStacks: [{ itemID: SZ_HEAVY_STACK, typeID: SZ_HEAVY_TYPE, quantity: 3 }],
+  }));
+  assert.notEqual(decision.action.kind, "launchDrones");
+});
+
+test("sizing: a battleship with only battleships on grid gets the heavies", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(false));
+  assert.equal(decision.action.kind, "launchDrones");
+  assert.equal((decision.action as { readonly droneItemIDs: readonly number[] }).droneItemIDs[0], SZ_HEAVY_STACK);
+});
+
+test("sizing: a battleship with a frigate on grid gets the lights", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(true));
+  assert.deepEqual(decision.action, {
+    kind: "launchDrones",
+    droneItemIDs: [SZ_LIGHT_STACK],
+    quantities: { [SZ_LIGHT_STACK]: 5 },
+  });
+});
+
+test("sizing: a battleship whose group has not resolved does not get the heavies", () => {
+  const decision = decideCompanionAction(REQUEST, battleshipObs(false, { targetGroupNames: null }));
+  assert.equal(decision.action.kind, "launchDrones");
+  assert.ok(!(decision.action as { readonly droneItemIDs: readonly number[] }).droneItemIDs.includes(SZ_HEAVY_STACK));
+});
+
+test("sizing: heavies out on a frigate come home even with nothing else aboard", () => {
+  const decision = decideCompanionAction(
+    REQUEST,
+    { ...heaviesOut(), targetGroupNames: SZ_GROUPS, combatDroneBayItemIDs: [], combatDroneStacks: [] },
+    freshLadderMemory(),
+    1_000_000,
+  );
+  assert.deepEqual(decision.action, { kind: "recallDrones", droneIDs: SZ_HEAVY_OUT });
+  assert.match(decision.why, /too slow to save/);
 });
 
 test("sizing: an unread target signature falls back to the whole combat bay", () => {
@@ -11163,6 +11509,58 @@ test("sizing: once they are home, the lights go out against the same target", ()
     droneItemIDs: [SZ_LIGHT_STACK],
     quantities: { [SZ_LIGHT_STACK]: 5 },
   });
+});
+
+// --- bigger drones wait for the small rats -----------------------------------
+//
+// Seen live 2026-11-29: lights went up to mediums for a called cruiser, came
+// back down when a scrambling frigate was called, and went up again after it.
+
+const SZ_MEDIUM_TYPE = 2183;
+const SZ_MEDIUM_STACK = 810003;
+const SZ_LIGHT_OUT = [710011, 710012, 710013, 710014, 710015];
+const SZ_MIXED_FACTS = new Map<number, DroneFacts>([
+  ...SZ_FACTS,
+  [SZ_MEDIUM_TYPE, {
+    typeID: SZ_MEDIUM_TYPE, shotDamage: { em: 0, thermal: 24, kinetic: 0, explosive: 0 }, cycleSeconds: 4,
+    optimalM: 3000, falloffM: 3000, trackingSpeed: 0.58, optimalSigRadius: 125, maxVelocityMs: 1680,
+    cruiseSpeedMs: 440, chaseM: 0, orbitRadiusM: 1000, bandwidthMbit: 10, stationary: false,
+  }],
+]);
+
+/** Lights out on a called, slow cruiser (the TYPE_BATTLESHIP slot, regrouped), and the frigate too when `withFrigate`. */
+function lightsOnCruiser(withFrigate: boolean): FleetCompanionObservation {
+  const grid = battleshipGrid(withFrigate) as unknown as { entities: unknown[] };
+  const lights = SZ_LIGHT_OUT.map((itemID) => ({
+    itemID, typeID: SZ_LIGHT_TYPE, kind: "drone", isSelf: false,
+    position: { x: 9_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, radius: 0, mode: null,
+  }));
+  return sizingObs({
+    snapshot: { ...grid, entities: [...grid.entities, ...lights] } as unknown as SpaceSnapshot,
+    fleetTargetTags: new Map([[FF_BATTLESHIP, "A"]]),
+    lockedTargetIDs: [FF_BATTLESHIP],
+    myDroneIDs: SZ_LIGHT_OUT,
+    combatDroneIDs: SZ_LIGHT_OUT,
+    combatDroneBayItemIDs: [SZ_MEDIUM_STACK],
+    combatDroneStacks: [{ itemID: SZ_MEDIUM_STACK, typeID: SZ_MEDIUM_TYPE, quantity: 5 }],
+    droneFactsByTypeID: SZ_MIXED_FACTS,
+    droneLimits: { bandwidthMbit: 100, maxActive: 5 },
+    targetGroupNames: { [TYPE_FRIGATE]: "Asteroid Serpentis Frigate", [TYPE_BATTLESHIP]: "Deadspace Serpentis Cruiser" },
+    signatureByTypeID: { [TYPE_FRIGATE]: 35, [TYPE_BATTLESHIP]: 150 },
+    hitPointsByTypeID: { [TYPE_BATTLESHIP]: { shield: 200_000, armor: 200_000, hull: 200_000 } },
+  });
+}
+
+test("sizing: lights on a long cruiser go up to mediums once no frigate is left", () => {
+  const decision = decideCompanionAction(REQUEST, lightsOnCruiser(false), freshLadderMemory(), 1_000_000);
+  assert.deepEqual(decision.action, { kind: "recallDrones", droneIDs: SZ_LIGHT_OUT });
+  assert.match(decision.why, /bigger drones/);
+});
+
+test("sizing: lights on a long cruiser stay out while a frigate is still on grid", () => {
+  const decision = decideCompanionAction(REQUEST, lightsOnCruiser(true), freshLadderMemory(), 1_000_000);
+  assert.notEqual(decision.action.kind, "recallDrones");
+  assert.equal(decision.memory.droneSizeSwitchAtMs, freshLadderMemory().droneSizeSwitchAtMs);
 });
 
 // --- drone assist modules: the tracking link ---------------------------------
@@ -11224,6 +11622,95 @@ test("a link already stopped is simply forgotten, and costs no tick", () => {
   const decision = decideCompanionAction(WITH_LINK, quiet, { ...freshLadderMemory(), droneAssistLit: [TRACKING_LINK] });
   assert.notEqual(decision.action.kind, "deactivate");
   assert.deepEqual(decision.memory.droneAssistLit, []);
+});
+
+test("the tracking link switches off in a fight once no drones are out", () => {
+  const grid = gridWithEntities([TACKLE]);
+  const fight = mixedBayObs({
+    snapshot: { ...grid, ship: { ...grid.ship, activeModuleIDs: [TRACKING_LINK] } } as unknown as SpaceSnapshot,
+  });
+  const decision = decideCompanionAction(WITH_LINK, fight, { ...freshLadderMemory(), droneAssistLit: [TRACKING_LINK] });
+  assert.deepEqual(decision.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+  assert.equal(decision.why, "No drones are out, so the drone tracking module is switching off.");
+  assert.deepEqual(decision.memory.droneAssistLit, []);
+});
+
+test("an ordinary fight with the drones out keeps the tracking link on", () => {
+  const fight = engagementObs("combat");
+  const snapshot = { ...fight.snapshot!, ship: { ...fight.snapshot!.ship!, activeModuleIDs: [TRACKING_LINK] } } as SpaceSnapshot;
+  let memory: CompanionLadderMemory = { ...freshLadderMemory(), droneAssistLit: [TRACKING_LINK] };
+  for (let tick = 0; tick < 4; tick += 1) {
+    const decision = decideCompanionAction(WITH_LINK, { ...fight, snapshot }, memory, 1_000_000 + tick * 2_000);
+    assert.notDeepEqual(decision.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+    memory = decision.memory;
+  }
+  assert.deepEqual(memory.droneAssistLit, [TRACKING_LINK]);
+});
+
+// --- a flee stands the fight's modules down -----------------------------------
+//
+// Seen live 2026-11-29: a companion fled with its tracking computer and omni
+// link still cycling, through the warp and on to the station, because the flee
+// ranks above both rungs that would have stopped them.
+
+const FLEE_TRACKING_COMPUTER = 920101;
+
+/** The flee grid with the given modules cycling, and the ladder owning the tracking computer and the link. */
+function fleeWithFightModules(running: readonly number[], flee: Partial<CompanionFlee>, extra: Partial<FleetCompanionObservation> = {}) {
+  const grid = gridWithStation(200_000);
+  const snapshot = { ...grid, ship: { ...grid.ship, activeModuleIDs: [...running] } } as SpaceSnapshot;
+  const memory: CompanionLadderMemory = {
+    ...fleeing(flee),
+    droneAssistLit: [TRACKING_LINK],
+    utilities: {
+      shipID: null,
+      owned: [{ itemID: FLEE_TRACKING_COMPUTER, typeID: 5213, family: "tracking", targetID: 0, sinceMs: 0, seen: true }],
+      stopping: [],
+      attempts: {},
+      reach: null,
+    },
+  };
+  return { obs: fleeObs({ snapshot, ...extra }), memory };
+}
+
+/** A flee waiting on its drones: the recall went out, and they are still in space. */
+const WAITING_ON_DRONES = { droneRecallWaited: 0 } as const;
+const DRONES_STILL_OUT = { myDroneIDs: [DRONE_A] } as const;
+/** Never leave the drones early, so the recall wait is not cut short by the low health. */
+const LINK_AND_PATIENT: FleetCompanionRequest = { ...WITH_LINK, abandonDronesHealthFloor: 0 };
+
+test("a flee under way switches off the tracking computer, then the tracking link", () => {
+  const first = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const one = decideCompanionAction(LINK_AND_PATIENT, first.obs, first.memory, 1_000_000);
+  assert.deepEqual(one.action, { kind: "deactivate", moduleID: FLEE_TRACKING_COMPUTER, typeID: 5213 });
+  assert.equal(one.why, "Leaving the fight: switching the tracking computer off.");
+  assert.equal(one.phase, "Getting clear");
+  assert.notEqual(one.memory.flee, null, "the flee is still flying");
+
+  const second = fleeWithFightModules([TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const two = decideCompanionAction(LINK_AND_PATIENT, second.obs, { ...one.memory }, 1_002_000);
+  assert.deepEqual(two.action, { kind: "deactivate", moduleID: TRACKING_LINK });
+  assert.equal(two.why, "The ship is leaving the fight, so the drone tracking module is switching off.");
+  assert.deepEqual(two.memory.droneAssistLit, []);
+});
+
+test("the flee's own warp is never delayed by the stand-down", () => {
+  const start = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], {});
+  const decision = decideCompanionAction(WITH_LINK, start.obs, start.memory, 1_000_000);
+  assert.deepEqual(decision.action, { kind: "warp", targetID: 60000001, range: 0 });
+  assert.equal(decision.memory.utilities?.owned.length, 1, "the tracking computer is still owned, to stop next");
+  assert.deepEqual(decision.memory.droneAssistLit, [TRACKING_LINK]);
+});
+
+test("a flee leaves modules it did not switch on alone", () => {
+  const start = fleeWithFightModules([FLEE_TRACKING_COMPUTER, TRACKING_LINK], WAITING_ON_DRONES, DRONES_STILL_OUT);
+  const unowned: CompanionLadderMemory = {
+    ...start.memory,
+    droneAssistLit: [],
+    utilities: { ...start.memory.utilities!, owned: [] },
+  };
+  const decision = decideCompanionAction(LINK_AND_PATIENT, start.obs, unowned, 1_000_000);
+  assert.equal(decision.action.kind, "wait", "the flee just waits on its drones");
 });
 
 // --- the lock timer: wait on a pending lock, and lock the next ones ahead ----
@@ -12409,9 +12896,16 @@ test("the props trace: one code per cause, and the withheld reason when a wanted
   }));
   assert.deepEqual(props(unreadable), { want: true, because: "travel", withheld: "unreadable-rack" });
 
-  const floor = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 },
+  // A travel burn asks the travel capacitor first, which is never below the
+  // operator's floor, so the shared floor is reached through `props on`.
+  const floor = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 }, obs({
+    snapshot: gridWithShipsAndActive([], []), travel: travelling("idle"), capacitorRatio: 0.2,
+    chatMessages: [chatLine("props on", HUMAN)],
+  }));
+  assert.deepEqual(props(floor), { want: true, because: "held-on", withheld: "cap-floor" });
+  const saved = decideCompanionAction({ ...withProps(), capacitorFloor: 0.5 },
     obs({ snapshot: gridWithShipsAndActive([], []), travel: travelling(), capacitorRatio: 0.2 }));
-  assert.deepEqual(props(floor), { want: true, because: "travel", withheld: "cap-floor" });
+  assert.deepEqual(props(saved), { want: false, because: "cap-saved", withheld: null });
 
   const scram = decideCompanionAction(withProps([MWD]),
     obs({ snapshot: gridWithShipsAndActive([], []), travel: travelling(), scrammed: true }));
@@ -12947,7 +13441,7 @@ test("a stalled safe-spot hold that pays for repairs and sees a station goes to 
   const hurt = REQUEST.fleeHealthFloor + 0.05;
   const first = decideCompanionAction(paying, fleeObs({ health: hurt }), atSafeSpot, 0);
   const later = decideCompanionAction(paying, fleeObs({ health: hurt }), first.memory, 120_000);
-  assert.deepEqual(later.action, { kind: "warp", targetID: 60000001 });
+  assert.deepEqual(later.action, { kind: "warp", targetID: 60000001, range: 0 });
   assert.equal(later.trace?.health?.code, "flee-stalled-dock");
   assert.equal(later.memory.flee?.arrivedSafe, false, "the outbound leg flies again");
   // The next tick keeps flying it: not mistaken for an operator's undock.
@@ -13149,4 +13643,46 @@ test("a quiet grid (scene readable, nothing on it) is not blind and still reads 
     obs({ sceneBlind: false, hostileOnGrid: false }),
   );
   assert.notEqual(decision.why, BLIND_WHY);
+});
+
+test("a deactivate the server has not answered yet does not hold the next tick, and is not sent twice", async () => {
+  // Seen live 2026-11-29: one deactivate took 25.6 s to answer, and the tick
+  // waited on it while the armour went from whole to gone.
+  const request: FleetCompanionRequest = {
+    ...REQUEST,
+    armorRepairerModuleIDs: [ARMOR_REPAIRER],
+    defenseModuleIDs: [HARDENER_1],
+  };
+  let rack = [ARMOR_REPAIRER, HARDENER_1];
+  const answer = deferred<void>();
+  const issued: FleetCompanionAction[] = [];
+  const controller = createFleetCompanion({
+    observe: async () => tankObs({
+      hostileOnGrid: true,
+      armorRatio: 0.9,
+      snapshot: gridWithShipsAndActive([], rack),
+    }),
+    issue: async (action) => {
+      issued.push(action);
+      if (action.kind === "deactivate") await answer.promise;
+    },
+    sleep: async () => {},
+  });
+  controller.start(request);
+  // The armour is whole: the repairer is told to stop, and the server sits on the answer.
+  assert.deepEqual(await controller.tick(), { kind: "deactivate", moduleID: ARMOR_REPAIRER });
+  // Still cycling on the rack, so the rung asks for the stop again: it is not sent again.
+  await controller.tick();
+  assert.deepEqual(issued, [{ kind: "deactivate", moduleID: ARMOR_REPAIRER }]);
+  // The loop goes on deciding meanwhile: a hardener that dropped off is put back at once.
+  rack = [ARMOR_REPAIRER];
+  assert.deepEqual(await controller.tick(), { kind: "activate", moduleID: HARDENER_1, targetID: 0 });
+  assert.equal(issued.length, 2);
+  // Answered: a stop the rack still disagrees with may be sent again.
+  answer.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  rack = [ARMOR_REPAIRER, HARDENER_1];
+  await controller.tick();
+  assert.equal(issued.filter((action) => action.kind === "deactivate").length, 2);
+  controller.stop();
 });

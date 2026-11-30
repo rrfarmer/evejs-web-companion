@@ -3,8 +3,28 @@
 // bandwidth and active-flight authority.
 import { confirmControlledDronesHome } from "./controlledDroneStop.ts";
 
+/** How many times, and how far apart, the first look at nearby drones is made while it cannot be read: 30 s in all. */
+const FIRST_READ_ATTEMPTS = 15;
+const FIRST_READ_RETRY_MS = 2000;
+
+/**
+ * The nearby drones could not be looked at, so nothing is known yet: unlike every other refusal here, one worth
+ * trying again by itself (the caller does, see flow.ts retryDroneRecovery). Nothing was reconnected or recalled.
+ */
+export class DroneRecoveryUnreadable extends Error {
+  readonly retryable = true;
+}
+
+/**
+ * The pilot now flies a capsule, or a ship other than the one the recovery began with: the lost flight can never be
+ * brought home by it, so the recovery is closed at once with the drones left (flow.ts leaveDronesBehind).
+ */
+export class DroneRecoveryShipGone extends Error {}
+
 export type DroneRecoveryState =
   | { readonly phase: "checking" | "recovering" | "ready"; readonly reason: null }
+  /** Ready because the recovery ran out of time and its drones were left in space (flow.ts leaveDronesBehind). */
+  | { readonly phase: "ready"; readonly reason: null; readonly leftBehind: string }
   | { readonly phase: "blocked"; readonly reason: string };
 
 export interface RecoveryDrone {
@@ -40,6 +60,8 @@ export async function recoverLostDroneFlight(deps: {
   /** true=in space; false=authoritatively docked; null=unreadable. */
   inSpace(): Promise<boolean | null>;
   read(): Promise<readonly RecoveryDrone[] | null>;
+  /** Why the last read answered null, in the BFF's words, where it said; for the blocked reason. */
+  whyUnreadable?(): string | null;
   reconnect(ids: readonly number[]): Promise<void>;
   recall(ids: readonly number[]): Promise<void>;
   sleep(ms: number): Promise<void>;
@@ -58,8 +80,19 @@ export async function recoverLostDroneFlight(deps: {
     return;
   }
   if (inSpace !== true) throw new Error("The pilot's location could not be confirmed.");
-  const first = await deps.read();
-  if (first === null) throw new Error("Nearby drone control state could not be read.");
+  // A pilot just signed in reads blind until its park's first state comes (the
+  // BFF answers null, not an empty flight), so the first look waits for that a
+  // while before it gives up: a block here holds the pilot's automation until
+  // the player presses Retry.
+  let first = await deps.read();
+  for (let attempt = 1; first === null && attempt < FIRST_READ_ATTEMPTS; attempt++) {
+    await deps.sleep(FIRST_READ_RETRY_MS);
+    first = await deps.read();
+  }
+  if (first === null) {
+    const why = deps.whyUnreadable?.() ?? null;
+    throw new DroneRecoveryUnreadable(`Nearby drone control state could not be read${why ? ` (${why})` : ""}.`);
+  }
   const candidates = first.filter(drone => drone.reconnectCandidate);
   if (new Set([...deps.pendingIDs, ...candidates.map(drone => drone.itemID)]).size > 10) {
     throw new Error("More than 10 owned lost drones are nearby; recover them manually.");

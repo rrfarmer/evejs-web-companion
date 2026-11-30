@@ -119,6 +119,15 @@ test("⚠ the watch is driven by each pilot's OWN flow", () => {
   assert.match(SOURCE, /companionFor\(session\)\.startFleetCompanion/);
 });
 
+test("⚠ a join-start counts as made only once the companion runs, and a refusal is shown and tried again", () => {
+  // companionRoster.ts decides; the window reads the companion's own state after the start to tell which it was.
+  assert.match(SOURCE, /shouldJoinStart\(/);
+  assert.match(SOURCE, /joinStartOutcome\(companionState\(session\.store\)\.get\(\), thrown, joinStart\)/);
+  assert.match(SOURCE, /started = outcome\.started;/);
+  assert.doesNotMatch(SOURCE, /started = true;\s*joinStarted = true;/, "the start is not latched before it is tried");
+  assert.match(SOURCE, /joinStartWords\(joinStart\)/);
+});
+
 test("⚠ a flying companion's own fleet reading is used, not re-fetched every beat", () => {
   // `loadFleet` is five bridge reads. A companion that is flying reads its own
   // fleet every tick and reports what it saw, so paying for a second copy per

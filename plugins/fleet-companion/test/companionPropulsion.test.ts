@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 
 import { freshLadderMemory, type CompanionLadderMemory, type FleetCompanionObservation } from "../lib/fleetCompanionLoop.ts";
 import {
+  KEEP_UP_LIGHT_BEHIND_M,
+  KEEP_UP_STAND_DOWN_SPEED_SHARE,
+  KEEP_UP_STOP_BEHIND_M,
+  keepUpWithCommander,
+  TRAVEL_PROPS_CAP_LIGHT_AT,
+  TRAVEL_PROPS_CAP_STOP_BELOW,
+  travelCapAllows,
   missileRatsOnGrid,
   orbitingAgainstMissiles,
   propsBecause,
@@ -42,9 +49,63 @@ test("propsBecause: the chat word first, rung 8's hold next, travel only without
   assert.equal(propsBecause({ ...base, travel: true }), "travel");
   assert.equal(propsBecause(base), "none");
   assert.deepEqual(
-    (["held-on", "held-off", "closing", "missile-orbit", "travel", "none"] as const).map(propsWanted),
-    [true, false, true, true, true, false],
+    (["held-on", "held-off", "closing", "missile-orbit", "travel", "falling-behind", "outpaced", "caught-up", "cap-saved", "none"] as const)
+      .map(propsWanted),
+    [true, false, true, true, true, true, true, false, false, false],
   );
+});
+
+test("propsBecause: keep-up and the travel capacitor are asked of travel only, and never beat the chat word or closing", () => {
+  const travel = { held: null, ownHold: false, closing: false, missileOrbit: false, travel: true };
+  assert.equal(propsBecause({ ...travel, keepUp: "falling-behind" }), "falling-behind");
+  assert.equal(propsBecause({ ...travel, keepUp: "outpaced" }), "outpaced");
+  assert.equal(propsBecause({ ...travel, keepUp: "keeping-up" }), "caught-up");
+  assert.equal(propsBecause({ ...travel, keepUp: "unknown" }), "caught-up");
+  assert.equal(propsBecause({ ...travel, keepUp: "falling-behind", travelCap: false }), "cap-saved");
+  assert.equal(propsBecause({ ...travel, travelCap: false }), "cap-saved", "any travel, not only the formation");
+  assert.equal(propsBecause({ ...travel, keepUp: "keeping-up", travelCap: false }), "caught-up", "not wanted at all comes first");
+  assert.equal(propsBecause({ ...travel, held: true, keepUp: "keeping-up", travelCap: false }), "held-on");
+  assert.equal(propsBecause({ ...travel, held: false, keepUp: "outpaced" }), "held-off");
+  assert.equal(propsBecause({ ...travel, closing: true, travelCap: false }), "closing");
+  assert.equal(propsBecause({ ...travel, ownHold: true, missileOrbit: true, travelCap: false }), "missile-orbit");
+  assert.equal(propsBecause({ ...travel, travel: false, keepUp: "falling-behind" }), "none");
+  // Aligning beats every automatic cause, and only the chat word beats it.
+  assert.equal(propsBecause({ ...travel, aligning: true, closing: true, keepUp: "outpaced" }), "aligning");
+  assert.equal(propsBecause({ ...travel, aligning: true, held: true }), "held-on");
+  assert.equal(propsBecause({ ...travel, aligning: true, held: false }), "held-off");
+  assert.equal(propsWanted("aligning"), false);
+});
+
+test("keepUpWithCommander: the gap lights past 5 km and stands down inside 1 km; a faster commander lights at once", () => {
+  const at = (behindM: number | null, burning: boolean, commanderSpeedMps: number | null = 0, baseSpeedMps: number | null = 150) =>
+    keepUpWithCommander({ behindM, commanderSpeedMps, baseSpeedMps, burning });
+  // Unlit: keeps up until the gap passes 5 km.
+  assert.equal(at(-500, false), "keeping-up");
+  assert.equal(at(KEEP_UP_LIGHT_BEHIND_M, false), "keeping-up");
+  assert.equal(at(KEEP_UP_LIGHT_BEHIND_M + 1, false), "falling-behind");
+  // Lit: keeps burning down to 1 km.
+  assert.equal(at(2_000, true), "falling-behind");
+  assert.equal(at(KEEP_UP_STOP_BEHIND_M, true), "keeping-up");
+  // Outpaced: unlit needs the commander faster AND past the range.
+  assert.equal(at(100, false, 151), "outpaced");
+  assert.equal(at(0, false, 200), "keeping-up");
+  assert.equal(at(100, false, 150), "keeping-up");
+  // Lit: stays lit while the commander holds 90 per cent of our own top speed.
+  assert.equal(at(-200, true, 150 * KEEP_UP_STAND_DOWN_SPEED_SHARE), "outpaced");
+  assert.equal(at(-200, true, 150 * KEEP_UP_STAND_DOWN_SPEED_SHARE - 1), "keeping-up");
+  // Unknowns: no base or no commander speed leaves the gap alone to decide; no gap is unknown.
+  assert.equal(at(100, false, 300, null), "keeping-up");
+  assert.equal(at(100, false, null), "keeping-up");
+  assert.equal(at(null, true, 300), "unknown");
+});
+
+test("travelCapAllows: half to light, 40 per cent to keep, the operator's floor wins, unreadable does not gate", () => {
+  assert.equal(travelCapAllows(TRAVEL_PROPS_CAP_LIGHT_AT, false, 0.2), true);
+  assert.equal(travelCapAllows(TRAVEL_PROPS_CAP_LIGHT_AT - 0.01, false, 0.2), false);
+  assert.equal(travelCapAllows(0.45, true, 0.2), true);
+  assert.equal(travelCapAllows(TRAVEL_PROPS_CAP_STOP_BELOW - 0.01, true, 0.2), false);
+  assert.equal(travelCapAllows(0.55, false, 0.6), false);
+  assert.equal(travelCapAllows(null, false, 0.9), true);
 });
 
 test("missileRatsOnGrid: known missile rats only, with hostiles on grid", () => {

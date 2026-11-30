@@ -4360,6 +4360,32 @@ test("with dogma not answering, a ship's attribute is not known", async () => {
   assert.equal(await pilots.shipAttribute(38, FIELDS, handle), null);
 });
 
+test("concurrent flight, hull and hold reads share the prime without reading module effects", async () => {
+  const moduleID = BigInt(FITTED_MODULE);
+  const effectID = 6731;
+  const active = [moduleID, PILOT, BigInt(SHIP), null, null, [], effectID, GODMA_TIME, 10000, 1];
+  const holds = [[1556, 55000], [1557, 0], [3136, 1200], [38, 500]];
+  const info = godmaOf({ type: "dict", entries: [
+    [BigInt(SHIP), godmaInfoRow(BigInt(SHIP), godmaInvItem(SHIP, 588, 237, 6, STATION, 4), holds)],
+    [moduleID, godmaInfoRow(moduleID, godmaInvItem(FITTED_MODULE, 21857, 46, 7, SHIP, 19), [], [[effectID, active]])],
+  ] });
+  let categoryReads = 0;
+  const { pilots, session, handle } = await selected({ answers: { "bound:GetAllInfo": info } }, {
+    effectCategory() { categoryReads++; return 1; },
+  });
+  for (let pass = 0; pass < 2; pass++) {
+    const [status, hull, ...capacities] = await Promise.all([
+      pilots.readFlightStatus(handle, FIELDS), pilots.ship(FIELDS, handle),
+      ...[1556, 1557, 3136, 3227, 38].map(id => pilots.shipAttribute(id, FIELDS, handle)),
+    ]);
+    assert.equal(status.flight.shipID, SHIP);
+    assert.deepEqual(hull, { shipID: SHIP, typeID: 588 });
+    assert.deepEqual(capacities, [55000, 0, 1200, null, 500]);
+  }
+  assert.equal(session.boundCalls.filter(call => call.method === "GetAllInfo").length, 1);
+  assert.equal(categoryReads, 0);
+});
+
 test("the pilot's ship and its type are what the session and godma already hold", async () => {
   const typed = keyVal([["shipInfo", { type: "dict", entries: [
     [BigInt(SHIP), godmaInfoRow(BigInt(SHIP), godmaInvItem(SHIP, 77002, 901, 6, STATION, 4), [[38, 3900]])],
