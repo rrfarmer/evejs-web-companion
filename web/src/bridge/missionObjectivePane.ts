@@ -16,7 +16,6 @@
 // client's, read from its install at run time (the words store). A block whose words are not to hand is
 // left out, and the page shows only what it can say.
 //
-// Not done: the client's warning about low security on the way (it plots the route).
 
 import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
@@ -84,6 +83,8 @@ export const PANE_LABELS = Object.freeze({
   /** A ship in space to go to: takes typeID and locationID. */
   itemLocation: "UI/Agents/Items/ItemLocation",
   quantityAndItem: QUANTITY_AND_ITEM,
+  /** GetSecurityWarning's three warnings. */
+  routeWarnings: { notFound: "UI/Agents/Dialogue/AutopilotRouteNotFound", lowSec: "UI/Agents/Dialogue/AutopilotRouteLowSecWarning", highSec: "UI/Agents/Dialogue/AutopilotRouteHighSecWarning" },
   /** _ProcessTypeAndQuantity's properties after an item's name: specific items, a blueprint's runs, copy or original, levels. */
   specificItems: "UI/Agents/Items/SpecificItems",
   /** Takes runsRemaining. */
@@ -154,6 +155,8 @@ export interface PaneContext {
   readonly ownSecurityStatus?: () => number | null;
   /** The mission's agent as agents.GetAgentByID has it (its type and its station's system); null or absent while not known. */
   readonly agent?: { readonly agentTypeID: number | null; readonly solarSystemID?: number | null; readonly divisionID?: number | null } | null;
+  /** GetSecurityWarning's label for the route to the mission's locations (flow.missionRouteWarning); null or absent for none. */
+  readonly routeWarning?: string | null;
 }
 
 /** appConst.agentTypeCareerAgent. */
@@ -375,6 +378,10 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     const said = words(title);
     if (said !== null && rows.length > 0) blocks.push({ kind: "items", title: said, text: detail, rows });
   };
+
+  // GetMissionObjectiveHTML 322 to 324: the route warning, in red, after the objectives and before the items.
+  const routeWarning = context.routeWarning ? words(context.routeWarning) : null;
+  if (routeWarning !== null) blocks.push({ kind: "warning", title: null, text: routeWarning, rows: [] });
 
   const accepted = objectives.missionState === 2 || failed;
   section(PANE_LABELS.grantedItems, words(accepted ? PANE_LABELS.grantedDetailAccepted : PANE_LABELS.grantedDetail), entries(objectives.agentGift));

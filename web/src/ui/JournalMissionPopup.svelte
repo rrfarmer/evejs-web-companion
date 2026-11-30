@@ -135,13 +135,24 @@
     const path = detail.state === 0 || detail.state === 1 ? labels.offerExpiry : labels.missionExpiry;
     return plainText(formatTemplate($words.templates[path] ?? "", { expireTime: detail.expiration }, { nameOf }));
   });
+  let missionRouteWarning = $state<string | null>(null);
   const blocks = $derived(detail ? objectivePane(detail.objectives, {
     templates: $words.templates, rich: true, nameOf, locationID: place.locationID,
     messageText: id => speak(id) || null, say,
     securityOf: id => $names.systemSecurity[id] ?? null,
     ownSecurityStatus: () => $station.ownSecurityStatus,
     agent: $agents.agentRecords[agentID] ?? null,
+    routeWarning: missionRouteWarning,
   }) : []);
+  // GetSecurityWarning: the route to the mission's locations, plotted as the autopilot would.
+  $effect(() => {
+    const locations = detail?.objectives.locations ?? [];
+    void $station.ownSecurityStatus; void place.locationID;
+    let current = true;
+    if (!locations.length) { missionRouteWarning = null; return; }
+    void flow.missionRouteWarning(locations).then((label) => { if (current) missionRouteWarning = label; }).catch(() => {});
+    return () => { current = false; };
+  });
   $effect(() => {
     flow.requestWords([...Object.values(labels), ...PANE_WORD_LABELS, ...Object.keys(LINK_WORDS), ...mapLocationMenuWords]);
     flow.requestAgentRecord(agentID);

@@ -6232,6 +6232,15 @@ export interface AppFlow {
    */
   courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null>;
   /**
+   * agentDialogueUtil.GetSecurityWarning(objectiveData['locations']): from the current system, the autopilot's path
+   * to each mission location in turn (GetAutopilotPathBetween, the next leg from the last one's end; the current
+   * system skipped while it is the start); the label of the first warning - AutopilotRouteNotFound where there is no
+   * path, AutopilotRouteLowSecWarning where a pilot above -5 would pass low security or lower,
+   * AutopilotRouteHighSecWarning where one below -5 would pass high security or higher - or null for none, or where the
+   * map or the pilot's security status is not to hand.
+   */
+  missionRouteWarning(locations: readonly number[]): Promise<string | null>;
+  /**
    * contracts.GetEndStationIDForCourierWrapID(itemID): the courier contract the plastic wrap belongs to
    * (contractProxy.GetCourierContractFromItemID) and that contract's end station (GetContract(contractID, force=True));
    * null where the wrap is in no contract.
@@ -35398,6 +35407,34 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return endStationID > 0 ? endStationID : null;
   }
 
+  async function missionRouteWarning(locations: readonly number[]): Promise<string | null> {
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    const charSecStatus = store.station.get().ownSecurityStatus;
+    if (here === null || charSecStatus === null) { if (charSecStatus === null) requestOwnSecurityStatus(); return null; }
+    if (!locations.some((each) => each !== here)) return null;
+    const graph = await loadRouteGraph().catch(() => null);
+    if (!graph) return null;
+    const settings = await pathfinderSettings(graph, autopilotSettings()).catch(() => null);
+    const map = await pathfinderMap(graph).catch(() => null);
+    if (!settings || !map) return null;
+    const classOf = (systemID: number): SecurityClass | null => { const level = graph.security(systemID); return level === null ? null : securityClass(pseudoSecurity(level)); };
+    let routeStart = here;
+    for (const each of locations) {
+      if (routeStart === here && each === here) continue;
+      const route = autopilotPath(map, routeStart, each, settings);
+      if (route === null) return "UI/Agents/Dialogue/AutopilotRouteNotFound";
+      if (route.length > 0) {
+        routeStart = route[route.length - 1]!;
+        for (const system of route) {
+          const c = classOf(system);
+          if (c === null) continue;
+          if (charSecStatus > -5.0 && c <= SECURITY_CLASS.low) return "UI/Agents/Dialogue/AutopilotRouteLowSecWarning";
+          if (charSecStatus < -5.0 && c >= SECURITY_CLASS.high) return "UI/Agents/Dialogue/AutopilotRouteHighSecWarning";
+        }
+      }
+    }
+    return null;
+  }
   async function courierRouteSecurity(startSystemID: number, endSystemID: number): Promise<{ readonly classes: readonly SecurityClass[]; readonly noRoute: string | null } | null> {
     const graph = await loadRouteGraph().catch(() => null);
     if (!graph) return null;
@@ -45518,6 +45555,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requestSystemSecurity,
     requestAutopilotJumps,
     courierRouteSecurity,
+    missionRouteWarning,
     courierWrapEndStation,
     autopilotSettings,
     routeSettings: routeSettingsView,

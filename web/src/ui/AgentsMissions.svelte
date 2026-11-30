@@ -437,7 +437,19 @@
       securityOf,
       ownSecurityStatus,
       agent: $agents.agentRecords[agentID] ?? null,
+      routeWarning: missionRouteWarning,
     });
+  });
+  // GetSecurityWarning: the route to the mission's locations, plotted as the autopilot would, asked again when the
+  // locations, the pilot's security status or the system it is in change.
+  let missionRouteWarning = $state<string | null>(null);
+  $effect(() => {
+    const locations = objectives?.locations ?? [];
+    void $station.ownSecurityStatus; void place.locationID;
+    let current = true;
+    if (!locations.length) { missionRouteWarning = null; return; }
+    void flow.missionRouteWarning(locations).then((label) => { if (current) missionRouteWarning = label; }).catch(() => {});
+    return () => { current = false; };
   });
   // The reduced-payouts banner turns on the agent's system's security class: ask for it once the record has it.
   $effect(() => {
