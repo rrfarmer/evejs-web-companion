@@ -1444,6 +1444,8 @@
    * Time Left dateExpired; Issuer the issuer's name lowercased, Created dateIssued alone, Info By Issuer the title lowercased alone (1451 to 1479). A click sorts, the same header
    * again reverses; kept by the header's label as My Contracts' is.
    */
+  /** The scroll's minColumnWidth (contractsearch.py 1570 to 1571): Contract 100, Buy Out 200. */
+  const SEARCH_MIN_WIDTHS: Readonly<Record<string, string>> = { [SEARCH_WORDS.contract]: "100px", "UI/Contracts/ContractsSearch/columnBuyOut": "200px" };
   type SearchSortValue = string | number | readonly (string | number)[];
   const searchHeaders = $derived(courier
     ? [SEARCH_WORDS.pickup, SEARCH_WORDS.dropoff, SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route]
@@ -3077,7 +3079,7 @@
             <thead><tr>
               {#each [...searchHeaders, "UI/Contracts/ContractsSearch/columnJumps", "UI/Contracts/ContractsSearch/columnTimeLeft", SEARCH_WORDS.issuer, "UI/Contracts/ContractsSearch/columnCreated", "UI/Contracts/ContractsWindow/InfoByIssuer"] as label (label)}
                 <th data-contract-search-sort={label} class:r={[SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route, SEARCH_WORDS.price, "UI/Contracts/ContractsSearch/columnJumps"].includes(label)}
-                  style="cursor: pointer" onclick={() => sortSearchBy(label)}>{titleWord(label) || label.split("/").pop()}{searchSort?.by === label ? (searchSort.reversed ? " ▲" : " ▼") : ""}</th>
+                  style="cursor: pointer" style:min-width={SEARCH_MIN_WIDTHS[label]} onclick={() => sortSearchBy(label)}>{titleWord(label) || label.split("/").pop()}{searchSort?.by === label ? (searchSort.reversed ? " ▲" : " ▼") : ""}</th>
               {/each}
             </tr></thead>
             <tbody>
