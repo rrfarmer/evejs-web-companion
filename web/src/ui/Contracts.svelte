@@ -47,6 +47,7 @@
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { typeIconUrl } from "./typeIcons.ts";
+  import { playUiEvent } from "../play/uiAudio.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails } from "./marketDetails.ts";
@@ -1220,9 +1221,19 @@
     return sub;
   }
   $effect(() => { flow.requestWords(ROW_MENU_WORDS); });
-  async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null): Promise<void> {
+  /** ContractEntry.OnDblClick (222 to 225): PlaySound(SOUND_BUTTON_CLICK), then ViewContract. */
+  function viewByDoubleClick(contractID: number): void {
+    void playUiEvent("ui_button_soft4_play");
+    open(contractID);
+  }
+  /**
+   * A search row's menu (ContractEntrySearch.GetMenu 525 to 528) is ContractEntry's with Find Related -
+   * contracts.GetRelatedMenu(contract, typeID) - last; `searchItems` is the row's items, null for any other list.
+   */
+  async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null, searchItems: readonly { readonly typeID: number }[] | null = null): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
+    if (searchItems) await primeRelated(c, searchItems);
     const me = $station.online?.characterID ?? -1;
     const say = (label: string, own: string) => listWord(label, own);
     const entries: (ContextEntry | null)[] = [{ label: say("UI/Contracts/ContractEntry/ViewContract", "View Contract"), run: () => open(c.contractID) }];
@@ -1249,6 +1260,7 @@
       entries.push({ label: `GM - issuerID: ${c.issuerID}`, run: () => void navigator.clipboard?.writeText(String(c.issuerID)).catch(() => {}) });
       entries.push({ label: "GM - Expire now", run: () => void run(async () => { await flow.gmExpireContract(c.contractID); }) });
     }
+    if (searchItems) entries.push({ label: say("UI/Contracts/ContractEntry/FindRelated", "Find Related"), sub: relatedEntries({ contract: c, items: searchItems }) });
     while (entries.length && entries[entries.length - 1] === null) entries.pop();
     rowMenu.open(x, y, entries);
   }
@@ -1260,7 +1272,7 @@
    * NoAllContractsNotIssuedByCharacter and only the pilot's left selected; one - Delete; several - DeleteMultipleContracts
    * (numToDelete): contracts.DeleteMultipleContracts asks ConfirmDeleteMultipleContracts (numContracts), then
    * contractProxy.DeleteMultipleContracts, and says MultipleContractsDeleted / ...DeletedAndFailed / ...FailedToDelete.
-   * A double-click is ViewContract (ContractEntry.OnDblClick; not here: its SOUND_BUTTON_CLICK).
+   * A double-click is ViewContract (ContractEntry.OnDblClick, after PlaySound(SOUND_BUTTON_CLICK)).
    */
   let selectedMine = $state.raw<ReadonlySet<number>>(new Set());
   let lastClickedMine: number | null = null;
@@ -2141,29 +2153,32 @@
     "UI/Contracts/ContractsWindow/ToSameConstellation", "UI/Contracts/ContractsWindow/ToSameRegion", "UI/Contracts/ContractsSearch/columnIssuer"];
   $effect(() => { flow.requestWords(RELATED_WORDS); });
   let relatedPlaces = $state.raw<Record<number, { constellation: { id: number; name: string } | null; region: { id: number; name: string } | null }>>({});
-  $effect(() => {
-    const detail = $contracts.detail;
-    if (!detail) return;
-    flow.requestNames([{ kind: "owner", id: detail.contract.forCorp ? detail.contract.issuerCorpID : detail.contract.issuerID }]);
-    for (const system of [detail.contract.startSolarSystemID, detail.contract.endSolarSystemID]) {
+  let relatedFacts = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());
+  /** What the related menu reads for a contract: the issuer's name, the start and end systems' constellation and region, a one-type contract's group and category. */
+  function primeRelated(c: ContractRow, items: readonly { readonly typeID: number }[]): Promise<unknown> {
+    flow.requestNames([{ kind: "owner", id: c.forCorp ? c.issuerCorpID : c.issuerID }]);
+    const loads: Promise<unknown>[] = [];
+    for (const system of [c.startSolarSystemID, c.endSolarSystemID]) {
       if (!system || untrack(() => relatedPlaces[system])) continue;
-      void flow.mapLocationShowInfo(system).then((info) => {
+      loads.push(flow.mapLocationShowInfo(system).then((info) => {
         const of = (typeID: number) => { const p = info?.parents.find((place) => place.typeID === typeID); return p ? { id: p.itemID, name: p.name } : null; };
         relatedPlaces = { ...relatedPlaces, [system]: { constellation: of(4), region: of(3) } };
-      }).catch(() => {});
+      }).catch(() => {}));
     }
-  });
-  let relatedFacts = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());
+    const typeID = items.length === 1 ? items[0]!.typeID : 0;
+    if (typeID && !untrack(() => relatedFacts.has(typeID))) {
+      loads.push(flow.typeFacts([typeID]).then((facts) => {
+        const f = facts.get(typeID);
+        relatedFacts = new Map([...relatedFacts, [typeID, { groupID: f?.groupID ?? null, categoryID: f?.categoryID ?? null }]]);
+      }).catch(() => {}));
+    }
+    return Promise.all(loads);
+  }
   $effect(() => {
-    const items = $contracts.detail?.items ?? [];
-    const typeID = items.length === 1 ? items[0].typeID : 0;
-    if (!typeID || untrack(() => relatedFacts.has(typeID))) return;
-    void flow.typeFacts([typeID]).then((facts) => {
-      const f = facts.get(typeID);
-      relatedFacts = new Map([...relatedFacts, [typeID, { groupID: f?.groupID ?? null, categoryID: f?.categoryID ?? null }]]);
-    }).catch(() => {});
+    const detail = $contracts.detail;
+    if (detail) void primeRelated(detail.contract, detail.items);
   });
-  function relatedEntries(detail: NonNullable<typeof $contracts.detail>): (ContextEntry | null)[] {
+  function relatedEntries(detail: { readonly contract: ContractRow; readonly items: readonly { readonly typeID: number }[] }): (ContextEntry | null)[] {
     const c = detail.contract;
     const courier = c.type === 3;
     const ask = (search: Omit<RelatedSearch, "courier" | "typeID"> & { typeID?: number | null }) =>
@@ -3024,9 +3039,9 @@
             <tbody>
               {#if searchFound && shownSearchEntries.length > 0}
                 {#each sortedSearchEntries as entry (entry.contract.contractID)}
-                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)}
+                  <tr data-contract-row={entry.contract.contractID} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
                     onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
-                    oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
+                    oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null, entry.items)}>
                     {#if courier}
                       <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span data-contract-pickup style="color: #ffa600">{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</span></td><td><span data-contract-dropoff style="color: #ffa600">{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}<span data-security-dot style="color: {locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}">•</span>{" "}{/if}{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).name}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}</span>{/if}</span></td>
                       <td class="r" data-contract-volume>{courierVolume(entry.contract.volume)}</td><td class="r" data-contract-reward style="color: #ffffff">{courierAmount(entry.contract.reward)}</td>
@@ -3140,7 +3155,7 @@
         </tr></thead>
         <tbody>
           {#each shownMyRows as row (row.contractID)}
-            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => open(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
+            <tr data-contract-row={row.contractID} class:selected={selectedMine.has(row.contractID)} onclick={(e) => clickMine(e, row, shownMyRows)} ondblclick={() => viewByDoubleClick(row.contractID)} title="Double-click for the contract's details" oncontextmenu={(e) => void contextMine(e, row, shownMyRows)}>
               <td data-contract-title>{plainText(contractTitle(row, row.items ?? [], titleWord))}</td><td>{contractTypeLabel(row.type)}</td>
               <td>{ownerName(row.forCorp ? row.issuerCorpID : row.issuerID)}</td>
               <td data-contract-to>{(row.acceptorID || row.assigneeID) ? ownerName((row.acceptorID || row.assigneeID)!) : titleWord("UI/Contracts/ContractEntry/NoneParen") || "(None)"}</td>
