@@ -48,7 +48,8 @@
   import { get as storeValue } from "svelte/store";
   import { createContractIcon } from "./contractCopy.ts";
   import { assetsSearchTarget } from "./assetsSearch.ts";
-  import { contractsSearchTarget, showAssignedTo, showContract, showMyContracts } from "./contractsSearch.ts";
+  import { contractsSearchTarget, setShowContractHandler, showAssignedTo, showContract, showMyContracts } from "./contractsSearch.ts";
+  import Contracts from "./Contracts.svelte";
   import { marketDetailsTarget } from "./marketDetails.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { fittingWindowTarget } from "./fittingWindowTarget.ts";
@@ -308,6 +309,7 @@
   let contractDetailsMinH = $state(200);
   $effect(() => {
     if (!contractDetailsWin) return;
+    void contractsWindowOpen(); // the section is the contracts window's or the details window's own: found again
     let observer: ResizeObserver | null = null, frame = 0;
     const measure = (section: HTMLElement) => {
       const growing = [...section.querySelectorAll<HTMLElement>(".table-wrap:not([data-contract-fixed])")];
@@ -329,8 +331,21 @@
     return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
   });
   const contractsForDetails = $derived(session?.store.contracts);
+  // contracts.ShowContract (contracts.py 319 to 323) opens ContractDetailsWindow alone: a contract link or notification
+  // reads the contract and the details window opens, the contracts window left as it is (its own Contracts drawing the
+  // details where it is open, else the details window's own details-only Contracts).
+  const contractsWindowOpen = (): boolean => wins.some((w) => w.id === "contracts");
   $effect(() => {
-    const open = ($contractsForDetails?.detail ?? null) !== null && wins.some((w) => w.id === "contracts");
+    const current = session;
+    if (!current) return;
+    return setShowContractHandler((contractID) => {
+      const open = contractDetailsWin;
+      if (open?.minimized) { open.minimized = false; open.z = topZ() + 1; activeWinKey = open.id; }
+      void current.flow.openContract(contractID).catch(() => {});
+    });
+  });
+  $effect(() => {
+    const open = ($contractsForDetails?.detail ?? null) !== null;
     untrack(() => {
       if (open && !contractDetailsWin) {
         const desktop = flightDesktopSize();
@@ -5535,7 +5550,9 @@
         onToggleMinimize={() => { popup.minimized = true; activeWinKey = null; }}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={520} minHeight={contractDetailsMinH}>
-        <div data-contract-details-host style="height: 100%; overflow: auto"></div>
+        <div data-contract-details-host style="height: 100%; overflow: auto">
+          {#if !contractsWindowOpen() && session}<Contracts store={session.store} flow={session.flow} detailsOnly />{/if}
+        </div>
       </DesktopWindow>
     {/if}
     {#if fittedRestrictions}

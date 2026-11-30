@@ -79,7 +79,9 @@
   import { portraitDefaultPath, portraitUrl, remoteImageUrl } from "./ownerImages.ts";
 
   // openCreateContract: contracts.OpenCreateContract, the start page's and My Contracts' Create Contract button (contractPanels.py 63, 208).
-  let { store, flow, openCreateContract }: { store: ClientStore; flow: AppFlow; openCreateContract?: () => void } = $props();
+  // detailsOnly: the play page's ContractDetailsWindow standing alone (contracts.ShowContract opens it without the
+  // contracts window) - only the open contract's details, no tab, search or list read.
+  let { store, flow, openCreateContract, detailsOnly = false }: { store: ClientStore; flow: AppFlow; openCreateContract?: () => void; detailsOnly?: boolean } = $props();
 
   // svelte-ignore state_referenced_locally
   const contracts = store.contracts;
@@ -168,7 +170,7 @@
   // svelte-ignore state_referenced_locally
   const CONTRACT_TABS_KEY = `evejs.user.${store.session.get().accountID ?? 0}.contractsTabs`;
   function firstContractsTab(): "board" | "mine" | "search" | null {
-    if (getContext("retailChrome") !== true) return null;
+    if (getContext("retailChrome") !== true || detailsOnly) return null;
     try {
       if (sessionStorage.getItem("evejs.contracts.hasContractWindowBeenOpened") !== "1") {
         sessionStorage.setItem("evejs.contracts.hasContractWindowBeenOpened", "1");
@@ -1151,6 +1153,7 @@
   const contractsSearchRequests = contractsSearchTarget.requests;
   $effect(() => {
     void $contractsSearchRequests;
+    if (detailsOnly) return;
     const wanted = contractsSearchTarget.take();
     if (wanted?.showContractID) {
       const contractID = wanted.showContractID;
@@ -3130,7 +3133,12 @@
   }
 
   onMount(() => {
-    void run(() => flow.loadContracts(0));
+    if (!detailsOnly) void run(() => flow.loadContracts(0));
+  });
+  // Another contract in the details (a link followed while the details are open): no acceptance left asking.
+  $effect(() => {
+    void $contracts.detail?.contract.contractID;
+    untrack(() => { confirmingAccept = false; });
   });
 </script>
 
@@ -3160,6 +3168,307 @@
   </td>
 {/snippet}
 
+<!-- contractsDetailsWnd.ContractDetailsWindow's body: the open contract's details (moved into the play page's
+     own details window). -->
+{#snippet contractDetails()}
+    <section class="bulk" use:detailsWindowBody>
+      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon draggable="true" ondragstart={dragDetailContract} />{detailHeader.text}{/if}
+        <button type="button" data-contract-history title={listWord("UI/Common/History", "History")} style="margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; opacity: 0.8"
+          onmouseenter={(event) => { (event.currentTarget as HTMLElement).style.opacity = "1"; }} onmouseleave={(event) => { (event.currentTarget as HTMLElement).style.opacity = "0.8"; }}
+          onclick={(event) => openHistoryMenu(event)}><img src={HISTORY_ICON} width="24" height="24" alt="" /></button></h2>
+      <div class="table-wrap overflow-x-auto">
+        <table class="guests" data-contract-basic-info>
+          <tbody>
+            {#each basicInfo as row (row.key)}
+              <tr data-basic-row={row.key}>
+                <th>{row.label}</th>
+                <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span style="color: var(--text, inherit)">{line}</span>{:else}<span style:color={line.color ?? "var(--text, inherit)"}>{line.text}</span>{#if line.tail} - <span style:color={line.tail.color}>{line.tail.text}</span>{/if}{/if}{/each}</td>
+              </tr>
+            {/each}
+            {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3 && $contracts.detail.contract.type !== 2}
+            {#if $contracts.detail.contract.endStationID > 0}
+              <tr>
+                <th>Deliver to</th>
+                <td>
+                  {stationName($contracts.detail.contract.endStationID)}
+                  in {systemName($contracts.detail.endSolarSystemID)}
+                </td>
+              </tr>
+            {/if}
+            <tr>
+              <th>Pays</th>
+              <td class="num">{formatIsk($contracts.detail.contract.reward)}</td>
+            </tr>
+            <tr>
+              <th>You must cover</th>
+              <td class="num">{formatIsk($contracts.detail.contract.collateral)}</td>
+            </tr>
+            <tr>
+              <th>Cargo size</th>
+              <td class="num">{formatVolume($contracts.detail.contract.volume)}</td>
+            </tr>
+            <tr>
+              <th>Time allowed</th>
+              <td>
+                {$contracts.detail.contract.numDays > 0
+                  ? `${$contracts.detail.contract.numDays} days`
+                  : "—"}
+              </td>
+            </tr>
+            {/if}
+            <!-- (the assignee and the acceptor are the basic info rows Availability and Contractor) -->
+          </tbody>
+        </table>
+      </div>
+      {#if auctionRows.length}
+        <table class="guests" data-contract-auction>
+          <tbody>
+            {#each auctionRows as row (row.key)}
+              <tr data-auction-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.link}<button type="button" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#if row.tail}{" "}<span data-auction-tail>{row.tail}</span>{/if}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+      {#if courierRows.length}
+        <table class="guests" data-contract-courier>
+          <tbody>
+            {#each courierRows as row (row.key)}
+              <tr data-courier-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{row.value}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span>{line}</span>{:else}<span data-courier-inaccessible style:color={line.color}>{line.text}</span>{/if}{/each}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+      {#if loanRows.length}
+        <table class="guests" data-contract-loan>
+          <tbody>
+            {#each loanRows as row (row.key)}
+              <tr data-loan-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{row.value}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+      {#if exchangeMoney.length}
+        <table class="guests" data-contract-money>
+          <tbody>
+            {#each exchangeMoney as row (row.key)}
+              <tr data-money-row={row.key}><th>{row.label}</th><td style:color={row.color} style="font-weight: bold">{row.value}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+
+      {#if $contracts.detail.contract.description}
+        <p class="note">{$contracts.detail.contract.description}</p>
+      {/if}
+
+      {#if itemLists.length > 0}
+        {#each itemLists as list (list.inCrate)}
+          <h3 data-contract-list={list.inCrate ? "get" : "pay"} style:color={list.color}>{list.title}</h3>
+          {#if list.items.length === 1 && !list.forceList}
+            {@const item = list.items[0]!}
+            <div class="contract-single" role="group" data-contract-item={item.typeID} data-contract-single style="display: flex; gap: 8px; align-items: flex-start" oncontextmenu={(e) => void openItemMenu(e, item)}>
+              {#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" />{/if}
+              <div>
+                <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b><button type="button" class="contract-info" data-contract-info aria-label={listWord("UI/Commands/ShowInfo", "Show Info")} style="margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle" onclick={() => showInfo(item.copy ? { kind: "type", typeID: item.typeID, blueprintCopy: true } : { kind: "type", typeID: item.typeID })}><img src={CONTRACT_INFO_ICON} width="16" height="16" alt="" /></button></p>
+                {#if corpseName(item)}<p data-contract-corpse>{corpseName(item)}</p>{/if}
+                <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
+                <p data-contract-details>{#if damageText(item)}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{" "}{/if}{itemDetails(item, contractFinished)}</p>
+              </div>
+            </div>
+          {:else}
+            <div class="table-wrap overflow-x-auto" data-contract-fixed={list.fixedSize ? "" : undefined} style:height={list.fixedSize ? "100px" : undefined} style:overflow-y={list.fixedSize ? "auto" : undefined}>
+              <table class="guests reflow">
+                <thead>
+                  <tr>
+                    <th>{listWord("UI/Contracts/ContractsWindow/Name", "Name")}</th>
+                    <th class="num">{listWord("UI/Inventory/ItemQuantityShort", "Qty")}</th>
+                    <th>{listWord("UI/Common/Type", "Type")}</th>
+                    {#if !list.forceList}<th>{listWord("UI/Common/Category", "Category")}</th><th>{listWord("UI/Common/Details", "Details")}</th>{/if}
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each list.rows as { item, sublevel }, index (`${item.typeID}-${index}`)}
+                    <tr oncontextmenu={(e) => void openItemMenu(e, item)} data-contract-sublevel={sublevel} title={corpseName(item) || undefined}>
+                      <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" style:padding-left={sublevel ? `${16 * sublevel}px` : undefined} data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
+                      <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
+                      <td>{groupNameOf(item.typeID)}</td>
+                      {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}{#if damageText(item)}{" "}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{/if}</td>{/if}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+        {/each}
+      {:else}
+        <p class="note">This contract lists no items.</p>
+      {/if}
+
+      {#if loanNote}
+        <div data-contract-loan-note style="margin-top: 6px">
+          <h4 style="color: #ff4444; margin: 0 0 4px">{loanNote.head}</h4>
+          <p>{loanNote.lines[0]}<br />{loanNote.lines[1]}</p>
+          <p>{loanNote.lines[2]}</p>
+          <p>{loanNote.lines[3]}</p>
+        </div>
+      {/if}
+
+      {#if $contracts.acceptError}
+        <!-- The SERVER'S words. A refusal here is specific and actionable —
+             not enough ISK, no room for the cargo, someone got there first —
+             and rewording it would throw that away. -->
+        <p class="error">{$contracts.acceptError}</p>
+      {/if}
+
+      {#if justAccepted}
+        <p class="note">
+          You have taken this on. It is now in <strong>Taken on</strong> under
+          Yours.
+        </p>
+      {/if}
+
+      {#if canAccept && !justAccepted}
+        {#if !confirmingAccept}
+          <!-- Accept is in the details window's button group below. -->
+        {:else}
+          <!-- The whole point of the second step: what changes hands, in one
+               place, before anything moves. -->
+          <div class="table-wrap overflow-x-auto">
+            <table class="guests">
+              <tbody>
+                <tr>
+                  <th>You are paid</th>
+                  <td class="num">{formatIsk($contracts.detail.contract.reward)}</td>
+                </tr>
+                <tr>
+                  <th>You must cover</th>
+                  <td class="num">{formatIsk($contracts.detail.contract.collateral)}</td>
+                </tr>
+                {#if $contracts.detail.contract.type === CONTRACT_TYPE_ITEM_EXCHANGE}
+                  <tr>
+                    <th>You pay</th>
+                    <td class="num">{formatIsk($contracts.detail.contract.price)}</td>
+                  </tr>
+                {/if}
+                <tr>
+                  <th>Collect from</th>
+                  <td>{stationName($contracts.detail.contract.startStationID)}</td>
+                </tr>
+                {#if $contracts.detail.contract.endStationID > 0}
+                  <tr>
+                    <th>Deliver to</th>
+                    <td>{stationName($contracts.detail.contract.endStationID)}</td>
+                  </tr>
+                  <tr>
+                    <th>Time allowed</th>
+                    <td>
+                      {$contracts.detail.contract.numDays > 0
+                        ? `${$contracts.detail.contract.numDays} days`
+                        : "—"}
+                    </td>
+                  </tr>
+                {/if}
+              </tbody>
+            </table>
+          </div>
+          <p class="note">
+            Taking this on moves ISK and items straight away and
+            <strong>cannot be undone</strong>. The collateral is held until the
+            job is finished, and you lose it if it is not.
+          </p>
+          <p class="controls">
+            <button
+              type="button"
+              class="danger"
+              disabled={busy || acceptingOpen}
+              onclick={() => acceptOpenContract()}
+            >
+              {acceptingOpen ? "Taking it on…" : "Yes, take this contract on"}
+            </button>
+            <button
+              type="button"
+              class="minor"
+              disabled={busy || acceptingOpen}
+              onclick={() => (confirmingAccept = false)}
+            >
+              Never mind
+            </button>
+          </p>
+        {/if}
+      {/if}
+
+      <p class="controls" data-contract-buttons>
+        {#each detailButtons as which (which)}
+          <button
+            type="button"
+            class={which === "close" ? "minor" : undefined}
+            data-contract-button={which}
+            data-contract-accept={which === "accept" ? "" : undefined}
+            style="min-width: 84px"
+            disabled={which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : WIRED_BUTTONS.has(which) ? busy : true}
+            title={which === "accept" || WIRED_BUTTONS.has(which) ? undefined : "Not yet available here"}
+            onclick={() => pressContractButton(which)}
+          >
+            {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}
+          </button>
+        {/each}
+      </p>
+      {#if bidForm}
+        {@const f = bidForm}
+        <div data-contract-bid-form style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
+          <div role="dialog" aria-label={listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")} style="min-width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
+            <header style="display: flex; align-items: center; gap: 6px; font-weight: bold"><img src={clientTexture("res:/ui/Texture/WindowIcons/wallet.png")} alt="" width="32" height="32" />{listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")}</header>
+            <div data-bid-row="name">{listWord("UI/Contracts/ContractsService/BiddingOnName", "", { contractName: contractTitle($contracts.detail.contract, $contracts.detail.items, titleWord) })}</div>
+            <div data-bid-row="starting"><strong>{listWord("UI/Contracts/ContractsWindow/StartingBid", "Starting Bid")}</strong><br />{iskWithDescription(String(f.price))}</div>
+            <div data-bid-row="buyout"><strong>{listWord("UI/Contracts/ContractsWindow/BuyoutPrice", "Buyout Price")}</strong><br />{f.collateral > 0 ? iskWithDescription(String(f.collateral)) : listWord("UI/Contracts/ContractEntry/NoBuyoutPrice", "(no buyout price)")}</div>
+            <div data-bid-row="current"><strong>{listWord("UI/Contracts/ContractsWindow/CurrentBid", "Current Bid")}</strong><br />{iskWithDescription(String(f.currentBid))}</div>
+            <label style="display: flex; align-items: center; gap: 6px"><span style="width: 100px">{listWord("UI/Contracts/ContractsWindow/YourBid", "Your Bid")}</span>
+              <input data-bid-input type="number" min="0" max={f.maxBid} value={f.bid} disabled={f.buyout} oninput={(event) => { if (bidForm) bidForm = { ...bidForm, bid: (event.currentTarget as HTMLInputElement).value }; }} /></label>
+            {#if f.collateral > 0}
+              <label style="display: flex; align-items: center; gap: 6px"><input data-bid-buyout type="checkbox" checked={f.buyout} onchange={(event) => toggleBuyout((event.currentTarget as HTMLInputElement).checked)} />{listWord("UI/Contracts/ContractsWindow/Buyout", "Buyout")}</label>
+            {/if}
+            <footer style="display: flex; justify-content: flex-end; gap: 6px">
+              <button type="button" data-bid-ok onclick={() => void submitBid()}>{listWord("UI/Generic/OK", "OK")}</button>
+              <button type="button" data-bid-cancel onclick={() => { bidForm = null; }}>{listWord("UI/Generic/Cancel", "Cancel")}</button>
+            </footer>
+          </div>
+        </div>
+      {/if}
+    </section>
+{/snippet}
+
+{#snippet ignoreListBox()}
+  {#if ignoreListOpen}
+    <div data-contract-ignore-list style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
+      <div role="dialog" aria-label={titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"} style="min-width: 200px; min-height: 200px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
+        <header style="font-weight: bold">{titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"}</header>
+        <p data-ignore-header style="margin: 0; text-align: center">{titleWord("UI/Contracts/ContractsWindow/IgnoreHeader")}</p>
+        <ul style="flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.1)">
+          {#each ignoreList as ownerID (ownerID)}
+            <li data-ignore-owner={ownerID} draggable="true" ondragstart={(event) => dragIgnored(event, ownerID)} oncontextmenu={(event) => openIgnoreMenu(event, ownerID)}
+              ondblclick={() => { if (ignoreMenuFor === ownerID) ignoreMenuFor = null; removeIgnore(ownerID); }} style="display: flex; align-items: center; gap: 6px; padding: 2px 4px; cursor: default"><OwnerPicture name={ownerName(ownerID)} urls={ignoredPictures(ownerID)} size={32} />{ownerName(ownerID)}</li>
+          {:else}
+            <li data-ignore-none style="padding: 8px; text-align: center; opacity: 0.6">{titleWord("UI/Contracts/ContractEntry/NoIgnored") || "You are not ignoring anyone"}</li>
+          {/each}
+        </ul>
+        <!-- Kept mounted, as the member lists keep it: it closes itself (onDone) as it first runs. -->
+        <div data-ignore-menu={ignoreMenuFor ?? ""}>
+          <MemberUserActions {store} {flow} ownerIDs={ignoreMenuFor !== null ? [ignoreMenuFor] : []} active={ignoreMenuFor !== null} onDone={() => { ignoreMenuFor = null; }} />
+        </div>
+        <footer style="display: flex; justify-content: center">
+          <button type="button" data-ignore-close style="min-width: 81px" onclick={() => { ignoreListOpen = false; ignoreMenuFor = null; }}>{titleWord("UI/Generic/Close") || "Close"}</button>
+        </footer>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#if detailsOnly}
+  {#if $contracts.detail !== null}
+    {@render contractDetails()}
+  {/if}
+  {@render ignoreListBox()}
+{:else}
 <section class="panel">
   <!-- The play window's caption is the window's own (Tooltips/Neocom/Contracts); ContractsWindow draws no heading and no
        Refresh in its body - each tab reads again as contractsWnd.Load does. -->
@@ -3878,292 +4187,8 @@
   {/if}
 
   {#if $contracts.detail !== null}
-    <section class="bulk" use:detailsWindowBody>
-      <h2 data-contract-header style="display: flex; align-items: center; gap: 6px">{#if detailHeader}<img src={detailHeader.icon} width="64" height="64" alt="" data-contract-icon draggable="true" ondragstart={dragDetailContract} />{detailHeader.text}{/if}
-        <button type="button" data-contract-history title={listWord("UI/Common/History", "History")} style="margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; opacity: 0.8"
-          onmouseenter={(event) => { (event.currentTarget as HTMLElement).style.opacity = "1"; }} onmouseleave={(event) => { (event.currentTarget as HTMLElement).style.opacity = "0.8"; }}
-          onclick={(event) => openHistoryMenu(event)}><img src={HISTORY_ICON} width="24" height="24" alt="" /></button></h2>
-      <div class="table-wrap overflow-x-auto">
-        <table class="guests" data-contract-basic-info>
-          <tbody>
-            {#each basicInfo as row (row.key)}
-              <tr data-basic-row={row.key}>
-                <th>{row.label}</th>
-                <td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{#if row.link}<button type="button" class="contract-link" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span style="color: var(--text, inherit)">{line}</span>{:else}<span style:color={line.color ?? "var(--text, inherit)"}>{line.text}</span>{#if line.tail} - <span style:color={line.tail.color}>{line.tail.text}</span>{/if}{/if}{/each}</td>
-              </tr>
-            {/each}
-            {#if $contracts.detail.contract.type !== 1 && $contracts.detail.contract.type !== 3 && $contracts.detail.contract.type !== 2}
-            {#if $contracts.detail.contract.endStationID > 0}
-              <tr>
-                <th>Deliver to</th>
-                <td>
-                  {stationName($contracts.detail.contract.endStationID)}
-                  in {systemName($contracts.detail.endSolarSystemID)}
-                </td>
-              </tr>
-            {/if}
-            <tr>
-              <th>Pays</th>
-              <td class="num">{formatIsk($contracts.detail.contract.reward)}</td>
-            </tr>
-            <tr>
-              <th>You must cover</th>
-              <td class="num">{formatIsk($contracts.detail.contract.collateral)}</td>
-            </tr>
-            <tr>
-              <th>Cargo size</th>
-              <td class="num">{formatVolume($contracts.detail.contract.volume)}</td>
-            </tr>
-            <tr>
-              <th>Time allowed</th>
-              <td>
-                {$contracts.detail.contract.numDays > 0
-                  ? `${$contracts.detail.contract.numDays} days`
-                  : "—"}
-              </td>
-            </tr>
-            {/if}
-            <!-- (the assignee and the acceptor are the basic info rows Availability and Contractor) -->
-          </tbody>
-        </table>
-      </div>
-      {#if auctionRows.length}
-        <table class="guests" data-contract-auction>
-          <tbody>
-            {#each auctionRows as row (row.key)}
-              <tr data-auction-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.link}<button type="button" style="padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; cursor: pointer" onclick={row.link}>{row.value}</button>{:else}{row.value}{/if}{#if row.tail}{" "}<span data-auction-tail>{row.tail}</span>{/if}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-      {#if courierRows.length}
-        <table class="guests" data-contract-courier>
-          <tbody>
-            {#each courierRows as row (row.key)}
-              <tr data-courier-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{row.value}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span>{line}</span>{:else}<span data-courier-inaccessible style:color={line.color}>{line.text}</span>{/if}{/each}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-      {#if loanRows.length}
-        <table class="guests" data-contract-loan>
-          <tbody>
-            {#each loanRows as row (row.key)}
-              <tr data-loan-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{row.value}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-      {#if exchangeMoney.length}
-        <table class="guests" data-contract-money>
-          <tbody>
-            {#each exchangeMoney as row (row.key)}
-              <tr data-money-row={row.key}><th>{row.label}</th><td style:color={row.color} style="font-weight: bold">{row.value}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
-
-      {#if $contracts.detail.contract.description}
-        <p class="note">{$contracts.detail.contract.description}</p>
-      {/if}
-
-      {#if itemLists.length > 0}
-        {#each itemLists as list (list.inCrate)}
-          <h3 data-contract-list={list.inCrate ? "get" : "pay"} style:color={list.color}>{list.title}</h3>
-          {#if list.items.length === 1 && !list.forceList}
-            {@const item = list.items[0]!}
-            <div class="contract-single" role="group" data-contract-item={item.typeID} data-contract-single style="display: flex; gap: 8px; align-items: flex-start" oncontextmenu={(e) => void openItemMenu(e, item)}>
-              {#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} size="lg" />{/if}
-              <div>
-                <p class="contract-caption"><b>{listWord("UI/Contracts/ContractsService/NameXQuantity", `${itemName(item.typeID)} x ${Math.max(1, item.quantity).toLocaleString("en-US")}`, { typeID: item.typeID, quantity: Math.max(1, item.quantity).toLocaleString("en-US") })}</b><button type="button" class="contract-info" data-contract-info aria-label={listWord("UI/Commands/ShowInfo", "Show Info")} style="margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle" onclick={() => showInfo(item.copy ? { kind: "type", typeID: item.typeID, blueprintCopy: true } : { kind: "type", typeID: item.typeID })}><img src={CONTRACT_INFO_ICON} width="16" height="16" alt="" /></button></p>
-                {#if corpseName(item)}<p data-contract-corpse>{corpseName(item)}</p>{/if}
-                <p>{listWord("UI/Contracts/ContractEntry/CategoryAndGroup", `${categoryNameOf(item.typeID)} / ${groupNameOf(item.typeID)}`, { categoryName: categoryNameOf(item.typeID), groupName: groupNameOf(item.typeID) })}</p>
-                <p data-contract-details>{#if damageText(item)}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{" "}{/if}{itemDetails(item, contractFinished)}</p>
-              </div>
-            </div>
-          {:else}
-            <div class="table-wrap overflow-x-auto" data-contract-fixed={list.fixedSize ? "" : undefined} style:height={list.fixedSize ? "100px" : undefined} style:overflow-y={list.fixedSize ? "auto" : undefined}>
-              <table class="guests reflow">
-                <thead>
-                  <tr>
-                    <th>{listWord("UI/Contracts/ContractsWindow/Name", "Name")}</th>
-                    <th class="num">{listWord("UI/Inventory/ItemQuantityShort", "Qty")}</th>
-                    <th>{listWord("UI/Common/Type", "Type")}</th>
-                    {#if !list.forceList}<th>{listWord("UI/Common/Category", "Category")}</th><th>{listWord("UI/Common/Details", "Details")}</th>{/if}
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each list.rows as { item, sublevel }, index (`${item.typeID}-${index}`)}
-                    <tr oncontextmenu={(e) => void openItemMenu(e, item)} data-contract-sublevel={sublevel} title={corpseName(item) || undefined}>
-                      <td><span class="contract-item" style="display: inline-flex; align-items: center; gap: 6px" style:padding-left={sublevel ? `${16 * sublevel}px` : undefined} data-contract-item={item.typeID}>{#if contractItemStyle(item.typeID, item.copy === true)}<BlueprintIcon typeID={item.typeID} name={itemName(item.typeID)} style={contractItemStyle(item.typeID, item.copy === true) ?? "original"} />{:else}<TypeIcon typeID={item.typeID} name={itemName(item.typeID)} />{/if}{itemName(item.typeID)}</span></td>
-                      <td class="num">{Math.max(1, item.quantity).toLocaleString("en-US")}</td>
-                      <td>{groupNameOf(item.typeID)}</td>
-                      {#if !list.forceList}<td>{categoryNameOf(item.typeID)}</td><td data-contract-details>{itemDetails(item, contractFinished)}{#if damageText(item)}{" "}<span data-contract-damage style="color: rgb(255, 68, 68)">{damageText(item)}</span>{/if}</td>{/if}
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
-        {/each}
-      {:else}
-        <p class="note">This contract lists no items.</p>
-      {/if}
-
-      {#if loanNote}
-        <div data-contract-loan-note style="margin-top: 6px">
-          <h4 style="color: #ff4444; margin: 0 0 4px">{loanNote.head}</h4>
-          <p>{loanNote.lines[0]}<br />{loanNote.lines[1]}</p>
-          <p>{loanNote.lines[2]}</p>
-          <p>{loanNote.lines[3]}</p>
-        </div>
-      {/if}
-
-      {#if $contracts.acceptError}
-        <!-- The SERVER'S words. A refusal here is specific and actionable —
-             not enough ISK, no room for the cargo, someone got there first —
-             and rewording it would throw that away. -->
-        <p class="error">{$contracts.acceptError}</p>
-      {/if}
-
-      {#if justAccepted}
-        <p class="note">
-          You have taken this on. It is now in <strong>Taken on</strong> under
-          Yours.
-        </p>
-      {/if}
-
-      {#if canAccept && !justAccepted}
-        {#if !confirmingAccept}
-          <!-- Accept is in the details window's button group below. -->
-        {:else}
-          <!-- The whole point of the second step: what changes hands, in one
-               place, before anything moves. -->
-          <div class="table-wrap overflow-x-auto">
-            <table class="guests">
-              <tbody>
-                <tr>
-                  <th>You are paid</th>
-                  <td class="num">{formatIsk($contracts.detail.contract.reward)}</td>
-                </tr>
-                <tr>
-                  <th>You must cover</th>
-                  <td class="num">{formatIsk($contracts.detail.contract.collateral)}</td>
-                </tr>
-                {#if $contracts.detail.contract.type === CONTRACT_TYPE_ITEM_EXCHANGE}
-                  <tr>
-                    <th>You pay</th>
-                    <td class="num">{formatIsk($contracts.detail.contract.price)}</td>
-                  </tr>
-                {/if}
-                <tr>
-                  <th>Collect from</th>
-                  <td>{stationName($contracts.detail.contract.startStationID)}</td>
-                </tr>
-                {#if $contracts.detail.contract.endStationID > 0}
-                  <tr>
-                    <th>Deliver to</th>
-                    <td>{stationName($contracts.detail.contract.endStationID)}</td>
-                  </tr>
-                  <tr>
-                    <th>Time allowed</th>
-                    <td>
-                      {$contracts.detail.contract.numDays > 0
-                        ? `${$contracts.detail.contract.numDays} days`
-                        : "—"}
-                    </td>
-                  </tr>
-                {/if}
-              </tbody>
-            </table>
-          </div>
-          <p class="note">
-            Taking this on moves ISK and items straight away and
-            <strong>cannot be undone</strong>. The collateral is held until the
-            job is finished, and you lose it if it is not.
-          </p>
-          <p class="controls">
-            <button
-              type="button"
-              class="danger"
-              disabled={busy || acceptingOpen}
-              onclick={() => acceptOpenContract()}
-            >
-              {acceptingOpen ? "Taking it on…" : "Yes, take this contract on"}
-            </button>
-            <button
-              type="button"
-              class="minor"
-              disabled={busy || acceptingOpen}
-              onclick={() => (confirmingAccept = false)}
-            >
-              Never mind
-            </button>
-          </p>
-        {/if}
-      {/if}
-
-      <p class="controls" data-contract-buttons>
-        {#each detailButtons as which (which)}
-          <button
-            type="button"
-            class={which === "close" ? "minor" : undefined}
-            data-contract-button={which}
-            data-contract-accept={which === "accept" ? "" : undefined}
-            style="min-width: 84px"
-            disabled={which === "accept" ? busy || acceptingOpen || !canAccept || justAccepted : WIRED_BUTTONS.has(which) ? busy : true}
-            title={which === "accept" || WIRED_BUTTONS.has(which) ? undefined : "Not yet available here"}
-            onclick={() => pressContractButton(which)}
-          >
-            {listWord(CONTRACT_BUTTON_LABELS[which].label, CONTRACT_BUTTON_LABELS[which].own)}
-          </button>
-        {/each}
-      </p>
-      {#if bidForm}
-        {@const f = bidForm}
-        <div data-contract-bid-form style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
-          <div role="dialog" aria-label={listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")} style="min-width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
-            <header style="display: flex; align-items: center; gap: 6px; font-weight: bold"><img src={clientTexture("res:/ui/Texture/WindowIcons/wallet.png")} alt="" width="32" height="32" />{listWord("UI/Contracts/ContractsWindow/BiddingOnContract", "Bidding on Contract")}</header>
-            <div data-bid-row="name">{listWord("UI/Contracts/ContractsService/BiddingOnName", "", { contractName: contractTitle($contracts.detail.contract, $contracts.detail.items, titleWord) })}</div>
-            <div data-bid-row="starting"><strong>{listWord("UI/Contracts/ContractsWindow/StartingBid", "Starting Bid")}</strong><br />{iskWithDescription(String(f.price))}</div>
-            <div data-bid-row="buyout"><strong>{listWord("UI/Contracts/ContractsWindow/BuyoutPrice", "Buyout Price")}</strong><br />{f.collateral > 0 ? iskWithDescription(String(f.collateral)) : listWord("UI/Contracts/ContractEntry/NoBuyoutPrice", "(no buyout price)")}</div>
-            <div data-bid-row="current"><strong>{listWord("UI/Contracts/ContractsWindow/CurrentBid", "Current Bid")}</strong><br />{iskWithDescription(String(f.currentBid))}</div>
-            <label style="display: flex; align-items: center; gap: 6px"><span style="width: 100px">{listWord("UI/Contracts/ContractsWindow/YourBid", "Your Bid")}</span>
-              <input data-bid-input type="number" min="0" max={f.maxBid} value={f.bid} disabled={f.buyout} oninput={(event) => { if (bidForm) bidForm = { ...bidForm, bid: (event.currentTarget as HTMLInputElement).value }; }} /></label>
-            {#if f.collateral > 0}
-              <label style="display: flex; align-items: center; gap: 6px"><input data-bid-buyout type="checkbox" checked={f.buyout} onchange={(event) => toggleBuyout((event.currentTarget as HTMLInputElement).checked)} />{listWord("UI/Contracts/ContractsWindow/Buyout", "Buyout")}</label>
-            {/if}
-            <footer style="display: flex; justify-content: flex-end; gap: 6px">
-              <button type="button" data-bid-ok onclick={() => void submitBid()}>{listWord("UI/Generic/OK", "OK")}</button>
-              <button type="button" data-bid-cancel onclick={() => { bidForm = null; }}>{listWord("UI/Generic/Cancel", "Cancel")}</button>
-            </footer>
-          </div>
-        </div>
-      {/if}
-    </section>
+    {@render contractDetails()}
   {/if}
-  {#if ignoreListOpen}
-    <div data-contract-ignore-list style="position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.4)">
-      <div role="dialog" aria-label={titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"} style="min-width: 200px; min-height: 200px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #1b1d21; border: 1px solid rgba(255, 255, 255, 0.15)">
-        <header style="font-weight: bold">{titleWord("UI/Contracts/ContractsWindow/IgnoreList") || "Ignore List"}</header>
-        <p data-ignore-header style="margin: 0; text-align: center">{titleWord("UI/Contracts/ContractsWindow/IgnoreHeader")}</p>
-        <ul style="flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.1)">
-          {#each ignoreList as ownerID (ownerID)}
-            <li data-ignore-owner={ownerID} draggable="true" ondragstart={(event) => dragIgnored(event, ownerID)} oncontextmenu={(event) => openIgnoreMenu(event, ownerID)}
-              ondblclick={() => { if (ignoreMenuFor === ownerID) ignoreMenuFor = null; removeIgnore(ownerID); }} style="display: flex; align-items: center; gap: 6px; padding: 2px 4px; cursor: default"><OwnerPicture name={ownerName(ownerID)} urls={ignoredPictures(ownerID)} size={32} />{ownerName(ownerID)}</li>
-          {:else}
-            <li data-ignore-none style="padding: 8px; text-align: center; opacity: 0.6">{titleWord("UI/Contracts/ContractEntry/NoIgnored") || "You are not ignoring anyone"}</li>
-          {/each}
-        </ul>
-        <!-- Kept mounted, as the member lists keep it: it closes itself (onDone) as it first runs. -->
-        <div data-ignore-menu={ignoreMenuFor ?? ""}>
-          <MemberUserActions {store} {flow} ownerIDs={ignoreMenuFor !== null ? [ignoreMenuFor] : []} active={ignoreMenuFor !== null} onDone={() => { ignoreMenuFor = null; }} />
-        </div>
-        <footer style="display: flex; justify-content: center">
-          <button type="button" data-ignore-close style="min-width: 81px" onclick={() => { ignoreListOpen = false; ignoreMenuFor = null; }}>{titleWord("UI/Generic/Close") || "Close"}</button>
-        </footer>
-      </div>
-    </div>
-  {/if}
+  {@render ignoreListBox()}
 </section>
+{/if}

@@ -62,7 +62,18 @@ export const contractsSearchTarget: ContractsSearchTarget = createContractsSearc
 
 /** contracts.ShowContract(contractID) (contracts.py 319 to 323), as a contract link asks it: the contract's details. */
 export function showContract(contractID: number): void {
-  contractsSearchTarget.askRelated({ typeID: null, showContractID: contractID });
+  if (showContractHandler) showContractHandler(contractID);
+  else contractsSearchTarget.askRelated({ typeID: null, showContractID: contractID });
+}
+
+/**
+ * The play page opens ShowContract's ContractDetailsWindow on its own, without the contracts window; while it is
+ * set, showContract goes to it. Returns the unset.
+ */
+let showContractHandler: ((contractID: number) => void) | null = null;
+export function setShowContractHandler(handler: (contractID: number) => void): () => void {
+  showContractHandler = handler;
+  return () => { if (showContractHandler === handler) showContractHandler = null; };
 }
 
 /** contracts.ShowAssignedTo (contracts.py 287): the Contract Search for auctions and item exchanges available to me. */
