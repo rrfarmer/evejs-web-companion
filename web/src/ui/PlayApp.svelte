@@ -6071,6 +6071,14 @@
   .fly-windows :global(.ind-expand-view:hover) { opacity: 1; }
   .fly-windows :global(.ind-expand-view.up img) { transform: rotate(180deg); }
   .fly-windows :global(.ind-layout.view-collapsed > :is(.ind-cv, .ind-js)) { display: none; }
+  /* historyArrowCont's goBackBtn and goForwardBtn (TORIGHT: the view arrow, then forward padded 5 right, then back), 16 px;
+     disabled at an end. With the view arrow hidden (browser collapsed) they sit 16 further right. */
+  .fly-windows :global(.ind-history) { position: absolute; right: 19px; top: 1px; display: flex; z-index: 3; }
+  .fly-windows :global(.ind-layout.browser-collapsed > .ind-history) { right: 3px; }
+  .fly-windows :global(.ind-history button) { width: 16px; height: 16px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; line-height: 0; cursor: pointer; opacity: 0.8; }
+  .fly-windows :global(.ind-history button:hover:not(:disabled)) { opacity: 1; }
+  .fly-windows :global(.ind-history button:disabled) { opacity: 0.3; cursor: default; }
+  .fly-windows :global(.ind-history .ind-history-forward) { margin-right: 5px; }
   /* expandBottomBtn at the browser's top right (2 in, 3 up), the same arrow; collapsed, the tabs and browsers are gone. */
   .fly-windows :global(.ind-expand-bottom) { position: relative; float: right; margin: -3px 2px -13px 0; width: 16px; height: 16px; min-width: 0; min-height: 0; box-sizing: border-box;
     line-height: 0; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.7; z-index: 3; }

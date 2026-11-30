@@ -770,6 +770,38 @@
     try { localStorage.setItem(browserCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
     onBrowserCollapse?.(collapsed);
   }
+  // industryWnd's history (HistoryBuffer, OnNewJobData 113 to 122, OnBack / OnForward / UpdateHistoryButtons 330 to 357):
+  // each job view shown - its blueprint and activity - appended where it is not the last one, the entries after the
+  // current dropped first; goBackBtn / goForwardBtn (38_16_223 / 38_16_224, 16 px, UI/Control/EveWindow/Previous / Next)
+  // show the one before or after (ShowBlueprint with branchHistory False, not appended), each disabled at its end.
+  // Not here: the buttons' blink.
+  type HistoryEntry = { readonly draft: BlueprintDraft; readonly activity: IndustryActivity };
+  let viewHistory = $state.raw<readonly HistoryEntry[]>([]);
+  let viewHistoryAt = $state(-1);
+  let historyStepping = false;
+  const sameView = (a: HistoryEntry, b: HistoryEntry): boolean => a.draft.itemID === b.draft.itemID && a.draft.typeID === b.draft.typeID && a.activity === b.activity;
+  $effect(() => {
+    const draft = startingBlueprint, activity = chosenActivity;
+    if (!draft || !activity) return;
+    untrack(() => {
+      if (historyStepping) { historyStepping = false; return; }
+      const entry = { draft, activity };
+      let list = viewHistory.slice(0, viewHistoryAt + 1);
+      if (!list.length || !sameView(list[list.length - 1]!, entry)) list = [...list, entry];
+      viewHistory = list;
+      viewHistoryAt = list.length - 1;
+    });
+  });
+  function stepHistory(step: -1 | 1): void {
+    const at = viewHistoryAt + step, entry = viewHistory[at];
+    if (!entry) return;
+    viewHistoryAt = at;
+    const fresh = entry.draft.itemID !== null ? $industry.blueprints.find((row) => row.itemID === entry.draft.itemID) ?? entry.draft : entry.draft;
+    const current = startingBlueprint && chosenActivity ? { draft: startingBlueprint, activity: chosenActivity } : null;
+    historyStepping = !current || !sameView(current, { draft: fresh, activity: entry.activity });
+    chooseBlueprintActivity(fresh, entry.activity);
+  }
+  onMount(() => { if (retail) flow.requestWords(["UI/Control/EveWindow/Previous", "UI/Control/EveWindow/Next"]); });
   function setViewCollapsed(collapsed: boolean): void {
     viewCollapsed = collapsed;
     try { localStorage.setItem(viewCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
@@ -2162,6 +2194,7 @@
 
 {#if $industry.loaded}
   <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} class:browser-collapsed={retail && browserCollapsed} data-tab={retail ? browserTab : undefined}>
+  {#if retail}<span class="ind-history"><button type="button" class="ind-history-back" data-industry-back disabled={viewHistoryAt <= 0} title={industryWord("UI/Control/EveWindow/Previous") || "Previous"} onclick={() => stepHistory(-1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_223.png")} width="16" height="16" /></button><button type="button" class="ind-history-forward" data-industry-forward disabled={viewHistoryAt >= viewHistory.length - 1} title={industryWord("UI/Control/EveWindow/Next") || "Next"} onclick={() => stepHistory(1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_224.png")} width="16" height="16" /></button></span>{/if}
   {#if retail && !browserCollapsed}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
