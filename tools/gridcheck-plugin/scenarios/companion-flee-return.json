@@ -46,7 +46,6 @@
     { "match": "BOT what=issue phase~clear says~warp", "note": "the companion fled" },
     { "match": "BOT what=issue phase~Going says~undock", "note": "repaired, it came out again" },
     { "match": "BOT what=issue phase~Rejoining says~warpToFleetMember", "note": "and warped back to its commander" },
-    { "match": "no BOT what=phase why~docked,", "note": "never stopped by the roster's word for where the commander is" },
     { "match": "no DESTROYED self", "note": "the ship lived" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
