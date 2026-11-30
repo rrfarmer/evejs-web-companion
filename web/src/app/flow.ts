@@ -445,7 +445,7 @@ import {
 } from "../bridge/skillWrites.ts";
 import { createTrainingSlots } from "../bridge/trainingSlots.ts";
 import { setSafetyLevel as setSafetyLevelCall } from "../bridge/crimewatchWrites.ts";
-import { acceptContract as acceptContractCall, deleteContract as deleteContractCall, deleteMultipleContracts as deleteMultipleContractsCall, splitContractStack as splitContractStackCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
+import { acceptContract as acceptContractCall, deleteContractNotification as deleteContractNotificationCall, deleteContract as deleteContractCall, deleteMultipleContracts as deleteMultipleContractsCall, splitContractStack as splitContractStackCall, endContract as endContractCall, finishAuction as finishAuctionCall, placeBid as placeBidCall, gmExpireContract as gmExpireContractCall } from "../bridge/contractWrites.ts";
 import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -4059,6 +4059,10 @@ export interface AppFlow {
   /** corporation.GetMyCorpAccountName: the name of the wallet division session.corpAccountKey names (1000 the master
    * wallet, division 8 of GetDivisionNames); "" where the session names none. */
   corpAccountName(): Promise<string>;
+  /** contracts.GetContract(contractID).bids' bidders, highest first, without opening the contract; null where it is not read. */
+  contractBidders(contractID: number): Promise<readonly number[] | null>;
+  /** contracts.ForgetAuctionContract: contractProxy.DeleteContractNotification(contractID, forCorp). */
+  forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void>;
   /** The details window's Delete after its question: contractProxy.DeleteContract, then the lists read again and the details closed (contractsDetailsWnd Delete closes the window). */
   deleteContract(contractID: number): Promise<boolean>;
   /** contracts.DeleteMultipleContracts: contractProxy.DeleteMultipleContracts(contractIDs) - (deleted, failed) - then the lists read again. */
@@ -28287,6 +28291,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return placed;
   }
 
+  async function contractBidders(contractID: number): Promise<readonly number[] | null> {
+    const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions).catch(() => null));
+    return detail ? (detail.bids ?? []).map((bid) => bid.bidderID) : null;
+  }
+  async function forgetAuctionContract(contractID: number, forCorp: boolean): Promise<void> {
+    await deleteContractNotificationCall(bridgeDo, contractID, forCorp);
+  }
   async function corpAccountName(): Promise<string> {
     const key = store.station.get().online?.corpAccountKey ?? null;
     if (key === null || key < 1000 || key > 1006) return "";
@@ -44354,6 +44365,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeContract,
     acceptContract,
     corpAccountName,
+    contractBidders,
+    forgetAuctionContract,
     deleteContract,
     askSplitQuantity: (max) => askQuantity({ min: 1, max, value: 1, hintLabel: "UI/Common/HowManyItems", hint: "How many items?" }),
     splitContractStack: (stationID, itemID, qty, forCorp, flag) => splitContractStackCall(bridgeDo, stationID, itemID, qty, forCorp, flag),

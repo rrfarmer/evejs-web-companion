@@ -98,6 +98,14 @@ export async function acceptContract(act: Ask, contractID: number, forCorp: bool
 }
 
 /**
+ * contracts.ContractsSvc.ForgetAuctionContract (contracts.py 852 to 855): contractProxy.DeleteContractNotification(contractID,
+ * forCorp) - the finished auction leaves the requires-attention list. Its answer is not read.
+ */
+export async function deleteContractNotification(act: Ask, contractID: number, forCorp: boolean): Promise<void> {
+  await act("contractProxy", "DeleteContractNotification", [contractID, forCorp]);
+}
+
+/**
  * contracts.ContractsSvc.DeleteContract (contracts.py 446): contractProxy.DeleteContract(contractID), true when the contract
  * was deleted (the service then scatters OnDeleteContracts).
  */

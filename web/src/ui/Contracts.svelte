@@ -1343,7 +1343,7 @@
    * rows' menu.
    */
   const rowMenu = new ContextMenu();
-  const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
+  const ROW_MENU_WORDS = ["UI/Contracts/ContractEntry/ViewContract", "UI/Contracts/ContractEntry/ForgetContract", "UI/Contracts/ContractEntry/PlaceBid", "UI/Contracts/ContractEntry/Delete",
     "UI/Commands/ShowInfo", "UI/Inventory/ItemActions/ViewTypesMarketDetails", "UI/Contracts/ContractEntry/PickupStation",
     "UI/Contracts/ContractEntry/DropOffStation", "UI/Inflight/SetDestination", "UI/Inflight/AddWaypoint", "UI/Inflight/RemoveWaypoint",
     "UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "UI/Contracts/ContractsSearch/ContractsFilteredOut"];
@@ -1376,7 +1376,26 @@
    * A search row's menu (ContractEntrySearch.GetMenu 525 to 528) is ContractEntry's with Find Related -
    * contracts.GetRelatedMenu(contract, typeID) - last; `searchItems` is the row's items, null for any other list.
    */
-  async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null, searchItems: readonly { readonly typeID: number }[] | null = null): Promise<void> {
+  /**
+   * contractentry._OfferForgetAuctionContract (110 to 137): a row of the Requires Attention list that is an expired auction,
+   * outstanding or finished for one side, not issued by the pilot (for the corporation's list: a contract manager, not
+   * issued by the corporation), with bids, where the pilot (corporation) is not the high bidder still to claim - then
+   * ForgetContract runs contracts.ForgetAuctionContract (DeleteContractNotification(contractID, forCorp)).
+   */
+  async function offerForgetAuction(c: ContractRow, forCorp: boolean): Promise<boolean> {
+    if (c.type !== 2 || ![0, 2, 3].includes(c.status) || (c.dateExpired ?? 0n) > wallclockFiletime()) return false;
+    const online = $station.online;
+    if (forCorp) {
+      if ((BigInt(online?.corpRole ?? "0") & 72057594037927936n) !== 72057594037927936n) return false;
+      if (c.issuerID === online?.corporationID) return false;
+    } else if (c.issuerID === online?.characterID) return false;
+    const bidders = await flow.contractBidders(c.contractID).catch(() => null);
+    if (!bidders?.length) return false;
+    const claimed = c.status === 3;
+    if (bidders[0] === (forCorp ? online?.corporationID : online?.characterID) && !claimed) return false;
+    return true;
+  }
+  async function openContractMenu(event: MouseEvent, c: ContractRow, typeID: number | null = null, searchItems: readonly { readonly typeID: number }[] | null = null, attention: { forCorp: boolean } | null = null): Promise<void> {
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
     if (searchItems) await primeRelated(c, searchItems);
@@ -1392,6 +1411,9 @@
     }
     // canIgnore is True for every row the page lists (only the ignore list window's own rows say otherwise).
     if (c.issuerID !== me) entries.push({ label: say("UI/Contracts/ContractEntry/IgnoreFromThisIssuer", "Ignore From This Issuer"), run: () => addIgnore(c) });
+    if (attention && (await offerForgetAuction(c, attention.forCorp))) {
+      entries.push({ label: say("UI/Contracts/ContractEntry/ForgetContract", "Forget Contract"), run: () => void run(() => flow.forgetAuctionContract(c.contractID, attention.forCorp)) });
+    }
     if (typeID && c.type !== 3) {
       const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
       entries.push(null, { label: say("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID }) });
@@ -1472,7 +1494,7 @@
     if (!(selectedMine.size > 1 && selectedMine.has(row.contractID))) {
       selectedMine = new Set([row.contractID]);
       lastClickedMine = row.contractID;
-      await openContractMenu(event, row);
+      await openContractMenu(event, row, null, null, myStatus === "attention" ? { forCorp: ownerID !== null && ownerID !== meID } : null);
       return;
     }
     openMultipleMenu(event, rows.filter((r) => selectedMine.has(r.contractID)), (ids) => { selectedMine = new Set(ids); });
