@@ -22,6 +22,10 @@ export interface RelatedSearch {
   readonly courier?: boolean;
   /** Not a search: ShowContract, the contract's details. */
   readonly showContractID?: number;
+  /** contracts.ShowAssignedTo (OpenAvailableTab(3, 1)): the search for auctions and item exchanges available to the pilot. */
+  readonly assignedToMe?: boolean;
+  /** contracts.ShowContracts(status, forCorp): My Contracts with that status (0 outstanding), for the pilot or the corporation. */
+  readonly myContracts?: { readonly status: "outstanding" | "attention" | "inProgress" | "bidOnBy"; readonly forCorp: boolean };
 }
 
 export interface ContractsSearchTarget {
@@ -59,6 +63,16 @@ export const contractsSearchTarget: ContractsSearchTarget = createContractsSearc
 /** contracts.ShowContract(contractID) (contracts.py 319 to 323), as a contract link asks it: the contract's details. */
 export function showContract(contractID: number): void {
   contractsSearchTarget.askRelated({ typeID: null, showContractID: contractID });
+}
+
+/** contracts.ShowAssignedTo (contracts.py 287): the Contract Search for auctions and item exchanges available to me. */
+export function showAssignedTo(): void {
+  contractsSearchTarget.askRelated({ typeID: null, assignedToMe: true });
+}
+
+/** contracts.ShowContracts(status, forCorp) (811): My Contracts with that status. */
+export function showMyContracts(status: "outstanding" | "attention" | "inProgress" | "bidOnBy", forCorp: boolean): void {
+  contractsSearchTarget.askRelated({ typeID: null, myContracts: { status, forCorp } });
 }
 
 /** contracts.FindRelated(typeID, None, None, None, None, None): the contracts window searching the type. */

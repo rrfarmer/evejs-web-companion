@@ -8,6 +8,8 @@ export interface ClientNotification {
   readonly title: string;
   /** The formatter's subtext, where it has one. */
   readonly detail?: string;
+  /** What a click does (notificationCenter's per-type click), where it is more than opening the tab. */
+  readonly action?: () => void;
   readonly tab?: TabID;
 }
 

@@ -48,7 +48,7 @@
   import { get as storeValue } from "svelte/store";
   import { createContractIcon } from "./contractCopy.ts";
   import { assetsSearchTarget } from "./assetsSearch.ts";
-  import { contractsSearchTarget } from "./contractsSearch.ts";
+  import { contractsSearchTarget, showAssignedTo, showContract, showMyContracts } from "./contractsSearch.ts";
   import { marketDetailsTarget } from "./marketDetails.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { fittingWindowTarget } from "./fittingWindowTarget.ts";
@@ -1609,7 +1609,7 @@
       const say = (label: string, own: string) => (typeof t[label] === "string" ? plainText(String(t[label])) : "") || own;
       if (last.label === "UI/Contracts/ContractsService/ContractMessageAssigned") {
         raiseClientNotification({ typeID: 1006, title: say("UI/Contracts/ContractsWindow/Contracts", "Contracts"),
-          detail: say("UI/Contracts/ContractsWindow/ContractAssignedToYou", "A contract has been assigned to you"), tab: "contracts" });
+          detail: say("UI/Contracts/ContractsWindow/ContractAssignedToYou", "A contract has been assigned to you"), tab: "contracts", action: () => showContract(last.contract.contractID) });
       }
       const hint = say("UI/Contracts/ContractsWindow/ContractsRequireAttention", "Contracts require attention");
       if (docked) neocomInst?.blink("contracts", hint);
@@ -1629,7 +1629,7 @@
       seen = a.n;
       const t = current.store.words.get().templates;
       const say = (label: string, own: string) => (typeof t[label] === "string" ? plainText(String(t[label])) : "") || own;
-      raiseClientNotification({ typeID: 1008, title: say("UI/Contracts/ContractsWindow/Contracts", "Contracts"), detail: say("Notifications/NotificationNames/ContractAccepted", "Contract accepted"), tab: "contracts" });
+      raiseClientNotification({ typeID: 1008, title: say("UI/Contracts/ContractsWindow/Contracts", "Contracts"), detail: say("Notifications/NotificationNames/ContractAccepted", "Contract accepted"), tab: "contracts", action: () => showContract(a.contractID) });
     });
   });
   // contracts.OnNotificationUiReady -> NeocomBlink (191 to 207), once a pilot is in: GetLoginInfo's assignedToMe whose
@@ -1659,11 +1659,15 @@
       const say = (label: string, own: string, args: Record<string, number> = {}) =>
         (typeof t[label] === "string" ? plainText(formatTemplate(String(t[label]), args, { nameOf: () => "" })) : "") || own;
       const title = say("UI/Contracts/ContractsWindow/Contracts", "Contracts");
-      if (assigned > 0) raiseClientNotification({ typeID: 1006, title, tab: "contracts", detail: assigned === 1
+      const assignedIDs = info.assignedToMe.filter((c) => !ignore.has(c.issuerID)).map((c) => c.contractID);
+      // notificationCenter (333 to 350): one contract opens it (ShowContract); more, the assigned search (ShowAssignedTo)
+      // or My Contracts outstanding (ShowContracts(status=0, forCorp) - forCorp the first row's second column)
+      if (assigned > 0) raiseClientNotification({ typeID: 1006, title, tab: "contracts", action: assigned === 1 ? () => showContract(assignedIDs[0]!) : () => showAssignedTo(), detail: assigned === 1
         ? say("UI/Contracts/ContractsWindow/ContractAssignedToYou", "A contract has been assigned to you")
         : say("UI/Contracts/ContractsService/ContractsAssignedToYou", `${assigned} contracts have been assigned to you`, { numContracts: assigned }) });
       const attention = info.needsAttention.length;
-      if (attention > 0) raiseClientNotification({ typeID: 1007, title, tab: "contracts", detail: attention === 1
+      const firstAttention = info.needsAttention[0];
+      if (attention > 0) raiseClientNotification({ typeID: 1007, title, tab: "contracts", action: attention === 1 ? () => showContract(firstAttention!.contractID) : () => showMyContracts("outstanding", !!firstAttention?.second), detail: attention === 1
         ? say("UI/Contracts/ContractsWindow/ContractNeedsAttention", "A contract needs attention")
         : say("UI/Contracts/ContractsService/ContractsNeedAttention", `${attention} contracts need attention`, { numContracts: attention }) });
     }).catch(() => {});

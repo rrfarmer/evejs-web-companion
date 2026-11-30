@@ -380,7 +380,7 @@
     "UI/Contracts/ContractsService/BiddingOn", "UI/Contracts/ContractsService/BiddingOnDesc", "UI/Contracts/ContractsService/BiddingOnCorp",
     "UI/Contracts/ContractsService/BiddingOnCorpDesc", "UI/Contracts/ContractsService/InProgressCorp", "UI/Contracts/ContractsService/InProgressCorpDesc"];
   $effect(() => { flow.requestWords(START_WORDS); });
-  function showContracts(status: "attention" | "bidOnBy" | "inProgress", forCorp: boolean): void {
+  function showContracts(status: "outstanding" | "attention" | "bidOnBy" | "inProgress", forCorp: boolean): void {
     chosenTab = "mine";
     myStatus = status;
     const name = forCorp ? corpName : meName;
@@ -1067,6 +1067,11 @@
     if (wanted?.showContractID) {
       const contractID = wanted.showContractID;
       untrack(() => open(contractID));
+    } else if (wanted?.assignedToMe) {
+      untrack(() => openAssignedToMe(false, false));
+    } else if (wanted?.myContracts) {
+      const { status, forCorp } = wanted.myContracts;
+      untrack(() => showContracts(status, forCorp));
     } else if (wanted !== null && (wanted.groupID || wanted.categoryID || wanted.issuer || wanted.location || wanted.endLocation || wanted.courier)) {
       // contractsearch.FindRelated with more than a type: advanced shown, public, the type filters reset and the location
       // All Regions, then the issuer, the type or category or group, the start place and the drop-off set, and searched.

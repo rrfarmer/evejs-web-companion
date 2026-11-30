@@ -312,7 +312,7 @@
   // a notice the page makes of its own with a client type (skillsvc._TriggerSkillNotification: OnNewNotificationReceived
   // of a SKILL_NOTIFICATION_NORMAL 1000 notification) - into the history and the popups as the client's
   onMount(() => takeClientNotifications((d) => {
-    addPopup({ kind: "info", title: d.title, detail: d.detail ?? null, key: `local:${d.typeID}:${Date.now()}`, action: d.tab ? () => onOpen(d.tab!) : null }, d.typeID);
+    addPopup({ kind: "info", title: d.title, detail: d.detail ?? null, key: `local:${d.typeID}:${Date.now()}`, action: d.action ?? (d.tab ? () => onOpen(d.tab!) : null) }, d.typeID);
   }));
 
   // mailSvc.GetMailPopupOnCharacterLogin: entering with unread mail (characterSelection.__Confirm, GetUnreaddMailCount > 0),
