@@ -38,6 +38,7 @@
     recipeFor,
     researchStanding,
     secondsUntil,
+    activityIDOf,
   } from "../bridge/industry.ts";
   import { BridgeCallError } from "../bridge/callMethod.ts";
   import { decryptorEffectWords, type DecryptorTerms } from "../bridge/industryInvention.ts";
@@ -85,6 +86,7 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DRAG_MIME, decodeDrag, carriesOurPayload, encodeDrag } from "./dragDrop.ts";
   import { startItemLinksDrag, startLinkDrag } from "./linkFollowers.ts";
+  import type { FacilityPlace } from "../bridge/industryMonitor.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
@@ -852,6 +854,7 @@
         ...(decryptorForJob > 0 ? { decryptorTypeID: decryptorForJob } : {}),
         ...productForJob,
         ...researchOf(blueprint),
+        ...untrack(() => placesForJob),
       });
       availableMaterials = previewed.available;
       previewMonitorID = previewed.monitorID;
@@ -886,6 +889,7 @@
         ...(decryptorForJob > 0 ? { decryptorTypeID: decryptorForJob } : {}),
         ...productForJob,
         ...researchOf(blueprint),
+        ...placesForJob,
       });
       // submitButton.ClickFunc: ind_jobStarted once InstallJob has gone through (a refusal raises before it)
       if (!store.industry.get().actionError) void playUiEvent("ind_jobStarted");
@@ -3010,6 +3014,61 @@
     reckonedMaterials = null;
     if (!cannotAsk) askToConfirm();
   }
+  /**
+   * The view's input and output location boxes (outputFramedContainers.py InventorySelectionContainer 175 to 255,
+   * InventoryOutputContainer 256 to 289, InventoryInputContainer 290 on): a combo of the job's places
+   * (facilitySvc.GetFacilityLocations - job.GetLocationsInvControllersAndLocations, sorted by flag, containers after
+   * the hangar and indented, then by name), the job's inputLocation / outputLocation chosen; IndustryOutputCombo's
+   * UI/Industry/NoInventoryContainersFound where none; hidden for a job past unsubmitted. industrySvc._ApplyJobSettings
+   * / _UpdateJobSettings 330 to 370: each kept per blueprint type, activity and facility
+   * (industry_b:<type>_a:<activity>_f:<facility>_input / _output), else the blueprint's own place (MatchLocation).
+   */
+  let facilityPlaces = $state.raw<readonly FacilityPlace[]>([]);
+  $effect(() => {
+    const id = chosenFacilityID;
+    if (id === null || !retail) { facilityPlaces = []; return; }
+    let current = true;
+    void flow.industryFacilityPlaces(id).then((places) => { if (current) facilityPlaces = places; }, () => { if (current) facilityPlaces = []; });
+    return () => { current = false; };
+  });
+  $effect(() => {
+    const refs = facilityPlaces.filter((p) => p.itemID !== chosenFacilityID).map((p) => ({ kind: "evelocation" as const, id: p.itemID }));
+    if (refs.length) flow.requestNames(refs);
+  });
+  function placeName(place: FacilityPlace): string {
+    if (place.itemID === chosenFacilityID) return industryWord("UI/Inventory/ItemHangar") || "Item hangar";
+    return resolvedName($names.resolved, "evelocation", place.itemID, "") || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+  }
+  const placeOptions = $derived([...facilityPlaces].map((place) => ({ place, key: `${place.itemID}:${place.flagID}`, container: place.itemID !== chosenFacilityID, name: placeName(place) }))
+    .sort((x, y) => x.place.flagID - y.place.flagID || Number(x.container) - Number(y.container) || x.name.localeCompare(y.name)));
+  let placesKept = $state(0);
+  function placeKey(kind: "input" | "output"): string | null {
+    if (!startingBlueprint || !chosenActivity || chosenFacilityID === null) return null;
+    return `evejs.user.${$identity.accountID ?? 0}.industry_b:${startingBlueprint.typeID}_a:${activityIDOf(chosenActivity)}_f:${chosenFacilityID}_${kind}`;
+  }
+  function chosenPlace(kind: "input" | "output"): string | null {
+    void placesKept;
+    const key = placeKey(kind);
+    let kept: string | null = null;
+    try { kept = key ? localStorage.getItem(key) : null; } catch { /* the default */ }
+    if (kept && placeOptions.some((o) => o.key === kept)) return kept;
+    const own = startingBlueprint && "locationID" in startingBlueprint ? (startingBlueprint as { locationID: number }).locationID : null;
+    return placeOptions.find((o) => o.place.itemID === own)?.key ?? placeOptions[0]?.key ?? null;
+  }
+  const chosenInputPlace = $derived(chosenPlace("input"));
+  const chosenOutputPlace = $derived(chosenPlace("output"));
+  function choosePlace(kind: "input" | "output", event: Event): void {
+    const key = placeKey(kind);
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    try { if (key) localStorage.setItem(key, value); } catch { /* kept for the view */ }
+    placesKept++;
+    if (startingBlueprint && !cannotAsk) rePreview();
+  }
+  const placesForJob = $derived.by(() => {
+    const at = (key: string | null) => { if (!key) return undefined; const [itemID, flagID] = key.split(":").map(Number); return { itemID: itemID!, flagID: flagID! }; };
+    const input = at(chosenInputPlace), output = at(chosenOutputPlace);
+    return { ...(input ? { inputPlace: input } : {}), ...(output ? { outputPlace: output } : {}) };
+  });
   function chooseFacility(facilityID: number | null): void {
     if (!startingBlueprint || busy) return;
     chosenFacilityID = facilityID;
@@ -3022,7 +3081,7 @@
   onMount(() => { if (retail) flow.requestWords(CHOICE_WORDS); });
   const viewFacility = $derived(chosenFacilityID !== null ? $industry.facilities.find((f) => f.facilityID === chosenFacilityID) ?? null : null);
   const VIEW_WORDS = ["UI/Industry/Outcome", "UI/Industry/ResearchedBlueprint", "UI/Industry/BlueprintCopy", "UI/Industry/NoOutcomeSelected",
-    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/JobDuration", "UI/Industry/JobCost", "UI/Industry/Runs",
+    "UI/Industry/InputMaterialLocation", "UI/Industry/NoneSelected", "UI/Industry/NoInventoryContainersFound", "UI/Inventory/ItemHangar", "UI/Industry/JobDuration", "UI/Industry/JobCost", "UI/Industry/Runs",
     "UI/Industry/NoBlueprintSelectedCaption", "UI/Industry/NoInputItemsRequired", "UI/Industry/JobActive",
     "/Carbon/UI/Common/Formatting/FmtThousandShort", "/Carbon/UI/Common/Formatting/FmtMillionShort", "/Carbon/UI/Common/Formatting/FmtBillionShort",
     "UI/Industry/JobRuns", "UI/Industry/MaximumRuns", "UI/Industry/RunsRemaining", "UI/Industry/LevelsRemaining"];
@@ -3203,7 +3262,7 @@
             {#if viewFacility}<span class="facpic"><TypeIcon typeID={viewFacility.typeID} name={typeName(viewFacility.typeID)} size="md" /></span>{/if}
           </div>
           <div class="ind-cv-box inloc" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined}><small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
-            <span class="combo">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : ""}</span></div>
+            {@render placeCombo("input", chosenInputPlace)}</div>
           <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
             {#if outcomePreviewShip === null}<span class="itembg"></span>{/if}<span class="itemcolor"></span>
@@ -3268,7 +3327,7 @@
             {/if}
           </div>
           <div class="ind-cv-box outloc" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined}><small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
-            <span class="combo">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : ""}</span></div>
+            {@render placeCombo("output", chosenOutputPlace)}</div>
           <div class="ind-cv-labels">
             <div role="group" data-job-duration onmouseenter={openTimeTip} onmouseleave={() => (timeTip = null)}><small>{industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{startingBlueprint ? formatDuration(duration) : ""}</span></div>
             {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
@@ -3461,6 +3520,15 @@
     </nav>
     {#if browserTab === "research"}<IndustryResearch {store} {flow} {showAgents} />{/if}
   {/if}
+  {#snippet placeCombo(kind: "input" | "output", chosen: string | null)}
+    {#if startingBlueprint && viewJobID === null}
+      {#if placeOptions.length}
+        <select class="combo" data-job-place={kind} value={chosen ?? ""} onchange={(event) => choosePlace(kind, event)}>
+          {#each placeOptions as o (o.key)}<option value={o.key}>{o.container ? "\u00a0\u00a0\u00a0" : ""}{o.name}</option>{/each}
+        </select>
+      {:else}<span class="combo" data-job-place={kind}>{industryWord("UI/Industry/NoInventoryContainersFound") || "No inventory containers found"}</span>{/if}
+    {/if}
+  {/snippet}
   {#snippet viewModeButtons()}
     <span class="ind-viewmode" role="group">
       <button type="button" class:sel={viewMode === 1} data-view-mode-button="1" title={industryWord("UI/Inventory/Details") || "Details"} onclick={() => setViewMode(1)}><img alt="" src={clientTexture("res:/UI/Texture/Icons/38_16_189.png")} width="16" height="16" /></button>

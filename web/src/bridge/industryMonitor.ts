@@ -69,6 +69,16 @@ export function jobPlaces(places: readonly FacilityPlace[]): { readonly input: F
   return { input: places.find((place) => place.canTake) ?? places[0] ?? null, output: places[0] ?? null };
 }
 
+/**
+ * industryCommon.MatchLocation (421 to 446): the facility's place with this item and flag, else the first with the flag
+ * owned by the job's owner; null where none (the caller keeps its own).
+ */
+export function matchPlace(places: readonly FacilityPlace[], wanted: { readonly itemID: number; readonly flagID: number } | undefined, ownerID: number): FacilityPlace | null {
+  if (!wanted) return null;
+  return places.find((place) => place.itemID === wanted.itemID && place.flagID === wanted.flagID)
+    ?? places.find((place) => place.flagID === wanted.flagID && place.ownerID === ownerID) ?? null;
+}
+
 /** What a job's dump is made of. */
 export interface JobDumped {
   readonly blueprintItemID: number;

@@ -1165,6 +1165,9 @@ export interface IndustryJobRequest {
   readonly timeEfficiency?: number;
   /** And its material research: a manufacturing job's materials are reckoned from it. */
   readonly materialEfficiency?: number;
+  /** The view's chosen input and output places (InventoryInputContainer / InventoryOutputContainer), matched against the facility's (MatchLocation). */
+  readonly inputPlace?: { readonly itemID: number; readonly flagID: number };
+  readonly outputPlace?: { readonly itemID: number; readonly flagID: number };
 }
 
 export interface IndustryPreviewResult {

@@ -1309,7 +1309,7 @@ import { jumpBridgeZone, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.
 import { sessionPlace } from "../bridge/sessionPlace.ts";
 import { assembleShip as assembleShipCall, boardCorvette as boardCorvetteCall, boardShip as boardShipCall, CONFIRM_MOVE_TO_NEWBIE_SHIP, ejectFromShip as ejectFromShipCall, selfDestructShip as selfDestructShipCall, abortSelfDestructShip as abortSelfDestructShipCall, jettison as jettisonCall, leaveShip as leaveShipCall, type JettisonOutcome } from "../bridge/shipWrites.ts";
 import { activityIDOf, averagePrices, createJobReckoner, type JobReckoner, type JobReckoning } from "../bridge/industryJobReckoning.ts";
-import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, monitoredAs, type Monitored } from "../bridge/industryMonitor.ts";
+import { connectJob, decodeFacilityPlaces, disconnectJob, installJob, jobDump, jobPlaces, matchPlace, monitoredAs, type FacilityPlace, type Monitored } from "../bridge/industryMonitor.ts";
 import { NO_OPTIONAL_MATERIAL } from "../bridge/industryReckonings.mjs";
 import { giveUpOffice, impoundReleaseCost, quoteOffice, rentOffice, type DockedIn } from "../bridge/officeWrites.ts";
 import { runSlashCommand } from "../bridge/gmWrites.ts";
@@ -2853,6 +2853,8 @@ export interface AppFlow {
    * the confirm step so the decision is informed.
    */
   previewIndustryJob(request: api.IndustryJobRequest): Promise<api.IndustryPreviewResult>;
+  /** facilityManager.GetFacilityLocations(facilityID, the pilot): the facility's places a job can take from and put into (job.locations). */
+  industryFacilityPlaces(facilityID: number): Promise<readonly FacilityPlace[]>;
   /** A preview with hypothetical ME/TE, reckoned locally without connecting a job monitor. */
   estimateIndustryJob(request: api.IndustryJobRequest): Promise<Pick<api.IndustryPreviewResult, "timeSeconds" | "materials" | "timeModifiers" | "timeSkills" | "missingSkills" | "requiredSkills">>;
   /** Skills' bars as a SkillEntry without a level draws them (skillLevelBoxes, no level needed), by skill. Null where they could not be read. */
@@ -7707,7 +7709,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         ? `One job copying this blueprint here makes at most ${most} ${most === 1 ? "copy" : "copies"}.`
         : `One job ${request.activity === "invention" ? "inventing from" : "researching"} this blueprint here has at most ${most} ${most === 1 ? "run" : "runs"}.`), { code: "INVALID_RUNS" });
     }
-    const places = jobPlaces(decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [request.facilityID, online.characterID])));
+    const facilityPlaces = decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [request.facilityID, online.characterID]));
+    const defaults = jobPlaces(facilityPlaces);
+    const places = {
+      input: matchPlace(facilityPlaces, request.inputPlace, online.characterID) ?? defaults.input,
+      output: matchPlace(facilityPlaces, request.outputPlace, online.characterID) ?? defaults.output,
+    };
     const dump = jobDump({
       blueprintItemID: request.blueprintItemID,
       blueprintTypeID: request.blueprintTypeID,
@@ -43586,6 +43593,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return [typeID, facts === null ? null : { groupID: asNumber(facts.groupID), categoryID: asNumber(facts.categoryID) }] as const;
       }));
     },
+    async industryFacilityPlaces(facilityID) {
+      const online = store.station.get().online;
+      if (!online) return [];
+      return decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [facilityID, online.characterID]));
+    },
+
     async previewIndustryJob(request) {
       const { characterID, own, dump } = await windowsJob(request);
       const as = monitoredAs(dump);
