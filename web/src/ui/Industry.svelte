@@ -486,6 +486,7 @@
    * waits for the pilot.
    */
   function chooseBlueprint(blueprint: IndustryBlueprintRow): void {
+    if (viewCollapsed) setViewCollapsed(false);
     startJobFor(blueprint);
     if (!cannotAsk) {
       askToConfirm();
@@ -683,6 +684,7 @@
   $effect(() => {
     const request = $blueprintPreviewRequest;
     if (!request || !initialLoadFinished || busy) return;
+    if (untrack(() => viewCollapsed)) setViewCollapsed(false);
     let current = true;
     void (async () => {
       let instance = request.kind === "trade"
@@ -741,6 +743,17 @@
   /** The play page's windows (PlayApp's "retailChrome"): the browsers under the client's tabs (industryWnd.Industry). */
   const retail = getContext("retailChrome") === true;
   let browserTab = $state<"blueprints" | "facilities" | "jobs" | "research">("blueprints");
+  // industryWnd ExpandView / CollapseView (255 to 288): expandViewBtn (Neocom/arrowDown.png, 7 px in 16, at the body's top
+  // right, turned up while the view shows) hides the top - the job's view and its strip - or shows it, kept as
+  // settings.user.ui industryWndIsViewCollapsed; a blueprint shown from outside (OpenOrShowBlueprint) or by a double-click
+  // (OnBlueprintEntryDblClicked) shows it again. Not here: the height and fade animations.
+  const viewCollapsedKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industryWndIsViewCollapsed`);
+  let viewCollapsed = $state(false);
+  $effect(() => { const key = viewCollapsedKey; try { viewCollapsed = localStorage.getItem(key) === "1"; } catch { /* expanded */ } });
+  function setViewCollapsed(collapsed: boolean): void {
+    viewCollapsed = collapsed;
+    try { localStorage.setItem(viewCollapsedKey, collapsed ? "1" : "0"); } catch { /* kept for the window */ }
+  }
   const INDUSTRY_TABS: readonly { id: "blueprints" | "facilities" | "jobs" | "research"; label: string; own: string }[] = [
     { id: "blueprints", label: "UI/Industry/Blueprints", own: "Blueprints" },
     { id: "facilities", label: "UI/Industry/Facilities", own: "Facilities" },
@@ -2128,7 +2141,8 @@
 </section>
 
 {#if $industry.loaded}
-  <div class="ind-layout" class:retail data-tab={retail ? browserTab : undefined}>
+  <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} data-tab={retail ? browserTab : undefined}>
+  {#if retail}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
   {#if retail}
     <!-- industryWnd.Industry's browser tabs (TabGroup 26 high, labels padded 12): Blueprints, Facilities, Jobs,
          Research - one browser shown at a time; the job's view (Start a job) stays above them -->

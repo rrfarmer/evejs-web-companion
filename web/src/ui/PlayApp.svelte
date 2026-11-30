@@ -6048,6 +6048,14 @@
   .fly-windows :global(.con-my-filters [data-contract-page]), .fly-windows :global(.con-my-filters [data-contract-get]) { margin-left: 4px; }
   .fly-windows :global(.con-my-filters [data-contract-page="back"]) { margin-left: auto; padding: 4px 8px; }
   .fly-windows :global(.con-my-filters [data-contract-page="forward"]) { padding: 4px 8px; }
+  /* industryWnd's expandViewBtn (historyArrowCont, TOPRIGHT of the body, top 1, 3 in; 16 wide, its arrow 7): the arrow down
+     while the view is collapsed, turned up (SetRotation(-pi)) while it shows; collapsed, the view and its strip are gone. */
+  .fly-windows :global(.ind-layout.retail) { position: relative; }
+  .fly-windows :global(.ind-expand-view) { position: absolute; right: 3px; top: 1px; width: 16px; height: 16px; min-width: 0; min-height: 0; box-sizing: border-box; line-height: 0; padding: 0; border: 0; background: none;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0.7; z-index: 3; }
+  .fly-windows :global(.ind-expand-view:hover) { opacity: 1; }
+  .fly-windows :global(.ind-expand-view.up img) { transform: rotate(180deg); }
+  .fly-windows :global(.ind-layout.view-collapsed > :is(.ind-cv, .ind-js)) { display: none; }
   /* industryWnd's browser tabs: one browser at a time under them; the job's view stays */
   .fly-windows :global(.ind-tabs) { display: flex; height: 26px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin: 6px 0; }
   .fly-windows :global(.ind-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;
