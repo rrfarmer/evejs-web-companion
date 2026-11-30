@@ -185,7 +185,7 @@
     "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore", "UI/Contracts/ContractsSearch/comboAll", "UI/Contracts/ContractsSearch/comboSellContracts",
     "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
     "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids",
-    "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Common/Details", "UI/Inventory/List", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
+    "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Common/Details", "UI/Inventory/List", "UI/Contracts/ContractEntry/NoBuyoutPrice", "UI/Generic/Items", "UI/Contracts/ContractEntry/WantToBuy", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -1455,6 +1455,25 @@
       ? resolvedName($names.resolved, "evelocation", c.startRegionID, "") || null : null;
     return { dot: typeof level === "number" ? securityStatusColor(level) : null, name: systemName(c.startSolarSystemID),
       structure: !!c.startStationID && !(c.startStationID >= 60_000_000 && c.startStationID < 64_000_000), region };
+  }
+  /**
+   * ContractEntrySearchItemExchange.Load's Price cell (contractentry.py 660 to 678): where the price is 0 and a reward is
+   * given, '-' and the reward in grey (FmtISKWithDescription), else the price in white; unless the label is a Want To Buy,
+   * '[' UI/Generic/Items ']' on a second line where the contract asks for items; an auction (in a both-kinds search) its
+   * current bid (GetCurrentBid) in white and below it '(' the buyout ')' or '(' NoBuyoutPrice ')'.
+   */
+  function searchPrice(entry: ContractSearchEntry): { text: string; grey: boolean; second: string | null } {
+    const c = entry.contract;
+    if (c.type === 2) {
+      const buyout = Number(c.collateral ?? 0) > 0 ? iskWithDescription(String(c.collateral)) : listWord("UI/Contracts/ContractEntry/NoBuyoutPrice", "no buyout price");
+      return { text: iskWithDescription(String(currentBid(entry))), grey: false, second: `(${buyout})` };
+    }
+    const price = Number(c.price ?? 0), reward = Number(c.reward ?? 0);
+    const grey = price === 0 && reward > 0;
+    const text = grey ? `-${iskWithDescription(String(reward))}` : iskWithDescription(String(price));
+    const wantToBuy = plainText(contractTitle(c, entry.items, titleWord)).includes(listWord("UI/Contracts/ContractEntry/WantToBuy", "[Want To Buy]"));
+    const asks = entry.items.some((i) => !i.inCrate);
+    return { text, grey, second: !wantToBuy && asks ? `[${listWord("UI/Generic/Items", "Items")}]` : null };
   }
   async function openItemMenu(event: MouseEvent, item: ContractItemRow): Promise<void> {
     event.preventDefault();
@@ -2943,7 +2962,7 @@
                       <td class="r" data-contract-bids>{entry.numBids}</td>
                     {:else}
                       <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td data-contract-location>{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</td>
-                      <td class="r">{formatIsk(entry.contract.price)}</td>
+                      <td class="r" data-contract-price style:color={searchPrice(entry).grey ? "#999999" : "#ffffff"}>{searchPrice(entry).text}{#if searchPrice(entry).second}<br /><span data-contract-price-second>{searchPrice(entry).second}</span>{/if}</td>
                     {/if}
                     <td class="r" style:color={jumpsAway(entry.contract)?.unreachable ? "#ff6666" : null}>{jumpsAway(entry.contract)?.text ?? "—"}</td>
                     <td>{timeLeft(entry.contract.dateExpired)}</td>
