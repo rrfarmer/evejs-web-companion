@@ -667,6 +667,10 @@
     return range.on && range[part] !== "" && Number.isFinite(n) && n ? (millions ? n * 1_000_000 : n) : null;
   }
   let searchedAuction = $state(false);
+  // The mode the drawn results were searched in: OnButtonSelected (561 to 566) rebuilds the filters and the sort combo
+  // only - the scroll keeps its rows, each drawn by its own entry class, until the next search.
+  // svelte-ignore state_referenced_locally
+  let searchedCourier = $state(courier);
   let minimum = $state<number | undefined>(savedPrice("minPrice"));
   let maximum = $state<number | undefined>(savedPrice("maxPrice"));
   let categoryChoice = $state(localStorage.getItem(searchPref + "category") ?? "");
@@ -951,7 +955,6 @@
   }
   let searchSequence = 0;
   function setCourier(value: boolean) {
-    if (courier !== value) searchFound = null;
     clearPlaceLookup();
     resetItemLookup();
     startPicker = false;
@@ -987,6 +990,7 @@
     else if (option === 3) { searchContractType = 1; if (!maxPrice) maxPrice = 0; }
     else if (option === 4) { searchContractType = 10; if (!minPrice) minPrice = 1; excludeTrade = true; }
     searchedAuction = searchContractType === 2;
+    searchedCourier = courier;
     const selectedSecurity = SECURITY_FILTERS.filter(filter => securityChecked[filter.key]);
     const securityClasses = advanced && selectedSecurity.length > 0 && selectedSecurity.length < SECURITY_FILTERS.length
       ? selectedSecurity.reverse().flatMap(filter => [...filter.classes])
@@ -1617,7 +1621,7 @@
   /** The scroll's minColumnWidth (contractsearch.py 1570 to 1571): Contract 100, Buy Out 200. */
   const SEARCH_MIN_WIDTHS: Readonly<Record<string, string>> = { [SEARCH_WORDS.contract]: "100px", "UI/Contracts/ContractsSearch/columnBuyOut": "200px" };
   type SearchSortValue = string | number | readonly (string | number)[];
-  const searchHeaders = $derived(courier
+  const searchHeaders = $derived(searchedCourier
     ? [SEARCH_WORDS.pickup, SEARCH_WORDS.dropoff, SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route]
     : searchedAuction ? [SEARCH_WORDS.contract, SEARCH_WORDS.location, "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids"]
     : [SEARCH_WORDS.contract, SEARCH_WORDS.location, SEARCH_WORDS.price]);
@@ -3497,7 +3501,7 @@
                   <tr data-contract-row={entry.contract.contractID} class:selected={selectedSearch.has(entry.contract.contractID)} draggable="true" ondragstart={(e) => dragContracts(e, entry.contract.contractID, sortedSearchEntries, selectedSearch)} onclick={(e) => clickSearch(e, entry, sortedSearchEntries)} ondblclick={() => viewByDoubleClick(entry.contract.contractID)}
                     onmouseenter={(e) => { searchTip = { entry, x: e.clientX, y: e.clientY }; }} onmouseleave={() => { searchTip = null; }}
                     oncontextmenu={(e) => void contextSearch(e, entry, sortedSearchEntries)}>
-                    {#if courier}
+                    {#if searchedCourier}
                       <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}<span data-contract-pickup style="color: #ffa600">{#if searchLocation(entry).dot}<span data-security-dot style="color: {searchLocation(entry).dot}">•</span>{" "}{/if}{searchLocation(entry).name}{#if searchLocation(entry).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if searchLocation(entry).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{searchLocation(entry).region}</span>{/if}</span></td><td><span data-contract-dropoff style="color: #ffa600">{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}<span data-security-dot style="color: {locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).dot}">•</span>{" "}{/if}{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).name}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).structure}<span style="color: #ff6666"> &lt;!&gt; </span>{/if}{#if locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}<br /><span data-contract-other-region style="color: #ff6666">&nbsp;&nbsp;{locationText(entry.contract.endSolarSystemID, null, entry.contract.endStationID).region}</span>{/if}</span></td>
                       <td class="r" data-contract-volume>{courierVolume(entry.contract.volume)}</td><td class="r" data-contract-reward style="color: #ffffff">{courierAmount(entry.contract.reward)}</td>
                       <td class="r" data-contract-collateral style="color: #ffffff">{courierAmount(entry.contract.collateral)}</td><td class="r" data-contract-route style:color={routeLength(entry.contract)?.unreachable ? "#ff6666" : "#ffffff"}>{routeLength(entry.contract)?.text ?? "—"}</td>
@@ -3518,7 +3522,7 @@
                   </tr>
                 {/each}
               {:else if searchFound}
-                <tr><td colspan={courier ? 11 : searchedAuction ? 10 : 8} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
+                <tr><td colspan={searchedCourier ? 11 : searchedAuction ? 10 : 8} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
               {/if}
             </tbody>
           </table>
