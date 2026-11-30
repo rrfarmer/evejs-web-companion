@@ -10,7 +10,20 @@ export interface ContractCopy {
 
 let pending: ContractCopy | null = null;
 
+/**
+ * carbonui Window.Open (window.py): a create window already open is only maximized and returned - the new items or copy
+ * are not applied - so a request made while one is open is dropped rather than kept for the next window.
+ */
+let createWindowOpen = false;
+export function markCreateWindowOpen(open: boolean): void {
+  createWindowOpen = open;
+  if (open) return;
+  pending = null;
+  pendingItems = null;
+}
+
 export function askContractCopy(copy: ContractCopy): void {
+  if (createWindowOpen) return;
   pending = copy;
 }
 
@@ -24,6 +37,7 @@ export function takeContractCopy(): ContractCopy | null {
 let pendingItems: readonly { readonly itemID: number; readonly stationID: number }[] | null = null;
 
 export function askContractItems(items: readonly { readonly itemID: number; readonly stationID: number }[]): void {
+  if (createWindowOpen) return;
   pendingItems = items;
 }
 

@@ -5,6 +5,7 @@
   // step, and the Cancel / Previous / Next buttons (84 wide). Ported so far: the first step (BuildPage0: the contract type
   // and the availability) and its Next (FinishPage0's checks). The later steps (picking items, the options, the
   // confirmation and CreateContract) are not ported: Next on them is disabled.
+  import { onDestroy } from "svelte";
   import { CHARACTER_DRAG_MIME, droppedCharacter } from "./characterDrag.ts";
   import { decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
@@ -22,7 +23,7 @@
   import { isCorporationOwner } from "../bridge/mail.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
-  import { takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
+  import { markCreateWindowOpen, takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
 
   let { store, flow, onClose, openIndustry }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -844,6 +845,8 @@
   // CreateContractWnd ApplyAttributes contractItems / _SetStartVariablesInData (140 to 160): the first item's station the
   // start (where items may be contracted from), the items picked; the window still opens on its first step.
   const startItems = takeContractItems();
+  markCreateWindowOpen(true);
+  onDestroy(() => markCreateWindowOpen(false));
   if (startItems?.length) { startStation = startItems[0]!.stationID; chosen = new Set(startItems.map((item) => item.itemID)); }
   $effect(() => {
     if (copiedAssignee === null || name !== "") return;
