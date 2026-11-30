@@ -61,7 +61,7 @@
   import type { JsonValue } from "../bridge/wire.ts";
   import { isSessionLost } from "../app/flow.ts";
   import { CONTRACT_POINTERS } from "../play/uiPointer.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ContractItemRow, ContractRow } from "../store/types.ts";
@@ -1026,6 +1026,16 @@
     if (Math.floor(ms / 3_600_000) === 0) res = listWord("UI/Contracts/Util/LessThanAnHour", "Less than an hour");
     return res;
   }
+  /**
+   * The search rows' last two cells (contractentry.py 680 to 681, 709 to 710, 751 to 752): Created
+   * FmtDate(dateIssued, 'ss') - DateLongShort - and Info By Issuer the contract's title as it stands.
+   */
+  const CREATED_WORDS = [DATE_LABELS.ss!, "UI/Contracts/ContractsWindow/InfoByIssuer"];
+  $effect(() => { flow.requestWords(CREATED_WORDS); });
+  function createdText(c: ContractRow): string {
+    if (c.dateIssued === null) return "";
+    return titleWord(DATE_LABELS.ss!, { datetime: { type: "long", value: c.dateIssued.toString() } }) || dateText(c.dateIssued);
+  }
   function contractTimeLeftText(c: ContractRow): string {
     if (c.status !== 0) return "";
     const left = c.dateExpired === null ? -1 : Number(c.dateExpired / 10000n - 11644473600000n) - Date.now();
@@ -1393,6 +1403,8 @@
       case "UI/Contracts/ContractsSearch/columnBids": return entry.numBids;
       case "UI/Contracts/ContractsSearch/columnTimeLeft": return [Number(c.dateExpired ?? 0n), id];
       case SEARCH_WORDS.issuer: return (c.forCorp ? ownerName(c.issuerCorpID) : personName(c.issuerID)).toLowerCase();
+      // no sort_ value is given for Info By Issuer (contractsearch.py 1451 to 1476): the page sorts it by the title
+      case "UI/Contracts/ContractsWindow/InfoByIssuer": return [c.title ?? "", id];
       default: return Number(c.dateIssued ?? 0n);
     }
   }
@@ -2995,7 +3007,7 @@
         <div class="con-scroll">
           <table>
             <thead><tr>
-              {#each [...searchHeaders, "UI/Contracts/ContractsSearch/columnJumps", "UI/Contracts/ContractsSearch/columnTimeLeft", SEARCH_WORDS.issuer, "UI/Contracts/ContractsSearch/columnCreated"] as label (label)}
+              {#each [...searchHeaders, "UI/Contracts/ContractsSearch/columnJumps", "UI/Contracts/ContractsSearch/columnTimeLeft", SEARCH_WORDS.issuer, "UI/Contracts/ContractsSearch/columnCreated", "UI/Contracts/ContractsWindow/InfoByIssuer"] as label (label)}
                 <th data-contract-search-sort={label} class:r={[SEARCH_WORDS.volume, SEARCH_WORDS.reward, SEARCH_WORDS.collateral, SEARCH_WORDS.route, SEARCH_WORDS.price, "UI/Contracts/ContractsSearch/columnJumps"].includes(label)}
                   style="cursor: pointer" onclick={() => sortSearchBy(label)}>{titleWord(label) || label.split("/").pop()}{searchSort?.by === label ? (searchSort.reversed ? " ▲" : " ▼") : ""}</th>
               {/each}
@@ -3022,11 +3034,12 @@
                     <td class="r" style:color={jumpsAway(entry.contract)?.unreachable ? "#ff6666" : null}>{jumpsAway(entry.contract)?.text ?? "—"}</td>
                     <td data-contract-time-left>{contractTimeLeftText(entry.contract)}</td>
                     <td>{entry.contract.forCorp ? ownerName(entry.contract.issuerCorpID) : personName(entry.contract.issuerID)}</td>
-                    <td>{dateText(entry.contract.dateIssued)}</td>
+                    <td data-contract-created>{createdText(entry.contract)}</td>
+                    <td data-contract-info>{entry.contract.title}</td>
                   </tr>
                 {/each}
               {:else if searchFound}
-                <tr><td colspan={courier ? 10 : searchedAuction ? 9 : 7} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
+                <tr><td colspan={courier ? 11 : searchedAuction ? 10 : 8} class="con-none">{titleWord("UI/Contracts/ContractsSearch/labelNoContractsFound") || "No contracts found"}</td></tr>
               {/if}
             </tbody>
           </table>
