@@ -6,6 +6,8 @@ import type { TabID } from "./tabs.ts";
 export interface ClientNotification {
   readonly typeID: number;
   readonly title: string;
+  /** The formatter's subtext, where it has one. */
+  readonly detail?: string;
   readonly tab?: TabID;
 }
 

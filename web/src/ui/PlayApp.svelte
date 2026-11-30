@@ -1591,6 +1591,31 @@
       else view?.neocomBlink("wallet", hint);
     });
   });
+  // contracts.ContractNotify (contracts.py 269 to 282) ends with self.Blink: the Neocom's contracts button blinks with
+  // UI/Contracts/ContractsWindow/ContractsRequireAttention; OnContractAssigned (228 to 237) first raises
+  // DispatchAssignedNotification - notificationTypeContractAssigned 1006, ContractAssignedFormatter: subject
+  // UI/Contracts/ContractsWindow/Contracts, subtext ContractAssignedToYou (one contract).
+  $effect(() => {
+    const current = session;
+    if (!current) return;
+    const messages = current.flow.contractMessages;
+    let seen = messages.get().at(-1) ?? null;
+    current.flow.requestWords(["UI/Contracts/ContractsWindow/ContractsRequireAttention", "UI/Contracts/ContractsWindow/Contracts", "UI/Contracts/ContractsWindow/ContractAssignedToYou"]);
+    return messages.subscribe((list) => {
+      const last = list.at(-1) ?? null;
+      if (!last || last === seen) return;
+      seen = last;
+      const t = current.store.words.get().templates;
+      const say = (label: string, own: string) => (typeof t[label] === "string" ? plainText(String(t[label])) : "") || own;
+      if (last.label === "UI/Contracts/ContractsService/ContractMessageAssigned") {
+        raiseClientNotification({ typeID: 1006, title: say("UI/Contracts/ContractsWindow/Contracts", "Contracts"),
+          detail: say("UI/Contracts/ContractsWindow/ContractAssignedToYou", "A contract has been assigned to you"), tab: "contracts" });
+      }
+      const hint = say("UI/Contracts/ContractsWindow/ContractsRequireAttention", "Contracts require attention");
+      if (docked) neocomInst?.blink("contracts", hint);
+      else view?.neocomBlink("contracts", hint);
+    });
+  });
   $effect(() => {
     const current = session;
     if (!current) return;
