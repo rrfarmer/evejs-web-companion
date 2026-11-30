@@ -1138,7 +1138,7 @@
   let bpSystems = $state.raw<Awaited<ReturnType<AppFlow["industryFacilitySystems"]>> | null>(null);
   $effect(() => {
     const origin = facilityOrigin;
-    if (!retail || browserTab !== "blueprints" || origin === null || bpFacility !== null) return;
+    if (!retail || browserTab !== "blueprints" || origin === null) return;
     const systems = [...new Set($industry.blueprints.map((b) => b.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
     let current = true;
     if (systems.length) void flow.industryFacilitySystems(origin, systems).then((value) => { if (current) bpSystems = value; }).catch(() => {});
@@ -1246,10 +1246,58 @@
     });
     if (refs.length) flow.requestNames(refs);
   });
+  /**
+   * BrowserBlueprints.UpdateFacilityCombo (200 to 229): All Facilities, UI/ScienceAndIndustry/ScienceAndIndustryWindow/
+   * NonFacilityLocationsNumberOfBlueprints for the blueprints with no facility (FACILITY_NONE, -2 here), and each
+   * facility - GetFacilityLabel 263 to 269: UI/Industry/CurrentStation for the one docked at, else GetFacilityLabelWithJump
+   * (LocationNumberOfBlueprintsNumberOfJumps, or LocationNumberOfBlueprints where unreachable); sorted by
+   * _GetFacilitySortKey 254 to 261 (All -3, None -2, the docked one -1, the rest by their jumps). The choice is kept
+   * (BrowserBlueprintsFacilities); GetDefaultFacilitySelection 232 to 245 starts on the station docked at, else All.
+   */
+  const FACILITY_NONE = -2;
+  const dockedFacilityID = $derived($station.online?.stationID ?? $station.online?.structureID ?? null);
+  const bpFacilityKey = $derived(`evejs.user.${$identity.accountID ?? 0}.BrowserBlueprintsFacilities`);
+  let bpFacilityRead = "";
+  $effect(() => {
+    const key = bpFacilityKey;
+    if (bpFacilityRead === key) return;
+    bpFacilityRead = key;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(key); } catch { /* default */ }
+    const docked = untrack(() => dockedFacilityID);
+    bpFacility = saved === null || saved === "current" ? docked : saved === "all" ? null : Number(saved);
+  });
+  function chooseBpFacility(event: Event): void {
+    const raw = (event.currentTarget as HTMLSelectElement).value;
+    bpFacility = raw === "" ? null : Number(raw);
+    try { localStorage.setItem(bpFacilityKey, bpFacility === null ? "all" : bpFacility === dockedFacilityID ? "current" : String(bpFacility)); } catch { /* kept for the window */ }
+  }
   const bpFacilityCounts = $derived.by(() => {
     const counts = new Map<number, number>();
-    for (const b of $industry.blueprints) if (b.facilityID !== null) counts.set(b.facilityID, (counts.get(b.facilityID) ?? 0) + 1);
-    return [...counts].sort((x, y) => facilityName(x[0]).localeCompare(facilityName(y[0])));
+    for (const b of $industry.blueprints) {
+      const key = b.facilityID ?? FACILITY_NONE;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    if (bpFacility !== null && !counts.has(bpFacility)) counts.set(bpFacility, 0);
+    return counts;
+  });
+  const bpFacilityOptions = $derived.by((): readonly { readonly id: number | null; readonly label: string }[] => {
+    const word = (label: string, args: Record<string, string | number>, own: string) => summaryWord(label, args, own);
+    const rows: { id: number | null; label: string; sort: number }[] = [{ id: null, label: industryWord("UI/Industry/AllFacilities") || "All Facilities", sort: -3 }];
+    for (const [id, count] of bpFacilityCounts) {
+      if (id === FACILITY_NONE) {
+        rows.push({ id, label: word("UI/ScienceAndIndustry/ScienceAndIndustryWindow/NonFacilityLocationsNumberOfBlueprints", { blueprints: count }, `Other locations (${count})`), sort: -2 });
+        continue;
+      }
+      if (id === dockedFacilityID) { rows.push({ id, label: industryWord("UI/Industry/CurrentStation") || "Current Station", sort: -1 }); continue; }
+      const system = $industry.blueprints.find((b) => b.facilityID === id)?.solarSystemID ?? null;
+      const jumps = system === null ? undefined : system === facilityOrigin ? 0 : bpSystems?.get(system)?.jumps;
+      const name = facilityName(id);
+      rows.push(typeof jumps === "number"
+        ? { id, label: word("UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprintsNumberOfJumps", { locationName: id, blueprints: count, jumps }, `${name} (${count}) - ${jumps} jumps`), sort: jumps }
+        : { id, label: word("UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprints", { locationName: id, blueprints: count }, `${name} (${count})`), sort: Number.MAX_SAFE_INTEGER });
+    }
+    return rows.sort((x, y) => x.sort - y.sort);
   });
   /**
    * BrowserBlueprints.GetSettingsMenu (127 to 132), the cog's menu: Show Blueprints in Use, Show Available Blueprints
@@ -1283,9 +1331,10 @@
     ]);
   }
   /** UpdateFilterText's numbers: the blueprints in the chosen facility (numBpInFacility) and all the pilot's (GetTotalNumBlueprints). */
-  const bpInFacility = $derived($industry.blueprints.filter((b) => bpFacility === null ? b.facilityID !== null : b.facilityID === bpFacility).length);
+  const bpInFacility = $derived($industry.blueprints.filter((b) => bpFacility === null ? b.facilityID !== null : bpFacility === FACILITY_NONE ? b.facilityID === null : b.facilityID === bpFacility).length);
   /** GetFacilityLabelFromID: All Facilities; Current Station for the one docked at; else the facility's name. */
   const bpLocationLabel = $derived(bpFacility === null ? (industryWord("UI/Industry/AllFacilities") || "All Facilities")
+    : bpFacility === FACILITY_NONE ? (industryWord("UI/Industry/OtherLocations") || "Other Locations")
     : bpFacility === ($station.online?.stationID ?? $station.online?.structureID ?? null) ? (industryWord("UI/Industry/CurrentStation") || "Current Station")
     : facilityName(bpFacility));
   function bpCounterMarkup(label: string, args: Record<string, string | number>, own: string): string {
@@ -1308,7 +1357,7 @@
   });
   const bpLocationOptions = $derived.by((): readonly { readonly id: number | null; readonly label: string }[] => {
     const all = { id: null, label: industryWord("UI/Industry/AllInventoryLocations") || "All inventory locations" };
-    if (bpFacility === null) return [all];
+    if (bpFacility === null || bpFacility === FACILITY_NONE) return [all];
     const seen = new Map<number, string>();
     for (const b of $industry.blueprints) if (b.facilityID === bpFacility && !seen.has(b.locationID)) seen.set(b.locationID, blueprintLocationName(b));
     const located = [...seen].map(([id, label]) => ({ id, label })).sort((x, y) => x.label.localeCompare(y.label));
@@ -1324,7 +1373,7 @@
   const shownBlueprints = $derived.by(() => {
     const q = bpFilter.trim().toLowerCase();
     return $industry.blueprints.filter((b) => {
-      if (bpFacility !== null && b.facilityID !== bpFacility) return false;
+      if (bpFacility === FACILITY_NONE ? b.facilityID !== null : bpFacility !== null && b.facilityID !== bpFacility) return false;
       if (bpLocation !== null && b.locationID !== bpLocation) return false;
       if (!bpSettings.inUse && b.jobID !== null) return false;
       if (bpKind !== "all" && b.original !== (bpKind === "original")) return false;
@@ -2720,6 +2769,8 @@
   const BLUEPRINT_WORDS = ["UI/Industry/OwnedByMe", "UI/Industry/AllBlueprints", "UI/Industry/Originals", "UI/Industry/Copies",
     "UI/Industry/ShowBlueprintsInUse", "UI/Industry/ShowAvailableOnly", "UI/Industry/ShowBlueprintCounter", "UI/Industry/NumShowingBpInLocation",
     "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation", "UI/Industry/AllInventoryLocations",
+    "UI/Industry/OtherLocations", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/NonFacilityLocationsNumberOfBlueprints",
+    "UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprintsNumberOfJumps", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprints",
     "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/NonFacility", "UI/Industry/Available",
     "UI/Industry/Blueprint", "UI/Industry/MaterialEfficiency", "UI/Industry/TimeEfficiency", "UI/Industry/RunsRemaining",
     "UI/Industry/Activities", "UI/Common/Group", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability",
@@ -3373,9 +3424,8 @@
     <div class="ind-fac-top">
       <button type="button" class="ind-bp-cog" data-blueprint-settings title={industryWord("UI/Common/Settings") || "Settings"} onclick={openBpSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="16" height="16" /></button>
       <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
-      <select class="wide" bind:value={bpFacility}>
-        <option value={null}>{industryWord("UI/Industry/AllFacilities") || "All Facilities"}</option>
-        {#each bpFacilityCounts as [id, count] (id)}<option value={id}>{facilityName(id)} ({count})</option>{/each}
+      <select class="wide" data-blueprint-facility-combo value={bpFacility === null ? "" : String(bpFacility)} onchange={chooseBpFacility}>
+        {#each bpFacilityOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
       </select>
       <select class="wide" data-blueprint-location-combo value={bpLocation === null ? "" : String(bpLocation)} onchange={chooseBpLocation}>
         {#each bpLocationOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
