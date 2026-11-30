@@ -70,6 +70,7 @@
   import RequiredSkillRow from "./RequiredSkillRow.svelte";
   import { portal } from "./portal.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { CLONE_GRADE_ALPHA } from "../bridge/cloneGrade.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -1502,6 +1503,18 @@
    * shows the left and right probability gradients (160 x 64 at most, white at 0.5 alpha to 0 toward the middle -
    * the right one mirrored - tinted in GetJobColor, probability x 160 wide).
    */
+  const outcomeOmegaRead = new Map<number, boolean | null>();
+  let outcomeOmegaRev = $state(0);
+  const outcomeOmega = $derived.by(() => {
+    void outcomeOmegaRev;
+    const typeID = outcome?.typeID ?? null;
+    if (typeID === null || chosenActivity === "research_material" || chosenActivity === "research_time") return false;
+    if (!outcomeOmegaRead.has(typeID)) {
+      outcomeOmegaRead.set(typeID, null);
+      void flow.typeRestrictedForAlpha(typeID).then((restricted) => { outcomeOmegaRead.set(typeID, restricted); outcomeOmegaRev += 1; }).catch(() => {});
+    }
+    return outcomeOmegaRead.get(typeID) === true;
+  });
   const outcomeMeta = new Map<number, number | null>();
   let outcomeMetaRev = $state(0);
   const outcomeTech = $derived.by(() => {
@@ -2231,6 +2244,10 @@
           <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
             <span class="itembg"></span><span class="itemcolor"></span>
+            <!-- OutcomeItemContainer.omegaIcon (OmegaCloneOverlayIcon, UI_DISABLED): a product restricted for an alpha clone
+                 (is_restricted_for_alpha), not for a research - the Omega_Overlay_1_64 frame at 0.7, 1.0 while the outcome is
+                 hovered; for an alpha pilot the omega icon (40 px on black at 0.75) shows on hover too. -->
+            {#if outcomeOmega}<span class="omega" class:restricted={$station.cloneGrade === CLONE_GRADE_ALPHA} data-outcome-omega><span class="omega-icon"><img alt="" src={clientTexture("res:/UI/Texture/Classes/CloneGrade/omega_icon.png")} width="40" height="40" /></span></span>{/if}
             <div class="cap"><b>{industryWord("UI/Industry/Outcome") || "Outcome"}</b><span>{outcome?.label ?? ""}</span>
               {#if chosenActivity === "invention" && inventionOdds}
                 <em class="prob" role="note" data-job-probability onmouseenter={openOddsTip} onmouseleave={() => (oddsTip = null)}>{summaryWord("UI/Industry/SuccessProbabilityPerRun", { probability: inventionOdds.chance * 100, color: viewColor }, `Success probability: ${(inventionOdds.chance * 100).toFixed(1)}% per run`)}</em>

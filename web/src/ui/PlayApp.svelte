@@ -6175,6 +6175,13 @@
   /* OutcomeContainer's probabilityLabel: EveHeaderSmall under the outcome's name, its tooltip the ProbabilityTooltipPanel. */
   .fly-windows :global(.ind-cv-outcome .cap .prob) { display: block; font-size: 11px; font-style: normal; color: rgba(255, 255, 255, 0.75); cursor: default; pointer-events: auto; }
   .fly-windows :global(.ind-cv-outcome .pic) { left: 131.5px; top: 69px; width: 64px; height: 64px; }
+  /* OutcomeItemContainer's OmegaCloneOverlayIcon over the item area: its Frame (Omega_Overlay_1_64) at 0.7, 1.0 on hover;
+     for an alpha the omega icon on black at 0.75 fades in on hover. The frame drawn as a border image (16 px corners). */
+  .fly-windows :global(.ind-cv-outcome .omega) { position: absolute; left: 63px; top: 5px; width: 201px; height: 192px; box-sizing: border-box; pointer-events: none; z-index: 2;
+    border: 16px solid transparent; border-image: url(/client-res/ui/texture/classes/clonegrade/omega_overlay_1_64.png) 16 fill / 16px; opacity: 0.7; transition: opacity 0.3s; }
+  .fly-windows :global(.ind-cv-outcome:hover .omega) { opacity: 1; transition-duration: 0.15s; }
+  .fly-windows :global(.ind-cv-outcome .omega .omega-icon) { position: absolute; inset: -16px; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.75); opacity: 0; transition: opacity 0.3s; }
+  .fly-windows :global(.ind-cv-outcome:hover .omega.restricted .omega-icon) { opacity: 1; transition-duration: 0.15s; }
   .fly-windows :global(.ind-cv-outcome .pic .type-icon), .fly-windows :global(.ind-cv-outcome .pic img) { width: 64px; height: 64px; display: block; }
   .fly-windows :global(.ind-cv-outcome .pic img.research) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
   .fly-windows :global(.ind-cv-outcome .pic img.bpc) { position: absolute; left: 0; top: 0; pointer-events: none; }

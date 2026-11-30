@@ -2928,6 +2928,12 @@ export interface AppFlow {
   }>;
   marketGroupDistances(stationIDs: readonly number[]): Promise<ReadonlyMap<number, number>>;
   requiredSkillsFor(typeIDs: readonly number[]): Promise<RequiredSkills | null>;
+  /**
+   * clone_grade_svc.is_restricted_for_alpha(typeID) (omega/client/clone_grade_svc.py 151 to 177): a need of the type's
+   * (GetRequiredSkillsRecursive) above an alpha clone's level for the pilot's race, or a skill an alpha cannot train;
+   * null where the alpha levels or the needs could not be read. Not here: _is_blueprint_restricted.
+   */
+  typeRestrictedForAlpha(typeID: number): Promise<boolean | null>;
   marketExpertSystemStates(typeIDs: readonly number[], trained: ReadonlyMap<number, number>): Promise<ReadonlyMap<number, "available" | "active">>;
   /**
    * The pilot's escrow watched as the client's market progression is (MarketProgressionNotifier.register_subscriber):
@@ -17219,6 +17225,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * The client's requiredSkillsForTypes for these types and every skill they need however deep, each type's needs in
    * its table's order (the route walks fifty asked at a time). Null without the client's table.
    */
+  async function typeRestrictedForAlpha(typeID: number): Promise<boolean | null> {
+    const raceID = store.station.get().online?.raceID ?? null;
+    if (raceID === null) return null;
+    const grade = await api.getCloneGrade(raceID, callOptions).catch(() => null);
+    if (!grade?.available) return null;
+    const ceiling = (skill: number): number => grade.levels.get(skill) ?? 0;
+    // The needs, however deep: each round asks for the skills the last one named.
+    const required: Record<number, RequiredSkills[number]> = {};
+    let ask = [typeID];
+    for (let depth = 0; depth < 12 && ask.length; depth++) {
+      const read = await requiredSkillsFor(ask).catch(() => null);
+      if (read === null) return null;
+      Object.assign(required, read);
+      ask = [...new Set(Object.values(read).flatMap((needs) => needs.map(([skill]) => skill)))].filter((skill) => !(skill in required));
+    }
+    if ([...requiredSkillsRecursive(typeID, required)].some(([skill, level]) => ceiling(skill) < level)) return true;
+    const facts = (await typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    return facts?.categoryID === 16 ? ceiling(typeID) < 1 : false;
+  }
+
   async function requiredSkillsFor(typeIDs: readonly number[]): Promise<RequiredSkills | null> {
     const asked = [...new Set(typeIDs)];
     const out: Record<number, RequiredSkills[number]> = {};
@@ -43657,6 +43683,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     marketGroupAsks,
     marketGroupDistances,
     requiredSkillsFor,
+    typeRestrictedForAlpha,
     marketExpertSystemStates,
     assetSaleAsked: readonlySignal(assetSaleAskedSignal),
     assetRepairShop: readonlySignal(assetRepairShopSignal),
