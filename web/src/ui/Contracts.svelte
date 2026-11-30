@@ -456,6 +456,20 @@
   const skillLevel = (typeID: number) => $pilotSkills.skills?.find((skill) => skill.typeID === typeID)?.level ?? 0;
   $effect(() => { if (retail && $pilotSkills.skills === null && !$pilotSkills.error) void flow.loadSkills().catch(() => {}); });
   $effect(() => { flow.requestWords(["UI/Contracts/ContractsService/YouCanCreate", "UI/Contracts/ContractsService/YouCanCreateNew", "UI/Contracts/ContractsService/YouCanCreateForCorp", "UI/Contracts/ContractsService/YouCanCreateOnBehalfOfCorp"]); });
+  /**
+   * The start page's last entries (contractPanels.py 155 to 157): the service's messages, each a small entry
+   * (ui_38_16_208) of its label with timeStamp FmtDate(now, 'ls') and contractLink the contract's title as a link to it.
+   */
+  // svelte-ignore state_referenced_locally
+  const contractMessages = flow.contractMessages;
+  $effect(() => { flow.requestWords([DATE_LABELS.ls!]); });
+  function messageParts(m: { label: string; atMs: number; contract: ContractRow; items: readonly ContractItemRow[] }): { before: string; title: string; after: string } {
+    const filetime = (BigInt(Math.round(m.atMs)) + 11644473600000n) * 10000n;
+    const stamp = titleWord(DATE_LABELS.ls!, { datetime: { type: "long", value: filetime.toString() } }) || dateText(filetime);
+    const MARK = "\u0001";
+    const [before = "", after = ""] = (titleWord(m.label, { timeStamp: stamp, contractLink: MARK }) || `${stamp} ${MARK}`).split(MARK);
+    return { before, title: plainText(contractTitle(m.contract, m.items, titleWord)), after };
+  }
   const startIconUrl = (icon: string) => icon === "64_16" ? clientTexture("res:/ui/Texture/Icons/64_64_16.png") : `/client-res/ui/texture/windowicons/${icon}.png`;
   const SEARCH_WORDS = {
     tab: "UI/Contracts/ContractsSearch/ContractSearch",
@@ -2958,6 +2972,13 @@
           <p class="con-start-text">{titleWord("UI/Contracts/ContractsService/IngoringDesc", { numIssuers: 1000 })}</p>
         </div>
       {/if}
+      {#each $contractMessages as m, i (i)}
+        {@const parts = messageParts(m)}
+        <div class="con-start-entry small" data-contract-start-message={m.contract.contractID}>
+          <img alt="" src={CONTRACT_INFO_ICON} width="16" height="16" />
+          <p class="con-start-text">{parts.before}<button type="button" class="con-start-link" onclick={() => open(m.contract.contractID)}>{parts.title}</button>{parts.after}</p>
+        </div>
+      {/each}
       {#if openCreateContract}
         <p class="controls"><button type="button" data-contract-create style="min-width: 84px" onclick={() => openCreateContract?.()}>{titleWord("UI/Inventory/ItemActions/CreateContract") || "Create Contract"}</button></p>
       {/if}

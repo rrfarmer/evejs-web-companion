@@ -981,6 +981,7 @@ import type {
   ChatChannel,
   ContractDetail,
   ContractRow,
+  ContractItemRow,
   DestinationMatch,
   DroneInSpace,
   DroneBayStack,
@@ -3806,6 +3807,12 @@ export interface AppFlow {
   loadCorporationFactions(): void;
   /** The owners' logos the client draws from its own tables (eveIcon.LogoIcon); null until read. */
   readonly ownerLogos: ReadableSignal<api.OwnerLogos | null>;
+  /**
+   * contracts.ContractNotify's messages (contracts.py 269 to 281), the latest five: OnContractAssigned (not where its
+   * issuer is ignored), OnContractCompleted, OnContractRejected, OnContractFailed, OnContractOutbid and OnContractBuyout,
+   * each its label (ContractMessage*), when it came, and the contract read again (GetContract) for its title and link.
+   */
+  readonly contractMessages: ReadableSignal<readonly { readonly label: string; readonly atMs: number; readonly contract: ContractRow; readonly items: readonly ContractItemRow[] }[]>;
   /** The owners' logos read, once. */
   loadOwnerLogos(): void;
   /** The client's corporation logo library (appConst's shapes and colours); null until read, or where it is not had. */
@@ -8373,6 +8380,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // mutualWarInvites.OnMutualWarsUpdated_Remote: ScatterEvent OnMutualWarsUpdated, MutualWarInvites reloading
     if (method === "OnMutualWarsUpdated_Remote") mutualWarsChangedSignal.set(mutualWarsChangedSignal.get() + 1);
     if (method === "OnWarChanged") warsChangedSignal.set(warsChangedSignal.get() + 1);
+    {
+      const label = method ? CONTRACT_MESSAGE_LABELS[method] : undefined;
+      const contractID = Number(unwrapLong(args[0] as JsonValue) ?? args[0]);
+      if (method && label && Number.isSafeInteger(contractID) && contractID > 0) void noteContractMessage(method, label, contractID, receivedAtMs);
+    }
     if (method === "OnCorporationApplicationChanged" && Number(args[1]) === onlineCharacterID()) {
       corporationApplicationsChangedSignal.set(corporationApplicationsChangedSignal.get() + 1);
       // base_corporation_ui204-209: the docked station lobby reloads its
@@ -27389,6 +27401,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   // eveIcon.LogoIcon's tables: a faction's and an NPC corporation's logo, read once.
   const ownerLogosSignal = createSignal<api.OwnerLogos | null>(null);
+  const CONTRACT_MESSAGE_LABELS: Readonly<Record<string, string>> = {
+    OnContractAssigned: "UI/Contracts/ContractsService/ContractMessageAssigned", OnContractCompleted: "UI/Contracts/ContractsService/ContractMessageCompleted",
+    OnContractRejected: "UI/Contracts/ContractsService/ContractMessageRejected", OnContractFailed: "UI/Contracts/ContractsService/ContractMessageFailed",
+    OnContractOutbid: "UI/Contracts/ContractsService/ContractMessageOutbid", OnContractBuyout: "UI/Contracts/ContractsService/ContractMessageBuyout",
+  };
+  const contractMessagesSignal = createSignal<readonly { readonly label: string; readonly atMs: number; readonly contract: ContractRow; readonly items: readonly ContractItemRow[] }[]>([]);
+  async function noteContractMessage(method: string, label: string, contractID: number, atMs: number): Promise<void> {
+    const detail = decodeContractDetail(await api.loadContractDetail(contractID, callOptions).catch(() => null) as JsonValue);
+    if (!detail) return;
+    const c = detail.contract;
+    if (method === "OnContractAssigned") {
+      // OnContractAssigned (228 to 237): an assignment from an ignored issuer says nothing.
+      let ignored: unknown = [];
+      try { ignored = JSON.parse(localStorage.getItem(`evejs.user.${store.session.get().accountID ?? 0}.contracts_ignorelist`) ?? "[]"); } catch { /* none */ }
+      if (Array.isArray(ignored) && ignored.includes(c.forCorp ? c.issuerCorpID : c.issuerID)) return;
+    }
+    // MAX_NUM_MESSAGES 5: the oldest let go.
+    contractMessagesSignal.set([...contractMessagesSignal.get(), { label, atMs: Number.isFinite(atMs) ? atMs : Date.now(), contract: c, items: detail.items }].slice(-5));
+    wordsNow([label]).catch(() => {});
+  }
   let ownerLogosAsked = false;
   function loadOwnerLogos(): void {
     if (ownerLogosAsked) return;
@@ -44107,6 +44139,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationFactions: readonlySignal(corporationFactionsSignal),
     loadCorporationFactions,
     ownerLogos: readonlySignal(ownerLogosSignal),
+    contractMessages: readonlySignal(contractMessagesSignal),
     corpLogoLibrary: readonlySignal(corpLogoLibrarySignal),
     imageServer: readonlySignal(imageServerSignal),
     loadImageServer,
