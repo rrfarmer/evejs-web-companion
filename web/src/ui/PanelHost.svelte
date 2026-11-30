@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askContractItems } from "./contractCopy.ts";
   import Calculator from "./Calculator.svelte";
   import PointerWindow from "./PointerWindow.svelte";
   import Help from "./Help.svelte";
@@ -259,6 +260,7 @@
   <GlobalView {sessions} onOpen={(id, sid) => onOpen?.(id, sid)} {onGoToPilot} />
 {:else if tab === "inventory"}
   <StationPanel {store} {flow} {isDocked} {onClose} {onReprocess} {inventoryVaultRequested}
+    onCreateContract={onOpen ? (items) => { askContractItems(items); onOpen?.("createContract"); } : null}
     {vaultStoreActions} />
 {:else if tab === "fitting"}
   <Fitting {store} {flow} showInventory={() => onOpen?.("inventory")} {openParagonHub} />

@@ -19,3 +19,16 @@ export function takeContractCopy(): ContractCopy | null {
   pending = null;
   return taken;
 }
+
+/** menusvc QuickContract: contracts.OpenCreateContract(items) - the create window opened on these items (_SetStartVariablesInData). */
+let pendingItems: readonly { readonly itemID: number; readonly stationID: number }[] | null = null;
+
+export function askContractItems(items: readonly { readonly itemID: number; readonly stationID: number }[]): void {
+  pendingItems = items;
+}
+
+export function takeContractItems(): readonly { readonly itemID: number; readonly stationID: number }[] | null {
+  const taken = pendingItems;
+  pendingItems = null;
+  return taken;
+}

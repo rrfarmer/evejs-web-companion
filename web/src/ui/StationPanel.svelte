@@ -141,6 +141,7 @@
     lobbyHangars = false,
     onOpenInventory,
     onReprocess,
+    onCreateContract = null,
     inventoryVaultRequested = false,
     vaultStoreActions,
   }: {
@@ -194,6 +195,8 @@
     lobbyHangars?: boolean;
     onOpenInventory?: () => void;
     onReprocess?: (itemIDs: readonly number[]) => void;
+    /** Open the create contract window on these items (menusvc QuickContract). */
+    onCreateContract?: ((items: readonly { readonly itemID: number; readonly stationID: number }[]) => void) | null;
   } = $props();
   const panelID = $props.id();
   const REPAIR_QUOTE_LABEL = "UI/Inventory/ItemActions/GetRepairQuote";
@@ -420,6 +423,8 @@
     repackageItems?: readonly PersonalAssetSelection[];
     marketDetails?: boolean;
     sellItems?: readonly PersonalAssetSelection[];
+    /** OfferCreateContract (itemCheckers.py 283 to 299): contractable, not the active ship, the pilot's own, directly in the personal hangar - QuickContract, contracts.OpenCreateContract(items). */
+    createContractItems?: readonly { readonly itemID: number; readonly stationID: number }[];
   } | null>(null);
   let panelEl = $state<HTMLElement | null>(null);
 
@@ -653,7 +658,7 @@
 
   onMount(() => {
     flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
-      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, SPLIT_STACK_LABEL,
+      "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL,
       MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT]);
     void run(async () => {
       await flow.loadInventory();
@@ -1553,6 +1558,7 @@
     };
     void tick().then(() => alignPopover(true));
     const owned = saleOrRepackageSelection(row, place, ship);
+    if (onCreateContract && owned.some(item => item.itemID === row.itemID)) opened.createContractItems = owned.map(item => ({ itemID: item.itemID, stationID: item.locationID! }));
     const assembled = owned.filter(item => item.singleton && canRepackageAssetType(item.typeID, item.categoryID, item.groupID, false));
     const packageTypes = assembled.length
       ? flow.repackableAssetTypes([...new Set(assembled.map(item => item.typeID))]).catch(() => new Set<number>())
@@ -2694,6 +2700,13 @@
           }}>
           {plainText($words.templates[MOVE_TO_PLEX_VAULT] ?? "") || "Move to PLEX Vault"}
         </button>
+      {/if}
+      {#if menu.createContractItems?.length}
+        <button type="button" class="stn-menu-item" data-stn-create-contract disabled={busy}
+          onclick={() => {
+            const items = menu?.createContractItems;
+            if (items) contextAction(() => onCreateContract?.(items));
+          }}>{plainText($words.templates["UI/Inventory/ItemActions/CreateContract"] ?? "") || "Create Contract"}</button>
       {/if}
       {#if menu.sellItems?.length}
         <button type="button" class="stn-menu-item" disabled={busy}

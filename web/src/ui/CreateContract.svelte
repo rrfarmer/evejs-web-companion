@@ -19,7 +19,7 @@
   import { isCorporationOwner } from "../bridge/mail.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
-  import { takeContractCopy, type ContractCopy } from "./contractCopy.ts";
+  import { takeContractCopy, takeContractItems, type ContractCopy } from "./contractCopy.ts";
 
   let { store, flow, onClose, openIndustry }: { store: ClientStore; flow: AppFlow; onClose?: () => void; openIndustry?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -753,6 +753,10 @@
   let copiedAssignee: number | null = null;
   const contractCopy = takeContractCopy();
   if (contractCopy) void applyCopy(contractCopy);
+  // CreateContractWnd ApplyAttributes contractItems / _SetStartVariablesInData (140 to 160): the first item's station the
+  // start (where items may be contracted from), the items picked; the window still opens on its first step.
+  const startItems = takeContractItems();
+  if (startItems?.length) { startStation = startItems[0]!.stationID; chosen = new Set(startItems.map((item) => item.itemID)); }
   $effect(() => {
     if (copiedAssignee === null || name !== "") return;
     const resolved = resolvedName($names.resolved, "owner", copiedAssignee, "");
