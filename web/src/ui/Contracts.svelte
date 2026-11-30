@@ -2003,8 +2003,8 @@
    * NumericVolume; Reward - FmtISKWithDescription bold in COL_GET, or NoneParen - then ISKPerJump (the reward over the
    * jumps from the end to the start, FmtISKWithDescription justDesc) and ISKPerM3 (FmtISK with fractions of reward /
    * volume); Collateral bold in COL_PAY or NoneParen; Destination - StationLinkWithDot of the end station, RouteInfo (the
-   * jumps from here to the end) and, away from the start system, ShowRouteFromStart. (Not drawn: MightBeInaccessible
-   * and the route security warning.)
+   * jumps from here to the end) and, away from the start system, ShowRouteFromStart; a structure end adds
+   * MightBeInaccessible in 0xffbb0000 after the station, and GetRouteSecurityWarning(start, end) closes the cell.
    */
   const COURIER_WORDS = ["UI/Contracts/ContractsWindow/TimeLeft", "UI/Contracts/ContractsService/TimeLeftWithoutCaption",
     "UI/Contracts/ContractsService/Overdue", "UI/Contracts/ContractsWindow/CompleteIn", "UI/Contracts/ContractsService/QuantityDays",
@@ -2029,10 +2029,28 @@
     const value = Math.trunc(isk / step[0]) / 100;
     return listWord(step[2], `${value.toFixed(2)} ${step[3]}`, { amount: value });
   }
+  let courierRouteWarning = $state.raw<{ key: string; text: string } | null>(null);
+  $effect(() => {
+    const c = $contracts.detail?.contract;
+    if (!c || c.type !== 3 || !c.startSolarSystemID || !c.endSolarSystemID) return;
+    const key = `${c.startSolarSystemID}:${c.endSolarSystemID}`;
+    if (courierRouteWarning?.key === key) return;
+    void flow.courierRouteSecurity(c.startSolarSystemID, c.endSolarSystemID).then((found) => {
+      if (!found) return;
+      let text = "";
+      if (found.noRoute) text = listWord(found.noRoute, "No route").toUpperCase();
+      else if (found.classes.length) {
+        const name = (k: number) => k === 0 ? listWord("UI/Common/NullSec", "Null Sec") : k === 1 ? listWord("UI/Common/LowSec", "Low Sec") : k === 2 ? listWord("UI/Common/HighSec", "High Sec") : listWord("UI/Common/SafeSec", "Safe Sec");
+        const list = found.classes.map(name).join(", ");
+        text = listWord("UI/Contracts/ContractsService/RouteWillTakeYouThrough", `Route will take you through: ${list}`, { listOfSecurityRatings: list });
+      }
+      courierRouteWarning = { key, text };
+    }).catch(() => {});
+  });
   const courierRows = $derived.by(() => {
     const c = $contracts.detail?.contract;
     if (!c || c.type !== 3) return [];
-    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; dot?: { text: string; color: string }; lines?: string[] }[] = [];
+    const rows: { key: string; label: string; value: string; color?: string; bold?: boolean; dot?: { text: string; color: string }; lines?: (string | { text: string; color: string })[] }[] = [];
     const nowMs = Date.now();
     if (c.status === 1 && c.dateAccepted !== null) {
       const due = Number(c.dateAccepted / 10000n - 11644473600000n) + c.numDays * 86400000;
@@ -2059,10 +2077,13 @@
     rows.push(collateral > 0
       ? { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: iskWithDescription(c.collateral), color: "#cc2222", bold: true }
       : { key: "collateral", label: listWord("UI/Contracts/ContractsWindow/Collateral", "Collateral"), value: listWord("UI/Contracts/ContractEntry/NoneParen", "(None)") });
-    const lines: string[] = [];
+    const lines: (string | { text: string; color: string })[] = [];
+    if (c.endStationID && !isStationID(c.endStationID)) lines.push({ text: listWord("UI/Contracts/ContractEntry/MightBeInaccessible", "Might be inaccessible"), color: "#bb0000" });
     const toEnd = hereSystem !== null ? (hereSystem === c.endSolarSystemID ? 0 : $names.autopilotJumps[`${hereSystem}:${c.endSolarSystemID}`]) : undefined;
     if (typeof toEnd === "number") lines.push(listWord("UI/Contracts/ContractsService/RouteInfo", `Route: ${toEnd} jumps`, { numJumps: toEnd }));
     if (c.startSolarSystemID !== hereSystem && typeof jumps === "number") lines.push(listWord("UI/Contracts/ContractsService/ShowRouteFromStart", `${jumps} jumps from the start`, { numJumps: jumps }));
+    const warn = courierRouteWarning?.key === `${c.startSolarSystemID}:${c.endSolarSystemID}` ? courierRouteWarning.text : "";
+    if (warn) lines.push(warn);
     const sec = c.endSolarSystemID ? flow.systemSecurity(c.endSolarSystemID) : null;
     rows.push({ key: "destination", label: listWord("UI/Common/Destination", "Destination"), value: c.endStationID ? stationName(c.endStationID) : "",
       dot: sec !== null ? { text: shownSecurity(sec).toFixed(1), color: securityStatusColor(shownSecurity(sec)) } : undefined, lines });
@@ -3690,7 +3711,7 @@
         <table class="guests" data-contract-courier>
           <tbody>
             {#each courierRows as row (row.key)}
-              <tr data-courier-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{row.value}{#each row.lines ?? [] as line (line)}<br /><span>{line}</span>{/each}</td></tr>
+              <tr data-courier-row={row.key}><th>{row.label}</th><td style:color={row.color} style:font-weight={row.bold ? "bold" : undefined}>{#if row.dot}<span data-basic-dot style:color={row.dot.color}>{row.dot.text}</span>{" "}{/if}{row.value}{#each row.lines ?? [] as line, li (li)}<br />{#if typeof line === "string"}<span>{line}</span>{:else}<span data-courier-inaccessible style:color={line.color}>{line.text}</span>{/if}{/each}</td></tr>
             {/each}
           </tbody>
         </table>
