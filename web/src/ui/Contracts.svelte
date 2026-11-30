@@ -46,6 +46,7 @@
   import TypeIcon from "./TypeIcon.svelte";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { typeIconUrl } from "./typeIcons.ts";
   import { celestialRouteEntries, isPlayerItemID, isWaypointPlace } from "../nav/waypoints.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails } from "./marketDetails.ts";
@@ -184,7 +185,7 @@
     "UI/Contracts/ContractEntry/NoneParen", "UI/Journal/JournalWindow/Contracts/BidOnByFilter", "UI/Contracts/ContractsWindow/Owner", "UI/Common/Previous", "UI/Common/ViewMore", "UI/Contracts/ContractsSearch/comboAll", "UI/Contracts/ContractsSearch/comboSellContracts",
     "UI/Contracts/ContractsSearch/comboWantToBuy", "UI/Contracts/ContractsSearch/combo", "UI/Contracts/ContractsSearch/comboExcluedWantToBuy",
     "UI/Contracts/ContractsSearch/columnCurrentBid", "UI/Contracts/ContractsSearch/columnBuyOut", "UI/Contracts/ContractsSearch/columnBids",
-    "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
+    "UI/Contracts/ContractsSearch/labelExcludeMultipleItems", "UI/Common/Details", "UI/Inventory/List", "UI/Contracts/ContractsSearch/CourierRewardInMillions", "UI/Contracts/ContractsSearch/CourierCollateralInMillions"];
   /**
    * MyContractsPanel on the play page (contractPanels.py): its filter row - Contract Type (All, Auction, Item
    * Exchange, Courier), Action (Issued To/By, Issued By, Issued To), Status (Outstanding, In Progress, Finished) -
@@ -461,6 +462,23 @@
    * 'max*' settings), read only while the advanced options are shown.
    */
   let excludeMultiple = $state(localStorage.getItem(searchPref + "excludemultiple") === "1");
+  /**
+   * The view mode buttons (contractsearch.py ConstructViewModeButtons 124 to 138, ChangeViewModeList / ChangeViewModeDetails
+   * 212 to 228; prefs 'contractsSimpleView', default 0): Details (Icons/38_16_157, hint UI/Common/Details) and List
+   * (Icons/38_16_158, UI/Inventory/List), the chosen one selected; in Details a search row has its icon
+   * (ContractEntrySearch.Load 455 to 474: the type's icon for an item exchange or auction of one item, else GetContractIcon
+   * of the contract's type) and two lines' height (GetDynamicHeight 628 to 633), in List neither. The page keeps the pref
+   * outside any user's settings, as prefs is.
+   */
+  const SIMPLE_VIEW_KEY = "evejs.prefs.contractsSimpleView";
+  let simpleView = $state((() => { try { return localStorage.getItem(SIMPLE_VIEW_KEY) === "1"; } catch { return false; } })());
+  function setSimpleView(on: boolean): void { simpleView = on; try { localStorage.setItem(SIMPLE_VIEW_KEY, on ? "1" : "0"); } catch { /* kept for the window */ } }
+  const SEARCH_CONTRACT_ICONS: Readonly<Record<number, string>> = { 1: "contractitemexchange", 2: "contractauction", 3: "contractcourier" };
+  function searchRowIcon(entry: ContractSearchEntry): string {
+    const c = entry.contract;
+    if ((c.type === 1 || c.type === 2) && entry.items.length === 1) return typeIconUrl(entry.items[0]!.typeID) ?? "";
+    return `/client-res/ui/texture/windowicons/${SEARCH_CONTRACT_ICONS[c.type] ?? "contracts"}.png`;
+  }
   /**
    * The Sort Page By combo (contractsearch.py ConstructSortCombo 140 to 143, PopulateSortCombo 230 to 268, ComboChange 570
    * to 573): Date Created oldest / newest first (SORT_ID 0), Time Left shortest / longest first (SORT_EXPIRED 2), then for a
@@ -2761,6 +2779,12 @@
         <button type="submit" class="con-search-btn" disabled={busy || searching || placeBusy || startPicker || itemLookupBusy}>{titleWord("UI/Contracts/ContractsSearch/buttonSearch") || "Search"}</button>
       </form>
       <div class="con-search-right">
+        <div class="con-view-modes" style="display: flex; gap: 0; margin: 4px 0 0 6px">
+          <button type="button" data-contract-view="details" class:selected={!simpleView} aria-pressed={!simpleView} title={titleWord("UI/Common/Details") || "Details"}
+            style="width: 16px; height: 16px; padding: 0; border: 0; background: none; opacity: {simpleView ? 0.5 : 1}" onclick={() => setSimpleView(false)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_157.png")} width="16" height="16" alt="" /></button>
+          <button type="button" data-contract-view="list" class:selected={simpleView} aria-pressed={simpleView} title={titleWord("UI/Inventory/List") || "List"}
+            style="width: 16px; height: 16px; padding: 0; border: 0; background: none; opacity: {simpleView ? 1 : 0.5}" onclick={() => setSimpleView(true)}><img src={clientTexture("res:/UI/Texture/Icons/38_16_158.png")} width="16" height="16" alt="" /></button>
+        </div>
         <label class="con-search-sort" style="display: flex; align-items: center; gap: 6px; justify-content: flex-end; font-size: 11px">{titleWord("UI/Contracts/ContractsSearch/SortPageBy") || "Sort Page By"}
           <select data-contract-search-sortby style="width: 160px" value={sortChoice} onchange={(event) => setSortChoice(event.currentTarget.value)}>
             {#each sortOptions as o (o.value)}<option value={o.value}>{o.text}</option>{/each}
@@ -2785,16 +2809,16 @@
                   <tr data-contract-row={entry.contract.contractID} ondblclick={() => open(entry.contract.contractID)} title="Double-click for the contract's details"
                     oncontextmenu={(e) => void openContractMenu(e, entry.contract, entry.items.length === 1 ? entry.items[0]!.typeID : null)}>
                     {#if courier}
-                      <td>{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{stationName(entry.contract.startStationID)}</td><td>{stationName(entry.contract.endStationID)}</td>
                       <td class="r">{formatVolume(entry.contract.volume)}</td><td class="r">{formatIsk(entry.contract.reward)}</td>
                       <td class="r">{formatIsk(entry.contract.collateral)}</td><td class="r">{routeLength(entry.contract)?.text ?? "—"}</td>
                     {:else if searchedAuction}
-                      <td>{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
                       <td class="r" data-contract-current-bid>{iskWithDescription(String(currentBid(entry)))}</td>
                       <td class="r" data-contract-buyout>{Number(entry.contract.collateral ?? 0) > 0 ? iskWithDescription(String(entry.contract.collateral)) : listWord("UI/Contracts/ContractEntry/NoneParen", "(None)")}</td>
                       <td class="r" data-contract-bids>{entry.numBids}</td>
                     {:else}
-                      <td>{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
+                      <td>{#if !simpleView}<img data-contract-row-icon src={searchRowIcon(entry)} width="32" height="32" alt="" style="vertical-align: middle; margin-right: 5px" />{/if}{searchLabel(entry)}</td><td>{systemName(entry.contract.startSolarSystemID)}</td>
                       <td class="r">{formatIsk(entry.contract.price)}</td>
                     {/if}
                     <td class="r">{jumpsAway(entry.contract)?.text ?? "—"}</td>
