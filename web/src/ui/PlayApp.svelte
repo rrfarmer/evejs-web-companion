@@ -6306,6 +6306,11 @@
     -webkit-mask-box-image: url(/client-res/ui/texture/classes/industry/output/bgpattern.png) 12 fill / 12px; mask-border: url(/client-res/ui/texture/classes/industry/output/bgpattern.png) 12 fill / 12px; opacity: 0.6; }
   .fly-windows :global(.ind-cv-outcome .vignette) { inset: 0; background: #141619;
     -webkit-mask: url(/client-res/ui/texture/classes/industry/output/bgvignette.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/output/bgvignette.png) center / 100% 100%; }
+  .fly-windows :global(.ind-cv-outcome.noproduct :is(.itembg, .itemcolor)) { animation: ind-outcome-wave 2s ease-in-out infinite; }
+  @keyframes -global-ind-outcome-wave { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+  .fly-windows :global(.ind-cv-outcome.noproduct::after) { content: ""; position: absolute; inset: 1px; pointer-events: none; background: rgb(255, 70, 0);
+    -webkit-mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/output/hatchpattern.png) center / 100% 100%;
+    animation: ind-error-frame 3s ease-in-out infinite; }
   .fly-windows :global(.ind-cv-outcome .itembg) { left: 63px; top: 5px; width: 201px; height: 192px; background: url(/client-res/ui/texture/classes/industry/output/itembg.png) center / 100% 100%; }
   .fly-windows :global(.ind-cv-outcome .itemcolor) { left: 63px; top: 5px; width: 201px; height: 192px; background: var(--job); opacity: 0.6;
     -webkit-mask: url(/client-res/ui/texture/classes/industry/output/itembgcolor.png) center / 100% 100%; mask: url(/client-res/ui/texture/classes/industry/output/itembgcolor.png) center / 100% 100%; }

@@ -2691,7 +2691,9 @@
     }
     const product = chosenProductTypeID !== null && productChoices.includes(chosenProductTypeID)
       ? { typeID: chosenProductTypeID, quantity: chosenRecipe?.products.find((p) => p.typeID === chosenProductTypeID)?.quantity ?? 1 }
-      : chosenRecipe?.products[0] ?? null;
+      // job._get_product (industry/job.py 181 to 190): one product is the product; of several, only the one chosen - none
+      // where none is (NoOutcomeSelected).
+      : productUnchosen ? null : chosenRecipe?.products[0] ?? null;
     if (!product) return { label: industryWord("UI/Industry/NoOutcomeSelected") || "No outcome selected", typeID: null, amount: "", copy: null };
     return { label: typeName(product.typeID), typeID: product.typeID, amount: `x ${product.quantity * runs}`, copy: null };
   });
@@ -3423,7 +3425,9 @@
           </div>
           <div class="ind-cv-box inloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "input")}>{@render boxOpenButton("input")}<small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
             {@render placeCombo("input", chosenInputPlace)}</div>
-          <div class="ind-cv-outcome" style={`--job: ${viewColor}`}>
+          <!-- OutcomeItemContainer.UpdateState 216 to 223: a job with no product (an invention of several, none chosen) - the icon
+               at 0, bgCont's opacity waved 0.3 to 1.0 over 2 s for as long, and the ErrorFrame shown. -->
+          <div class="ind-cv-outcome" class:noproduct={startingBlueprint !== null && viewJobID === null && outcome?.typeID == null} data-outcome-noproduct={startingBlueprint !== null && viewJobID === null && outcome?.typeID == null || undefined} style={`--job: ${viewColor}`}>
             <span class="pattern"></span><span class="vignette"></span>
             {#if outcomePreviewShip === null}<span class="itembg"></span>{/if}<span class="itemcolor"></span>
             <!-- OutcomeItemContainer.omegaIcon (OmegaCloneOverlayIcon, UI_DISABLED): a product restricted for an alpha clone
