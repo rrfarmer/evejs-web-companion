@@ -12,6 +12,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, LIST_DELIMITER, plainText } from "../bridge/clientWords.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import { formatNumeric } from "../bridge/pyNumbers.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { typeIconUrl } from "./typeIcons.ts";
@@ -623,14 +624,15 @@
     const jumps = !end ? undefined : end === startSystem ? 0 : $names.autopilotJumps[`${startSystem}:${end}`];
     const r = Math.trunc(amount(reward)), lines: string[] = [];
     if (typeof jumps === "number") {
-      const perJump = fmtIsk(r / (jumps || 1));
+      const perJump = fmtIskFractions(r / (jumps || 1));
       lines.push("- " + (jumps === 0 ? word(WORD.hintNoJumps, `${perJump} (no jumps)`, { numISK: perJump })
         : jumps === 1 ? word(WORD.hintOneJump, `${perJump} per jump (1 jump)`, { numISK: perJump })
           : word(WORD.hintManyJumps, `${perJump} per jump (${jumps} jumps)`, { numJumps: jumps, numISK: perJump })));
     }
     if (chosenVolume) {
-      const v = chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 1 });
-      lines.push("- " + word(WORD.hintIskM3, `${fmtIsk(r / chosenVolume)} per m³ (${v} m³)`, { volume: v, numISK: fmtIsk(r / chosenVolume) }));
+      // FmtAmt(totalVolume, showFraction=1) and FmtISK(perM3): FormatNumeric writes the float to one place, FmtISK to two.
+      const v = formatNumeric(chosenVolume, { useGrouping: true, decimalPlaces: 1 });
+      lines.push("- " + word(WORD.hintIskM3, `${fmtIskFractions(r / chosenVolume)} per m³ (${v} m³)`, { volume: v, numISK: fmtIskFractions(r / chosenVolume) }));
     }
     return lines;
   });
@@ -916,6 +918,8 @@
     });
   });
   function fmtIsk(value: number): string { return `${Math.round(value).toLocaleString("en-US")} ISK`; }
+  /** FmtISK(value) with its default showFractionsAlways=1: two places always. */
+  function fmtIskFractions(value: number): string { return `${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ISK`; }
   function iskWithDescription(value: number): string {
     const whole = fmtIsk(value), abs = Math.abs(value);
     const step: [number, number, string, string] | null = abs >= 1e12 ? [1e10, 1e12, WORD.trillions, "trillion"] : abs >= 1e9 ? [1e7, 1e9, WORD.billions, "billion"]
@@ -991,7 +995,9 @@
         [word(WORD.itemsForSale, "Items For Sale"), forSale]);
     } else {
       // BuildPage3_AddCourierOptions: Reward, Collateral, Destination, Days To Complete, Volume (NumericVolume), Items.
-      const v = chosenVolume > 0 && chosenVolume < 1 ? chosenVolume.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : chosenVolume.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      // FmtAmt(volume, showFraction=decimalPlaces): two places, or under 1 m³ enough for two significant digits, the float written to them.
+      const places = chosenVolume > 0 && chosenVolume < 1 ? Math.trunc(-Math.ceil(Math.log10(chosenVolume)) + 2) : 2;
+      const v = chosenVolume === 0 ? "0" : formatNumeric(chosenVolume, { useGrouping: true, decimalPlaces: places });
       rows.push([word(WORD.reward, "Reward"), iskWithDescription(r)], [word(WORD.collateral, "Collateral"), iskWithDescription(c)],
         endStation ? [word(WORD.destination, "Destination"), endStation.name, { text: endStation.name, subject: { kind: "spaceObject", itemID: endStation.id, typeID: null } }] : [word(WORD.destination, "Destination"), ""], [word(WORD.daysToComplete, "Days To Complete"), String(Math.min(365, Math.max(1, Math.trunc(Number(duration)) || 1)))],
         [word(WORD.itemVolume, "Volume"), word(WORD.numericVolume, `${v} m³`, { volume: v })], [word(WORD.items, "Items"), forSale]);
