@@ -83,6 +83,7 @@
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { INDUSTRY_SUMMARY_SKILLS, type IndustryJobsSummary, type IndustrySummaryKind } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { DRAG_MIME, decodeDrag, carriesOurPayload } from "./dragDrop.ts";
 
   // onBrowserCollapse: the play window's side of industryWnd.CollapseBrowser / ExpandBrowser - the window to FIXED_HEIGHT
   // 550 and its height locked, or back to industryWndExpandedHeight.
@@ -554,6 +555,36 @@
    * Down - shows its blueprint at once (industryWnd._OnBlueprintSelected: nothing where that blueprint is already shown).
    * Not here: a row in use (its job's view), Shift-Down's last row, Left / Right and the numbers typed.
    */
+  /**
+   * industryWnd.OnDropData (410 to 428, and OnIndustryDropData from the window's parts): the first dragged item, if it
+   * is a blueprint (industryCommon.IsBlueprintCategory - the Blueprint or Ancient Relics category), is shown as
+   * OpenOrShowBlueprint does - ShowBlueprint (OnBlueprintsSelected) and the view expanded where collapsed; anything else
+   * raises UserError ItemNotBlueprint {itemname: its type}. The page takes the inventory's item drags (DRAG_MIME) and
+   * shows a blueprint it lists; a blueprint it does not list is left as it is.
+   */
+  function industryDragOver(event: DragEvent): void {
+    if (!carriesOurPayload(event.dataTransfer?.types as string[] | undefined)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  }
+  async function industryDrop(event: DragEvent): Promise<void> {
+    const payload = decodeDrag(event.dataTransfer?.getData(DRAG_MIME));
+    if (!payload || payload.kind === "fittedCharge") return;
+    event.preventDefault();
+    const listed = $industry.blueprints.find((b) => b.itemID === payload.itemID);
+    if (listed) {
+      if (viewCollapsed) setViewCollapsed(false);
+      selectBlueprint(listed);
+      return;
+    }
+    flow.requestNames([{ kind: "typeCategory", id: payload.typeID }, { kind: "type", id: payload.typeID }]);
+    const known = () => store.names.get().resolved[nameKey("typeCategory", payload.typeID)] !== undefined;
+    for (let waited = 0; !known() && waited < 2000; waited += 100) await new Promise((done) => setTimeout(done, 100));
+    const category = resolvedName(store.names.get().resolved, "typeCategory", payload.typeID, "");
+    if (category === "Blueprint" || category === "Ancient Relics") return;
+    flow.sayDialog("ItemNotBlueprint", { type: "dict", entries: [["itemname", payload.typeID]] },
+      `${resolvedName(store.names.get().resolved, "type", payload.typeID, "This item")} is not a blueprint.`);
+  }
   function selectBlueprint(blueprint: IndustryBlueprintRow): void {
     if (busy) return;
     // _OnBlueprintSelected 146 to 150: a blueprint in use shows its job where that job is not yet completed
@@ -2986,7 +3017,8 @@
 </section>
 
 {#if $industry.loaded}
-  <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} class:browser-collapsed={retail && browserCollapsed} data-tab={retail ? browserTab : undefined}>
+  <div class="ind-layout" class:retail class:view-collapsed={retail && viewCollapsed} class:browser-collapsed={retail && browserCollapsed} data-tab={retail ? browserTab : undefined}
+    role="presentation" ondragover={retail ? industryDragOver : undefined} ondrop={retail ? (event) => void industryDrop(event) : undefined}>
   {#if retail}<span class="ind-history"><button type="button" class="ind-history-back" data-industry-back disabled={viewHistoryAt <= 0} title={industryWord("UI/Control/EveWindow/Previous") || "Previous"} onclick={() => stepHistory(-1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_223.png")} width="16" height="16" /></button><button type="button" class="ind-history-forward" data-industry-forward disabled={viewHistoryAt >= viewHistory.length - 1} title={industryWord("UI/Control/EveWindow/Next") || "Next"} onclick={() => stepHistory(1)}><img alt="" src={clientTexture("res:/UI/Texture/icons/38_16_224.png")} width="16" height="16" /></button></span>{/if}
   {#if retail && !browserCollapsed}<button type="button" class="ind-expand-view" class:up={!viewCollapsed} data-industry-expand-view aria-label="" onclick={() => setViewCollapsed(!viewCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
   {#if retail}
