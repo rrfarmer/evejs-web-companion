@@ -1085,7 +1085,7 @@
    * gives (contractCopy.ts): the type, the start station, the expiration 1440 x the whole days between issued and
    * expired, the days, the description the title, the availability (public 0; the corporation 2 and the alliance 3
    * without an assignee; else private with the assignee's name), the price, reward and collateral and the requested
-   * items; a courier says ConCopyContractCourier (its Ship To stays empty, BuildPage2's setvalue ''). The sold items
+   * items; a courier keeps its end station (shown in Ship To at step 2) and says ConCopyContractCourier. The sold items
    * are looked for in the start station's hangar (copyContracts.CopyContractObject, flagHangar, not the ship): a stack
    * of the same type and quantity for an item; blueprints by copy or original, smallest stacks first up to the
    * quantity; any not found said as ConCopyContractMissingItems (types: '  •' NameXQuantity lines joined by <br>),
@@ -1127,6 +1127,13 @@
     price = String(Number(c.price ?? 0));
     reward = String(Number(c.reward ?? 0));
     collateral = String(Number(c.collateral ?? 0));
+    // data.endStation = c.endStationID (166): BuildPage2_AddCourierOptions then shows it in Ship To (SearchStation).
+    if (c.type === 3 && c.endStationID > 0) {
+      const stationID = c.endStationID, solarSystemID = c.endSolarSystemID > 0 ? c.endSolarSystemID : null;
+      void flow.resolveNamesNow([{ kind: "evelocation", id: stationID }]).catch(() => {}).then(() => {
+        if (!endStation) pickShipTo({ id: stationID, name: nameOf("evelocation", stationID, String(stationID)), solarSystemID });
+      });
+    }
     const asked = new Map<number, number>();
     for (const row of rows) if (!row.inCrate) asked.set(row.typeID, (asked.get(row.typeID) ?? 0) + row.quantity);
     reqItems = asked;
