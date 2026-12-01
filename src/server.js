@@ -18,6 +18,7 @@ const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
 const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
+const { createSdeSystemObjects } = require("./clientData/sdeSystemObjects");
 const { hullBrowserData } = require("./clientData/hullBrowser");
 const { readFitting } = require("./clientData/importFitting");
 const { createClientConstants } = require("./clientData/clientConstants");
@@ -366,6 +367,8 @@ const clientDataSource = options.clientBuiltData || createClientBuiltData({
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
 const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
+// Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
+const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
 const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
@@ -12968,16 +12971,22 @@ app.get("/api/client-data/accounting-entry-types", requireAuth, async (req, res,
 // A solar system's items as the client lists them (mapSvc.GetSolarsystemItems: eveCfg.GetLocationsLocalBySystem, from
 // the client's own map database): each celestial and NPC station by its number, type, group, the item it orbits and
 // its celestial and orbit index; a stargate with the system it leads to, and a celestial with a name of its own (its
-// celestialNameID, GenericText) with that name. The page names the rest as the client's formatters do. `available`
-// is false when the client cannot be read.
-app.get("/api/client-data/system-objects/:id", requireAuth, (req, res, next) => {
+// celestialNameID, GenericText) with that name. Without the client map, the SDE supplies the objects and their
+// orbits. The page names the rest as the client's formatters do.
+app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, next) => {
   const solarSystemID = Number(req.params.id);
   if (!Number.isSafeInteger(solarSystemID) || solarSystemID < 30_000_000 || solarSystemID >= 40_000_000) {
     res.status(400).json({ ok: false, error: "INVALID_SOLAR_SYSTEM", message: "A solar system's number is required." });
     return;
   }
   try {
-    const read = clientBuiltData.systemObjects ? clientBuiltData.systemObjects(solarSystemID) : null;
+    let read = null;
+    try {
+      read = clientBuiltData.systemObjects?.(solarSystemID) ?? null;
+    } catch (error) {
+      console.warn(`[client-data] the client's map could not be read: ${error && error.message}`);
+    }
+    read ??= await readSdeSystemObjects(solarSystemID);
     if (read === null) {
       res.json({ ok: true, available: false, objects: [] });
       return;
@@ -12995,6 +13004,8 @@ app.get("/api/client-data/system-objects/:id", requireAuth, (req, res, next) => 
         orbitIndex: row.orbitIndex,
         ...(row.groupID === GROUP_STARGATE ? { destinationID: row.celestialNameID } : {}),
         ...(row.celestialNameID !== null && row.groupID !== GROUP_STARGATE ? { name: names[String(row.celestialNameID)] ?? null } : {}),
+        // The SDE gives a celestial's own name as text where there is no client to word its celestialNameID.
+        ...(row.celestialNameID === null && typeof row.name === "string" ? { name: row.name } : {}),
       })),
       // An NPC station's group is its type's (evetypes.GetGroupID).
       ...read.stations.map((row) => ({
