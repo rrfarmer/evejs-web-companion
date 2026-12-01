@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type BackendRun, type PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 import { trainingTargets } from "../shared/trainingTargets.ts";
+import { readRequiredSkills, readTypePrices } from "../shared/pilotTypeData.ts";
 import { createPilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import { loadFitting } from "../../../web/src/plugin-api/flying.ts";
 import {
@@ -482,7 +483,7 @@ export function createProvisioningRun(
           ]),
         ];
         if (types.length > 50) throw Error("The fitting exceeds the supported qualification size.");
-        const metadata = await json(`/api/client-data/type-prices?typeIDs=${types.join(",")}`);
+        const metadata = await readTypePrices(json, types);
         if (
           metadata.available !== true ||
           !object(metadata.categoryID) ||
@@ -494,9 +495,7 @@ export function createProvisioningRun(
         const relevant = types.filter(
           (id) => id === setup.goalTypeID || [7, 18, 32].includes(metadata.categoryID[id]),
         );
-        const requirements = await json(
-          `/api/client-data/required-skills?typeIDs=${relevant.join(",")}`,
-        );
+        const requirements = await readRequiredSkills(json, relevant);
         if (requirements.available !== true) throw Error("Required skills are unavailable.");
         const target = trainingTargets(relevant, requirements.required),
           sheet = (await json("/api/bridge/skills")).skills;
