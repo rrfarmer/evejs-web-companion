@@ -934,9 +934,10 @@
       { from_id: r.fromID, to_id: r.toID, current_standing: r.current, required_standing: r.required },
       { nameOf: (kind, id) => resolvedName($lobbyNames?.resolved ?? {}, kind, id, "") }))
     || `Your standing (${r.current}) is below the ${r.required} required.`;
+  // ModeButtonController._get_label: ViewOutside while the hangar is the primary view, else ViewHangar
   const dockViewCaption = $derived(viewingStructureExterior
-    ? dockedViewWord("UI/Commands/EnterHangar", "Enter Ship Hangar")
-    : dockedViewWord("UI/Commands/EnterStructure", "View Outside Structure"));
+    ? dockedViewWord("UI/Station/ViewHangar", "View Hangar")
+    : dockedViewWord("UI/Station/ViewOutside", "View Outside"));
   const dockViewHint = $derived(viewingStructureExterior
     ? dockedViewWord("UI/Station/ViewHangarHint", "Switch to the ship hangar")
     : dockedViewWord("UI/Station/ViewOutsideHint", "View space around this structure"));
@@ -947,7 +948,7 @@
   });
   $effect(() => {
     if (dockedStructureID === null) return;
-    session?.flow.requestWords(["UI/Commands/EnterHangar", "UI/Commands/EnterStructure", "UI/Station/ViewHangarHint", "UI/Station/ViewOutsideHint",
+    session?.flow.requestWords(["UI/Station/ViewHangar", "UI/Station/ViewOutside", "UI/Station/ViewHangarHint", "UI/Station/ViewOutsideHint",
       "UI/Commands/TakeStructureControl", "UI/Inflight/HUDOptions/ReleaseControl", "UI/Station/TakeControlHint",
       "UI/Station/MayNotTakeControlHint", "UI/Station/UndockingInProgressHint", "UI/Station/Lobby/Disabled",
       "UI/Station/LPStore", "UI/Medical/Medical", "UI/Station/Repairshop", "UI/Station/CharacterRecustomization"]);
@@ -995,12 +996,23 @@
   let structureControlPending = $state(false);
   let structureControlError = $state("");
   let structureControlAllowed = $state<boolean | null>(null);
-  const takeControlHint = $derived([
-    dockedViewWord("UI/Station/TakeControlHint", "Take control of this structure"),
-    structureControlAllowed === false
+  /**
+   * ControlButtonController / ModeButtonController.load_tooltip_panel: the button's hint (TakeControlHint; ViewOutsideHint
+   * or ViewHangarHint), then where it is off the reason in DANGER_RED (#FF454B): MayNotTakeControlHint where the pilot
+   * may not take control, else UndockingInProgressHint while undocking.
+   */
+  const DANGER_RED = "rgb(255, 69, 75)";
+  function controlTip(el: HTMLElement): void {
+    const reason = structureControlAllowed === false
       ? dockedViewWord("UI/Station/MayNotTakeControlHint", "You may not take control of this structure")
-      : undockPending ? dockedViewWord("UI/Station/UndockingInProgressHint", "Undocking in progress") : "",
-  ].filter(Boolean).join("\n"));
+      : undockPending ? dockedViewWord("UI/Station/UndockingInProgressHint", "Undocking in progress") : "";
+    const hint = dockedViewWord("UI/Station/TakeControlHint", "Take control of this structure");
+    tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, hint, "", reason ? [{ text: reason, color: DANGER_RED }] : []); });
+  }
+  function modeTip(el: HTMLElement): void {
+    const reason = undockPending ? dockedViewWord("UI/Station/UndockingInProgressHint", "Undocking in progress") : "";
+    tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, dockViewHint, "", reason ? [{ text: reason, color: DANGER_RED }] : []); });
+  }
   $effect(() => {
     const pilot = session;
     const structureID = dockedStructureID;
@@ -5612,18 +5624,20 @@
                 onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
             </div>
           {:else}
+            {#if dockedStructureID !== null}
+              <!-- StationButtonGrid: ControlButton and ModeButton in halves of one row where they fit, else stacked; the undock button under them -->
+              <div class="lobby-structure-buttons">
+                <button type="button" class="academy-service lobby-take-control"
+                  onmouseenter={(event) => controlTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
+                  disabled={structureControlAllowed !== true || structureControlPending || undockPending || corvettePending}
+                  onclick={() => changeStructureControl(true)}>{dockedViewWord("UI/Commands/TakeStructureControl", "Take Control")}</button>
+                <button type="button" class="academy-service dock-view-mode"
+                  onmouseenter={(event) => modeTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
+                  disabled={undockPending || structureControlPending || corvettePending}
+                  onclick={() => changeDockedView(viewingStructureExterior ? "hangar" : "exterior")}>{dockViewCaption}</button>
+              </div>
+            {/if}
             <button class="undock" data-ui-pointer={LOBBY_POINTERS.undock} disabled={undockPending || structureControlPending || corvettePending} onclick={undock}>{dockedViewWord("UI/Neocom/UndockBtn", "Undock")}</button>
-            {#if dockedStructureID !== null}
-              <button type="button" class="academy-service dock-view-mode" title={dockViewHint}
-                disabled={undockPending || structureControlPending || corvettePending}
-                onclick={() => changeDockedView(viewingStructureExterior ? "hangar" : "exterior")}>{dockViewCaption}</button>
-            {/if}
-            {#if dockedStructureID !== null}
-              <button type="button" class="academy-service lobby-take-control"
-                title={takeControlHint}
-                disabled={structureControlAllowed !== true || structureControlPending || undockPending || corvettePending}
-                onclick={() => changeStructureControl(true)}>{dockedViewWord("UI/Commands/TakeStructureControl", "Take Control")}</button>
-            {/if}
             <button type="button" class="academy-service lobby-corvette" data-ui-pointer={LOBBY_POINTERS.corvette} onmouseenter={(event) => corvetteTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
               disabled={corvettePending || undockPending || structureControlPending || aboardCorvette || !$flight?.status?.shipID}
               onclick={boardLobbyCorvette}>{corvetteLabel}</button>
@@ -7204,6 +7218,8 @@
   .station-lobby-body { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   .lobby-body .station-name { position: static; font-size: 18px; color: #f0f1ee; line-height: 1.25; }
   .lobby-owner { display: grid; justify-items: center; margin-bottom: 8px; }
+  .lobby-structure-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .lobby-structure-buttons > button { flex: 1 1 calc(50% - 4px); min-width: max-content; margin: 0; }
   .lobby-owner-logo { width: 128px; height: 128px; }
   .lobby-owner-corp { width: 64px; height: 64px; display: block; }
   .lobby-owner-name { margin-top: 8px; font-size: 18px; color: #f0f1ee; text-align: center; }
