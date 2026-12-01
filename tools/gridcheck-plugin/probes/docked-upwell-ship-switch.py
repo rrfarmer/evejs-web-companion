@@ -51,7 +51,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexShipSwitch14400'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexShipSwitch14401'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -61,11 +61,16 @@ def measure():
             return {'fixtureError': 'No player dock'}
         blue.synchro.SleepWallclock(17000)
         given = str(slash.SlashCmd('/ship Osprey'))
+        blue.synchro.SleepWallclock(1500)
+        given2 = str(slash.SlashCmd('/ship Osprey'))
         blue.synchro.SleepWallclock(3000)
         inv = sm.GetService('invCache').GetInventoryFromId(sid)
         ospreys = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == 620])
-        if not isinstance(ospreys, list) or not ospreys:
+        if not isinstance(ospreys, list) or len(ospreys) < 2:
             return {'fixtureError': 'No Osprey in the hangar', 'given': given, 'ospreys': ospreys}
+        first = safe(lambda: sm.GetService('structureDocking').ActivateShip(ospreys[0]))
+        wait_for(lambda: views.GetView('hangar').GetActiveShipTypeID() == 620, tries=200)
+        blue.synchro.SleepWallclock(25000)
         view = views.GetView('hangar')
         behaviour = view.shipBehaviour
         before = dict(dock=vec(behaviour.playerDock.translation), me=me_state(behaviour.playerDock.dockMultiEffect), ship=ship_state(view.activeShipModel))
@@ -87,7 +92,8 @@ def measure():
                                 ship=safe(lambda: ship_state(view.activeShipModel)),
                                 ships=safe(lambda: len([o for o in behaviour.hangarScene.objects if type(o).__name__ == 'EveShip2']))))
             blue.synchro.SleepWallclock(250)
-        return dict(given=given, ospreys=ospreys, activated=str(activated), before=before, samples=samples)
+        return dict(given=given, given2=given2, first=str(first), boardingMoment=safe(lambda: __import__('inspect').getsourcefile(type(view))),
+                    ospreys=ospreys, activated=str(activated), before=before, samples=samples)
     except Exception:
         import traceback
         return {'fixtureError': traceback.format_exc()}

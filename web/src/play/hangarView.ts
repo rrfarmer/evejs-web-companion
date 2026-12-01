@@ -392,7 +392,18 @@ export class HangarView {
     // modularHangarBehaviours.PlaceShip: the docking ship flown into its dock by the dock's multi-effect (graphic 25244)
     this.docking?.dispose();
     this.docking = null;
-    if (first && dock) {
+    // PlaceShip's switch to another dock: where the new dock is not within 75 degrees of the camera's look
+    // (BaseSpaceCamera.IsPointWithinViewAngle) and the two docks' camera exits are over 1000 m apart, the new ship's
+    // multi-effect is set as a docking (materialize 1, _previousState 1, delay 0, docked 0) and it flies in; otherwise it
+    // materializes there (_ReplaceShipInDock: materializeDelay 2.75, _previousState 0 - not ported)
+    const switchDocking = !first && !!flightFrom && !!hangar && !!dock && (() => {
+      const look = flightFrom.at.clone().sub(flightFrom.eye).normalize();
+      const to = dock.getWorldPosition(new THREE.Vector3()).sub(flightFrom.eye).normalize();
+      const outOfView = look.angleTo(to) > THREE.MathUtils.degToRad(75);
+      const a = dockFlightPoints(hangar, flightFrom.dock), b = dockFlightPoints(hangar, dock);
+      return outOfView && !!a && !!b && a.cameraExit.distanceToSquared(b.cameraExit) > 1e6;
+    })();
+    if ((first || switchDocking) && dock) {
       const placed = model;
       void DockingMotion.start(this.scene, model, dock, hangar ?? null).then((motion) => {
         if (!motion) return;
