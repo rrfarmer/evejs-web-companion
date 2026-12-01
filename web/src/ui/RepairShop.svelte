@@ -51,11 +51,14 @@
     void selectionKey;
     picked = new Set();
   });
-  const rows = $derived((shop.list.kind === "quote" ? [...shop.list.parts] : [...shop.list.items])
+  // DisplayRepairQuote: a part whose damage, rounded up, is nought is left out (damage == 0: continue); one whose damage
+  // the row does not say is kept, its damage shown as unknown.
+  const parts = $derived(shop.list.kind === "quote" ? shop.list.parts.filter(part => part.damage === null || Math.ceil(part.damage) > 0) : []);
+  const rows = $derived((shop.list.kind === "quote" ? [...parts] : [...shop.list.items])
     .sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID)) || a.itemID - b.itemID));
-  const parts = $derived(shop.list.kind === "quote" ? shop.list.parts : []);
+  /** The quote's damage (totaldamage): Repair All only where there is some (DisplayRepairQuote's btnSetup). */
+  const anyDamage = $derived(parts.some(part => part.damage !== null && Math.ceil(part.damage) > 0));
   const selected = $derived(rows.filter(row => picked.has(row.itemID)));
-  const selectedParts = $derived(parts.filter(part => picked.has(part.itemID)));
   const total = $derived(parts.some(part => part.cost === null) ? null : parts.reduce((sum, part) => sum + (part.cost ?? 0), 0));
   const percent = (part: RepairQuotePart) => part.damage === null ? 0 : Math.ceil(part.damage) / (part.maxHealth || 1) * 100;
   const average = $derived(parts.reduce((sum, part) => sum + percent(part), 0) / (parts.length || 1));
@@ -124,13 +127,9 @@
           <button type="button" disabled={shop.busy} onclick={() => void flow.openAssetRepair().catch(() => {})}>
             {word(LABELS.pick, "Pick New Item")}
           </button>
-          {#if selectedParts.length > 0}
-            <button type="button" disabled={shop.busy || selectedParts.some(part => part.cost === null)}
-              onclick={() => void flow.repairAssetParts(shop.n, selectedParts.map(part => part.itemID)).catch(() => {})}>
-              {word(LABELS.repair, "Repair Item")}
-            </button>
-          {/if}
-          {#if parts.length > 0}
+          <!-- DisplayRepairQuote hides Repair Item in the quote view (a part is repaired by its menu's Repair or a double
+               click); Repair All shows only where the quote has damage. -->
+          {#if anyDamage}
             <button type="button" disabled={shop.busy || total === null}
               onclick={() => void flow.repairAssetParts(shop.n, parts.map(part => part.itemID)).catch(() => {})}>
               {word(LABELS.all, "Repair All")}
