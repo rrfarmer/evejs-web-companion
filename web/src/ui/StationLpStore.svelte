@@ -32,7 +32,8 @@
    * NoMatchingOffers where none.
    */
   const OFFER_WORDS = ["UI/LPStore/Reward", "UI/LPStore/cost", "UI/LPStore/RequiredItems", "UI/LPStore/RewardItem", "UI/LPStore/BlueprintRunsLeft",
-    "UI/LPStore/AmountLP", "UI/LPStore/AmountAK", "UI/LPStore/NoMatchingOffers"];
+    "UI/LPStore/AmountLP", "UI/LPStore/AmountAK", "UI/LPStore/NoMatchingOffers", "UI/LPStore/selectAmount", "UI/LPStore/PriceInLP",
+    "UI/LPStore/PriceInAK", "UI/LPStore/OfferItems"];
   function word(label: string, fallback: string, args: Record<string, string | number> = {}): string {
     const template = $words.templates[label];
     return typeof template === "string"
@@ -227,13 +228,48 @@
     status = "";
   }
 
-  function buy(): void {
-    const terms = review;
-    if (!terms || busy) return;
-    review = null;
+  /**
+   * LPOfferEntry2.AmountConfirmationDialogue: SelectQuantityWnd.ConfirmPurchaseQuantity (selectQuantityWnd.py: caption
+   * UI/LPStore/selectAmount, 300 x 230; the offer's GetItemText, an integer field from 1 to GetMaxPurchaseable at 1,
+   * Purchase and Cancel); its Purchase - lpStoreSvc.AcceptOffer: ConfirmAcceptLPOffer (OKCANCEL, default OK) with the
+   * offer's text for the number of offers and its price (_GetPrice: each cost's PriceIn* line or OfferItems of the ISK,
+   * then OfferItems of each required item), TakeOfferForCharacter, LPStoreOfferAccepted.
+   * GetMaxPurchaseable: the fewest of the required items held / needed, the LP / LP cost, the ISK / ISK cost.
+   */
+  let quantityFor = $state<StationLpOffer | null>(null);
+  let quantityValue = $state(1);
+  function maxPurchasable(offer: StationLpOffer): number {
+    let most = 100;
+    for (const item of offer.requires) most = Math.min(most, Math.floor((held.get(item.typeID) ?? 0) / item.quantity));
+    if (Number(offer.lp) > 0) most = Math.min(most, Number(lp / BigInt(offer.lp)));
+    if (offer.isk > 0) most = Math.min(most, Math.floor((data?.isk ?? 0) / offer.isk));
+    return Math.max(0, most);
+  }
+  function openQuantity(offer: StationLpOffer): void {
+    pick(offer.id);
+    quantityFor = offer;
+    quantityValue = 1;
+  }
+  function priceText(offer: StationLpOffer, n: number): string {
+    const lines: string[] = [];
+    if (Number(offer.lp) > 0) lines.push(word("UI/LPStore/PriceInLP", `${(Number(offer.lp) * n).toLocaleString()} LP`, { lpCost: (Number(offer.lp) * n).toLocaleString() }));
+    if (offer.isk > 0) lines.push(word("UI/LPStore/OfferItems", isk(offer.isk * n), { itemText: isk(offer.isk * n) }));
+    if (offer.ak > 0) lines.push(word("UI/LPStore/PriceInAK", `${(offer.ak * n).toLocaleString()} AK`, { akCost: (offer.ak * n).toLocaleString() }));
+    for (const item of offer.requires) lines.push(word("UI/LPStore/OfferItems", itemText(item.typeID, item.quantity * n), { itemText: itemText(item.typeID, item.quantity * n) }));
+    return lines.join("\n");
+  }
+  async function purchase(): Promise<void> {
+    const offer = quantityFor;
+    const n = Math.max(1, Math.min(maxPurchasable(offer!), Math.trunc(quantityValue) || 1));
+    if (!offer || busy) return;
+    quantityFor = null;
+    const offerText = itemText(offer.reward.typeID, offer.reward.quantity * n);
+    const ok = await flow.askDialog("ConfirmAcceptLPOffer", { type: "dict", entries: [["offer", offerText], ["price", priceText(offer, n)]] },
+      `Accept ${offerText} for:\n${priceText(offer, n)}`, "okcancel", { defaultAnswer: "ok" });
+    if (!ok) return;
     void run(async () => {
-      await flow.buyStationLpOffer(placeID, issuerID, terms.offer, terms.count);
-      status = "Offer accepted. Check your item hangar.";
+      await flow.buyStationLpOffer(placeID, issuerID, offer, n);
+      flow.sayDialog("LPStoreOfferAccepted", { type: "dict", entries: [["name", resolvedName($names.resolved, "character", $stationState.online?.characterID ?? 0, "")]] }, "Offer accepted. Check your item hangar.");
       data = null;
       data = await flow.loadStationLpStore(placeID, issuerID);
     });
@@ -357,7 +393,7 @@
             </td>
             <td class="required">{#each offer.requires as item, i (i)}<span>{itemText(item.typeID, item.quantity)}</span>{/each}</td>
             <td class="purchase"><button type="button" disabled={busy || !canAffordCurrency(offer, 1)} data-offer-purchase={offer.id}
-              onclick={() => { pick(offer.id); }}>Purchase</button></td>
+              onclick={() => openQuantity(offer)}>Purchase</button></td>
           </tr>
         {:else}
           {#if data}<tr><td colspan="4">{word("UI/LPStore/NoMatchingOffers", "No offers match.")}</td></tr>{/if}
@@ -366,25 +402,17 @@
     </table>
   </div>
   {#if error || status}<p role="status">{status}{status && error ? " " : ""}{error}</p>{/if}
-  {#if review}
-    <div class="offer-summary">
-      <strong>Accept {review.count.toLocaleString()} × {name(review.offer.reward.typeID)} offer?</strong>
-      <span>{(review.offer.lp * review.count).toLocaleString()} LP · {isk(review.offer.isk * review.count)}</span>
-      {#each review.offer.requires as item, i (i)}
-        <span>Give {(item.quantity * review.count).toLocaleString()} × {name(item.typeID)}</span>
-      {/each}
-      <div><button type="button" onclick={buy}>Confirm</button> <button type="button" onclick={() => (review = null)}>Cancel</button></div>
-    </div>
-  {:else if selected}
-    <div class="offer-summary">
-      <strong><TypeIcon typeID={selected.reward.typeID} name={name(selected.reward.typeID)} size="sm" /> {selected.reward.quantity.toLocaleString()} × {name(selected.reward.typeID)}</strong>
-      {#each selected.otherRewards as item, i (i)}<span>Also includes {item.quantity.toLocaleString()} × {name(item.typeID)}</span>{/each}
-      {#each selected.requires as item, i (i)}<span>Requires {item.quantity.toLocaleString()} × {name(item.typeID)}</span>{/each}
-      {#if selected.ak > 0}<span>Requires {selected.ak.toLocaleString()} Analysis Kredits.</span>{/if}
-      {#if selected.standing !== null}<span>Standing requirement applies.</span>{/if}
-      <div>
-        <label>Offers <input type="number" min="1" max="100" step="1" bind:value={quantity} disabled={busy} /></label>
-        <button type="button" disabled={busy || !valid} onclick={() => (review = { offer: selected!, count })}>Review Offer</button>
+  {#if quantityFor}
+    {@const most = maxPurchasable(quantityFor)}
+    <div class="select-quantity" role="dialog" data-lp-quantity>
+      <b>{word("UI/LPStore/selectAmount", "Select Amount")}</b>
+      <div class="amount-row">
+        <span>{itemText(quantityFor.reward.typeID, quantityFor.reward.quantity)}</span>
+        <input type="number" min="1" max={most} step="1" bind:value={quantityValue} data-lp-quantity-amount />
+      </div>
+      <div class="quantity-buttons">
+        <button type="button" disabled={busy || most < 1} onclick={() => void purchase()}>Purchase</button>
+        <button type="button" onclick={() => (quantityFor = null)}>Cancel</button>
       </div>
     </div>
   {/if}
@@ -418,6 +446,11 @@
   .lp-filters .hdr { margin: 4px 0 0; font-weight: 600; }
   .preset-list { list-style: none; margin: 0; padding: 0; max-height: 90px; overflow: auto; }
   .preset-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
+  .select-quantity { width: 300px; align-self: center; display: grid; gap: 12px; padding: 8px; border: 1px solid rgb(255 255 255 / .2); background: var(--win-bg, #161b20); }
+  .amount-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .amount-row span { width: 170px; }
+  .amount-row input { width: 100px; }
+  .quantity-buttons { display: flex; justify-content: center; gap: 6px; }
   .offer-list { flex: 1; min-height: 60px; overflow: auto; }
   table { width: 100%; border-collapse: collapse; text-align: left; }
   th, td { padding: 3px 6px; border-bottom: 1px solid rgb(255 255 255 / .12); }
