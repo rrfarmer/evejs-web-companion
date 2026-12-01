@@ -35,7 +35,7 @@ import { colorValue, curveValue, vector3Value } from "./curves.ts";
 
 export interface SofOverlayFx { name: string | null; shader: string; params: Record<string, number[]>; textures: Record<string, string | null> }
 /** A curve of the overlay's curve set and the effect parameters its bindings drive (pass, place, name, component). */
-export interface SofOverlayCurve { curve: Record<string, unknown>; targets: { pass: string; index: number; param: string; comp: string | null }[] }
+export interface SofOverlayCurve { curve: Record<string, unknown>; targets: { pass: string; index: number; param: string; comp: string | null; scale?: number; offset?: number[] }[] }
 export interface SofOverlay { name: string | null; opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[]; curves?: SofOverlayCurve[] }
 
 /** The overlay parameters a curve set can drive, by name: the uniform each material holds them in. */
@@ -60,10 +60,12 @@ export function stepOverlays(model: THREE.Object3D): void {
         const uniform = OVERLAY_UNIFORMS[target.param];
         const u = mat && uniform ? mat.uniforms[uniform] : undefined;
         if (!u || !(u.value instanceof THREE.Vector4)) continue;
+        // (TriValueBinding: value x scale + offset)
+        const k = target.scale ?? 1, o = target.offset ?? [0, 0, 0, 0];
         const comp = target.comp !== null ? COMPONENTS[target.comp] : undefined;
-        if (comp !== undefined) u.value.setComponent(comp, Array.isArray(value) ? value[0] ?? 0 : value);
-        else if (Array.isArray(value)) u.value.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0, value[3] ?? 1);
-        else u.value.setScalar(value);
+        if (comp !== undefined) u.value.setComponent(comp, (Array.isArray(value) ? value[0] ?? 0 : value) * k + (o[0] ?? 0));
+        else if (Array.isArray(value)) u.value.set((value[0] ?? 0) * k + (o[0] ?? 0), (value[1] ?? 0) * k + (o[1] ?? 0), (value[2] ?? 0) * k + (o[2] ?? 0), (value[3] ?? 1) * k + (o[3] ?? 0));
+        else u.value.setScalar(value * k + (o[0] ?? 0));
         mat!.uniformsNeedUpdate = true;
       }
     }

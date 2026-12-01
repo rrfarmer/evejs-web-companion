@@ -508,7 +508,8 @@ export class ControllerRun {
       if (a.k === "otherOverlay" && a.effect && a.other && this.host.otherOverlay) {
         const overlay = this.host.otherOverlay, effect = a.effect, other = a.other;
         if (a.add !== false) overlay(other, effect, true);
-        run.live.push({ stop: () => { if (a.remove !== false) overlay(other, effect, false); } });
+        // (Tr2ActionOverlay::OnStop removes the overlay it holds: the one it added, an unnamed remove-only action none)
+        run.live.push({ stop: () => { if (a.remove !== false && a.add !== false) overlay(other, effect, false); } });
         continue;
       }
       // Tr2ActionSetValue: its value expression (no state machine: StateTime() nought) into a variable or a display

@@ -1468,7 +1468,7 @@ export function hullOverlays(rf) {
         targets: (cs?.bindings ?? []).filter((b) => b?.sourceObject === c).map((b) => {
           const w = where(b.destinationObject);
           const comp = String(b.destinationAttribute ?? "").split(".")[1] ?? null;
-          return w ? { ...w, comp } : null;
+          return w ? { ...w, comp, scale: b.scale ?? 1, offset: b.offset ?? [0, 0, 0, 0] } : null;
         }).filter(Boolean),
       })).filter((x) => x.curve && x.targets.length);
       out[res] = { name: o?.name ?? null, opaque: pass("opaqueEffects"), transparent: pass("transparentEffects"), additive: pass("additiveEffects"),

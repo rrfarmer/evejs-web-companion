@@ -44,7 +44,13 @@ def ship_state(model):
         return None
     return dict(clip=vec(getattr(model, 'clipSphereFactor', None)), clip2=vec(getattr(model, 'clipSphereFactor2', None)),
                 clipCenter=vec(getattr(model, 'clipSphereCenter', None)), act=vec(getattr(model, 'activationStrength', None)),
-                overlays=safe(lambda: [getattr(o, 'name', None) for o in model.overlayEffects]))
+                overlays=safe(lambda: [overlay_state(o) for o in model.overlayEffects]))
+
+def overlay_state(o):
+    def params(e):
+        return dict((p.name, vec(p.value)) for p in (getattr(e, 'parameters', None) or []) if p.name in ('NoiseFactors', 'FxColor', 'BaseColor'))
+    return dict(name=getattr(o, 'name', None), csTime=safe(lambda: vec(o.curveSet.scaledTime)), csPlaying=safe(lambda: bool(o.curveSet.isPlaying)),
+                transparent=safe(lambda: [params(e) for e in o.transparentEffects]), additive=safe(lambda: [params(e) for e in o.additiveEffects]))
 
 def camera_test(behaviour):
     cam = behaviour.GetCamera()
@@ -63,7 +69,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchView14403'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchView14405'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -91,7 +97,7 @@ def measure():
             start = blue.os.GetWallclockTime()
             sm.GetService('structureDocking').ActivateShip(itemID)
             samples = []
-            for _ in xrange(36):
+            for _ in xrange(60):
                 view = views.GetView('hangar')
                 behaviour = view.shipBehaviour
                 dock = behaviour.playerDock
