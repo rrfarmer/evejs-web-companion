@@ -652,7 +652,9 @@ export class HangarView {
       this.placeCapital();
       return;
     }
-    if (this.ship) {
+    // (in a small or medium Upwell dock the dock multi-effect's hover moves the ship - ModularHangarShipBehaviour has no
+    // ApplyShipBobbing, only DefaultHangarShipBehaviour's OnAnimShipEntryEnd bobs)
+    if (this.ship && !this.playerDock) {
       // the ship bobs; the camera, looking at it, moves with it (HangarCamera.Update)
       const bob = bobAt((now - this.ship.since) / 1000, this.ship.radius);
       const d = bob - this.lastBob;

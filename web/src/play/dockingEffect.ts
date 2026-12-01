@@ -28,8 +28,6 @@ export const SHIP_DOCKING_POSITION = {
   small: [0, 1.0449962615966797, 153.13345336914062],
   medium: [0, 36.969940185546875, 255.4120635986328],
 } as const;
-/** The docking ranges' end (undocked 0.25 s, undocked_2_docking to 8 s, docking_2_docked_settle to 14.5 s, settle to 15 s). */
-const DOCKED_AFTER_SECONDS = 15.5;
 
 interface End { readonly set?: string; readonly curve?: string; readonly path?: string }
 interface OwnerBinding { readonly name: string | null; readonly source: End; readonly sourceAttribute: string; readonly destination: End; readonly destinationAttribute: string }
@@ -165,11 +163,13 @@ export class DockingMotion {
       const offset = new THREE.Vector3(t[0]! - (this.rest[0] ?? 0), t[1]! - (this.rest[1] ?? 0), -(t[2]! - (this.rest[2] ?? 0))).applyQuaternion(this.base.quaternion);
       ship.position.copy(this.base.position).add(offset);
     }
-    if (Array.isArray(r) && r.length >= 4) {
+    // (the first frame's rotation can come out NaN, before the effect's curves were stepped: the model keeps its turn)
+    if (Array.isArray(r) && r.length >= 4 && r.every((n) => Number.isFinite(n))) {
       const turn = new THREE.Quaternion(-r[0]!, -r[1]!, r[2]!, r[3]!).normalize();
       ship.quaternion.copy(this.base.quaternion).multiply(turn);
     }
-    if ((performance.now() - this.started) / 1000 > DOCKED_AFTER_SECONDS) this.finish();
+    // (docked, the effect still moves the ship: its ambient hover, hover_cs on_2_off and its small steady amount after -
+    // the native's translation keeps changing after docking_cs holds; it ends with the effect, at the next showing)
     return !this.finished;
   }
 
@@ -205,7 +205,7 @@ export class DockingMotion {
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
   setTime(set = "docking_cs"): number | null { return effectSetTime(this.effect, set); }
 
-  /** Docked: the ship back on its placed pose, the effect left running for its settle states. */
+  /** The ship back on its placed pose (the effect is going). */
   finish(): void {
     if (this.finished) return;
     this.finished = true;
