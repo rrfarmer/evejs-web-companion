@@ -929,6 +929,22 @@
     });
     return () => { stale = true; };
   });
+  /**
+   * LobbyWnd.OnSvcBtnClick: CheckCanAccessService before station.LoadSvc - stationController.PerformAndGetErrorForStandingCheck
+   * for each of the service's station service IDs (the clone services and the militia office never checked; a result
+   * kept five minutes), its UserError said (StandingsRestrictionGeneric: from_id, to_id, current_standing,
+   * required_standing) and the service not opened.
+   */
+  function selectLobbyService(svc: { readonly icon: string; readonly restricted?: StationServiceRestriction | null; readonly select: () => void }): void {
+    const r = svc.icon === "cloneBay" ? null : svc.restricted ?? null;
+    if (r && session) {
+      session.flow.sayDialog("StandingsRestrictionGeneric",
+        { type: "dict", entries: [["from_id", r.fromID], ["to_id", r.toID], ["current_standing", r.current], ["required_standing", r.required]] },
+        restrictedLine(r));
+      return;
+    }
+    svc.select();
+  }
   const restrictedLine = (r: StationServiceRestriction) =>
     plainText(formatTemplate($dockedViewWords?.templates["UI/Standings/Restricted"] ?? "",
       { from_id: r.fromID, to_id: r.toID, current_standing: r.current, required_standing: r.required },
@@ -5655,7 +5671,7 @@
               <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : svc.restricted ? "restricted" : "available"}
                 aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)}
                 onmouseenter={(event) => lobbyServiceTip(event.currentTarget, svc)} onmouseleave={hideLabelShortcutTooltip}
-                onclick={() => { hideLabelShortcutTooltip(); svc.select(); }}>
+                onclick={() => { hideLabelShortcutTooltip(); selectLobbyService(svc); }}>
                 <img alt="" src={clientTexture(`res:/UI/Texture/WindowIcons/${svc.icon}.png`)} />
               </button>
             {/each}
