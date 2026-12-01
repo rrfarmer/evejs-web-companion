@@ -5,6 +5,10 @@ ship and multi-effect in the scene, sampled each 250 ms."""
 import blue
 import re
 
+# the hull boarded twice in one docking (the second boarding a plain switch)
+HULL = 'Rifter'
+HULL_TYPE = 587
+
 def wait_for(predicate, tries=600, ms=100):
     for _ in xrange(tries):
         try:
@@ -51,7 +55,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexShipSwitch14401'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexShipSwitch14402'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -60,16 +64,16 @@ def measure():
         if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900):
             return {'fixtureError': 'No player dock'}
         blue.synchro.SleepWallclock(17000)
-        given = str(slash.SlashCmd('/ship Osprey'))
+        given = str(slash.SlashCmd("/ship %s" % HULL))
         blue.synchro.SleepWallclock(1500)
-        given2 = str(slash.SlashCmd('/ship Osprey'))
+        given2 = str(slash.SlashCmd("/ship %s" % HULL))
         blue.synchro.SleepWallclock(3000)
         inv = sm.GetService('invCache').GetInventoryFromId(sid)
-        ospreys = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == 620])
+        ospreys = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == HULL_TYPE])
         if not isinstance(ospreys, list) or len(ospreys) < 2:
             return {'fixtureError': 'No Osprey in the hangar', 'given': given, 'ospreys': ospreys}
         first = safe(lambda: sm.GetService('structureDocking').ActivateShip(ospreys[0]))
-        wait_for(lambda: views.GetView('hangar').GetActiveShipTypeID() == 620, tries=200)
+        wait_for(lambda: views.GetView('hangar').GetActiveShipTypeID() == HULL_TYPE, tries=200)
         blue.synchro.SleepWallclock(25000)
         view = views.GetView('hangar')
         behaviour = view.shipBehaviour

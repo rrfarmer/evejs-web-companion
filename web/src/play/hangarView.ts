@@ -392,6 +392,8 @@ export class HangarView {
     // modularHangarBehaviours.PlaceShip: the docking ship flown into its dock by the dock's multi-effect (graphic 25244)
     this.docking?.dispose();
     this.docking = null;
+    this.switchedIn?.dispose();
+    this.switchedIn = null;
     // PlaceShip's switch to another dock: where the new dock is not within 75 degrees of the camera's look
     // (BaseSpaceCamera.IsPointWithinViewAngle) and the two docks' camera exits are over 1000 m apart, the new ship's
     // multi-effect is set as a docking (materialize 1, _previousState 1, delay 0, docked 0) and it flies in; otherwise it
@@ -409,6 +411,7 @@ export class HangarView {
         if (!motion) return;
         if (this.stopped || this.ship?.model !== placed) { motion.dispose(); return; }
         this.docking = motion;
+        if (switchDocking) this.switchedIn = motion;
       });
     }
     this.entryFrom = first ? performance.now() : null;
@@ -545,6 +548,11 @@ export class HangarView {
   }
   /** The docking multi-effect on the active ship as it arrives in its Upwell dock (PlaceShip's docking), until docked. */
   private docking: DockingMotion | null = null;
+  /**
+   * A switched-in ship's dock multi-effect, kept after its docking: added to the scene after the VFX, its bindings onto
+   * the ship are the last writer (the native switch's activationStrength follows it, 0.51 docked).
+   */
+  private switchedIn: DockingMotion | null = null;
 
   /**
    * The reflection probe (hangarView's reflectionProbe): the client lights a docked ship mostly by a cube rendered of
@@ -896,6 +904,9 @@ export class HangarView {
     // its bindings onto the ship (firstShipBoarding_CS), after the docking multi-effect's: the last writer, as the native
     // ship's boosters and activationStrength read
     if (this.vfx && this.ship) this.applyShipBindings(this.vfx, this.ship.model);
+    // a switched-in ship's dock multi-effect after it (its activationStrength)
+    const switchedActivation = this.ship ? this.switchedIn?.shipActivation() ?? null : null;
+    if (this.ship && switchedActivation !== null) setOwnerActivation(this.ship.model, switchedActivation);
     // the VFX's fade (its PostProcess.fade.intensity binding)
     const fade = this.vfx ? effectOutput(this.vfx, "fade.intensity") : null;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));

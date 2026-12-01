@@ -165,6 +165,14 @@ export class DockingMotion {
     return !this.finished;
   }
 
+  /** The ship's activationStrength as the effect binds it (docking_ship_activationStrength), or null. */
+  shipActivation(): number | null {
+    const b = this.bindings.find((x) => x.destination.path === "docking_ship" && x.destinationAttribute === "activationStrength");
+    if (!b?.source.set || !b.source.curve) return null;
+    const v = effectCurveValue(this.effect, b.source.set, b.source.curve);
+    return Array.isArray(v) ? v[0] ?? null : v;
+  }
+
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
   setTime(): number | null { return effectSetTime(this.effect, "docking_cs"); }
 
