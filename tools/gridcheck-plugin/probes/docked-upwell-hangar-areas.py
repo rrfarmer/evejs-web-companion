@@ -1,0 +1,92 @@
+"""Arrive at a seeded Astrahus (in the pilot's present hull) and read the hangar model (hangarView.activeHangarModel):
+its DNA, its mesh's areas (name, index, effect file, vector parameters and texture resource paths) and the same for
+its first layout containers' meshes (the hangar's parts)."""
+import blue
+import re
+
+def wait_for(predicate, tries=600, ms=100):
+    for _ in xrange(tries):
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        blue.synchro.SleepWallclock(ms)
+    return False
+
+def vec(value):
+    try:
+        return [round(float(x), 4) for x in value]
+    except Exception:
+        try:
+            return round(float(value), 4)
+        except Exception:
+            return None
+
+def safe(fn):
+    try:
+        return fn()
+    except Exception as exc:
+        return 'error: %s' % exc
+
+def effect_of(effect):
+    params = {}
+    for p in getattr(effect, 'parameters', None) or []:
+        v = getattr(p, 'value', None)
+        if v is not None:
+            params[p.name] = vec(v)
+    textures = {}
+    for r in getattr(effect, 'resources', None) or []:
+        textures[r.name] = getattr(r, 'resourcePath', None)
+    return dict(file=getattr(effect, 'effectFilePath', None), params=params, textures=textures)
+
+def areas_of(mesh, kinds=('opaqueAreas', 'decalAreas', 'transparentAreas', 'additiveAreas')):
+    out = {}
+    for kind in kinds:
+        rows = []
+        for a in getattr(mesh, kind, None) or []:
+            rows.append(dict(name=a.name, index=a.index, count=a.count, effect=safe(lambda: effect_of(a.effect))))
+        if rows:
+            out[kind] = rows
+    return out
+
+def measure():
+    station = session.stationid
+    slash = sm.RemoteSvc('slash')
+    views = sm.GetService('viewState')
+    sid = None
+    try:
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14423b'))
+        match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
+        if match is None:
+            return {'fixtureError': seeded}
+        sid = long(match.group(0))
+        slash.SlashCmd('/tr me %d' % sid)
+        if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None and views.GetView('hangar').activeHangarModel is not None, tries=900, ms=50):
+            return {'fixtureError': 'No hangar model'}
+        blue.synchro.SleepWallclock(4000)
+        view = views.GetView('hangar')
+        hm = view.activeHangarModel
+        res = dict(dna=safe(lambda: str(hm.dna)), type=type(hm).__name__, shipType=safe(lambda: view.GetActiveShipTypeID()),
+                   meshGeometry=safe(lambda: hm.mesh.geometryResPath), areas=safe(lambda: areas_of(hm.mesh)))
+        parts = []
+        for layout in [c for c in hm.effectChildren if getattr(c, 'name', '') == 'layouts']:
+            for cont in layout.objects:
+                if len(parts) >= 6:
+                    break
+                hull = safe(lambda: cont.objects.FindByName('Hull'))
+                mesh = safe(lambda: hull.mesh) if not isinstance(hull, str) and hull is not None else None
+                parts.append(dict(name=cont.name, geometry=safe(lambda: mesh.geometryResPath) if mesh is not None else None,
+                                  areas=safe(lambda: areas_of(mesh, ('opaqueAreas',))) if mesh is not None else None))
+        res['parts'] = parts
+        return res
+    except Exception:
+        import traceback
+        return {'fixtureError': traceback.format_exc()}
+    finally:
+        if sid:
+            slash.SlashCmd('/tr me %d' % station)
+            wait_for(lambda: session.stationid == station)
+            slash.SlashCmd('/upwell remove %d' % sid)
+
+result = measure()
