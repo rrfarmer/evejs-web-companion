@@ -7,7 +7,7 @@
   import { resolvedName } from "../store/names.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import ConcordLpExchange from "./ConcordLpExchange.svelte";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { CONCORD_LP_ISSUER } from "../bridge/concordLp.ts";
 
   let { store, flow, placeID, stationID, issuerID }: {
@@ -20,6 +20,23 @@
   const names = $derived(store.names);
   const words = $derived(store.words);
   const EXCHANGE_LABEL = "UI/LPStore/ConcordExchange";
+  /**
+   * LPOfferEntry2 (station/loyaltyPointStore/lpOfferEntry2.py): 88 high; Reward (260: the reward's 64 px icon and
+   * GetItemText - UI/LPStore/RewardItem, or BlueprintRunsLeft for a blueprint), Cost (124: a line per requirement with an
+   * amount - UI/LPStore/AmountLP, the ISK by FmtISK, UI/LPStore/AmountAK), Required Items (300: GetItemText of each), and
+   * Purchase (100) enabled where every requirement is met; on hover the unmet ones in TextColor.DANGER.
+   * NoMatchingOffers where none.
+   */
+  const OFFER_WORDS = ["UI/LPStore/Reward", "UI/LPStore/cost", "UI/LPStore/RequiredItems", "UI/LPStore/RewardItem", "UI/LPStore/BlueprintRunsLeft",
+    "UI/LPStore/AmountLP", "UI/LPStore/AmountAK", "UI/LPStore/NoMatchingOffers"];
+  function word(label: string, fallback: string, args: Record<string, string | number> = {}): string {
+    const template = $words.templates[label];
+    return typeof template === "string"
+      ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) || fallback
+      : fallback;
+  }
+  const itemText = (typeID: number, quantity: number) => word("UI/LPStore/RewardItem", `${quantity.toLocaleString()} x ${name(typeID)}`, { quantity, rewardItem: typeID });
+  let hoveredOffer = $state<number | null>(null);
   const name = (id: number) => resolvedName($names.resolved, "type", id, "Unknown item");
   const isk = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ISK";
   let data = $state.raw<StationLpStore | null>(null);
@@ -85,7 +102,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([EXCHANGE_LABEL]);
+    flow.requestWords([EXCHANGE_LABEL, ...OFFER_WORDS]);
     void refresh();
     const changed = flow.walletLpChanged;
     let previous = changed.get();
@@ -115,17 +132,29 @@
   </div>
   <div class="offer-list">
     <table>
-      <thead><tr><th>Reward</th><th>LP</th><th>ISK</th></tr></thead>
+      <thead><tr><th>{word("UI/LPStore/Reward", "Reward")}</th><th>{word("UI/LPStore/cost", "Cost")}</th><th>{word("UI/LPStore/RequiredItems", "Required Items")}</th><th></th></tr></thead>
       <tbody>
         {#each matches as offer (offer.id)}
-          <tr data-offer-id={offer.id}>
-            <td><button type="button" disabled={busy} aria-pressed={picked === offer.id} onclick={() => pick(offer.id)}>
-              {offer.reward.quantity.toLocaleString()} × {name(offer.reward.typeID)}
+          {@const hovered = hoveredOffer === offer.id}
+          {@const lpShort = BigInt(offer.lp) > lp}
+          {@const iskShort = offer.isk > 0 && (data?.isk == null || offer.isk > data.isk)}
+          <tr class="offer-row" class:sel={picked === offer.id} data-offer-id={offer.id}
+            onmouseenter={() => (hoveredOffer = offer.id)} onmouseleave={() => { if (hoveredOffer === offer.id) hoveredOffer = null; }}>
+            <td class="reward"><button type="button" disabled={busy} aria-pressed={picked === offer.id} onclick={() => pick(offer.id)}>
+              <TypeIcon typeID={offer.reward.typeID} name={name(offer.reward.typeID)} size="lg" />
+              <span>{itemText(offer.reward.typeID, offer.reward.quantity)}</span>
             </button></td>
-            <td>{offer.lp.toLocaleString()}</td><td>{isk(offer.isk)}</td>
+            <td class="cost">
+              {#if Number(offer.lp) > 0}<span class:danger={hovered && lpShort} data-offer-cost="lp">{word("UI/LPStore/AmountLP", `${offer.lp.toLocaleString()} LP`, { lpAmount: Number(offer.lp) })}</span>{/if}
+              {#if offer.isk > 0}<span class:danger={hovered && iskShort} data-offer-cost="isk">{isk(offer.isk)}</span>{/if}
+              {#if offer.ak > 0}<span class:danger={hovered} data-offer-cost="ak">{word("UI/LPStore/AmountAK", `${offer.ak.toLocaleString()} AK`, { akAmount: offer.ak })}</span>{/if}
+            </td>
+            <td class="required">{#each offer.requires as item, i (i)}<span>{itemText(item.typeID, item.quantity)}</span>{/each}</td>
+            <td class="purchase"><button type="button" disabled={busy || !canAffordCurrency(offer, 1)} data-offer-purchase={offer.id}
+              onclick={() => { pick(offer.id); }}>Purchase</button></td>
           </tr>
         {:else}
-          {#if data}<tr><td colspan="3">No offers match.</td></tr>{/if}
+          {#if data}<tr><td colspan="4">{word("UI/LPStore/NoMatchingOffers", "No offers match.")}</td></tr>{/if}
         {/each}
       </tbody>
     </table>
@@ -168,6 +197,17 @@
   th, td { padding: 3px 6px; border-bottom: 1px solid rgb(255 255 255 / .12); }
   th { position: sticky; top: 0; background: var(--win-bg, #161b20); }
   td button { width: 100%; text-align: left; min-height: 0; padding: 4px; }
+  .offer-row { height: 88px; }
+  .offer-row.sel { background: rgb(255 255 255 / .06); }
+  td.reward { width: 260px; }
+  td.reward button { display: flex; align-items: center; gap: 8px; background: none; border: 0; }
+  td.cost { width: 124px; }
+  td.cost span, td.required span { display: block; }
+  td.required { width: 300px; }
+  td.purchase { width: 100px; text-align: center; }
+  td.purchase button { width: auto; padding: 4px 10px; }
+  /* TextColor.DANGER */
+  .danger { color: rgb(255, 75, 75); }
   td button[aria-pressed="true"] { outline: 1px solid var(--theme-focus, #58a7bf); }
   .offer-summary { display: grid; gap: 4px; padding: 6px; background: rgb(255 255 255 / .06); }
   .offer-summary strong { display: flex; align-items: center; gap: 6px; }
