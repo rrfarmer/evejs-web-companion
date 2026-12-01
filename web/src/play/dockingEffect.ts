@@ -9,8 +9,9 @@
 //   the ship's boundingSphereRadius and shape ellipsoid -> the curves' inputs (docking_cs boundingSphereRadius, the
 //                                        translation's ShipOffsetY / ShipOffsetZ, materialize_cs boundingSphereRadius_X_Variable)
 //
-// The dock's shipDockingPosition (the translation's X / Y / Z input1) is nought: the page places the ship at the dock
-// with its platform offset already. Not applied yet: the boosters, the clip sphere (materialize), activationStrength,
+// The dock's shipDockingPosition (the translation's X / Y / Z input1, getDockingPos_*) is the dock fx's
+// .shipDockingPosition. (SHIP_DOCKING_POSITION), where the translation rests docked: the page places a docked ship there,
+// so the motion is applied as its difference from it. Not applied yet: the boosters, the clip sphere (materialize), activationStrength,
 // the overlays onto the ship (otherOverlay) and the dock's own bindings. The exit_point constant is the dock's own exit
 // point (_ReplaceShipInDock sets it to dock.relativeMEExitPoint), not the template's.
 import * as THREE from "three";
@@ -18,6 +19,15 @@ import { effectCurve, effectCurveSet, effectCurveValue, effectObject, type SofCh
 import { setControllerVariable } from "../three/hullModel.ts";
 
 export const DOCKING_EFFECT_GID = 25244;
+/**
+ * The dock fx's .shipDockingPosition. translation (client frame): small docks' mgenh_mh01_fx_01a, medium docks'
+ * mgenh_pl01_fx_01a (the docking_dock's objects[1], dockfx, at the high-quality placements small_dock_ships /
+ * medium_dock_ships; the native client read (0, 1.045, 153.133) for a small dock).
+ */
+export const SHIP_DOCKING_POSITION = {
+  small: [0, 1.0449962615966797, 153.13345336914062],
+  medium: [0, 36.969940185546875, 255.4120635986328],
+} as const;
 /** The docking ranges' end (undocked 0.25 s, undocked_2_docking to 8 s, docking_2_docked_settle to 14.5 s, settle to 15 s). */
 const DOCKED_AFTER_SECONDS = 15.5;
 
@@ -90,7 +100,7 @@ export class DockingMotion {
   private readonly base: { position: THREE.Vector3; quaternion: THREE.Quaternion };
   private finished = false;
   constructor(private readonly effect: THREE.Object3D, private readonly bindings: readonly OwnerBinding[],
-    private readonly ship: THREE.Object3D) {
+    private readonly ship: THREE.Object3D, private readonly rest: readonly number[] = SHIP_DOCKING_POSITION.small) {
     this.base = { position: ship.position.clone(), quaternion: ship.quaternion.clone() };
   }
 
@@ -110,7 +120,7 @@ export class DockingMotion {
     for (const [name, value] of [["materialize", 1], ["materializeDelay", 0], ["docked", 0], ["_previousState", 1],
       ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
     scene.add(effect);
-    return new DockingMotion(effect, t.bindings, ship);
+    return new DockingMotion(effect, t.bindings, ship, SHIP_DOCKING_POSITION[dock.name.startsWith("medium") ? "medium" : "small"]);
   }
 
   /** The ship's own values into the effect's curves, then the effect's curves onto the ship; false once it is docked. */
@@ -134,16 +144,17 @@ export class DockingMotion {
       const record = value === null ? null : curveRecord(this.effect, b.destination);
       if (record && /^input[1-4]$/.test(b.destinationAttribute)) record[b.destinationAttribute] = value;
     }
-    // the dock's shipDockingPosition: nought (the ship is placed at the dock with its offset already)
-    for (const axis of ["X", "Y", "Z"]) {
+    // getDockingPos_X / _Y / _Z: the dock's shipDockingPosition
+    ["X", "Y", "Z"].forEach((axis, i) => {
       const record = curveRecord(this.effect, { path: `docking_cs.curves["Ship_Translate_dynamic"].inputs["${axis}"]` });
-      if (record) record.input1 = 0;
-    }
+      if (record) record.input1 = this.rest[i] ?? 0;
+    });
     const t = effectCurveValue(this.effect, "docking_cs", "Ship_Translate_dynamic");
     const r = effectCurveValue(this.effect, "docking_cs", "Ship_Rotate_Dynamic");
     if (Array.isArray(t) && t.length >= 3) {
-      // curves[1]: rotated by the dock (rotationOffset), added to the placed position; the client's Z mirrored
-      const offset = new THREE.Vector3(t[0]!, t[1]!, -t[2]!).applyQuaternion(this.base.quaternion);
+      // curves[1]: rotated by the dock (rotationOffset); the placed position already has the rest (shipDockingPosition);
+      // the client's Z mirrored
+      const offset = new THREE.Vector3(t[0]! - (this.rest[0] ?? 0), t[1]! - (this.rest[1] ?? 0), -(t[2]! - (this.rest[2] ?? 0))).applyQuaternion(this.base.quaternion);
       ship.position.copy(this.base.position).add(offset);
     }
     if (Array.isArray(r) && r.length >= 4) {

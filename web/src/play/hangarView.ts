@@ -23,7 +23,7 @@ import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_S
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
 import { dockFlightPoints, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { DockFlight } from "./dockFlight.ts";
-import { DockingMotion } from "./dockingEffect.ts";
+import { DockingMotion, SHIP_DOCKING_POSITION } from "./dockingEffect.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
@@ -92,13 +92,16 @@ export type ShipDamageState = readonly [number, number, number];
  * (height |min x|, width |min z| in client axes) plus the hull's one display_offset locator, where it has exactly one.
  */
 function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium", withDisplay = true): THREE.Vector3 {
+  // (the ship's rest also has its dock multi-effect's translation, docked at the dock fx's .shipDockingPosition.; the
+  // camera flight's ship point, SetFlightPath's dock translation plus shipOffset, has neither it nor the display offset)
+  const [dx, dy, dz] = withDisplay ? SHIP_DOCKING_POSITION[kind] : [0, 0, 0];
   const local = new THREE.Box3().setFromObject(hull);
   const height = Math.abs(local.min.x), width = Math.abs(local.max.z);
   // SMALL_PLATFORM_SHIP_PLACEMENT_OFFSET (0, 0.5, 0, 0.75), MEDIUM_PLATFORM_SHIP_PLACEMENT_OFFSET (-100, 0.6, 120, 1)
   const [z0, zw, y0, yh] = kind === "small" ? [0, 0.5, 0, 0.75] : [-100, 0.6, 120, 1];
   const set = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset;
   const display = withDisplay && set?.length === 1 ? set[0] : undefined;
-  return new THREE.Vector3(display?.[0] ?? 0, y0 + yh * height + (display?.[1] ?? 0), -(z0 + zw * width + (display?.[2] ?? 0)));
+  return new THREE.Vector3((display?.[0] ?? 0) + dx, y0 + yh * height + (display?.[1] ?? 0) + dy, -(z0 + zw * width + (display?.[2] ?? 0) + dz));
 }
 
 export class HangarView {
