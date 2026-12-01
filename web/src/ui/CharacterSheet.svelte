@@ -54,7 +54,7 @@
   import Standings from "./Standings.svelte";
   import JumpClonesPanel from "./JumpClonesPanel.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
-  import { sheetPanelRequest, type SheetPanel } from "./characterSheetPanels.ts";
+  import { sheetPanelRequest, sheetActivePanel, type SheetPanel } from "./characterSheetPanels.ts";
 
   const sheetTabs = [
     { id: "character", label: "Tooltips/CharacterSheet/Character", pointer: pointers.character },
@@ -109,6 +109,11 @@
   let historyTab = $state<"employment" | "skills">(opening === "skills" ? "skills" : "employment");
   let interactionTab = $state<"standings" | "killRights" | "securityStatus" | "combatLog">("standings");
   let personalizationTab = $state<"skins" | "emblems">("skins");
+  /** GetActivePanelIDs: the panel shown, for the toggles that close the sheet where it already shows theirs (ToggleOpenWithPanel). */
+  $effect(() => {
+    sheetActivePanel.set(sheetTab === "character" ? characterTab : sheetTab === "history" ? historyTab : sheetTab === "interactions" && interactionTab === "standings" ? "standings" : null);
+    return () => sheetActivePanel.set(null);
+  });
   /** _StartLoadingPanel: a panel asked for while the window is open, or as it opens (characterSheetPanels.ts). */
   function loadPanel(panel: SheetPanel): void {
     if (panel === "standings") {

@@ -9,6 +9,9 @@ export type SheetPanel = "home" | "memberships" | "implants" | "jumpClones" | "a
 /** The panel last asked for, until the sheet has taken it. */
 export const sheetPanelRequest = writable<SheetPanel | null>(null);
 
+/** The panel the open sheet shows (GetActivePanelIDs), null where the sheet is not open. */
+export const sheetActivePanel = writable<SheetPanel | null>(null);
+
 /** Ask for a panel of the sheet (the window itself is opened by whoever asks). */
 export function requestSheetPanel(panel: SheetPanel): void {
   sheetPanelRequest.set(panel);

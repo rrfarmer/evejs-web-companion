@@ -116,7 +116,7 @@
   import { stationOffersRepair } from "../bridge/repairShop.ts";
   import { structureHasCapability } from "../nav/dockableLocation.ts";
   import { cloneBayAvailable } from "../bridge/jumpClones.ts";
-  import { requestSheetPanel } from "./characterSheetPanels.ts";
+  import { requestSheetPanel, sheetActivePanel } from "./characterSheetPanels.ts";
   import ScannerWindows from "./ScannerWindows.svelte";
   import { INTEGRATED_MINING_SCANNER } from "../bridge/miningScanResults.ts";
   import MiningScanWindowActions from "./MiningScanWindowActions.svelte";
@@ -1395,7 +1395,12 @@
       select: () => void session?.flow.openAssetRepair().catch(() => {}) },
     { label: "Clone Bay", icon: "cloneBay", available: medicalAvailable, upwell: structureServiceIDs?.includes(6) === true,
       upwellLabel: dockedViewWord("UI/Medical/Medical", "Clone Bay"),
-      select: () => { requestSheetPanel("jumpClones"); open("characterSheet"); } },
+      // eveCommands.OpenMedical: CharacterSheetWindow.ToggleOpenWithPanel(PANEL_JUMPCLONES) - closed where the open sheet
+      // already shows the jump clones, else opened on them.
+      select: () => {
+        if (wins.some((win) => win.id === "characterSheet") && $sheetActivePanel === "jumpClones") { wins = closeWindow(wins, "characterSheet"); return; }
+        requestSheetPanel("jumpClones"); open("characterSheet");
+      } },
     { label: "Character Recustomization", icon: "charcustomization", available: docked, upwell: true,
       upwellLabel: dockedViewWord("UI/Station/CharacterRecustomization", "Re-customization"),
       select: () => open("characterRecustomization") },
