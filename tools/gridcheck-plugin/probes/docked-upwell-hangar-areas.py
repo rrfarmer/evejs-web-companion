@@ -56,7 +56,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14423b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14424'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -79,6 +79,8 @@ def measure():
                 parts.append(dict(name=cont.name, geometry=safe(lambda: mesh.geometryResPath) if mesh is not None else None,
                                   areas=safe(lambda: areas_of(mesh, ('opaqueAreas',))) if mesh is not None else None))
         res['parts'] = parts
+        res['containers'] = safe(lambda: sorted(set((c.name, type(c).__name__) for layout in hm.effectChildren if getattr(layout, 'name', '') == 'layouts' for c in layout.objects)))
+        res['effectChildren'] = safe(lambda: [(c.name, type(c).__name__) for c in hm.effectChildren])
         return res
     except Exception:
         import traceback
