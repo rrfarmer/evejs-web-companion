@@ -366,16 +366,6 @@ const clientDataSource = options.clientBuiltData || createClientBuiltData({
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
 const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
-// Choose the stock Dogma data before adding GamePort catalog rows. Otherwise
-// server-only additions can hide an unavailable client table from the fallback.
-const dogmaBuiltData = effectiveCatalog.withEffectiveCatalog({
-  async table(name) {
-    return (await clientDataSource.table(name)) ?? sdeDataSource.table(name);
-  },
-  async rows(name, ids) {
-    return (await clientDataSource.rows(name, ids)) ?? sdeDataSource.rows(name, ids);
-  },
-});
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
 const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
@@ -13728,15 +13718,19 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
     };
     const wanted = listed("typeIDs", 50);
     const askedAttributes = listed("attributeIDs", 200);
+    // Keep types, attributes, and effects from the same build. Direct client
+    // resources can still be read on a platform without a Windows loader.
+    const canLoadClientTables = clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.();
+    const built = canLoadClientTables === false ? sdeBuiltData : clientBuiltData;
     const [dogmaRows, typeRows, attributeRows, groupCategories, requiredSkills, materialRows, basePrices, portionSizes] = await Promise.all([
-      dogmaBuiltData.rows("typeDogma", wanted),
-      dogmaBuiltData.rows("types", wanted),
-      dogmaBuiltData.table("dogmaAttributes"),
-      dogmaBuiltData.table("groupCategories"),
-      dogmaBuiltData.table("requiredSkillsForTypes"),
-      dogmaBuiltData.rows("typeMaterials", wanted),
-      dogmaBuiltData.table("typeBasePrices"),
-      dogmaBuiltData.table("typePortionSizes"),
+      built.rows("typeDogma", wanted),
+      built.rows("types", wanted),
+      built.table("dogmaAttributes"),
+      built.table("groupCategories"),
+      built.table("requiredSkillsForTypes"),
+      built.rows("typeMaterials", wanted),
+      built.table("typeBasePrices"),
+      built.table("typePortionSizes"),
     ]);
     if (!dogmaRows || !typeRows || !attributeRows) {
       res.json({ ok: true, available: false, types: {}, effects: {}, attributes: {} });
@@ -13832,7 +13826,7 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
         computedBasePrice: computedBasePrice(typeID, 1),
       };
     }
-    const effectRows = effectIDs.length > 0 ? await dogmaBuiltData.rows("dogmaEffects", effectIDs) : {};
+    const effectRows = effectIDs.length > 0 ? await built.rows("dogmaEffects", effectIDs) : {};
     const effects = {};
     for (const effectID of effectIDs) {
       const row = effectRows ? effectRows[String(effectID)] : null;

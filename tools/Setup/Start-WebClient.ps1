@@ -61,7 +61,16 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
   $names = & docker ps --filter "name=evejs-server" --format "{{.Names}}" 2>$null
   if ($LASTEXITCODE -eq 0 -and $names) { $serverInDocker = $true }
 }
-$composeArgs = Get-WebClientComposeArgs $RepoRoot $serverInDocker (Get-SavedClientRoot $env_)
+$clientRoot = Get-SavedClientRoot $env_
+if ($Action -eq "start" -and $clientMode -eq "docker" -and $clientRoot) {
+  $clientPath = $clientRoot
+  if (-not [System.IO.Path]::IsPathRooted($clientPath)) { $clientPath = Join-Path $RepoRoot $clientPath }
+  if (-not (Test-Path -LiteralPath $clientPath -PathType Container -ErrorAction SilentlyContinue)) {
+    Write-Warn "Saved EVE Online folder is unavailable ($clientPath). Starting without the client mount."
+    $clientRoot = ""
+  }
+}
+$composeArgs = Get-WebClientComposeArgs $RepoRoot $serverInDocker $clientRoot
 
 Push-Location $RepoRoot
 try {

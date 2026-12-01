@@ -154,7 +154,9 @@ Online installation or continue without one. Enter the folder that contains `tq`
 `tq/bin64/staticdata/mapObjects.db`, then shows the detected client version and build.
 Choose an installation that matches the game build served by your EveJS server.
 On a repeat run, press Enter to keep the saved folder, enter a different folder, or
-type `skip` to clear it. To supply it in a script, pass `-ClientRoot "C:\Games\EVE Online"`.
+type `skip` to clear it. Setup keeps the saved folder when it is temporarily
+unavailable, including with `-NonInteractive`. To supply it in a script, pass
+`-ClientRoot "C:\Games\EVE Online"`.
 
 Setup connects and starts Web Companion. Use the launcher afterward to reuse the
 saved run mode and installation path.
@@ -195,8 +197,10 @@ npm run doctor
 
 ### Mount EVE Online client files
 
-`StartWebClient.bat` adds the client-files overlay automatically when a folder was
-saved in Setup. For manual Compose commands, set `EVEJS_CLIENT_ROOT` in `.env` to the
+`StartWebClient.bat` adds the client-files overlay when the saved folder exists.
+If the folder is missing, it warns and starts without the overlay. The saved path
+is used again when the folder is restored.
+For manual Compose commands, set `EVEJS_CLIENT_ROOT` in `.env` to the
 absolute host path (for example, `EVEJS_CLIENT_ROOT='C:/Games/EVE Online'`). Add
 `compose.eve-client.yaml` after the base file and any EveJS server overlay.
 

@@ -282,13 +282,12 @@ $eveEnvPath = Join-Path $eveRootResolved ".env"
 # ── 2. Work out how the SERVER is running ────────────────────────────────────
 $dockerReady = Test-DockerReady
 $eveDockerState = Get-EveJsDockerState
-$gatewayUp = Test-GatewayPort
 
 $serverMode = "unknown"
 if ($eveDockerState -eq "running") {
   $serverMode = "docker"
   Write-Ok "Your EvEJS server is running in Docker" "container evejs-server-1"
-} elseif ($gatewayUp) {
+} elseif (Test-GatewayPort) {
   $serverMode = "native"
   Write-Ok "Your EvEJS server is running directly on this PC" "answering on port 26002"
 } else {
@@ -341,6 +340,7 @@ Write-Ok "The browser client will run" $(if ($clientMode -eq "docker") { "in Doc
 
 # ── 4. Choose the installed EVE Online client ───────────────────────────────
 $clientInstall = $null
+$selectedClientRoot = Get-SavedClientRoot $existingWebEnv
 if ($ClientRoot) {
   try {
     $clientInstall = Get-EveClientInstallation $ClientRoot
@@ -349,13 +349,13 @@ if ($ClientRoot) {
     exit 1
   }
 } else {
-  $savedRoot = Get-SavedClientRoot $existingWebEnv
-  if ($savedRoot) {
+  if ($selectedClientRoot) {
+    $savedPath = $selectedClientRoot
     try {
-      if (-not [System.IO.Path]::IsPathRooted($savedRoot)) { $savedRoot = Join-Path $RepoRoot $savedRoot }
-      $clientInstall = Get-EveClientInstallation $savedRoot
+      if (-not [System.IO.Path]::IsPathRooted($savedPath)) { $savedPath = Join-Path $RepoRoot $savedPath }
+      $clientInstall = Get-EveClientInstallation $savedPath
     } catch {
-      Write-Problem "Saved EVE Online installation is unavailable ($savedRoot)" $_.Exception.Message
+      Write-Problem "Saved EVE Online installation is unavailable ($savedPath)" $_.Exception.Message
     }
   }
 
@@ -364,8 +364,8 @@ if ($ClientRoot) {
     Write-Info "Enter the EVE Online folder containing tq and ResFiles."
     Write-Info "Mining Command Center readiness needs its system belt catalogue."
     $prompt = "  EVE Online folder (Enter to skip)"
-    if ($clientInstall) {
-      Write-Info "Saved EVE Online folder is $($clientInstall.Root)"
+    if ($selectedClientRoot) {
+      Write-Info "Saved EVE Online folder is $selectedClientRoot"
       $prompt = "  EVE Online folder (Enter to keep, or type skip)"
     }
     while ($true) {
@@ -373,6 +373,7 @@ if ($ClientRoot) {
       if (-not $answer) { break }
       if ($answer -eq "skip") {
         $clientInstall = $null
+        $selectedClientRoot = ""
         break
       }
       try {
@@ -385,10 +386,11 @@ if ($ClientRoot) {
   }
 }
 
-$selectedClientRoot = ""
 if ($clientInstall) {
   $selectedClientRoot = $clientInstall.Root
   Write-Ok "Found EVE Online $($clientInstall.Version), build $($clientInstall.Build)" $selectedClientRoot
+} elseif ($selectedClientRoot) {
+  Write-Skipped "EVE Online client files for this run" "Keeping the saved folder for next launch."
 } else {
   Write-Skipped "EVE Online client files" "Web Companion can start. MCC member readiness needs the system belt catalogue."
 }
@@ -463,7 +465,7 @@ if ($Status) {
 }
 
 # ── 6. Install what the chosen mode needs ────────────────────────────────────
-$composeArgs = Get-WebClientComposeArgs $RepoRoot ($serverMode -eq "docker") $selectedClientRoot
+$composeArgs = Get-WebClientComposeArgs $RepoRoot ($serverMode -eq "docker") $(if ($clientInstall) { $clientInstall.Root } else { "" })
 Push-Location $RepoRoot
 try {
   if ($clientMode -eq "native") {

@@ -300,6 +300,75 @@ test("without client data ordinary required-skills and mixed type-meta retain un
   assert.deepEqual((await read("required-skills?typeIDs=" + FixtureHauler)).required[FixtureHauler], { [AmarrHauler]: 1 });
 });
 
+test("Dogma keeps the installed source for the whole request when a Windows loader can run", async () => {
+  const effectID = 42;
+  const effectiveCatalog = createEffectiveCatalog();
+  effectiveCatalog.observeLogin(loginProgram(nativeCatalog));
+  const app = createApp({
+    effectiveCatalog,
+    clientBuiltData: {
+      ...installedData,
+      tablesAvailable: () => true,
+      async table(name) {
+        if (name === "groupCategories") return null;
+        return installedData.table(name);
+      },
+      async rows(name, ids) {
+        if (name === "dogmaEffects") return null;
+        if (name === "typeDogma") {
+          return { [Bestower]: { dogmaAttributes: [{ attributeID: 73, value: 1000 }], dogmaEffects: [{ effectID }] } };
+        }
+        return installedData.rows(name, ids);
+      },
+    },
+    sdeBuiltData: {
+      async table(name) {
+        return name === "groupCategories" ? { 28: 99 } : null;
+      },
+      async rows(name) {
+        return name === "dogmaEffects" ? { [effectID]: { effectName: "effect from a different build" } } : null;
+      },
+    },
+    eveStore: { getAccount: async () => account }, eveGatewayClient: gateway,
+    webAuth: { verifySessionToken: () => ({ ...account, sessionID: "installed-dogma" }) },
+  });
+  const baseUrl = "http://catalog.test";
+  const fetch = createInProcessFetch(app, { baseUrl, fetch: () => assert.fail("Unexpected external request") });
+  const response = await fetch(new URL(`/api/client-data/dogma-types?typeIDs=${Bestower},${ModModule}`, baseUrl), {
+    headers: { authorization: "Bearer fixture" },
+  });
+  const answer = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(answer));
+  assert.equal(answer.available, true);
+  assert.equal(new Map(answer.types[Bestower].attributes).get(73), 1000);
+  assert.equal(answer.types[Bestower].categoryID, null);
+  assert.equal(answer.effects[effectID], null);
+  assert.equal(answer.types[ModModule].defaultEffectID, ModEffect);
+  assert.equal(answer.effects[ModEffect].name, "fixtureCycle");
+});
+
+test("an installed loader's failed core Dogma read retains the unavailable response", async () => {
+  const app = createApp({
+    clientBuiltData: {
+      ...installedData,
+      tablesAvailable: () => true,
+      async table(name) {
+        return name === "dogmaAttributes" ? null : installedData.table(name);
+      },
+    },
+    sdeBuiltData: installedData,
+    eveStore: { getAccount: async () => account }, eveGatewayClient: gateway,
+    webAuth: { verifySessionToken: () => ({ ...account, sessionID: "failed-dogma" }) },
+  });
+  const baseUrl = "http://catalog.test";
+  const fetch = createInProcessFetch(app, { baseUrl, fetch: () => assert.fail("Unexpected external request") });
+  const response = await fetch(new URL(`/api/client-data/dogma-types?typeIDs=${Bestower}`, baseUrl), {
+    headers: { authorization: "Bearer fixture" },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, available: false, types: {}, effects: {}, attributes: {} });
+});
+
 test("a mounted client can supply the belt catalogue while the SDE supplies Dogma", async () => {
   const clientRoot = path.join(scratch, "mounted-client");
   const mapFolder = path.join(clientRoot, "tq", "bin64", "staticdata");
