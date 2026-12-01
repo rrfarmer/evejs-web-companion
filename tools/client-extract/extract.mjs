@@ -226,6 +226,9 @@ export async function extractSof(rf, gr2, hullName, factionName, outRoot, raceNa
   // the object files its controllers load as child effects (each read once, by path)
   built.childEffects = childEffectRoots();
   // the hull's own controllers (their owner the whole model)
+  // its sound emitters (EveSOFDataHull.soundEmitters: the space object's observers - EveSpaceObject2::FindSoundEmitter
+  // looks in them, then in its effect children)
+  built.soundEmitters = (sof.hulls.get(String(hullName).toLowerCase())?.soundEmitters ?? []).map((e) => e?.name).filter((n) => typeof n === "string" && n);
   built.hullControllers = readHullControllers(rf, sof.hulls.get(String(hullName).toLowerCase()), factionName ? sof.factions.get(String(factionName).toLowerCase()) ?? null : null);
   // the overlays those controllers add (Tr2ActionOverlay: construction, teardown, cloaks), their textures copied
   built.overlays = hullOverlays(rf);

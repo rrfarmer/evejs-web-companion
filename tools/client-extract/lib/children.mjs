@@ -962,6 +962,9 @@ function readShown(o, skipped) {
     const controllers = (o.controllers ?? []).filter((c) => c?.type === "Tr2Controller").map((c) => readController(c, skipped, o));
     // its fx attributes (EveChildContainer.fxAttributes: their values gathered each update, read by its sets' bindings)
     const fxAttributes = (o.fxAttributes ?? []).filter((f) => /^Eve(Camera|SpaceObject)FxAttributes$/.test(f?.type ?? "")).map((f) => ({ id: idOf(f), type: f.type }));
+    // its sound emitters (EveChildContainer.observers: TriObserverLocal, named as Tr2ActionPlaySound's emitter is -
+    // FindSoundEmitter looks in them, then in its objects); written even when none, so a reader knows they were read
+    const emitters = (o.observers ?? []).map((ob) => ob?.name).filter((n) => typeof n === "string" && n);
     if (!objects.length && !lights.length && !curveSets.length && !controllers.length) return null;
     const m = srt(o);
     return {
@@ -972,6 +975,7 @@ function readShown(o, skipped) {
       ...(preserveDisplayFilters && displayFilter !== 5 ? { displayFilter } : {}),
       ...(controllers.length ? { controllers } : {}),
       ...(fxAttributes.length ? { fxAttributes } : {}),
+      emitters,
     };
   }
   skipped[o.type ?? "?"] = (skipped[o.type ?? "?"] ?? 0) + 1;

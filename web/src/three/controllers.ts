@@ -290,7 +290,8 @@ export interface ChildEffectHost {
   setScale?(set: number, scale: number): void;
   /** A particle emitter (by id) spawning rate x its own rate at once (Tr2ActionSpawnParticles). */
   spawn?(emitter: number, rate: number): void;
-  playSound?(event: string, observer: string): void;
+  /** Tr2ActionPlaySound: the event to the emitter of that name the owner (the controller's container) finds. */
+  playSound?(event: string, observer: string, owner?: THREE.Object3D): void;
   /** Tr2ActionSetValue into a curve's input or an effect parameter (by id; "value" or "value.w" and the like). */
   setValue?(target: number, attribute: string, value: number): void;
   /** An object's display (a container, mesh, quad or line set, by id). */
@@ -485,7 +486,7 @@ export class ControllerRun {
 
   private enter(state: SofControllerState, run: { live: Live[] }, now: number): void {
     for (const a of state.actions) {
-      if (a.k === "playSound" && a.event && a.observer) { this.host.playSound?.(a.event, a.observer); continue; }
+      if (a.k === "playSound" && a.event && a.observer) { this.host.playSound?.(a.event, a.observer, this.owner); continue; }
       // Tr2ActionSpawnParticles (Start): the emitter spawns rate x its own rate
       if (a.k === "spawnParticles" && a.emitter !== undefined) { this.host.spawn?.(a.emitter, a.rate ?? 1); continue; }
       // Tr2ActionSetExternalControllerVariable: onto the object its destinationOwner names (its controllers and its

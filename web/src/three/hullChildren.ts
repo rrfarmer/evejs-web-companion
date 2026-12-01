@@ -62,6 +62,8 @@ export interface SofChildContainer {
   animatedScaling?: boolean;
   /** Its fx attributes (EveCameraFxAttributes, EveSpaceObjectFxAttributes): values gathered each frame for its sets. */
   fxAttributes?: { id: number; type: string }[];
+  /** Its sound emitters (its observers' names: children.mjs; absent where extracted before they were read). */
+  emitters?: string[];
   /**
    * Placed from outside each frame (a stretch's source, stretch, move and dest objects). Its stretchPartId identifies
    * the placement group. Authored transforms, quads and lights stay in that group's local space.
@@ -1923,7 +1925,11 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
           else removeOverlay(model, effect);
         },
         spawn: (emitter: number, rate: number) => animator?.spawn(emitter, rate),
-        playSound: (event: string, observer: string) => {
+        playSound: (event: string, observer: string, from?: THREE.Object3D) => {
+          // (EveChildContainer::FindSoundEmitter: its observers, then its objects' - no emitter of that name, no sound;
+          // a container extracted before its emitters were read sounds as before)
+          const known = from?.userData.emitters as string[] | undefined;
+          if (known && !known.includes(observer)) return;
           for (let owner: THREE.Object3D | null = group; owner; owner = owner.parent) {
             const play = controllerSounds.get(owner);
             if (!play) continue;
@@ -2146,7 +2152,7 @@ export function startEffect(object: THREE.Object3D, skip?: (setName: string | nu
 }
 
 export async function hullChildren(children: SofHullChild[] | undefined, effects: Record<string, SofChildNode | null> = {}, hullControllers: SofController[] = [],
-  locatorSets: Record<string, number[][]> = {}, overlays: Record<string, SofOverlay | null> = {}): Promise<THREE.Object3D | null> {
+  locatorSets: Record<string, number[][]> = {}, overlays: Record<string, SofOverlay | null> = {}, soundEmitters?: string[]): Promise<THREE.Object3D | null> {
   const quads: Parameters<typeof quadMesh>[0] = [];
   // where the walk puts quads: the hull's list, or a live container's own (with the ids of the quads it holds)
   let quadList = quads;
@@ -2308,6 +2314,13 @@ export async function hullChildren(children: SofHullChild[] | undefined, effects
         // a controller's owner: the child effects its states load go here
         if (node.controllers?.length) {
           g.userData.controllerOwner = controllers.length; g.userData.controllerOwnerId = node.id ?? null; controllers.push(node.controllers);
+          // the emitters its sounds can find (its own and its objects', where they were extracted)
+          if (node.emitters) {
+            const found: string[] = [];
+            const collect = (n: SofChildNode) => { if (n.k === "container") { found.push(...(n.emitters ?? [])); n.objects.forEach(collect); } };
+            collect(node);
+            g.userData.emitters = found;
+          }
           // the sets its AnimateCurveSet actions hold (their own, applied at a time each update, never played)
           for (const c of node.controllers) for (const m of c.machines) for (const s of m.states) for (const a of s.actions) {
             const set = (a as { ownSet?: unknown }).ownSet;
@@ -2481,6 +2494,14 @@ export async function hullChildren(children: SofHullChild[] | undefined, effects
   if (animator.playing) { animators.set(animator.key, animator); group.userData.animatorKey = animator.key; }
   // the hull's own controllers: owned by the space object (this group, HULL_OWNER: their sets are every child's)
   if (hullControllers.length) { group.userData.controllerOwner = controllers.length; group.userData.controllerOwnerId = HULL_OWNER; controllers.push(hullControllers); group.userData.locatorSets = locatorSets; group.userData.overlays = overlays; }
+  // the emitters the hull's controllers' sounds find (EveSpaceObject2::FindSoundEmitter: its own observers, then its
+  // effect children's), where the hull's were extracted
+  if (hullControllers.length && soundEmitters) {
+    const found = [...soundEmitters];
+    const collect = (n: SofChildNode | null | undefined) => { if (n?.k === "container") { found.push(...(n.emitters ?? [])); n.objects.forEach(collect); } };
+    for (const c of children ?? []) collect((c as { root?: SofChildNode | null }).root);
+    group.userData.emitters = found;
+  }
   if (controllers.length) { group.userData.controllers = controllers; group.userData.childEffects = effects; }
   if (modified || animator.playing || controllers.length || propagators || procedurals || lights.length) group.add(ticker());
   return group;

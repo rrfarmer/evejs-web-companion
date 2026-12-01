@@ -97,12 +97,8 @@ const REPAIR_DRONE_ARMOR_REPAIR_EFFECT_SPEED = [0.05, 0.2, -0.1] as const;
 /** A ship's damage state: the fractions of shield, armor and hull left (dogma GetDamageStateEx). */
 export type ShipDamageState = readonly [number, number, number];
 
-/**
- * The hangar model's emitters measured natively (an Astrahus small hangar's audio containers' own AudEmitters, each
- * sent its Full Power ambience at upkeepState 0); the hangar's other controllers' sounds wait on the containers'
- * emitters being extracted.
- */
-const HANGAR_EMITTERS = new Set(["refinery_upwell_general_ambience", "base_upwell_general_ambience", "engineering_upwell_general_ambience"]);
+/** The hangar's ambience emitters measured natively (an Astrahus small hangar's three audio containers'). */
+const HANGAR_AMBIENCE_EMITTERS = new Set(["refinery_upwell_general_ambience", "base_upwell_general_ambience", "engineering_upwell_general_ambience"]);
 
 /** How many of a hangar's point lights are lit (the nearest to the ship): three's forward renderer pays for each. */
 
@@ -139,9 +135,10 @@ export class HangarView {
   private readonly sun = new THREE.DirectionalLight(0xffffff, 0);
   private hangar: THREE.Object3D | null = null;
   /**
-   * The hangar model's controllers' sounds (Tr2ActionPlaySound to its containers' own emitters - each Upwell audio
-   * container's upwell_general_ambience_ctrl sends its Full Power ambience to its AudEmitter; the three events have no
-   * attenuation and are not gated by a switch), by emitter and event, stopped with the hangar.
+   * The hangar model's controllers' sounds (Tr2ActionPlaySound to its containers' own emitters, the hull host sounding
+   * only those a container has - each Upwell audio container's upwell_general_ambience_ctrl sends its Full Power
+   * ambience to its AudEmitter; the three events have no attenuation and are not gated by a switch), by emitter and
+   * event, stopped with the hangar.
    */
   private readonly hangarVoices = new Map<string, { abort: AbortController; sound?: { stop(fadeMs?: number): void } }>();
   /** The dock the active ship stands in, in a modular hangar. */
@@ -1031,9 +1028,11 @@ export class HangarView {
 
   /** A hangar controller's event at its emitter (the hangar's origin: the containers sit at it). */
   private playHangarSound(hangar: THREE.Object3D, event: string, observer: string): void {
-    // (Tr2ActionPlaySound sounds only where its container has an emitter of that name - EveChildContainer::
-    // FindSoundEmitter; the emitters are not extracted yet: the three measured natively are taken)
-    if (!HANGAR_EMITTERS.has(observer)) return;
+    // (until the hangar takes the structure's state - UpdateStructureState: operatingState and upkeepState from
+    // structureHangarViewMgr.GetMyHangarViewState - its parts' controllers sit in their files' states, the inner wall's
+    // shield_vulnerable sending upwell_hangar_shield_warning_play to its upwell_general_ambience emitter: only the
+    // ambience emitters measured natively sound)
+    if (!HANGAR_AMBIENCE_EMITTERS.has(observer)) return;
     if (this.stopped || this.hangar !== hangar) return;
     const key = `${observer}:${event}`;
     this.hangarVoices.get(key)?.abort.abort();

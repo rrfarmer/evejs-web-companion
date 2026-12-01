@@ -1092,7 +1092,7 @@ async function loadModel(info: TypeModelInfo, typeID: number | null, materialOve
   // the hull's children (hullChildren.ts): the static part of their graph
   // the scene GPU particle system's atlas and turbulence volume, where this build names them
   setGpuParticleAssets((sof as { gpuParticles?: { atlas?: string | null; noise?: string | null } } | null)?.gpuParticles);
-  const children = sof ? await hullChildren((sof as { children?: SofHullChild[] }).children, (sof as { childEffects?: Record<string, SofChildNode | null> }).childEffects ?? {}, (sof as { hullControllers?: SofController[] }).hullControllers ?? [], (sof as { locatorSets?: Record<string, number[][]> }).locatorSets ?? {}, (sof as { overlays?: Record<string, SofOverlay | null> }).overlays ?? {}).catch((e) => { console.warn("hull children", e); return null; }) : null;
+  const children = sof ? await hullChildren((sof as { children?: SofHullChild[] }).children, (sof as { childEffects?: Record<string, SofChildNode | null> }).childEffects ?? {}, (sof as { hullControllers?: SofController[] }).hullControllers ?? [], (sof as { locatorSets?: Record<string, number[][]> }).locatorSets ?? {}, (sof as { overlays?: Record<string, SofOverlay | null> }).overlays ?? {}, (sof as { soundEmitters?: string[] }).soundEmitters).catch((e) => { console.warn("hull children", e); return null; }) : null;
   // the hull's damage impacts (impactOverlay.ts), sized by its bounding sphere
   const impactSof = (sof as { impact?: SofImpact } | null)?.impact ?? null;
   const impact = impactSof ? impactAnchor(impactSof, (sof as { boundingSphere?: number[] | null } | null)?.boundingSphere?.[3] ?? size) : null;
