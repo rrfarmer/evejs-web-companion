@@ -12,7 +12,8 @@ import type { ApiOptions } from "../app/api.ts";
 import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
-import { effectObject, effectOutput, effectCurve, effectCurveValue, type SofChildNode } from "../three/hullChildren.ts";
+import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, type SofChildNode } from "../three/hullChildren.ts";
+import { playMovingWorldEvent } from "./uiAudio.ts";
 import { stepOverlays } from "../three/hullOverlay.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
@@ -96,6 +97,13 @@ const REPAIR_DRONE_ARMOR_REPAIR_EFFECT_SPEED = [0.05, 0.2, -0.1] as const;
 /** A ship's damage state: the fractions of shield, armor and hull left (dogma GetDamageStateEx). */
 export type ShipDamageState = readonly [number, number, number];
 
+/**
+ * The hangar model's emitters measured natively (an Astrahus small hangar's audio containers' own AudEmitters, each
+ * sent its Full Power ambience at upkeepState 0); the hangar's other controllers' sounds wait on the containers'
+ * emitters being extracted.
+ */
+const HANGAR_EMITTERS = new Set(["refinery_upwell_general_ambience", "base_upwell_general_ambience", "engineering_upwell_general_ambience"]);
+
 /** How many of a hangar's point lights are lit (the nearest to the ship): three's forward renderer pays for each. */
 
 /**
@@ -130,6 +138,12 @@ export class HangarView {
   private readonly studioEnvironment: THREE.Texture | null;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 0);
   private hangar: THREE.Object3D | null = null;
+  /**
+   * The hangar model's controllers' sounds (Tr2ActionPlaySound to its containers' own emitters - each Upwell audio
+   * container's upwell_general_ambience_ctrl sends its Full Power ambience to its AudEmitter; the three events have no
+   * attenuation and are not gated by a switch), by emitter and event, stopped with the hangar.
+   */
+  private readonly hangarVoices = new Map<string, { abort: AbortController; sound?: { stop(fadeMs?: number): void } }>();
   /** The dock the active ship stands in, in a modular hangar. */
   private playerDock: THREE.Object3D | null = null;
   /** The hangar's other assembled ships (populateDocksWithInventoryShips), and the models placed for them. */
@@ -879,8 +893,12 @@ export class HangarView {
   /** The hangar's model in place of the last, and the studio lights dimmed where there is one. */
   private setHangar(hangar: THREE.Object3D | null): void {
     if (this.hangar) this.scene.remove(this.hangar);
+    if (this.hangar !== hangar) this.stopHangarSounds();
     this.hangar = hangar;
-    if (hangar) this.scene.add(hangar);
+    if (hangar) {
+      this.scene.add(hangar);
+      setEffectSoundHandler(hangar, (event, observer) => this.playHangarSound(hangar, event, observer));
+    }
     for (const l of this.studio) l.intensity = (l.userData.full ??= l.intensity) * (hangar ? 0.35 : 1);
     this.scene.background = new THREE.Color(hangar ? 0x000000 : 0x07090b);
   }
@@ -1011,8 +1029,29 @@ export class HangarView {
     this.bloom.render();
   }
 
+  /** A hangar controller's event at its emitter (the hangar's origin: the containers sit at it). */
+  private playHangarSound(hangar: THREE.Object3D, event: string, observer: string): void {
+    // (Tr2ActionPlaySound sounds only where its container has an emitter of that name - EveChildContainer::
+    // FindSoundEmitter; the emitters are not extracted yet: the three measured natively are taken)
+    if (!HANGAR_EMITTERS.has(observer)) return;
+    if (this.stopped || this.hangar !== hangar) return;
+    const key = `${observer}:${event}`;
+    this.hangarVoices.get(key)?.abort.abort();
+    this.hangarVoices.get(key)?.sound?.stop();
+    const voice: { abort: AbortController; sound?: { stop(fadeMs?: number): void } } = { abort: new AbortController() };
+    this.hangarVoices.set(key, voice);
+    void playMovingWorldEvent(event, hangar.getWorldPosition(new THREE.Vector3()), voice.abort.signal).then((sound) => {
+      if (voice.abort.signal.aborted) sound.stop(); else voice.sound = sound;
+    }).catch(() => {});
+  }
+  private stopHangarSounds(): void {
+    for (const voice of this.hangarVoices.values()) { voice.abort.abort(); voice.sound?.stop(500); }
+    this.hangarVoices.clear();
+  }
+
   dispose(): void {
     this.stopped = true;
+    this.stopHangarSounds();
     this.shipEmblems.setModel(null);
     if (this.ship?.customSkin) disposeShipSkinrMaterials(this.ship.model);
     this.renderer.setAnimationLoop(null);
