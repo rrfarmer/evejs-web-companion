@@ -411,10 +411,18 @@ async function extractEffectGraphic(rf, sde, graphicID, outRoot) {
   const allShaderQualities = bindExternalTextures || [20956, 26201, 28102].includes(Number(graphicID));
   const read = graphicFile ? readEffectFile(rf, graphicFile, undefined, { allShaderQualities, bindExternalTextures }) : null;
   if (read?.root) await copyChildGraphAssets(rf, [read.root, ...Object.values(read.childEffects ?? {})], outRoot);
+  // the overlays its actions add (Tr2ActionOverlay, onto itself or another owner), their textures copied
+  const overlays = read?.root ? hullOverlays(rf) : {};
+  for (const ov of Object.values(overlays)) {
+    for (const fx of ov ? [...ov.opaque, ...ov.transparent, ...ov.additive, ...ov.decal, ...ov.distortion] : []) {
+      for (const [name, res] of Object.entries(fx.textures)) fx.textures[name] = rf.has(res) ? copyRes(rf, res, outRoot) : null;
+    }
+  }
   const out = {
     effectBuild: Number(graphicID) === 26201 ? 8 : bindExternalTextures ? 7 : allShaderQualities ? 6 : 4,
     graphicID: Number(graphicID), graphicFile,
     root: read?.root ?? null, external: read?.external ?? [], ownerBindings: read?.ownerBindings ?? [], childEffects: read?.childEffects ?? {}, skipped: read?.skipped ?? {},
+    ...(Object.keys(overlays).length ? { overlays } : {}),
     ...(allShaderQualities ? { controllerVariableOverrides: graphic?.controllerVariableOverrides ?? {} } : {}),
   };
   const file = path.join(outRoot, "effects", `${graphicID}.json`);

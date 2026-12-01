@@ -33,15 +33,15 @@ const DOCKED_AFTER_SECONDS = 15.5;
 
 interface End { readonly set?: string; readonly curve?: string; readonly path?: string }
 interface OwnerBinding { readonly name: string | null; readonly source: End; readonly sourceAttribute: string; readonly destination: End; readonly destinationAttribute: string }
-interface Template { readonly object: THREE.Object3D; readonly bindings: readonly OwnerBinding[] }
+interface Template { readonly object: THREE.Object3D; readonly bindings: readonly OwnerBinding[]; readonly overlays: Record<string, unknown> }
 
 let template: Promise<Template | null> | null = null;
 /** The docking multi-effect built once (effects/25244.json), cloned for each docking. */
 export function dockingEffectTemplate(): Promise<Template | null> {
   template ??= fetch(`/client-assets/effect/${DOCKING_EFFECT_GID}.json`).then((r) => r.json())
-    .then(async (e: { root?: SofChildNode | null; childEffects?: Record<string, SofChildNode | null>; ownerBindings?: OwnerBinding[] }) => {
+    .then(async (e: { root?: SofChildNode | null; childEffects?: Record<string, SofChildNode | null>; ownerBindings?: OwnerBinding[]; overlays?: Record<string, unknown> }) => {
       const object = e.root ? await effectObject(e.root, e.childEffects ?? {}) : null;
-      return object ? { object, bindings: e.ownerBindings ?? [] } : null;
+      return object ? { object, bindings: e.ownerBindings ?? [], overlays: e.overlays ?? {} } : null;
     })
     .catch(() => null);
   return template;
@@ -119,6 +119,8 @@ export class DockingMotion {
     const effect = t.object.clone();
     effect.name = "docking-effect";
     effect.userData.otherOwners = { docking_ship: ship, docking_dock: dock, ...(hangar ? { docking_hangar: hangar } : {}) };
+    // the overlays its actions put on the ship (otherOverlay: the materialization's ship_assemble overlays)
+    effect.userData.effectOverlays = t.overlays;
     // _ReplaceShipInDock: docking_cs's exit_point set to the dock's relativeMEExitPoint
     const exit = relativeExitPoint(hangar, dock);
     if (exit) for (const c of constantsNamed(effectCurveSet(effect, "docking_cs"), "exit_point")) c.value = [...exit];

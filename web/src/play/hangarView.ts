@@ -13,6 +13,7 @@ import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { effectObject, effectOutput, effectCurve, effectCurveValue, type SofChildNode } from "../three/hullChildren.ts";
+import { stepOverlays } from "../three/hullOverlay.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { loadDds } from "../three/ddsTexture.ts";
@@ -908,6 +909,8 @@ export class HangarView {
     // a switched-in ship's dock multi-effect after it (its activationStrength)
     const switchedActivation = this.ship ? this.switchedIn?.shipActivation() ?? null : null;
     if (this.ship && switchedActivation !== null) setOwnerActivation(this.ship.model, switchedActivation);
+    // the ship's overlays' curve sets (the materialization's ship_assemble overlays)
+    if (this.ship) stepOverlays(this.ship.model);
     // and its clip sphere (the materialization; the centre's z mirrored into the page's frame)
     const clip = this.ship ? this.switchedIn?.shipClip() ?? null : null;
     if (this.ship && clip) {

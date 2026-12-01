@@ -1902,6 +1902,16 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
         },
         setOwner: (attribute: string, value: number) => setOwnerAttribute(group, attribute, value),
         resetClipCenter: (behavior: number, set: string, index: number) => resetClipCenter(group, behavior, set, index),
+        otherOverlay: (other: string, effect: string, on: boolean) => {
+          let dest: THREE.Object3D | null = null, defs: Record<string, SofOverlay | null> | undefined;
+          for (let up: THREE.Object3D | null = group; up; up = up.parent) {
+            dest ??= (up.userData.otherOwners as Record<string, THREE.Object3D> | undefined)?.[other] ?? null;
+            defs ??= up.userData.effectOverlays as Record<string, SofOverlay | null> | undefined;
+          }
+          if (!dest) return;
+          if (on) addOverlay(dest, effect, defs?.[effect]);
+          else removeOverlay(dest, effect);
+        },
         overlay: (effect: string, on: boolean) => {
           const model = group.parent;
           if (!model) return;

@@ -31,9 +31,44 @@ import * as THREE from "three";
 import { logDepth } from "./logDepth.ts";
 import { clipOf } from "./activation.ts";
 import { loadDds, loadDds3D } from "./ddsTexture.ts";
+import { colorValue, curveValue, vector3Value } from "./curves.ts";
 
 export interface SofOverlayFx { name: string | null; shader: string; params: Record<string, number[]>; textures: Record<string, string | null> }
-export interface SofOverlay { name: string | null; opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[] }
+/** A curve of the overlay's curve set and the effect parameters its bindings drive (pass, place, name, component). */
+export interface SofOverlayCurve { curve: Record<string, unknown>; targets: { pass: string; index: number; param: string; comp: string | null }[] }
+export interface SofOverlay { name: string | null; opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[]; curves?: SofOverlayCurve[] }
+
+/** The overlay parameters a curve set can drive, by name: the uniform each material holds them in. */
+const OVERLAY_UNIFORMS: Record<string, string> = { NoiseFactors: "noiseFactors", FxColor: "fxColor" };
+const COMPONENTS: Record<string, number> = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, b: 2, a: 3 };
+
+/**
+ * The overlays' curve sets (EveMeshOverlayEffect.curveSet, played from the adding) at the time since each was added:
+ * each bound parameter set on its pass's materials (the transparent and additive passes' materials as added).
+ */
+export function stepOverlays(model: THREE.Object3D): void {
+  const anims = model.userData.overlayAnims as Record<string, { start: number; curves: SofOverlayCurve[]; mats: Record<string, (THREE.ShaderMaterial | null)[]> }> | undefined;
+  if (!anims) return;
+  for (const anim of Object.values(anims)) {
+    const t = (performance.now() - anim.start) / 1000;
+    for (const { curve, targets } of anim.curves) {
+      const type = String(curve.type ?? "");
+      const value: number | number[] = type === "Tr2CurveColor" ? colorValue(curve as never, t)
+        : type === "Tr2CurveVector3" || type === "Tr2CurveVector3Expression" ? vector3Value(curve as never, t) : curveValue(curve as never, t);
+      for (const target of targets) {
+        const mat = anim.mats[target.pass]?.[target.index];
+        const uniform = OVERLAY_UNIFORMS[target.param];
+        const u = mat && uniform ? mat.uniforms[uniform] : undefined;
+        if (!u || !(u.value instanceof THREE.Vector4)) continue;
+        const comp = target.comp !== null ? COMPONENTS[target.comp] : undefined;
+        if (comp !== undefined) u.value.setComponent(comp, Array.isArray(value) ? value[0] ?? 0 : value);
+        else if (Array.isArray(value)) u.value.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0, value[3] ?? 1);
+        else u.value.setScalar(value);
+        mat!.uniformsNeedUpdate = true;
+      }
+    }
+  }
+}
 
 const clock = { get value() { return performance.now() / 1000; } };
 
@@ -307,11 +342,19 @@ export function addOverlay(model: THREE.Object3D, key: string, overlay: SofOverl
   on[key] = true;
   const bs = model.userData.boundingSphere as number[] | null | undefined;
   const radius = bs?.[3] ?? (model.userData.radius as number | undefined) ?? 1;
+  const byPass = {
+    transparent: overlay.transparent.map((fx) => overlayMaterial(fx, radius, "transparent")),
+    additive: overlay.additive.map((fx) => overlayMaterial(fx, radius, "additive")),
+  };
   const materials = {
     opaque: overlay.opaque.map((fx) => overlayMaterial(fx, radius, "opaque")).filter((m): m is THREE.ShaderMaterial => !!m),
-    transparent: [...overlay.transparent.map((fx) => overlayMaterial(fx, radius, "transparent")), ...overlay.additive.map((fx) => overlayMaterial(fx, radius, "additive"))]
-      .filter((m): m is THREE.ShaderMaterial => !!m),
+    transparent: [...byPass.transparent, ...byPass.additive].filter((m): m is THREE.ShaderMaterial => !!m),
   };
+  // its curve set, played from now (stepOverlays)
+  if (overlay.curves?.length) {
+    const anims = (model.userData.overlayAnims ??= {}) as Record<string, unknown>;
+    anims[key] = { start: performance.now(), curves: overlay.curves, mats: byPass };
+  }
   const meshes: THREE.Mesh[] = [];
   model.traverse((o) => { if ((o as THREE.Mesh).isMesh && Array.isArray(o.userData.areaKinds)) meshes.push(o as THREE.Mesh); });
   for (const mesh of meshes) {
@@ -345,6 +388,7 @@ export function removeOverlay(model: THREE.Object3D, key: string): void {
   const on = model.userData.overlaysOn as Record<string, boolean> | undefined;
   if (!on?.[key]) return;
   delete on[key];
+  delete (model.userData.overlayAnims as Record<string, unknown> | undefined)?.[key];
   const draws: THREE.Mesh[] = [];
   model.traverse((o) => { if (o.userData.overlay === key) draws.push(o as THREE.Mesh); });
   const mats = new Set<THREE.Material>();

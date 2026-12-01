@@ -343,10 +343,10 @@ function readController(c, skipped, owner) {
       overlayPaths.add(res);
       return { k: "overlay", effect: res, add: a.addOnStart !== false, remove: a.removeOnStop !== false };
     }
-    // Tr2ActionOverlay onto a parameter's object (targetAnotherOwner: an EveMultiEffect's "docking_ship"): its file and
-    // owner written as they are (otherOverlay), still counted skipped - the page has no overlay onto another owner yet
+    // Tr2ActionOverlay onto a parameter's object (targetAnotherOwner: an EveMultiEffect's "docking_ship"): its file
+    // (read by hullOverlays, written with the effect) and owner
     if (a.type === "Tr2ActionOverlay" && a.path && a.targetAnotherOwner) {
-      skipped[a.type] = (skipped[a.type] ?? 0) + 1;
+      overlayPaths.add(String(a.path).toLowerCase().replace(/\.red$/, ".black"));
       return { k: "otherOverlay", effect: String(a.path).toLowerCase().replace(/\.red$/, ".black"), other: a.targetAnotherOwner,
         add: a.addOnStart !== false, remove: a.removeOnStop !== false };
     }
@@ -1449,8 +1449,30 @@ export function hullOverlays(rf) {
         textures: Object.fromEntries((e?.resources ?? []).filter((r) => r?.name && r.resourcePath).map((r) => [r.name, String(r.resourcePath).toLowerCase()])),
       });
       const pass = (k) => (o?.[k] ?? []).filter((e) => e?.effectFilePath).map(effect);
+      // its curve set (EveMeshOverlayEffect.curveSet, played from its adding): each curve with the parameters its
+      // bindings drive - the pass, the effect's place in it, the parameter's name and the component (x .. w, or all)
+      const passNames = { opaqueEffects: "opaque", transparentEffects: "transparent", additiveEffects: "additive", decalEffects: "decal", distortionEffects: "distortion" };
+      const where = (param) => {
+        for (const [k, p] of Object.entries(passNames)) {
+          const list = (o?.[k] ?? []).filter((e) => e?.effectFilePath);
+          const i = list.findIndex((e) => (e.parameters ?? []).includes(param));
+          if (i >= 0) return { pass: p, index: i, param: param.name };
+        }
+        return null;
+      };
+      const cs = o?.curveSet;
+      const raw = (cs?.curves ?? []).filter(isCurve);
+      const curves = cs ? readCurveSet(cs).curves : [];
+      const animated = raw.map((c, i) => ({
+        curve: curves[i] ?? null,
+        targets: (cs?.bindings ?? []).filter((b) => b?.sourceObject === c).map((b) => {
+          const w = where(b.destinationObject);
+          const comp = String(b.destinationAttribute ?? "").split(".")[1] ?? null;
+          return w ? { ...w, comp } : null;
+        }).filter(Boolean),
+      })).filter((x) => x.curve && x.targets.length);
       out[res] = { name: o?.name ?? null, opaque: pass("opaqueEffects"), transparent: pass("transparentEffects"), additive: pass("additiveEffects"),
-        decal: pass("decalEffects"), distortion: pass("distortionEffects") };
+        decal: pass("decalEffects"), distortion: pass("distortionEffects"), ...(animated.length ? { curves: animated } : {}) };
     } catch {
       out[res] = null;
     }

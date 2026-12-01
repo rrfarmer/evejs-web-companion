@@ -302,6 +302,8 @@ export interface ChildEffectHost {
   otherOwner?(name: string): THREE.Object3D | null;
   /** One of the space object's own attributes (activationStrength, display, clipSphereFactor/2). */
   setOwner?(attribute: string, value: number): void;
+  /** Tr2ActionOverlay with targetAnotherOwner: the overlay added to or taken off the object a parameter names. */
+  otherOverlay?(other: string, effect: string, on: boolean): void;
   /** Tr2ActionOverlay: the space object's mesh overlay (by its file) added or taken off. */
   overlay?(effect: string, on: boolean): void;
   /** Tr2ActionResetClipSphereCenter: the space object's clip sphere centre moved. */
@@ -500,6 +502,13 @@ export class ControllerRun {
         const overlay = this.host.overlay, effect = a.effect;
         if (a.add !== false) overlay(effect, true);
         run.live.push({ stop: () => { if (a.remove !== false) overlay(effect, false); } });
+        continue;
+      }
+      // Tr2ActionOverlay onto another owner (an EveMultiEffect's parameter, "docking_ship"): the same, on that object
+      if (a.k === "otherOverlay" && a.effect && a.other && this.host.otherOverlay) {
+        const overlay = this.host.otherOverlay, effect = a.effect, other = a.other;
+        if (a.add !== false) overlay(other, effect, true);
+        run.live.push({ stop: () => { if (a.remove !== false) overlay(other, effect, false); } });
         continue;
       }
       // Tr2ActionSetValue: its value expression (no state machine: StateTime() nought) into a variable or a display
