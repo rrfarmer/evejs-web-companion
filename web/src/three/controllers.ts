@@ -593,7 +593,9 @@ export class ControllerRun {
           owner.add(o);
         });
       }
-      run.live.push({ stop: () => { stopped = true; if (child && a.remove !== false) child.removeFromParent(); } });
+      // (a state left before the child is built - the docker's Start, which adds docker_lightRig and moves on at once -
+      // keeps an add-only action's child: removeOnStop false never takes it off; a removing action cancels the build)
+      run.live.push({ stop: () => { if (a.remove === false) return; stopped = true; if (child) child.removeFromParent(); } });
     }
   }
 }

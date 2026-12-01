@@ -46,7 +46,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexCapitalDock14409b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexCapitalDock14412'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -93,6 +93,7 @@ def measure():
                                 XYZ=safe(lambda: [vec(tr.inputs.FindByName(k).input1) for k in ('X', 'Y', 'Z')]),
                                 shipCurves=safe(lambda: [vec(c.currentValue) for c in ship.translationCurve.curves]) if ship is not None else None,
                                 clip=safe(lambda: vec(ship.clipSphereFactor)) if ship is not None else None,
+                                children=safe(lambda: [(c.name, type(c).__name__) for c in ship.effectChildren]) if ship is not None and len(samples) % 4 == 0 else None,
                                 times=safe(lambda: dict((c.name, [vec(c.scaledTime), bool(c.isPlaying)]) for c in me.curveSets)),
                                 terms=safe(lambda: dict((k, dict(cur=vec(tr.inputs.FindByName(k).currentValue), i1=vec(tr.inputs.FindByName(k).input1), i2=vec(tr.inputs.FindByName(k).input2), i3=vec(tr.inputs.FindByName(k).input3), i4=vec(tr.inputs.FindByName(k).input4), inputs=inputs_of(tr.inputs.FindByName(k)))) for k in ('X', 'Y', 'Z'))) if len(samples) % 4 == 0 else None))
             blue.synchro.SleepWallclock(250)
