@@ -9,11 +9,16 @@ export function hangarLayout(sof, graphic) {
   const parts = (hull, layoutNames) => layoutNames.flatMap(layoutName =>
     (layouts.get(layoutName)?.placements ?? []).flatMap(placement => {
       const { descriptor, distributionConditions, locatorSetName, name } = placement;
+      // (a graphic-settings condition is kept as the part's display filters - EveSOF's GRAPHIC_SETTING_MAP: 0 low shader
+      // quality only, 1 low or medium, 2 medium, 3 medium or high, 4 high, 5 all - the page builds the parts of its own
+      // quality: the small docks are mgenh_mh01 with their dock effects at medium and high, mgenh_mh01_simple at low)
       if (!descriptor?.hull || distributionConditions?.some(condition =>
-        condition.type !== "EveSOFDataHullExtensionPlacementDistributionMapGraphicSettings" || condition.displayFilter !== 0)) return [];
+        condition.type !== "EveSOFDataHullExtensionPlacementDistributionMapGraphicSettings")) return [];
+      const display = (distributionConditions ?? []).map(condition => condition.displayFilter ?? 5);
       const children = descriptor.layout ? parts(descriptor.hull, [descriptor.layout]) : [];
       return transforms(hull, locatorSetName).map(locator => ({
         name, hull: descriptor.hull, pose: pose(locator),
+        ...(display.length && { display }),
         ...(placement.isInstanced !== false && { background: true }),
         ...(children.length ? { children } : {}),
       }));

@@ -1,9 +1,21 @@
 import * as THREE from "three";
 import { dnaModel, graphicModel } from "../three/hullModel.ts";
 import type { HangarGraphics } from "./hangarRegistry.ts";
+import { gfx } from "./gfxSettings.ts";
 
 type Pose = [number[], number[], number[]];
-interface Part { name: string; hull: string; pose: Pose; background?: boolean; children?: Part[] }
+interface Part { name: string; hull: string; pose: Pose; display?: number[]; background?: boolean; children?: Part[] }
+
+/**
+ * EveSOF's GRAPHIC_SETTING_MAP placement condition for the shader quality (gfxSettings: 1 low - TR2SM_3_0_LO, 2 medium -
+ * TR2SM_3_0_HI, 3 high - TR2SM_3_0_DEPTH): 0 low only, 1 low or medium, 2 medium, 3 medium or high, 4 high, 5 all, 6
+ * reflections only (never). The small docks: mgenh_mh01 (with its mgenh_mh01_fx_01a dock effects) at 3, the
+ * mgenh_mh01_simple "potato" at 0.
+ */
+function shownAtQuality(display: readonly number[] | undefined, quality: number): boolean {
+  return (display ?? []).every((filter) => filter === 0 ? quality === 1 : filter === 1 ? quality <= 2 : filter === 2 ? quality === 2
+    : filter === 3 ? quality >= 2 : filter === 4 ? quality === 3 : filter === 5);
+}
 interface Layout { root: string; parts: Part[]; capital?: Pose; paths?: Record<string, number[][]> }
 
 function applyPose(object: THREE.Object3D, [[x, y, z], [qx, qy, qz, qw], scale]: Pose): void {
@@ -42,8 +54,9 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
   if (!root || !hangarLayout) return root;
   const layout = new THREE.Group();
   layout.name = "Upwell layout";
+  const quality = gfx().shaderQuality;
   const addParts = async (parent: THREE.Object3D, parts: Part[]): Promise<void> => {
-    await Promise.all(parts.map(async part => {
+    await Promise.all(parts.filter((part) => shownAtQuality(part.display, quality)).map(async part => {
       const attachment = new THREE.Group();
       attachment.name = part.name;
       applyPose(attachment, part.pose);
@@ -109,7 +122,7 @@ export function dockFlightPoints(hangar: THREE.Object3D, dock: THREE.Object3D): 
 export function modularDock(hangar: THREE.Object3D, kind: NonNullable<HangarGraphics["modular"]>["dock"]): THREE.Object3D | undefined {
   const layout = hangar.getObjectByName("Upwell layout");
   if (kind === "capital") return layout?.getObjectByName("ship_placement");
-  const small = layout?.getObjectByName("small_dock_ships_potato");
+  const small = layout?.getObjectByName("small_dock_ships") ?? layout?.getObjectByName("small_dock_ships_potato");
   const medium = layout?.getObjectByName("medium_dock_ships");
   return kind === "medium" ? medium ?? small : small ?? medium;
 }
