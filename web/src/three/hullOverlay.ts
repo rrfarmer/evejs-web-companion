@@ -39,7 +39,7 @@ export interface SofOverlayCurve { curve: Record<string, unknown>; targets: { pa
 export interface SofOverlay { name: string | null; opaque: SofOverlayFx[]; transparent: SofOverlayFx[]; additive: SofOverlayFx[]; decal: SofOverlayFx[]; distortion: SofOverlayFx[]; curves?: SofOverlayCurve[] }
 
 /** The overlay parameters a curve set can drive, by name: the uniform each material holds them in. */
-const OVERLAY_UNIFORMS: Record<string, string> = { NoiseFactors: "noiseFactors", FxColor: "fxColor" };
+const OVERLAY_UNIFORMS: Record<string, string> = { NoiseFactors: "noiseFactors", FxColor: "fxColor", BaseColor: "baseColor" };
 const COMPONENTS: Record<string, number> = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, b: 2, a: 3 };
 
 /**
@@ -129,6 +129,59 @@ void main() {
   vV = normalize( cameraPosition - world.xyz );
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
+
+/**
+ * fx3dv5's Main pass (fx3dv5.sm_hi, the SOC_ENABLED / PARENT_SCALE / ALWAYS_VISIBLE record, disassembled): a discard by
+ * the clip sphere where FresnelFactors.w is not nought (its sign the side kept), the fresnel pow(1 - saturate(N.V -
+ * F.z), F.x) x F.y (or (1 - min(that, 1)) x -F.y where F.y < 0), two 3D samples of LayerAllMap (its green at
+ * frac(Layer1Scroll.x t) + Layer1Scroll.yzw + p Layer1Transform.x + Layer1Transform.yzw, its red the same by Layer2),
+ * LayerMaskMap at |p - Layer3Center| Layer3Transform.xy + Layer3Transform.zw + frac(Layer3Scroll.xy t) + Layer3Scroll.zw:
+ * colour = fresnel x ((mask.rgb, 1) x layer1 x layer2 x BaseColor + mask.a x FxColor), added.
+ */
+const FX3D_FS = `uniform vec4 clipData; uniform float time;
+uniform vec4 fresnelFactors; uniform vec4 l1t; uniform vec4 l2t; uniform vec4 l3t; uniform vec4 l1s; uniform vec4 l2s; uniform vec4 l3s; uniform vec4 l3c;
+uniform vec4 baseColor; uniform vec4 fxColor; uniform highp sampler3D layerAll; uniform sampler2D layerMask; uniform float hasAll; uniform float hasMask;
+varying vec3 vN; varying vec3 vV; varying vec3 vP;
+void main() {
+  vec3 pc = vP - clipData.xyz;
+  float side = fresnelFactors.w > 0.0 ? 1.0 : ( fresnelFactors.w < 0.0 ? -1.0 : 0.0 );
+  if ( ( sign( clipData.w ) * dot( pc, pc ) - clipData.w ) * side < 0.0 ) discard;
+  float f = pow( 1.0 - clamp( dot( vV, normalize( vN ) ) - fresnelFactors.z, 0.0, 1.0 ), fresnelFactors.x );
+  float fr = fresnelFactors.y < 0.0 ? ( 1.0 - min( f, 1.0 ) ) * -fresnelFactors.y : f * fresnelFactors.y;
+  float a1 = hasAll > 0.5 ? texture( layerAll, fract( l1s.x * time ) + l1s.yzw + vP * l1t.x + l1t.yzw ).g : 1.0;
+  float a2 = hasAll > 0.5 ? texture( layerAll, fract( l2s.x * time ) + l2s.yzw + vP * l2t.x + l2t.yzw ).r : 1.0;
+  vec2 uv = length( vP - l3c.xyz ) * l3t.xy + l3t.zw + fract( l3s.xy * time ) + l3s.zw;
+  vec4 m = hasMask > 0.5 ? texture( layerMask, uv ) : vec4( 1.0 );
+  vec4 col = vec4( m.rgb, 1.0 ) * ( a1 * a2 ) * baseColor + m.a * fxColor;
+  gl_FragColor = vec4( fr * col.rgb, col.a );
+}`;
+
+/** fx3dv5's additive pass (FX3D_FS), both faces; its maps loaded as they come. */
+function fx3dMaterial(fx: SofOverlayFx): THREE.ShaderMaterial {
+  const p = fx.params;
+  const clipData = { value: new THREE.Vector4() }, clip2 = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      clipData, clipRadius2Sq: clip2, time: clock,
+      fresnelFactors: { value: v4(p.FresnelFactors, [1, 1, 0, 0]) },
+      l1t: { value: v4(p.Layer1Transform, [1, 1, 0, 0]) }, l2t: { value: v4(p.Layer2Transform, [1, 1, 0, 0]) }, l3t: { value: v4(p.Layer3Transform, [1, 1, 0, 0]) },
+      l1s: { value: v4(p.Layer1Scroll, [1, 1, 0, 0]) }, l2s: { value: v4(p.Layer2Scroll, [1, 1, 0, 0]) }, l3s: { value: v4(p.Layer3Scroll, [1, 1, 0, 0]) },
+      l3c: { value: v4(p.Layer3Center, [0, 0, 0, 0]) },
+      baseColor: { value: v4(p.BaseColor, [1, 1, 1, 1]) }, fxColor: { value: v4(p.FxColor, [0.6, 0.7, 1, 1]) },
+      layerAll: { value: null }, layerMask: { value: null }, hasAll: { value: 0 }, hasMask: { value: 0 },
+    },
+    vertexShader: BUILD_VS,
+    fragmentShader: FX3D_FS,
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
+  });
+  logDepth(mat);
+  const all = fx.textures.LayerAllMap, mask = fx.textures.LayerMaskMap;
+  if (all) void loadDds3D(all).then((t) => { mat.uniforms.layerAll!.value = t; mat.uniforms.hasAll!.value = 1; mat.uniformsNeedUpdate = true; }).catch(() => {});
+  if (mask) void loadDds(mask).then((t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; mat.uniforms.layerMask!.value = t; mat.uniforms.hasMask!.value = 1; mat.uniformsNeedUpdate = true; }).catch(() => {});
+  followClipData(mat, clipData, clip2);
+  return mat;
+}
 
 const BUILD_FS = `uniform vec4 clipData; uniform float radius; uniform float time;
 uniform vec4 fresnelFactors; uniform vec4 noiseFactors; uniform vec4 blueprintColor; uniform vec4 transitionColor;
@@ -265,6 +318,7 @@ const v4 = (a: number[] | undefined, d: number[]) => new THREE.Vector4(a?.[0] ??
 /** One overlay effect's material (null for a shader not drawn here), its clip uniforms set per draw from the object's. */
 function overlayMaterial(fx: SofOverlayFx, radius: number, pass: "opaque" | "transparent" | "additive"): THREE.ShaderMaterial | null {
   if (fx.shader === "fxbuildv5") return pass === "additive" ? buildMaterial(fx, radius) : null;
+  if (fx.shader === "fx3dv5") return pass === "additive" ? fx3dMaterial(fx) : null;
   if (pass === "additive") return null;
   const capper = fx.shader === "fxholecapperv5";
   if (!capper && fx.shader !== "fxtransitionv5") return null;
