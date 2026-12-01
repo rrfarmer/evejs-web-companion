@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const net = require("node:net");
 const { once } = require("node:events");
 const { GameClient } = require("../src/gameClient");
-const { frameSplitter, recordingSessionOptions } = require("../scripts/capture-game-frames");
+const { frameSplitter, replaySessionOptions } = require("../scripts/capture-game-frames");
 const fixture = require("./fixtures/gamePortFrames.json");
 
 const serverFrames = fixture.frames.filter((frame) => frame.from === "server").map((frame) => ({
@@ -65,7 +65,7 @@ function replay(socket) {
 
 test("over a socket, the client logs in, selects, binds and calls the bound object", { timeout: 10_000 }, async (context) => {
   const port = await listener(context, replay);
-  const client = new GameClient({ host: "127.0.0.1", port, sessionOptions: recordingSessionOptions() });
+  const client = new GameClient({ host: "127.0.0.1", port, sessionOptions: replaySessionOptions() });
   context.after(() => client.close());
 
   await client.login(fixture.accountName);

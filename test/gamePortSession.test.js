@@ -30,7 +30,7 @@ const { TYPE, buildPacket, clientAddress, nodeAddress, parsePacket, text, dictGe
 const { caseFold, cryptoHash, passwordHash } = require("../src/gamePort/placebo");
 const { monikerKeywordOrder } = require("../src/gamePort/py27");
 const { retailForm } = require("../src/gamePort/retailCalls");
-const { converse, recordingSessionOptions } = require("../scripts/capture-game-frames");
+const { converse, recordingSessionOptions, replaySessionOptions } = require("../scripts/capture-game-frames");
 const fixture = require("./fixtures/gamePortFrames.json");
 const oracle = require("./fixtures/py27Oracle.json");
 
@@ -125,7 +125,9 @@ function manualTime() {
 /** A session that has just finished the recorded login, and its transport. */
 async function loggedIn(context, options = {}) {
   const transport = replayTransport({ limit: LOGIN_CLIENT_FRAMES, ...options.replay });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions(), ...options.session });
+  // A session given an installed client is that client; otherwise it is the recording's.
+  const own = options.session?.clientRoot ? recordingSessionOptions() : replaySessionOptions();
+  const session = new GamePortSession({ transport, ...own, ...options.session });
   context.after(() => session.close());
   await session.login(fixture.accountName, "");
   return { session, transport };
@@ -182,7 +184,7 @@ test("a real frame survives decode, encode, decode", () => {
 
 test("replayed against the real server's half, the session sends its own half again byte for byte", { timeout: 10_000 }, async (context) => {
   const transport = replayTransport();
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   context.after(() => session.close());
   const notifications = [];
   const sessionChanges = [];
@@ -384,7 +386,7 @@ test("a login the server answers with the wrong challenge hash is abandoned", { 
       return marshalEncode([value[0], value[1], value[2], response]);
     },
   });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   await assert.rejects(session.login(fixture.accountName, ""), (error) => error instanceof GamePortError && error.code === "BAD_SERVER_SIGNATURE");
   assert.equal(transport.closed, true);
   assert.equal(session.closed, true);
@@ -486,6 +488,11 @@ test("a missing or unsupported installed build fails closed and an explicit prof
   assert.throws(() => new GamePortSession({ transport: {}, clientRoot: installedClient(context, 3396210), client }), { code: "CLIENT_PROFILE_MISMATCH" });
 });
 
+test("with no installed client, the session is the client of the SDE build eve.js serves (V24.02, 3724492)", () => {
+  const client = new GamePortSession({ transport: {}, clientRoot: null }).client;
+  assert.deepEqual([client.codename, client.version, client.build], ["V24.02", 24.02, 3724492]);
+});
+
 test("V24.02 refuses a newer build or a release change before authentication", { timeout: 5000 }, async context => {
   const clientRoot = installedClient(context, 3724492);
   for (const [build, code, sent] of [
@@ -516,7 +523,7 @@ test("a server of another build, release or region is refused before anything is
         return marshalEncode(tuple);
       },
     });
-    const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+    const session = new GamePortSession({ transport, ...replaySessionOptions() });
     await assert.rejects(session.login(fixture.accountName, ""), (error) => error.code === code, code);
     assert.equal(transport.sent.length, 0, `${code}: nothing was sent`);
     assert.equal(transport.closed, true);
@@ -687,7 +694,7 @@ test("a login the server refuses with a reason fails with that reason", { timeou
   const transport = replayTransport({
     rewrite: (frame) => (decoded(frame) === 2 ? transportClosed("LoginAuthFailed", "ACCOUNTBANNED") : frame.bytes),
   });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   await assert.rejects(session.login(fixture.accountName, ""), (error) => error.code === "TRANSPORT_CLOSED" && /ACCOUNTBANNED/.test(error.message));
   assert.equal(transport.closed, true);
 });

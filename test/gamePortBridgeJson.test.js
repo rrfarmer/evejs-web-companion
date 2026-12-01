@@ -16,7 +16,7 @@ const wire = require("../web/src/bridge/wire.ts");
 const { marshalDecodeExact } = require("../src/gameProtocol/marshal");
 const { GamePortSession } = require("../src/gamePort/session");
 const { longKeptToBridgeJson, notificationToBridgeJson, sessionChangeToBridgeJson, wireToBridgeJson } = require("../src/gamePort/bridgeJson");
-const { converse, recordingSessionOptions } = require("../scripts/capture-game-frames");
+const { converse, replaySessionOptions } = require("../scripts/capture-game-frames");
 const fixture = require("./fixtures/gamePortFrames.json");
 
 const serverFrames = fixture.frames.filter((frame) => frame.from === "server").map((frame) => ({ ...frame, bytes: Buffer.from(frame.hex, "hex") }));
@@ -34,7 +34,7 @@ async function replayed(context) {
   };
   Object.defineProperty(transport, "onFrame", { get: () => handler, set: (value) => { handler = value; setImmediate(flush); } });
   transport.send = (payload) => { transport.sent.push(payload); setImmediate(flush); };
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   context.after(() => session.close());
   const notifications = [];
   const sessionChanges = [];
