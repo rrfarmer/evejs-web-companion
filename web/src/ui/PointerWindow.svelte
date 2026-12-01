@@ -5,6 +5,7 @@
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { onShortcutsChanged, shortcutOf } from "../play/shortcutKeys.ts";
+  import { hideLabelShortcutTooltip, showLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
   import { dragUiPointer, STATION_POINTERS, UI_POINTER_COMMAND, UI_POINTER_DRAG_TYPE, visiblePointerTarget, type UiPointerTarget } from "../play/uiPointer.ts";
   import { AGENCY_POINTERS, MAP_FILTER_POINTERS, SELECTED_ITEM_POINTERS, SKILL_PLAN_POINTERS, dragUiPointerLinks, droppedUiPointerLinks, INTERFACE_POINTERS, NEOCOM_POINTERS, resolveUiPointer, STATION_POINTER_LINK_LABEL, UI_POINTER_BY_NAME as targetByName, UI_POINTER_TARGETS as targets } from "../play/uiPointerCatalog.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -25,6 +26,7 @@
     addGroup: "UI/HelpPointers/Wnd/AddGroup", deleteGroup: "UI/HelpPointers/Wnd/DeleteGroup",
     folderName: "UI/Market/Marketbase/FolderName", typeFolderName: "UI/Market/Marketbase/TypeFolderName",
     ok: "UI/Common/Buttons/OK", cancel: "UI/Common/Buttons/Cancel",
+    aboutHint: "UI/Help/PointerWndText", shortcutHint: "UI/Help/PointerWndTextWithoutShortcut", commandName: "UI/Commands/CmdGetUiPointer",
   } as const;
   const words = $derived(store.words);
   const session = $derived(store.session);
@@ -34,6 +36,22 @@
     return template ? plainText(formatTemplate(template, values, { nameOf: () => null })) : fallback;
   }
   const pointerIcon = clientTexture("res:/UI/Texture/Classes/HelpPointer/highlightElement.png");
+  // MoreInfoIcon (infoIcon.py): moreIcon.png, 16 px, its hint at once (GetTooltipDelay 0) - PointerWndText beside the
+  // about line, PointerWndTextWithoutShortcut (cmdName: the command's name) beside the shortcut line
+  const moreIcon = clientTexture("res:/ui/Texture/Shared/moreIcon.png");
+  function moreInfo(el: HTMLElement, text: string): void { showLabelShortcutTooltip(el, text, "", [], "top", "wrap"); }
+  /**
+   * pointerToolUtil._GetSortedEntries: each group a ListGroup (id ('uiPointerGroups', header)) whose open state the
+   * client keeps and which starts closed; forced open where it holds the selected entry (forceOpen), and the only group
+   * of the list opened (GetScrollList: a list of one).
+   */
+  const groupStateKey = $derived(`evejs.user.${$session.accountID ?? "local"}.pointerWindowGroups`);
+  let openGroups = $state.raw<Readonly<Record<string, boolean>>>({});
+  function rememberGroup(id: string, open: boolean): void {
+    if ((openGroups[id] ?? false) === open) return;
+    openGroups = { ...openGroups, [id]: open };
+    try { localStorage.setItem(groupStateKey, JSON.stringify(openGroups)); } catch { /* preferences are optional */ }
+  }
   type FavoriteGroup = { readonly id: number; readonly name: string; readonly entries: readonly string[] };
   const menu = new ContextMenu();
   let panel: HTMLDivElement;
@@ -100,6 +118,10 @@
         }
         favoriteGroups = [...restored.values()];
       }
+    } catch { /* preferences are optional */ }
+    try {
+      const kept = JSON.parse(localStorage.getItem(groupStateKey) ?? "{}");
+      if (kept && typeof kept === "object") openGroups = Object.fromEntries(Object.entries(kept).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
     } catch { /* preferences are optional */ }
     flow.requestWords([...Object.values(paths), STATION_POINTER_LINK_LABEL]);
     filter.focus();
@@ -274,8 +296,12 @@
 
 <svelte:window onpointermove={trackHover} onkeydown={chooseHovered} />
 <div class="pointer-window" bind:this={panel}>
-  <p>{label("about", "Use pointers to find controls on your screen.")}</p>
-  <p>{label("shortcut", "UI Pointer shortcut: {shortcut}", { shortcut: overlayShortcut || label("notSet", "Shortcut not set") })}</p>
+  <p class="with-info"><img class="more-info" src={moreIcon} alt="" data-pointer-info="about"
+      onmouseenter={(event) => moreInfo(event.currentTarget, label("aboutHint", "Pointers show you where controls are."))} onmouseleave={hideLabelShortcutTooltip} />
+    <span>{label("about", "Use pointers to find controls on your screen.")}</span></p>
+  <p class="with-info"><img class="more-info" src={moreIcon} alt="" data-pointer-info="shortcut"
+      onmouseenter={(event) => moreInfo(event.currentTarget, label("shortcutHint", "Set a shortcut for the UI pointer.", { cmdName: label("commandName", "Get UI Pointer") }))} onmouseleave={hideLabelShortcutTooltip} />
+    <span>{label("shortcut", "UI Pointer shortcut: {shortcut}", { shortcut: overlayShortcut || label("notSet", "Shortcut not set") })}</span></p>
   <label><input type="checkbox" bind:checked={showFrames} onchange={save} /> {label("highlights", "Show Highlights")}</label>
   {#if showFrames}<p class="hint">{label("highlightHint", "Hold Ctrl over a highlighted control to select it.")}</p>{/if}
   <input class="filter" type="search" maxlength="64" bind:this={filter} bind:value={query} aria-label={label("filter", "Filter")} placeholder={label("filter", "Filter")} />
@@ -303,7 +329,9 @@
         </details>
       {/if}
       {#each groups as group (group.id)}
-        <details open>
+        {@const forced = group.entries.some((target) => target.name === selected) || (groups.length === 1 && !showFavorites)}
+        <details data-pointer-group={group.id} open={forced || (openGroups[group.id] ?? false)}
+          ontoggle={(event) => { if (!forced) rememberGroup(group.id, event.currentTarget.open); }}>
           <summary>{group.label}</summary>
           {#each group.entries as target (target.name)}
             {@render pointerRow(target)}
@@ -343,6 +371,9 @@
 <style>
   .pointer-window { display: grid; gap: 0.4rem; }
   p { margin: 0; }
+  .with-info { display: flex; align-items: flex-start; gap: 12px; }
+  .with-info span { opacity: 0.75; }
+  .more-info { flex: none; width: 16px; height: 16px; }
   .hint { color: var(--color-text-muted); }
   .filter { justify-self: end; width: min(100%, 200px); }
   summary { cursor: pointer; padding: 0.25rem; font-weight: 600; }
