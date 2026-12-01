@@ -56,11 +56,12 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14426b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14430'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
         sid = long(match.group(0))
+        onlined = str(slash.SlashCmd('/upwell state %d shield_vulnerable' % sid))
         slash.SlashCmd('/tr me %d' % sid)
         if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None and views.GetView('hangar').activeHangarModel is not None, tries=900, ms=50):
             return {'fixtureError': 'No hangar model'}
@@ -90,6 +91,26 @@ def measure():
                         objects=kids)
         res['observers'] = safe(lambda: [(str(getattr(o, 'name', '')), type(o).__name__, str(getattr(getattr(o, 'observer', None), 'name', None)), vec(getattr(o, 'position', None) or getattr(o, 'translation', None))) for o in hm.observers])
         res['audioEmitters'] = safe(lambda: [(str(e.name), type(e).__name__) for e in sm.GetService('audio').GetActiveEmitters()][:40]) if hasattr(sm.GetService('audio'), 'GetActiveEmitters') else 'no GetActiveEmitters'
+        res['onlined'] = onlined
+        def machine_states(o):
+            out = []
+            for c in (getattr(o, 'controllers', None) or []):
+                for m in (getattr(c, 'stateMachines', None) or []):
+                    cur = getattr(m, 'currentState', None)
+                    out.append((str(c.name), str(m.name), str(getattr(cur, 'name', cur))))
+            return out
+        def all_states(o, path, out, depth=0):
+            st = safe(lambda: machine_states(o))
+            if st and not isinstance(st, str):
+                out.append((path, st, safe(lambda: dict((str(c.name) + '.' + str(v.name), vec(v.value)) for c in (o.controllers or []) for v in c.variables if str(v.name) in ('operatingState', 'upkeepState')))))
+            if depth < 6:
+                for k in (getattr(o, 'objects', None) or []):
+                    all_states(k, path + '/' + str(getattr(k, 'name', '?')), out, depth + 1)
+                for k in (getattr(o, 'effectChildren', None) or []):
+                    all_states(k, path + '/' + str(getattr(k, 'name', '?')), out, depth + 1)
+            return out
+        res['hullStates'] = safe(lambda: machine_states(hm))
+        res['states'] = safe(lambda: all_states(hm, '', []))
         res['childDetail'] = [safe(lambda c=c: tree(c, 0)) for c in list(hm.effectChildren) if getattr(c, 'name', '') != 'layouts']
         return res
     except Exception:
