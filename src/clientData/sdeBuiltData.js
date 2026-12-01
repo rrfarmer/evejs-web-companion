@@ -51,6 +51,7 @@ function typeRow(row) {
     mass: or(row.mass, 0),
     capacity: or(row.capacity, 0),
     volume: or(row.volume, 0),
+    packagedVolume: or(row.packagedVolume, null),
     radius: or(row.radius, 1),
     portionSize: or(row.portionSize, 0),
     published: flag(row.published),
