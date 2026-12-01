@@ -61,16 +61,45 @@
    * at the right (disabled with NoReprocessableItems as its hint until there is output; reprocessing at once) beside the
    * total ISK cost in red. The quote follows every change of the input.
    */
+  const inputRows = $derived(candidates.filter((item) => selectedHere.includes(item.itemID)));
   const words = $derived(store.words);
   const WORDS = ["UI/Reprocessing/ReprocessingWindow/InputMaterials", "UI/Reprocessing/ReprocessingWindow/PredictedOutputResults",
     "UI/Reprocessing/ReprocessingWindow/DropHereToReprocess", "UI/Reprocessing/ReprocessingWindow/ReprocessButton",
     "UI/Reprocessing/ReprocessingWindow/NoReprocessableItems", "UI/Common/Buttons/Cancel", "UI/Generic/RemoveItem", "UI/Inventory/NumItems",
-    "UI/Commands/ShowInfo"];
+    "UI/Commands/ShowInfo", "UI/Inventory/EstIskPrice", "UI/Reprocessing/ReprocessingWindow/TotalVolume"];
+  /**
+   * The input in groups by category (GetCategoryGrouper), the output by group (GetGroupGrouper), each a header (24 high,
+   * black at 0.5, its name); ReprocessingContainer's summary at the bottom right: the input's EstIskPrice and NumItems,
+   * the output's TotalVolume, EstIskPrice and NumItems (UpdateSummaryLabels).
+   */
+  function groupsBy<T extends { typeID: number }>(rows: readonly T[], kind: "typeCategory" | "typeGroup"): { name: string; rows: T[] }[] {
+    const byName = new Map<string, T[]>();
+    for (const row of rows) {
+      const key = resolvedName($names.resolved, kind, row.typeID, "");
+      byName.set(key, [...(byName.get(key) ?? []), row]);
+    }
+    return [...byName].sort(([a], [b]) => a.localeCompare(b)).map(([groupName, groupRows]) => ({ name: groupName, rows: groupRows }));
+  }
+  let prices = $state.raw<ReadonlyMap<number, number | null> | null>(null);
+  let volumes = $state.raw<ReadonlyMap<number, number | null>>(new Map());
+  $effect(() => {
+    const types = [...new Set([...inputRows.map((item) => item.typeID), ...output.map(([typeID]) => typeID)])];
+    if (!types.length) return;
+    flow.requestNames(types.flatMap((id) => [{ kind: "typeCategory" as const, id }, { kind: "typeGroup" as const, id }]));
+    if (prices === null) void flow.cfgAveragePrices().then((read) => { prices = read; }).catch(() => {});
+    const wanted = output.map(([typeID]) => typeID).filter((id) => !volumes.has(id));
+    if (wanted.length) void Promise.all(wanted.map(async (id) => [id, await flow.typePackagedVolume(id).catch(() => null)] as const))
+      .then((pairs) => { volumes = new Map([...volumes, ...pairs]); });
+  });
+  const priceOf = (typeID: number) => prices?.get(typeID) ?? 0;
+  const inputPrice = $derived(inputRows.reduce((sum, item) => sum + priceOf(item.typeID) * item.quantity, 0));
+  const outputPrice = $derived(output.reduce((sum, [typeID, quantity]) => sum + priceOf(typeID) * quantity, 0));
+  const outputVolume = $derived(output.reduce((sum, [typeID, quantity]) => sum + (volumes.get(typeID) ?? 0) * quantity, 0));
+  const estIsk = (amount: number) => word("UI/Inventory/EstIskPrice", `${isk(Math.round(amount))} Est. price`, { iskString: isk(Math.round(amount)) });
   function word(label: string, fallback: string, args: Record<string, string | number> = {}): string {
     const template = $words.templates[label];
     return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) || fallback : fallback;
   }
-  const inputRows = $derived(candidates.filter((item) => selectedHere.includes(item.itemID)));
   const itemMenu = new ContextMenu();
   function openItemMenu(event: MouseEvent, item: { itemID: number; typeID: number }): void {
     event.preventDefault();
@@ -177,31 +206,47 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="plant-pane" ondragover={overInput} ondrop={addInput} data-reprocess-input>
       <h3>{word("UI/Reprocessing/ReprocessingWindow/InputMaterials", "Input Materials")}</h3>
-      {#each inputRows as item (item.itemID)}
-        {@const batch = quotes.find(row => row.itemID === item.itemID)}
-        <div class="material input" role="group" data-reprocess-item={item.itemID} oncontextmenu={(event) => openItemMenu(event, item)}>
-          <TypeIcon typeID={item.typeID} name={name(item.typeID)} size="sm" />
-          <span>{name(item.typeID)} <small>{item.location}</small>
-            {#if batch?.leftOvers}<small>{batch.leftOvers.toLocaleString()} left over</small>{/if}
-          </span>
-          <span>{item.quantity.toLocaleString()}</span>
-        </div>
+      {#each groupsBy(inputRows, "typeCategory") as group (group.name)}
+        <div class="group-head" data-reprocess-group={group.name}>{group.name}</div>
+        {#each group.rows as item (item.itemID)}
+          {@const batch = quotes.find(row => row.itemID === item.itemID)}
+          <div class="material input" role="group" data-reprocess-item={item.itemID} oncontextmenu={(event) => openItemMenu(event, item)}>
+            <TypeIcon typeID={item.typeID} name={name(item.typeID)} size="sm" />
+            <span>{name(item.typeID)} <small>{item.location}</small>
+              {#if batch?.leftOvers}<small>{batch.leftOvers.toLocaleString()} left over</small>{/if}
+            </span>
+            <span>{item.quantity.toLocaleString()}</span>
+          </div>
+        {/each}
       {:else}
         <p class="hint" data-reprocess-hint>{busy ? "" : word("UI/Reprocessing/ReprocessingWindow/DropHereToReprocess", "Drop items here to reprocess them")}</p>
       {/each}
+      <div class="summary" data-reprocess-input-summary>
+        <span>{estIsk(inputPrice)}</span>
+        <span>{word("UI/Inventory/NumItems", `${inputRows.length} items`, { numItems: inputRows.length, numFilteredTxt: "" })}</span>
+      </div>
     </div>
     <div class="plant-pane">
       <h3>{word("UI/Reprocessing/ReprocessingWindow/PredictedOutputResults", "Predicted Output Results")}</h3>
-      {#each output as [typeID, quantity] (typeID)}
-        <div class="material output">
-          <TypeIcon {typeID} name={name(typeID)} size="sm" />
-          <span>{name(typeID)}</span>
-          <span>{quantity.toLocaleString()}</span>
-        </div>
+      {#each groupsBy(output.map(([typeID, quantity]) => ({ typeID, quantity })), "typeGroup") as group (group.name)}
+        <div class="group-head" data-reprocess-output-group={group.name}>{group.name}</div>
+        {#each group.rows as row (row.typeID)}
+          <div class="material output">
+            <TypeIcon typeID={row.typeID} name={name(row.typeID)} size="sm" />
+            <span>{name(row.typeID)}</span>
+            <span>{row.quantity.toLocaleString()}</span>
+          </div>
+        {/each}
       {:else}
         <p>{hasQuote ? "The refinery quoted no output." : "Select materials to see their yield."}</p>
       {/each}
-      {#if output.length}<p class="summary" data-reprocess-summary>{word("UI/Inventory/NumItems", `${output.length} items`, { numItems: output.length, numFilteredTxt: "" })}</p>{/if}
+      {#if output.length}
+        <div class="summary" data-reprocess-summary>
+          <span>{word("UI/Inventory/NumItems", `${output.length} items`, { numItems: output.length, numFilteredTxt: "" })}</span>
+          <span>{estIsk(outputPrice)}</span>
+          <span>{word("UI/Reprocessing/ReprocessingWindow/TotalVolume", `${outputVolume.toFixed(2)} m3`, { volume: outputVolume.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</span>
+        </div>
+      {/if}
     </div>
   </div>
   {#if error || (quoteRequested && $mining.quotesError) || result}
@@ -230,5 +275,6 @@
   .plant-actions .cost { color: rgb(255, 75, 75); }
   .material.input { grid-template-columns: auto minmax(0, 1fr) auto; }
   .hint { opacity: .6; text-align: center; margin-top: 40%; }
-  .summary { opacity: .8; }
+  .summary { display: flex; flex-direction: column; align-items: flex-end; padding: 4px 5px; opacity: .85; }
+  .group-head { height: 24px; line-height: 24px; padding-left: 6px; background: rgb(0 0 0 / .5); }
 </style>
