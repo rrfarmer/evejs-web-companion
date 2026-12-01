@@ -37,6 +37,8 @@
   const fill = (label: string, fallback: string, values: Record<string, unknown> = {}) =>
     plainText(formatTemplate($words.templates[label] ?? fallback, values as never, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
   const corpName = $derived(resolvedName($names.resolved, "owner", corporationID, ""));
+  // the corporation's name, asked for here (a caller need not have asked for it as an owner)
+  $effect(() => { flow.requestNames([{ kind: "owner", id: corporationID }]); });
   const playerLogo = $derived(corporationID >= 1_000_000 && corporationID < 2_000_000 ? null : ($corpLogos[String(corporationID)] ?? null));
   const npcLogo = $derived($ownerLogos?.corporations[String(corporationID)] ?? null);
   const friendlyFire = $derived.by(() => {

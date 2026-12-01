@@ -15,6 +15,10 @@
   import { doubleClickOwner } from "./ownerDoubleClick.ts";
   import { showInfo } from "./showInfo.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import CorpLogo from "./CorpLogo.svelte";
+  import CorporationApply from "./CorporationApply.svelte";
+  import type { MembershipApplicationStart } from "../app/flow.ts";
+  import { isNpcCorporation } from "../bridge/ownerInfo.ts";
   import StationOfficeActions from "./StationOfficeActions.svelte";
   import StationPanel from "./StationPanel.svelte";
 
@@ -186,6 +190,50 @@
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id));
   const availableOfficesLabel = "UI/Station/Lobby/NumAvailableOffices";
   const officeInfoLabel = "UI/Station/Lobby/CorpShowInfoButton";
+  /**
+   * OfficeEntry (dockedUI/officeEntry.py): the corporation's 64 px logo (CorpColorBannerWithLogo) in an 84 wide column,
+   * its name (TextHeader, 40 high), the Show Info icon at the right (CorpShowInfoButton) and, for a player corporation
+   * not the pilot's own, ApplyToJoin - ViewApplication where an application to it is active (corp.GetActiveApplication)
+   * - base_corporation.ApplyForMembership; OfficesPanel sorts them by name under the NumAvailableOffices header.
+   */
+  const OFFICE_APPLY = "UI/Corporations/CorporationWindow/Alliances/Rankings/ApplyToJoin";
+  const OFFICE_VIEW_APPLICATION = "UI/Corporations/CorpApplications/ViewApplication";
+  // svelte-ignore state_referenced_locally
+  const corpLogos = session.flow.corpLogos;
+  // svelte-ignore state_referenced_locally
+  const corpLogoLibrary = session.flow.corpLogoLibrary;
+  // svelte-ignore state_referenced_locally
+  const ownerLogos = session.flow.ownerLogos;
+  // svelte-ignore state_referenced_locally
+  const applicationsChanged = session.flow.corporationApplicationsChanged;
+  function officeLogo(id: number) {
+    const l = $corpLogos[String(id)] ?? null;
+    if (l && l.shapes.some((s) => s !== null)) return { kind: "corp" as const, l };
+    const t = $ownerLogos?.corporations[String(id)];
+    return { kind: "img" as const, url: t ? clientTexture(t) : null };
+  }
+  let activeApplications = $state.raw<ReadonlySet<number>>(new Set());
+  $effect(() => {
+    if (tab !== "offices" || !officeIDs.length) return;
+    void $applicationsChanged;
+    session.flow.requestCorpLogos(officeIDs);
+    session.flow.requestWords([OFFICE_APPLY, OFFICE_VIEW_APPLICATION]);
+    void session.flow.corporationApplications()
+      .then((apps) => { activeApplications = new Set(apps.filter((a) => [6, 0, 8].includes(a.status)).map((a) => a.corporationID)); })
+      .catch(() => {});
+  });
+  const canApplyTo = (id: number) => !isNpcCorporation(id) && id !== $station?.online?.corporationID;
+  let applying = $state<{ corporationID: number; form: Extract<MembershipApplicationStart, { kind: "form" }> } | null>(null);
+  let asking = false;
+  async function applyTo(corporationID: number) {
+    if (asking) return;
+    asking = true;
+    try {
+      const start = await session.flow.applyForMembership(corporationID);
+      if (start.kind === "form") applying = { corporationID, form: start };
+      else if (start.kind === "active") { session.flow.corporationApplicationsExpanded(start.applicationID); session.flow.requestCorporationApplications(); }
+    } catch { /* the refusal is its own dialog */ } finally { asking = false; }
+  }
 
   // the names on show, asked for as they come
   $effect(() => {
@@ -310,10 +358,19 @@
     {:else}
       {#if $station?.offices?.freeOffices != null}
         {@const numOffices = $station.offices.freeOffices}
-        <div class="dim free">{plainText(formatTemplate(word(availableOfficesLabel), { numOffices }, { nameOf: name })) || `${numOffices} offices free`}</div>
+        <div class="lobby-section" data-office-header>{plainText(formatTemplate(word(availableOfficesLabel), { numOffices }, { nameOf: name })) || `${numOffices} offices free`}</div>
       {/if}
       {#each officeRows as office (office.id)}
-        <div class="lobby-row"><span class="who">{office.name}</span>
+        {@const logo = officeLogo(office.id)}
+        {@const applied = activeApplications.has(office.id)}
+        <div class="office-row" data-office-row={office.id}>
+          <span class="office-logo">{#if logo.kind === "corp" && $corpLogoLibrary}<CorpLogo library={$corpLogoLibrary} logo={logo.l} name={office.name} />
+            {:else if logo.kind === "img"}<OwnerPicture name={office.name} urls={logo.url ? [logo.url] : []} size={64} />{/if}</span>
+          <span class="office-main"><span class="office-name who">{office.name}</span>
+            {#if canApplyTo(office.id)}
+              <button type="button" class="office-apply" data-office-apply={office.id} onclick={() => void applyTo(office.id)}>
+                {plainText(word(applied ? OFFICE_VIEW_APPLICATION : OFFICE_APPLY)) || (applied ? "View Application" : "Apply to Join")}</button>
+            {/if}</span>
           <button type="button" class="office-info" title={plainText(word(officeInfoLabel)) || "Show Info"}
             aria-label={`Show Info for ${office.name}`} onclick={() => showInfo({ kind: "corporation", corporationID: office.id })}>ⓘ</button>
         </div>
@@ -322,6 +379,8 @@
   {/if}
 </div>
 {#if tab === "offices"}<StationOfficeActions store={session.store} flow={session.flow} />{/if}
+{#if applying}<CorporationApply store={session.store} flow={session.flow} corporationID={applying.corporationID} form={applying.form}
+  onClose={() => (applying = null)} />{/if}
 {/if}
 
 <style>
@@ -351,6 +410,13 @@
     color: #d7dad6; text-align: left; font: inherit; min-height: 0; }
   .lobby-row.agent { cursor: pointer; min-height: 40px; }
   .lobby-section { padding: 4px 6px; font-weight: 600; background: rgba(255, 255, 255, 0.06); }
+  .office-row { display: flex; align-items: flex-start; padding-top: 6px; min-height: 70px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+  .office-logo { flex: none; width: 84px; height: 64px; display: flex; align-items: center; justify-content: center; }
+  .office-main { flex: 1; min-width: 0; display: grid; align-content: start; padding: 4px 0 4px 6px; }
+  .office-name { display: block; line-height: 40px; height: 40px; font-size: 15px; }
+  .office-apply { justify-self: start; min-width: 80px; margin-top: -6px; padding: 3px 8px; color: inherit; font: inherit; cursor: pointer;
+    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.20); }
+  .office-row .office-info { flex: none; width: 16px; margin: 5px 0 0 5px; padding: 0; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; }
   .guest-row:hover { background: rgba(255, 255, 255, 0.07); }
