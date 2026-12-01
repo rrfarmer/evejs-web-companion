@@ -6297,7 +6297,7 @@
   /* BaseFramedContainer.openInventoryBtn: TOPRIGHT at 1, 1 of the box (its frame drawn inside it; the page's 1 px border
      is outside the padding box), 21 x 21, its 16 px Search_icon. */
   .fly-windows :global(.ind-cv-box .ind-box-open) { position: absolute; top: 0; right: 0; width: 21px; height: 21px; min-height: 0; padding: 0; border: 0; background: none;
-    display: flex; align-items: center; justify-content: center; opacity: 0.6; cursor: pointer; }
+    display: flex; align-items: center; justify-content: center; opacity: 0.6; cursor: pointer; z-index: 2; }
   .fly-windows :global(.ind-cv-box .ind-box-open:hover) { opacity: 1; }
   .fly-windows :global(.ind-cv-box .name) { display: block; margin-top: 3px; font-size: 11px; max-width: 237px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .fly-windows :global(.ind-cv-box .combo) { display: block; margin-top: 3px; height: 20px; line-height: 20px; font-size: 11px; padding: 0 6px;
