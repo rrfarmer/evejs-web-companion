@@ -133,6 +133,10 @@ export class HangarView {
   /** The active ship's item, and each ship's dock in the loaded hangar (a Dock's dockedShipItemID), kept across boards. */
   private activeItemID: number | null = null;
   private readonly dockOf = new Map<number, THREE.Object3D>();
+  /** The active ship's dock was the one it already stood in (_FindPLayerShipInADock found it). */
+  private dockKept = false;
+  /** The hangar whose ships were laid into its docks (populateDocksWithInventoryShips, once per load). */
+  private populatedHangar: string | null = null;
   private dockOfHangar: string | null = null;
   /** The item the player dock was chosen for: until the newly boarded ship is placed, the docks wait. */
   private playerDockItem: number | null = null;
@@ -399,14 +403,16 @@ export class HangarView {
     // (BaseSpaceCamera.IsPointWithinViewAngle) and the two docks' camera exits are over 1000 m apart, the new ship's
     // multi-effect is set as a docking (materialize 1, _previousState 1, delay 0, docked 0) and it flies in; otherwise it
     // materializes there (_ReplaceShipInDock: materializeDelay 2.75, _previousState 0)
-    const switchDocking = !first && !!flightFrom && !!hangar && !!dock && (() => {
+    // (a ship already standing in its dock - one the hangar placed there, PlaceShip's found-dock branch - is only flown to
+    // by the camera: no docking, no materialization)
+    const switchDocking = !first && !!flightFrom && !!hangar && !!dock && !this.dockKept && (() => {
       const look = flightFrom.at.clone().sub(flightFrom.eye).normalize();
       const to = dock.getWorldPosition(new THREE.Vector3()).sub(flightFrom.eye).normalize();
       const outOfView = look.angleTo(to) > THREE.MathUtils.degToRad(75);
       const a = dockFlightPoints(hangar, flightFrom.dock), b = dockFlightPoints(hangar, dock);
       return outOfView && !!a && !!b && a.cameraExit.distanceToSquared(b.cameraExit) > 1e6;
     })();
-    const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !switchDocking;
+    const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !this.dockKept && !switchDocking;
     if ((first || switchDocking || switchMaterialize) && dock) {
       const placed = model;
       void DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize).then((motion) => {
@@ -471,6 +477,7 @@ export class HangarView {
     if (!own.length) return modularDock(hangar, kind);
     const id = this.activeItemID;
     const kept = id !== null ? this.dockOf.get(id) : undefined;
+    this.dockKept = !!kept && own.includes(kept);
     if (kept && own.includes(kept)) return kept;
     // the docks of the hangar's other ships (a ship gone from the hangar holds none)
     const present = new Set(this.dockedWanted.map((s) => s.itemID));
@@ -517,7 +524,11 @@ export class HangarView {
       const size = upwellDockKind(ship.groupID);
       if (kept && !used.has(kept) && size !== "capital" && docks[size].includes(kept)) { used.add(kept); placed.push({ ship, dock: kept }); }
     }
-    for (const size of ["small", "medium"] as const) {
+    // the others in free docks of their size - once, as the hangar loads (hangarView's REPLACE on load:
+    // populateDocksWithInventoryShips); a hull that comes into the hangar after stands in no dock until boarded
+    const populate = this.populatedHangar !== this.loadedHangar && ships.length > 0;
+    if (populate) this.populatedHangar = this.loadedHangar;
+    for (const size of populate ? (["small", "medium"] as const) : ([] as const)) {
       for (const ship of ships.filter((s) => upwellDockKind(s.groupID) === size && !placed.some((p) => p.ship === s))) {
         const open = docks[size].filter((d) => !used.has(d));
         if (!open.length) break;
