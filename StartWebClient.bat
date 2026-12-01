@@ -1,9 +1,9 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 title EvEJS Web Client
 
-rem Day-to-day start. Run SetupWebClient.bat once first -- it records how you
-rem chose to run the client, and this reuses that choice.
+rem Day-to-day start. Run SetupWebClient.bat once first to save the run mode
+rem and optional EVE Online installation for this launcher.
 rem
 rem   StartWebClient.bat          start it
 rem   StartWebClient.bat stop     stop it

@@ -1,15 +1,14 @@
 "use strict";
 
-// ── The client's built tables that CCP's SDE also has, for a BFF with no install ──
+// ── The client's built tables that CCP's SDE also has ──
 //
 // The page's own dogma and its Show Info windows go by the client's static data
 // (GET /api/client-data/dogma-types), which clientBuiltData.js reads from the
 // install's fsdbinary files with the client's own loaders. CCP's SDE has the
 // same rows for those tables, of the same build (config.js SDE_BUILD, 3724492),
-// in its JSONL. A BFF with no install answers them from it here, in the shapes
-// the client's loaders give them, so the route answers as it does with one
-// (docs/native-layer-optional-plan.md, phase 2). With an install the client's
-// own tables are read and this is not used.
+// in its JSONL. When a client table is unavailable, the BFF reads it here in
+// the same shape. A mounted install can still provide resources such as the
+// system belt catalogue while Dogma uses the SDE.
 //
 // Only the tables the dogma-types route reads, and of a row only what it reads;
 // any other table is null, as clientBuiltData answers one it cannot read. Where
