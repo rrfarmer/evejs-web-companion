@@ -50,7 +50,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexMediumDock14398'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexMediumDock14399b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -67,13 +67,17 @@ def measure():
         slash.SlashCmd('/tr me %d' % sid)
         if not wait_for(lambda: session.structureid == sid and views.IsPrimaryViewActive('hangar'), tries=600):
             return {'fixtureError': 'No second docked hangar', 'given': given}
+        found = wait_for(lambda: views.GetView('hangar').shipBehaviour.playerDock is not None and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900, ms=50)
         view = views.GetView('hangar')
-        wait_for(lambda: any(getattr(d, 'dockMultiEffect', None) is not None for d in view.shipBehaviour.bigDocks), tries=600)
-        blue.synchro.SleepWallclock(20000)
-        behaviour = view.shipBehaviour
-        return dict(given=given, shipType=view.GetActiveShipTypeID(),
-                    bigDocks=[dock_row(d) for d in behaviour.bigDocks],
-                    playerDock=dock_row(behaviour.playerDock) if behaviour.playerDock is not None else None)
+        snaps = []
+        start = blue.os.GetWallclockTime()
+        for _ in xrange(18):
+            behaviour = view.shipBehaviour
+            snaps.append(dict(ms=(blue.os.GetWallclockTime() - start) / 10000,
+                              bigDocks=safe(lambda: [dock_row(d) for d in behaviour.bigDocks if getattr(d, 'dockMultiEffect', None) is not None or getattr(d, 'dockedShipItemID', 0)]),
+                              smallWithME=safe(lambda: len([d for d in behaviour.smallDocks if getattr(d, 'dockMultiEffect', None) is not None]))))
+            blue.synchro.SleepWallclock(1000)
+        return dict(given=given, found=found, shipType=view.GetActiveShipTypeID(), snaps=snaps)
     except Exception:
         import traceback
         return {'fixtureError': traceback.format_exc()}
