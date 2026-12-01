@@ -3871,7 +3871,9 @@
         {/each}
       </div>
       {#if startingBlueprint}
-        <span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>
+        <!-- The errors' tooltip (SubmitButton.LoadTooltipPanel) over the button only while the job has errors: then the
+             button is disabled and takes no pointer; else the button itself takes the pointer (its click and sounds). -->
+        {#if jobErrors.length > 0 && !viewJob}<span class="ind-js-submit-hover" role="group" data-job-submit onmouseenter={openSubmitTip} onmouseleave={() => (submitTip = null)}></span>{/if}
         {#if submitTip && jobErrors.length}
           <div class="ind-summary-tip ind-submit-tip" role="tooltip" use:portal style:top={`${submitTip.top}px`} style:left={`${submitTip.left}px`} data-job-errors-tip>
             {#each jobErrors as [label, own, args] (label)}<p class="ind-error-row" data-job-error={label}>{summaryWord(label, args ?? {}, own)}</p>{/each}
@@ -3879,11 +3881,13 @@
         {/if}
         {#if viewJob}
         <button type="button" class="ind-js-submit" class:ready={viewJob.status === "ready"} data-job-state={viewJob.status} style={`--job: ${viewColor}`} disabled={busy}
-          onclick={pressJobButton}>{viewJob.status === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
+          onmouseenter={(event) => { if (!event.currentTarget.disabled) void playUiEvent("ui_button_soft1_play"); }}
+          onclick={() => { void playUiEvent("ui_button_soft4_play"); pressJobButton(); }}>{viewJob.status === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
         {:else}
         <button type="button" class="ind-js-submit" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
           title={typePreview || efficiencyOpen ? previewModeHint : confirming ? "" : "Waiting for the job's preview"}
-          onclick={confirmInstall}>{industryWord("UI/Industry/Start") || "Start"}</button>
+          onmouseenter={(event) => { if (!event.currentTarget.disabled) void playUiEvent("ui_button_soft1_play"); }}
+          onclick={() => { void playUiEvent("ui_button_soft4_play"); confirmInstall(); }}>{industryWord("UI/Industry/Start") || "Start"}</button>
         {/if}
       {/if}
     </div>
