@@ -3642,6 +3642,8 @@ export interface AppFlow {
   sendMutualWarInvite(ownerID: number): Promise<boolean>;
   /** A client UserError a window raises for itself (CannotSelectMorePlaystyles ...), put up as its dialog. */
   sayDialog(dialog: string, values: JsonValue | null, fallback: string, fallbackType?: RemoteDialogFallbackType): void;
+  /** prompt_player_fsd_dialog with YESNO / OKCANCEL: the client's question by its name (its kept answer where suppressed); true for Yes / OK. */
+  askDialog(dialog: string, values: JsonValue | null, fallback: string, answers?: "yesno" | "okcancel", prompt?: { readonly defaultAnswer?: "yes" | "no" | "ok" | "cancel"; readonly suppressAnswer?: "yes" | "ok" }): Promise<boolean>;
   /** RecruitmentEntry's recruiters: corpRecProxy.GetRecruiters(adID), their names primed. */
   recruitmentAdRecruiters(adID: number): Promise<readonly number[]>;
   /** GetRecruitementEntryDataList's friendly fire: the corporation's aggression settings (the corp service's
@@ -44254,6 +44256,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationApplicationReview,
     insertCorporationApplication,
     sayDialog: (dialog: string, values: JsonValue | null, fallback: string) => sayDialog(dialog, values, fallback),
+    askDialog: (dialog, values, fallback, answers = "yesno", prompt = {}) => askDialog(dialog, values, fallback, answers, prompt as never),
     corporationBulletins,
     openCorporationMemberDetails,
     memberDetailsPanel,

@@ -5,7 +5,7 @@
   import { INSURANCE_PACKAGES, insuranceTerms, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { nameKey, resolvedName } from "../store/names.ts";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
   import TypeIcon from "./TypeIcon.svelte";
@@ -37,7 +37,38 @@
   const words = store.words;
   const WORDS = ["UI/Common/Type", "UI/Common/DateWords/FromDate", "UI/Common/DateWords/ToDate", "UI/Insurance/InsuranceWindow/Level",
     "UI/Insurance/InsuranceWindow/Name", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Insurance/InsuranceWindow/Commands/CancelInsurance",
-    "UI/Insurance/InsuranceWindow/NothingToInsure", "UI/Commands/ShowInfo", ...INSURANCE_PACKAGES.map((p) => `UI/Insurance/QuoteWindow/${p}`)];
+    "UI/Insurance/InsuranceWindow/NothingToInsure", "UI/Commands/ShowInfo", ...INSURANCE_PACKAGES.map((p) => `UI/Insurance/QuoteWindow/${p}`),
+    "UI/Insurance/QuoteWindow/Title", "UI/Insurance/QuoteWindow/SelectInsuranceLevel", "UI/Insurance/QuoteWindow/Line", "UI/Common/Cost",
+    "UI/Insurance/QuoteWindow/EstimatedPayout", "UI/Insurance/QuoteWindow/CurrentLevel", "UI/Common/Buttons/Cancel"];
+  /**
+   * InsuranceSvc.Insure: InsAskAcceptTerms (YES/NO, suppressible with Yes), then InsuranceTermsWindow (base_insurance.py
+   * 433 to 560): the ship's 64 px icon beside its type's name, its own name and, where it has the pilot's contract,
+   * CurrentLevel; SelectInsuranceLevel; a radio per quote (UI/Insurance/QuoteWindow/Line: the level's name, Cost, the
+   * premium, EstimatedPayout and the payout), the 0.5 one (Basic) chosen; Insure (default) buying at once, and Cancel.
+   * InsureFromBtn with nothing selected says SelectShipToInsure; Cancel Insurance asks InsAskUnInsure first.
+   */
+  async function startInsure(ship: StationInsuranceShip | undefined): Promise<void> {
+    if (busy) return;
+    if (!ship) { flow.sayDialog("SelectShipToInsure", null, "Select a ship to insure."); return; }
+    pick(ship.itemID);
+    if (!await flow.askDialog("InsAskAcceptTerms", null, "Do you accept the terms and conditions of this insurance?", "yesno", { suppressAnswer: "yes" })) return;
+    tier = "Basic";
+    action = "buy";
+  }
+  async function askCancel(ship: StationInsuranceShip): Promise<void> {
+    if (busy || !ship.contract) return;
+    pick(ship.itemID);
+    if (!await flow.askDialog("InsAskUnInsure", null, "Are you sure you want to cancel the insurance on this ship? The premium is not refunded.", "yesno")) return;
+    action = "cancel";
+    confirmed = true;
+    finish();
+  }
+  function quoteLine(option: InsurancePackage, premium: number, payout: number): string {
+    const template = $words.templates["UI/Insurance/QuoteWindow/Line"];
+    const args = { name: word(`UI/Insurance/QuoteWindow/${option}`, option), cost: word("UI/Common/Cost", "Cost"), amount: isk(premium),
+      payout: word("UI/Insurance/QuoteWindow/EstimatedPayout", "Estimated Payout"), price: isk(payout) };
+    return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") })) : `${args.name} - ${args.cost}: ${args.amount} - ${args.payout}: ${args.price}`;
+  }
   const word = (label: string, fallback: string) => plainText($words.templates[label] ?? "") || fallback;
   const levelOf = (fraction: number) => { const p = packageOf(fraction); return word(`UI/Insurance/QuoteWindow/${p}`, p); };
   /** FmtDate(..., 'ls'): the date and the hours and minutes, as the client writes them. */
@@ -58,7 +89,7 @@
     const entries: (ContextEntry | null)[] = [];
     if (ship.contract) {
       entries.push({ label: word("UI/Insurance/InsuranceWindow/Commands/CancelInsurance", "Cancel Insurance"),
-        run: () => { pick(ship.itemID); action = "cancel"; confirmed = true; } }, null);
+        run: () => void askCancel(ship) }, null);
     }
     entries.push({ label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "ship", itemID: ship.itemID, typeID: ship.typeID }) });
     rowMenu.open(event.clientX, event.clientY, entries);
@@ -119,7 +150,7 @@
     <tbody>
       {#each ships as ship (ship.itemID)}
         <tr class:sel={selected === ship.itemID} data-insurance-row={ship.itemID} oncontextmenu={(event) => openRowMenu(event, ship)}
-          ondblclick={() => { if (!busy) { pick(ship.itemID); action = "buy"; } }}>
+          ondblclick={() => void startInsure(ship)}>
           <td>
             <button type="button" class="hull" aria-pressed={selected === ship.itemID} disabled={busy} onclick={() => pick(ship.itemID)}>
               <TypeIcon typeID={ship.typeID} name={name(ship.typeID)} size="sm" />
@@ -136,36 +167,35 @@
   </table>
   {#if !ships.length && !busy && !error}<p>{word("UI/Insurance/InsuranceWindow/NothingToInsure", "You have nothing to insure.")}</p>{/if}
   {#if error || status}<p role="status">{error || status}</p>{/if}
-  {#if chosen && action === "buy" && !confirmed}
-    <fieldset disabled={busy}>
-      <legend>Insurance Terms · {name(chosen.typeID)}</legend>
-      <div class="terms-heading"><span>Package</span><span>Cost</span><span>Estimated payout</span></div>
+  {#if chosen && action === "buy"}
+    <fieldset class="terms-window" disabled={busy} data-insurance-terms>
+      <legend>{word("UI/Insurance/QuoteWindow/Title", "Insurance Quote")}</legend>
+      <div class="terms-top">
+        <TypeIcon typeID={chosen.typeID} name={name(chosen.typeID)} size="lg" />
+        <div class="terms-ship">
+          <span>{name(chosen.typeID)}</span>
+          {#if shipName(chosen.itemID)}<span>{shipName(chosen.itemID)}</span>{/if}
+          {#if chosen.contract}<span data-insurance-current>{word("UI/Insurance/QuoteWindow/CurrentLevel", "Current level") + ": " + levelOf(chosen.contract.fraction)}</span>{/if}
+        </div>
+      </div>
+      <h3 class="terms-caption">{word("UI/Insurance/QuoteWindow/SelectInsuranceLevel", "Select Insurance Level")}</h3>
       {#each INSURANCE_PACKAGES as option (option)}
         {@const details = insuranceTerms(chosen.insuredValue, option)!}
-        <label class="terms">
-          <span><input type="radio" name="insurance-package" value={option} bind:group={tier} /> {option}</span>
-          <span>{isk(details.premium)}</span>
-          <span>{isk(details.payout)}</span>
+        <label class="terms" data-insurance-quote={option}>
+          <input type="radio" name="insurance-package" value={option} bind:group={tier} />
+          <span>{quoteLine(option, details.premium, details.payout)}</span>
         </label>
       {/each}
+      <div class="actions">
+        <button type="button" class="default" disabled={busy || !terms} onclick={() => { confirmed = true; finish(); }}>{word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure")}</button>
+        <button type="button" onclick={() => (action = null)}>{word("UI/Common/Buttons/Cancel", "Cancel")}</button>
+      </div>
     </fieldset>
+  {:else}
+    <div class="actions">
+      <button type="button" disabled={busy} onclick={() => void startInsure(chosen)}>{word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure")}</button>
+    </div>
   {/if}
-  {#if chosen && confirmed}
-    <p>{action === "cancel"
-      ? `Cancel coverage on ${name(chosen.typeID)}? The premium is not refunded.`
-      : `${chosen.contract ? "Replace existing coverage with" : "Buy"} ${tier} insurance for ${name(chosen.typeID)} for ${isk(terms!.premium)}?`}</p>
-  {/if}
-  <div class="actions">
-    {#if confirmed}
-      <button type="button" disabled={busy} onclick={finish}>Confirm</button>
-      <button type="button" onclick={() => (confirmed = false)}>Back</button>
-    {:else if action === "buy"}
-      <button type="button" disabled={busy || !terms} onclick={() => (confirmed = true)}>Review Purchase</button>
-      <button type="button" onclick={() => (action = null)}>Cancel</button>
-    {:else}
-      <button type="button" disabled={busy || !chosen} onclick={() => (action = "buy")}>{word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure")}</button>
-    {/if}
-  </div>
 </div>
 
 <style>
@@ -175,8 +205,10 @@
   .hull { display: flex; align-items: center; gap: 6px; text-align: left; }
   .hull[aria-pressed="true"] { outline: 1px solid var(--theme-focus, #58a7bf); }
   fieldset { margin: 12px 0 0; border: 1px solid rgb(255 255 255 / .2); }
-  .terms, .terms-heading { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px 0; font-size: 12px; }
-  .terms-heading { font-weight: 600; }
+  .terms { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 12px; }
+  .terms-top { display: flex; gap: 6px; margin: 2px 2px 6px; }
+  .terms-ship { display: flex; flex-direction: column; padding: 0 6px; }
+  .terms-caption { margin: 0 0 4px; font-size: 14px; font-weight: normal; }
   .actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; margin-top: 12px; }
   /* The Insure button centred below the scroll, 16 down. */
   .actions:has(> button:only-child) { justify-content: center; margin-top: 16px; }
