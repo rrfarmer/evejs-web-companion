@@ -400,6 +400,8 @@ export type CommandSupportView = {
 };
 export interface MiningCycle {
   droneIDs?(): readonly number[];
+  /** Outstanding native shutdowns shared with physical settlement. */
+  readonly moduleShutdowns?: Set<number>;
   getFreightStatus?(): FreightStatus | null;
   tick: RawMinerNative["mineCycle"];
   stop(): Promise<void>;
@@ -2098,6 +2100,8 @@ function makeGroup(
       expectedDrones: [
         ...new Set([...(e.cycle?.droneIDs?.() ?? []), ...(e.defender?.droneIDs?.() ?? [])]),
       ],
+      attemptedShutdowns:
+        e.selfUnload && e.member.role === "MINER" ? e.cycle?.moduleShutdowns : undefined,
       beltRecovery: beltRelocation?.oldBeltID
         ? {
             characterID: e.member.characterID,
@@ -3864,7 +3868,11 @@ function makeGroup(
           return;
         }
         const queuedDefenderCall = e.member.role === "DEFENDER" && bridgeCallQueueTimeout(error);
-        if (queuedDefenderCall)
+        const pendingSelfUnloadShutdown =
+          e.member.role === "MINER" &&
+          e.selfUnload &&
+          (error as { code?: string } | null)?.code === "MCC_MODULE_SHUTDOWN_PENDING";
+        if (queuedDefenderCall || pendingSelfUnloadShutdown)
           error = new FleetObservationUnavailable(message(error), { cause: error });
         if (error instanceof FleetObservationUnavailable) {
           try {

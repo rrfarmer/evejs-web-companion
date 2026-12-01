@@ -538,6 +538,7 @@ export async function createFleetMiningCycle(
   let timingOreBaseline: number | undefined;
   const activating = new Map<number, string>(),
     shuttingDown = new Set<number>();
+  const selfUnloadingMiner = setup.haulMode === "SELF_UNLOAD" && member.role === "MINER";
   const lockRequests = new Map<number, number>(),
     refusedModules = new Map<number, number>(),
     refusedTargets = new Map<number, number>();
@@ -610,7 +611,11 @@ export async function createFleetMiningCycle(
           { moduleID: laser.itemID },
           `mining-effect:${laser.itemID}`,
         );
-      if (!state.activeTargets.length) shuttingDown.delete(laser.itemID);
+      if (
+        !state.activeTargets.length &&
+        (!selfUnloadingMiner || state.effects.every((effect) => effect.effectID === 16))
+      )
+        shuttingDown.delete(laser.itemID);
       const prior = activating.get(laser.itemID);
       if (prior && (state.activeTargets.length || BigInt(state.wallclockFiletime) > BigInt(prior)))
         activating.delete(laser.itemID);
@@ -717,8 +722,7 @@ export async function createFleetMiningCycle(
       }
     if (!locked) throw new FleetObservationUnavailable("Native mining locks are unreadable.");
     const present = new Set(rocks.map(({ rock }) => rock.itemID));
-    for (const requests of [lockRequests, refusedTargets])
-      for (const id of requests.keys()) if (!present.has(id)) requests.delete(id);
+    for (const id of lockRequests.keys()) if (!present.has(id)) lockRequests.delete(id);
     const used = new Set(
       observed.flatMap(({ running, state }) =>
         running
@@ -777,7 +781,9 @@ export async function createFleetMiningCycle(
           current();
           if (refusal(error)) {
             lockRequests.delete(id);
-            refusedTargets.set(id, now + 5000);
+            // AddTarget's TARGET_NOT_FOUND can precede the ballpark removal.
+            // Bypass that stale ball until its removal is visible on the held grid.
+            refusedTargets.set(id, targetGoneRefusal(error) ? Infinity : now + 5000);
           } else
             injected?.reportDrones?.(
               "Checking target lock",
@@ -1061,6 +1067,7 @@ export async function createFleetMiningCycle(
 
   return {
     droneIDs: () => droneFlight?.launchedIDs ?? [],
+    moduleShutdowns: shuttingDown,
     getFreightStatus: () =>
       freightStatus
         ? structuredClone({
@@ -1167,7 +1174,7 @@ export async function createFleetMiningCycle(
         belt && member.role === "MINER" && setup.haulMode !== "SELF_UNLOAD";
       const threat = droneFlight?.observeThreat(space) ?? null;
       const priorRock =
-        family === "ore" && droneRock
+        family === "ore" && droneRock && refusedTargets.get(droneRock.itemID) !== Infinity
           ? (space.entities.find(
               (r) => r.itemID === droneRock?.itemID && r.typeID === droneRock.typeID,
             ) ?? null)
@@ -1182,6 +1189,10 @@ export async function createFleetMiningCycle(
             })
           ).filter((r) => r.remainingQuantity !== 0)
         : null;
+      if (beltRocks && refusedTargets.size) {
+        const present = new Set(beltRocks.map((rock) => rock.itemID));
+        for (const id of refusedTargets.keys()) if (!present.has(id)) refusedTargets.delete(id);
+      }
       const depleted = beltRocks !== null && emptyBelt(initialScene, beltRocks);
       if (depleted && setup.haulMode !== "SELF_UNLOAD") return "depleted" as const;
       const fit = belt ? [] : await modules(),
@@ -1211,7 +1222,9 @@ export async function createFleetMiningCycle(
         return "blocked" as const;
       }
       const onGrid = beltRocks ?? (await rocksAt(space).catch(observationUnavailable));
-      const rocks = onGrid.filter((r) => belt || !state.retired.includes(r.itemID));
+      const rocks = onGrid.filter((r) =>
+        belt ? refusedTargets.get(r.itemID) !== Infinity : !state.retired.includes(r.itemID),
+      );
       const holdTypes = currentHold.rows.map((r) => r.typeID);
       const rockTypes = rocks.map((r) => r.miningYieldTypeID ?? r.typeID).filter(valid);
       const dropThreshold = compression

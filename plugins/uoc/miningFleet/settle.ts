@@ -12,17 +12,123 @@ import {
 import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import type { PilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import type { FleetSetup } from "./runtime.ts";
+import type { Member } from "./operation.ts";
 import { assertFleetDroneDeparture, fleetDronesInSpace, recallFleetDrones } from "./droneRecall.ts";
 import type { BeltDroneRecovery } from "./droneBayOverflow.ts";
-import { fleetReadFailed } from "./stopSignal.ts";
+import { FleetObservationUnavailable, fleetReadFailed } from "./stopSignal.ts";
+import { decodeModuleObservation } from "../shared/moduleObservation.ts";
+
 export type FleetSettlementOptions = {
   expectedDrones?: readonly number[];
   report?: (message: string) => void;
   parkAfterRecallFailure?: () => Promise<void>;
   verifyRetainedModules?: () => Promise<void>;
+  attemptedShutdowns?: Set<number>;
   beltRecovery?: BeltDroneRecovery;
 };
-import { decodeModuleObservation } from "../shared/moduleObservation.ts";
+
+export type InactiveProof = {
+  source: "native-fitted-modules";
+  characterID: number;
+  shipID: number;
+  observedAt: number;
+  modules: { moduleID: number; typeID: number; flagID: number }[];
+};
+const positive = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+
+export async function nativeQuiescence(
+  run: PluginRunContext,
+  session: PilotSession,
+  member: Member,
+  current: () => void,
+  attemptedShutdowns?: Set<number>,
+) {
+  const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
+  current();
+  const fit = await loadFitting(options);
+  current();
+  if (fit.activeShipID !== null && fit.activeShipID !== member.shipID)
+    throw Error("Native fitted modules are unavailable.");
+  for (const code of Object.values(fit.errors))
+    if (code !== null && !(fit.activeShipID === null && code === "NO_ACTIVE_SHIP"))
+      fleetReadFailed(Object.assign(Error("Native fitted modules are unavailable."), { code }));
+  if (fit.activeShipID === null)
+    throw new FleetObservationUnavailable("Native module fitting is temporarily unreadable.");
+  const raw = fit.slots as { type?: unknown; items?: unknown[] } | null;
+  if (!raw || raw.type !== "list" || !Array.isArray(raw.items))
+    throw Error("Native fitted module list is unreadable.");
+  const ids: number[] = [];
+  for (const value of raw.items) {
+    const item = value as any,
+      row = item?.type === "packedrow" ? item.fields : item;
+    if (!row || ![7, 8].includes(Number(row.categoryID)))
+      throw Error("Fitted item category is unknown.");
+    if (Number(row.categoryID) === 7) {
+      if (!positive(row.itemID) || ids.includes(row.itemID))
+        throw Error("Fitted module identity is unknown.");
+      ids.push(row.itemID);
+    }
+  }
+  const slots = buildSlots(fit.slots, fit.shipInfo, fit.online),
+    modules = slots.flatMap((s) => (s.module ? [s.module.itemID] : []));
+  if (ids.length !== modules.length || ids.some((id) => !modules.includes(id)))
+    throw Error("Fitted module projection is incomplete.");
+  const checked: InactiveProof["modules"] = [];
+  for (const slot of slots) {
+    if (!slot.module) continue;
+    const flagID = slotFlagOf(slot.family, slot.index);
+    if (!flagID) throw Error("Fitted module flag is unavailable.");
+    const { itemID: moduleID, typeID } = slot.module,
+      identity = { moduleID, typeID, ownerID: run.characterID, shipID: member.shipID, flagID };
+    const effects = async () => {
+      current();
+      const raw = await session.flow.flying.bridgeAsk("dogmaIM", "ItemGetInfo", [moduleID]).catch(fleetReadFailed);
+      current();
+      return decodeModuleObservation(raw, identity).effects.filter(
+        (effect) => effect.effectID !== 16,
+      );
+    };
+    let active = await effects(),
+      refusal = "";
+    if (active.length === 1 && attemptedShutdowns && !attemptedShutdowns.has(moduleID)) {
+      const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
+      current();
+      if (
+        !flight.inSpace ||
+        flight.docked ||
+        flight.shipID !== member.shipID ||
+        (flight.transition && flight.transition.phase !== "ready")
+      )
+        throw Error("The original ship's flight changed before module shutdown.");
+      attemptedShutdowns.add(moduleID);
+      try {
+        await session.flow.flying.switchModuleOff(moduleID, { typeID });
+      } catch (error) {
+        current();
+        refusal = " Shutdown response: " + (error instanceof Error ? error.message : String(error));
+      }
+      active = await effects();
+    }
+    if (active.length)
+      throw Object.assign(
+        Error(
+          `A fitted module remains active. Module ${moduleID}, effects ${active.map((e) => e.effectID).join(", ")}.` +
+            refusal,
+        ),
+        { code: attemptedShutdowns?.has(moduleID) ? "MCC_MODULE_SHUTDOWN_PENDING" : undefined },
+      );
+    checked.push({ moduleID, typeID, flagID });
+  }
+  return {
+    source: "native-fitted-modules" as const,
+    characterID: run.characterID,
+    shipID: member.shipID,
+    observedAt: Date.now(),
+    modules: checked,
+  };
+}
+
 /** Strict no-active-module/no-drones proof for the raw slice; unsafe flights pause for native recovery. */
 export async function settleFleetMember(
   run: PluginRunContext,
@@ -34,9 +140,18 @@ export async function settleFleetMember(
     member = setup.members?.find((m) => m.characterID === run.characterID);
   if (!member) throw Error("Fleet pilot is outside the operation roster.");
   const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
+  const attemptedShutdowns = droneOptions?.attemptedShutdowns;
   current();
   const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
   current();
+  if (
+    attemptedShutdowns &&
+    (flight.shipID === null ||
+      (flight.shipID === member.shipID &&
+        ((flight.inSpace && flight.solarSystemID === null) ||
+          (flight.transition && flight.transition.phase !== "ready"))))
+  )
+    throw new FleetObservationUnavailable("The held ship's flight is not ready for settlement.");
   const retained = droneOptions?.verifyRetainedModules;
   const observation =
     retained && flight.inSpace ? await session.flow.flying.readObservation().catch(fleetReadFailed) : null;
@@ -44,6 +159,13 @@ export async function settleFleetMember(
   current();
   const out = fleetDronesInSpace(drones.inSpace);
   const controlled = out?.some((row) => row.controlled);
+  if (
+    attemptedShutdowns &&
+    flight.shipID === member.shipID &&
+    (drones.activeShipID === null ||
+      (drones.activeShipID === member.shipID && (drones.inSpace === null || drones.bay === null)))
+  )
+    throw new FleetObservationUnavailable("The held ship's drone state is temporarily unreadable.");
   if (
     flight.shipID !== member.shipID ||
     drones.activeShipID !== member.shipID ||
@@ -120,70 +242,28 @@ export async function settleFleetMember(
     const space = decodeSpaceSnapshot((await getSpaceSnapshot(options).catch(fleetReadFailed)).space);
     current();
     if (
+      attemptedShutdowns &&
+      (space.stateValid === false ||
+        !space.inSpace ||
+        space.shipID === null ||
+        space.solarSystemID === null ||
+        !space.ship)
+    )
+      throw new FleetObservationUnavailable("The held ship's module state is temporarily unreadable.");
+    if (
       space.stateValid === false ||
       space.shipID !== member.shipID ||
       space.ship?.itemID !== member.shipID ||
-      (space.ship.characterID != null && space.ship.characterID !== run.characterID)
+      (space.ship.characterID != null && space.ship.characterID !== run.characterID) ||
+      (attemptedShutdowns && space.solarSystemID !== flight.solarSystemID)
     )
       throw Error("Native module shutdown is unknown; settlement is required.");
-    if (Array.isArray(space.ship.activeModuleIDs)) {
-      if (space.ship.activeModuleIDs.length)
-        throw Error("Native module shutdown is unknown; settlement is required.");
-    } else {
-      const fit = await loadFitting(options).catch(fleetReadFailed);
-      current();
-      if (fit.activeShipID !== member.shipID || Object.values(fit.errors).some((x) => x !== null))
-        throw Error("Native module fitting is unknown.");
-      const raw = fit.slots as { type?: unknown; items?: unknown[] } | null;
-      if (!raw || raw.type !== "list" || !Array.isArray(raw.items))
-        throw Error("Native fitted module list is unreadable.");
-      const rawModules: number[] = [];
-      for (const entry of raw.items) {
-        const e = entry as {
-          type?: unknown;
-          fields?: unknown;
-          categoryID?: unknown;
-          itemID?: unknown;
-        };
-        const row = (e?.type === "packedrow" ? e.fields : e) as {
-          categoryID?: unknown;
-          itemID?: unknown;
-        } | null;
-        if (!row || ![7, 8].includes(Number(row.categoryID)))
-          throw Error("A fitted item category is unknown.");
-        if (row.categoryID === 7) {
-          if (
-            typeof row.itemID !== "number" ||
-            !Number.isSafeInteger(row.itemID) ||
-            row.itemID <= 0 ||
-            rawModules.includes(row.itemID)
-          )
-            throw Error("A fitted module identity is unknown.");
-          rawModules.push(row.itemID);
-        }
-      }
-      const slots = buildSlots(fit.slots, fit.shipInfo, fit.online),
-        modules = slots.flatMap((s) => (s.module ? [s.module.itemID] : []));
-      if (modules.length !== rawModules.length || rawModules.some((id) => !modules.includes(id)))
-        throw Error("The native fitting projection omitted a module.");
-      for (const slot of slots) {
-        if (!slot.module) continue;
-        const flagID = slotFlagOf(slot.family, slot.index);
-        if (!flagID) throw Error("A fitted module slot is unknown.");
-        const module = slot.module,
-          raw = await session.flow.flying.bridgeAsk("dogmaIM", "ItemGetInfo", [module.itemID]).catch(fleetReadFailed);
-        current();
-        const observed = decodeModuleObservation(raw, {
-          moduleID: module.itemID,
-          typeID: module.typeID,
-          ownerID: run.characterID,
-          shipID: member.shipID,
-          flagID,
-        });
-        if (observed.effects.some((effect) => effect.effectID !== 16))
-          throw Error("A native fitted module remains active; settlement is required.");
-      }
-    }
+    const active = space.ship.activeModuleIDs;
+    // A projected active list can lag the exact effects after a cycle ends.
+    if (!active || (attemptedShutdowns && (active.length || attemptedShutdowns.size)))
+      await nativeQuiescence(run, session, member, current, attemptedShutdowns).catch(fleetReadFailed);
+    else if (active.length)
+      throw Error("Native module shutdown is unknown; settlement is required.");
   } else if (!flight.docked || (flight.stationID ?? flight.structureID) === null)
     throw Error("The pilot's physical location is unknown.");
   if (parkAfterRecall) {
@@ -203,5 +283,6 @@ export async function settleFleetMember(
     )
       throw Error("The held ship's docking or controlled-drone disposition is still unknown.");
   }
+  attemptedShutdowns?.clear();
   return { modulesInactive: true, dronesSafe: true, observedAt: Date.now() };
 }

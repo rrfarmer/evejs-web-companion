@@ -2,13 +2,7 @@ import type { BackendPilotObservation } from "../shared/backendScope.ts";
 import { recoverCollectedConversion } from "./finishConversion.ts";
 import type { BackendRun, PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import { createPilotSession, type PilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
-import {
-  buildSlots,
-  slotFlagOf,
-  loadFitting,
-  decodeFlightStatus,
-  getFlightStatus,
-} from "../../../web/src/plugin-api/flying.ts";
+import { decodeFlightStatus, getFlightStatus } from "../../../web/src/plugin-api/flying.ts";
 import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 import {
   createOperation,
@@ -24,7 +18,7 @@ import { UnconfirmedHaulerUnload } from "./dockedRawDeposit.ts";
 import { HAULER_OWN_DEPOSIT_PREFIX, createNativeHauler } from "./nativeHauler.ts";
 import { createRawMembers } from "./memberLoops.ts";
 import { fleetHaulDocumentKey, type FleetSetup } from "./runtime.ts";
-import { settleFleetMember } from "./settle.ts";
+import { nativeQuiescence, settleFleetMember, type InactiveProof } from "./settle.ts";
 import { iceCycleTiming, observedOreCycleSettled } from "./miningCycle.ts";
 import { validSavedSiteClassification } from "./siteSelection.ts";
 import { targetKey } from "./targetBoard.ts";
@@ -108,13 +102,6 @@ export interface FleetFinishDependencies {
     document: SynchronousStore,
   ) => Promise<DeliveryEvidence>;
 }
-type InactiveProof = {
-  source: "native-fitted-modules";
-  characterID: number;
-  shipID: number;
-  observedAt: number;
-  modules: { moduleID: number; typeID: number; flagID: number }[];
-};
 type Input = { operationID: string; operationRunID: string };
 const positive = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n > 0;
@@ -186,93 +173,6 @@ function closeCycle(
     recoveredClose: { source: "native-finish", finishBotID, closedAt: Date.now() },
   });
 }
-async function nativeQuiescence(
-  run: PluginRunContext,
-  session: PilotSession,
-  member: Member,
-  current: () => void,
-  attemptedShutdowns?: Set<number>,
-) {
-  const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
-  current();
-  const fit = await loadFitting(options);
-  current();
-  if (fit.activeShipID !== member.shipID || Object.values(fit.errors).some((x) => x !== null))
-    throw Error("Native fitted modules are unavailable.");
-  const raw = fit.slots as { type?: unknown; items?: unknown[] } | null;
-  if (!raw || raw.type !== "list" || !Array.isArray(raw.items))
-    throw Error("Native fitted module list is unreadable.");
-  const ids: number[] = [];
-  for (const value of raw.items) {
-    const item = value as any,
-      row = item?.type === "packedrow" ? item.fields : item;
-    if (!row || ![7, 8].includes(Number(row.categoryID)))
-      throw Error("Fitted item category is unknown.");
-    if (Number(row.categoryID) === 7) {
-      if (!positive(row.itemID) || ids.includes(row.itemID))
-        throw Error("Fitted module identity is unknown.");
-      ids.push(row.itemID);
-    }
-  }
-  const slots = buildSlots(fit.slots, fit.shipInfo, fit.online),
-    modules = slots.flatMap((s) => (s.module ? [s.module.itemID] : []));
-  if (ids.length !== modules.length || ids.some((id) => !modules.includes(id)))
-    throw Error("Fitted module projection is incomplete.");
-  const checked: InactiveProof["modules"] = [];
-  for (const slot of slots) {
-    if (!slot.module) continue;
-    const flagID = slotFlagOf(slot.family, slot.index);
-    if (!flagID) throw Error("Fitted module flag is unavailable.");
-    const { itemID: moduleID, typeID } = slot.module,
-      identity = { moduleID, typeID, ownerID: run.characterID, shipID: member.shipID, flagID };
-    const effects = async () => {
-      current();
-      const raw = await session.flow.flying.bridgeAsk("dogmaIM", "ItemGetInfo", [moduleID]).catch(fleetReadFailed);
-      current();
-      return decodeModuleObservation(raw, identity).effects.filter(
-        (effect) => effect.effectID !== 16,
-      );
-    };
-    let active = await effects(),
-      refusal = "";
-    if (active.length === 1 && attemptedShutdowns && !attemptedShutdowns.has(moduleID)) {
-      const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
-      current();
-      if (
-        !flight.inSpace ||
-        flight.docked ||
-        flight.shipID !== member.shipID ||
-        (flight.transition && flight.transition.phase !== "ready")
-      )
-        throw Error("The original ship's flight changed before module shutdown.");
-      attemptedShutdowns.add(moduleID);
-      try {
-        await session.flow.flying.switchModuleOff(moduleID, { typeID });
-      } catch (error) {
-        current();
-        refusal = " Shutdown response: " + (error instanceof Error ? error.message : String(error));
-      }
-      active = await effects();
-    }
-    if (active.length)
-      throw Object.assign(
-        Error(
-          `A fitted module remains active. Module ${moduleID}, effects ${active.map((e) => e.effectID).join(", ")}.` +
-            refusal,
-        ),
-        { code: attemptedShutdowns?.has(moduleID) ? "MCC_MODULE_SHUTDOWN_PENDING" : undefined },
-      );
-    checked.push({ moduleID, typeID, flagID });
-  }
-  return {
-    source: "native-fitted-modules" as const,
-    characterID: run.characterID,
-    shipID: member.shipID,
-    observedAt: Date.now(),
-    modules: checked,
-  };
-}
-
 /** Resolve the exact previously selected site or belt from existing receipts. */
 export function readRetainedFleetTarget(
   approved: FleetSetup,

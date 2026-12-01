@@ -15,6 +15,7 @@ import { createTravelAssist, type MiningTravelAssist } from "./travelAssist.ts";
 import { createPilotTiming, type MccTiming } from "./timing.ts";
 import { TransportQueueError } from "../../../web/src/app/transport.ts";
 import { FleetObservationUnavailable } from "./stopSignal.ts";
+import { officeList, corporationRow } from "./corporateOfficeFixture.ts";
 const setup = {
   operationID: "op",
   operationRunID: "epoch",
@@ -1380,6 +1381,7 @@ async function repeatingBelt(
     droneCap = 1,
     dronesEnabled = true,
     sceneEffects = false,
+    projectActiveModules = true,
   }: {
     rockIDs?: number[];
     droneTypes?: number[];
@@ -1396,6 +1398,7 @@ async function repeatingBelt(
     droneCap?: number;
     dronesEnabled?: boolean;
     sceneEffects?: boolean;
+    projectActiveModules?: boolean;
   } = {},
 ) {
   const shipID = characterID + 10;
@@ -1427,6 +1430,8 @@ async function repeatingBelt(
     waits = 0;
   let delayReturn = false,
     refuseEngage = false,
+    cancelledLock: number | null = null,
+    docked = false,
     rockOffset = 0,
     following: number | null = null;
   let hostileID = 90,
@@ -1458,6 +1463,7 @@ async function repeatingBelt(
     flagID: 134,
     quantity,
   });
+  const delivered: ReturnType<typeof oreRow>[] = [];
   function finishReturn(id: number) {
     const drone = out.get(id)!;
     out.delete(id);
@@ -1489,6 +1495,15 @@ async function repeatingBelt(
     shipReady: true,
     boundContextReady: true,
   };
+  const flight = () => ({
+    inSpace: !docked,
+    docked,
+    stationID: docked ? 600 : null,
+    shipID,
+    solarSystemID: 300,
+    shipMode: ship.mode,
+    transition,
+  });
   const fitted = (id: number) => ({
     itemID: id,
     typeID: 483,
@@ -1533,16 +1548,7 @@ async function repeatingBelt(
         break;
       }
       case "/api/bridge/flight/status":
-        body = {
-          flight: {
-            inSpace: true,
-            docked: false,
-            shipID,
-            solarSystemID: 300,
-            shipMode: ship.mode,
-            transition,
-          },
-        };
+        body = { flight: flight() };
         break;
       case "/api/bridge/space/snapshot":
         body = {
@@ -1553,7 +1559,7 @@ async function repeatingBelt(
             solarSystemID: 300,
             ship: {
               ...ship,
-              activeModuleIDs: [...active.keys()],
+              ...(projectActiveModules ? { activeModuleIDs: [...active.keys()] } : {}),
               ...(sceneEffects
                 ? {
                     activeModuleTargets: [...active],
@@ -1668,6 +1674,12 @@ async function repeatingBelt(
         if (targetsRead) await targetsRead;
         body = { targetIDs: [...locked] };
         break;
+      case "/api/map/resolve/600":
+        body = { kind: "station", stationID: 600, solarSystemID: 300 };
+        break;
+      case "/api/bridge/corp-offices":
+        body = officeList();
+        break;
       case "/api/bridge/drones":
         if (droneRead) await droneRead;
         body = {
@@ -1684,6 +1696,23 @@ async function repeatingBelt(
   };
   const f = {
     sessionGeneration: () => 1,
+    readFlightNow: async () => flight(),
+    autopilotProgress: () => ({ status: "arrived", remainingJumps: 0 }),
+    async dockStep(destinationID: number) {
+      assert.equal(destinationID, 600);
+      assert.equal(active.size, 0);
+      writes.push({ method: "Dock", args: [destinationID] });
+      docked = true;
+    },
+    async warpAsTheAutopilot(beltID: number) {
+      assert.equal(beltID, 99);
+      assert.equal(docked, false);
+      writes.push({ method: "Warp", args: [beltID] });
+      ship.position = position(0);
+    },
+    async switchModuleOff(id: number) {
+      writes.push({ method: "Deactivate", args: [id] });
+    },
     readFit: async () => true,
     resolveDroneControlRange: async () => 10000,
     resolveNamesNow: async () => {},
@@ -1699,7 +1728,12 @@ async function repeatingBelt(
       opts: { flag: number },
       containerID?: number,
     ) => {
+      if (service === "corpRegistry") return corporationRow(method, characterID, 77);
+      if (service === "officeManager")
+        return { list: [{ fields: { stationID: 600, officeID: 700 } }] };
+      if (method === "GetLayerDamageValuesByItems") return dict([]);
       if (service === "invbroker") {
+        if (containerID === 700) return list(delivered.map(row));
         if (args[0] === 87) {
           requests.push("drone-bay");
           if (droneRead) await droneRead;
@@ -1766,7 +1800,29 @@ async function repeatingBelt(
         return null;
       }
       writes.push({ method, args });
+      if (method === "Add") {
+        assert.ok(docked);
+        assert.equal(args[0], oreItemID);
+        delivered.push({ ...oreRow(), ownerID: 77, locationID: 700, flagID: 115 });
+        quantity = 0;
+        oreItemID++;
+        return null;
+      }
+      if (method === "Undock") {
+        assert.ok(docked);
+        docked = false;
+        ship.position = position(600_000);
+        active.clear();
+        locked.clear();
+        return null;
+      }
       if (method === "AddTarget") {
+        if (args[0] === cancelledLock)
+          throw Object.assign(Error("TargetingAttemptCancelled"), {
+            code: "CALL_REFUSED",
+            status: 409,
+            refusal: { key: "TargetingAttemptCancelled" },
+          });
         assert.ok(locked.size < Math.min(shipLimit, pilotLimit));
         locked.add(args[0]);
         return [true];
@@ -1859,6 +1915,13 @@ async function repeatingBelt(
     },
     flow: {
       requestOptions: () => ({}),
+      async startRoute(destinationID: number) {
+        assert.equal(destinationID, 600);
+        assert.equal(docked, false);
+        assert.equal(active.size, 0);
+        writes.push({ method: "Start route", args: [destinationID] });
+        return { started: true };
+      },
       setLivePush() {},
       flying: { ...f, isSessionClosing: () => false },
     },
@@ -1920,6 +1983,13 @@ async function repeatingBelt(
     out,
     reports,
     requests,
+    delivered,
+    cancelLock: (id: number) => {
+      cancelledLock = id;
+    },
+    advanceClock: (ms: number) => {
+      clock += ms;
+    },
     tick: async (jettisonReady?: boolean) => {
       const result = await controller.tick(belt, beltClaim, jettisonReady);
       await new Promise<void>((r) => setImmediate(r));
@@ -2153,6 +2223,229 @@ test("running laser effects on the held grid replace Dogma reads while an idle l
   );
   assert.equal(x.active.size, 2);
 });
+test("a cancelled belt lock selects another asteroid while the vanished one is still projected", async () => {
+  const x = await repeatingBelt(1, { dronesEnabled: false });
+  x.cancelLock(777);
+  assert.equal(await x.tick(), "blocked");
+  x.advanceClock(6000);
+  await x.tick();
+  await x.tick();
+  assert.deepEqual(
+    x.writes.filter((write) => write.method === "AddTarget").map((write) => write.args[0]),
+    [777, 778],
+  );
+  assert.deepEqual([...x.active], [[55, 778]]);
+});
+
+for (const projectActiveModules of [true, false])
+  test(
+    "self-unload waits for exact module shutdown with " +
+      (projectActiveModules ? "a projected active list" : "native ItemGetInfo fallback"),
+    async () => {
+      const x = await repeatingBelt(1, { projectActiveModules });
+      const attempts = new Set<number>();
+      const settle = () =>
+        settleFleetMember(x.context, x.session as any, () => {}, { attemptedShutdowns: attempts });
+      x.active.set(55, 777);
+      x.scene(false);
+      await assert.rejects(settle(), FleetObservationUnavailable);
+      assert.deepEqual(x.writes, []);
+      x.scene(true);
+      for (let replay = 0; replay < 2; replay++)
+        await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+      assert.deepEqual(x.writes, [{ method: "Deactivate", args: [55] }]);
+      x.completeLaserCycles();
+      assert.equal((await settle()).modulesInactive, true);
+      assert.equal(attempts.size, 0);
+      assert.equal(x.writes.length, 1);
+    },
+  );
+
+test("self-unload checks a stale active projection and refuses a different pilot's scene", async () => {
+  const x = await repeatingBelt(1);
+  let observedPilot = 1;
+  const settle = () =>
+    settleFleetMember(
+      {
+        ...x.context,
+        fetch: async (input: URL) => {
+          if (!String(input).endsWith("/space/snapshot")) return x.context.fetch(input);
+          const response = await x.context.fetch(input);
+          const body = await response.json();
+          body.space.ship.characterID = observedPilot;
+          body.space.ship.activeModuleIDs = [55];
+          return Response.json(body);
+        },
+      },
+      x.session as any,
+      () => {},
+      { attemptedShutdowns: new Set() },
+    );
+  assert.equal((await settle()).modulesInactive, true);
+  assert.ok(x.requests.includes("module:55"));
+  observedPilot = 2;
+  await assert.rejects(settle(), (error: Error) =>
+    !(error instanceof FleetObservationUnavailable) &&
+    /module shutdown is unknown/.test(error.message),
+  );
+  assert.deepEqual(x.writes, []);
+});
+
+test("consecutive self-unloads wait for settlement and resume mining on the same belt", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
+  const operationID = "self-unload-module-retry";
+  const pilots = await Promise.all(
+    [1, 2].map((characterID) =>
+      repeatingBelt(1, {
+        characterID,
+        operationID,
+        haulMode: "SELF_UNLOAD",
+        dronesEnabled: false,
+        projectActiveModules: process.env.EVEJS_NATIVE_CLIENT !== "off",
+      }),
+    ),
+  );
+  const miner = pilots[0]!,
+    peer = pilots[1]!;
+  const fleet: FleetSetup = {
+    ...miner.context.setup,
+    destinationID: 600,
+    corporationID: 77,
+    division: 1,
+    members: pilots.flatMap((pilot) => pilot.context.setup.members),
+  };
+  let blindSettlement = true,
+    lateEffect = true;
+  const runtime = createMiningFleetRuntime({
+    storage: memoryFleetDocuments(),
+    attach: async (run) => pilots[run.held.characterID - 1]!.session as any,
+    createCycle: async (run) => pilots[run.characterID - 1]!.cycle,
+    settle(run, session, current, options) {
+      if (run.characterID === 1 && miner.delivered.length === 1 && lateEffect) {
+        lateEffect = false;
+        miner.active.set(55, 777);
+      }
+      return settleFleetMember(
+        {
+          ...run,
+          fetch: async (input, init) => {
+            if (
+              blindSettlement &&
+              run.characterID === 1 &&
+              String(input).endsWith("/space/snapshot")
+            ) {
+              blindSettlement = false;
+              return Response.json({
+                ok: true,
+                space: {
+                  inSpace: true,
+                  shipID: 11,
+                  solarSystemID: 300,
+                  stateValid: false,
+                  ship: null,
+                },
+              });
+            }
+            return run.fetch(input, init);
+          },
+        },
+        session,
+        current,
+        options,
+      );
+    },
+  });
+  t.after(() => runtime.shutdown());
+  const group = runtime.getOrCreate(fleet);
+  assert.ok(group.op.reserve(1, belt));
+  assert.ok(group.op.activate(1));
+  for (const pilot of pilots) {
+    const member = fleet.members.find((m) => m.characterID === pilot.context.characterID)!;
+    const botID = "self-unload-" + member.characterID;
+    await group.add({
+      ...pilot.context,
+      setup: fleet,
+      botID,
+      held: { characterID: member.characterID },
+      report: (update: { phase: string; why: string }) => pilot.reports.push(update),
+      fetch: async (input: URL, init: RequestInit) => {
+        switch (input.pathname) {
+          case "/api/pilot-training/characters":
+            return Response.json({ ok: true, account: botID, characters: [member] });
+          case "/api/bots":
+            return Response.json({
+              ok: true,
+              bots: [{ ...member, botID, expiresAt: new Date(Date.now() + 600_000).toISOString() }],
+            });
+          default:
+            return pilot.context.fetch(input, init);
+        }
+      },
+    } as any, member);
+    // Both pilots were already admitted at the claimed belt before the test starts ticking.
+    group.entries.get(member.characterID)!.startupManaged = false;
+  }
+  const entry = group.entries.get(1)!;
+  const count = (method: string) => miner.writes.filter((write) => write.method === method).length;
+  const turn = async () => {
+    t.mock.timers.tick(1500);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const until = async (reached: () => boolean) => {
+    for (let turns = 0; turns < 16 && !reached(); turns++) await turn();
+    assert.ok(reached(), JSON.stringify(miner.reports.slice(-4)));
+  };
+  await until(() => miner.active.size === 1 && peer.active.size === 1);
+  for (const trip of [1, 2]) {
+    miner.ore(9000);
+    await until(() => count("Deactivate") === trip);
+    await turn();
+    assert.equal(miner.active.size, 1);
+    assert.equal(count("Start route"), trip - 1);
+    assert.equal(entry.selfUnload!.snapshot().pending, null);
+    miner.completeLaserCycles();
+    if (trip === 1) {
+      await until(() => miner.reports.some((report) => report.phase === "Retrying native observation"));
+      assert.equal(entry.failed, null);
+      assert.equal(count("Start route"), 0);
+      assert.equal(entry.selfUnload!.snapshot().pending, null);
+      const peerBefore = peer.requests.length;
+      await turn();
+      assert.ok(peer.requests.length > peerBefore);
+    } else {
+      await until(() =>
+        miner.reports.some((report) =>
+          report.phase === "Retrying native observation" &&
+          report.why.includes("A fitted module remains active"),
+        ),
+      );
+      assert.equal(entry.failed, null);
+      assert.equal(count("Start route"), 1);
+      await turn();
+      await turn();
+      await turn();
+      assert.equal(count("Deactivate"), 3, "the native shutdown already requested is not replayed");
+      miner.completeLaserCycles();
+    }
+    await until(() => miner.delivered.length === trip && miner.active.size === 1);
+    assert.equal(count("Deactivate"), trip === 1 ? 1 : 3);
+    assert.equal(count("Start route"), trip);
+    assert.equal(count("Dock"), trip);
+    assert.equal(count("Add"), trip);
+    assert.equal(count("Undock"), trip);
+    assert.equal(count("Warp"), trip);
+    assert.equal(entry.failed, null);
+    assert.equal(entry.observationFailures, 0);
+    assert.equal(group.op.snapshot().state, "ACTIVE");
+    assert.equal(peer.active.size, 1);
+  }
+  assert.deepEqual(entry.selfUnload!.snapshot().totals, {
+    trips: 2,
+    unitsByType: { "30": 18000 },
+    volumeM3: 1800,
+  });
+});
+
 test("self-unload uses the same hold panel to leave at 90 percent of the effective bay", async () => {
   const x = await repeatingBelt(2, { dronesEnabled: false, haulMode: "SELF_UNLOAD" });
   x.ore(8_999);
