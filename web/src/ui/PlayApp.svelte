@@ -127,6 +127,7 @@
   import ShipRestrictionsWindow from "./ShipRestrictionsWindow.svelte";
   import HackingWindow from "./HackingWindow.svelte";
   import PlayLobbyTabs from "./PlayLobbyTabs.svelte";
+  import CorpLogo from "./CorpLogo.svelte";
   import SystemMenu from "./SystemMenu.svelte";
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
@@ -878,6 +879,27 @@
   const viewingStructureExterior = $derived(dockedStructureID !== null && !controllingStructure && dockedView === "exterior");
   const dockedViewWords = $derived(session?.store.words);
   const dockedViewWord = (label: string, fallback: string) => plainText($dockedViewWords?.templates[label] ?? "") || fallback;
+  /**
+   * LobbyWnd.BuildTopSection / LoadOwnerInfo: the station owner's logo centred at the top - 128 where the client has an
+   * icon for the owner (CheckCorpID: CORP_ICONS) and no name under it; else 64 (GetLogoIcon: a player corporation's
+   * CorpIcon) with the owner's name centred at 18 under it. The undock button's label is UI/Neocom/UndockBtn.
+   */
+  const lobbyOwnerID = $derived($station?.station?.ownerID ?? null);
+  const lobbyNames = $derived(session?.store.names);
+  const lobbyOwnerLogos = $derived(session?.flow.ownerLogos);
+  const lobbyCorpLogos = $derived(session?.flow.corpLogos);
+  const lobbyCorpLogoLibrary = $derived(session?.flow.corpLogoLibrary);
+  const lobbyOwnerIcon = $derived(lobbyOwnerID === null ? null : $lobbyOwnerLogos?.corporations[String(lobbyOwnerID)] ?? null);
+  const lobbyOwnerCorpLogo = $derived(lobbyOwnerID === null ? null : $lobbyCorpLogos?.[String(lobbyOwnerID)] ?? null);
+  const lobbyOwnerName = $derived(lobbyOwnerID === null ? "" : resolvedName($lobbyNames?.resolved ?? {}, "owner", lobbyOwnerID, ""));
+  $effect(() => {
+    const s = session, id = lobbyOwnerID;
+    if (!s || id === null) return;
+    s.flow.loadOwnerLogos();
+    s.flow.requestNames([{ kind: "owner", id }]);
+    s.flow.requestWords(["UI/Neocom/UndockBtn"]);
+    if ($lobbyOwnerLogos && !$lobbyOwnerLogos.corporations[String(id)]) s.flow.requestCorpLogos([id]);
+  });
   const dockViewCaption = $derived(viewingStructureExterior
     ? dockedViewWord("UI/Commands/EnterHangar", "Enter Ship Hangar")
     : dockedViewWord("UI/Commands/EnterStructure", "View Outside Structure"));
@@ -5530,6 +5552,15 @@
         onResizeRect={(rect) => (stationServicesPlace = rect)}
         onGeometryCommit={() => keepPlace(stationServicesWindow)}>
         <div class="lobby-body station-lobby-body">
+          {#if lobbyOwnerID !== null}
+            <div class="lobby-owner" data-lobby-owner={lobbyOwnerID}>
+              {#if lobbyOwnerIcon}<img class="lobby-owner-logo" alt={lobbyOwnerName} src={clientTexture(lobbyOwnerIcon)} width="128" height="128" />
+              {:else}
+                <span class="lobby-owner-corp">{#if lobbyOwnerCorpLogo && $lobbyCorpLogoLibrary && lobbyOwnerCorpLogo.shapes.some((shape) => shape !== null)}<CorpLogo library={$lobbyCorpLogoLibrary} logo={lobbyOwnerCorpLogo} name={lobbyOwnerName} />{/if}</span>
+                <div class="lobby-owner-name">{lobbyOwnerName}</div>
+              {/if}
+            </div>
+          {/if}
           <div class="station-name">{moonRefinery?.name ?? $station?.station?.stationName ?? "Station"}</div>
           <div class="station-sub">{$station?.station?.solarSystemName ?? ""}{#if typeof $station?.station?.security === "number"}<span class="lobby-sec"> {$station.station.security.toFixed(1)}</span>{/if}</div>
           {#if controllingStructure}
@@ -5539,7 +5570,7 @@
                 onclick={() => changeStructureControl(false)}>{dockedViewWord("UI/Inflight/HUDOptions/ReleaseControl", "Release Control")}</button>
             </div>
           {:else}
-            <button class="undock" data-ui-pointer={LOBBY_POINTERS.undock} disabled={undockPending || structureControlPending || corvettePending} onclick={undock}>Undock</button>
+            <button class="undock" data-ui-pointer={LOBBY_POINTERS.undock} disabled={undockPending || structureControlPending || corvettePending} onclick={undock}>{dockedViewWord("UI/Neocom/UndockBtn", "Undock")}</button>
             {#if dockedStructureID !== null}
               <button type="button" class="academy-service dock-view-mode" title={dockViewHint}
                 disabled={undockPending || structureControlPending || corvettePending}
@@ -7130,6 +7161,10 @@
   .lobby-body { padding: 10px 12px 14px; }
   .station-lobby-body { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   .lobby-body .station-name { position: static; font-size: 18px; color: #f0f1ee; line-height: 1.25; }
+  .lobby-owner { display: grid; justify-items: center; margin-bottom: 8px; }
+  .lobby-owner-logo { width: 128px; height: 128px; }
+  .lobby-owner-corp { width: 64px; height: 64px; display: block; }
+  .lobby-owner-name { margin-top: 8px; font-size: 18px; color: #f0f1ee; text-align: center; }
   .lobby-body .station-sub { position: static; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
   .lobby-sec { color: #5fd38c; }
   .lobby-body .undock { position: static; display: block; width: 100%; margin: 12px 0 10px; }
