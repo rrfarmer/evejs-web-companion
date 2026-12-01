@@ -73,7 +73,7 @@ test("a table is read by the client's loader, from where the client's index says
   // Nothing is read until something is asked for.
   assert.deepEqual(runs, []);
   assert.deepEqual(read, []);
-  assert.deepEqual(data.status(), { available: true, python: "a-python", tables: UNREAD });
+  assert.deepEqual(data.status(), { available: true, tablesAvailable: true, python: "a-python", tables: UNREAD });
 
   assert.deepEqual(await data.lookup("missions", 1381), { available: true, row: MISSIONS[1381] });
   assert.deepEqual(read, [[path.join(ROOT, "tq", "resfileindex.txt"), "utf8"]]);
@@ -121,7 +121,18 @@ test("with no client there is nothing to read, and nothing is run", async () => 
   assert.deepEqual(read, []);
   // And it is no failure: nothing was tried.
   assert.deepEqual(errors, []);
-  assert.deepEqual(data.status(), { available: false, python: "a-python", tables: UNREAD });
+  assert.deepEqual(data.status(), { available: false, tablesAvailable: false, python: "a-python", tables: UNREAD });
+});
+
+test("a mounted client's direct resources and loader-backed tables have separate availability", async () => {
+  const data = createClientBuiltData({
+    clientRoot: ROOT,
+    run: null,
+    readFile: () => assert.fail("A loader-backed read must stop before reading the index"),
+  });
+  assert.equal(await data.table("missions"), null);
+  assert.equal(await data.rows("missions", [875]), null);
+  assert.deepEqual(data.status(), { available: true, tablesAvailable: false, python: "python", tables: UNREAD });
 });
 
 test("a table this does not read is not one, and nothing is run for it", async () => {

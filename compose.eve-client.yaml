@@ -1,0 +1,13 @@
+# Optional data from an installed EVE Online client. Add this file after the
+# base file and, when EveJS runs in Docker, the evejs-docker overlay.
+services:
+  bff:
+    environment:
+      EVEJS_CLIENT_ROOT: /srv/eve-client
+    volumes:
+      - type: bind
+        source: ${EVEJS_CLIENT_ROOT:?set EVEJS_CLIENT_ROOT to the EVE Online folder on the host}
+        target: /srv/eve-client
+        read_only: true
+        bind:
+          create_host_path: false

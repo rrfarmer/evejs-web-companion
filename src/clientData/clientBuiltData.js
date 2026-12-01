@@ -196,12 +196,13 @@ function runLoader({ python, binFolder, loader, dataFile, attribute = null, keys
  * The client's built data, read from `clientRoot` (the folder holding `tq` and
  * `ResFiles`) a table at a time, each when first asked for.
  *
- *   available()         whether there is a client to read at all
+ *   available()         whether a client root is configured for direct resource reads
+ *   tablesAvailable()   whether a client root and a supported loader are configured
  *   table(name)         Promise of the whole table, an object by key; or null when it cannot be read
  *   rows(name, keys)    Promise of those rows of the table, an object by key (a key it has not: null); or null when
  *                       they cannot be read. Each row read once, whoever asks; for a table too big to read whole
  *   lookup(name, key)   Promise of {available, row}: whether the table could be read, and its row or null
- *   status()            {available, python, tables: {name: {loaded, rows, error}}}
+ *   status()            {available, tablesAvailable, python, tables: {name: {loaded, rows, error}}}
  */
 // A table printed as dicts of whole-number keys, its rows each as [[key, value], ...] in the order the loader
 // printed them: JSON.parse would put whole-number keys in rising order. The keys are marked so they are not whole
@@ -254,7 +255,8 @@ function createClientBuiltData({
   python = "python",
   tables = TABLES,
   readFile = fs.readFileSync,
-  run = runLoader,
+  // The FSD loaders use the installed Windows python27.dll.
+  run = process.platform === "win32" ? runLoader : null,
   onError = () => {},
 } = {}) {
   // name -> Promise of the table or null. One read for each table, whoever asks and however many at once.
@@ -262,6 +264,7 @@ function createClientBuiltData({
   const state = new Map();
 
   const available = () => Boolean(clientRoot);
+  const tablesAvailable = () => available() && typeof run === "function";
 
   // The client's index of its resources, read once: it is some 20 MB of text, read and split in the event loop, and
   // it does not change under a running install. What could not be read is kept as well, and says so again.
@@ -310,7 +313,7 @@ function createClientBuiltData({
   // (runLoader's `transient`) is let go, to be run again.
   const rowFailures = new Map();
   function rows(name, keys) {
-    if (!available() || !Object.hasOwn(tables, name) || rowFailures.has(name)) return Promise.resolve(null);
+    if (!tablesAvailable() || !Object.hasOwn(tables, name) || rowFailures.has(name)) return Promise.resolve(null);
     const wanted = [...new Set(keys.map(Number))].filter((key) => Number.isSafeInteger(key) && key >= 0);
     if (!rowReads.has(name)) rowReads.set(name, new Map());
     const kept = rowReads.get(name);
@@ -340,7 +343,7 @@ function createClientBuiltData({
   }
 
   function table(name) {
-    if (!available() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
+    if (!tablesAvailable() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
     if (!reads.has(name)) {
       reads.set(name, read(name).then(
         (loaded) => {
@@ -559,6 +562,7 @@ function createClientBuiltData({
 
   return {
     available,
+    tablesAvailable,
     table,
     rows,
     systemObjects,
@@ -578,7 +582,7 @@ function createClientBuiltData({
       for (const name of Object.keys(tables)) {
         out[name] = state.get(name) || { loaded: false, rows: 0, error: null };
       }
-      return { available: available(), python, tables: out };
+      return { available: available(), tablesAvailable: tablesAvailable(), python, tables: out };
     },
   };
 }
