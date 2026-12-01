@@ -11,8 +11,8 @@
 //
 // The dock's shipDockingPosition (the translation's X / Y / Z input1, getDockingPos_*) is the dock fx's
 // .shipDockingPosition. (SHIP_DOCKING_POSITION), where the translation rests docked: the page places a docked ship there,
-// so the motion is applied as its difference from it. Not applied yet: the boosters, the clip sphere (materialize), activationStrength,
-// the overlays onto the ship (otherOverlay) and the dock's own bindings. The exit_point constant is the dock's own exit
+// so the motion is applied as its difference from it. The dock fx's curves onto the ship's effect children are applied (the
+// light rig's upkeep brightness); the dock's controller variables and the external DockPrimaryColor are not. The exit_point constant is the dock's own exit
 // point (_ReplaceShipInDock sets it to dock.relativeMEExitPoint), not the template's.
 import * as THREE from "three";
 import { effectCurve, effectCurveSet, effectCurveValue, effectObject, effectSetTime, type SofChildNode } from "../three/hullChildren.ts";
@@ -116,7 +116,8 @@ export class DockingMotion {
     if (!t) return null;
     const effect = t.object.clone();
     effect.name = "docking-effect";
-    effect.userData.otherOwners = { docking_ship: ship, docking_dock: dock, ...(hangar ? { docking_hangar: hangar } : {}) };
+    // (ModularCapitalHangarShipBehaviour sets docking_dock to the hangar model itself: its dockfx is the hangar's effect child)
+    effect.userData.otherOwners = { docking_ship: ship, docking_dock: capital && hangar ? hangar : dock, ...(hangar ? { docking_hangar: hangar } : {}) };
     // the overlays its actions put on the ship (otherOverlay: the materialization's ship_assemble overlays)
     effect.userData.effectOverlays = t.overlays;
     // _ReplaceShipInDock: docking_cs's exit_point set to the dock's relativeMEExitPoint
@@ -152,6 +153,21 @@ export class DockingMotion {
       const value = shipValue(b.sourceAttribute);
       const record = value === null ? null : curveRecord(this.effect, b.destination);
       if (record && /^input[1-4]$/.test(b.destinationAttribute)) record[b.destinationAttribute] = value;
+    }
+    // the dock's curves onto the ship's effect children (dockUpkeep_2_ShipLightRigBrightness_regularHangar / _capitalHangar:
+    // the dock fx's upkeepState_cs MF_upkeepCurve into docker_lightRig's docking_cs LightRigBrightness input1 - the
+    // native's 1 in an online structure; the rig keeps its stored 0.447 without it)
+    const dockRoot = (this.effect.userData.otherOwners as Record<string, THREE.Object3D | undefined> | undefined)?.docking_dock;
+    if (dockRoot) for (const b of this.bindings) {
+      const from = /^docking_dock\.(?:objects|effectChildren)\["(.+?)"\]\.curveSets\["(.+?)"\]\.curves\["(.+?)"\]$/.exec(b.source.path ?? "");
+      const to = /^docking_ship\.effectChildren\["(.+?)"\]\.curveSets\["(.+?)"\]\.curves\["(.+?)"\]$/.exec(b.destination.path ?? "");
+      if (!from || !to || b.sourceAttribute !== "currentValue" || !/^input[1-4]$/.test(b.destinationAttribute)) continue;
+      const holder = dockRoot.getObjectByName(`child-container:${from[1]}`) ?? dockRoot.getObjectByName(from[1]!);
+      // (a hull's child containers' curve sets run on its children group's animator: read from the dock as a whole)
+      const value = (holder ? effectCurveValue(holder, from[2]!, from[3]!) : null) ?? effectCurveValue(dockRoot, from[2]!, from[3]!);
+      const child = ship.children.find((c) => c.name === to[1]);
+      const record = child && value !== null ? effectCurve(child, to[2]!, to[3]!) : null;
+      if (record) record[b.destinationAttribute] = Array.isArray(value) ? value[0] ?? 0 : value;
     }
     // getDockingPos_X / _Y / _Z: the dock's shipDockingPosition
     ["X", "Y", "Z"].forEach((axis, i) => {
