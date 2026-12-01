@@ -4179,9 +4179,12 @@
                 {#each CLIENT_ACTIVITIES as a (a.id)}
                   {@const on = acts.includes(a.id)}
                   {@const sel = inView && chosenActivity === a.id}
-                  <button type="button" class:on class:sel disabled={!on || b.jobID !== null || busy} data-activity={a.id}
+                  <!-- AddColumnActivities: iconEnabledOpacity 0.4 where the blueprint has the activity but its facility cannot do it
+                       (mixins.CanDoActivity: the activity not among the facility's). -->
+                  {@const facilityCannot = on && b.facilityID !== null && (() => { const row = $industry.facilities.find((f) => f.facilityID === b.facilityID); return row !== undefined && !row.activities.includes(a.id as never); })()}
+                  <button type="button" class:on class:sel disabled={!on || b.jobID !== null || busy} data-activity={a.id} data-facility-cannot={facilityCannot || undefined}
                     title={on ? industryWord(a.label) || ACTIVITY_LABELS[a.id] : industryWord("UI/Industry/ActivityNotAvailable") || "Activity not available"}
-                    onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} />{/if}</button>
+                    onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} style:opacity={facilityCannot ? 0.4 : null} />{/if}</button>
                 {/each}
               </td>
               {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
