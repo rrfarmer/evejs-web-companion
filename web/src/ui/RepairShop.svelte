@@ -5,7 +5,11 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { iskWords } from "../bridge/questions.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import { resolvedName } from "../store/names.ts";
+  import { nameKey, resolvedName } from "../store/names.ts";
+  import { isNamedItem } from "./inventoryModel.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { showInfo } from "./showInfo.ts";
+  import type { InventoryItemRow } from "../store/types.ts";
   import DesktopWindow from "./DesktopWindow.svelte";
   import TypeIcon from "./TypeIcon.svelte";
 
@@ -28,7 +32,12 @@
     current: "UI/Station/Repair/CurrentDamage",
     empty: "UI/Station/Repair/NothingToRepair",
     facilities: "UI/Station/Repair/RepairFacilities",
+    quoteMenu: "UI/Inventory/ItemActions/GetRepairQuote",
+    repairMenu: "UI/Commands/Repair",
+    showInfo: "UI/Commands/ShowInfo",
   } as const;
+  // svelte-ignore state_referenced_locally
+  const inventory = store.inventory;
   const nameOf = (kind: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, kind, id);
   const typeName = (typeID: number | null) => typeID === null ? "Unknown item" : nameOf("type", typeID);
   function word(label: string, fallback: string, args: Record<string, string | number> = {}): string {
@@ -54,8 +63,51 @@
   // DisplayRepairQuote: a part whose damage, rounded up, is nought is left out (damage == 0: continue); one whose damage
   // the row does not say is kept, its damage shown as unknown.
   const parts = $derived(shop.list.kind === "quote" ? shop.list.parts.filter(part => part.damage === null || Math.ceil(part.damage) > 0) : []);
+  /**
+   * DisplayItems' labels: a ship by its own name (cfg.evelocations, uix.GetItemName), anything else by its type's;
+   * GetNodeSortValue puts the active ship first.
+   */
+  function rowName(row: { readonly itemID: number; readonly typeID: number | null }): string {
+    if (shop.list.kind === "pick" && "singleton" in row && isNamedItem(row as InventoryItemRow)) {
+      const own = $names.resolved[nameKey("evelocation", row.itemID)];
+      if (typeof own === "string" && own !== "") return own;
+    }
+    return typeName(row.typeID);
+  }
+  $effect(() => {
+    if (shop.list.kind !== "pick") return;
+    const named = shop.list.items.filter((row) => isNamedItem(row));
+    if (named.length) flow.requestNames(named.map((row) => ({ kind: "evelocation" as const, id: row.itemID })));
+  });
+  const activeShipID = $derived($inventory.activeShipID);
   const rows = $derived((shop.list.kind === "quote" ? [...parts] : [...shop.list.items])
-    .sort((a, b) => typeName(a.typeID).localeCompare(typeName(b.typeID)) || a.itemID - b.itemID));
+    .sort((a, b) => Number(b.itemID === activeShipID) - Number(a.itemID === activeShipID)
+      || rowName(a).localeCompare(rowName(b)) || a.itemID - b.itemID));
+  /**
+   * GetItemInHangarMenu (a hangar item: its menu, then Get Repair Quote of the selection with it) and GetItemMenu (a
+   * quote part: its menu, then Repair of the selection with it where it has damage). The item's own menu is the page's
+   * Show Info here (the hangar's full item menu is StationPanel's own).
+   */
+  const rowMenu = new ContextMenu();
+  function openRowMenu(event: MouseEvent, row: { readonly itemID: number; readonly typeID: number | null }): void {
+    event.preventDefault();
+    const ids = [...new Set([...selected.map((item) => item.itemID), row.itemID])];
+    const entries: (ContextEntry | null)[] = [];
+    if (row.typeID !== null) {
+      const typeID = row.typeID;
+      const isShip = "categoryID" in row && row.categoryID === 6;
+      entries.push({ label: word(LABELS.showInfo, "Show Info"), info: true,
+        run: () => showInfo(isShip ? { kind: "ship", itemID: row.itemID, typeID } : { kind: "type", typeID, itemID: row.itemID }) });
+    }
+    if (shop.list.kind === "pick") {
+      entries.push(null, { label: word(LABELS.quoteMenu, "Get Repair Quote"), path: LABELS.quoteMenu, run: () => quote(ids) });
+    } else if ((parts.find((part) => part.itemID === row.itemID)?.damage ?? 0) > 0) {
+      const repairIDs = parts.filter((part) => ids.includes(part.itemID)).map((part) => part.itemID);
+      entries.push(null, { label: word(LABELS.repairMenu, "Repair"), path: LABELS.repairMenu,
+        run: () => void flow.repairAssetParts(shop.n, repairIDs).catch(() => {}) });
+    }
+    rowMenu.open(event.clientX, event.clientY, entries);
+  }
   /** The quote's damage (totaldamage): Repair All only where there is some (DisplayRepairQuote's btnSetup). */
   const anyDamage = $derived(parts.some(part => part.damage !== null && Math.ceil(part.damage) > 0));
   const selected = $derived(rows.filter(row => picked.has(row.itemID)));
@@ -104,9 +156,10 @@
           {#if shop.list.kind === "quote"}<span>{word(LABELS.damage, "Damage")}</span><span>{word(LABELS.cost, "Cost")}</span>{/if}
         </div>
         {#each rows as row (row.itemID)}
-          {@const name = typeName(row.typeID)}
+          {@const name = rowName(row)}
           <button type="button" class="repair-row" data-item-id={row.itemID} aria-pressed={picked.has(row.itemID)} disabled={shop.busy}
-            onclick={(event) => select(row.itemID, event)} ondblclick={() => quote(selected.map(item => item.itemID))}>
+            onclick={(event) => select(row.itemID, event)} ondblclick={() => quote(selected.map(item => item.itemID))}
+            oncontextmenu={(event) => openRowMenu(event, row)}>
             <span class="repair-type">{#if row.typeID !== null}<TypeIcon typeID={row.typeID} {name} size="sm" />{/if}<span title={name}>{name}</span></span>
             {#if "damage" in row}
               <span>{damageText(row)}</span>
