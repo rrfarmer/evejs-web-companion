@@ -18,6 +18,7 @@ import {
   type TrainingFundingEstimate,
 } from "../training/estimate.ts";
 import {
+  cents,
   isTrainingFundingPolicy,
   resolveTrainingFundingPolicy,
   type FundingPolicy,
@@ -27,16 +28,14 @@ import type { ApiOptions, JsonValue } from "../../../../web/src/plugin-api/index
 import type {
   TrainingCharacter,
   TrainingQueue,
-  AcquisitionReview,
-  AcquisitionOutcome,
-  FactoryFunding,
-  QueueApplyOutcome,
   TrainingSheet,
 } from "../training/types.ts";
 import {
+  currentTrainingRequirements,
   expandTrainingInspection,
   queueIdentity,
   skillReviewKey,
+  trainingQueueAdditions,
   trainingSheetFromProof,
 } from "../../training/queue.ts";
 import type { TrainingSettingsContext, TrainingWallet } from "../training/settings.ts";
@@ -51,6 +50,11 @@ export type TrainingEnrollment = {
   roleMasks?: Record<string, string>;
   reason?: string;
   message?: string;
+};
+type TrainingOnboardingOutcome = {
+  verified: true;
+  rights: "NONE" | "FULL_ACCESS_EXCEPT_CEO";
+  enrollment: TrainingEnrollment;
 };
 export type TrainingAccountOutcome = {
   status: "ACCOUNT_CREATED" | "ACCOUNT_RECOVERED" | "ACCOUNT_CONFIRMED" | "RECOVERY_REQUIRED";
@@ -139,11 +143,11 @@ const skillReviews = new Map<
     typeID: number;
     level: number;
     token: string;
-    kind: "queue" | "purchase";
     identity: string;
     totalISK: number;
     funding: FundingSetup;
-    used: boolean;
+    reviewedCorporateCents: number;
+    names: ReadonlyMap<number, string>;
   }
 >();
 const onboardingReviews = new Map<
@@ -537,11 +541,9 @@ async function hullQuote(
   characterID: number,
   goalTypeID: number,
   options: ApiOptions,
-  skillLevel?: number,
-  skillReview: "queue" | "purchase" = "queue",
-  policy: FundingPolicy = "CHARACTER_WALLET_ONLY",
+  skill?: { level: number; policy: FundingPolicy },
 ) {
-  if (!positive(goalTypeID)) throw Error("Choose an exact ship type.");
+  if (!positive(goalTypeID)) throw Error(skill ? "Choose an exact skill." : "Choose an exact ship type.");
   const api = trainingAdapterContext().authenticatedJson;
   const [hull, graph] = await Promise.all([
     api(`/api/client-data/type-prices?typeIDs=${goalTypeID}`, options),
@@ -549,22 +551,19 @@ async function hullQuote(
   ]);
   if (
     hull?.available !== true ||
-    hull.categoryID?.[goalTypeID] !== (skillLevel === undefined ? 6 : 16) ||
+    hull.categoryID?.[goalTypeID] !== (skill ? 16 : 6) ||
     hull.published?.[goalTypeID] !== true
   )
-    throw Error("The selected ship type is unavailable or unpublished.");
+    throw Error(`The selected ${skill ? "skill" : "ship type"} is unavailable or unpublished.`);
   if (graph?.available !== true || !graph.required || typeof graph.required !== "object")
     throw Error("Required skill data is unavailable.");
-  const r =
-    skillLevel === undefined || (skillReview === "purchase" && policy !== "CHARACTER_WALLET_ONLY")
-      ? await inspect(characterID, options)
-      : await inspectIndependentSkill(characterID, options, skillReview);
+  const r = skill?.policy === "CHARACTER_WALLET_ONLY"
+    ? await inspectIndependentSkill(characterID, options)
+    : await inspect(characterID, options);
   const targets = trainingTargets(goalTypeID, graph.required);
-  if (skillLevel !== undefined) {
-    if (!positive(skillLevel) || skillLevel > 5) throw Error("Choose a skill level from 1 to 5.");
-    for (let n = 1; n <= skillLevel; n++) targets.push({ typeID: goalTypeID, toLevel: n });
-  }
-  return quoteTrainingTargets(targets, r, options);
+  if (skill)
+    for (let n = 1; n <= skill.level; n++) targets.push({ typeID: goalTypeID, toLevel: n });
+  return quoteTrainingTargets(targets, r, options, !!skill);
 }
 async function directBookPrices(
   ids: number[],
@@ -648,7 +647,11 @@ export function verifiedTrainingOutcome(
   readout: any,
   requirements: TrainingGoalOutcome["requirements"],
   totalISK: number,
+  reviewedQueue?: TrainingQueue,
 ): TrainingGoalOutcome {
+  const names = new Map(requirements.map((skill) => [skill.typeID, skill.name]));
+  for (const entry of reviewedQueue?.entries ?? [])
+    if (entry.name) names.set(entry.typeID, entry.name);
   const q = readout?.queue,
     queue =
       q &&
@@ -656,17 +659,19 @@ export function verifiedTrainingOutcome(
       Number.isSafeInteger(q.maxEntries) &&
       Array.isArray(q.entries) &&
       q.entries.every((e: any) => positive(e.typeID) && positive(e.toLevel) && e.toLevel <= 5)
-        ? {
-            active: q.active,
-            maxEntries: q.maxEntries,
-            entries: q.entries.map((e: any) => ({
-              typeID: e.typeID,
-              toLevel: e.toLevel,
-              name: `Skill ${e.typeID}`,
-              startTimeMs: e.startTimeMs ?? null,
-              endTimeMs: e.endTimeMs ?? null,
-            })),
-          }
+        ? namedTrainingQueue(
+            {
+              active: q.active,
+              maxEntries: q.maxEntries,
+              entries: q.entries.map((e: any) => ({
+                typeID: e.typeID,
+                toLevel: e.toLevel,
+                startTimeMs: e.startTimeMs ?? null,
+                endTimeMs: e.endTimeMs ?? null,
+              })),
+            },
+            names,
+          )
         : undefined;
   const reconciledRequirements = requirements.map((r) => {
     const queued = queue?.entries.some(
@@ -693,7 +698,7 @@ export function verifiedTrainingOutcome(
     ),
     estimatedCost: !Number.isSafeInteger(readout?.totalCents),
     ...(queue ? { queue } : {}),
-    ...(sheet ? { sheet } : {}),
+    ...(sheet ? { sheet: { ...sheet, queue: namedTrainingQueue(sheet.queue, names) } } : {}),
     ...(queue?.active &&
     typeof q.endTimeMs === "number" &&
     Number.isFinite(q.endTimeMs) &&
@@ -768,8 +773,8 @@ export async function runTrainingGoal(
     wallet = body.trainingWallet;
   if (!body.goalFitting) {
     const quote = await hullQuote(body.characterID, body.goalTypeID, options);
-    if (body.mode === "PREVIEW")
-      return { outcome: await planOutcome(quote, options, policy, wallet) };
+    const plan = await planOutcome(quote, options, policy, wallet, body.mode === "PREVIEW");
+    if (body.mode === "PREVIEW") return { outcome: plan };
     const setup = {
       goalTypeID: body.goalTypeID,
       maxSpendISK: quote.totalISK,
@@ -783,7 +788,9 @@ export async function runTrainingGoal(
     );
     if (result.phase !== "Training queued" || (result.readout as any)?.queueVerified !== true)
       throw Error(result.why ?? "Training outcome needs reconciliation.");
-    return { outcome: verifiedTrainingOutcome(result.readout, quote.requirements, quote.totalISK) };
+    return {
+      outcome: verifiedTrainingOutcome(result.readout, plan.requirements, quote.totalISK, plan.queue),
+    };
   }
   const prior = await inspect(body.characterID, options, {
     ...body.goalFitting,
@@ -811,6 +818,7 @@ export async function runTrainingGoal(
       body.excludedOptionalTypeIDs ?? [],
       options,
       policy,
+      body.mode === "PREVIEW",
       wallet,
     );
     if (body.mode === "PREVIEW") return { outcome: quote.outcome };
@@ -837,27 +845,28 @@ export async function runTrainingGoal(
     if (result.phase !== "Training queued" || (result.readout as any)?.queueVerified !== true)
       throw Error(result.why ?? "The reviewed training queue remains unverified.");
     return {
-      outcome: verifiedTrainingOutcome(result.readout, quote.outcome.requirements, quote.totalISK),
+      outcome: verifiedTrainingOutcome(
+        result.readout, quote.outcome.requirements, quote.totalISK, quote.outcome.queue,
+      ),
     };
   }
   const requirements = fittingRequirements(fit, prior);
+  const plan = requirements
+    ? await planOutcome(
+        { ...prior, requirements, totalISK: fit.estimatedCostISK, pricesByType: {} },
+        options, policy, wallet, body.mode === "PREVIEW",
+      )
+    : null;
   if (body.mode === "PREVIEW")
     return {
-      outcome: requirements
-        ? await planOutcome(
-            { ...prior, requirements, totalISK: fit.estimatedCostISK, pricesByType: {} },
-            options,
-            policy,
-            wallet,
-          )
-        : {
-            phase: "PREVIEW",
-            requirements: [],
-            requirementsUnavailable: true,
-            totalISK: String(fit.estimatedCostISK),
-            estimatedCost: true,
-            trainingTimeReason: "Native fitting prerequisites are unavailable.",
-          },
+      outcome: plan ?? {
+        phase: "PREVIEW",
+        requirements: [],
+        requirementsUnavailable: true,
+        totalISK: String(fit.estimatedCostISK),
+        estimatedCost: true,
+        trainingTimeReason: "Native fitting prerequisites are unavailable.",
+      },
     };
   const setup = {
     goalTypeID: fit.goalTypeID,
@@ -881,7 +890,9 @@ export async function runTrainingGoal(
     throw Error(result.why ?? "Training outcome needs reconciliation.");
   return {
     outcome: {
-      ...verifiedTrainingOutcome(result.readout, requirements ?? [], fit.estimatedCostISK),
+      ...verifiedTrainingOutcome(
+        result.readout, plan?.requirements ?? [], fit.estimatedCostISK, plan?.queue,
+      ),
       requirementsUnavailable: requirements === null,
     },
   };
@@ -928,11 +939,21 @@ export async function readTrainingHullGoals(
   }
   return { goals };
 }
+export function trainingOnboarding(
+  action: "review",
+  body: any,
+  options: ApiOptions,
+): Promise<{ reviewID: string }>;
+export function trainingOnboarding(
+  action: "apply",
+  body: any,
+  options: ApiOptions,
+): Promise<TrainingOnboardingOutcome>;
 export async function trainingOnboarding(
   action: "review" | "apply",
   body: any,
   options: ApiOptions,
-): Promise<Record<string, any>> {
+): Promise<{ reviewID: string } | TrainingOnboardingOutcome> {
   if (action === "review") {
     const traineeID = body?.characterID,
       authorityID = body?.authority?.characterID,
@@ -1013,38 +1034,45 @@ export async function trainingOnboarding(
       proof?.corporationID !== r.corporationID
     )
       throw Error(result.why ?? `Onboarding ${name} needs reconciliation.`);
-    return result;
+    return { phase: result.phase, proof };
   };
-  if (r.existingMember) {
-    if (r.rights === "NONE") return { verified: true, rights: "NONE" };
-    const granted = await stage(
+  let enrollment: TrainingEnrollment = { state: "READY", corporationID: r.corporationID };
+  if (!r.existingMember) {
+    await stage(r.authorityID, "training-hr", "invite", { token: r.authorityToken }, [
+      "Invitation verified",
+    ]);
+    const joined = await stage(r.traineeID, "training-join", "join", options, [
+      "Membership verified",
+      "Membership check needed",
+    ]);
+    if (joined.phase === "Membership verified") {
+      enrollment = {
+        ...enrollment,
+        enrollmentState: "JOINED",
+        corporationName: knownCorporationName(joined.proof.corporationName, r.corporationID),
+      };
+    } else if (r.rights === "NONE") throw Error("Membership needs read-only reconciliation.");
+  }
+  if (r.rights === "FULL_ACCESS_EXCEPT_CEO") {
+    const grant = await stage(
       r.authorityID,
       "training-hr",
-      "grant-existing",
+      r.existingMember ? "grant-existing" : "grant",
       { token: r.authorityToken },
       ["Onboarding verified"],
     );
-    if ((granted.readout as any)?.roleMasksVerified !== true)
-      throw Error("Role masks are unverified.");
-    return { verified: true, rights: r.rights };
+    if (grant.proof.roleMasksVerified !== true) throw Error("Role masks are unverified.");
+    enrollment = {
+      ...enrollment,
+      enrollmentState: "DONE",
+      corporationName:
+        knownCorporationName(grant.proof.corporationName, r.corporationID) ??
+        enrollment.corporationName,
+      rights: r.rights,
+      roleMasks: grant.proof.roleMasks,
+    };
   }
-  await stage(r.authorityID, "training-hr", "invite", { token: r.authorityToken }, [
-    "Invitation verified",
-  ]);
-  const joined = await stage(r.traineeID, "training-join", "join", options, [
-    "Membership verified",
-    "Membership check needed",
-  ]);
-  if (r.rights === "NONE") {
-    if (joined.phase !== "Membership verified")
-      throw Error("Membership needs read-only reconciliation.");
-    return { verified: true, rights: "NONE" };
-  }
-  const grant = await stage(r.authorityID, "training-hr", "grant", { token: r.authorityToken }, [
-    "Onboarding verified",
-  ]);
-  if ((grant.readout as any)?.roleMasksVerified !== true) throw Error("Role masks are unverified.");
-  return { verified: true, rights: r.rights };
+  return { verified: true, rights: r.rights, enrollment };
 }
 export async function loadTrainingEnrollment(
   id: number,
@@ -1121,9 +1149,8 @@ async function inspectSkillSheet(
 async function inspectIndependentSkill(
   id: number,
   options: ApiOptions,
-  skillReview: "queue" | "purchase",
 ) {
-  const { sheet, readout } = await inspectSkillSheet(id, options, skillReview);
+  const { sheet, readout } = await inspectSkillSheet(id, options, "purchase");
   if (!positive(readout.corporationID)) throw Error("The pilot corporation is unavailable.");
   return {
     ...sheet,
@@ -1134,53 +1161,107 @@ async function inspectIndependentSkill(
     cloneGrade: null,
   };
 }
+type CatalogueSkill = {
+  typeID: number;
+  name: string;
+  groupID: number;
+  groupName: string;
+  published: boolean;
+};
+
+async function readTrainingCatalogue(options: ApiOptions): Promise<CatalogueSkill[] | null> {
+  try {
+    const data = await trainingAdapterContext().authenticatedJson(
+      "/api/static/skill-catalogue",
+      options,
+    );
+    if (
+      !Array.isArray(data?.skills) ||
+      data.skills.some(
+        (x: any) =>
+          !positive(x?.typeID) ||
+          typeof x.name !== "string" ||
+          !x.name.trim() ||
+          !Number.isInteger(x.groupID) ||
+          typeof x.groupName !== "string" ||
+          typeof x.published !== "boolean",
+      ) ||
+      new Set(data.skills.map((x: any) => x.typeID)).size !== data.skills.length
+    )
+      return null;
+    return data.skills;
+  } catch {
+    return null;
+  }
+}
+
+async function readTrainingSkillNames(
+  rows: readonly { typeID: number }[],
+  options: ApiOptions,
+  catalogue?: readonly CatalogueSkill[],
+) {
+  const wanted = new Set(rows.map((row) => row.typeID));
+  const names = new Map<number, string>();
+  for (const skill of catalogue ?? [])
+    if (wanted.has(skill.typeID)) names.set(skill.typeID, skill.name);
+  const ids = [...wanted].filter((id) => !names.has(id));
+  const read = trainingAdapterContext().authenticatedJson;
+  for (let at = 0; at < ids.length; at += 500) {
+    const batch = ids.slice(at, at + 500);
+    try {
+      const result = await read("/api/names", options, {
+        items: batch.map((id) => ({ kind: "type", id })),
+      });
+      for (const id of batch) {
+        const name = result?.names?.[`type:${id}`];
+        if (typeof name !== "string") continue;
+        const label = name.trim();
+        if (label && label !== `Type ${id}` && label !== `Skill ${id}` && label !== String(id))
+          names.set(id, label);
+      }
+    } catch {
+      // The static catalogue can still name skills when the names endpoint is unavailable.
+    }
+  }
+  if (!catalogue && ids.some((id) => !names.has(id))) {
+    const unresolved = new Set(ids.filter((id) => !names.has(id)));
+    for (const skill of (await readTrainingCatalogue(options)) ?? [])
+      if (unresolved.has(skill.typeID)) names.set(skill.typeID, skill.name);
+  }
+  return names;
+}
+
+function namedTrainingQueue(queue: TrainingQueue, names: ReadonlyMap<number, string>): TrainingQueue {
+  return {
+    ...queue,
+    entries: queue.entries.map((entry) => {
+      const name = names.get(entry.typeID);
+      return name ? { ...entry, name } : entry;
+    }),
+  };
+}
+
 export async function readTrainingProgress(
   id: number,
   options: ApiOptions,
+  catalogue?: readonly CatalogueSkill[],
 ): Promise<TrainingSheet> {
-  return (await inspectSkillSheet(id, options)).sheet;
+  const { sheet } = await inspectSkillSheet(id, options);
+  const names = await readTrainingSkillNames(sheet.queue.entries, options, catalogue);
+  return { ...sheet, queue: namedTrainingQueue(sheet.queue, names) };
 }
+
 export async function readTrainingSkillSheet(id: number, options: ApiOptions) {
-  const readCatalogue = async () => {
-    let catalog: {
-      typeID: number;
-      name: string;
-      groupID: number;
-      groupName: string;
-      published: boolean;
-    }[] = [];
-    let catalogUnavailable = true;
-    try {
-      const data = await trainingAdapterContext().authenticatedJson(
-        "/api/static/skill-catalogue",
-        options,
-      );
-      if (
-        !Array.isArray(data?.skills) ||
-        data.skills.some(
-          (x: any) =>
-            !positive(x?.typeID) ||
-            typeof x.name !== "string" ||
-            !x.name.trim() ||
-            !Number.isInteger(x.groupID) ||
-            typeof x.groupName !== "string" ||
-            typeof x.published !== "boolean",
-        ) ||
-        new Set(data.skills.map((x: any) => x.typeID)).size !== data.skills.length
-      )
-        throw Error("Skill catalogue is unreadable.");
-      catalog = data.skills.filter((x: any) => x.published);
-      catalogUnavailable = false;
-    } catch {
-      /* Keep native skill sheet usable when static metadata is unavailable. */
-    }
-    return { catalog, catalogUnavailable };
-  };
-  const [sheet, catalogue] = await Promise.all([
-    readTrainingProgress(id, options),
-    readCatalogue(),
+  const [{ sheet }, catalogue] = await Promise.all([
+    inspectSkillSheet(id, options),
+    readTrainingCatalogue(options),
   ]);
-  return { sheet, ...catalogue };
+  const names = await readTrainingSkillNames(sheet.queue.entries, options, catalogue ?? []);
+  return {
+    sheet: { ...sheet, queue: namedTrainingQueue(sheet.queue, names) },
+    catalog: catalogue?.filter((skill) => skill.published) ?? [],
+    catalogUnavailable: catalogue === null,
+  };
 }
 
 export async function clearTrainingQueue(
@@ -1203,208 +1284,122 @@ export async function clearTrainingQueue(
     throw Error(result.why ?? "Native readback did not verify that the training queue stopped.");
   return observed;
 }
-function skillReviewRecord(
-  id: number,
-  typeID: number,
-  level: number,
+export async function reviewIndependentTraining(
+  input: {
+    characterID: number;
+    typeID: number;
+    level: number;
+    policy: FundingPolicy;
+    trainingWallet: TrainingWallet | null;
+  },
   options: ApiOptions,
-  kind: "queue" | "purchase",
-  q: Awaited<ReturnType<typeof hullQuote>>,
-  funding: FundingSetup = {},
+  catalogue?: readonly CatalogueSkill[],
 ) {
-  if (typeof options.token !== "string" || !options.token)
-    throw Error("Authenticated pilot account is required.");
-  const reviewID = nextLocalID(),
-    identity = skillReviewKey(q.corporationID, q.targets, q, Math.round(q.totalISK * 100));
-  skillReviews.set(reviewID, {
-    characterID: id,
-    typeID,
-    level,
-    token: options.token,
-    kind,
-    identity,
-    totalISK: q.totalISK,
-    funding,
-    used: false,
-  });
-  return reviewID;
-}
-export async function reviewIndependentSkill(
-  id: number,
-  typeID: number,
-  level: number,
-  options: ApiOptions,
-): Promise<any> {
-  const q = await hullQuote(id, typeID, options, level);
+  const { characterID, typeID, level, policy, trainingWallet } = input;
   if (
-    !Number.isInteger(q.queue?.maxEntries) ||
-    q.queue.maxEntries < 1 ||
-    typeof q.queue.active !== "boolean" ||
-    !Array.isArray(q.queue.entries)
+    !positive(characterID) ||
+    !positive(typeID) ||
+    !positive(level) ||
+    level > 5 ||
+    !isTrainingFundingPolicy(policy)
   )
-    throw Error("The native queue is unreadable.");
-  const covered = new Map<number, number>(q.skills.map((s: any) => [s.typeID, s.level]));
-  for (const e of q.queue.entries) {
-    if (
-      !positive(e.typeID) ||
-      !positive(e.toLevel) ||
-      e.toLevel !== (covered.get(e.typeID) ?? 0) + 1
-    )
-      throw Error("Existing queue order is not verifiable.");
-    covered.set(e.typeID, e.toLevel);
-  }
-  const blockers = q.requirements
-    .filter((x) => x.bookMissing)
-    .map((x) => ({
-      code: "SKILLBOOK_REQUIRED",
-      message: `Skillbook required: ${x.name}`,
-      typeID: x.typeID,
-    }));
-  const additions: { typeID: number; name: string; toLevel: number }[] = [];
-  for (const target of q.targets) {
-    if (target.toLevel > (covered.get(target.typeID) ?? 0)) {
-      if (target.toLevel !== (covered.get(target.typeID) ?? 0) + 1)
-        throw Error("Skill prerequisite order is not verifiable.");
-      additions.push({
-        typeID: target.typeID,
-        name: `Skill ${target.typeID}`,
-        toLevel: target.toLevel,
-      });
-      covered.set(target.typeID, target.toLevel);
-    }
-  }
-  if (q.queue.entries.length + additions.length > q.queue.maxEntries)
-    blockers.push({
-      code: "QUEUE_FULL",
-      message: "The skill queue has insufficient capacity.",
-      typeID: null as any,
-    });
-  const canApply = blockers.length === 0 && additions.length > 0;
-  return {
-    reviewID: canApply ? skillReviewRecord(id, typeID, level, options, "queue", q) : null,
-    expiresAt: 0,
-    canApply,
-    existing: q.queue.entries,
-    additions,
-    blockers,
+    throw Error("Choose an exact pilot, skill, level and funding policy.");
+  const quote = await hullQuote(characterID, typeID, options, { level, policy });
+  const additions = trainingQueueAdditions(quote, quote.targets);
+  const names = await readTrainingSkillNames(
+    [...quote.requirements, ...quote.queue.entries],
+    options,
+    catalogue,
+  );
+  const nameOf = (id: number) => names.get(id) ?? `Skill ${id}`;
+  const sheet: TrainingSheet = {
+    characterID,
+    skills: quote.skills,
+    queue: namedTrainingQueue(quote.queue, names),
   };
-}
-export async function reviewSkillAcquisition(
-  body: unknown,
-  options: ApiOptions,
-): Promise<AcquisitionReview> {
-  const b = body as any;
+  const requirements = currentTrainingRequirements(quote.requirements, sheet).map((skill) => ({
+    ...skill,
+    name: nameOf(skill.typeID),
+  }));
+  const books = requirements.filter((skill) => skill.bookMissing).map((skill) => ({
+    typeID: skill.typeID,
+    name: skill.name,
+    priceISK: quote.pricesByType[skill.typeID] ?? null,
+  }));
+  const blockers: string[] = [];
+  if (sheet.queue.entries.length + additions.length > sheet.queue.maxEntries)
+    blockers.push("The skill queue has insufficient capacity.");
+  if (books.length > 32) blockers.push("Training supports up to 32 skillbooks per review.");
+  for (const book of books)
+    if (book.priceISK === null) blockers.push(`No direct purchase quote for ${book.name}.`);
+  const fundingEstimate = quote.unpriced.length
+    ? undefined
+    : trainingFundingEstimate(quote, policy, trainingWallet);
+  let reviewID: string | null = null;
   if (
-    !positive(b?.characterID) ||
-    !positive(b?.typeID) ||
-    !positive(b?.level) ||
-    b.level > 5 ||
-    b.independent !== true ||
-    !isTrainingFundingPolicy(b.policy)
-  )
-    throw Error("Choose an exact pilot, skill and funding policy.");
-  const q = await hullQuote(b.characterID, b.typeID, options, b.level, "purchase", b.policy);
-  const fundingEstimate = trainingFundingEstimate(q, b.policy, b.trainingWallet);
-  const skills = q.requirements
-    .filter((x) => x.bookMissing)
-    .map((x) => ({ typeID: x.typeID, name: x.name, price: String(q.pricesByType[x.typeID]) }));
-  const canAcquire = skills.length > 0 && fundingEstimate.reason === null;
-  const reviewID = canAcquire
-    ? skillReviewRecord(
-        b.characterID,
-        b.typeID,
-        b.level,
-        options,
-        "purchase",
-        q,
-        trainingFundingSetup(q, b.policy, b.trainingWallet),
-      )
-    : null;
+    additions.length &&
+    !blockers.length &&
+    fundingEstimate?.reason === null &&
+    fundingEstimate.corporateISK !== null
+  ) {
+    if (!options.token) throw Error("Authenticated pilot account is required.");
+    reviewID = nextLocalID();
+    skillReviews.set(reviewID, {
+      characterID,
+      typeID,
+      level,
+      token: options.token,
+      identity: skillReviewKey(
+        quote.corporationID, quote.targets, quote, cents(quote.totalISK), additions,
+      ),
+      totalISK: quote.totalISK,
+      funding: trainingFundingSetup(quote, policy, trainingWallet),
+      reviewedCorporateCents: cents(fundingEstimate.corporateISK),
+      names,
+    });
+  }
   return {
     reviewID,
-    expiresAt: 0,
-    canAcquire,
-    mode: "INDEPENDENT",
-    stage: "SKILL",
-    characterID: b.characterID,
-    skills,
-    total: String(q.totalISK),
-    personalBalance: String(q.balanceISK ?? "Unavailable"),
-    shortfall: String(fundingEstimate.shortfallISK ?? "Unavailable"),
-    policy: b.policy,
-    blockers: fundingEstimate.reason ? [fundingEstimate.reason] : [],
-    funding: null,
+    target: { typeID, level, name: nameOf(typeID) },
+    prerequisites: requirements.filter((skill) => skill.typeID !== typeID),
+    books,
+    totalISK: quote.unpriced.length ? undefined : String(quote.totalISK),
     fundingEstimate,
-    cleanup: [],
+    additions: additions.map((entry) => ({ ...entry, name: nameOf(entry.typeID) })),
+    blockers,
+    sheet,
   };
 }
-async function executeSkillReview(id: string, options: ApiOptions, kind: "queue" | "purchase") {
-  const r = skillReviews.get(id);
-  if (!r || r.used || r.token !== options.token || r.kind !== kind)
-    throw Error("The skill review is unavailable or already dispatched.");
-  r.used = true;
+
+export async function confirmIndependentTraining(id: string, options: ApiOptions) {
+  const review = skillReviews.get(id);
+  if (!review || review.token !== options.token)
+    throw Error("The training review is unavailable or already dispatched.");
+  skillReviews.delete(id);
   const result = await trainingAdapterContext().runHosted(
-    r.characterID,
+    review.characterID,
     "training",
     {
-      goalTypeID: r.typeID,
-      maxSpendISK: kind === "purchase" ? r.totalISK : 0,
-      skillLevel: r.level,
-      skillAction: kind === "purchase" ? "purchase-only" : "queue-only",
-      skillReviewKey: r.identity,
-      ...r.funding,
+      goalTypeID: review.typeID,
+      maxSpendISK: review.totalISK,
+      skillLevel: review.level,
+      skillAction: "purchase-and-queue",
+      skillReviewKey: review.identity,
+      reviewedCorporateCents: review.reviewedCorporateCents,
+      ...review.funding,
     },
     options,
   );
-  const readout = result.readout as any;
+  const readout = result.readout as { queueVerified?: boolean } | null;
+  const sheet = trainingSheetFromProof(readout, review.characterID);
   if (
-    kind === "purchase"
-      ? result.phase !== "Skillbooks verified" || readout?.purchaseVerified !== true
-      : result.phase !== "Training queued" || readout?.queueVerified !== true
+    result.status !== "stopped" ||
+    result.phase !== "Training queued" ||
+    readout?.queueVerified !== true ||
+    !sheet
   )
-    throw Error(result.why ?? "The original skill action needs reconciliation.");
-  return { readout, sheet: trainingSheetFromProof(readout, r.characterID) };
-}
-export async function acquireFactorySkills(
-  id: string,
-  funding: FactoryFunding | null,
-  options: ApiOptions,
-): Promise<AcquisitionOutcome> {
-  if (funding)
-    throw Error("Independent skill purchases use the wallet selected during the review.");
-  const { readout, sheet } = await executeSkillReview(id, options, "purchase");
-  return {
-    status: "ACQUIRED",
-    verified: true,
-    message: "Skillbooks were verified on the pilot.",
-    mode: "INDEPENDENT",
-    stage: "SKILL",
-    at: Date.now(),
-    purchased: readout.purchased,
-    cleanup: [],
-    fresh: null,
-    sheet,
-  };
-}
-export async function applyTrainingQueue(
-  id: string,
-  options: ApiOptions,
-): Promise<QueueApplyOutcome> {
-  const { sheet } = await executeSkillReview(id, options, "queue");
-  return {
-    status: "APPLIED",
-    verified: true,
-    mode: "FAST",
-    stage: "SKILL",
-    at: Date.now(),
-    added: null,
-    attemptedAdditions: 0,
-    code: null,
-    message: "The native training queue was verified.",
-    fresh: null,
-    queue: sheet?.queue ?? null,
-    sheet,
-  };
+    throw Error(result.why ?? "The training queue remains unverified. Refresh skills before trying again.");
+  return { ...sheet, queue: namedTrainingQueue(sheet.queue, review.names) };
 }
 
 async function expandedGoals(types: number[], goals: SkillGoal[], options: ApiOptions) {
@@ -1438,15 +1433,17 @@ async function planOutcome(
   options: ApiOptions,
   policy: FundingPolicy,
   wallet?: TrainingWallet | null,
+  preview = true,
+  names?: ReadonlyMap<number, string>,
 ): Promise<TrainingGoalOutcome> {
-  const requirements = quote.requirements,
-    api = trainingAdapterContext().authenticatedJson;
-  try {
-    const names = await api("/api/names", options, {
-      items: requirements.map((r) => ({ kind: "type", id: r.typeID })),
-    });
-    for (const r of requirements) r.name = names.names?.[`type:${r.typeID}`] ?? r.name;
-  } catch {}
+  const labels = names ?? await readTrainingSkillNames(
+    [...quote.requirements, ...quote.queue.entries], options,
+  );
+  const requirements = quote.requirements.map((row) => ({
+    ...row,
+    name: labels.get(row.typeID) ?? row.name,
+  }));
+  const api = trainingAdapterContext().authenticatedJson;
   const targets = requirements.map((r) => {
     const queuedLevel = Math.max(
       0,
@@ -1466,9 +1463,11 @@ async function planOutcome(
     if (bookCost !== undefined) r.bookCostISK = bookCost;
     return { ...r, queuedLevel };
   });
-  const uncovered = targets
-    .filter((r) => r.level > Math.max(r.queuedLevel, r.currentLevel))
-    .map((r) => r.typeID);
+  const uncovered = preview
+    ? targets
+        .filter((r) => r.level > Math.max(r.queuedLevel, r.currentLevel))
+        .map((r) => r.typeID)
+    : [];
   let metadata: Record<number, Record<number, number>> = {};
   if (uncovered.length)
     try {
@@ -1488,15 +1487,17 @@ async function planOutcome(
     requirementsUnavailable: false,
     totalISK: String(quote.totalISK),
     estimatedCost: true,
-    queue: quote.queue,
+    queue: namedTrainingQueue(quote.queue, labels),
     fundingEstimate: trainingFundingEstimate(quote, policy, wallet),
-    ...estimateAdditionalTraining(
-      targets,
-      quote.skills,
-      quote.cloneGrade,
-      quote.characterAttributes ?? {},
-      metadata,
-    ),
+    ...(preview
+      ? estimateAdditionalTraining(
+          targets,
+          quote.skills,
+          quote.cloneGrade,
+          quote.characterAttributes ?? {},
+          metadata,
+        )
+      : {}),
   };
 }
 async function readFittingDogma(ids: number[], options: ApiOptions): Promise<FittingDogma> {
@@ -1521,6 +1522,7 @@ async function fittingDepthQuote(
   excluded: number[],
   options: ApiOptions,
   policy: FundingPolicy,
+  preview: boolean,
   wallet?: TrainingWallet | null,
 ) {
   if ((depth !== "MASTERY" && !FITTING_TIERS.includes(depth)) || !Array.isArray(fit.prerequisites))
@@ -1582,7 +1584,11 @@ async function fittingDepthQuote(
     depth !== "MASTERY",
     fit.bookPricesCents,
   );
-  const outcome = await planOutcome(quote, options, policy, wallet);
+  const names = await readTrainingSkillNames(
+    [...quote.requirements, ...quote.queue.entries, ...(preview ? recommendations : [])],
+    options,
+  );
+  const outcome = await planOutcome(quote, options, policy, wallet, preview, names);
   const floors = new Map<number, number>();
   for (const { typeID, toLevel } of hard)
     floors.set(typeID, Math.max(floors.get(typeID) ?? 0, toLevel));
@@ -1601,10 +1607,7 @@ async function fittingDepthQuote(
     (outcome.blockers ??= []).push(
       "The hosted purchase can cover 32 skillbooks in one reviewed plan. Remove optional goals or inject some books first.",
     );
-  if (recommendations.length) {
-    const names = await trainingAdapterContext().authenticatedJson("/api/names", options, {
-      items: recommendations.map((r) => ({ kind: "type", id: r.typeID })),
-    });
+  if (preview && recommendations.length) {
     const known = new Set(prior.skills.map((s: { typeID: number }) => s.typeID));
     const extraPrices = await directBookPrices(
       recommendations
@@ -1614,7 +1617,7 @@ async function fittingDepthQuote(
     );
     outcome.recommendations = recommendations.map((r) => ({
       ...r,
-      name: names.names?.[`type:${r.typeID}`] ?? `Skill ${r.typeID}`,
+      name: names.get(r.typeID) ?? `Skill ${r.typeID}`,
       enabled: !ignored.has(r.typeID),
       bookNeeded: !known.has(r.typeID),
       bookCostISK: known.has(r.typeID)
@@ -1699,5 +1702,7 @@ export async function applyShipMastery(
   );
   if (result.phase !== "Training queued" || (result.readout as any)?.queueVerified !== true)
     throw Error(result.why ?? "The native queue is not verified.");
-  return verifiedTrainingOutcome(result.readout, review.outcome.requirements, review.totalISK);
+  return verifiedTrainingOutcome(
+    result.readout, review.outcome.requirements, review.totalISK, review.outcome.queue,
+  );
 }

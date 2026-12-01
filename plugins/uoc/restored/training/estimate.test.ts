@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateAdditionalTraining, estimateTrainingFunding } from "./estimate.ts";
+import { estimateAdditionalTraining, estimateTrainingFunding, formatTrainingISK } from "./estimate.ts";
+
+test("skillbook and funding amounts group thousands and keep cents", () => {
+  assert.equal(formatTrainingISK("1234567.89"), "1,234,567.89 ISK");
+  assert.equal(formatTrainingISK(70000), "70,000 ISK");
+  assert.equal(formatTrainingISK(0), "0 ISK");
+});
 
 const skill = { typeID: 1, name: "Example Skill", currentLevel: 1, level: 3, queuedLevel: 2 };
 const dogma = { 1: { 275: 1, 180: 165, 181: 166 } };

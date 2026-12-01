@@ -28,9 +28,12 @@ import {
   clearNativeQueue,
   clearQueueSetup,
   compactTrainingInspection,
+  nativeTrainingQueue,
   skillReviewKey,
   skillSheetInspection,
+  trainingQueueAdditions,
   trainingQueueProof,
+  verifyReviewedAdditions,
 } from "./queue.ts";
 
 type Setup = {
@@ -42,8 +45,9 @@ type Setup = {
   fittingID?: number;
   fingerprint?: string;
   skillLevel?: number;
-  skillAction?: "purchase-only" | "queue-only";
+  skillAction?: "purchase-only" | "queue-only" | "purchase-and-queue";
   skillReviewKey?: string;
+  reviewedCorporateCents?: number;
   skillGoals?: { typeID: number; level: number }[];
 };
 type Entry = {
@@ -86,6 +90,7 @@ export function trainingSetup(input: unknown): Setup | null {
           "skillLevel",
           "skillAction",
           "skillReviewKey",
+          "reviewedCorporateCents",
           "skillGoals",
         ].includes(k),
     ) ||
@@ -126,7 +131,7 @@ export function trainingSetup(input: unknown): Setup | null {
     independent &&
     (!positive(input.skillLevel) ||
       input.skillLevel > 5 ||
-      !["purchase-only", "queue-only"].includes(input.skillAction) ||
+      !["purchase-only", "queue-only", "purchase-and-queue"].includes(input.skillAction) ||
       input.fittingID !== undefined ||
       input.fingerprint !== undefined ||
       (input.skillAction === "queue-only" && usesCorporation))
@@ -150,7 +155,20 @@ export function trainingSetup(input: unknown): Setup | null {
   )
     return null;
   try {
-    cents(input.maxSpendISK);
+    const spendingLimit = cents(input.maxSpendISK);
+    if (input.skillAction === "purchase-and-queue") {
+      if (
+        input.skillReviewKey === undefined ||
+        input.skillGoals !== undefined ||
+        !Number.isSafeInteger(input.reviewedCorporateCents) ||
+        input.reviewedCorporateCents < 0 ||
+        input.reviewedCorporateCents > spendingLimit ||
+        (!usesCorporation && input.reviewedCorporateCents !== 0)
+      )
+        return null;
+    } else if (input.reviewedCorporateCents !== undefined) {
+      return null;
+    }
   } catch {
     return null;
   }
@@ -166,6 +184,9 @@ export function trainingSetup(input: unknown): Setup | null {
           skillLevel: input.skillLevel,
           skillAction: input.skillAction,
           ...(input.skillReviewKey === undefined ? {} : { skillReviewKey: input.skillReviewKey }),
+          ...(input.reviewedCorporateCents === undefined
+            ? {}
+            : { reviewedCorporateCents: input.reviewedCorporateCents }),
         }
       : {}),
     ...(input.skillGoals
@@ -629,20 +650,19 @@ export function createTrainingRun(
         if (setup.fittingID) await readFit();
       };
       const work = async () => {
-        const hull = await fetchJSON(`/api/client-data/type-prices?typeIDs=${setup.goalTypeID}`);
+        const fit = setup.fittingID ? await readFit() : [setup.goalTypeID];
+        if (fit.length > 50)
+          throw Error("The selected fitting exceeds the supported review size.");
+        const types = await fetchJSON(`/api/client-data/type-prices?typeIDs=${fit.join(",")}`);
         if (
-          hull.available !== true ||
-          hull.categoryID?.[setup.goalTypeID] !== (setup.skillAction ? 16 : 6) ||
-          hull.published?.[setup.goalTypeID] !== true
+          types.available !== true ||
+          types.categoryID?.[setup.goalTypeID] !== (setup.skillAction ? 16 : 6) ||
+          types.published?.[setup.goalTypeID] !== true
         )
           throw Error("The selected goal type is unavailable or unpublished.");
         let goalTypes = [setup.goalTypeID];
         if (setup.fittingID) {
-          const fit = await readFit();
-          if (fit.length > 50)
-            throw Error("The selected fitting exceeds the supported review size.");
-          const types = await fetchJSON(`/api/client-data/type-prices?typeIDs=${fit.join(",")}`);
-          if (types.available !== true || !object(types.categoryID))
+          if (!object(types.categoryID))
             throw Error("Fitting type categories are unavailable.");
           if (fit.some((id) => !positive(types.categoryID[id])))
             throw Error("Fitting type categories are incomplete.");
@@ -705,16 +725,24 @@ export function createTrainingRun(
           if (!Number.isSafeInteger(total) || total > cents(setup.maxSpendISK))
             throw Error("Required books exceed the reviewed spending limit.");
         }
+        const reviewedAdditions =
+          setup.skillAction === "purchase-and-queue" ? trainingQueueAdditions(sheet, targets) : undefined;
         if (setup.skillReviewKey) {
           const corporationID = Number(
             scalar(fields(await call("corpRegistry", "GetCorporation")).corporationID),
           );
           if (
             !positive(corporationID) ||
-            skillReviewKey(corporationID, targets, sheet, total) !== setup.skillReviewKey
+            skillReviewKey(corporationID, targets, sheet, total, reviewedAdditions) !==
+              setup.skillReviewKey
           )
             throw Error("The skill sheet, queue or quote changed; review again.");
         }
+        if (
+          reviewedAdditions &&
+          sheet.queue.entries.length + reviewedAdditions.length > sheet.queue.maxEntries
+        )
+          throw Error("The skill queue has insufficient capacity.");
         if (missing.length) {
           let startingBalance = await readTrainingPersonalBalance(call);
           let balance = startingBalance;
@@ -750,6 +778,11 @@ export function createTrainingRun(
             );
           if (prior) startingBalance = prior.transfer.balance;
           const amount = trainingTransferAmount(fundingPolicy, total, startingBalance);
+          if (setup.reviewedCorporateCents !== undefined && setup.reviewedCorporateCents !== amount)
+            throw Error(
+              "The personal and corporate funding amounts changed. Review training again." +
+                (prior ? " " + checkFundingHint : ""),
+            );
           if (funds && (prior || amount > 0)) {
             if (!setup.corporationID)
               throw Error("The training corporation Master Wallet is not configured.");
@@ -772,7 +805,10 @@ export function createTrainingRun(
               prior = { books, total, policy: fundingPolicy, transfer, dispatchStartedAt: null };
               updateFunding(funds, null, prior);
               await verifyFit();
-              if (corporateOnly && (await readTrainingPersonalBalance(call)) !== startingBalance)
+              if (
+                (corporateOnly || setup.reviewedCorporateCents !== undefined) &&
+                (await readTrainingPersonalBalance(call)) !== startingBalance
+              )
                 throw Error(
                   "The trainee's wallet changed before corporate funding. Review the skillbooks again.",
                 );
@@ -858,13 +894,10 @@ export function createTrainingRun(
           });
           return;
         }
-        const covered = new Map(sheet.skills.map((s) => [s.typeID, s.level]));
-        for (const e of sheet.queue.entries) {
-          if (e.toLevel !== (covered.get(e.typeID) ?? 0) + 1)
-            throw Error("Existing queue order is not verifiable.");
-          covered.set(e.typeID, e.toLevel);
-        }
-        const additions = targets.filter((t) => t.toLevel > (covered.get(t.typeID) ?? 0));
+        const additions = reviewedAdditions && !missing.length
+          ? reviewedAdditions
+          : trainingQueueAdditions(sheet, targets);
+        if (reviewedAdditions && missing.length) verifyReviewedAdditions(additions, reviewedAdditions);
         const merged = [...sheet.queue.entries, ...additions];
         if (merged.length > sheet.queue.maxEntries)
           throw Error("The skill queue has insufficient capacity.");
@@ -877,14 +910,16 @@ export function createTrainingRun(
               signature(sheet.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level })))
           )
             throw Error("The queue or skills changed before submission.");
+          if (merged.length > last.queue.maxEntries)
+            throw Error("The skill queue has insufficient capacity.");
           await verifyFit();
-          const activate = sheet.queue.entries.length ? sheet.queue.active : true;
+          const activate = last.queue.entries.length ? last.queue.active : true;
           phase = "Submitting skill queue";
           try {
             await call(
               "skillHandler",
               "SaveNewQueue",
-              [{ type: "dict", entries: merged.map((e, i) => [i, [e.typeID, e.toLevel]]) }],
+              [nativeTrainingQueue(merged)],
               { activate },
               true,
             );

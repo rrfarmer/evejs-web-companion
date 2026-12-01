@@ -18,9 +18,12 @@ import { readTrainingReviewInputs } from "../../training/reviewInputs.ts";
 import {
   clearNativeQueue,
   clearQueueSetup,
+  nativeTrainingQueue,
   skillReviewKey,
   skillSheetInspection,
+  trainingQueueAdditions,
   trainingQueueProof,
+  verifyReviewedAdditions,
 } from "../../training/queue.ts";
 type Read = (path: string, options: ApiOptions, body?: unknown) => Promise<any>;
 const signature = (v: any[]) => JSON.stringify(v.map((x) => [x.typeID, x.toLevel]));
@@ -206,6 +209,23 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     : null;
   if (setup.fittingID && fit?.goalTypeID !== setup.goalTypeID)
     throw Error("The current Cockpit fitting differs from the reviewed goal.");
+  const combined = setup.skillAction === "purchase-and-queue";
+  if (
+    combined &&
+    (
+      typeof setup.skillReviewKey !== "string" ||
+      !setup.skillReviewKey ||
+      !Number.isSafeInteger(setup.skillLevel) ||
+      setup.skillLevel < 1 ||
+      setup.skillLevel > 5 ||
+      setup.fittingID !== undefined ||
+      setup.skillGoals !== undefined ||
+      !Number.isSafeInteger(setup.reviewedCorporateCents) ||
+      setup.reviewedCorporateCents < 0 ||
+      setup.reviewedCorporateCents > cents(setup.maxSpendISK)
+    )
+  )
+    throw Error("Review the exact skill and funding before confirming training.");
   const required: { typeID: number; toLevel: number }[] =
     fit?.prerequisites ?? (await targets([setup.goalTypeID]));
   if (setup.skillGoals?.length) {
@@ -241,11 +261,17 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
   const total = await quote(required);
   if (total > cents(setup.maxSpendISK))
     throw Error("The current book quote exceeds the reviewed limit.");
+  const reviewedAdditions = combined ? trainingQueueAdditions(sheet, required) : undefined;
   if (
     setup.skillReviewKey !== undefined &&
-    skillReviewKey(pilot.corporationID, required, sheet, total) !== setup.skillReviewKey
+    skillReviewKey(pilot.corporationID, required, sheet, total, reviewedAdditions) !== setup.skillReviewKey
   )
     throw Error("The skill sheet, queue or quote changed; review again.");
+  if (
+    reviewedAdditions &&
+    sheet.queue.entries.length + reviewedAdditions.length > sheet.queue.maxEntries
+  )
+    throw Error("The skill queue has insufficient capacity.");
   let purchasedSheet = sheet;
   let transferReceipt: Awaited<ReturnType<typeof readTrainingTransfer>> = null;
   let totalCents: number | undefined;
@@ -273,6 +299,8 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     const policy = resolveTrainingFundingPolicy(setup.fundingPolicy, setup.corporateFunding);
     const corporateOnly = policy === "CORPORATION_WALLET_ONLY";
     const amount = trainingTransferAmount(policy, total, startingBalance);
+    if (combined && setup.reviewedCorporateCents !== amount)
+      throw Error("The personal and corporate funding amounts changed. Review training again.");
     let available = startingBalance;
     if (policy !== "CHARACTER_WALLET_ONLY") {
       if (setup.corporationID !== pilot.corporationID)
@@ -308,11 +336,11 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       throw Error(
         "INSUFFICIENT_PERSONAL_FUNDS: The trainee's personal wallet cannot cover the skillbooks.",
       );
-    if (corporateOnly) {
-      if (available !== startingBalance + total)
-        throw Error(
-          "The verified corporate funding no longer covers the purchase. The skillbooks were not purchased.",
-        );
+    if (corporateOnly && available !== startingBalance + total)
+      throw Error(
+        "The verified corporate funding no longer covers the purchase. The skillbooks were not purchased.",
+      );
+    if (corporateOnly || combined) {
       try {
         await call("skillHandler", "PurchaseSkills", [missing], null, true);
       } catch (error) {
@@ -360,18 +388,36 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       transferReceipt,
       totalCents,
     });
-  const fresh = await native(),
-    queue = [...fresh.queue.entries],
-    covered = new Map<number, number>(fresh.skills.map((s: any) => [s.typeID, s.level]));
-  for (const e of queue) covered.set(e.typeID, Math.max(covered.get(e.typeID) ?? 0, e.toLevel));
-  for (const e of required)
-    if (e.toLevel > (covered.get(e.typeID) ?? 0)) {
-      queue.push(e);
-      covered.set(e.typeID, e.toLevel);
-    }
+  const fresh = await native();
+  const additions = trainingQueueAdditions(fresh, required);
+  if (reviewedAdditions) verifyReviewedAdditions(additions, reviewedAdditions);
+  const queue = [...fresh.queue.entries, ...additions];
   if (queue.length > fresh.queue.maxEntries)
     throw Error("The skill queue has insufficient capacity.");
-  if (signature(queue) !== signature(fresh.queue.entries)) {
+  let after;
+  if (combined && additions.length) {
+    const activate = fresh.queue.entries.length ? fresh.queue.active : true;
+    current();
+    try {
+      await session.flow.flying.bridgeDo(
+        "skillHandler", "SaveNewQueue", [nativeTrainingQueue(queue)], { activate },
+      );
+    } catch (error) {
+      if ((error as any)?.status === 400 && (error as any)?.code === "INVALID_REQUEST")
+        throw error;
+    }
+    after = await reconcile(
+      async () => {
+        const observed = await native();
+        return signature(observed.queue.entries) === signature(queue) &&
+          observed.queue.active === activate
+          ? observed
+          : null;
+      },
+      current,
+      "The submitted skill queue is not verified.",
+    );
+  } else if (additions.length) {
     current();
     await session.flow.saveSkillQueue(
       queue,
@@ -381,7 +427,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     );
     current();
   }
-  const after = await native();
+  after ??= await native();
   if (signature(after.queue.entries) !== signature(queue))
     throw Error("The current native queue differs; inspect it before another edit.");
   return finish("Training queued", {

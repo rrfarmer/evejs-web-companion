@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { cockpitTraining } from "./cockpitTraining.ts";
 import { skillReviewKey, trainingSheetFromProof } from "../../training/queue.ts";
 import type { Session } from "../../../../web/src/plugin-api/index.ts";
-function fixture(owner = "BROWSER") {
+function fixture(owner = "BROWSER", existingQueue: { typeID: number; toLevel: number }[] = []) {
   let skills: any[] = [],
-    queue: any[] = [],
+    queue: any[] = [...existingQueue],
     purchases = 0,
     saves = 0;
   const paths: string[] = [],
@@ -155,6 +155,56 @@ test("Cockpit reuses its verified purchase sheet and rejects a stale independent
   assert.deepEqual(trainingSheetFromProof(bought.readout, 7)?.skills, [{ typeID: 10, level: 0 }]);
   assert.equal(f.purchases, 1);
   assert.equal(f.saves, 0);
+});
+
+test("Cockpit manual Confirm verifies one purchase and saves the reviewed additions with the queue still paused", async () => {
+  const entries = [{ typeID: 20, toLevel: 1 }];
+  const f = fixture("BROWSER", entries);
+  f.skills.push({ typeID: 20, level: 0 });
+  const calls: string[] = [];
+  let balance = 1000;
+  const ask = f.session.flow.flying.bridgeAsk;
+  const bridgeAsk: Session["flow"]["flying"]["bridgeAsk"] = (service, method, ...args) =>
+    service === "account" && method === "GetCashBalance"
+      ? Promise.resolve(balance)
+      : ask(service, method, ...args);
+  const bridgeDo: Session["flow"]["flying"]["bridgeDo"] = async (service, method, args, kwargs) => {
+    assert.equal(service, "skillHandler");
+    calls.push(method);
+    if (method === "PurchaseSkills") {
+      assert.deepEqual(args, [[10]]);
+      f.skills.push({ typeID: 10, level: 0 });
+      balance -= 130;
+      throw Error("Purchase reply lost after injection");
+    }
+    assert.equal(method, "SaveNewQueue");
+    assert.deepEqual(kwargs, { activate: false });
+    assert.deepEqual(args, [{ type: "dict", entries: [[0, [20, 1]], [1, [10, 1]]] }]);
+    await f.session.flow.saveSkillQueue([...entries, { typeID: 10, toLevel: 1 }], "test");
+    return null;
+  };
+  Object.assign(f.session.flow.flying, { bridgeAsk, bridgeDo });
+  const targets = [{ typeID: 10, toLevel: 1 }];
+  const outcome = await cockpitTraining(f.session, "training", {
+    goalTypeID: 10,
+    maxSpendISK: 130,
+    skillLevel: 1,
+    skillAction: "purchase-and-queue",
+    skillReviewKey: skillReviewKey(
+      9, targets,
+      { skills: f.skills, queue: { active: false, maxEntries: 50, entries } },
+      13000,
+      targets,
+    ),
+    reviewedCorporateCents: 0,
+  }, f.read);
+  assert.deepEqual(calls, ["PurchaseSkills", "SaveNewQueue"]);
+  assert.equal(f.purchases, 0, "the native batch is the only purchase");
+  assert.deepEqual(trainingSheetFromProof(outcome.readout, 7)?.queue, {
+    active: false,
+    maxEntries: 50,
+    entries: [...entries, { typeID: 10, toLevel: 1 }],
+  });
 });
 test("a hosted token observed in a page is not a page-owned Cockpit mutation capability", async () => {
   const f = fixture("BOT");

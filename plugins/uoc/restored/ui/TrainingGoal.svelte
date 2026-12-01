@@ -1,6 +1,7 @@
 <script lang="ts">
   import ShipMastery from "./ShipMastery.svelte";
   import TrainingEstimate from "./TrainingEstimate.svelte";
+  import { formatTrainingISK } from "../training/estimate.ts";
   import { FITTING_TIERS, type PlanDepth } from "../training/planner.ts";
   import {
     readTrainingHullGoals,
@@ -228,7 +229,7 @@
             <input type="checkbox" checked={skill.enabled} onchange={event => toggleSkill(skill.typeID,event.currentTarget.checked)} />
             <span><strong>{skill.name} · Level {skill.level}</strong>
               {#if skill.mandatoryLevel} · fitting requires level {skill.mandatoryLevel}{/if}
-              {#if skill.bookNeeded} · {skill.bookCostISK === null ? "Direct book price unavailable" : `Skillbook ${skill.bookCostISK.toLocaleString()} ISK`}{/if}
+              {#if skill.bookNeeded} · {skill.bookCostISK === null ? "Direct book price unavailable" : `Skillbook ${formatTrainingISK(skill.bookCostISK)}`}{/if}
               <small>{skill.reason}</small>
             </span>
           </label>
@@ -243,15 +244,15 @@
           {#if item.reviewState === "ALREADY_QUEUED"} · already queued
           {:else if item.reviewState === "TRAINING"} · training
           {:else if item.reviewState === "TRAINED"} · learned
-          {:else if item.bookMissing} · skillbook needed{item.bookCostISK === undefined ? "" : ` (${item.bookCostISK} ISK)`}
+          {:else if item.bookMissing} · skillbook needed{item.bookCostISK === undefined ? "" : ` (${formatTrainingISK(item.bookCostISK)})`}
           {:else if item.reviewState === "BLOCKED"} · waiting for prerequisite skillbooks{/if}
           {#if item.queuedLevel && item.queuedLevel < item.level && item.queuedLevel > item.currentLevel} · queued through level {item.queuedLevel}{/if}
         </li>
       {/each}</ul>
     {:else if result.requirementsUnavailable}<p>Detailed prerequisites are unavailable in this inspection.</p>{:else}<p>No missing requirements reported.</p>{/if}
     {#if result.phase==='PREVIEW'}<TrainingEstimate estimate={result} showSP={kind==='FITTING'} />
-    {:else if result.totalISK != null}<p>{result.estimatedCost ? "Estimated skillbook cost" : "Skillbook cost"} {result.totalISK} ISK.</p>{/if}
-    {#if result.fundedISK && Number(result.fundedISK) > 0}<p>Verified corporate funding: {result.fundedISK} ISK.</p>{/if}
+    {:else if result.totalISK != null}<p>{result.estimatedCost ? "Estimated skillbook cost" : "Skillbook cost"} {formatTrainingISK(result.totalISK)}.</p>{/if}
+    {#if result.fundedISK && Number(result.fundedISK) > 0}<p>Verified corporate funding {formatTrainingISK(result.fundedISK)}.</p>{/if}
     {#if displayedQueue}
       <p>Current native queue · {displayedQueue.entries.length} queued ·
         {displayedQueue.active ? "Training active" : displayedQueue.entries.length ? "Queue paused" : "Queue empty"}

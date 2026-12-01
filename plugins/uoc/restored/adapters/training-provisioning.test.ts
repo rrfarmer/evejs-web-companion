@@ -9,10 +9,8 @@ import {
   readTrainingFittingGoals,
   readTrainingHullGoals,
   runTrainingGoal,
-  reviewIndependentSkill,
-  reviewSkillAcquisition,
-  acquireFactorySkills,
-  applyTrainingQueue,
+  reviewIndependentTraining,
+  confirmIndependentTraining,
   trainingOnboarding,
   verifyTrainingMembership,
   loadTrainingEnrollment,
@@ -56,12 +54,18 @@ test("the skills panel checks first and releases only the reviewed funding refer
 });
 test("verified native queue replaces an obsolete missing-book label", () => {
   const r = verifiedTrainingOutcome(
-    { queue: { active: true, maxEntries: 50, entries: [{ typeID: 10, toLevel: 3 }] } },
+    {
+      characterID: 3,
+      trained: [[10, 0]],
+      queue: { active: true, maxEntries: 50, entries: [{ typeID: 10, toLevel: 3 }] },
+    },
     [{ typeID: 10, name: "Actual skill", level: 3, currentLevel: 0, bookMissing: true }],
     130,
   );
   assert.equal(r.requirements[0]?.bookMissing, false);
   assert.equal(r.requirements[0]?.reviewState, "TRAINING");
+  assert.equal(r.queue?.entries[0]?.name, "Actual skill");
+  assert.equal(r.sheet?.queue.entries[0]?.name, "Actual skill");
 });
 const fit = {
     corporationID: 5,
@@ -307,7 +311,8 @@ test("original HR controls invoke exact hosted invite, join and optional role gr
       readout: {
         traineeID: 3,
         corporationID: 5,
-        ...(setup.stage === "grant" ? { roleMasksVerified: true } : {}),
+        ...(setup.stage === "join" ? { corporationName: "Fixture Corp" } : {}),
+        ...(setup.stage === "grant" ? { roleMasksVerified: true, corporationName: null } : {}),
       },
     };
   };
@@ -328,6 +333,10 @@ test("original HR controls invoke exact hosted invite, join and optional role gr
     options,
   );
   assert.equal(applied.verified, true);
+  assert.equal(applied.enrollment.state, "READY");
+  assert.equal(applied.enrollment.enrollmentState, "DONE");
+  assert.equal(applied.enrollment.corporationID, 5);
+  assert.equal(applied.enrollment.corporationName, "Fixture Corp");
   assert.deepEqual(
     events.map((e) => [e.id, e.kind, e.stage, e.token]),
     [
@@ -344,6 +353,41 @@ test("original HR controls invoke exact hosted invite, join and optional role gr
     ),
     /already dispatched/,
   );
+});
+test("joining without a role grant returns only verified membership for the pilot card", async () => {
+  const world = "a".repeat(64);
+  let phase = "Membership check needed";
+  installTrainingAdapter({
+    authenticatedJson: async () => assert.fail("The join proof already includes the corporation."),
+    worldID: async () => world,
+    runHosted: async (_id, _kind, setup: any) => ({
+      botID: "b",
+      status: "stopped",
+      phase: setup.stage === "invite" ? "Invitation verified" : phase,
+      why: null,
+      readout: { traineeID: 3, corporationID: 5, corporationName: "Fixture Corp" },
+    }),
+  });
+  const body = {
+    enabled: true,
+    characterID: 3,
+    currentCorporationID: 6,
+    corporationID: 5,
+    rights: "NONE",
+    authority: { characterID: 4, token: "hr" },
+    worldID: world,
+  };
+  const join = async () => {
+    const { reviewID } = await trainingOnboarding("review", body, options);
+    return trainingOnboarding("apply", { reviewID, authority: body.authority, worldID: world, confirm: true }, options);
+  };
+  await assert.rejects(join(), /Membership needs read-only reconciliation/);
+  phase = "Membership verified";
+  assert.deepEqual(await join(), {
+    verified: true,
+    rights: "NONE",
+    enrollment: { state: "READY", enrollmentState: "JOINED", corporationID: 5, corporationName: "Fixture Corp" },
+  });
 });
 test("membership verification reads exact current corporation without HR", async () => {
   installTrainingAdapter({ authenticatedJson: auth, runHosted: hosted });
@@ -555,7 +599,7 @@ test("training resolves a roster corporation placeholder for the selected pilot 
   ]);
 });
 
-test("fitting preview exposes native computed prerequisites and held pilot skill levels", async () => {
+test("fitting preview names native requirements and current queue skills from the type catalogues", async () => {
   const fitWithSkills = {
     ...fit,
     prerequisites: [
@@ -565,7 +609,14 @@ test("fitting preview exposes native computed prerequisites and held pilot skill
     ],
   };
   installTrainingAdapter({
-    authenticatedJson: auth,
+    authenticatedJson: async (path) => {
+      if (path === "/api/names") return { names: { "type:10": "Mining", "type:11": "Type 11" } };
+      if (path === "/api/static/skill-catalogue")
+        return { skills: [
+          { typeID: 11, name: "Astrogeology", groupID: 1, groupName: "Resource Processing", published: true },
+        ] };
+      return auth(path);
+    },
     runHosted: async (id: number, kind: string) => ({
       botID: "i",
       phase: "Training inspected",
@@ -575,7 +626,7 @@ test("fitting preview exposes native computed prerequisites and held pilot skill
         characterID: id,
         corporationID: 5,
         skills: [{ typeID: 10, level: 1 }],
-        queue: { active: true, entries: [{ typeID: 10, toLevel: 2 }] },
+        queue: { active: true, maxEntries: 50, entries: [{ typeID: 10, toLevel: 2 }] },
         choices: [fitWithSkills],
       },
     }),
@@ -593,7 +644,7 @@ test("fitting preview exposes native computed prerequisites and held pilot skill
   assert.deepEqual(p.outcome.requirements, [
     {
       typeID: 10,
-      name: "Skill 10",
+      name: "Mining",
       level: 2,
       currentLevel: 1,
       bookMissing: false,
@@ -602,7 +653,7 @@ test("fitting preview exposes native computed prerequisites and held pilot skill
     },
     {
       typeID: 11,
-      name: "Skill 11",
+      name: "Astrogeology",
       level: 1,
       currentLevel: 0,
       bookMissing: true,
@@ -610,6 +661,7 @@ test("fitting preview exposes native computed prerequisites and held pilot skill
     },
   ]);
   assert.equal(p.outcome.requirementsUnavailable, false);
+  assert.equal(p.outcome.queue?.entries[0]?.name, "Mining");
 });
 
 test("skill catalogue uses public static published rows beside the native sheet", async () => {
@@ -710,179 +762,117 @@ test("hull search rejects capped results rather than hiding candidates", async (
   await assert.rejects(readTrainingHullGoals("vent", options), /refine/);
 });
 
-test("independent skill Apply uses one held run and returns the confirmed sheet", async () => {
-  const calls: any[] = [];
-  let learned = false;
-  const api = async (path: string) => {
-    if (path.includes("type-prices?typeIDs=10"))
-      return {
-        available: true,
-        categoryID: { 10: 16 },
-        basePrice: { 10: 100 },
-        published: { 10: true },
-      };
-    if (path.includes("required-skills")) return { available: true, required: { 10: {} } };
-    if (path.includes("type-lists")) return { lists: { 10: [93] } };
-    throw Error(path);
-  };
-  const queue = { active: false, entries: [], maxEntries: 50 };
+test("manual Review names the whole plan and Confirm buys and queues through one hosted run", async () => {
+  const calls: { kind: string; setup: any }[] = [];
+  const lookups: number[][] = [];
+  const entries = [{ typeID: 10, toLevel: 2 }];
+  const queue = { active: true, entries, maxEntries: 50 };
+  const expected = [...entries, { typeID: 3355, toLevel: 1 }, { typeID: 3359, toLevel: 1 }, { typeID: 3359, toLevel: 2 }];
   installTrainingAdapter({
-    authenticatedJson: api,
-    runHosted: async (id, kind, setup: any) => {
+    authenticatedJson: async (path, _options, body) => {
+      if (path.includes("type-prices"))
+        return { available: true, categoryID: { 3359: 16 }, basePrice: { 3355: 10000, 3359: 50000 }, published: { 3355: true, 3359: true } };
+      if (path.includes("required-skills")) return { available: true, required: { 3359: { 3355: 1 }, 3355: {} } };
+      if (path.includes("type-lists")) return { lists: { 3355: [93], 3359: [93] } };
+      if (path === "/api/names") {
+        lookups.push((body as { items: { id: number }[] }).items.map((item) => item.id));
+        return { names: { "type:10": "Mining" } };
+      }
+      throw Error(path);
+    },
+    runHosted: async (characterID, kind, setup) => {
       calls.push({ kind, setup });
       if (kind === "training-inspect")
         return {
-          botID: "i",
-          phase: "Training skills read",
-          status: "stopped",
-          why: null,
-          readout: {
-            characterID: id,
-            corporationID: 5,
-            balanceISK: 200,
-            trained: learned ? [[10, 0]] : [],
-            queue,
-          },
+          botID: "i", phase: "Training skills read", status: "stopped", why: null,
+          readout: { characterID, corporationID: 5, balanceISK: 100000, trained: [[10, 1]], queue },
         };
-      assert.equal(typeof setup.skillReviewKey, "string");
-      if (setup.skillAction === "purchase-only") {
-        learned = true;
-        return {
-          botID: "p",
-          phase: "Skillbooks verified",
-          status: "stopped",
-          why: null,
-          readout: {
-            characterID: id,
-            purchaseVerified: true,
-            purchased: [10],
-            trained: [[10, 0]],
-            queue,
-          },
-        };
-      }
       return {
-        botID: "q",
-        phase: "Training queued",
-        status: "stopped",
-        why: null,
-        readout: {
-          characterID: id,
-          queueVerified: true,
-          trained: [[10, 0]],
-          queue: { ...queue, active: true, entries: [{ typeID: 10, toLevel: 1 }] },
-        },
+        botID: "q", phase: "Training queued", status: "stopped", why: null,
+        readout: { characterID, queueVerified: true, trained: [[10, 1], [3355, 0], [3359, 0]], queue: { ...queue, entries: expected } },
       };
     },
   });
-  const first = await reviewIndependentSkill(3, 10, 1, options);
-  assert.equal(first.blockers[0].code, "SKILLBOOK_REQUIRED");
-  assert.deepEqual(calls.at(-1).setup, { skillSheetOnly: true, skillReview: "queue" });
-  const quote = await reviewSkillAcquisition(
-    { characterID: 3, typeID: 10, level: 1, independent: true, policy: "CHARACTER_WALLET_ONLY" },
+  const plan = await reviewIndependentTraining(
+    { characterID: 3, typeID: 3359, level: 2, policy: "CHARACTER_WALLET_ONLY", trainingWallet: null },
     options,
+    [
+      { typeID: 3355, name: "Social", groupID: 1, groupName: "Social", published: true },
+      { typeID: 3359, name: "Connections", groupID: 1, groupName: "Social", published: true },
+    ],
   );
-  assert.equal(quote.total, "130");
-  assert.deepEqual(calls.at(-1).setup, { skillSheetOnly: true, skillReview: "purchase" });
-  calls.length = 0;
-  const purchased = await acquireFactorySkills(quote.reviewID!, null, options);
-  assert.deepEqual(
-    calls.map((c) => [c.kind, c.setup.skillAction]),
-    [["training", "purchase-only"]],
-  );
-  assert.deepEqual(purchased.sheet?.skills, [{ typeID: 10, level: 0 }]);
-  await assert.rejects(acquireFactorySkills(quote.reviewID!, null, options), /already dispatched/);
-  const review = await reviewIndependentSkill(3, 10, 1, options);
-  assert.equal(review.canApply, true);
-  calls.length = 0;
-  const applied = await applyTrainingQueue(review.reviewID, options);
-  assert.deepEqual(
-    calls.map((c) => [c.kind, c.setup.skillAction]),
-    [["training", "queue-only"]],
-  );
-  assert.deepEqual(applied.sheet?.queue.entries, [{ typeID: 10, toLevel: 1 }]);
+  assert.deepEqual(plan.target, { typeID: 3359, level: 2, name: "Connections" });
+  assert.deepEqual(plan.prerequisites.map((skill) => [skill.name, skill.level]), [["Social", 1]]);
+  assert.deepEqual(plan.books.map((book) => [book.name, book.priceISK]), [["Social", 13000], ["Connections", 65000]]);
+  assert.equal(plan.totalISK, "78000");
+  assert.deepEqual(plan.fundingEstimate, { personalISK: 78000, corporateISK: 0, shortfallISK: 0, reason: null });
+  assert.deepEqual(plan.additions.map((entry) => [entry.name, entry.toLevel]), [["Social", 1], ["Connections", 1], ["Connections", 2]]);
+  assert.equal(plan.sheet.queue.entries[0]?.name, "Mining");
+  assert.deepEqual(lookups, [[10]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.kind, "training-inspect");
+  assert.deepEqual(calls[0]!.setup, { skillSheetOnly: true, skillReview: "purchase" });
+  assert.ok(plan.reviewID);
+  await assert.rejects(confirmIndependentTraining(plan.reviewID, { token: "other-account" }), /unavailable/);
+  const applied = await confirmIndependentTraining(plan.reviewID, options);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.kind, "training");
+  assert.equal(calls[1]!.setup.skillAction, "purchase-and-queue");
+  assert.equal(calls[1]!.setup.reviewedCorporateCents, 0);
+  assert.equal(typeof calls[1]!.setup.skillReviewKey, "string");
+  assert.deepEqual(applied.queue.entries.map((entry) => entry.name), ["Mining", "Social", "Connections", "Connections"]);
+  assert.equal(applied.queue.active, true);
+  await assert.rejects(confirmIndependentTraining(plan.reviewID, options), /already dispatched/);
+  assert.equal(calls.length, 2);
 });
 
-test("a corporation-only independent purchase carries the reviewed funding and refuses another corporation’s wallet", async () => {
+test("manual Training reviews the full corporate payment or just the shortfall", async () => {
   const calls: { kind: string; setup: any }[] = [];
   const queue = { active: false, entries: [], maxEntries: 50 };
-  const authenticatedJson = async (path: string) => {
-    if (path.includes("type-prices?typeIDs=10"))
-      return {
-        available: true,
-        categoryID: { 10: 16 },
-        basePrice: { 10: 100 },
-        published: { 10: true },
-      };
-    if (path.includes("required-skills")) return { available: true, required: { 10: {} } };
-    if (path.includes("type-lists")) return { lists: { 10: [93] } };
-    throw Error(path);
-  };
   installTrainingAdapter({
-    authenticatedJson,
-    runHosted: async (id, kind, setup) => {
+    authenticatedJson: async (path) => {
+      if (path.includes("type-prices"))
+        return { available: true, categoryID: { 10: 16 }, basePrice: { 10: 100 }, published: { 10: true } };
+      if (path.includes("required-skills")) return { available: true, required: { 10: {} } };
+      if (path.includes("type-lists")) return { lists: { 10: [93] } };
+      return {};
+    },
+    runHosted: async (characterID, kind, setup) => {
       calls.push({ kind, setup });
       return kind === "training-inspect"
         ? {
-            botID: "i",
-            phase: "Training inspected",
-            status: "stopped",
-            why: null,
-            readout: {
-              characterID: id,
-              corporationID: 5,
-              skills: [],
-              choices: [],
-              balanceISK: 200,
-              corporateWallet: { balanceISK: 500 },
-              queue,
-            },
+            botID: "i", phase: "Training inspected", status: "stopped", why: null,
+            readout: { characterID, corporationID: 5, skills: [], choices: [], balanceISK: 30, corporateWallet: { balanceISK: 500 }, queue },
           }
         : {
-            botID: "p",
-            phase: "Skillbooks verified",
-            status: "stopped",
-            why: null,
-            readout: {
-              characterID: id,
-              purchaseVerified: true,
-              purchased: [10],
-              trained: [[10, 0]],
-              queue,
-            },
+            botID: "q", phase: "Training queued", status: "stopped", why: null,
+            readout: { characterID, queueVerified: true, trained: [[10, 0]], queue: { ...queue, active: true, entries: [{ typeID: 10, toLevel: 1 }] } },
           };
     },
   });
-  const body = {
-    characterID: 3,
-    typeID: 10,
-    level: 1,
-    independent: true,
-    policy: "CORPORATION_WALLET_ONLY",
-  };
-  const denied = await reviewSkillAcquisition(
-    { ...body, trainingWallet: { corporationID: 6, accountKey: 1000 } },
+  const input = { characterID: 3, typeID: 10, level: 1, policy: "CORPORATION_WALLET_ONLY" } as const;
+  const denied = await reviewIndependentTraining(
+    { ...input, trainingWallet: { corporationID: 6, accountKey: 1000 } },
     options,
   );
-  assert.equal(denied.canAcquire, false);
-  assert.match(denied.blockers[0]!, /trainee’s current corporation/);
-  const quote = await reviewSkillAcquisition(
-    { ...body, trainingWallet: { corporationID: 5, accountKey: 1000 } },
-    options,
-  );
-  assert.equal(quote.canAcquire, true);
-  assert.deepEqual(quote.fundingEstimate, {
-    personalISK: 0,
-    corporateISK: 130,
-    shortfallISK: 0,
-    reason: null,
-  });
-  await acquireFactorySkills(quote.reviewID!, null, options);
-  const dispatched = calls.filter((row) => row.kind === "training");
-  assert.equal(dispatched.length, 1);
-  assert.equal(dispatched[0]!.setup.skillAction, "purchase-only");
-  assert.equal(dispatched[0]!.setup.fundingPolicy, "CORPORATION_WALLET_ONLY");
-  assert.equal(dispatched[0]!.setup.corporationID, 5);
+  assert.equal(denied.reviewID, null);
+  assert.match(denied.fundingEstimate?.reason ?? "", /trainee’s current corporation/);
+  for (const [policy, personalISK, corporateISK] of [
+    ["CORPORATION_WALLET_ONLY", 0, 130],
+    ["CHARACTER_PLUS_CORPORATION_SHORTFALL", 30, 100],
+  ] as const) {
+    const plan = await reviewIndependentTraining(
+      { ...input, policy, trainingWallet: { corporationID: 5, accountKey: 1000 } },
+      options,
+    );
+    assert.ok(plan.reviewID);
+    assert.deepEqual(plan.fundingEstimate, { personalISK, corporateISK, shortfallISK: 0, reason: null });
+    await confirmIndependentTraining(plan.reviewID, options);
+    const setup = calls.at(-1)?.setup;
+    assert.equal(setup.corporationID, 5);
+    assert.equal(setup.reviewedCorporateCents, corporateISK * 100);
+    assert.equal(setup.fundingPolicy ?? (setup.corporateFunding ? "CHARACTER_PLUS_CORPORATION_SHORTFALL" : null), policy);
+  }
 });
 
 test("fitting picker reads definitions without adopting native Apply history", async () => {
@@ -1659,7 +1649,9 @@ test("fitting Review toggles reclose prerequisites and reprice before the exact 
     items: [[483, 27, 1]],
     prerequisites: [{ typeID: 3386, toLevel: 1 }],
   };
+  const requests: string[] = [];
   const read = async (path: string, _options: unknown, body?: any) => {
+    requests.push(path);
     const ids =
       new URL(path, "http://fixture").searchParams.get("typeIDs")?.split(",").map(Number) ?? [];
     const byID = (v: unknown) => Object.fromEntries(ids.map((id) => [id, v]));
@@ -1766,12 +1758,16 @@ test("fitting Review toggles reclose prerequisites and reprice before the exact 
     /quote changed/,
   );
   assert.equal(writes.length, 0);
+  requests.length = 0;
   await runTrainingGoal(
     { ...body, mode: "START", reviewKey: reduced.reviewKey, excludedOptionalTypeIDs: selection },
     options,
   );
   assert.equal(writes.length, 1);
   assert.ok(writes[0].skillGoals.every((g: { typeID: number }) => !selection.includes(g.typeID)));
+  assert.equal(requests.filter((path) => path === "/api/names").length, 1, "only final requirement names are needed");
+  assert.equal(requests.includes("/api/types/dogma"), false, "the UI training-time estimate was already shown in Review");
+  assert.equal(requests.some((path) => path.includes("type-prices?typeIDs=3410")), false, "excluded goals are not repriced for display");
 });
 
 test("Review resolves the exact previous hull type name even when the roster had no ship", async () => {
