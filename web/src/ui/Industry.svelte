@@ -3093,6 +3093,28 @@
    * else).
    */
   let facTip = $state<{ top: number; left: number; facilityID: number; activity: string } | null>(null);
+  /**
+   * FacilityEntry.AddColumnsTax (facilityEntry.py 68 to 76): the filter activity's service taxes (GetServiceTaxes, the
+   * services of the activity with a rate) each '%.2f', joined by '/'; read per facility and activity as the column shows.
+   */
+  let facilityTaxTexts = $state.raw<ReadonlyMap<string, string>>(new Map());
+  $effect(() => {
+    const activity = facActivity;
+    if (!activity) return;
+    const have = untrack(() => facilityTaxTexts);
+    const wanted = shownFacilities.map((f) => f.facilityID).filter((id) => !have.has(`${id}:${activity}`));
+    for (const facilityID of wanted) {
+      void flow.industryFacilityServiceTaxes(facilityID, activity).then((taxes) => {
+        const text = taxes.filter((tax) => tax.rate !== null).map((tax) => tax.rate!.toFixed(2)).join("/");
+        facilityTaxTexts = new Map([...facilityTaxTexts, [`${facilityID}:${activity}`, text]]);
+      }).catch(() => {});
+    }
+  });
+  /** InstallationActivityIcon's plus (HasFacilityModifiers): a FACILITY, RIG or HULL modifier of the facility for the activity. */
+  function hasFacilityModifiers(f: { readonly modifiers: Readonly<Partial<Record<string, { readonly time: readonly { readonly reference?: number | null }[]; readonly material: readonly { readonly reference?: number | null }[] }>>> }, activity: string): boolean {
+    const own = f.modifiers[activity];
+    return own !== undefined && [...own.time, ...own.material].some((modifier) => modifier.reference == null || [5, 11, 12].includes(modifier.reference));
+  }
   let facTipTaxes = $state.raw<Awaited<ReturnType<AppFlow["industryFacilityServiceTaxes"]>>>([]);
   const SERVICE_LABELS: Readonly<Record<number, string>> = {
     22: "UI/StructureSettings/ServiceManufacturingBasic", 23: "UI/StructureSettings/ServiceManufacturingCapital", 24: "UI/StructureSettings/ServiceManufacturingSuperCapital",
@@ -4521,9 +4543,10 @@
                   {/if}
                   <img class:enabled class:dim={enabled && facActivity !== "" && facActivity !== a.id}
                     src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} alt={label} />
+                  {#if hasFacilityModifiers(f, a.id)}<img class="ind-fac-plus" data-fac-plus alt="" src={clientTexture("res:/UI/Texture/Icons/plus.png")} width="6" height="6" />{/if}
                 </td>
               {/each}
-              {#if facActivity}<td class="r">{taxText(f.tax)}</td>{/if}
+              {#if facActivity}<td class="r" data-fac-tax={f.facilityID}>{facilityTaxTexts.get(`${f.facilityID}:${facActivity}`) ?? ""}</td>{/if}
               <td>{typeName(f.typeID)}</td><td>{resolvedName($names.resolved, "owner", f.ownerID, "")}</td>
             </tr>
           {:else}
@@ -4629,6 +4652,8 @@
 
 <style>
   .ind-fac-activity { position: relative; }
+  /* InstallationActivityIcon's plusIcon: 6 px at the icon's top right (-3, -1), white. */
+  .ind-fac-plus { position: absolute; top: 1px; left: calc(50% + 4px); width: 6px; height: 6px; pointer-events: none; }
   .ind-fac-cost-index {
     position: absolute;
     inset: 0 auto 0 0;
