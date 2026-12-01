@@ -4492,7 +4492,9 @@
   {/if}
 
   {#if retail}
-  <section class="ind-facilities ind-fac-client">
+  <!-- BrowserFacilities' ViewModeButtons (browserFacilities.py 60: the same IndustryBlueprintBrowserViewMode setting):
+       FacilityEntry 28 high with 20 px activity icons in Details, 20 high with 14 px in List. -->
+  <section class="ind-facilities ind-fac-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
       <select bind:value={facOwner}>
         <option value="any">{industryWord("UI/Industry/AllFacilities") || "All Facilities"}</option>
@@ -4509,6 +4511,7 @@
         {/each}
       </select>
       <input type="search" placeholder="Filter" bind:value={facFilter} />
+      {@render viewModeButtons()}
     </div>
     <div class="ind-scroll">
       <table>
@@ -4653,7 +4656,7 @@
 <style>
   .ind-fac-activity { position: relative; }
   /* InstallationActivityIcon's plusIcon: 6 px at the icon's top right (-3, -1), white. */
-  .ind-fac-plus { position: absolute; top: 1px; left: calc(50% + 4px); width: 6px; height: 6px; pointer-events: none; }
+  .ind-fac-activity img.ind-fac-plus { position: absolute; top: 1px; left: calc(50% + 4px); width: 6px; height: 6px; opacity: 1; pointer-events: none; }
   .ind-fac-cost-index {
     position: absolute;
     inset: 0 auto 0 0;
@@ -4667,6 +4670,11 @@
     vertical-align: middle;
     opacity: 0.3;
   }
+  :global(.ind-fac-client:not(.ind-listmode)) .ind-fac-activity img:not(.ind-fac-plus) { width: 20px; height: 20px; }
+  .ind-fac-activity img:not(.ind-fac-plus) { max-width: none; }
+  /* FacilityEntry.GetFixedColumns: each activity's column 36 wide in Details, 22 in List. */
+  :global(.ind-fac-client:not(.ind-listmode)) td.ind-fac-activity { width: 36px; min-width: 36px; padding: 0; text-align: center; }
+  :global(.ind-fac-client.ind-listmode) td.ind-fac-activity { width: 22px; min-width: 22px; padding: 0; text-align: center; }
   .ind-fac-activity img.enabled { opacity: 1; }
   .ind-fac-activity img.dim { opacity: 0.7; }
 </style>

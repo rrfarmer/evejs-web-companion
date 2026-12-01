@@ -6138,6 +6138,8 @@
   /* VIEWMODE_LIST: rows 22 (blueprints) or 20 (jobs) high, no blueprint icon, activity icons 14 / 16 px. */
   .fly-windows :global(.ind-bp-client.ind-listmode .ind-scroll tbody tr) { height: 22px; }
   .fly-windows :global(.ind-jobs-client.ind-listmode .ind-scroll tbody tr) { height: 20px; }
+  .fly-windows :global(.ind-fac-client:not(.ind-listmode) .ind-scroll tbody tr) { height: 28px; }
+  .fly-windows :global(.ind-fac-client.ind-listmode .ind-scroll tbody tr) { height: 20px; }
   .fly-windows :global(.ind-listmode .ind-bp-name .bp-icon) { display: none; }
   /* BaseContainerMETE in a blueprint row (padding 3,2,3,6, showBG False): the icon at 2,3 (opacity 0.6), the value at the
      right, 4 down (COLOR_FRAME at nought, COLOR_READY above), the 6 px gauge at the bottom over white at 0.05 in
