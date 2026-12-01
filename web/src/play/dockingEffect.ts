@@ -11,9 +11,10 @@
 //
 // The dock's shipDockingPosition (the translation's X / Y / Z input1) is nought: the page places the ship at the dock
 // with its platform offset already. Not applied yet: the boosters, the clip sphere (materialize), activationStrength,
-// the overlays onto the ship (otherOverlay) and the dock's own bindings.
+// the overlays onto the ship (otherOverlay) and the dock's own bindings. The exit_point constant is the dock's own exit
+// point (_ReplaceShipInDock sets it to dock.relativeMEExitPoint), not the template's.
 import * as THREE from "three";
-import { effectCurve, effectCurveValue, effectObject, type SofChildNode } from "../three/hullChildren.ts";
+import { effectCurve, effectCurveSet, effectCurveValue, effectObject, type SofChildNode } from "../three/hullChildren.ts";
 import { setControllerVariable } from "../three/hullModel.ts";
 
 export const DOCKING_EFFECT_GID = 25244;
@@ -34,6 +35,41 @@ export function dockingEffectTemplate(): Promise<Template | null> {
     })
     .catch(() => null);
   return template;
+}
+
+/**
+ * ModularHangarShipBehaviour._CreateDocks' SetExitPoint: the exit point of the dock's size nearest the dock, less the dock's
+ * position, turned by the dock's rotation inverted (dock.relativeMEExitPoint), in the client's frame (the page's Z mirrored).
+ */
+function relativeExitPoint(hangar: THREE.Object3D | null, dock: THREE.Object3D): [number, number, number, number] | null {
+  const root = hangar ?? null;
+  const paths = root?.userData.dockPaths as Record<string, number[][]> | null | undefined;
+  const size = dock.name.startsWith("medium") ? "medium" : "small";
+  const at = dock.getWorldPosition(new THREE.Vector3());
+  let best: THREE.Vector3 | null = null;
+  for (const p of paths?.[`${size}_dock_exit_points`] ?? []) {
+    const v = new THREE.Vector3(p[0] ?? 0, p[1] ?? 0, -(p[2] ?? 0));
+    if (!best || v.distanceToSquared(at) < best.distanceToSquared(at)) best = v;
+  }
+  if (!best) return null;
+  const rel = best.sub(at).applyQuaternion(dock.getWorldQuaternion(new THREE.Quaternion()).invert());
+  return [rel.x, rel.y, -rel.z, 0];
+}
+
+/** Every Tr2CurveConstant of a name in a curve set, the set's own and those inlined as other curves' inputs. */
+function constantsNamed(curves: readonly unknown[], name: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<unknown>();
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== "object" || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    const r = v as Record<string, unknown>;
+    if (r.type === "Tr2CurveConstant" && r.name === name) out.push(r);
+    for (const k of Object.keys(r)) if (k !== "keys") walk(r[k]);
+  };
+  walk(curves);
+  return out;
 }
 
 /** A curve record of the effect by a binding's path: `set.curves["name"]` then `.inputs["name"]` steps, or a set / curve pair. */
@@ -68,6 +104,9 @@ export class DockingMotion {
     const effect = t.object.clone();
     effect.name = "docking-effect";
     effect.userData.otherOwners = { docking_ship: ship, docking_dock: dock, ...(hangar ? { docking_hangar: hangar } : {}) };
+    // _ReplaceShipInDock: docking_cs's exit_point set to the dock's relativeMEExitPoint
+    const exit = relativeExitPoint(hangar, dock);
+    if (exit) for (const c of constantsNamed(effectCurveSet(effect, "docking_cs"), "exit_point")) c.value = [...exit];
     for (const [name, value] of [["materialize", 1], ["materializeDelay", 0], ["docked", 0], ["_previousState", 1],
       ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
     scene.add(effect);

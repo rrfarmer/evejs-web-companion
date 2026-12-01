@@ -518,6 +518,13 @@ export class HangarView {
     }));
   }
   private shownBefore = false;
+  /** The station or structure docked in: a change of it is a new docking (the client's hangar view entered again). */
+  private dockedAt: number | null = null;
+  setDockedAt(id: number | null): void {
+    if (id === this.dockedAt) return;
+    this.dockedAt = id;
+    this.shownBefore = false;
+  }
   /** The docking multi-effect on the active ship as it arrives in its Upwell dock (PlaceShip's docking), until docked. */
   private docking: DockingMotion | null = null;
 

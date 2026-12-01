@@ -2090,6 +2090,16 @@ export function effectCurve(object: THREE.Object3D, setName: string, curveName: 
   return out;
 }
 
+/** An effect object's curve set's curves, by the set's name. */
+export function effectCurveSet(object: THREE.Object3D, setName: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  object.traverse((o) => {
+    const key = o.userData.animatorKey as string | undefined;
+    if (key) out.push(...(animators.get(key)?.setCurves(setName, o) ?? []));
+  });
+  return out;
+}
+
 /** A curve's present value in an effect object's curve sets, by the set's name and its own (a Tr2DynamicBinding's source). */
 export function effectCurveValue(object: THREE.Object3D, setName: string, curveName: string): number | number[] | null {
   let out: number | number[] | null = null;

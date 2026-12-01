@@ -79,6 +79,8 @@ function valueOf(curve: Curve, time: number): Value {
     case "Tr2CurveColor": return colorValue(curve as never, time);
     case "Tr2CurveVector3": case "Tr2CurveVector3Expression": return vector3Value(curve as never, time);
     case "Tr2CurveEulerRotation": case "Tr2CurveEulerRotationExpression": return rotationValue(curve as never, time);
+    // (a constant's currentValue is its Vector4: a binding takes the component it names)
+    case "Tr2CurveConstant": { const v = (curve as { value?: unknown }).value; return Array.isArray(v) ? (v as number[]).slice() : typeof v === "number" ? v : 0; }
     default: return curveValue(curve, time);
   }
 }
@@ -96,6 +98,30 @@ function copied(src: Value, srcComponent: number | null, scale: number, offset: 
     return dest.map((_, i) => (Array.isArray(s) ? (s[i] ?? 0) * scale + (offset[i] ?? 0) : s * scale + (offset[i] ?? 0)));
   }
   return (Array.isArray(s) ? (s[0] ?? 0) : s) * scale + (offset[0] ?? 0);
+}
+
+/**
+ * One object per curve id within a set: the extracted JSON writes a curve again wherever another curve takes it as an
+ * input, where Trinity has the one object (so a binding onto it reaches every reader). The first copy met is kept.
+ */
+function shareCurveIds(root: unknown): void {
+  const first = new Map<number, object>();
+  const seen = new Set<object>();
+  const walk = (v: unknown): unknown => {
+    if (!v || typeof v !== "object") return v;
+    const o = v as Record<string, unknown>;
+    if (!Array.isArray(v) && typeof o.id === "number" && typeof o.type === "string") {
+      const had = first.get(o.id);
+      if (had && had !== v) return had;
+      first.set(o.id, v);
+    }
+    if (seen.has(v)) return v;
+    seen.add(v);
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = walk(v[i]); return v; }
+    for (const k of Object.keys(o)) if (k !== "keys") o[k] = walk(o[k]);
+    return v;
+  };
+  walk(root);
 }
 
 /** A float to a bool (display): TriValueBinding's Copy<float, bool>, neither scaled nor offset - on where not nought. */
@@ -217,6 +243,7 @@ export class ChildAnimator {
     };
     // Copy the sets together so source curves shared by reference keep their identity within the instance.
     for (const { set, owners, start } of structuredClone(definitions)) {
+      shareCurveIds([set.curves, set.bindings]);
       const run: SetRun = { set, owners, start, playing: set.playOnLoad !== false, last: now ?? start,
         time: 0, sampledTime: 0, range: null, applyAt: null, scale: set.scale };
       sets.push(run);
@@ -238,6 +265,12 @@ export class ChildAnimator {
       if (c) return c;
     }
     return null;
+  }
+
+  /** A curve set's curves by the set's name (to set a curve's value from outside). */
+  setCurves(setName: string, instance?: object): Record<string, unknown>[] {
+    return this.playback(instance).sets.filter((r) => r.set.name === setName)
+      .flatMap((r) => r.set.curves as unknown as Record<string, unknown>[]);
   }
 
   /** A curve's present value (at its set's sampled time), by the set's name and its own (a binding read from outside). */
@@ -384,7 +417,9 @@ export class ChildAnimator {
         // its output: set, then read over)
         // (and an expression's inputs: input1 .. input4, which its terms read)
         const curve = (attr0 === "timeOffset" || b.destinationType === "TriPerlinCurve" || b.destinationType === "Tr2CurveColorMixer"
-          || (/Expression$/.test(b.destinationType ?? "") && /^input[1-4]$/.test(attr0 ?? ""))) ? curves.get(b.destination) : undefined;
+          || (/Expression$/.test(b.destinationType ?? "") && /^input[1-4]$/.test(attr0 ?? ""))
+          // (a Tr2CurveConstant's value: the constant its readers take)
+          || (b.destinationType === "Tr2CurveConstant" && attr0 === "value")) ? curves.get(b.destination) : undefined;
         const binding = attr0 === "scale" && b.destinationType === "TriValueBinding" ? bindings.get(b.destination) : undefined;
         // a controller's float variable (this clone's controller runs put a setter under its id)
         const sinks = !target && !xf && !curve && !binding && b.destinationType === "Tr2ControllerFloatVariable"

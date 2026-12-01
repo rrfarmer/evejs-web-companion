@@ -1579,6 +1579,7 @@
         void Promise.all([typeData(), firstPartyMaterial]).then(([names, materialSetID]) => {
           if (stale) return;
           // the ship shown keeps the Upwell dock it already stands in (PlaceShip's _FindPLayerShipInADock)
+          hangar.setDockedAt(structureID ?? st?.stationID ?? null);
           hangar.setActiveShipItem(shipID ?? null);
           if (structureID) {
             const shipGroup = status?.shipGroupID ?? names?.types[String(shipTypeID)]?.[1] ?? null;
