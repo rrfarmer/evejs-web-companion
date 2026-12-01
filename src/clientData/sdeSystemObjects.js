@@ -37,9 +37,11 @@ async function loadSystems(sdeDir) {
         if (groupID === null) {
           system.stations.push({ stationID: row._key, ...orbit });
         } else {
+          // A celestial with a name of its own has it in uniqueName; the client's words are read in en-us.
           system.celestials.push({
             celestialID: row._key, celestialNameID: row.destination?.solarSystemID ?? null,
             groupID, ...orbit,
+            ...(typeof row.uniqueName?.en === "string" ? { name: row.uniqueName.en } : {}),
           });
         }
       }
@@ -54,15 +56,29 @@ async function loadSystems(sdeDir) {
   return systems.size ? systems : null;
 }
 
-function createSdeSystemObjects(sdeDir) {
-  let systems;
+// The whole map is read on the first request and kept: about 300 MB of JSONL for build 3724492, some 2 s to read,
+// and some 50 MB held for the life of the process. Where it cannot be read (missing, partial or broken), the answer
+// is null, and the tables are tried again once retryMs has passed rather than on every request.
+function createSdeSystemObjects(sdeDir, {
+  retryMs = 60_000,
+  onError = (error) => console.warn(`[sde-system-objects] the SDE map could not be read: ${error && error.message}`),
+} = {}) {
+  let catalogue = null;
+  let loading = null;
+  let retryAt = 0;
+  async function load() {
+    try {
+      catalogue = await loadSystems(sdeDir);
+    } catch (error) {
+      if (error.code !== "ENOENT") onError(error);
+      catalogue = null;
+    }
+    if (!catalogue) retryAt = Date.now() + retryMs;
+    loading = null;
+  }
   return async function readSystemObjects(solarSystemID) {
-    systems ??= loadSystems(sdeDir).catch(error => {
-      if (error.code === "ENOENT") return null;
-      systems = undefined;
-      throw error;
-    });
-    const catalogue = await systems;
+    if (!catalogue && !loading && Date.now() >= retryAt) loading = load();
+    if (loading) await loading;
     if (!catalogue) return null;
     return catalogue.get(solarSystemID) ?? { celestials: [], stations: [] };
   };

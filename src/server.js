@@ -113,8 +113,6 @@ const {
 } = require("./transitionBarrier");
 const { corporationSessionRefusal } = require("./corporationSessionReason");
 
-const readSdeSystemObjects = createSdeSystemObjects(config.sdeDir);
-
 // Map a bot-script store error (it carries a .code) to an HTTP status + envelope.
 const BOTSCRIPT_STATUS = {
   BOTSCRIPT_INVALID: 400,
@@ -373,6 +371,8 @@ const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(
   options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex }),
 );
+// Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
+const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 const dogmaBuiltData = () => (typeof clientBuiltData.available === "function" && !clientBuiltData.available() ? sdeBuiltData : clientBuiltData);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
@@ -12984,7 +12984,13 @@ app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, nex
     return;
   }
   try {
-    const read = clientBuiltData.systemObjects?.(solarSystemID) ?? await readSdeSystemObjects(solarSystemID);
+    let read = null;
+    try {
+      read = clientBuiltData.systemObjects?.(solarSystemID) ?? null;
+    } catch (error) {
+      console.warn(`[client-data] the client's map could not be read: ${error && error.message}`);
+    }
+    read ??= await readSdeSystemObjects(solarSystemID);
     if (read === null) {
       res.json({ ok: true, available: false, objects: [] });
       return;
@@ -13002,6 +13008,8 @@ app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, nex
         orbitIndex: row.orbitIndex,
         ...(row.groupID === GROUP_STARGATE ? { destinationID: row.celestialNameID } : {}),
         ...(row.celestialNameID !== null && row.groupID !== GROUP_STARGATE ? { name: names[String(row.celestialNameID)] ?? null } : {}),
+        // The SDE gives a celestial's own name as text where there is no client to word its celestialNameID.
+        ...(row.celestialNameID === null && typeof row.name === "string" ? { name: row.name } : {}),
       })),
       // An NPC station's group is its type's (evetypes.GetGroupID).
       ...read.stations.map((row) => ({
