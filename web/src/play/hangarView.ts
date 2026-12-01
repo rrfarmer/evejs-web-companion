@@ -7,12 +7,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { typeModel, graphicModel, setThrust, setDirtLevel, setControllerVariable, setActivationStrength } from "../three/hullModel.ts";
+import { typeModel, graphicModel, setThrust, setDirtLevel, setControllerVariable, setActivationStrength, setOwnerActivation } from "../three/hullModel.ts";
 import type { ApiOptions } from "../app/api.ts";
 import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
-import { effectObject, effectOutput, effectCurve, type SofChildNode } from "../three/hullChildren.ts";
+import { effectObject, effectOutput, effectCurve, effectCurveValue, type SofChildNode } from "../three/hullChildren.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { loadDds } from "../three/ddsTexture.ts";
@@ -48,11 +48,15 @@ const HANGAR_DOCKED_STATE = 1;
 interface ExternalBinding { from: string; inherit: string; owner: string; child: string; set: string; curve: string; attribute: string }
 let hangarVfx: Promise<THREE.Object3D | null> | null = null;
 let hangarVfxExternal: ExternalBinding[] = [];
+interface OwnerBinding { readonly source: { set?: string; curve?: string; path?: string }; readonly sourceAttribute: string; readonly destination: { path?: string }; readonly destinationAttribute: string }
+/** The VFX's Tr2DynamicBindings onto its parameters' objects (the extractor's ownerBindings). */
+let hangarVfxOwnerBindings: OwnerBinding[] = [];
 /** The hangar VFX built once (effects/28022.json), cloned for each ship shown. */
 function hangarVfxTemplate(): Promise<THREE.Object3D | null> {
   hangarVfx ??= fetch(`/client-assets/effect/${HANGAR_VFX_GID}.json`).then((r) => r.json())
-    .then((e: { root?: SofChildNode | null; external?: ExternalBinding[]; childEffects?: Record<string, SofChildNode | null> }) => {
+    .then((e: { root?: SofChildNode | null; external?: ExternalBinding[]; ownerBindings?: OwnerBinding[]; childEffects?: Record<string, SofChildNode | null> }) => {
       hangarVfxExternal = e.external ?? [];
+      hangarVfxOwnerBindings = e.ownerBindings ?? [];
       return e.root ? effectObject(e.root, e.childEffects ?? {}) : null;
     })
     .catch(() => null);
@@ -91,9 +95,6 @@ export type ShipDamageState = readonly [number, number, number];
  * the scene has it (client z mirrored): the platform placement offset of its size class from the hull's local box
  * (height |min x|, width |min z| in client axes) plus the hull's one display_offset locator, where it has exactly one.
  */
-/** The always-on booster intensity a ship in a small or medium Upwell dock was read with (native, 14395). */
-const UPWELL_DOCK_BOOSTER_INTENSITY = 0.19;
-
 function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium", withDisplay = true): THREE.Vector3 {
   // (the ship's rest also has its dock multi-effect's translation, docked at the dock fx's .shipDockingPosition.; the
   // camera flight's ship point, SetFlightPath's dock translation plus shipOffset, has neither it nor the display offset)
@@ -334,14 +335,6 @@ export class HangarView {
     this.playerDockItem = this.activeItemID;
     // a small or medium dock: the platform placement and display offsets, turned with the dock
     if (dock && !this.capitalCamera) capitalOffset.copy(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small"));
-    // its boosters always on (the dock multi-effect's Ship_Booster_Toggle_on onto boosters.alwaysOn, physicsUpdate and
-    // destinyUpdate off): the native docking ship's boosters read alwaysOn 1 from its first frame on and an
-    // alwaysOnIntensity that settles near 0.19 (0.187 and 0.194 in two dockings), not the Ship_Booster_Brightness curve
-    if (dock && !this.capitalCamera) {
-      model.userData.boostersAlwaysOn = true;
-      model.userData.boostersAlwaysOnIntensity = UPWELL_DOCK_BOOSTER_INTENSITY;
-      setThrust(model, 0);
-    }
     if (dock) dock.getWorldQuaternion(model.quaternion);
     else model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);
@@ -691,6 +684,28 @@ export class HangarView {
     }
   }
 
+  /**
+   * The VFX's Tr2DynamicBindings from its curve sets onto the ship parameter: activationStrength (the owner's, as
+   * EveShip2.activationStrength) and the boosters' alwaysOn and alwaysOnIntensity (EveBoosterSet2Renderable::
+   * CalculateIntensity: the always-on intensity); the flames are set again where they change.
+   */
+  private applyShipBindings(vfx: THREE.Object3D, model: THREE.Object3D): void {
+    const ud = model.userData;
+    let boosters = false;
+    for (const b of hangarVfxOwnerBindings) {
+      if (!b.source.set || !b.source.curve) continue;
+      const path = b.destination.path;
+      if (path !== "ship" && path !== "ship.boosters") continue;
+      const raw = effectCurveValue(vfx, b.source.set, b.source.curve);
+      const v = Array.isArray(raw) ? raw[0] ?? 0 : raw;
+      if (v === null || v === undefined) continue;
+      if (path === "ship" && b.destinationAttribute === "activationStrength") setOwnerActivation(model, v);
+      else if (path === "ship.boosters" && b.destinationAttribute === "alwaysOn" && ud.boostersAlwaysOn !== (v !== 0)) { ud.boostersAlwaysOn = v !== 0; boosters = true; }
+      else if (path === "ship.boosters" && b.destinationAttribute === "alwaysOnIntensity" && ud.boostersAlwaysOnIntensity !== v) { ud.boostersAlwaysOnIntensity = v; boosters = true; }
+    }
+    if (boosters) setThrust(model, 0);
+  }
+
   /** hangarView.fadeToFromBlack: the VFX's F2B_isQuick (where given) and F2B_isBlack; its FadeToBlackHandler fades. */
   fadeToFromBlack(toBlack: boolean, quick?: boolean): void {
     if (quick !== undefined) this.setVfxVariable("F2B_isQuick", quick ? 1 : 0);
@@ -867,6 +882,9 @@ export class HangarView {
     if (!this.capitalCamera && !this.flight) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
+    // its bindings onto the ship (firstShipBoarding_CS), after the docking multi-effect's: the last writer, as the native
+    // ship's boosters and activationStrength read
+    if (this.vfx && this.ship) this.applyShipBindings(this.vfx, this.ship.model);
     // the VFX's fade (its PostProcess.fade.intensity binding)
     const fade = this.vfx ? effectOutput(this.vfx, "fade.intensity") : null;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
