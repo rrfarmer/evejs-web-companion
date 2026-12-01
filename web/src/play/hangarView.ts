@@ -20,7 +20,7 @@ import { loadDds } from "../three/ddsTexture.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
 import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
-import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, type Swing } from "./hangarCamera.ts";
+import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, modularFocusDistance, modularEntryOffset, type Swing } from "./hangarCamera.ts";
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
 import { dockFlightPoints, hangarFaction, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { DockFlight } from "./dockFlight.ts";
@@ -206,12 +206,18 @@ export class HangarView {
   private dirt: number | null = null;
   /** The docking swing (seconds since it began) and the idle turn (from where the camera was), while they run. */
   private entryFrom: number | null = null;
+  /**
+   * ModularHangarCamera after an arrival in a small or medium Upwell dock (AnimEnterHangar, then Update's
+   * _UpdateFocalPoint and EnforceMaxZoom): the focal point the ship's shape centre, the eye along its own direction from
+   * it at CalculateTargetPoint's distance each frame - so it follows the docking ship - until the pilot moves the camera.
+   */
+  private modularFollow: { sizeClass: 1 | 2; zoomFactor: number; offset?: [number, number, number] } | null = null;
   private idle: { since: number; from: { yaw: number; pitch: number; distance: number } } | null = null;
   private lastInput = performance.now();
   private lastBob = 0;
   private readonly onInput = () => {
     if (this.capitalCamera) return;
-    this.lastInput = performance.now(); this.entryFrom = null; this.idle = null; this.setFov(FOV);
+    this.lastInput = performance.now(); this.entryFrom = null; this.modularFollow = null; this.idle = null; this.setFov(FOV);
   };
   private readonly onResize = () => this.resize();
 
@@ -438,7 +444,19 @@ export class HangarView {
         if (switchDocking || switchMaterialize) this.switchedIn = motion;
       });
     }
-    this.entryFrom = first ? performance.now() : null;
+    // (a small or medium Upwell dock: ModularHangarCamera's own arrival, not the station hangar's swing)
+    const modularArrival = first && !!this.playerDock;
+    this.entryFrom = first && !modularArrival ? performance.now() : null;
+    this.modularFollow = null;
+    if (modularArrival) {
+      this.modularFollow = { sizeClass: hangarGraphics?.modular?.dock === "medium" ? 2 : 1, zoomFactor: 0.9 };
+      // AllignCamera (0.3 s after AnimEnterHangar - taken at once): the ship's yaw + 0.5 - pi, pitch 1.2
+      const q = model.quaternion, cq = [-q.x, -q.y, q.z, q.w] as const;
+      const shipYaw = Math.atan2(2 * (cq[0] * cq[2] + cq[3] * cq[1]), 1 - 2 * (cq[0] * cq[0] + cq[1] * cq[1]));
+      const o = modularEntryOffset(shipYaw);
+      // (taken on its first step, after the placing below has set the camera)
+      this.modularFollow.offset = [o[0], o[1], -o[2]];
+    }
     this.idle = null;
     this.lastInput = performance.now();
     this.capitalDrag = null;
@@ -614,6 +632,32 @@ export class HangarView {
   }
 
   /** The camera put at a yaw, pitch and distance about its target (and a fov, where given). */
+  /** ModularHangarCamera._CalculateFocalPoint: the ship's translation with its shape ellipsoid's centre turned by it. */
+  private modularFocus(model: THREE.Object3D): THREE.Vector3 {
+    const c = (model.userData.shapeEllipsoid as { center?: number[] } | null | undefined)?.center ?? [0, 0, 0];
+    return model.localToWorld(new THREE.Vector3(c[0] ?? 0, c[1] ?? 0, -(c[2] ?? 0)));
+  }
+  /** EnforceMaxZoom after the entry: the eye at CalculateTargetPoint - its own direction from the focal point, at its distance. */
+  private stepModularFollow(): void {
+    const follow = this.modularFollow, model = this.ship?.model;
+    if (!follow || !model) return;
+    const at = this.modularFocus(model);
+    // (AllignCamera comes 0.3 s into the arrival, the ship already at the docking's start: the offset is taken again on
+    // the first frame the docking multi-effect has moved the ship, and kept until then)
+    if (follow.offset) {
+      this.camera.position.copy(at).add(new THREE.Vector3(...follow.offset));
+      if (this.docking && (this.docking.setTime() ?? 0) > 0) delete follow.offset;
+    }
+    const dir = this.camera.position.clone().sub(at).normalize();
+    const local = dir.clone().applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()).invert());
+    const shape = model.userData.shapeEllipsoid as { radius?: number[] } | null | undefined;
+    const r = (model.userData as { radius?: number }).radius ?? 50;
+    const radii: [number, number, number] = [shape?.radius?.[0] ?? r, shape?.radius?.[1] ?? r, shape?.radius?.[2] ?? r];
+    const d = modularFocusDistance([local.x, local.y, local.z], radii, follow.zoomFactor, follow.sizeClass);
+    this.camera.position.copy(at).addScaledVector(dir, d);
+    this.controls.target.copy(at);
+    this.camera.lookAt(at);
+  }
   private place(at: { yaw: number; pitch: number; distance: number; fov?: number }): void {
     const t = this.controls.target, sinP = Math.sin(at.pitch), theta = -at.yaw;
     this.camera.position.set(t.x + at.distance * Math.sin(theta) * sinP, t.y + at.distance * Math.cos(at.pitch), t.z + at.distance * Math.cos(theta) * sinP);
@@ -674,6 +718,7 @@ export class HangarView {
       this.controls.target.y = this.ship.lookY + bob;
       this.camera.position.y += d;
     }
+    if (this.modularFollow && this.ship) { this.stepModularFollow(); return; }
     if (this.entryFrom !== null) {
       const t = Math.min(1, (now - this.entryFrom) / (ENTRY_SECONDS * 1000));
       this.place(entryAt(t, this.zoom.near, this.zoom.far, this.swing));

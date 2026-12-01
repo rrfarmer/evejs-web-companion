@@ -24,6 +24,37 @@ export const DEFAULT_SWING: Swing = { yaw: [14 * Math.PI / 8, 9 * Math.PI / 8], 
 export function swingOf(row: readonly number[]): Swing {
   return { yaw: [row[1]!, row[2]!], pitch: [row[3]!, row[4]!], zoom: [row[5]!, row[6]!], fov: row[7]! };
 }
+/**
+ * ModularHangarCamera.CalculateTargetPoint's distance from the focal point (modularHangarBehavioursConstants): the ship's
+ * shape ellipsoid radii rounded toward its biggest axis (0.3, more as it zooms out), padded (a small platform: 10 + 0.1
+ * x the biggest axis; a medium: 250) for the inner bound, x 2.3 plus the outer padding (120; 500) for the outer, that
+ * capped by the platform's camera bounds (385 + 0.4 x the biggest axis; 1450 + 0.2 x it); both scaled by the look
+ * direction in the ship's frame, lerped by the zoom factor. sizeClass: GetShipSizeClass (1 small, 2 medium).
+ */
+export function modularFocusDistance(local: readonly [number, number, number], radii: readonly [number, number, number], zoomFactor: number, sizeClass: 1 | 2): number {
+  const big = Math.max(...radii);
+  const round = 0.3 + (1 - (1 - zoomFactor) ** 2) * (1 - 0.3);
+  const [bounds, innerPad, outerPad] = sizeClass === 2 ? [1450 + 0.2 * big, 250, 500] : [385 + 0.4 * big, 10 + 0.1 * big, 120];
+  let sum = 0;
+  for (let i = 0; i < 3; i++) {
+    const inner = radii[i]! + (big - radii[i]!) * round + innerPad;
+    const outer = Math.min(inner * 2.3 + outerPad, bounds);
+    const v = -local[i]! * (inner + (outer - inner) * zoomFactor);
+    sum += v * v;
+  }
+  return Math.sqrt(sum);
+}
+
+/**
+ * ModularHangarCamera.AnimEnterHangar's AllignCamera: yaw the ship's (its rotation's yaw) + 0.5 - pi and pitch 1.2 -
+ * BaseCamera.SetYaw (the eye's horizontal offset turned by MatrixRotationY(yaw - pi)) and SetPitch (the up axis turned
+ * by the pitch toward that side): the eye's unit offset from the focal point, in the client's frame.
+ */
+export function modularEntryOffset(shipYaw: number): [number, number, number] {
+  const yaw = shipYaw + 0.5 - Math.PI, pitch = 1.2;
+  return [Math.sin(yaw - Math.PI) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw - Math.PI) * Math.sin(pitch)];
+}
+
 /** hangarView's docking animation: five seconds (AnimEnterHangar's default duration). */
 export const ENTRY_SECONDS = 5;
 /** navigation._IdleThread: idleTimer 1e9 blue ticks (100 s) without input starts StartIdleAnimation. */
