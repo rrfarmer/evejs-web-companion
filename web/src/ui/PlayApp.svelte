@@ -41,7 +41,7 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, FleetMenuAction } from "../app/flow.ts";
+  import type { ActionMessage, FleetMenuAction, StationServiceRestriction } from "../app/flow.ts";
   import { iskWords } from "../bridge/questions.ts";
   import type { Colony, DamageEvent } from "../store/types.ts";
   import { emptyPlanetSurface } from "../bridge/planetDeployment.ts";
@@ -900,6 +900,40 @@
     s.flow.requestWords(["UI/Neocom/UndockBtn"]);
     if ($lobbyOwnerLogos && !$lobbyOwnerLogos.corporations[String(id)]) s.flow.requestCorpLogos([id]);
   });
+  /**
+   * StationServiceBtn: at an NPC station, a service whose station service IDs meet a standings restriction
+   * (get_station_standings_restriction for each, the first found) is Restricted - UpdateState's
+   * _SetDisabled('UI/Station/Lobby/Restricted'), disabled where disableButtonIfNotAvailable - and its tooltip adds the
+   * status and UI/Standings/Restricted with the error's values, both in WARNING_ORANGE.
+   */
+  const LOBBY_RESTRICTED_SERVICES: Readonly<Record<string, readonly number[]>> = { cloneBay: [24], repairshop: [13], Reprocess: [5], fitting: [17], industry: [14] };
+  let lobbyRestrictions = $state.raw<Readonly<Record<string, StationServiceRestriction>>>({});
+  const lobbyStandings = $derived(session?.store.standings);
+  $effect(() => {
+    const s = session, stationID = dockedStructureID === null ? $station?.station?.stationID ?? null : null;
+    void $lobbyStandings;
+    if (!s || stationID === null) { lobbyRestrictions = {}; return; }
+    let stale = false;
+    s.flow.requestWords(["UI/Station/Lobby/Restricted", "UI/Standings/Restricted", "UI/Station/CreateNewbieShipTooltip", "UI/Station/AlreadyInNewbieShip"]);
+    void Promise.all(Object.entries(LOBBY_RESTRICTED_SERVICES).map(async ([icon, ids]) => {
+      for (const id of ids) {
+        const found = await s.flow.stationServiceRestriction(stationID, id).catch(() => null);
+        if (found) return [icon, found] as const;
+      }
+      return null;
+    })).then((found) => {
+      if (stale) return;
+      const rows = found.filter((row) => row !== null);
+      lobbyRestrictions = Object.fromEntries(rows);
+      if (rows.length) s.flow.requestNames(rows.flatMap(([, r]) => [{ kind: "owner" as const, id: r.fromID }, { kind: "owner" as const, id: r.toID }]));
+    });
+    return () => { stale = true; };
+  });
+  const restrictedLine = (r: StationServiceRestriction) =>
+    plainText(formatTemplate($dockedViewWords?.templates["UI/Standings/Restricted"] ?? "",
+      { from_id: r.fromID, to_id: r.toID, current_standing: r.current, required_standing: r.required },
+      { nameOf: (kind, id) => resolvedName($lobbyNames?.resolved ?? {}, kind, id, "") }))
+    || `Your standing (${r.current}) is below the ${r.required} required.`;
   const dockViewCaption = $derived(viewingStructureExterior
     ? dockedViewWord("UI/Commands/EnterHangar", "Enter Ship Hangar")
     : dockedViewWord("UI/Commands/EnterStructure", "View Outside Structure"));
@@ -1046,9 +1080,12 @@
   const academyLabel = $derived(plainText($academyWords?.templates[ACADEMY_BUTTON] ?? "Academy Ship Service"));
   const corvetteLabel = $derived(plainText($academyWords?.templates["UI/Station/CreateNewbieShipButton"] ?? "Board my Corvette"));
   const aboardCorvette = $derived($flight?.status?.shipGroupID === GROUP_CORVETTE);
-  const corvetteHint = $derived(aboardCorvette
-    ? plainText($academyWords?.templates["UI/Station/AlreadyInNewbieShip"] ?? "You are already aboard a corvette.")
-    : plainText($academyWords?.templates["UI/Station/CreateNewbieShipTooltip"] ?? "Board a corvette at this station."));
+  // CorvetteButton.LoadTooltipPanel: CreateNewbieShipTooltip, and AlreadyInNewbieShip in red under it while aboard a corvette
+  function corvetteTip(el: HTMLElement): void {
+    const description = plainText($academyWords?.templates["UI/Station/CreateNewbieShipTooltip"] ?? "") || "Board a corvette at this station.";
+    const lines = aboardCorvette ? [{ text: plainText($academyWords?.templates["UI/Station/AlreadyInNewbieShip"] ?? "") || "You are already aboard a corvette.", color: "rgb(255, 0, 0)" }] : [];
+    tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, description, "", lines); });
+  }
   let academyAccess = $state<"hidden" | "locked" | "available">("hidden");
   $effect(() => {
     const s = session;
@@ -1390,11 +1427,13 @@
   $effect(() => {
     session?.flow.requestWords([...CLIENT_SHORTCUTS.filter((c) => Object.values(LOBBY_SERVICE_COMMANDS).includes(c.cmd)).flatMap((c) => c.label ? [c.label] : []), "UI/Station/Lobby/Disabled"]);
   });
-  function lobbyServiceTip(el: HTMLElement, svc: { readonly label: string; readonly icon: string; readonly unavailable?: boolean }): void {
+  function lobbyServiceTip(el: HTMLElement, svc: { readonly label: string; readonly icon: string; readonly unavailable?: boolean; readonly restricted?: StationServiceRestriction | null }): void {
     const cmd = LOBBY_SERVICE_COMMANDS[svc.icon] ?? "";
     const entry = CLIENT_SHORTCUTS.find((c) => c.cmd === cmd);
     const label = entry?.label ? dockedViewWord(entry.label, svc.label) : svc.label;
-    const status = svc.unavailable ? [{ text: dockedViewWord("UI/Station/Lobby/Disabled", "Disabled"), color: "rgb(243, 144, 88)" }] : [];
+    const status = svc.unavailable ? [{ text: dockedViewWord("UI/Station/Lobby/Disabled", "Disabled"), color: "rgb(243, 144, 88)" }]
+      : svc.restricted ? [{ text: dockedViewWord("UI/Station/Lobby/Restricted", "Restricted"), color: "rgb(243, 144, 88)" }, { text: restrictedLine(svc.restricted), color: "rgb(243, 144, 88)" }]
+      : [];
     tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", status); });
   }
   const lobbyServices = $derived([
@@ -1432,9 +1471,12 @@
       upwellLabel: dockedViewWord("UI/Station/CharacterRecustomization", "Re-customization"),
       select: () => open("characterRecustomization") },
   ].flatMap(service => {
-    if (dockedStructureID === null) return service.available ? [{ ...service, unavailable: false, disabled: false }] : [];
+    if (dockedStructureID === null) {
+      const restricted = lobbyRestrictions[service.icon] ?? null;
+      return service.available ? [{ ...service, unavailable: false, restricted, disabled: restricted !== null && service.blockWhenUnavailable === true }] : [];
+    }
     if (service.upwell === undefined) return [];
-    return [{ ...service, label: service.upwellLabel ?? service.label, unavailable: !service.upwell,
+    return [{ ...service, label: service.upwellLabel ?? service.label, unavailable: !service.upwell, restricted: null,
       disabled: !service.upwell && service.blockWhenUnavailable === true }];
   }));
   $effect(() => {
@@ -5582,7 +5624,7 @@
                 disabled={structureControlAllowed !== true || structureControlPending || undockPending || corvettePending}
                 onclick={() => changeStructureControl(true)}>{dockedViewWord("UI/Commands/TakeStructureControl", "Take Control")}</button>
             {/if}
-            <button type="button" class="academy-service lobby-corvette" data-ui-pointer={LOBBY_POINTERS.corvette} title={corvetteHint}
+            <button type="button" class="academy-service lobby-corvette" data-ui-pointer={LOBBY_POINTERS.corvette} onmouseenter={(event) => corvetteTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
               disabled={corvettePending || undockPending || structureControlPending || aboardCorvette || !$flight?.status?.shipID}
               onclick={boardLobbyCorvette}>{corvetteLabel}</button>
           {/if}
@@ -5596,7 +5638,7 @@
           {#if error}<div class="error lobby-error">{error}</div>{/if}
           <div class="lobby-services" data-ui-pointer={LOBBY_POINTERS.services}>
             {#each lobbyServices as svc (svc.label)}
-              <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : "available"}
+              <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : svc.restricted ? "restricted" : "available"}
                 aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)}
                 onmouseenter={(event) => lobbyServiceTip(event.currentTarget, svc)} onmouseleave={hideLabelShortcutTooltip}
                 onclick={() => { hideLabelShortcutTooltip(); svc.select(); }}>

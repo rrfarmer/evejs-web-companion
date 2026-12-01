@@ -930,6 +930,8 @@ export interface WarLandingInfo {
 }
 
 /** ApplyForMembership's first part: refused (a dialog said why), an active application, or the window's facts. */
+/** get_station_standings_restriction's UserError values: from_id, to_id, current_standing, required_standing. */
+export interface StationServiceRestriction { readonly fromID: number; readonly toID: number; readonly current: number; readonly required: number }
 export type MembershipApplicationStart =
   | { readonly kind: "refused" }
   | { readonly kind: "active"; readonly applicationID: number }
@@ -5413,6 +5415,8 @@ export interface AppFlow {
   npcCorporationHasAgents(corporationID: number): Promise<boolean>;
   /** The standings an owner's stations ask for their services (the client's own table), read once. */
   stationStandingsRestrictions(): Promise<Readonly<Record<string, Readonly<Record<string, number>>>>>;
+  /** standingsrestriction.get_station_standings_restriction: the error's values where the pilot's standing is below the service's, else null. */
+  stationServiceRestriction(stationID: number, serviceID: number): Promise<StationServiceRestriction | null>;
   /** An NPC character's corporation, for one that is no agent (corpmgr.GetCorporationIDForCharacter), or null. */
   npcCharacterCorporation(characterID: number): Promise<number | null>;
   /** A bloodline's description, the number of its message (the client's bloodlines table), or null; asked once each. */
@@ -29012,12 +29016,31 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    */
   async function okToUndockStandingsRestriction(stationID: number | null): Promise<boolean> {
     if (stationID === null) return true;
+    const restriction = await stationServiceRestriction(stationID, 22).catch(() => null);
+    if (!restriction) return true;
+    const { fromID, toID, current, required } = restriction;
+    await resolveNamesNow([{ kind: "owner", id: fromID }]).catch(() => {});
+    const name = nameCache.get(nameKey("owner", fromID)) ?? "";
+    return askDialog("AskUndockStandingsRestriction", { type: "dict", entries: [["from_id", fromID], ["to_id", toID], ["current_standing", current], ["required_standing", required]] },
+      `Your standing${name ? ` with ${name}` : ""} (${current}) is below the ${required} this station asks for docking. You will not be able to dock here again. Undock anyway?`, "yesno");
+  }
+
+  /**
+   * standingsrestriction.check_station_standings_restriction: for a restricted service (reprocessing 5, repair 13,
+   * factory 14, fitting 17, docking 22, office rental 23, jump clones 24) at an NPC station, the station's owner, then
+   * its system's faction, each where the client's table asks a standing for the service and the pilot's
+   * (GetStandingWithSkillBonus, both rounded to two places) is below it: the UserError's from_id, to_id,
+   * current_standing and required_standing.
+   */
+  async function stationServiceRestriction(stationID: number, serviceID: number): Promise<StationServiceRestriction | null> {
+    if (![5, 13, 14, 17, 22, 23, 24].includes(serviceID) || stationID < 60000000 || stationID >= 64000000) return null;
     const station = await api.loadStationStatic(stationID, callOptions).catch(() => null);
     const table = await (stationStandingsRestrictionsRead ??= api.loadStationStandingsRestrictions(callOptions).catch((error: unknown) => { stationStandingsRestrictionsRead = null; throw error; })).catch(() => null);
     const me = store.station.get().online?.characterID ?? null;
-    if (!station || !table || me === null) return true;
-    const owners = [station.ownerID ?? null, station.systemFactionID ?? null].filter((id): id is number => id !== null && table[String(id)]?.["22"] !== undefined);
-    if (!owners.length) return true;
+    if (!station || !table || me === null) return null;
+    const key = String(serviceID);
+    const owners = [station.ownerID ?? null, station.systemFactionID ?? null].filter((id): id is number => id !== null && table[String(id)]?.[key] !== undefined);
+    if (!owners.length) return null;
     await Promise.all([
       store.standings.get().char === null ? loadStandings().catch(() => undefined) : Promise.resolve(),
       store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
@@ -29028,14 +29051,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     for (const fromID of owners) {
       const factionID = fromID >= 500000 && fromID < 1000000 ? fromID : station.ownerFactionID ?? null;
       const current = round2(standingWithSkillBonus(fromID, factionID, standings, (typeID) => levels.get(typeID) ?? 0));
-      const required = round2(table[String(fromID)]?.["22"] ?? 0);
-      if (current >= required) continue;
-      await resolveNamesNow([{ kind: "owner", id: fromID }]).catch(() => {});
-      const name = nameCache.get(nameKey("owner", fromID)) ?? "";
-      return askDialog("AskUndockStandingsRestriction", { type: "dict", entries: [["from_id", fromID], ["to_id", me], ["current_standing", current], ["required_standing", required]] },
-        `Your standing${name ? ` with ${name}` : ""} (${current}) is below the ${required} this station asks for docking. You will not be able to dock here again. Undock anyway?`, "yesno");
+      const required = round2(table[String(fromID)]?.[key] ?? 0);
+      if (current < required) return { fromID, toID: me, current, required };
     }
-    return true;
+    return null;
   }
 
   /** undockQuestions.IsOkToUndockInHighSecWhileAtWar: in effective high security, at war or in a militia, ask. */
@@ -42057,6 +42076,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async npcCorporationHasAgents(corporationID) {
       return (await agentsKnown()).some((agent) => agent.corporationID === corporationID);
     },
+    stationServiceRestriction,
     stationStandingsRestrictions() {
       stationStandingsRestrictionsRead ??= api.loadStationStandingsRestrictions(callOptions).catch((error: unknown) => {
         stationStandingsRestrictionsRead = null;
