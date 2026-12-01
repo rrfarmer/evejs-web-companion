@@ -315,7 +315,13 @@ type Composite = { type: string; [k: string]: unknown };
 /** An expression of a composite curve (its own string, the curve's inputs, the curve's own random state). */
 function partExpression(curve: Composite, key: string, time: number): number {
   const part = (curve as Record<string, unknown>)[`__${key}`] as ExpressionCurve | undefined;
-  if (part) return expressionValue(part, time);
+  if (part) {
+    // (its inputs as the curve holds them now: a binding sets input1 .. input4 after the part was made)
+    part.inputs = curve.inputs as Curve[] | undefined;
+    part.input1 = curve.input1 as number | undefined; part.input2 = curve.input2 as number | undefined;
+    part.input3 = curve.input3 as number | undefined; part.input4 = curve.input4 as number | undefined;
+    return expressionValue(part, time);
+  }
   const made: ExpressionCurve = {
     type: "Tr2CurveScalarExpression", expression: String(curve[key] ?? ""), inputs: curve.inputs as Curve[] | undefined,
     input1: curve.input1 as number | undefined, input2: curve.input2 as number | undefined,

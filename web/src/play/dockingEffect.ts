@@ -196,8 +196,14 @@ export class DockingMotion {
     return factor === null ? null : { factor, centerZ: read("clipSphereCenter.z") ?? 0 };
   }
 
+  /** A curve's own field (its input1 .. input4, its value) by its set and name - a probe reads the bound inputs with it. */
+  curveField(set: string, curve: string, field: string): unknown { return effectCurve(this.effect, set, curve)?.[field] ?? null; }
+
+  /** A curve's present value in the effect, by its set and name (a probe reads the hover terms with it). */
+  curveValue(set: string, curve: string): number | number[] | null { return effectCurveValue(this.effect, set, curve); }
+
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
-  setTime(): number | null { return effectSetTime(this.effect, "docking_cs"); }
+  setTime(set = "docking_cs"): number | null { return effectSetTime(this.effect, set); }
 
   /** Docked: the ship back on its placed pose, the effect left running for its settle states. */
   finish(): void {

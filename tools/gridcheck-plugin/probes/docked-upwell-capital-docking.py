@@ -30,6 +30,12 @@ def safe(fn):
     except Exception as exc:
         return 'error: %s' % exc
 
+def inputs_of(c):
+    out = {}
+    for i in getattr(c, 'inputs', None) or []:
+        out[i.name] = dict(cur=vec(getattr(i, 'currentValue', None)), value=vec(getattr(i, 'value', None)), i1=vec(getattr(i, 'input1', None)), i2=vec(getattr(i, 'input2', None)), i3=vec(getattr(i, 'input3', None)), i4=vec(getattr(i, 'input4', None)))
+    return out
+
 def capital(views):
     b = views.GetView('hangar').shipBehaviour
     return 'Capital' in b.__class__.__name__ and getattr(b, 'dockMultiEffect', None) is not None and getattr(b, 'playerShip', None) is not None
@@ -40,26 +46,30 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexCapitalDock14408'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexCapitalDock14409b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
         sid = long(match.group(0))
         slash.SlashCmd('/tr me %d' % sid)
-        if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900):
-            return {'fixtureError': 'No player dock'}
-        skills = str(slash.SlashCmd('/allskills'))
-        blue.synchro.SleepWallclock(3000)
-        given = str(slash.SlashCmd('/ship Naglfar'))
-        blue.synchro.SleepWallclock(3000)
-        inv = sm.GetService('invCache').GetInventoryFromId(sid)
-        hulls = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == 19722])
-        if not isinstance(hulls, list) or not hulls:
-            return {'fixtureError': 'No Naglfar', 'given': given, 'skills': skills[:200]}
+        # the pilot may already sit in a capital hull (an earlier run): its arrival is then the capital docking itself
         start = blue.os.GetWallclockTime()
-        activated = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(hulls[-1])))
-        if not wait_for(lambda: capital(views), tries=900, ms=50):
-            return {'fixtureError': 'No capital behaviour', 'activated': activated, 'behaviour': safe(lambda: views.GetView('hangar').shipBehaviour.__class__.__name__)}
+        if not wait_for(lambda: session.structureid == sid and (capital(views) or views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None), tries=900, ms=50):
+            return {'fixtureError': 'No player dock'}
+        given, hulls, activated = None, None, 'arrived in a capital hull'
+        if not capital(views):
+            skills = str(slash.SlashCmd('/allskills'))
+            blue.synchro.SleepWallclock(3000)
+            given = str(slash.SlashCmd('/ship Naglfar'))
+            blue.synchro.SleepWallclock(3000)
+            inv = sm.GetService('invCache').GetInventoryFromId(sid)
+            hulls = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == 19722])
+            if not isinstance(hulls, list) or not hulls:
+                return {'fixtureError': 'No Naglfar', 'given': given}
+            start = blue.os.GetWallclockTime()
+            activated = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(hulls[-1])))
+            if not wait_for(lambda: capital(views), tries=900, ms=50):
+                return {'fixtureError': 'No capital behaviour', 'activated': activated}
         view = views.GetView('hangar')
         b = view.shipBehaviour
         me = b.dockMultiEffect
@@ -82,8 +92,16 @@ def measure():
                                 T=safe(lambda: vec(tr.currentValue)),
                                 XYZ=safe(lambda: [vec(tr.inputs.FindByName(k).input1) for k in ('X', 'Y', 'Z')]),
                                 shipCurves=safe(lambda: [vec(c.currentValue) for c in ship.translationCurve.curves]) if ship is not None else None,
-                                clip=safe(lambda: vec(ship.clipSphereFactor)) if ship is not None else None))
+                                clip=safe(lambda: vec(ship.clipSphereFactor)) if ship is not None else None,
+                                times=safe(lambda: dict((c.name, [vec(c.scaledTime), bool(c.isPlaying)]) for c in me.curveSets)),
+                                terms=safe(lambda: dict((k, dict(cur=vec(tr.inputs.FindByName(k).currentValue), i1=vec(tr.inputs.FindByName(k).input1), i2=vec(tr.inputs.FindByName(k).input2), i3=vec(tr.inputs.FindByName(k).input3), i4=vec(tr.inputs.FindByName(k).input4), inputs=inputs_of(tr.inputs.FindByName(k)))) for k in ('X', 'Y', 'Z'))) if len(samples) % 4 == 0 else None))
             blue.synchro.SleepWallclock(250)
+        ship = views.GetView('hangar').shipBehaviour.playerShip
+        static['radius'] = safe(lambda: vec(ship.GetBoundingSphereRadius()))
+        static['shapeEllipsoidRadius'] = safe(lambda: vec(ship.shapeEllipsoidRadius))
+        static['shapeEllipsoidCenter'] = safe(lambda: vec(ship.shapeEllipsoidCenter))
+        static['generatedRadius'] = safe(lambda: vec(ship.generatedShapeEllipsoidRadius))
+        static['generatedCenter'] = safe(lambda: vec(ship.generatedShapeEllipsoidCenter))
         return dict(given=given, hulls=hulls, static=static, samples=samples)
     except Exception:
         import traceback
