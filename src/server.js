@@ -14782,16 +14782,25 @@ app.get("/api/types/volumes", requireAuth, async (req, res, next) => {
       }
     }
     const volumes = {};
-    // And each type's packaged volume (inventorycommon/util.py GetPackagedVolume: the client's own override for the
-    // type, else for its group, else the type's own; src/clientData/holdCapacity.js), where the client's tables can be
-    // read; null where they cannot, or the type is not known. The multibuy window's volume is so reckoned.
+    // The client has packaged volume overrides by type and group (GetPackagedVolume).
+    // For missing reads use the explicit packaged volume from the SDE or effective catalog.
     const packagedTables = await packagedTablesOrNull();
     const packaged = {};
+    const missing = [];
     for (const typeID of asked.slice(0, TYPE_VOLUME_TYPE_LIMIT)) {
-      volumes[String(typeID)] = staticTypeVolume(typeID);
-      const type = typeof staticData.getType === "function" ? staticData.getType(typeID) : null;
-      const packed = packagedTables && type ? packagedVolume(typeID, Number(type.groupID), staticTypeVolume, packagedTables) : null;
-      packaged[String(typeID)] = typeof packed === "number" && Number.isFinite(packed) ? packed : null;
+      const volume = staticTypeVolume(typeID);
+      volumes[typeID] = volume;
+      const type = packagedTables && typeof staticData.getType === "function" ? staticData.getType(typeID) : null;
+      const packed = type ? packagedVolume(typeID, Number(type.groupID), () => volume, packagedTables) : null;
+      packaged[typeID] = Number.isFinite(packed) ? packed : null;
+      if (packaged[typeID] === null) missing.push(typeID);
+    }
+    if (missing.length) {
+      const rows = await sdeBuiltData.rows("types", missing).catch(() => null);
+      for (const typeID of missing) {
+        const packed = rows?.[typeID]?.packagedVolume;
+        if (Number.isFinite(packed)) packaged[typeID] = packed;
+      }
     }
     res.json({
       ok: true,
