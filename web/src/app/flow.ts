@@ -4137,6 +4137,12 @@ export interface AppFlow {
   setDestinationToAssetStation(stationID: number): Promise<void>;
   /** Load the docked station's agent roster (agentMgr.GetAgents). */
   loadAgents(): Promise<void>;
+  /**
+   * The station lobby's Agents tab (dockedUI/agents.py AgentsPanel._load): the agents of interest (the pilot's mission
+   * agents elsewhere), and this station's agents available or not to the pilot (find_available_and_unavailable_agents),
+   * each by name; null where the reads failed.
+   */
+  lobbyAgentSections(stationID: number): Promise<{ readonly interest: readonly number[]; readonly available: readonly number[]; readonly unavailable: readonly number[] } | null>;
   /** Open a conversation with an agent (bound DoAction(None)). */
   openConversation(agentID: number): Promise<void>;
   /**
@@ -44572,6 +44578,49 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     setDestinationToAssetStation,
 
     loadAgents,
+    lobbyAgentSections: async (stationID: number) => {
+      try {
+        await Promise.all([
+          store.agents.get().loaded ? Promise.resolve() : loadAgents(),
+          loadJournal().catch(() => undefined),
+          store.standings.get().char === null ? loadStandings().catch(() => undefined) : Promise.resolve(),
+          store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
+        ]);
+        const { agents, journal } = store.agents.get();
+        // ON_GOING_MISSION (allocated 0, offered 1) and SPECIAL_AGENTS (storyline 6 and 7, event 8, epic arc 10, career 12)
+        const SPECIAL = new Set([6, 7, 8, 10, 12]), NORMAL = new Set([4, 2, 8, 12, 9, 13]), STORYLINE = new Set([6, 7]);
+        const missions = [...(journal?.active ?? []), ...(journal?.offered ?? [])].filter((m) => m.agentID !== null);
+        const typeOf = (agentID: number) => agents.find((a) => a.agentID === agentID)?.agentTypeID ?? store.agents.get().agentRecords[agentID]?.agentTypeID ?? null;
+        const relevant = [...new Set(missions.filter((m) => !(m.missionState === 0 || m.missionState === 1) || SPECIAL.has(typeOf(m.agentID!) ?? -1)).map((m) => m.agentID!))];
+        const here = agents.filter((a) => a.stationID === stationID);
+        await Promise.all(here.filter((a) => !(a.agentID in store.agents.get().agentRecords)).map(async (a) => {
+          const record = await api.loadAgentRecord(a.agentID, callOptions).catch(() => null);
+          if (record !== null) store.apply({ type: "agents/record", agentID: a.agentID, record: decodeAgentRecord(record) });
+        }));
+        const records = store.agents.get().agentRecords;
+        const standings = new Map((store.standings.get().char ?? []).map((row) => [row.fromID, row.standing]));
+        const levels = new Map((store.skills.get().skills ?? []).map((skill) => [skill.typeID, skill.level]));
+        const canUse = (agentID: number) => {
+          const r = records[agentID];
+          return r ? canUseAgentAtLevel(r.level, r.agentTypeID, effectiveStandingWithAgent({ agentID, corporationID: r.corporationID, factionID: r.factionID }, standings, (typeID) => levels.get(typeID) ?? 0)) : false;
+        };
+        const localRelevant = here.filter((a) => relevant.includes(a.agentID)).map((a) => a.agentID);
+        const available: number[] = [], unavailable: number[] = [];
+        for (const a of here) {
+          const type = a.agentTypeID ?? -1;
+          if (NORMAL.has(type)) (canUse(a.agentID) || relevant.includes(a.agentID) ? available : unavailable).push(a.agentID);
+          else if (type === 10) (relevant.includes(a.agentID) ? available : unavailable).push(a.agentID);
+          if (type === 11) continue;
+          if (STORYLINE.has(type)) (localRelevant.includes(a.agentID) ? available : unavailable).push(a.agentID);
+        }
+        const interest = relevant.filter((id) => !localRelevant.includes(id));
+        requestNames([...here.map((a) => a.agentID), ...interest].map((id) => ({ kind: "agent" as const, id })));
+        return { interest, available: [...new Set(available)], unavailable: [...new Set(unavailable)] };
+      } catch (error) {
+        if (isSessionLost(error)) throw error;
+        return null;
+      }
+    },
 
     openConversation: (agentID) => talkToAgent(agentID),
 

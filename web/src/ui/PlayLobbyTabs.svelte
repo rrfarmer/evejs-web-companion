@@ -202,6 +202,22 @@
   });
   const word = (label: string | null) => (label ? (typeof $words?.templates?.[label] === "string" ? $words.templates[label] : "") : "");
 
+  /**
+   * AgentsPanel (dockedUI/agents.py): AgentsOfInterest, AvailableToYou and NotAvailableToYou headers over their agents,
+   * each section by name (SortListOfTuples on the owner's name), 40 high rows; read again on OnAgentMissionChanged and
+   * OnStandingSet (here as the tab is chosen and the journal or standings change).
+   */
+  let agentSections = $state.raw<{ interest: readonly number[]; available: readonly number[]; unavailable: readonly number[] } | null>(null);
+  const AGENT_SECTION_WORDS = ["UI/Station/Lobby/AgentsOfInterest", "UI/Station/Lobby/AvailableToYou", "UI/Station/Lobby/NotAvailableToYou"];
+  $effect(() => {
+    if (tab !== "agents" || stationID === null) return;
+    void $agents?.journal;
+    const id = stationID;
+    session.flow.requestWords(AGENT_SECTION_WORDS);
+    void session.flow.lobbyAgentSections(id).then((read) => { agentSections = read; }).catch(() => {});
+  });
+  const byName = (ids: readonly number[]) => [...ids].sort((a, b) => name("agent", a).localeCompare(name("agent", b)));
+  const rowOf = (agentID: number) => ($agents?.agents ?? []).find((a) => a.agentID === agentID) ?? null;
   async function talk(agentID: number) {
     try { await session.flow.openConversation(agentID); } catch { /* the conversation says why */ }
     onOpenAgents();
@@ -267,12 +283,27 @@
       </button>
     {:else}<div class="dim">{guestFilter ? "No matching guests." : "No guests."}</div>{/each}
   {:else if tab === "agents"}
-    {#each agentRows as a (a.agentID)}
-      <button class="lobby-row agent" onclick={() => talk(a.agentID)}>
-        <span class="who">{name("agent", a.agentID)}</span>
-        <span class="dim">{a.level ? `Level ${a.level}` : ""}{word(a.missionTypeLabel) ? ` · ${word(a.missionTypeLabel)}` : ""}</span>
-      </button>
-    {:else}<div class="dim">{$agents?.loaded ? "No agents here." : "Reading the agents…"}</div>{/each}
+    {#if agentSections}
+      {#each [["UI/Station/Lobby/AgentsOfInterest", "Agents of Interest", agentSections.interest], ["UI/Station/Lobby/AvailableToYou", "Available to You", agentSections.available], ["UI/Station/Lobby/NotAvailableToYou", "Not Available to You", agentSections.unavailable]] as const as [label, own, ids] (label)}
+        {#if ids.length}
+          <div class="lobby-section" data-agent-section={own}>{word(label) || own}</div>
+          {#each byName(ids) as agentID (agentID)}
+            {@const a = rowOf(agentID)}
+            <button class="lobby-row agent" data-agent-row={agentID} ondblclick={() => talk(agentID)} onclick={() => talk(agentID)}>
+              <span class="who">{name("agent", agentID)}</span>
+              <span class="dim">{a?.level ? `Level ${a.level}` : ""}{a && word(a.missionTypeLabel) ? ` · ${word(a.missionTypeLabel)}` : ""}</span>
+            </button>
+          {/each}
+        {/if}
+      {/each}
+    {:else}
+      {#each agentRows as a (a.agentID)}
+        <button class="lobby-row agent" onclick={() => talk(a.agentID)}>
+          <span class="who">{name("agent", a.agentID)}</span>
+          <span class="dim">{a.level ? `Level ${a.level}` : ""}{word(a.missionTypeLabel) ? ` · ${word(a.missionTypeLabel)}` : ""}</span>
+        </button>
+      {:else}<div class="dim">{$agents?.loaded ? "No agents here." : "Reading the agents…"}</div>{/each}
+    {/if}
   {:else}
     {#if $station?.offices && !$station.offices.available}
       <div class="dim">This connection does not carry the offices.</div>
@@ -318,7 +349,8 @@
   .lobby-list { max-height: 240px; overflow-y: auto; padding: 6px 0; font: 12px/1.35 var(--font); }
   .lobby-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 4px; border: 0; background: transparent;
     color: #d7dad6; text-align: left; font: inherit; min-height: 0; }
-  .lobby-row.agent { cursor: pointer; }
+  .lobby-row.agent { cursor: pointer; min-height: 40px; }
+  .lobby-section { padding: 4px 6px; font-weight: 600; background: rgba(255, 255, 255, 0.06); }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; }
   .guest-row:hover { background: rgba(255, 255, 255, 0.07); }
