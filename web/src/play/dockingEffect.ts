@@ -108,7 +108,12 @@ export class DockingMotion {
    * PlaceShip's docking: the template cloned, its parameters bound and its variables set before its controllers start
    * (they begin as it is first drawn), added to the scene. Null where the effect is not extracted.
    */
-  static async start(scene: THREE.Scene, ship: THREE.Object3D, dock: THREE.Object3D, hangar: THREE.Object3D | null): Promise<DockingMotion | null> {
+  /**
+   * PlaceShip's docking, or with `materialize` _ReplaceShipInDock's materialization of a ship switched into a dock in
+   * view (materialize 1, _previousState 0, docked 1, materializeDelay 2.75: materialize_cs plays, the ship's clip
+   * sphere shrinks from its centre (0, 0, 100)).
+   */
+  static async start(scene: THREE.Scene, ship: THREE.Object3D, dock: THREE.Object3D, hangar: THREE.Object3D | null, materialize = false): Promise<DockingMotion | null> {
     const t = await dockingEffectTemplate();
     if (!t) return null;
     const effect = t.object.clone();
@@ -117,8 +122,8 @@ export class DockingMotion {
     // _ReplaceShipInDock: docking_cs's exit_point set to the dock's relativeMEExitPoint
     const exit = relativeExitPoint(hangar, dock);
     if (exit) for (const c of constantsNamed(effectCurveSet(effect, "docking_cs"), "exit_point")) c.value = [...exit];
-    for (const [name, value] of [["materialize", 1], ["materializeDelay", 0], ["docked", 0], ["_previousState", 1],
-      ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
+    for (const [name, value] of [["materialize", 1], ["materializeDelay", materialize ? 2.75 : 0], ["docked", materialize ? 1 : 0],
+      ["_previousState", materialize ? 0 : 1], ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
     scene.add(effect);
     return new DockingMotion(effect, t.bindings, ship, SHIP_DOCKING_POSITION[dock.name.startsWith("medium") ? "medium" : "small"]);
   }
@@ -171,6 +176,21 @@ export class DockingMotion {
     if (!b?.source.set || !b.source.curve) return null;
     const v = effectCurveValue(this.effect, b.source.set, b.source.curve);
     return Array.isArray(v) ? v[0] ?? null : v;
+  }
+
+  /**
+   * The ship's clip sphere as the effect binds it (materialize_clipSphereFactor: play_start clipSphereFactorExpression;
+   * materialize_clipSphereDirection_2_ClipSphereCenterZ: materialize_cs ClipSphereDirection), in the client's frame.
+   */
+  shipClip(): { factor: number; centerZ: number } | null {
+    const read = (attribute: string): number | null => {
+      const b = this.bindings.find((x) => x.destination.path === "docking_ship" && x.destinationAttribute === attribute);
+      if (!b?.source.set || !b.source.curve) return null;
+      const v = effectCurveValue(this.effect, b.source.set, b.source.curve);
+      return Array.isArray(v) ? v[0] ?? null : v;
+    };
+    const factor = read("clipSphereFactor");
+    return factor === null ? null : { factor, centerZ: read("clipSphereCenter.z") ?? 0 };
   }
 
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */

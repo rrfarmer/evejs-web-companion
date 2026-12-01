@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { typeModel, graphicModel, setThrust, setDirtLevel, setControllerVariable, setActivationStrength, setOwnerActivation } from "../three/hullModel.ts";
+import { typeModel, graphicModel, setThrust, setDirtLevel, setControllerVariable, setActivationStrength, setOwnerActivation, setClipSphere } from "../three/hullModel.ts";
 import type { ApiOptions } from "../app/api.ts";
 import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
@@ -397,7 +397,7 @@ export class HangarView {
     // PlaceShip's switch to another dock: where the new dock is not within 75 degrees of the camera's look
     // (BaseSpaceCamera.IsPointWithinViewAngle) and the two docks' camera exits are over 1000 m apart, the new ship's
     // multi-effect is set as a docking (materialize 1, _previousState 1, delay 0, docked 0) and it flies in; otherwise it
-    // materializes there (_ReplaceShipInDock: materializeDelay 2.75, _previousState 0 - not ported)
+    // materializes there (_ReplaceShipInDock: materializeDelay 2.75, _previousState 0)
     const switchDocking = !first && !!flightFrom && !!hangar && !!dock && (() => {
       const look = flightFrom.at.clone().sub(flightFrom.eye).normalize();
       const to = dock.getWorldPosition(new THREE.Vector3()).sub(flightFrom.eye).normalize();
@@ -405,13 +405,14 @@ export class HangarView {
       const a = dockFlightPoints(hangar, flightFrom.dock), b = dockFlightPoints(hangar, dock);
       return outOfView && !!a && !!b && a.cameraExit.distanceToSquared(b.cameraExit) > 1e6;
     })();
-    if ((first || switchDocking) && dock) {
+    const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !switchDocking;
+    if ((first || switchDocking || switchMaterialize) && dock) {
       const placed = model;
-      void DockingMotion.start(this.scene, model, dock, hangar ?? null).then((motion) => {
+      void DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize).then((motion) => {
         if (!motion) return;
         if (this.stopped || this.ship?.model !== placed) { motion.dispose(); return; }
         this.docking = motion;
-        if (switchDocking) this.switchedIn = motion;
+        if (switchDocking || switchMaterialize) this.switchedIn = motion;
       });
     }
     this.entryFrom = first ? performance.now() : null;
@@ -907,6 +908,16 @@ export class HangarView {
     // a switched-in ship's dock multi-effect after it (its activationStrength)
     const switchedActivation = this.ship ? this.switchedIn?.shipActivation() ?? null : null;
     if (this.ship && switchedActivation !== null) setOwnerActivation(this.ship.model, switchedActivation);
+    // and its clip sphere (the materialization; the centre's z mirrored into the page's frame)
+    const clip = this.ship ? this.switchedIn?.shipClip() ?? null : null;
+    if (this.ship && clip) {
+      const ud = this.ship.model.userData;
+      if (ud.clipSphereFactor !== clip.factor || (ud.clipSphereCenter as number[] | undefined)?.[2] !== -clip.centerZ) {
+        ud.clipSphereFactor = clip.factor;
+        ud.clipSphereCenter = [0, 0, -clip.centerZ];
+        setClipSphere(this.ship.model, this.ship.model);
+      }
+    }
     // the VFX's fade (its PostProcess.fade.intensity binding)
     const fade = this.vfx ? effectOutput(this.vfx, "fade.intensity") : null;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
