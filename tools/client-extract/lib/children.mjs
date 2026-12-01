@@ -343,6 +343,13 @@ function readController(c, skipped, owner) {
       overlayPaths.add(res);
       return { k: "overlay", effect: res, add: a.addOnStart !== false, remove: a.removeOnStop !== false };
     }
+    // Tr2ActionOverlay onto a parameter's object (targetAnotherOwner: an EveMultiEffect's "docking_ship"): its file and
+    // owner written as they are (otherOverlay), still counted skipped - the page has no overlay onto another owner yet
+    if (a.type === "Tr2ActionOverlay" && a.path && a.targetAnotherOwner) {
+      skipped[a.type] = (skipped[a.type] ?? 0) + 1;
+      return { k: "otherOverlay", effect: String(a.path).toLowerCase().replace(/\.red$/, ".black"), other: a.targetAnotherOwner,
+        add: a.addOnStart !== false, remove: a.removeOnStop !== false };
+    }
     // Tr2ActionResetClipSphereCenter on the space object: its resetBehavior (0 the object's centre, 1 the last damage
     // locator hit, 2 a named locator set's locator; index -1 a random one)
     if (!owner && a.type === "Tr2ActionResetClipSphereCenter") return { k: "resetClipCenter", behavior: a.resetBehavior ?? 0, set: a.locatorSetName ?? "", index: a.locatorIndex ?? -1 };
@@ -1213,9 +1220,13 @@ export function readHullChildren(rf, sofHull, faction = null) {
  * for the page to draw. One from a parameter's inherited properties (`Hangar.inheritProperties`, its attribute a
  * colour of the object's faction colour set: PrimaryLight) into a curve of a child effect the parameter's object holds
  * (`ship.effectChildren["docker_lightRig"].curveSets["play_start"].curves["colorMixer"]`) is answered as an external
- * binding for the page to apply where both are bound. The rest are counted skipped.
+ * binding for the page to apply where both are bound. The rest - a curve onto a parameter's object
+ * (`docking_ship.translationCurve.curves[1]` value, `docking_ship` activationStrength, `docking_ship.boosters`
+ * alwaysOn), a parameter's object into a curve's input (`docking_dock.objects[1]...` into an expression's input1), a
+ * child effect's controller variable - are counted skipped and written as they are (ownerBindings: each end a curve
+ * by its set and name where it is one, else the path), for the page to resolve on the objects it binds.
  */
-function joinDynamicBindings(o, skipped) {
+function joinDynamicBindings(o, skipped, ownerBindings = []) {
   const external = [];
   const sets = (o.curveSets ?? []).filter((cs) => cs?.type === "TriCurveSet");
   const curveAt = (path) => {
@@ -1250,6 +1261,12 @@ function joinDynamicBindings(o, skipped) {
     }
     const key = `Tr2DynamicBinding:${String(b.destinationObjectPath ?? "?").split(/[.[]/)[0]}`;
     skipped[key] = (skipped[key] ?? 0) + 1;
+    const end = (path, at) => (at ? { set: at.set.name, curve: at.curve.name } : { path: String(path ?? "") });
+    ownerBindings.push({
+      name: b.name ?? null, source: end(b.sourceObjectPath, src), sourceAttribute: String(b.sourceObjectAttribute ?? ""),
+      destination: end(b.destinationObjectPath, dst), destinationAttribute: String(b.destinationObjectAttribute ?? ""),
+      scale: typeof b.scale === "number" ? b.scale : 1, delay: typeof b.bindingDelay === "number" ? b.bindingDelay : 0,
+    });
   }
   return external;
 }
@@ -1266,6 +1283,7 @@ export function readEffectFile(rf, path, selectRoot = (root) => root, { allShade
   readRf = rf;
   const skipped = {};
   let root = null, o = null, external = [];
+  const ownerBindings = [];
   preserveDisplayFilters = allShaderQualities;
   try {
     o = selectRoot(readBlack(rf.read(res), res));
@@ -1276,7 +1294,7 @@ export function readEffectFile(rf, path, selectRoot = (root) => root, { allShade
     }
     shownBySet = findShownBySet(o);
     particleLinks = findParticleLinks(o);
-    if (o && typeof o === "object") external = joinDynamicBindings(o, skipped);
+    if (o && typeof o === "object") external = joinDynamicBindings(o, skipped, ownerBindings);
     // (a file whose root is an EveTransform - a ShipEffect's graphic: the web's - is that transform as a container)
     root = o?.type === "EveTransform" ? readNode(transformAsChild(o, skipped), skipped)
       : o?.type === "EveChildContainer" ? readNode(o, skipped)
@@ -1287,7 +1305,7 @@ export function readEffectFile(rf, path, selectRoot = (root) => root, { allShade
     preserveDisplayFilters = false;
     externalTextureNames = undefined;
   }
-  return { res, root, skipped, external, childEffects: childEffectRoots(), duration: o?.duration ?? -1, boundingSphereRadius: o?.boundingSphereRadius ?? 0,
+  return { res, root, skipped, external, ownerBindings, childEffects: childEffectRoots(), duration: o?.duration ?? -1, boundingSphereRadius: o?.boundingSphereRadius ?? 0,
     firstSet: firstSetOf(o) };
 }
 

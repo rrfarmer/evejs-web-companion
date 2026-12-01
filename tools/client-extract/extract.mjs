@@ -414,7 +414,7 @@ async function extractEffectGraphic(rf, sde, graphicID, outRoot) {
   const out = {
     effectBuild: Number(graphicID) === 26201 ? 8 : bindExternalTextures ? 7 : allShaderQualities ? 6 : 4,
     graphicID: Number(graphicID), graphicFile,
-    root: read?.root ?? null, external: read?.external ?? [], childEffects: read?.childEffects ?? {}, skipped: read?.skipped ?? {},
+    root: read?.root ?? null, external: read?.external ?? [], ownerBindings: read?.ownerBindings ?? [], childEffects: read?.childEffects ?? {}, skipped: read?.skipped ?? {},
     ...(allShaderQualities ? { controllerVariableOverrides: graphic?.controllerVariableOverrides ?? {} } : {}),
   };
   const file = path.join(outRoot, "effects", `${graphicID}.json`);
