@@ -463,6 +463,9 @@ export class ChildAnimator {
           if (v === undefined) continue;
           src = v;
         } else if (!srcCurve) continue;
+        // (a binding from an expression's own input field - hover_cs Hover_times_shipHeight's input1, the ship's height,
+        // into the docking translation's Y input3 - copies the field as it is: the native's 23 for a Rifter throughout)
+        else if (/^input[1-4]$/.test(b.sourceAttribute) && typeof (srcCurve as unknown as Record<string, unknown>)[b.sourceAttribute] === "number") src = (srcCurve as unknown as Record<string, number>)[b.sourceAttribute]!;
         else if (srcCurve.type === "Tr2CurveColorMixer") src = mixerValue(srcCurve as unknown as Record<string, unknown>, b.sourceAttribute === "convertedLinearValue");
         else if (b.source !== null) {
           if (!values.has(b.source)) values.set(b.source, valueOf(srcCurve, time));

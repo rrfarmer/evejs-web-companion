@@ -67,7 +67,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Rifter not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSmallDock14417'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSmallDock14420'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -80,7 +80,7 @@ def measure():
         child = dock.childObject
         fx = safe(lambda: find_dockfx(child))
         static = dict(behaviour=b.__class__.__name__, boarded=boarded,
-                      dock=safe(lambda: dict(translation=vec(dock.translation), exitPoint=vec(getattr(dock, 'exitPoint', None)), cameraExitPoint=vec(getattr(dock, 'cameraExitPoint', None)))),
+                      dock=safe(lambda: dict(translation=vec(dock.translation), rotation=vec(getattr(dock, 'rotation', None)), exitPoint=vec(getattr(dock, 'exitPoint', None)), relativeMEExitPoint=vec(getattr(dock, 'relativeMEExitPoint', None)), cameraExitPoint=vec(getattr(dock, 'cameraExitPoint', None)))),
                       child=safe(lambda: dict(name=child.name, type=type(child).__name__, translation=vec(getattr(child, 'translation', None)),
                                               objects=names(getattr(child, 'objects', None)), effectChildren=names(getattr(child, 'effectChildren', None)),
                                               curveSets=[c.name for c in getattr(child, 'curveSets', None) or []], variables=variables(child))),
@@ -100,6 +100,10 @@ def measure():
                                 cam=safe(lambda: dict(eye=vec(cam.eyePosition), at=vec(cam.atPosition))),
                                 shipPos=safe(lambda: vec(ship.worldPosition)),
                                 upkeep=safe(lambda: curve_value(fx, 'upkeepState_cs', 'MF_upkeepCurve')),
+                                exit=safe(lambda: vec(me.curveSets.FindByName('docking_cs').curves.FindByName('exit_point').value)),
+                                T=safe(lambda: vec(me.curveSets.FindByName('docking_cs').curves.FindByName('Ship_Translate_dynamic').currentValue)),
+                                XYZ=safe(lambda: dict((k, dict(cur=vec(i.currentValue), i1=vec(i.input1), i2=vec(i.input2), i3=vec(i.input3), i4=vec(i.input4))) for k in ('X', 'Y', 'Z') for i in [me.curveSets.FindByName('docking_cs').curves.FindByName('Ship_Translate_dynamic').inputs.FindByName(k)])),
+                                shipCurves=safe(lambda: [vec(c.currentValue) for c in ship.translationCurve.curves]),
                                 fxVars=safe(lambda: variables(fx)) if len(samples) % 4 == 0 else None,
                                 camFx=safe(lambda: [(c.name, vec(f.cameraRotation)) for c in rig.objects for f in (getattr(c, 'fxAttributes', None) or []) if hasattr(f, 'cameraRotation')]),
                                 byRot=safe(lambda: dict((k, vec(getattr(rig.curveSets.FindByName('play_start').curves.FindByName('brightnessByRotation'), k))) for k in ('input1', 'input2', 'currentValue'))),
