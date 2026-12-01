@@ -18,6 +18,7 @@ const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
 const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
+const { createSdeSystemObjects } = require("./clientData/sdeSystemObjects");
 const { hullBrowserData } = require("./clientData/hullBrowser");
 const { readFitting } = require("./clientData/importFitting");
 const { createClientConstants } = require("./clientData/clientConstants");
@@ -111,6 +112,8 @@ const {
   waitForTransitionReady,
 } = require("./transitionBarrier");
 const { corporationSessionRefusal } = require("./corporationSessionReason");
+
+const readSdeSystemObjects = createSdeSystemObjects(config.sdeDir);
 
 // Map a bot-script store error (it carries a .code) to an HTTP status + envelope.
 const BOTSCRIPT_STATUS = {
@@ -12972,16 +12975,16 @@ app.get("/api/client-data/accounting-entry-types", requireAuth, async (req, res,
 // A solar system's items as the client lists them (mapSvc.GetSolarsystemItems: eveCfg.GetLocationsLocalBySystem, from
 // the client's own map database): each celestial and NPC station by its number, type, group, the item it orbits and
 // its celestial and orbit index; a stargate with the system it leads to, and a celestial with a name of its own (its
-// celestialNameID, GenericText) with that name. The page names the rest as the client's formatters do. `available`
-// is false when the client cannot be read.
-app.get("/api/client-data/system-objects/:id", requireAuth, (req, res, next) => {
+// celestialNameID, GenericText) with that name. Without the client map, the SDE supplies the objects and their
+// orbits. The page names the rest as the client's formatters do.
+app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, next) => {
   const solarSystemID = Number(req.params.id);
   if (!Number.isSafeInteger(solarSystemID) || solarSystemID < 30_000_000 || solarSystemID >= 40_000_000) {
     res.status(400).json({ ok: false, error: "INVALID_SOLAR_SYSTEM", message: "A solar system's number is required." });
     return;
   }
   try {
-    const read = clientBuiltData.systemObjects ? clientBuiltData.systemObjects(solarSystemID) : null;
+    const read = clientBuiltData.systemObjects?.(solarSystemID) ?? await readSdeSystemObjects(solarSystemID);
     if (read === null) {
       res.json({ ok: true, available: false, objects: [] });
       return;
