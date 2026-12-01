@@ -13,14 +13,32 @@ function applyPose(object: THREE.Object3D, [[x, y, z], [qx, qy, qz, qw], scale]:
   object.scale.fromArray(scale);
 }
 
+/**
+ * hangarView._LoadSOFHangarModel's faction for a modular hangar: hangarRegistry's factionOverrideMap (refineries,
+ * engineering complexes), else the structure type's own graphic's SOF faction (GetSofFactionName(outerStationGID): an
+ * Astrahus's upwell - the native capital hangar is mgenh_ch01:upwell:generic), else the hangar graphic's.
+ */
+export async function hangarFaction(graphics: HangarGraphics, graphicFaction: string | null): Promise<string | null> {
+  if (graphics.modular?.faction) return graphics.modular.faction;
+  const typeID = graphics.modular?.structureTypeID;
+  if (typeID) {
+    const info = await fetch(`/client-assets/type/${typeID}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { faction?: string | null } | null;
+    if (info?.faction) return info.faction;
+  }
+  return graphicFaction;
+}
+
 export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Object3D | null> {
   const response = await fetch(`/client-assets/graphic/${graphics.model}`);
   if (!response.ok) return null;
   const { hangarLayout, faction } = await response.json() as { hangarLayout?: Layout; faction: string };
-  const material = graphics.modular?.faction ?? faction;
-  const root = graphics.modular?.faction && hangarLayout
-    ? await dnaModel(`${hangarLayout.root}:${material}:generic`).catch(() => null)
-    : await graphicModel(graphics.model);
+  // (a faction whose hull is not extracted keeps the graphic's own)
+  let material = (await hangarFaction(graphics, faction)) ?? faction;
+  let root = material !== faction && hangarLayout ? await dnaModel(`${hangarLayout.root}:${material}:generic`).catch(() => null) : null;
+  if (!root) {
+    material = faction;
+    root = await graphicModel(graphics.model);
+  }
   if (!root || !hangarLayout) return root;
   const layout = new THREE.Group();
   layout.name = "Upwell layout";
@@ -31,7 +49,7 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
       applyPose(attachment, part.pose);
       parent.add(attachment);
       const [model] = await Promise.all([
-        dnaModel(`${part.hull}:${material}:generic`).catch(() => null),
+        dnaModel(`${part.hull}:${material}:generic`).catch(() => material === faction ? null : dnaModel(`${part.hull}:${faction}:generic`).catch(() => null)),
         part.children ? addParts(attachment, part.children) : null,
       ]);
       if (!model) return;

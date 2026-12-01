@@ -45,7 +45,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexLightRig14413'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexLightRig14415b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -93,10 +93,17 @@ def measure():
                                 worldScale=safe(lambda: vec(rig.worldTransform[0][:3])),
                                 lights=safe(lambda: lights_of(rig, '', [])) if len(samples) % 3 == 0 else None,
                                 play_start=safe(lambda: curves_of(rig, 'play_start')),
+                                mixer=safe(lambda: dict((k, vec(getattr(rig.curveSets.FindByName('play_start').curves.FindByName('colorMixer'), k))) for k in ('color1', 'color2', 'lerpValue', 'saturation', 'brightness'))),
                                 docking=safe(lambda: curves_of(rig, 'docking_cs')),
                                 vars=safe(lambda: dict((v.name, vec(v.value)) for c in rig.controllers for v in c.variables))))
             blue.synchro.SleepWallclock(1000)
         static = dict(radius=safe(lambda: vec(views.GetView('hangar').shipBehaviour.playerShip.GetBoundingSphereRadius())))
+        hm = views.GetView('hangar').shipBehaviour.hangarModel
+        static['hangarDna'] = safe(lambda: str(hm.dna))
+        static['hangarType'] = safe(lambda: type(hm).__name__)
+        static['hangarInherit'] = safe(lambda: dict((k, vec(getattr(hm.inheritProperties, k))) for k in ('Primary', 'Secondary', 'PrimaryLight', 'White', 'Orange')))
+        static['dockfxInherit'] = safe(lambda: dict((k, vec(getattr(hm.effectChildren.FindByName('dockfx').inheritProperties, k))) for k in ('Primary', 'PrimaryLight')))
+        static['shipInherit'] = safe(lambda: dict((k, vec(getattr(views.GetView('hangar').shipBehaviour.playerShip.inheritProperties, k))) for k in ('Primary', 'PrimaryLight')))
         return dict(given=given, hulls=hulls, static=static, samples=samples)
     except Exception:
         import traceback

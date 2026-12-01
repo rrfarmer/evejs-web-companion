@@ -24,7 +24,7 @@ export interface HangarGraphics {
   scene: number;
   swings: readonly DockSwing[];
   hangarType: number;
-  modular?: { dock: "small" | "medium" | "capital"; faction?: string; shipGroupID?: number };
+  modular?: { dock: "small" | "medium" | "capital"; faction?: string; shipGroupID?: number; structureTypeID?: number };
 }
 
 export interface HangarTypeFacts {
@@ -90,6 +90,7 @@ export function upwellHangarGraphics(structureTypeID: number | null, shipGroupID
       dock: capital ? "capital" : MEDIUM_SHIPS.has(shipGroupID ?? 0) ? "medium" : "small",
       faction: refinery ? "upwell_interior-refinery" : engineering ? "upwell_interior-indy" : undefined,
       shipGroupID: shipGroupID ?? undefined,
+      structureTypeID: structureTypeID ?? undefined,
     },
   };
 }

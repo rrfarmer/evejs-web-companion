@@ -583,15 +583,29 @@ export class ControllerRun {
       // (targetAnotherOwner: the parameter it names, where the host binds one)
       const owner = a.other ? this.host.otherOwner?.(a.other) ?? null : this.owner;
       if (!owner) continue;
-      let child: THREE.Object3D | null = a.name ? owner.children.find((c) => c.name === a.name) ?? null : null;
+      // (Tr2ActionChildEffect::Start takes the owner's effect child of that name where there is one: one ship drawn
+      // as two page objects - the hangar VFX's ship group, userData.sameShipAsParent, and the ship model it sits in -
+      // holds one; looked for again when the build comes back, as two effects may add it at once)
+      const holders = [owner, ...(owner.userData.sameShipAsParent && owner.parent ? [owner.parent] : []), ...owner.children.filter((c) => c.userData.sameShipAsParent)];
+      const named = (name: string) => { for (const h of holders) { const c = h.children.find((x) => x.name === name); if (c) return c; } return null; };
+      let child: THREE.Object3D | null = a.name ? named(a.name) : null;
       let stopped = false;
-      if (!child && a.add !== false && a.effect) {
-        void this.host.build(a.effect).then((o) => {
+      // (the first action started claims the name while its child is built: a later one on the same ship takes that child)
+      const ship = owner.userData.sameShipAsParent && owner.parent ? owner.parent : owner;
+      const claims = (ship.userData.childClaims ??= new Map()) as Map<string, Promise<void>>;
+      const claim = !child && a.name ? claims.get(a.name) : undefined;
+      if (claim) void claim.then(() => { if (!stopped) child = named(a.name!); });
+      else if (!child && a.add !== false && a.effect) {
+        const built = this.host.build(a.effect).then((o) => {
+          if (a.name) claims.delete(a.name);
           if (!o || stopped) return;
+          const there = a.name ? named(a.name) : null;
+          if (there) { child = there; return; }
           if (a.name) o.name = a.name;
           child = o;
           owner.add(o);
         });
+        if (a.name) claims.set(a.name, built.then(() => {}, () => {}));
       }
       // (a state left before the child is built - the docker's Start, which adds docker_lightRig and moves on at once -
       // keeps an add-only action's child: removeOnStop false never takes it off; a removing action cancels the build)

@@ -22,7 +22,7 @@ import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, type Swing } from "./hangarCamera.ts";
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
-import { dockFlightPoints, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
+import { dockFlightPoints, hangarFaction, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { DockFlight } from "./dockFlight.ts";
 import { DockingMotion, SHIP_DOCKING_POSITION } from "./dockingEffect.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
@@ -64,15 +64,22 @@ function hangarVfxTemplate(): Promise<THREE.Object3D | null> {
   return hangarVfx;
 }
 /** A hangar model's faction colour set (its SOF build's colorSet: EveChildInheritProperties' colours), or null. */
-const hangarColorSets = new Map<number, Promise<Record<string, number[]> | null>>();
-function hangarColorSet(graphicID: number): Promise<Record<string, number[]> | null> {
-  if (!hangarColorSets.has(graphicID)) {
-    hangarColorSets.set(graphicID, fetch(`/client-assets/graphic/${graphicID}`).then((r) => r.json())
-      .then((g: { sof?: string | null }) => (g.sof ? fetch(g.sof).then((r) => r.json()) : null))
-      .then((s: { colorSet?: Record<string, number[]> | null } | null) => s?.colorSet ?? null)
+const hangarColorSets = new Map<string, Promise<Record<string, number[]> | null>>();
+/** The hangar's faction colour set: its SOF faction's (hangarFaction - the structure type's), else its graphic's. */
+function hangarColorSet(graphics: HangarGraphics): Promise<Record<string, number[]> | null> {
+  const key = `${graphics.model}:${graphics.modular?.faction ?? ""}:${graphics.modular?.structureTypeID ?? ""}`;
+  if (!hangarColorSets.has(key)) {
+    hangarColorSets.set(key, fetch(`/client-assets/graphic/${graphics.model}`).then((r) => r.json())
+      .then(async (g: { sof?: string | null; faction?: string | null }) => {
+        if (!g.sof) return null;
+        const faction = graphics.modular ? await hangarFaction(graphics, g.faction ?? null) : g.faction;
+        const own = faction && g.faction && faction !== g.faction ? g.sof.replace(`.${g.faction}.sof.json`, `.${faction}.sof.json`) : null;
+        const s = (own ? await fetch(own).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null) ?? await fetch(g.sof).then((r) => r.json());
+        return (s as { colorSet?: Record<string, number[]> | null } | null)?.colorSet ?? null;
+      })
       .catch(() => null));
   }
-  return hangarColorSets.get(graphicID)!;
+  return hangarColorSets.get(key)!;
 }
 /**
  * boarding_moment get_ship_size_group's fall-back (ShipSize: 1 small, 2 medium, 3 large, 4 titan): by the bounding
@@ -270,7 +277,7 @@ export class HangarView {
     skin: ShipSkinrApplication | null = null, options?: ApiOptions, skinMaterialSetID: number | null = null): Promise<void> {
     const hangarKey = hangarGraphics ? `${hangarGraphics.model}:${hangarGraphics.scene}` : null;
     this.hangarType = hangarGraphics?.hangarType ?? 0;
-    if (hangarGraphics) void hangarColorSet(hangarGraphics.model).then((c) => { if (this.shownHangar === `${hangarGraphics.model}:${hangarGraphics.scene}`) this.hangarColors = c; });
+    if (hangarGraphics) void hangarColorSet(hangarGraphics).then((c) => { if (this.shownHangar === `${hangarGraphics.model}:${hangarGraphics.scene}`) this.hangarColors = c; });
     else this.hangarColors = null;
     const skinKey = skin?.hex ?? (skinMaterialSetID ? String(skinMaterialSetID) : null);
     if (typeID === this.shownType && hangarKey === this.shownHangar && skinKey === this.shownSkin && (!hangarGraphics?.modular || this.playerDockItem === this.activeItemID)) return;
@@ -422,7 +429,9 @@ export class HangarView {
     const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !this.dockKept && !switchDocking;
     if ((first || capitalFirst || switchDocking || switchMaterialize) && dock) {
       const placed = model;
-      void DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize, capitalFirst).then((motion) => {
+      // (PlaceShip, which makes the docking multi-effect, comes before ConfigureVFXMultiEffect: applyVfx waits for it)
+      this.dockingStarting = DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize, capitalFirst);
+      void this.dockingStarting.then((motion) => {
         if (!motion) return;
         if (this.stopped || this.ship?.model !== placed) { motion.dispose(); return; }
         this.docking = motion;
@@ -568,6 +577,8 @@ export class HangarView {
   }
   /** The docking multi-effect on the active ship as it arrives in its Upwell dock (PlaceShip's docking), until docked. */
   private docking: DockingMotion | null = null;
+  /** The docking multi-effect being made for the ship shown (the hangar VFX is set up after it). */
+  private dockingStarting: Promise<DockingMotion | null> | null = null;
   /**
    * A switched-in ship's dock multi-effect, kept after its docking: added to the scene after the VFX, its bindings onto
    * the ship are the last writer (the native switch's activationStrength follows it, 0.51 docked).
@@ -684,9 +695,12 @@ export class HangarView {
     this.vfx?.removeFromParent();
     this.vfx = null;
     const template = await hangarVfxTemplate();
+    await this.dockingStarting?.catch(() => null);
     if (!template || this.stopped || this.ship?.model !== model) return;
     const eve = new THREE.Group();
     eve.name = "hangar-vfx-ship";
+    // (the VFX's ship parameter is the ship itself natively: its effect children are the ship's)
+    eve.userData.sameShipAsParent = true;
     eve.scale.set(1, 1, -1);
     eve.userData.locatorSets = (model.userData as { locatorSets?: Record<string, number[][]> }).locatorSets ?? {};
     model.add(eve);
@@ -718,7 +732,10 @@ export class HangarView {
     for (const b of hangarVfxExternal) {
       if (b.from !== "Hangar") continue;
       const value = colors[b.inherit.split(".")[0] ?? ""];
-      const child = owners?.[b.owner]?.children.find((c) => c.name === b.child);
+      // (the ship parameter is the ship itself natively: a child the docking multi-effect put on the ship model -
+      // docker_lightRig - is one of its effect children too)
+      const owner = owners?.[b.owner];
+      const child = owner?.children.find((c) => c.name === b.child) ?? owner?.parent?.children.find((c) => c.name === b.child);
       if (!value || !child) continue;
       const curve = effectCurve(child, b.set, b.curve);
       if (curve) curve[b.attribute] = value.slice(0, 4);
