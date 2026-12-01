@@ -267,6 +267,12 @@ export class ChildAnimator {
     return null;
   }
 
+  /** A curve set's time as last sampled, by its name (null where there is none). */
+  setTime(setName: string, instance?: object): number | null {
+    const r = this.playback(instance).sets.find((x) => x.set.name === setName);
+    return r ? r.sampledTime : null;
+  }
+
   /** A curve set's curves by the set's name (to set a curve's value from outside). */
   setCurves(setName: string, instance?: object): Record<string, unknown>[] {
     return this.playback(instance).sets.filter((r) => r.set.name === setName)

@@ -2090,6 +2090,16 @@ export function effectCurve(object: THREE.Object3D, setName: string, curveName: 
   return out;
 }
 
+/** An effect object's curve set's time as last sampled, by the set's name. */
+export function effectSetTime(object: THREE.Object3D, setName: string): number | null {
+  let out: number | null = null;
+  object.traverse((o) => {
+    const key = o.userData.animatorKey as string | undefined;
+    if (out === null && key) out = animators.get(key)?.setTime(setName, o) ?? null;
+  });
+  return out;
+}
+
 /** An effect object's curve set's curves, by the set's name. */
 export function effectCurveSet(object: THREE.Object3D, setName: string): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];

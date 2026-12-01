@@ -15,7 +15,7 @@
 // the overlays onto the ship (otherOverlay) and the dock's own bindings. The exit_point constant is the dock's own exit
 // point (_ReplaceShipInDock sets it to dock.relativeMEExitPoint), not the template's.
 import * as THREE from "three";
-import { effectCurve, effectCurveSet, effectCurveValue, effectObject, type SofChildNode } from "../three/hullChildren.ts";
+import { effectCurve, effectCurveSet, effectCurveValue, effectObject, effectSetTime, type SofChildNode } from "../three/hullChildren.ts";
 import { setControllerVariable } from "../three/hullModel.ts";
 
 export const DOCKING_EFFECT_GID = 25244;
@@ -164,6 +164,9 @@ export class DockingMotion {
     if ((performance.now() - this.started) / 1000 > DOCKED_AFTER_SECONDS) this.finish();
     return !this.finished;
   }
+
+  /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
+  setTime(): number | null { return effectSetTime(this.effect, "docking_cs"); }
 
   /** Docked: the ship back on its placed pose, the effect left running for its settle states. */
   finish(): void {
