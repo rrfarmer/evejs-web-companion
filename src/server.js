@@ -357,31 +357,37 @@ const serverSiteNames = options.serverSiteNames || createServerSiteNames({
   eveRoot: config.eveRoot,
   onError: (error, file) => console.warn(`[site-names] ${file} could not be read: ${error && error.message}`),
 });
-// The retail client's built data, read by the client's own loaders from the
-// same install (src/clientData/clientBuiltData.js).
+// The install supplies direct resources on every platform and FSD loaders on Windows.
 const clientDataSource = options.clientBuiltData || createClientBuiltData({
   clientRoot: config.clientRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] a table of the client's built data could not be read: ${error && error.message}`),
 });
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
-// Where there is no install, the tables the dogma-types route reads, from CCP's SDE of the same build
-// (src/clientData/sdeBuiltData.js; docs/native-layer-optional-plan.md, phase 2). With one, the client's own are read.
-const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(
-  options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex }),
-);
-const dogmaBuiltData = () => (typeof clientBuiltData.available === "function" && !clientBuiltData.available() ? sdeBuiltData : clientBuiltData);
+const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
+const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
+// Choose the stock Dogma data before adding GamePort catalog rows. Otherwise
+// server-only additions can hide an unavailable client table from the fallback.
+const dogmaBuiltData = effectiveCatalog.withEffectiveCatalog({
+  async table(name) {
+    return (await clientDataSource.table(name)) ?? sdeDataSource.table(name);
+  },
+  async rows(name, ids) {
+    return (await clientDataSource.rows(name, ids)) ?? sdeDataSource.rows(name, ids);
+  },
+});
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
+const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
 const clientConstants = options.clientConstants || createClientConstants({
-  clientRoot: config.clientRoot,
+  clientRoot: windowsLoaderRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] the client's constants could not be read: ${error && error.message}`),
 });
 // How the retail client words each kind of notification, read by running its
 // code from the same install (src/clientData/clientNotificationFormats.js).
 const clientNotificationFormats = options.clientNotificationFormats || createClientNotificationFormats({
-  clientRoot: config.clientRoot,
+  clientRoot: windowsLoaderRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] the client's notification formats could not be read: ${error && error.message}`),
 });
@@ -13722,18 +13728,15 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
     };
     const wanted = listed("typeIDs", 50);
     const askedAttributes = listed("attributeIDs", 200);
-    // The client's tables, or with no install the SDE's (dogmaBuiltData): the Show Info windows choose their kind by
-    // a type's category from here, and fail without it.
-    const built = dogmaBuiltData();
     const [dogmaRows, typeRows, attributeRows, groupCategories, requiredSkills, materialRows, basePrices, portionSizes] = await Promise.all([
-      built.rows("typeDogma", wanted),
-      built.rows("types", wanted),
-      built.table("dogmaAttributes"),
-      built.table("groupCategories"),
-      built.table("requiredSkillsForTypes"),
-      built.rows("typeMaterials", wanted),
-      built.table("typeBasePrices"),
-      built.table("typePortionSizes"),
+      dogmaBuiltData.rows("typeDogma", wanted),
+      dogmaBuiltData.rows("types", wanted),
+      dogmaBuiltData.table("dogmaAttributes"),
+      dogmaBuiltData.table("groupCategories"),
+      dogmaBuiltData.table("requiredSkillsForTypes"),
+      dogmaBuiltData.rows("typeMaterials", wanted),
+      dogmaBuiltData.table("typeBasePrices"),
+      dogmaBuiltData.table("typePortionSizes"),
     ]);
     if (!dogmaRows || !typeRows || !attributeRows) {
       res.json({ ok: true, available: false, types: {}, effects: {}, attributes: {} });
@@ -13829,7 +13832,7 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
         computedBasePrice: computedBasePrice(typeID, 1),
       };
     }
-    const effectRows = effectIDs.length > 0 ? await built.rows("dogmaEffects", effectIDs) : {};
+    const effectRows = effectIDs.length > 0 ? await dogmaBuiltData.rows("dogmaEffects", effectIDs) : {};
     const effects = {};
     for (const effectID of effectIDs) {
       const row = effectRows ? effectRows[String(effectID)] : null;

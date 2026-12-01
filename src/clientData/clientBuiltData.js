@@ -254,7 +254,8 @@ function createClientBuiltData({
   python = "python",
   tables = TABLES,
   readFile = fs.readFileSync,
-  run = runLoader,
+  // The FSD loaders use the installed Windows python27.dll.
+  run = process.platform === "win32" ? runLoader : null,
   onError = () => {},
 } = {}) {
   // name -> Promise of the table or null. One read for each table, whoever asks and however many at once.
@@ -310,7 +311,7 @@ function createClientBuiltData({
   // (runLoader's `transient`) is let go, to be run again.
   const rowFailures = new Map();
   function rows(name, keys) {
-    if (!available() || !Object.hasOwn(tables, name) || rowFailures.has(name)) return Promise.resolve(null);
+    if (!run || !available() || !Object.hasOwn(tables, name) || rowFailures.has(name)) return Promise.resolve(null);
     const wanted = [...new Set(keys.map(Number))].filter((key) => Number.isSafeInteger(key) && key >= 0);
     if (!rowReads.has(name)) rowReads.set(name, new Map());
     const kept = rowReads.get(name);
@@ -340,7 +341,7 @@ function createClientBuiltData({
   }
 
   function table(name) {
-    if (!available() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
+    if (!run || !available() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
     if (!reads.has(name)) {
       reads.set(name, read(name).then(
         (loaded) => {

@@ -5,7 +5,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 const { loginProgram, marshal } = require("../test/helpers/catalogLogin");
+const { createClientBuiltData } = require("./clientData/clientBuiltData");
+const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
 const { createInProcessFetch } = require("./inProcessFetch");
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "wc-effective-catalog-"));
@@ -120,6 +123,10 @@ test("GamePort publishes one catalog for training, ship reviews and Dogma while 
     eveGatewayClient: gateway,
     webAuth: { verifySessionToken: () => ({ ...account, sessionID: "fixture-account" }) },
     clientBuiltData: installedData,
+    sdeBuiltData: {
+      table: () => assert.fail("An installed table is available"),
+      rows: () => assert.fail("Installed rows are available"),
+    },
   });
   const baseUrl = "http://catalog.test";
   const request = createInProcessFetch(app, { baseUrl, fetch: () => assert.fail("Unexpected external request") });
@@ -291,4 +298,70 @@ test("without client data ordinary required-skills and mixed type-meta retain un
   assert.equal((await read("type-meta?typeIDs=" + FixtureHauler + "," + Bestower)).available, false);
   assert.equal((await read("type-meta?typeIDs=" + FixtureHauler)).available, true);
   assert.deepEqual((await read("required-skills?typeIDs=" + FixtureHauler)).required[FixtureHauler], { [AmarrHauler]: 1 });
+});
+
+test("a mounted client can supply the belt catalogue while the SDE supplies Dogma", async () => {
+  const clientRoot = path.join(scratch, "mounted-client");
+  const mapFolder = path.join(clientRoot, "tq", "bin64", "staticdata");
+  fs.mkdirSync(mapFolder, { recursive: true });
+  const map = new DatabaseSync(path.join(mapFolder, "mapObjects.db"));
+  try {
+    map.exec(`
+      CREATE TABLE celestials (solarSystemID, celestialID, celestialNameID, typeID, groupID, orbitID, orbitIndex, celestialIndex);
+      CREATE TABLE npcStations (solarSystemID, stationID, typeID, orbitID, orbitIndex, celestialIndex);
+      INSERT INTO celestials VALUES (30000001, 40000001, NULL, 15, 9, 40000000, 1, 1);
+    `);
+  } finally {
+    map.close();
+  }
+  const clientBuiltData = createClientBuiltData({
+    clientRoot,
+    run: null,
+    readFile: () => assert.fail("The Windows loaders should not read the resource index"),
+    onError: error => assert.fail(error.message),
+  });
+  assert.equal(clientBuiltData.available(), true);
+  const capacity = 12345;
+  const miner = 483;
+  const miningEffect = 67;
+  const sde = {
+    "types.jsonl": [{ _key: 23, groupID: 12, capacity }, { _key: miner, groupID: 54, published: true }],
+    "groups.jsonl": [{ _key: 12, categoryID: 2 }, { _key: 54, categoryID: 7 }],
+    "typeDogma.jsonl": [{ _key: miner, dogmaAttributes: [{ attributeID: 77, value: 10 }],
+      dogmaEffects: [{ effectID: miningEffect, isDefault: true }] }],
+    "dogmaAttributes.jsonl": [{ _key: 38, name: "capacity" }, { _key: 77, name: "miningAmount" }],
+    "dogmaEffects.jsonl": [{ _key: miningEffect, name: "miningLaser", durationAttributeID: 73, effectCategoryID: 1 }],
+  };
+  const effectiveCatalog = createEffectiveCatalog();
+  effectiveCatalog.observeLogin(loginProgram(nativeCatalog));
+  const app = createApp({
+    effectiveCatalog, clientBuiltData,
+    sdeBuiltData: createSdeBuiltData({ jsonl: name => new Map((sde[name] ?? []).map(row => [row._key, row])) }),
+    eveStore: { getAccount: async () => account }, eveGatewayClient: gateway,
+    webAuth: { verifySessionToken: () => ({ ...account, sessionID: "mounted-client" }) },
+  });
+  assert.equal(app.locals.nativeClientOn, false);
+  const baseUrl = "http://catalog.test";
+  const fetch = createInProcessFetch(app, { baseUrl, fetch: () => assert.fail("Unexpected external request") });
+  async function read(route) {
+    const response = await fetch(new URL("/api/client-data/" + route, baseUrl), { headers: { authorization: "Bearer fixture" } });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.available, true);
+    return result;
+  }
+  const system = await read("system-objects/30000001");
+  assert.deepEqual(system.objects.map(({ itemID, groupID }) => [itemID, groupID]), [[40000001, 9]]);
+
+  const container = await read("dogma-types?typeIDs=23");
+  assert.equal(new Map(container.types[23].attributes).get(38), capacity);
+  const mixed = await read(`dogma-types?typeIDs=${miner},${ModModule},${Unknown}`);
+  assert.equal(mixed.types[miner].categoryID, 7);
+  assert.equal(new Map(mixed.types[miner].attributes).get(77), 10);
+  assert.equal(mixed.types[miner].defaultEffectID, miningEffect);
+  assert.equal(mixed.effects[miningEffect].durationAttributeID, 73);
+  assert.equal(mixed.types[ModModule].defaultEffectID, ModEffect);
+  assert.equal(mixed.types[ModModule].source.kind, "GAMEPORT_LOGIN_CATALOG");
+  assert.equal(mixed.effects[ModEffect].name, "fixtureCycle");
+  assert.equal(mixed.types[Unknown], null);
 });

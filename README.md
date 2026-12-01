@@ -211,9 +211,11 @@ docker compose -f compose.yaml -f compose.evejs-docker.yaml -f compose.eve-clien
 The overlay mounts the folder read-only at `/srv/eve-client` and sets
 `EVEJS_CLIENT_ROOT` to that path inside the container. Docker sets
 `EVEJS_NATIVE_CLIENT=off` because the native Python layer requires Windows.
-Web Companion can still read files such as `mapObjects.db` directly. Features
-that require the Windows client loader remain limited in Docker. To run without
-client files, omit `compose.eve-client.yaml` and use the base commands in the table.
+Web Companion reads the system belt catalogue and localization from the mounted
+client. It reads Dogma from the configured SDE, including the jettison container's
+capacity used by MCC. Features that require the Windows client loader remain limited
+in Docker. To run without client files, omit `compose.eve-client.yaml` and use the
+base commands in the table.
 
 ### Why a token, and why the symptom is confusing
 
