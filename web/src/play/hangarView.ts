@@ -91,6 +91,9 @@ export type ShipDamageState = readonly [number, number, number];
  * the scene has it (client z mirrored): the platform placement offset of its size class from the hull's local box
  * (height |min x|, width |min z| in client axes) plus the hull's one display_offset locator, where it has exactly one.
  */
+/** The always-on booster intensity a ship in a small or medium Upwell dock was read with (native, 14395). */
+const UPWELL_DOCK_BOOSTER_INTENSITY = 0.19;
+
 function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "small" | "medium", withDisplay = true): THREE.Vector3 {
   // (the ship's rest also has its dock multi-effect's translation, docked at the dock fx's .shipDockingPosition.; the
   // camera flight's ship point, SetFlightPath's dock translation plus shipOffset, has neither it nor the display offset)
@@ -331,6 +334,14 @@ export class HangarView {
     this.playerDockItem = this.activeItemID;
     // a small or medium dock: the platform placement and display offsets, turned with the dock
     if (dock && !this.capitalCamera) capitalOffset.copy(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small"));
+    // its boosters always on (the dock multi-effect's Ship_Booster_Toggle_on onto boosters.alwaysOn, physicsUpdate and
+    // destinyUpdate off): the native docking ship's boosters read alwaysOn 1 from its first frame on and an
+    // alwaysOnIntensity that settles near 0.19 (0.187 and 0.194 in two dockings), not the Ship_Booster_Brightness curve
+    if (dock && !this.capitalCamera) {
+      model.userData.boostersAlwaysOn = true;
+      model.userData.boostersAlwaysOnIntensity = UPWELL_DOCK_BOOSTER_INTENSITY;
+      setThrust(model, 0);
+    }
     if (dock) dock.getWorldQuaternion(model.quaternion);
     else model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);

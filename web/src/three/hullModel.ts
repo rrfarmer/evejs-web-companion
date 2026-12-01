@@ -363,7 +363,7 @@ export function setThrust(model: THREE.Object3D, share: number, accel: THREE.Vec
   ud.boosterLastAcc = acc;
   const last = (ud.boosterLastValue as number | undefined) ?? 0.8 * ratio;
   // (alwaysOn - ship.py FitBoosters(alwaysOn=True), a drone's: m_alwaysOnIntensity, 1)
-  const value = ud.boostersAlwaysOn ? 1 : Math.min(2, last * 0.8 + (0.8 * ratio + 0.2 * acc) * 0.2);
+  const value = ud.boostersAlwaysOn ? ((ud.boostersAlwaysOnIntensity as number | undefined) ?? 1) : Math.min(2, last * 0.8 + (0.8 * ratio + 0.2 * acc) * 0.2);
   ud.boosterLastValue = value;
   setBoosterIntensity(flames, value, warping);
   const glows = boosters.getObjectByName("booster-glows");
