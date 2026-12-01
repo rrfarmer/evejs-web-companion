@@ -717,6 +717,9 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "raffleProxy.AwardItem", "raffleProxy.CreateRaffle",
   // Revisions of the gateway contract without the read-only NES catalogue.
   "storeManager.get_categories", "storeManager.get_offers", "storeManager.buy_offer",
+  // The docked structure's hangar view state (structureHangarViewSvc.GetStructureHangarState: the hangar's upkeep,
+  // operating state, damage and timer for ModularHangarShipBehaviour.UpdateStructureState).
+  "structureHangarViewMgr.GetMyHangarViewState",
   "FastCheckoutService.IsFastCheckoutEnabledForUser", "FastCheckoutService.GetOffersForUser",
   "ProjectDiscovery.get_player_state",
   "ProjectDiscovery.get_new_task", "ProjectDiscovery.get_data_from_url", "ProjectDiscovery.post_classification",

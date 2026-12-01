@@ -182,7 +182,7 @@
   import { authoritativeFleetMemberCharacterIDs } from "../bridge/fleetCenter.ts";
   import { hangarGraphics, upwellHangarGraphics } from "../play/hangarRegistry.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
-  import { HangarView } from "../play/hangarView.ts";
+  import { HangarView, hangarStructureStateOf } from "../play/hangarView.ts";
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
   import { Neocom, neocomSkillState, type ChatRailEntry } from "../play/neocom.ts";
@@ -1584,8 +1584,11 @@
           if (structureID) {
             const shipGroup = status?.shipGroupID ?? names?.types[String(shipTypeID)]?.[1] ?? null;
             const security = knownSecurity ?? (solarSystemID === null ? null : flow?.systemSecurity(solarSystemID) ?? null);
+            // hangarView.updateHangarState: the structure's hangar view state into the hangar model (its upkeep, operating
+            // state, damage and timer: UpdateStructureState)
+            const viewState = flow?.flying?.bridgeAsk("structureHangarViewMgr", "GetMyHangarViewState", []).then(hangarStructureStateOf).catch(() => null);
             return hangar.show(shipTypeID, upwellHangarGraphics(structure?.typeID ?? null, shipGroup, security),
-              skinState?.skin, flow?.requestOptions(), materialSetID);
+              skinState?.skin, flow?.requestOptions(), materialSetID).finally(() => void viewState?.then((s) => { if (s) hangar.setStructureState(s); }));
           }
           const t = st?.stationTypeID != null ? names?.types[String(st.stationTypeID)] : undefined;
           const raceID = (t as unknown as (number | null)[] | undefined)?.[2] ?? null;

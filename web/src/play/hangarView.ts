@@ -97,8 +97,45 @@ const REPAIR_DRONE_ARMOR_REPAIR_EFFECT_SPEED = [0.05, 0.2, -0.1] as const;
 /** A ship's damage state: the fractions of shield, armor and hull left (dogma GetDamageStateEx). */
 export type ShipDamageState = readonly [number, number, number];
 
-/** The hangar's ambience emitters measured natively (an Astrahus small hangar's three audio containers'). */
-const HANGAR_AMBIENCE_EMITTERS = new Set(["refinery_upwell_general_ambience", "base_upwell_general_ambience", "engineering_upwell_general_ambience"]);
+/**
+ * The bridge's StructureHangarViewState (an objectex2 whose header's dict holds _operatingState, _upkeepState,
+ * _damageState and, with a timer, _timerStartAt / _timerEndAt / _timerPauseAt as FILETIMEs) as UpdateStructureState
+ * reads it (its properties: timerProgress the start-to-end share at the pause or now, timerIsProgressing a started
+ * timer not paused, timerIsPaused a paused one). Null where it is not one.
+ */
+export function hangarStructureStateOf(raw: unknown): HangarStructureState | null {
+  const header = (raw as { type?: string; header?: unknown[] } | null)?.type === "objectex2" ? (raw as { header: unknown[] }).header : null;
+  const entries = (header?.[1] as { entries?: [unknown, unknown][] } | undefined)?.entries;
+  if (!Array.isArray(entries)) return null;
+  const at = new Map(entries.map(([k, v]) => [String(k), v]));
+  const num = (v: unknown): number | null => typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : (v as { value?: unknown } | null)?.value !== undefined ? num((v as { value: unknown }).value) : null;
+  // a FILETIME (100 ns since 1601) in milliseconds since 1970
+  const ms = (v: unknown): number | null => { const n = num(v); return n === null ? null : n / 1e4 - 11644473600000; };
+  const damage = Array.isArray(at.get("_damageState")) ? (at.get("_damageState") as unknown[]).map((v) => num(v) ?? 1) : [1, 1, 1];
+  const start = ms(at.get("_timerStartAt")), end = ms(at.get("_timerEndAt")), pause = ms(at.get("_timerPauseAt"));
+  const now = pause ?? Date.now();
+  return {
+    upkeepState: num(at.get("_upkeepState")),
+    operatingState: num(at.get("_operatingState")),
+    damage: [damage[0] ?? 1, damage[1] ?? 1, damage[2] ?? 1],
+    timerProgress: start !== null && end !== null && end > start ? Math.max(0, Math.min(1, (now - start) / (end - start))) : null,
+    timerIsProgressing: start !== null && pause === null,
+    timerIsPaused: start !== null && pause !== null,
+    timerEndAtMs: end,
+  };
+}
+
+/** structureHangarViewState.StructureHangarViewState as UpdateStructureState reads it. */
+export interface HangarStructureState {
+  upkeepState: number | null;
+  operatingState: number | null;
+  /** shield, armor and hull fractions */
+  damage: readonly [number, number, number];
+  timerProgress: number | null;
+  timerIsProgressing: boolean;
+  timerIsPaused: boolean;
+  timerEndAtMs: number | null;
+}
 
 /** How many of a hangar's point lights are lit (the nearest to the ship): three's forward renderer pays for each. */
 
@@ -140,6 +177,8 @@ export class HangarView {
    * ambience to its AudEmitter; the three events have no attenuation and are not gated by a switch), by emitter and
    * event, stopped with the hangar.
    */
+  /** The structure's hangar view state last given (setStructureState), applied to each hangar model shown. */
+  private structureState: HangarStructureState | null = null;
   private readonly hangarVoices = new Map<string, { abort: AbortController; sound?: { stop(fadeMs?: number): void } }>();
   /** The dock the active ship stands in, in a modular hangar. */
   private playerDock: THREE.Object3D | null = null;
@@ -895,6 +934,7 @@ export class HangarView {
     if (hangar) {
       this.scene.add(hangar);
       setEffectSoundHandler(hangar, (event, observer) => this.playHangarSound(hangar, event, observer));
+      if (this.structureState) this.applyStructureState(hangar, this.structureState);
     }
     for (const l of this.studio) l.intensity = (l.userData.full ??= l.intensity) * (hangar ? 0.35 : 1);
     this.scene.background = new THREE.Color(hangar ? 0x000000 : 0x07090b);
@@ -1026,13 +1066,34 @@ export class HangarView {
     this.bloom.render();
   }
 
+  /**
+   * hangarView.updateHangarState: the docked structure's hangar view state (structureHangarViewMgr.GetMyHangarViewState,
+   * StructureHangarViewState), kept and applied to the hangar model shown now and to any shown after.
+   */
+  setStructureState(state: HangarStructureState | null): void {
+    this.structureState = state;
+    if (state && this.hangar) this.applyStructureState(this.hangar, state);
+  }
+  /**
+   * ModularHangarShipBehaviour.UpdateStructureState: the hangar model's controller variables (SetControllerVariable
+   * reaches its children and layout parts) - upkeepState the state - 1 (or 0), operatingState 0 for 102 else the state
+   * - 109, the damage fractions (1 where none), timerProgress 1 + floor(progress x 15) (0 without a timer), isRepairing
+   * and isDamaged the timer progressing or paused, remainingTime its seconds to the end.
+   */
+  private applyStructureState(hangar: THREE.Object3D, s: HangarStructureState): void {
+    if (s.upkeepState !== null) setControllerVariable(hangar, "upkeepState", s.upkeepState - 1 || 0);
+    if (s.operatingState !== null) setControllerVariable(hangar, "operatingState", s.operatingState === 102 ? 0 : s.operatingState - 109);
+    setControllerVariable(hangar, "hangarShieldDamage", s.damage[0] || 1);
+    setControllerVariable(hangar, "hangarArmorDamage", s.damage[1] || 1);
+    setControllerVariable(hangar, "hangarHullDamage", s.damage[2] || 1);
+    if (s.timerProgress !== null) setControllerVariable(hangar, "timerProgress", 1 + Math.floor(s.timerProgress * 15) || 0);
+    setControllerVariable(hangar, "isRepairing", s.timerIsProgressing ? 1 : 0);
+    setControllerVariable(hangar, "isDamaged", s.timerIsPaused ? 1 : 0);
+    setControllerVariable(hangar, "remainingTime", s.timerEndAtMs !== null ? Math.max(0, (s.timerEndAtMs - Date.now()) / 1000) : 0);
+  }
+
   /** A hangar controller's event at its emitter (the hangar's origin: the containers sit at it). */
   private playHangarSound(hangar: THREE.Object3D, event: string, observer: string): void {
-    // (until the hangar takes the structure's state - UpdateStructureState: operatingState and upkeepState from
-    // structureHangarViewMgr.GetMyHangarViewState - its parts' controllers sit in their files' states, the inner wall's
-    // shield_vulnerable sending upwell_hangar_shield_warning_play to its upwell_general_ambience emitter: only the
-    // ambience emitters measured natively sound)
-    if (!HANGAR_AMBIENCE_EMITTERS.has(observer)) return;
     if (this.stopped || this.hangar !== hangar) return;
     const key = `${observer}:${event}`;
     this.hangarVoices.get(key)?.abort.abort();
