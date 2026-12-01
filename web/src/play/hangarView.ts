@@ -331,6 +331,10 @@ export class HangarView {
       const local = new THREE.Box3().setFromObject(hull);
       const display = (model.userData.locatorSets as Record<string, number[][]> | undefined)?.display_offset?.[0];
       capitalOffset.set(display?.[0] ?? 0, display?.[1] ?? 0, 2 * Math.abs(local.max.z) - (display?.[2] ?? 0));
+      // and the docking multi-effect's translation docked (its X / Y / Z input1 the template's: the capital hangar has no
+      // .shipDockingPosition. for getDockingPos; the native's settles at (0, 1.045, 153.133)), the client's z mirrored
+      const [rx, ry, rz] = SHIP_DOCKING_POSITION.small;
+      capitalOffset.add(new THREE.Vector3(rx, ry, -rz));
     }
     // a board in the same hangar from one dock to another: the camera flies (SetFlightPath), from where it is
     const flightFrom = !loadHangar && this.playerDock && dock && !this.capitalCamera && this.playerDock !== dock && this.ship
@@ -393,6 +397,9 @@ export class HangarView {
     // the first ship shown is the docking: the camera swings in (AnimEnterHangar); a ship boarded after is placed
     // where that swing ends
     const first = !this.capitalCamera && dynamicCamera && this.entryFrom === null && !this.shownBefore;
+    // ModularCapitalHangarShipBehaviour.PlaceShip's first placing (its view loaded: an arrival, or a board into a capital
+    // hull, which reloads the hangar view): the docking multi-effect with isCapital 1 flies the ship in
+    const capitalFirst = this.capitalCamera && dynamicCamera && !!dock && (!this.shownBefore || loadHangar);
     this.shownBefore = true;
     // modularHangarBehaviours.PlaceShip: the docking ship flown into its dock by the dock's multi-effect (graphic 25244)
     this.docking?.dispose();
@@ -413,9 +420,9 @@ export class HangarView {
       return outOfView && !!a && !!b && a.cameraExit.distanceToSquared(b.cameraExit) > 1e6;
     })();
     const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !this.dockKept && !switchDocking;
-    if ((first || switchDocking || switchMaterialize) && dock) {
+    if ((first || capitalFirst || switchDocking || switchMaterialize) && dock) {
       const placed = model;
-      void DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize).then((motion) => {
+      void DockingMotion.start(this.scene, model, dock, hangar ?? null, switchMaterialize, capitalFirst).then((motion) => {
         if (!motion) return;
         if (this.stopped || this.ship?.model !== placed) { motion.dispose(); return; }
         this.docking = motion;

@@ -113,7 +113,7 @@ export class DockingMotion {
    * view (materialize 1, _previousState 0, docked 1, materializeDelay 2.75: materialize_cs plays, the ship's clip
    * sphere shrinks from its centre (0, 0, 100)).
    */
-  static async start(scene: THREE.Scene, ship: THREE.Object3D, dock: THREE.Object3D, hangar: THREE.Object3D | null, materialize = false): Promise<DockingMotion | null> {
+  static async start(scene: THREE.Scene, ship: THREE.Object3D, dock: THREE.Object3D, hangar: THREE.Object3D | null, materialize = false, capital = false): Promise<DockingMotion | null> {
     const t = await dockingEffectTemplate();
     if (!t) return null;
     const effect = t.object.clone();
@@ -122,10 +122,11 @@ export class DockingMotion {
     // the overlays its actions put on the ship (otherOverlay: the materialization's ship_assemble overlays)
     effect.userData.effectOverlays = t.overlays;
     // _ReplaceShipInDock: docking_cs's exit_point set to the dock's relativeMEExitPoint
-    const exit = relativeExitPoint(hangar, dock);
+    // (the capital dock keeps the template's exit_point: its behaviour sets none; isCapital 1 takes the capital states)
+    const exit = capital ? null : relativeExitPoint(hangar, dock);
     if (exit) for (const c of constantsNamed(effectCurveSet(effect, "docking_cs"), "exit_point")) c.value = [...exit];
     for (const [name, value] of [["materialize", 1], ["materializeDelay", materialize ? 2.75 : 0], ["docked", materialize ? 1 : 0],
-      ["_previousState", materialize ? 0 : 1], ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
+      ["_previousState", materialize ? 0 : 1], ["isCapital", capital ? 1 : 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
     scene.add(effect);
     return new DockingMotion(effect, t.bindings, ship, SHIP_DOCKING_POSITION[dock.name.startsWith("medium") ? "medium" : "small"]);
   }
