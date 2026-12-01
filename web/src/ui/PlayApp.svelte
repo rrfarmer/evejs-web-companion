@@ -1376,23 +1376,28 @@
     tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", status); });
   }
   const lobbyServices = $derived([
-    { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => open("securityOffice") },
+    { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => toggleService("securityOffice") },
     { label: "Loyalty Point Store", icon: "lpstore", available: lpStoreAvailable, upwell: structureServiceIDs?.includes(11) === true,
       upwellLabel: dockedViewWord("UI/Station/LPStore", "LP Store"), blockWhenUnavailable: true, select: () => open("lpStore") },
     { label: "Insurance", icon: "insurance", available: insuranceAvailable, upwell: insuranceAvailable,
-      blockWhenUnavailable: true, select: () => open("insurance") },
+      blockWhenUnavailable: true, select: () => toggleService("insurance") },
     { label: "Militia Office", icon: "factionalwarfare", available: militiaOfficeAvailable,
       select: () => openTheatersOfWar(relevantMilitiaPage($station?.online?.warFactionID ?? null)) },
     { label: "Industry", icon: "industry", available: stationServiceIDs?.some(id => id === 14 || id === 15),
-      upwell: structureHasCapability(structureServiceIDs, "industry"), select: () => open("industry") },
-    { label: "Fitting", icon: "fitting", available: stationServiceIDs?.includes(17), upwell: true, select: () => open("fitting") },
+      upwell: structureHasCapability(structureServiceIDs, "industry"), select: () => toggleService("industry") },
+    { label: "Fitting", icon: "fitting", available: stationServiceIDs?.includes(17), upwell: true, select: () => toggleService("fitting") },
     { label: "Market", icon: "market", available: stationServiceIDs?.includes(7),
-      upwell: structureHasCapability(structureServiceIDs, "market"), select: () => open("market") },
+      upwell: structureHasCapability(structureServiceIDs, "market"), select: () => toggleService("market") },
     { label: "Reprocessing Plant", icon: "Reprocess", available: reprocessingAvailable, upwell: reprocessingAvailable,
-      blockWhenUnavailable: true, select: () => open("reprocessing") },
+      blockWhenUnavailable: true, select: () => toggleService("reprocessing") },
     { label: "Repair Shop", icon: "repairshop", available: repairShopAvailable, upwell: repairShopAvailable, blockWhenUnavailable: true,
       upwellLabel: dockedViewWord("UI/Station/Repairshop", "Repairshop"),
-      select: () => void session?.flow.openAssetRepair().catch(() => {}) },
+      // OpenRepairshop: RepairShopWindow.ToggleOpenClose - closed where it is open.
+      select: () => {
+        const shop = session?.flow.assetRepairShop.get();
+        if (shop) { session?.flow.closeAssetRepair(shop.n); return; }
+        void session?.flow.openAssetRepair().catch(() => {});
+      } },
     { label: "Clone Bay", icon: "cloneBay", available: medicalAvailable, upwell: structureServiceIDs?.includes(6) === true,
       upwellLabel: dockedViewWord("UI/Medical/Medical", "Clone Bay"),
       // eveCommands.OpenMedical: CharacterSheetWindow.ToggleOpenWithPanel(PANEL_JUMPCLONES) - closed where the open sheet
@@ -2390,6 +2395,15 @@
     return { x: 16, y: Math.max(0, H - h - 16), w: Math.min(w, W), h };
   }
   /** force: a window a service opens directly (journal.ShowIncursionTab: JournalWindow.Open), past the Neocom's own rules. */
+  /**
+   * The station services' commands that toggle (eveCommands.py: OpenMarket, OpenIndustry, OpenInsurance,
+   * OpenReprocessingPlant, OpenSecurityOffice, OpenFitting - Window.ToggleOpenClose): the window closed where it is
+   * shown, else opened (with open()'s checks), as the window commands' shortcuts do here.
+   */
+  function toggleService(tab: TabID): void {
+    if (wins.some((w) => w.id === tab)) { closePlayWindow(tab); return; }
+    open(tab);
+  }
   function open(tab: TabID, force = false) {
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
