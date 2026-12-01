@@ -24,7 +24,7 @@
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { GamePortSession } = require("../src/gamePort/session");
+const { GamePortSession, RETAIL_CLIENT } = require("../src/gamePort/session");
 const { connectTcp, gameEndpoint } = require("../src/gamePort/tcp");
 const { text, unwrapSubstream } = require("../src/gamePort/packets");
 const { eveRoot } = require("./vendor-marshal");
@@ -94,6 +94,15 @@ function recordingTransport(inner, frames, step) {
 /** The session options a recording and its replay must share. */
 function recordingSessionOptions() {
   return { journeyID: RECORDING_JOURNEY_ID, now: () => 0 };
+}
+
+/**
+ * The options a replay of the committed recording runs with: the recording's,
+ * and the client that made it (build 3396210). A replay says which client it
+ * is rather than taking the BFF's own default, which follows the server.
+ */
+function replaySessionOptions() {
+  return { ...recordingSessionOptions(), client: RETAIL_CLIENT };
 }
 
 /**
@@ -191,4 +200,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { boundObjectID, capture, converse, eveCommit, frameSplitter, recordingSessionOptions, recordingTransport };
+module.exports = { boundObjectID, capture, converse, eveCommit, frameSplitter, recordingSessionOptions, recordingTransport, replaySessionOptions };

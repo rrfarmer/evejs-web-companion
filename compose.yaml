@@ -40,7 +40,7 @@ services:
       # Static gameStore tables and SDE JSONL, read out of the bind-mounted
       # host checkout below.
       EVEJS_GAMESTORE_DATA_DIR: /srv/evejs/_local/gameStore/data
-      EVEJS_SDE_DIR: /srv/evejs/_local/sde/eve-online-static-data-3396210-jsonl
+      EVEJS_SDE_DIR: /srv/evejs/_local/sde/eve-online-static-data-3724492-jsonl
       # The server tree itself, for what is read out of it directly: the site
       # names in its anomaly packs (src/serverSiteNames.js, /api/site-names).
       # Unset, config.js looks beside the app, where nothing is mounted.
