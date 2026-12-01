@@ -56,7 +56,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14424'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexHangarAreas14425b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -81,6 +81,13 @@ def measure():
         res['parts'] = parts
         res['containers'] = safe(lambda: sorted(set((c.name, type(c).__name__) for layout in hm.effectChildren if getattr(layout, 'name', '') == 'layouts' for c in layout.objects)))
         res['effectChildren'] = safe(lambda: [(c.name, type(c).__name__) for c in hm.effectChildren])
+        def tree(o, depth):
+            kids = [] if depth >= 3 else [safe(lambda c=c: tree(c, depth + 1)) for c in list(getattr(o, 'objects', None) or [])[:12]]
+            return dict(name=safe(lambda: str(o.name)), type=type(o).__name__, display=safe(lambda: o.display),
+                        sets=safe(lambda: [str(c.name) for c in (o.curveSets or [])]), ctrl=safe(lambda: [str(c.name) for c in (o.controllers or [])]),
+                        vars=safe(lambda: dict((str(c.name) + '.' + str(v.name), vec(v.value)) for c in (o.controllers or []) for v in c.variables)) if depth == 0 else None,
+                        objects=kids)
+        res['childDetail'] = [safe(lambda c=c: tree(c, 0)) for c in list(hm.effectChildren) if getattr(c, 'name', '') != 'layouts']
         return res
     except Exception:
         import traceback
