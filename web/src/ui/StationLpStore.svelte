@@ -84,17 +84,114 @@
     : issuerID === CONCORD_LP_ISSUER ? word("UI/LPStore/ExchangeProhibited", "", { fromCorpName: concordName })
       : word("UI/LPStore/ExchangeUnavailable", "", { fromCorpName: concordName, toCorpName: corpName }));
   let priceOpen = $state(false);
-  let range = $state<{ minLP: number | null; maxLP: number | null; minISK: number | null; maxISK: number | null }>({ minLP: null, maxLP: null, minISK: null, maxISK: null });
+  /**
+   * lpStoreSvc's current filters (Check_* in lpStorePanel.py 289 to 384): rewardCategory / Group / Type (the reward's),
+   * reqCategory / Group / Type (any required item's), reqNotInHangar (every required item held), min / max LP and ISK.
+   */
+  type LpFilters = { rewardCategory?: number; rewardGroup?: number; rewardType?: number; reqCategory?: number; reqGroup?: number; reqType?: number;
+    reqNotInHangar?: true; minLP?: number; maxLP?: number; minISK?: number; maxISK?: number };
+  let filters = $state<LpFilters>({});
+  const range = $derived({ minLP: filters.minLP ?? null, maxLP: filters.maxLP ?? null, minISK: filters.minISK ?? null, maxISK: filters.maxISK ?? null });
   /** hookUpNumberEditField: a value of 0 or none removes that bound. */
-  function setBound(key: keyof typeof range, text: string): void {
+  function setBound(key: "minLP" | "maxLP" | "minISK" | "maxISK", text: string): void {
     const value = Number.parseInt(text, 10);
-    range = { ...range, [key]: Number.isFinite(value) && value !== 0 ? value : null };
+    const next = { ...filters };
+    if (Number.isFinite(value) && value !== 0) next[key] = value; else delete next[key];
+    filters = next;
+    presetLabel = null;
+  }
+  /**
+   * LPStoreFiltersWindow (lpStoreFiltersWindow.py: caption UI/LPStore/Filters): the Reward tab (Category, Group, Type
+   * combos, each All first, a group combo only once a category is chosen, a type combo once a group is), the Required
+   * Items tab (FilterRequiredItemsHeader, FilterRequiredItemsAreIllegal, FilterRequiredItemsNotInHangar,
+   * FilterRequiredItemsType and its three combos) and Filter Presets (ActivePresetName, the presets, New / Load /
+   * Overwrite / Delete). Presets kept per character.
+   */
+  const FILTER_WORDS = ["UI/LPStore/Filters", "UI/LPStore/FilterPresets", "UI/Common/Category", "UI/Common/Group", "UI/Common/Type", "UI/Common/All",
+    "UI/LPStore/FilterRequiredItemsHeader", "UI/LPStore/FilterRequiredItemsAreIllegal", "UI/LPStore/FilterRequiredItemsNotInHangar",
+    "UI/LPStore/FilterRequiredItemsType", "UI/LPStore/ActivePresetName", "UI/LPStore/PresetAll", "UI/Common/Buttons/New", "UI/Common/Buttons/Load",
+    "UI/Common/Buttons/Overwrite", "UI/Common/Buttons/Delete"];
+  // svelte-ignore state_referenced_locally
+  const stationState = store.station;
+  // svelte-ignore state_referenced_locally
+  const inventory = store.inventory;
+  const presetsKey = $derived(`evejs.char.${$stationState.online?.characterID ?? 0}.lpStorePresets`);
+  let presets = $state<readonly { readonly label: string; readonly filters: LpFilters }[]>([]);
+  let presetLabel = $state<string | null>(null);
+  $effect(() => {
+    try { const read = JSON.parse(localStorage.getItem(presetsKey) ?? "[]"); presets = Array.isArray(read) ? read : []; } catch { presets = []; }
+  });
+  function savePresets(next: readonly { readonly label: string; readonly filters: LpFilters }[]): void {
+    presets = next;
+    try { localStorage.setItem(presetsKey, JSON.stringify(next)); } catch { /* kept for the window */ }
+  }
+  let filtersOpen = $state(false);
+  let filterTab = $state<"reward" | "req" | "presets">("reward");
+  let categories = $state<readonly { readonly id: number; readonly name: string }[]>([]);
+  const groupsOf = $state<Record<number, readonly { readonly id: number; readonly name: string }[]>>({});
+  const typesOf = $state<Record<number, readonly number[]>>({});
+  function openFilters(): void {
+    filtersOpen = true;
+    if (!categories.length) void flow.corporationAssetCategories().then((rows) => { categories = rows; }).catch(() => {});
+  }
+  function loadGroups(categoryID: number | undefined): void {
+    if (categoryID === undefined || groupsOf[categoryID]) return;
+    void flow.corporationAssetGroups(categoryID).then((rows) => { groupsOf[categoryID] = rows; }).catch(() => {});
+  }
+  function loadTypes(groupID: number | undefined): void {
+    if (groupID === undefined || typesOf[groupID]) return;
+    void flow.groupTypeIDs(groupID).then((ids) => { typesOf[groupID] = ids; }).catch(() => {});
+  }
+  /** A combo's change (MakeOnCategoryComboChange / MakeOnGroupComboChange): its dependants back to All. */
+  function choose(suite: "reward" | "req", level: "Category" | "Group" | "Type", text: string): void {
+    const value = text === "all" ? undefined : Number(text);
+    const next: Record<string, unknown> = { ...filters };
+    const key = `${suite}${level}`;
+    if (value === undefined) delete next[key]; else next[key] = value;
+    if (level === "Category") { delete next[`${suite}Group`]; delete next[`${suite}Type`]; loadGroups(value); }
+    if (level === "Group") { delete next[`${suite}Type`]; loadTypes(value); }
+    filters = next as LpFilters;
+    presetLabel = null;
+  }
+  // The offers' types' group and category (evetypes.GetGroupID / GetCategoryID) for the filters.
+  let typeKinds = $state.raw<ReadonlyMap<number, { groupID: number | null; categoryID: number | null }>>(new Map());
+  $effect(() => {
+    const offers = data?.offers ?? [];
+    const wanted = [...new Set(offers.flatMap((offer) => [offer.reward.typeID, ...offer.requires.map((item) => item.typeID)]))];
+    if (!wanted.length) return;
+    void flow.typeFacts(wanted).then((facts) => {
+      if (!facts) return;
+      typeKinds = new Map([...facts].map(([id, fact]) => [id, { groupID: fact?.groupID ?? null, categoryID: fact?.categoryID ?? null }]));
+    }).catch(() => {});
+  });
+  const held = $derived.by(() => {
+    const out = new Map<number, number>();
+    for (const row of $inventory.hangar.rows) out.set(row.typeID, (out.get(row.typeID) ?? 0) + row.quantity);
+    return out;
+  });
+  function passes(offer: StationLpOffer): boolean {
+    const f = filters, kind = (id: number) => typeKinds.get(id);
+    if (f.rewardCategory !== undefined && kind(offer.reward.typeID)?.categoryID !== f.rewardCategory) return false;
+    if (f.rewardGroup !== undefined && kind(offer.reward.typeID)?.groupID !== f.rewardGroup) return false;
+    if (f.rewardType !== undefined && offer.reward.typeID !== f.rewardType) return false;
+    if (f.reqCategory !== undefined && !offer.requires.some((item) => kind(item.typeID)?.categoryID === f.reqCategory)) return false;
+    if (f.reqGroup !== undefined && !offer.requires.some((item) => kind(item.typeID)?.groupID === f.reqGroup)) return false;
+    if (f.reqType !== undefined && !offer.requires.some((item) => item.typeID === f.reqType)) return false;
+    if (f.reqNotInHangar && !offer.requires.every((item) => (held.get(item.typeID) ?? 0) >= item.quantity)) return false;
+    return true;
+  }
+  let selectedPreset = $state<string | null>(null);
+  let newPresetName = $state("");
+  function presetChosen(value: string): void {
+    if (value === "edit" || value === "none") { openFilters(); filterTab = "presets"; return; }
+    const preset = presets.find((p) => p.label === value);
+    if (preset) { filters = { ...preset.filters }; presetLabel = preset.label; }
   }
   const lp = $derived(BigInt(data?.lp ?? "0"));
   const selected = $derived(data?.offers.find(offer => offer.id === picked));
   const matches = $derived((data?.offers ?? []).filter(offer =>
     name(offer.reward.typeID).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
-    (range.minLP === null || Number(offer.lp) >= range.minLP) && (range.maxLP === null || Number(offer.lp) <= range.maxLP) &&
+    passes(offer) && (range.minLP === null || Number(offer.lp) >= range.minLP) && (range.maxLP === null || Number(offer.lp) <= range.maxLP) &&
     (range.minISK === null || offer.isk >= range.minISK) && (range.maxISK === null || offer.isk <= range.maxISK)));
 
   function canAffordCurrency(offer: StationLpOffer, count: number): boolean {
@@ -143,7 +240,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([EXCHANGE_LABEL, ...OFFER_WORDS, ...HEAD_WORDS]);
+    flow.requestWords([EXCHANGE_LABEL, ...OFFER_WORDS, ...HEAD_WORDS, ...FILTER_WORDS]);
     flow.requestCorpLogos([issuerID]);
     flow.loadOwnerLogos();
     void refresh();
@@ -169,9 +266,11 @@
       </button>
   </header>
   <div class="store-filters">
-    <select class="presets" aria-label={word("UI/LPStore/PresetNone", "None")} value="none">
+    <select class="presets" data-lp-presets aria-label={word("UI/LPStore/PresetNone", "None")} value={presetLabel ?? "none"}
+      onchange={(e) => { const v = e.currentTarget.value; presetChosen(v); e.currentTarget.value = presetLabel ?? "none"; }}>
       <option value="none">{word("UI/LPStore/PresetNone", "None")}</option>
-      <option value="edit" disabled>{word("UI/LPStore/EditFilters", "Edit Filters")}</option>
+      {#each presets as preset (preset.label)}<option value={preset.label}>{preset.label}</option>{/each}
+      <option value="edit">{word("UI/LPStore/EditFilters", "Edit Filters")}</option>
     </select>
     <span class="price-filter">
       <button type="button" class="ghost" data-filter-price aria-expanded={priceOpen} onclick={() => (priceOpen = !priceOpen)}>{word("UI/LPStore/filterPrice", "Filter Price")}</button>
@@ -188,6 +287,55 @@
     </span>
     <input type="search" class="quick-filter" maxlength="64" aria-label={word("UI/Common/Search", "Search")} placeholder={word("UI/Common/Search", "Search")} bind:value={query} />
   </div>
+  {#if filtersOpen}
+    <section class="lp-filters" data-lp-filters>
+      <header><b>{word("UI/LPStore/Filters", "Filters")}</b><button type="button" aria-label="Close" onclick={() => (filtersOpen = false)}>×</button></header>
+      <nav>
+        <button type="button" class:sel={filterTab === "reward"} data-filter-tab="reward" onclick={() => (filterTab = "reward")}>{word("UI/LPStore/Reward", "Reward")}</button>
+        <button type="button" class:sel={filterTab === "req"} data-filter-tab="req" onclick={() => (filterTab = "req")}>{word("UI/LPStore/RequiredItems", "Required Items")}</button>
+        <button type="button" class:sel={filterTab === "presets"} data-filter-tab="presets" onclick={() => (filterTab = "presets")}>{word("UI/LPStore/FilterPresets", "Filter Presets")}</button>
+      </nav>
+      {#snippet combos(suite: "reward" | "req")}
+        {@const cat = filters[`${suite}Category`]}
+        {@const grp = filters[`${suite}Group`]}
+        <label>{word("UI/Common/Category", "Category")}<select data-filter-combo={`${suite}Category`} value={cat ?? "all"} onchange={(e) => choose(suite, "Category", e.currentTarget.value)}>
+          <option value="all">{word("UI/Common/All", "All")}</option>{#each categories as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select></label>
+        {#if cat !== undefined}
+          <label>{word("UI/Common/Group", "Group")}<select data-filter-combo={`${suite}Group`} value={grp ?? "all"} onchange={(e) => choose(suite, "Group", e.currentTarget.value)}>
+            <option value="all">{word("UI/Common/All", "All")}</option>{#each groupsOf[cat] ?? [] as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select></label>
+        {/if}
+        {#if grp !== undefined}
+          <label>{word("UI/Common/Type", "Type")}<select data-filter-combo={`${suite}Type`} value={filters[`${suite}Type`] ?? "all"} onchange={(e) => choose(suite, "Type", e.currentTarget.value)}>
+            <option value="all">{word("UI/Common/All", "All")}</option>{#each [...(typesOf[grp] ?? [])].sort((a, b) => name(a).localeCompare(name(b))) as t (t)}<option value={t}>{name(t)}</option>{/each}</select></label>
+        {/if}
+      {/snippet}
+      {#if filterTab === "reward"}
+        {@render combos("reward")}
+      {:else if filterTab === "req"}
+        <p class="hdr">{word("UI/LPStore/FilterRequiredItemsHeader", "Required items")}</p>
+        <label class="cb"><input type="checkbox" disabled /> {word("UI/LPStore/FilterRequiredItemsAreIllegal", "Hide offers with illegal required items")}</label>
+        <label class="cb"><input type="checkbox" data-filter-not-in-hangar checked={!!filters.reqNotInHangar}
+          onchange={(e) => { const next = { ...filters }; if (e.currentTarget.checked) next.reqNotInHangar = true; else delete next.reqNotInHangar; filters = next; presetLabel = null; }} />
+          {word("UI/LPStore/FilterRequiredItemsNotInHangar", "Hide offers whose required items are not in my hangar")}</label>
+        <p class="hdr">{word("UI/LPStore/FilterRequiredItemsType", "Required item type")}</p>
+        {@render combos("req")}
+      {:else}
+        <p class="hdr">{word("UI/LPStore/ActivePresetName", "Active preset")}</p>
+        <p data-active-preset>{presetLabel ?? word("UI/LPStore/PresetAll", "All")}</p>
+        <ul class="preset-list">{#each presets as preset (preset.label)}<li><button type="button" class:sel={selectedPreset === preset.label} onclick={() => (selectedPreset = preset.label)}>{preset.label}</button></li>{/each}</ul>
+        <div class="preset-buttons">
+          <input type="text" maxlength="40" placeholder={word("UI/Common/Buttons/New", "New")} bind:value={newPresetName} />
+          <button type="button" disabled={!newPresetName.trim() || presets.some((p) => p.label === newPresetName.trim())}
+            onclick={() => { const label = newPresetName.trim(); savePresets([...presets, { label, filters: { ...filters } }]); presetLabel = label; newPresetName = ""; }}>{word("UI/Common/Buttons/New", "New")}</button>
+          {#if selectedPreset}
+            <button type="button" onclick={() => presetChosen(selectedPreset!)}>{word("UI/Common/Buttons/Load", "Load")}</button>
+            <button type="button" onclick={() => { savePresets(presets.map((p) => p.label === selectedPreset ? { label: p.label, filters: { ...filters } } : p)); presetLabel = selectedPreset; }}>{word("UI/Common/Buttons/Overwrite", "Overwrite")}</button>
+            <button type="button" onclick={() => { savePresets(presets.filter((p) => p.label !== selectedPreset)); if (presetLabel === selectedPreset) presetLabel = null; selectedPreset = null; }}>{word("UI/Common/Buttons/Delete", "Delete")}</button>
+          {/if}
+        </div>
+      {/if}
+    </section>
+  {/if}
   <div class="offer-list">
     <table>
       <thead><tr><th>{word("UI/LPStore/Reward", "Reward")}</th><th>{word("UI/LPStore/cost", "Cost")}</th><th>{word("UI/LPStore/RequiredItems", "Required Items")}</th><th></th></tr></thead>
@@ -261,6 +409,15 @@
   .price-menu label span { margin-right: auto; }
   .price-menu input { width: 100px; }
   .quick-filter { width: 120px; margin-left: auto; }
+  .lp-filters { border: 1px solid rgb(255 255 255 / .2); padding: 6px; display: grid; gap: 4px; }
+  .lp-filters header { display: flex; justify-content: space-between; }
+  .lp-filters nav { display: flex; gap: 4px; }
+  .lp-filters nav button.sel, .preset-list button.sel { background: rgb(255 255 255 / .12); }
+  .lp-filters label { display: flex; align-items: center; gap: 8px; }
+  .lp-filters label select { width: 150px; }
+  .lp-filters .hdr { margin: 4px 0 0; font-weight: 600; }
+  .preset-list { list-style: none; margin: 0; padding: 0; max-height: 90px; overflow: auto; }
+  .preset-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
   .offer-list { flex: 1; min-height: 60px; overflow: auto; }
   table { width: 100%; border-collapse: collapse; text-align: left; }
   th, td { padding: 3px 6px; border-bottom: 1px solid rgb(255 255 255 / .12); }

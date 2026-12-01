@@ -3768,6 +3768,8 @@ export interface AppFlow {
   /** GetMarketTypes against the search's Item Type text: an exact name, and the names holding it with their categories. */
   marketTypeMatches(text: string, scope?: { readonly categoryID: number | null; readonly groupID: number | null }): Promise<{ readonly exact: { readonly typeID: number; readonly name: string } | null; readonly matches: readonly { readonly typeID: number; readonly name: string; readonly category: string }[] }>;
   corporationAssetGroups(categoryID: number): Promise<readonly { readonly id: number; readonly name: string }[]>;
+  /** evetypes.GetTypeIDsByGroup: a group's types (their names requested); empty where not to be had. */
+  groupTypeIDs(groupID: number): Promise<readonly number[]>;
   /** CorpAccounts.Search: SearchAssets(which, category, group, type, qty) - each set filter or None - and its locations. */
   corporationAssetSearch(which: string, categoryID: number | null, groupID: number | null, typeID: number | null, qty: number | null): Promise<readonly CorpAssetLocation[]>;
   /** lockedItems.GetLockedItemLocations (kept until OnLockedItemChange), as locations. */
@@ -44323,6 +44325,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
     corporationAssetContext: () => corporationAssetLocations(null),
     corporationAssetGroups,
+    groupTypeIDs: async (groupID: number) => {
+      const read = await api.getGroupTypes([groupID], callOptions).catch(() => null);
+      const ids = read?.groups[groupID] ?? [];
+      requestNames(ids.map((id) => ({ kind: "type" as const, id })));
+      return ids;
+    },
     contractTypeSyntax,
     contractTypeMeta,
     corporationAssetSearch,
