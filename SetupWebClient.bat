@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 title EvEJS Web Client - Setup
 
 rem One entry point for setting up the browser client. Safe to run again at any

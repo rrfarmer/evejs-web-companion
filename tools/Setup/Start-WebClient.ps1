@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Day-to-day companion to SetupWebClient.bat. Setup records how the client is
-    meant to run (EVEJS_WEB_MODE in .env) and which folder the server is in, so
-    this needs no arguments and no decisions.
+    meant to run (EVEJS_WEB_MODE in .env) and its optional EVE Online folder
+    (EVEJS_CLIENT_ROOT), so this needs no arguments and no decisions.
 
     It re-detects whether the SERVER is native or in Docker every time, because
     that can change between sessions and it decides which compose files apply.
@@ -23,30 +23,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 1.0
+. (Join-Path $PSScriptRoot "WebClient-Config.ps1")
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $WebEnvPath = Join-Path $RepoRoot ".env"
-$ComposeBase = Join-Path $RepoRoot "compose.yaml"
-$ComposeOverlay = Join-Path $RepoRoot "compose.evejs-docker.yaml"
 $ClientUrl = "http://127.0.0.1:26500"
 
 function Write-Info { param([string]$T) Write-Host "  $T" -ForegroundColor Gray }
 function Write-Good { param([string]$T) Write-Host "  $T" -ForegroundColor Green }
 function Write-Warn { param([string]$T) Write-Host "  $T" -ForegroundColor Yellow }
-
-function Read-EnvFile {
-  param([string]$Path)
-  $map = @{}
-  if (-not (Test-Path $Path)) { return $map }
-  foreach ($line in (Get-Content -LiteralPath $Path)) {
-    $trimmed = $line.Trim()
-    if (-not $trimmed -or $trimmed.StartsWith("#")) { continue }
-    $split = $trimmed.IndexOf("=")
-    if ($split -lt 1) { continue }
-    $map[$trimmed.Substring(0, $split).Trim()] = $trimmed.Substring($split + 1).Trim()
-  }
-  return $map
-}
 
 # The built page (public/dist, git-ignored) is not rebuilt by `npm start`, so after an update it would go on serving
 # the old page against the new BFF. Stale when it is missing or older than anything it is built from.
@@ -76,8 +61,7 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
   $names = & docker ps --filter "name=evejs-server" --format "{{.Names}}" 2>$null
   if ($LASTEXITCODE -eq 0 -and $names) { $serverInDocker = $true }
 }
-$composeArgs = @("-f", $ComposeBase)
-if ($serverInDocker) { $composeArgs = @("-f", $ComposeBase, "-f", $ComposeOverlay) }
+$composeArgs = Get-WebClientComposeArgs $RepoRoot $serverInDocker (Get-SavedClientRoot $env_)
 
 Push-Location $RepoRoot
 try {
