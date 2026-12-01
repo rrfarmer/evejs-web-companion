@@ -19,7 +19,9 @@ export async function readTypePrices(read: Read, typeIDs: readonly number[]) {
   const categoryID: Record<number, number> = {};
   for (const id of typeIDs) {
     const type = dogma.types?.[id];
-    if (!positiveID(type?.categoryID) || typeof type.published !== "boolean") return client;
+    // Server-added types stay unproven here, as in requirementsOf.
+    if (!positiveID(type?.categoryID) || type.source || typeof type.published !== "boolean")
+      return client;
     categoryID[id] = type.categoryID;
     published[id] = type.published;
     basePrice[id] = Number.isFinite(type.basePrice) ? type.basePrice : null;
@@ -55,7 +57,12 @@ function requirementsOf(type: any): Record<number, number> | null {
   return skills;
 }
 
-export async function readRequiredSkills(read: Read, typeIDs: readonly number[]) {
+/** `known` keeps the Dogma requirements already read, so callers reading in batches share them. */
+export async function readRequiredSkills(
+  read: Read,
+  typeIDs: readonly number[],
+  known = new Map<number, Record<number, number>>(),
+) {
   const client = await read(`/api/client-data/required-skills?typeIDs=${typeIDs.join(",")}`);
   if (client?.available !== false || client.unknownTypeIDs?.length) return client;
 
@@ -68,11 +75,15 @@ export async function readRequiredSkills(read: Read, typeIDs: readonly number[])
   while (at < pending.length) {
     const batch = pending.slice(at, at + 50);
     at += batch.length;
-    const dogma = await read(`/api/client-data/dogma-types?typeIDs=${batch.join(",")}`);
+    const unread = batch.filter(id => !known.has(id));
+    const dogma = unread.length
+      ? await read(`/api/client-data/dogma-types?typeIDs=${unread.join(",")}`)
+      : { available: true };
     if (dogma?.available !== true) return client;
     for (const id of batch) {
-      const skills = requirementsOf(dogma.types?.[id]);
+      const skills = known.get(id) ?? requirementsOf(dogma.types?.[id]);
       if (skills === null) return client;
+      known.set(id, skills);
       required[id] = skills;
       for (const key of Object.keys(skills)) {
         const skill = Number(key);

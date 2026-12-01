@@ -1409,9 +1409,10 @@ export async function applyTrainingQueue(
 async function expandedGoals(types: number[], goals: SkillGoal[], options: ApiOptions) {
   const all = [...new Set([...types, ...goals.map((g) => g.typeID)])],
     required: Record<string, unknown> = {},
-    api = trainingAdapterContext().authenticatedJson;
+    api = trainingAdapterContext().authenticatedJson,
+    requirementsRead = new Map<number, Record<number, number>>();
   for (let at = 0; at < all.length; at += 50) {
-    const r = await readRequiredSkills(path => api(path, options), all.slice(at, at + 50));
+    const r = await readRequiredSkills(path => api(path, options), all.slice(at, at + 50), requirementsRead);
     if (r.available !== true) throw Error("Native prerequisites are unavailable.");
     Object.assign(required, r.required);
   }

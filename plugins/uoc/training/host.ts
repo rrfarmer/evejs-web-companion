@@ -652,10 +652,11 @@ export function createTrainingRun(
           );
         }
         const all = [...new Set([...goalTypes, ...(setup.skillGoals ?? []).map((g) => g.typeID)])],
-          required: Record<string, unknown> = {};
+          required: Record<string, unknown> = {},
+          requirementsRead = new Map<number, Record<number, number>>();
         for (let at = 0; at < all.length; at += 50) {
           const ids = all.slice(at, at + 50),
-            req = await readRequiredSkills(fetchJSON, ids);
+            req = await readRequiredSkills(fetchJSON, ids, requirementsRead);
           if (req.available !== true) throw Error("Required skill data is unavailable.");
           Object.assign(required, req.required);
         }
