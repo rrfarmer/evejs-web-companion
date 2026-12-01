@@ -45,7 +45,7 @@ def measure():
     views = sm.GetService('viewState')
     sid = None
     try:
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexLightRig14415b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexLightRig14416'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -93,6 +93,10 @@ def measure():
                                 worldScale=safe(lambda: vec(rig.worldTransform[0][:3])),
                                 lights=safe(lambda: lights_of(rig, '', [])) if len(samples) % 3 == 0 else None,
                                 play_start=safe(lambda: curves_of(rig, 'play_start')),
+                                cam=safe(lambda: dict(eye=vec(sm.GetService('sceneManager').GetActiveCamera().eyePosition), at=vec(sm.GetService('sceneManager').GetActiveCamera().atPosition))),
+                                shipPos=safe(lambda: vec(ship.worldPosition)),
+                                camFx=safe(lambda: [(c.name, vec(f.cameraRotation), vec(f.lookAngleToObject)) for c in rig.objects for f in (getattr(c, 'fxAttributes', None) or []) if hasattr(f, 'cameraRotation')]),
+                                byRot=safe(lambda: dict((k, vec(getattr(rig.curveSets.FindByName('play_start').curves.FindByName('brightnessByRotation'), k))) for k in ('input1', 'input2', 'input3', 'currentValue'))),
                                 mixer=safe(lambda: dict((k, vec(getattr(rig.curveSets.FindByName('play_start').curves.FindByName('colorMixer'), k))) for k in ('color1', 'color2', 'lerpValue', 'saturation', 'brightness'))),
                                 docking=safe(lambda: curves_of(rig, 'docking_cs')),
                                 vars=safe(lambda: dict((v.name, vec(v.value)) for c in rig.controllers for v in c.variables))))
