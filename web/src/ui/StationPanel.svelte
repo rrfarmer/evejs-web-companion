@@ -321,7 +321,15 @@
 
   type View = "ship" | "ships" | "hangar" | "corp" | "safety" | "container" | "services" | "plexVault";
 
-  let view = $state<View>(untrack(() => lobbyHangars ? "ships" : "ship"));
+  // the Hangars tab's Ships / Items TabGroup keeps its choice (settingsID lobbyInventoryPanel; AutoSelect: Ships first)
+  const LOBBY_INVENTORY_TAB_KEY = "evejs.user.tabgroup.lobbyInventoryPanel";
+  const keptLobbyView = (): View => {
+    try { return localStorage.getItem(LOBBY_INVENTORY_TAB_KEY) === "hangar" ? "hangar" : "ships"; } catch { return "ships"; }
+  };
+  let view = $state<View>(untrack(() => lobbyHangars ? keptLobbyView() : "ship"));
+  $effect(() => {
+    if (lobbyHangars && (view === "ships" || view === "hangar")) { try { localStorage.setItem(LOBBY_INVENTORY_TAB_KEY, view); } catch { /* not kept */ } }
+  });
   const groupedViews: readonly View[] = ["ship", "hangar", "corp", "container"];
   const displayKey = "evejs.ui.inventory.dockedView";
   let displayMode = $state<"icons" | "details" | "list">("details");

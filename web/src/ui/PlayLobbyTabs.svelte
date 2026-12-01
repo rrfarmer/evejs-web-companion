@@ -3,7 +3,7 @@
   // app's own station reads: the station's guests (station.GetGuests, read as the pilot docks), its agents
   // (agentMgr.GetAgents, flow.loadAgents) and the corporations with an office here (flow.loadStationOffices), each
   // read as its tab is first opened. Names through the app's name cache. An agent opens the app's conversation.
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { Session } from "../app/sessions.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -37,12 +37,29 @@
   const imageServer = $derived(session.flow.imageServer);
 
   type Tab = "guests" | "agents" | "offices" | "hangars";
-  let tab = $state<Tab>("guests");
+  /**
+   * LobbyWnd keeps the chosen tab (settings.user.ui stationsLobbyTabs, written by _on_tab_selected) and opens on it,
+   * Agents where none is kept; each tab has its hint (GuestsTab_description, AgentsTab_descrtiption,
+   * OfficesTab_description, and Hangars in bold over Hangars_description).
+   */
+  const LOBBY_TAB_KEY = "evejs.user.stationsLobbyTabs";
+  const LOBBY_TABS: readonly Tab[] = ["guests", "agents", "offices", "hangars"];
+  const keptTab = (): Tab => {
+    try { const kept = localStorage.getItem(LOBBY_TAB_KEY); if (kept && (LOBBY_TABS as readonly string[]).includes(kept)) return kept as Tab; }
+    catch { /* no storage: the client's default */ }
+    return "agents";
+  };
+  const TAB_HINTS = { guests: "Tooltips/StationServices/GuestsTab_description", agents: "Tooltips/StationServices/AgentsTab_descrtiption",
+    offices: "Tooltips/StationServices/OfficesTab_description", hangars: "Tooltips/StationServices/Hangars_description" } as const;
+  const HANGARS_HINT_TITLE = "Tooltips/StationServices/Hangars";
+  let tab = $state<Tab>(keptTab());
+  onMount(() => { const first = tab; asked.delete(first); choose(first); });
   const guestContext = new ContextMenu();
   let guestMenuRequest = 0;
   const asked = new Set<Tab>();
   function choose(next: Tab) {
     tab = next;
+    try { localStorage.setItem(LOBBY_TAB_KEY, next); } catch { /* kept for this window only */ }
     ++guestMenuRequest;
     guestContext.close();
     guestSettingsOpen = false;
@@ -244,7 +261,7 @@
     ];
     if (refs.length) session.flow.requestNames(refs);
     // the agents' mission types are the client's own words, by label
-    const labels = ["UI/Station/Lobby/Hangars", availableOfficesLabel, officeInfoLabel, guestSearchLabel, clearSearchLabel, guestSettingsLabel, compactGuestsLabel,
+    const labels = ["UI/Station/Lobby/Hangars", ...Object.values(TAB_HINTS), HANGARS_HINT_TITLE, availableOfficesLabel, officeInfoLabel, guestSearchLabel, clearSearchLabel, guestSettingsLabel, compactGuestsLabel,
       ...new Set(agentRows.map((a) => a.missionTypeLabel).filter((l): l is string => !!l))];
     if (labels.length) session.flow.requestWords(labels);
   });
@@ -277,10 +294,10 @@
 }} />
 
 <div class="lobby-tabs" role="tablist">
-  <button role="tab" data-ui-pointer={LOBBY_POINTERS.guests} class:on={tab === "guests"} aria-selected={tab === "guests"} onclick={() => choose("guests")}>Guests [{guests.length}]</button>
-  <button role="tab" data-ui-pointer={LOBBY_POINTERS.agents} class:on={tab === "agents"} aria-selected={tab === "agents"} onclick={() => choose("agents")}>Agents</button>
-  <button role="tab" data-ui-pointer={LOBBY_POINTERS.offices} class:on={tab === "offices"} aria-selected={tab === "offices"} onclick={() => choose("offices")}>Offices</button>
-  <button role="tab" data-ui-pointer={LOBBY_POINTERS.hangars} class:on={tab === "hangars"} aria-selected={tab === "hangars"} onclick={() => choose("hangars")}>{word("UI/Station/Lobby/Hangars") || "Hangars"}</button>
+  <button role="tab" data-ui-pointer={LOBBY_POINTERS.guests} class:on={tab === "guests"} aria-selected={tab === "guests"} title={plainText(word(TAB_HINTS.guests)) || undefined} onclick={() => choose("guests")}>Guests [{guests.length}]</button>
+  <button role="tab" data-ui-pointer={LOBBY_POINTERS.agents} class:on={tab === "agents"} aria-selected={tab === "agents"} title={plainText(word(TAB_HINTS.agents)) || undefined} onclick={() => choose("agents")}>Agents</button>
+  <button role="tab" data-ui-pointer={LOBBY_POINTERS.offices} class:on={tab === "offices"} aria-selected={tab === "offices"} title={plainText(word(TAB_HINTS.offices)) || undefined} onclick={() => choose("offices")}>Offices</button>
+  <button role="tab" data-ui-pointer={LOBBY_POINTERS.hangars} class:on={tab === "hangars"} aria-selected={tab === "hangars"} title={[plainText(word(HANGARS_HINT_TITLE)), plainText(word(TAB_HINTS.hangars))].filter(Boolean).join("\n") || undefined} onclick={() => choose("hangars")}>{word("UI/Station/Lobby/Hangars") || "Hangars"}</button>
 </div>
 {#if tab === "hangars"}
   <StationPanel store={session.store} flow={session.flow} lobbyHangars {onOpenInventory} {onReprocess} />
