@@ -1,0 +1,130 @@
+// The Upwell structure docking multi-effect (graphic 25244, res:/dx9/model/hangar/shared/docker/MultiEffect_Docker_01a)
+// on a ship arriving in its dock, as modularHangarBehaviours.PlaceShip gives it the docking_ship, docking_dock and
+// docking_hangar and sets its controller variables (materialize 1, materializeDelay 0, docked 0, _previousState 1), and
+// its Tr2DynamicBindings onto the ship (the extractor's ownerBindings) are applied each frame:
+//
+//   docking_cs Ship_Translate_dynamic -> docking_ship.translationCurve.curves[1] (_ConfigureShipTransform: an adapter
+//                                        rotated by the dock, added to the platform's dock translation plus offset)
+//   docking_cs Ship_Rotate_Dynamic    -> docking_ship.modelRotationCurve (the model turned inside that)
+//   the ship's boundingSphereRadius and shape ellipsoid -> the curves' inputs (docking_cs boundingSphereRadius, the
+//                                        translation's ShipOffsetY / ShipOffsetZ, materialize_cs boundingSphereRadius_X_Variable)
+//
+// The dock's shipDockingPosition (the translation's X / Y / Z input1) is nought: the page places the ship at the dock
+// with its platform offset already. Not applied yet: the boosters, the clip sphere (materialize), activationStrength,
+// the overlays onto the ship (otherOverlay) and the dock's own bindings.
+import * as THREE from "three";
+import { effectCurve, effectCurveValue, effectObject, type SofChildNode } from "../three/hullChildren.ts";
+import { setControllerVariable } from "../three/hullModel.ts";
+
+export const DOCKING_EFFECT_GID = 25244;
+/** The docking ranges' end (undocked 0.25 s, undocked_2_docking to 8 s, docking_2_docked_settle to 14.5 s, settle to 15 s). */
+const DOCKED_AFTER_SECONDS = 15.5;
+
+interface End { readonly set?: string; readonly curve?: string; readonly path?: string }
+interface OwnerBinding { readonly name: string | null; readonly source: End; readonly sourceAttribute: string; readonly destination: End; readonly destinationAttribute: string }
+interface Template { readonly object: THREE.Object3D; readonly bindings: readonly OwnerBinding[] }
+
+let template: Promise<Template | null> | null = null;
+/** The docking multi-effect built once (effects/25244.json), cloned for each docking. */
+export function dockingEffectTemplate(): Promise<Template | null> {
+  template ??= fetch(`/client-assets/effect/${DOCKING_EFFECT_GID}.json`).then((r) => r.json())
+    .then(async (e: { root?: SofChildNode | null; childEffects?: Record<string, SofChildNode | null>; ownerBindings?: OwnerBinding[] }) => {
+      const object = e.root ? await effectObject(e.root, e.childEffects ?? {}) : null;
+      return object ? { object, bindings: e.ownerBindings ?? [] } : null;
+    })
+    .catch(() => null);
+  return template;
+}
+
+/** A curve record of the effect by a binding's path: `set.curves["name"]` then `.inputs["name"]` steps, or a set / curve pair. */
+function curveRecord(effect: THREE.Object3D, end: End): Record<string, unknown> | null {
+  if (end.set && end.curve) return effectCurve(effect, end.set, end.curve);
+  const m = /^([^.]+)\.curves\["(.+?)"\]((?:\.inputs\[".+?"\])*)$/.exec(end.path ?? "");
+  if (!m) return null;
+  let record = effectCurve(effect, m[1]!, m[2]!);
+  for (const step of m[3]!.matchAll(/\.inputs\["(.+?)"\]/g)) {
+    const inputs = record?.inputs as Record<string, unknown>[] | undefined;
+    record = inputs?.find((i) => i?.name === step[1]) ?? null;
+  }
+  return record;
+}
+
+export class DockingMotion {
+  private readonly started = performance.now();
+  private readonly base: { position: THREE.Vector3; quaternion: THREE.Quaternion };
+  private finished = false;
+  constructor(private readonly effect: THREE.Object3D, private readonly bindings: readonly OwnerBinding[],
+    private readonly ship: THREE.Object3D) {
+    this.base = { position: ship.position.clone(), quaternion: ship.quaternion.clone() };
+  }
+
+  /**
+   * PlaceShip's docking: the template cloned, its parameters bound and its variables set before its controllers start
+   * (they begin as it is first drawn), added to the scene. Null where the effect is not extracted.
+   */
+  static async start(scene: THREE.Scene, ship: THREE.Object3D, dock: THREE.Object3D, hangar: THREE.Object3D | null): Promise<DockingMotion | null> {
+    const t = await dockingEffectTemplate();
+    if (!t) return null;
+    const effect = t.object.clone();
+    effect.name = "docking-effect";
+    effect.userData.otherOwners = { docking_ship: ship, docking_dock: dock, ...(hangar ? { docking_hangar: hangar } : {}) };
+    for (const [name, value] of [["materialize", 1], ["materializeDelay", 0], ["docked", 0], ["_previousState", 1],
+      ["isCapital", 0], ["skinChange", 0], ["firstShipBoarding", 0]] as const) setControllerVariable(effect, name, value);
+    scene.add(effect);
+    return new DockingMotion(effect, t.bindings, ship);
+  }
+
+  /** The ship's own values into the effect's curves, then the effect's curves onto the ship; false once it is docked. */
+  update(): boolean {
+    if (this.finished) return false;
+    const ship = this.ship;
+    const radius = (ship.userData as { radius?: number }).radius ?? 50;
+    const shape = ship.userData.shapeEllipsoid as { center?: number[]; radius?: number[] } | null | undefined;
+    // (the ship's values in the client's frame: the page's Z is the client's mirrored)
+    const shipValue = (attribute: string): number | null => {
+      const [name, comp] = attribute.split(".");
+      const i = comp === "x" ? 0 : comp === "y" ? 1 : comp === "z" ? 2 : -1;
+      if (name === "boundingSphereRadius") return radius;
+      if ((name === "generatedShapeEllipsoidRadius" || name === "shapeEllipsoidRadius") && i >= 0) return shape?.radius?.[i] ?? radius;
+      if ((name === "generatedShapeEllipsoidCenter" || name === "shapeEllipsoidCenter") && i >= 0) return shape?.center?.[i] ?? 0;
+      return null;
+    };
+    for (const b of this.bindings) {
+      if (b.source.path !== "docking_ship") continue;
+      const value = shipValue(b.sourceAttribute);
+      const record = value === null ? null : curveRecord(this.effect, b.destination);
+      if (record && /^input[1-4]$/.test(b.destinationAttribute)) record[b.destinationAttribute] = value;
+    }
+    // the dock's shipDockingPosition: nought (the ship is placed at the dock with its offset already)
+    for (const axis of ["X", "Y", "Z"]) {
+      const record = curveRecord(this.effect, { path: `docking_cs.curves["Ship_Translate_dynamic"].inputs["${axis}"]` });
+      if (record) record.input1 = 0;
+    }
+    const t = effectCurveValue(this.effect, "docking_cs", "Ship_Translate_dynamic");
+    const r = effectCurveValue(this.effect, "docking_cs", "Ship_Rotate_Dynamic");
+    if (Array.isArray(t) && t.length >= 3) {
+      // curves[1]: rotated by the dock (rotationOffset), added to the placed position; the client's Z mirrored
+      const offset = new THREE.Vector3(t[0]!, t[1]!, -t[2]!).applyQuaternion(this.base.quaternion);
+      ship.position.copy(this.base.position).add(offset);
+    }
+    if (Array.isArray(r) && r.length >= 4) {
+      const turn = new THREE.Quaternion(-r[0]!, -r[1]!, r[2]!, r[3]!).normalize();
+      ship.quaternion.copy(this.base.quaternion).multiply(turn);
+    }
+    if ((performance.now() - this.started) / 1000 > DOCKED_AFTER_SECONDS) this.finish();
+    return !this.finished;
+  }
+
+  /** Docked: the ship back on its placed pose, the effect left running for its settle states. */
+  finish(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.ship.position.copy(this.base.position);
+    this.ship.quaternion.copy(this.base.quaternion);
+  }
+
+  dispose(): void {
+    this.finish();
+    this.effect.removeFromParent();
+  }
+}

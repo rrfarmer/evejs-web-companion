@@ -240,6 +240,16 @@ export class ChildAnimator {
     return null;
   }
 
+  /** A curve's present value (at its set's sampled time), by the set's name and its own (a binding read from outside). */
+  valueNamed(setName: string, curveName: string, instance?: object): Value | null {
+    for (const r of this.playback(instance).sets) {
+      if (r.set.name !== setName) continue;
+      const c = (r.set.curves as unknown as Record<string, unknown>[]).find((x) => x?.name === curveName);
+      if (c) return valueOf(c as unknown as Curve, r.sampledTime);
+    }
+    return null;
+  }
+
   /** A hull-level action reaches the whole graph. A child action reaches its own subtree. */
   private under<T extends SetDefinition>(sets: T[], owner: number, name: string): T[] {
     return sets.filter(r => r.set.name === name && (owner === HULL_OWNER || r.owners.includes(owner)));

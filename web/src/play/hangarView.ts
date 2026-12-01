@@ -23,6 +23,7 @@ import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_S
 import { pickDockSwing, type DockSwing, type HangarGraphics } from "./hangarRegistry.ts";
 import { dockFlightPoints, modularDock, modularDocks, modularHangar } from "./modularHangar.ts";
 import { DockFlight } from "./dockFlight.ts";
+import { DockingMotion } from "./dockingEffect.ts";
 import { CAPITAL_ORBIT_MOVE_DIST, CapitalHangarOrbit } from "./capitalHangarCamera.ts";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
@@ -381,6 +382,17 @@ export class HangarView {
     // where that swing ends
     const first = !this.capitalCamera && dynamicCamera && this.entryFrom === null && !this.shownBefore;
     this.shownBefore = true;
+    // modularHangarBehaviours.PlaceShip: the docking ship flown into its dock by the dock's multi-effect (graphic 25244)
+    this.docking?.dispose();
+    this.docking = null;
+    if (first && dock) {
+      const placed = model;
+      void DockingMotion.start(this.scene, model, dock, hangar ?? null).then((motion) => {
+        if (!motion) return;
+        if (this.stopped || this.ship?.model !== placed) { motion.dispose(); return; }
+        this.docking = motion;
+      });
+    }
     this.entryFrom = first ? performance.now() : null;
     this.idle = null;
     this.lastInput = performance.now();
@@ -506,6 +518,8 @@ export class HangarView {
     }));
   }
   private shownBefore = false;
+  /** The docking multi-effect on the active ship as it arrives in its Upwell dock (PlaceShip's docking), until docked. */
+  private docking: DockingMotion | null = null;
 
   /**
    * The reflection probe (hangarView's reflectionProbe): the client lights a docked ship mostly by a cube rendered of
@@ -827,6 +841,8 @@ export class HangarView {
     this.lastImpactAt = now;
     if (this.renderer.domElement.width !== Math.round((this.root.clientWidth || innerWidth) * this.renderer.getPixelRatio())) this.resize();
     this.animate(performance.now());
+    // the docking ship's pose from its dock's multi-effect (after the hangar's own placing and bob)
+    if (this.docking && !this.docking.update()) this.docking = null;
     if (!this.capitalCamera && !this.flight) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);

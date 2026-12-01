@@ -2090,6 +2090,16 @@ export function effectCurve(object: THREE.Object3D, setName: string, curveName: 
   return out;
 }
 
+/** A curve's present value in an effect object's curve sets, by the set's name and its own (a Tr2DynamicBinding's source). */
+export function effectCurveValue(object: THREE.Object3D, setName: string, curveName: string): number | number[] | null {
+  let out: number | number[] | null = null;
+  object.traverse((o) => {
+    const key = o.userData.animatorKey as string | undefined;
+    if (out === null && key) out = animators.get(key)?.valueNamed(setName, curveName, o) ?? null;
+  });
+  return out;
+}
+
 /** A curve set of a name played from its start in a built object, at a speed where one is given (a ShipEffect's Start). */
 export function playEffectSet(object: THREE.Object3D, name: string | null, scale?: number): void {
   object.traverse((o) => { const key = o.userData.animatorKey as string | undefined; if (key) animators.get(key)?.playNamed(name, scale, o); });
