@@ -230,6 +230,11 @@ export function curveValue(curve: Curve | undefined | null, time: number): numbe
   }
   if (curve.type === "Tr2CurveScalarExpression") return expressionValue(curve as ExpressionCurve, time);
   if (curve.type === "TriPerlinCurve") return perlinCurveValue(curve as unknown as PerlinCurve, time);
+  // Tr2CurveConstant::Update / GetValueAt as a scalar: its value's x (an expression's input(n), a binding's source)
+  if ((curve as { type: string }).type === "Tr2CurveConstant") {
+    const v = (curve as { value?: unknown }).value;
+    return Array.isArray(v) ? Number(v[0] ?? 0) : typeof v === "number" ? v : 0;
+  }
   return 0;
 }
 
