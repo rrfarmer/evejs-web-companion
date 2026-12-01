@@ -3854,6 +3854,9 @@
         <SkillRowMenu {store} {flow} skill={menuFor.typeID} entries={menuFor.entries} x={menuFor.x} y={menuFor.y}
           onClose={() => { skillRowMenu = null; }} onApplied={() => { if (shownRequiredSkills) void flow.industrySkillBars(shownRequiredSkills.map((skill) => skill.typeID), new Map(shownRequiredSkills.map((skill) => [skill.typeID, skill.level]))).then((bars) => { skillTipBars = bars; }).catch(() => {}); }} />
       {/if}
+      <!-- ActivitySelectionButtons' ToggleButtonGroupButtonIcon: OnMouseEnter SOUND_BUTTON_HOVER where neither selected nor
+           disabled; a click on another selects it with the group's select sound (ToggleButtonGroup default_selectSound
+           SOUND_BUTTON_CLICK), none on the selected one. -->
       <div class="ind-js-acts" class:locked={viewJobID !== null} data-activities-locked={viewJobID !== null || undefined}>
         {#each CLIENT_ACTIVITIES as a (a.id)}
           {@const on = startingBlueprint !== null && blueprintActivities(startingBlueprint).includes(a.id)}
@@ -3861,7 +3864,8 @@
           <button type="button" class:sel={on && chosenActivity === a.id} class:unsupported class:on disabled={!on || busy || viewJobID !== null} data-ui-pointer={a.id === "reaction" ? undefined : INDUSTRY_ACTIVITY_POINTERS[a.id]}
             data-activity-unsupported={unsupported || undefined}
             style={`--sel: ${ACTIVITY_DIM[a.id] ?? "#1a3a5b"}; --act-error: ${ACTIVITY_ERROR_COLORS[a.id] ?? "#3678bf"}`} title={activityHint(a.id, a.label, ACTIVITY_LABELS[a.id] ?? a.id, unsupported)}
-            onclick={() => { if (startingBlueprint) chooseBlueprintActivity(startingBlueprint, a.id); }}>
+            onmouseenter={() => { if (on && !(chosenActivity === a.id) && !busy && viewJobID === null) void playUiEvent("ui_button_soft1_play"); }}
+            onclick={() => { if (!startingBlueprint) return; if (chosenActivity !== a.id) void playUiEvent("ui_button_soft4_play"); chooseBlueprintActivity(startingBlueprint, a.id); }}>
             <img alt="" src={`/client-res/ui/texture/classes/industry/activity/${ACTIVITY_LARGE[a.id]}.png`} />
           </button>
         {/each}
