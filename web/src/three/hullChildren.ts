@@ -1615,8 +1615,10 @@ const playedOf = new WeakMap<THREE.Object3D, { objects: Map<number, THREE.Object
  *   the eye (backward), as lookAt is (and as the six-point lit particles' view z, particles.ts, where the other reading
  *   lit a front-lit sprite darkest), in EVE's space, our z mirrored; objectRotation and rotationWithChildTransform, the
  *   container's z axis in EVE's space;
- * - EveSpaceObjectFxAttributes: activationStrength the ship's damage flicker and activeTurretCount the ship's firing
- *   and reloading turret sets. The remaining fields use their current defaults.
+ * - EveSpaceObjectFxAttributes: activationStrength the ship's damage flicker, activeTurretCount the ship's firing
+ *   and reloading turret sets and boundingSphereRadius the space object parent's bounding sphere's (GetBoundingSphere's
+ *   w: the nearest model's userData.boundingSphere - the docker light rig's scale and spot light radii). The remaining
+ *   fields use their current defaults.
  * The models' copies share their curves: the last copy drawn sets their inputs.
  */
 function gatherFx(list: { owner: THREE.Object3D; holder: THREE.Object3D; type: string }[], camera: THREE.Camera): void {
@@ -1633,13 +1635,15 @@ function gatherFx(list: { owner: THREE.Object3D; holder: THREE.Object3D; type: s
       f.holder.userData.fx = { distanceToCamera: d, lookAngleToObject: d > 0 ? forward.dot(to) / d : 0, cameraRotation: eve(forward.clone().negate()), objectRotation: eve(z), rotationWithChildTransform: eve(z) };
     } else {
       // the ship's activation strength (setActivationStrength: its damage flicker), 1 where it has none
-      let activation: number | undefined, activeTurretCount: number | undefined;
+      let activation: number | undefined, activeTurretCount: number | undefined, radius: number | undefined;
       for (let p: THREE.Object3D | null = f.owner; p; p = p.parent) {
         if (typeof p.userData.activation === "number") activation ??= p.userData.activation as number;
         if (typeof p.userData.activeTurretCount === "number") activeTurretCount ??= p.userData.activeTurretCount as number;
-        if (activation !== undefined && activeTurretCount !== undefined) break;
+        const sphere = p.userData.boundingSphere as number[] | undefined;
+        if (radius === undefined && Array.isArray(sphere) && typeof sphere[3] === "number") radius = sphere[3];
+        if (activation !== undefined && activeTurretCount !== undefined && radius !== undefined) break;
       }
-      f.holder.userData.fx = { activationStrength: activation ?? 1, activeTurretCount: activeTurretCount ?? 0, killCount: 0, boundingSphereRadius: 0 };
+      f.holder.userData.fx = { activationStrength: activation ?? 1, activeTurretCount: activeTurretCount ?? 0, killCount: 0, boundingSphereRadius: radius ?? 0 };
     }
   }
 }
