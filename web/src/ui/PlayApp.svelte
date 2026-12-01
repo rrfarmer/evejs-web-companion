@@ -59,7 +59,8 @@
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
   import { addTempInvLocation, removeTempInvLocation, tempInvLocations, treeShownContainer } from "./invTemp.ts";
   import { markWreckViewed } from "../play/viewedWrecks.ts";
-  import { installClientHints } from "../play/labelShortcutTooltip.ts";
+  import { installClientHints, showLabelShortcutTooltip, hideLabelShortcutTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
+  import { CLIENT_SHORTCUTS } from "../play/clientShortcuts.ts";
   import NotificationFeed from "./NotificationFeed.svelte";
   import CrimewatchTimers from "./CrimewatchTimers.svelte";
   import { get as storeGet } from "svelte/store";
@@ -1354,6 +1355,26 @@
     $station?.bits?.stationID === $station?.online?.stationID &&
     hasSecurityOffice($station?.bits?.ownerID ?? null, $station?.station?.security ?? null));
   // LobbyWnd.LoadServiceButtons uses stationServiceConst in reverse display order.
+  /**
+   * StationServiceBtn.LoadTooltipPanel (dockedUI/serviceBtn.py): LoadGeneric3ColumnTemplate and AddCommandTooltip of its
+   * command (stationServiceConst: the command's label and shortcut), then, where the service is not enabled, its status
+   * (UI/Station/Lobby/Disabled) in WARNING_ORANGE (#F39058) bold.
+   */
+  const LOBBY_SERVICE_COMMANDS: Readonly<Record<string, string>> = {
+    concord: "OpenSecurityOffice", lpstore: "OpenLpstore", insurance: "OpenInsurance", factionalwarfare: "OpenRelevantFWWindow",
+    industry: "OpenIndustry", fitting: "OpenFitting", market: "OpenMarket", Reprocess: "OpenReprocessingPlant",
+    repairshop: "OpenRepairshop", cloneBay: "OpenMedical", charcustomization: "OpenCharacterCustomization",
+  };
+  $effect(() => {
+    session?.flow.requestWords([...CLIENT_SHORTCUTS.filter((c) => Object.values(LOBBY_SERVICE_COMMANDS).includes(c.cmd)).flatMap((c) => c.label ? [c.label] : []), "UI/Station/Lobby/Disabled"]);
+  });
+  function lobbyServiceTip(el: HTMLElement, svc: { readonly label: string; readonly icon: string; readonly unavailable?: boolean }): void {
+    const cmd = LOBBY_SERVICE_COMMANDS[svc.icon] ?? "";
+    const entry = CLIENT_SHORTCUTS.find((c) => c.cmd === cmd);
+    const label = entry?.label ? dockedViewWord(entry.label, svc.label) : svc.label;
+    const status = svc.unavailable ? [{ text: dockedViewWord("UI/Station/Lobby/Disabled", "Disabled"), color: "rgb(243, 144, 88)" }] : [];
+    tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", status); });
+  }
   const lobbyServices = $derived([
     { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => open("securityOffice") },
     { label: "Loyalty Point Store", icon: "lpstore", available: lpStoreAvailable, upwell: structureServiceIDs?.includes(11) === true,
@@ -5526,8 +5547,9 @@
           <div class="lobby-services" data-ui-pointer={LOBBY_POINTERS.services}>
             {#each lobbyServices as svc (svc.label)}
               <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : "available"}
-                title={svc.unavailable ? `${svc.label}\n${dockedViewWord("UI/Station/Lobby/Disabled", "Disabled")}` : svc.label}
-                aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)} onclick={svc.select}>
+                aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)}
+                onmouseenter={(event) => lobbyServiceTip(event.currentTarget, svc)} onmouseleave={hideLabelShortcutTooltip}
+                onclick={() => { hideLabelShortcutTooltip(); svc.select(); }}>
                 <img alt="" src={clientTexture(`res:/UI/Texture/WindowIcons/${svc.icon}.png`)} />
               </button>
             {/each}
