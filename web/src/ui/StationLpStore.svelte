@@ -6,6 +6,10 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import CorpLogo from "./CorpLogo.svelte";
+  import OwnerPicture from "./OwnerPicture.svelte";
+  import { clientTexture } from "./skillGroupIcons.ts";
+  import { showInfo } from "./showInfo.ts";
   import ConcordLpExchange from "./ConcordLpExchange.svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { CONCORD_LP_ISSUER } from "../bridge/concordLp.ts";
@@ -42,7 +46,6 @@
   let data = $state.raw<StationLpStore | null>(null);
   let picked = $state<number | null>(null);
   let query = $state("");
-  let affordableOnly = $state(false);
   let quantity = $state<number | undefined>(1);
   let review = $state<{ offer: StationLpOffer; count: number } | null>(null);
   let busy = $state(false);
@@ -50,11 +53,49 @@
   let status = $state("");
   let exchange = $state(false);
   let rate = $state(0);
+  /**
+   * LPStorePanel's header (lpStorePanel.py 65 to 186): the corporation's 64 px logo (a click its Show Info), CurrentLPs in
+   * EveCaptionSmall, Use Corporation Wallets where the pilot may (not here), and the CONCORD exchange button (ghost, at
+   * the right; enabled with ConvertLPMsg as its hint where the pilot holds CONCORD LP worth more than 1 here, else
+   * disabled with ExchangeUnavailable / ExchangeProhibited / the rate hint). LPStoreFilters (lpStoreFilters.py 57 to
+   * 130): the presets combo (180, PresetNone and Edit Filters), Filter Price (ghost: the LP and ISK ranges, min - max),
+   * and the quick filter at the right (120, Search).
+   */
+  const HEAD_WORDS = ["UI/LPStore/CurrentLPs", "UI/LPStore/ConvertLPMsg", "UI/LPStore/ExchangeUnavailable", "UI/LPStore/ExchangeProhibited",
+    "UI/LPStore/PresetNone", "UI/LPStore/EditFilters", "UI/LPStore/filterPrice", "UI/LPStore/lpPriceRange", "UI/LPStore/iskPriceRange",
+    "UI/LPStore/min", "UI/LPStore/max", "UI/Common/Search"];
+  // svelte-ignore state_referenced_locally
+  const corpLogos = flow.corpLogos;
+  // svelte-ignore state_referenced_locally
+  const corpLogoLibrary = flow.corpLogoLibrary;
+  // svelte-ignore state_referenced_locally
+  const ownerLogos = flow.ownerLogos;
+  const logo = $derived.by(() => {
+    const l = $corpLogos[String(issuerID)] ?? null;
+    if (l && l.shapes.some((shape) => shape !== null)) return { kind: "corp" as const, l };
+    const t = $ownerLogos?.corporations[String(issuerID)];
+    return { kind: "img" as const, url: t ? clientTexture(t) : null };
+  });
+  const corpName = $derived(resolvedName($names.resolved, "corporation", issuerID, "Station store"));
+  const concordName = $derived(resolvedName($names.resolved, "corporation", CONCORD_LP_ISSUER, "CONCORD"));
+  const canExchange = $derived(!!data && data.concordLp * rate > 1);
+  const exchangeHint = $derived(canExchange
+    ? word("UI/LPStore/ConvertLPMsg", `Convert CONCORD LP into ${corpName} LP`, { toCorpName: corpName, exchangeRate: rate, fromCorpName: concordName })
+    : issuerID === CONCORD_LP_ISSUER ? word("UI/LPStore/ExchangeProhibited", "", { fromCorpName: concordName })
+      : word("UI/LPStore/ExchangeUnavailable", "", { fromCorpName: concordName, toCorpName: corpName }));
+  let priceOpen = $state(false);
+  let range = $state<{ minLP: number | null; maxLP: number | null; minISK: number | null; maxISK: number | null }>({ minLP: null, maxLP: null, minISK: null, maxISK: null });
+  /** hookUpNumberEditField: a value of 0 or none removes that bound. */
+  function setBound(key: keyof typeof range, text: string): void {
+    const value = Number.parseInt(text, 10);
+    range = { ...range, [key]: Number.isFinite(value) && value !== 0 ? value : null };
+  }
   const lp = $derived(BigInt(data?.lp ?? "0"));
   const selected = $derived(data?.offers.find(offer => offer.id === picked));
   const matches = $derived((data?.offers ?? []).filter(offer =>
     name(offer.reward.typeID).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
-    (!affordableOnly || canAffordCurrency(offer, 1))));
+    (range.minLP === null || Number(offer.lp) >= range.minLP) && (range.maxLP === null || Number(offer.lp) <= range.maxLP) &&
+    (range.minISK === null || offer.isk >= range.minISK) && (range.maxISK === null || offer.isk <= range.maxISK)));
 
   function canAffordCurrency(offer: StationLpOffer, count: number): boolean {
     return offer.ak === 0 && BigInt(offer.lp) * BigInt(count) <= lp &&
@@ -102,7 +143,9 @@
   }
 
   onMount(() => {
-    flow.requestWords([EXCHANGE_LABEL, ...OFFER_WORDS]);
+    flow.requestWords([EXCHANGE_LABEL, ...OFFER_WORDS, ...HEAD_WORDS]);
+    flow.requestCorpLogos([issuerID]);
+    flow.loadOwnerLogos();
     void refresh();
     const changed = flow.walletLpChanged;
     let previous = changed.get();
@@ -116,19 +159,34 @@
 
 <div class="lp-store" data-window="lpstore" aria-busy={busy}>
   <header class="store-head">
-    <strong>{resolvedName($names.resolved, "corporation", issuerID, "Station store")}</strong>
-    <span>{data ? lp.toLocaleString() + " LP" : "Reading balance…"}</span>
-    {#if data?.isk != null}<span>{isk(data.isk)}</span>{/if}
-    {#if data && data.concordLp * rate > 1}
-      <button type="button" class="station-concord-exchange" disabled={busy} onclick={() => (exchange = true)}>
+    <button type="button" class="corp-logo" aria-label={corpName} title={corpName} onclick={() => showInfo({ kind: "corporation", corporationID: issuerID })}>
+      {#if logo.kind === "corp" && $corpLogoLibrary}<CorpLogo library={$corpLogoLibrary} logo={logo.l} name={corpName} />
+      {:else if logo.kind === "img"}<OwnerPicture name={corpName} urls={logo.url ? [logo.url] : []} size={64} />{/if}
+    </button>
+    <span class="lp-caption" data-lp-balance>{data ? word("UI/LPStore/CurrentLPs", `${lp.toLocaleString()} LP`, { lpAmount: Number(lp) }) : ""}</span>
+      <button type="button" class="station-concord-exchange ghost" disabled={busy || !canExchange} title={exchangeHint} onclick={() => (exchange = true)}>
         {plainText($words.templates[EXCHANGE_LABEL] ?? "") || "CONCORD Exchange"}
       </button>
-    {/if}
-    <button type="button" disabled={busy} onclick={refresh}>Refresh</button>
   </header>
   <div class="store-filters">
-    <input type="search" aria-label="Filter offers" placeholder="Filter offers" bind:value={query} />
-    <label><input type="checkbox" bind:checked={affordableOnly} /> Affordable in LP and ISK</label>
+    <select class="presets" aria-label={word("UI/LPStore/PresetNone", "None")} value="none">
+      <option value="none">{word("UI/LPStore/PresetNone", "None")}</option>
+      <option value="edit" disabled>{word("UI/LPStore/EditFilters", "Edit Filters")}</option>
+    </select>
+    <span class="price-filter">
+      <button type="button" class="ghost" data-filter-price aria-expanded={priceOpen} onclick={() => (priceOpen = !priceOpen)}>{word("UI/LPStore/filterPrice", "Filter Price")}</button>
+      {#if priceOpen}
+        <div class="price-menu" data-filter-price-menu>
+          <label><span>{word("UI/LPStore/lpPriceRange", "LP Price Range")}</span>
+            <input type="number" min="0" placeholder={word("UI/LPStore/min", "Min")} value={range.minLP ?? ""} oninput={(e) => setBound("minLP", e.currentTarget.value)} /> -
+            <input type="number" min="0" placeholder={word("UI/LPStore/max", "Max")} value={range.maxLP ?? ""} oninput={(e) => setBound("maxLP", e.currentTarget.value)} /></label>
+          <label><span>{word("UI/LPStore/iskPriceRange", "ISK Price Range")}</span>
+            <input type="number" min="0" value={range.minISK ?? ""} oninput={(e) => setBound("minISK", e.currentTarget.value)} /> -
+            <input type="number" min="0" value={range.maxISK ?? ""} oninput={(e) => setBound("maxISK", e.currentTarget.value)} /></label>
+        </div>
+      {/if}
+    </span>
+    <input type="search" class="quick-filter" maxlength="64" aria-label={word("UI/Common/Search", "Search")} placeholder={word("UI/Common/Search", "Search")} bind:value={query} />
   </div>
   <div class="offer-list">
     <table>
@@ -191,7 +249,18 @@
 <style>
   .lp-store { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; font-size: 13px; }
   .store-head, .store-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .store-head strong { margin-right: auto; }
+  .store-head { flex-wrap: nowrap; }
+  .corp-logo { width: 64px; height: 64px; padding: 0; border: 0; background: none; flex: none; }
+  .lp-caption { margin: 0 auto 0 16px; font-size: 15px; }
+  .ghost { background: none; border: 1px solid rgb(255 255 255 / .2); }
+  .presets { width: 180px; }
+  .price-filter { position: relative; margin-left: 8px; }
+  .price-menu { position: absolute; z-index: 5; top: 100%; left: 0; width: 334px; padding: 8px; display: grid; gap: 8px;
+    background: var(--win-bg, #161b20); border: 1px solid rgb(255 255 255 / .2); }
+  .price-menu label { display: flex; align-items: center; gap: 2px; }
+  .price-menu label span { margin-right: auto; }
+  .price-menu input { width: 100px; }
+  .quick-filter { width: 120px; margin-left: auto; }
   .offer-list { flex: 1; min-height: 60px; overflow: auto; }
   table { width: 100%; border-collapse: collapse; text-align: left; }
   th, td { padding: 3px 6px; border-bottom: 1px solid rgb(255 255 255 / .12); }
