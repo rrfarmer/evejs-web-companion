@@ -133,7 +133,10 @@ export class DockingMotion {
   update(): boolean {
     if (this.finished) return false;
     const ship = this.ship;
-    const radius = (ship.userData as { radius?: number }).radius ?? 50;
+    // (the client's boundingSphereRadius - the model's bounding sphere, the Naglfar's 2568.588 natively - before the page's
+    // own framing radius; the roll, the animation shut-off and the booster length follow it)
+    const sphere = ship.userData.boundingSphere as number[] | null | undefined;
+    const radius = sphere?.[3] ?? (ship.userData as { radius?: number }).radius ?? 50;
     const shape = ship.userData.shapeEllipsoid as { center?: number[]; radius?: number[] } | null | undefined;
     // (the ship's values in the client's frame: the page's Z is the client's mirrored)
     const shipValue = (attribute: string): number | null => {
