@@ -906,25 +906,17 @@ export async function readTrainingHullGoals(
     throw Error("Ship catalogue is unreadable.");
   if (data.capped === true) throw Error("Too many market matches; refine the ship search.");
   const goals: { typeID: number; name: string }[] = [];
+  let qualified = false;
   for (let i = 0; i < data.matches.length; i += 50) {
-    const batch = data.matches.slice(i, i + 50),
-      meta = await readTypePrices(path => api(path, options), batch.map((x: any) => x.typeID));
-    if (
-      meta?.available !== true ||
-      !meta.categoryID ||
-      !meta.published ||
-      batch.some(
-        (x: any) =>
-          meta.categoryID[x.typeID] == null || typeof meta.published[x.typeID] !== "boolean",
-      )
-    )
-      throw Error("Ship catalogue qualification is unavailable.");
-    goals.push(
-      ...batch
-        .filter((x: any) => meta.categoryID[x.typeID] === 6 && meta.published[x.typeID] === true)
-        .map((x: any) => ({ typeID: x.typeID, name: x.name })),
-    );
+    const batch = data.matches.slice(i, i + 50);
+    const meta = await readTypePrices(path => api(path, options), batch.map((x: any) => x.typeID), {
+      catalogueOnly: true,
+    });
+    qualified ||= meta.available === true;
+    for (const { typeID, name } of batch)
+      if (meta.categoryID[typeID] === 6 && meta.published[typeID] === true) goals.push({ typeID, name });
   }
+  if (data.matches.length && !qualified) throw Error("Ship catalogue qualification is unavailable.");
   return { goals };
 }
 export async function trainingOnboarding(

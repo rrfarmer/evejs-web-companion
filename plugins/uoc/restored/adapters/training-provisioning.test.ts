@@ -702,6 +702,31 @@ test("hull search and training use published ship metadata and real hosted skill
   await runTrainingGoal({ ...body, mode: "START" }, options);
   assert.deepEqual(invoked.at(-1).setup, { goalTypeID: 7, maxSpendISK: 195 });
 });
+test("hull search retains verified matches beside incomplete and runtime-only market rows", async () => {
+  const request = (path: string) => {
+    if (path.startsWith("/api/market/find")) return { matches: [
+      { typeID: 7, name: "Venture" },
+      { typeID: 8, name: "Venture Blueprint" },
+      { typeID: 9, name: "Venture II" },
+      { typeID: 10, name: "Runtime Venture" },
+      { typeID: 11, name: "Unknown Venture" },
+      { typeID: 12, name: "Unpublished Venture" },
+    ] };
+    if (path.endsWith("type-prices?typeIDs=7,8,9,10,11,12")) return {
+      available: true, categoryID: { 7: 6, 8: 9, 12: 6 }, published: { 7: true, 8: true, 12: false },
+    };
+    if (path.endsWith("dogma-types?typeIDs=9,10,11")) return { available: true, types: {
+      9: { categoryID: 6, published: true },
+      10: { categoryID: 6, published: true, source: { kind: "GAMEPORT_LOGIN_CATALOG" } },
+    } };
+    throw Error(path);
+  };
+  installTrainingAdapter({ authenticatedJson: async path => request(path), runHosted: hosted });
+  assert.deepEqual((await readTrainingHullGoals("Venture", options)).goals, [
+    { typeID: 7, name: "Venture" }, { typeID: 9, name: "Venture II" },
+  ]);
+});
+
 test("hull search rejects capped results rather than hiding candidates", async () => {
   installTrainingAdapter({
     authenticatedJson: async () => ({ matches: [], capped: true }),
