@@ -176,7 +176,9 @@ button { font: inherit; color: inherit; }
    gridcheck g248) */
 .neocom { position: absolute; left: 0; top: 0; bottom: 0; width: 48px; display: flex; flex-direction: column; z-index: 6;
   /* the app's own .neocom (styles.css) pads and frames its panel; none of that here */
-  padding: 0; border: 0; gap: 0; background: rgba(6, 7, 8, 0.92); border-right: 1px solid rgba(255, 255, 255, 0.08); }
+  padding: 0; border: 0; gap: 0; border-right: 1px solid rgba(255, 255, 255, 0.08);
+  /* NeocomContainer._ConstructBackground: a BlurredSceneUnderlay with the Neocom's light background, not in focus */
+  background: var(--win-bg-light, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop-light, blur(6px)); }
 .neocom .eve { height: 48px; flex: none; background: url(/client-res/ui/texture/classes/neocom/evebuttonbg.png) center / 48px 48px no-repeat;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
 .nc-buttons { display: flex; flex-direction: column; }
@@ -185,6 +187,9 @@ button { font: inherit; color: inherit; }
 /* PanelBase.ConstructUnderlay: a BlurredSceneUnderlay only (no frame or edge line), with the Neocom's light background
    (neocom_light_background_setting, on by default), not in focus - natively colour 0.04, saturation 0.85 (native-eve-menu-14555) */
 .eve-menu, .eve-menu-sub { background: var(--win-bg-light, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop-light, blur(6px)); }
+/* the light background switched off (the EVE button's Disable Light Background): the Neocom and its panels as the
+   unfocused windows without it - natively saturation 0.30, effectOpacity 0.75 */
+.nc-nolight .neocom, .nc-nolight .eve-menu, .nc-nolight .eve-menu-sub { background: var(--win-bg, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop, blur(6px)); }
 .eve-menu { overflow: hidden; width: 220px; } /* PanelEveMenu: default_clipChildren True, the desktop height (SetPanelHeight) - it clips, no scroll */
 /* PanelEveMenu.main: the footer commands follow the groups directly; BTNTYPE_SPACER is a 30 px TOTOP container (after Omega Subscription). */
 .eve-menu-spacer { height: 30px; }

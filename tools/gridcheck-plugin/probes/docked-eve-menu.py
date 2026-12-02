@@ -178,6 +178,15 @@ def measure_open(neocom, created, closes, stamp, HOLD):
             d['rgba'] = safe(lambda: [round(x, 4) for x in o.GetRGBA()])
         d['abs'] = safe(lambda: list(o.GetAbsolute()))
         return d
+    from eve.client.script.ui.shared.neocom.neocom.neocomSettings import neocom_light_background_setting as lightSetting
+    ncu = getattr(getattr(neocom, 'neocomContainer', None), 'blurredUnderlay', None)
+    lightRead = dict(before=safe(lambda: lightSetting.get()), on=dict(neocom=look(ncu), panel=look(getattr(panel, '_blurred_underlay', None))))
+    safe(lambda: lightSetting.disable())
+    blue.synchro.SleepWallclock(800)
+    lightRead['off'] = dict(setting=safe(lambda: lightSetting.get()), neocom=look(ncu), panel=look(getattr(panel, '_blurred_underlay', None)))
+    safe(lambda: lightSetting.enable())
+    blue.synchro.SleepWallclock(800)
+    lightRead['after'] = dict(setting=safe(lambda: lightSetting.get()), neocom=look(ncu), panel=look(getattr(panel, '_blurred_underlay', None)))
     rows0 = list(getattr(getattr(panel, 'main', None), 'children', None) or [])
     row = rows0[0] if rows0 else None
     und = getattr(row, 'underlay', None)
@@ -292,7 +301,7 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
 import json

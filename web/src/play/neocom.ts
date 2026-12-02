@@ -247,6 +247,15 @@ export function isBlinkEnabled(id: string): boolean { return blinkSettings()[id]
 /** neocomUtil.IsBlinkingEnabled: the Neocom's own switch for all its buttons (Disable all button blinking). */
 const BLINK_ALL_KEY = "evejs.play.neoblinkAll";
 function isAllBlinkEnabled(): boolean { try { return localStorage.getItem(BLINK_ALL_KEY) !== "off"; } catch { return true; } }
+/** neocom_light_background_setting (CharSettingBool 'neocom_light_background_enabled', on by default): the Neocom's and its
+ * panels' BlurredSceneUnderlay with the light background - natively saturation 0.85, effectOpacity 1 on; 0.30, 0.75 off
+ * (native-eve-menu-14559), the page's --win-backdrop-light / --win-backdrop. Drawn by .nc-nolight on the document. */
+const LIGHT_KEY = "evejs.play.neocomLightBackground";
+function isLightBackground(): boolean { try { return localStorage.getItem(LIGHT_KEY) !== "off"; } catch { return true; } }
+function applyLightBackground(on: boolean): void {
+  try { localStorage.setItem(LIGHT_KEY, on ? "on" : "off"); } catch { /* storage off */ }
+  document.documentElement.classList.toggle("nc-nolight", !on);
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -596,6 +605,7 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    document.documentElement.classList.toggle("nc-nolight", !isLightBackground());
     const notYet = "Not in the play page yet";
     const rowEntries = (kind: "group" | "command" | "footer", id: string | null): ContextEntry[] => {
       const entries: ContextEntry[] = [];
@@ -641,7 +651,9 @@ export class Neocom {
       const all = isAllBlinkEnabled();
       return [
         { label: "Lock Neocom", path: "UI/Neocom/LockNeocom", disabled: notYet },
-        { label: "Disable Light Background", path: "/Carbon/UI/Controls/Window/DisableLightBackground", disabled: notYet },
+        isLightBackground()
+          ? { label: "Disable Light Background", path: "/Carbon/UI/Controls/Window/DisableLightBackground", run: () => applyLightBackground(false) }
+          : { label: "Enable Light Background", path: "/Carbon/UI/Controls/Window/EnableLightBackground", run: () => applyLightBackground(true) },
         null,
         { label: "Create group", path: "UI/Neocom/CreateNewGroup", disabled: notYet },
         null,
