@@ -181,7 +181,10 @@ button { font: inherit; color: inherit; }
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
 .nc-buttons { display: flex; flex-direction: column; }
 .eve-menu, .eve-menu-sub { position: fixed; left: 48px; top: 0; z-index: 1000; width: 240px; background: rgba(12, 14, 16, 0.96);
-  border-right: 1px solid rgba(255, 255, 255, 0.08); padding: 4px 0 0 8px; box-sizing: border-box; }
+  padding: 4px 0 0 8px; box-sizing: border-box; }
+/* PanelBase.ConstructUnderlay: a BlurredSceneUnderlay only (no frame or edge line), with the Neocom's light background
+   (neocom_light_background_setting, on by default), not in focus - natively colour 0.04, saturation 0.85 (native-eve-menu-14555) */
+.eve-menu, .eve-menu-sub { background: var(--win-bg-light, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop-light, blur(6px)); }
 .eve-menu { overflow: hidden; width: 220px; } /* PanelEveMenu: default_clipChildren True, the desktop height (SetPanelHeight) - it clips, no scroll */
 /* PanelEveMenu.main: the footer commands follow the groups directly; BTNTYPE_SPACER is a 30 px TOTOP container (after Omega Subscription). */
 .eve-menu-spacer { height: 30px; }
@@ -193,24 +196,26 @@ button { font: inherit; color: inherit; }
   background: rgba(0, 0, 0, 0.1) padding-box; border: 1px solid rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.75); font: inherit; outline: none; }
 .eve-menu-search::placeholder { color: rgba(255, 255, 255, 0.3); } /* natively the hint label draws at opacity 0.3 (native-eve-menu-14553b) */
 .eve-menu-main[hidden], .eve-menu-functions[hidden] { display: none; }
-.eve-menu-entry.selected { background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; color: #fff; }
+.eve-menu-entry.selected { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat; color: #fff; }
 .eve-menu-sub { padding: 0; }
 /* PanelGroup (a group's commands): 220 wide (SetPanelWidth's least - the widest row needs 207), at the EVE menu's right and the group entry's top, no padding */
 .eve-menu-sub:not(.nc-chat-panel) { width: 220px; }
 .nc-chat-panel { width: min(220px, 100vw); max-height: 100vh; overflow: auto; }
 .eve-menu-entry { position: relative; display: flex; align-items: center; width: 100%; height: 48px; padding: 0 28px 0 8px; gap: 12px;
-  background: none; border: none; color: #9aa0a6; font-size: 13px; text-align: left; cursor: pointer; }
+  background: none; border: none; color: #d9d9d9; font-size: 13px; text-align: left; cursor: pointer; }
+/* PanelEntryBase: the label TUNGSTEN_GREY, white under the mouse; its ListEntryUnderlay (bgParent main, padBottom 1) a
+   THEME_FOCUSDARK fill at 0 idle, 0.2 hovered, 0.4 selected (native-eve-menu-14555) */
 .eve-menu-entry img { width: 32px; height: 32px; mix-blend-mode: plus-lighter; }
 .eve-menu-entry.nc-chat-channel { height: 28px; min-height: 0; }
 .eve-menu-entry.nc-chat-channel img { width: 16px; height: 16px; flex: none; }
 .eve-menu-entry.nc-chat-channel > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eve-menu-entry:hover:not(:disabled) { background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; color: #fff; }
+.eve-menu-entry:hover:not(:disabled) { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; color: #fff; }
 .eve-menu-entry.group::after { content: "\203A"; position: absolute; right: 16px; color: #9aa0a6; }
 .eve-menu-entry:disabled { opacity: 0.4; cursor: default; }
 .eve-menu-entry::before { content: ""; position: absolute; inset: 0; background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; opacity: 0; pointer-events: none; }
 .eve-menu-entry.nc-pe-blink::before { animation: nc-pe-blink 1s ease-in-out; }
 .eve-menu-entry.nc-pe-new { background: linear-gradient(rgba(159, 88, 58, 0.4), rgba(159, 88, 58, 0.4)) top / 100% calc(100% - 1px) no-repeat; }
-.eve-menu-entry.nc-pe-new:hover:not(:disabled) { background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat, linear-gradient(rgba(159, 88, 58, 0.4), rgba(159, 88, 58, 0.4)) top / 100% calc(100% - 1px) no-repeat; }
+.eve-menu-entry.nc-pe-new:hover:not(:disabled) { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat, linear-gradient(rgba(159, 88, 58, 0.4), rgba(159, 88, 58, 0.4)) top / 100% calc(100% - 1px) no-repeat; }
 @keyframes nc-pe-blink { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
 /* ButtonIndicator: a 2 px Line at the button's right edge, centred; HighlightState.open 8 high in SILVER_GREY (0.69),
    active 16 high in THEME_ACCENT; height over 0.2 s, colour and opacity over 0.3 s (the live client, gridcheck g252) */

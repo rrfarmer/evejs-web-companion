@@ -142,6 +142,34 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     geometry = dict(panel=safe(lambda: list(panel.GetAbsolute())), clip=safe(lambda: panel.clipChildren), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]),
                     neocom=safe(lambda: list(neocom.neocomContainer.GetAbsolute())), main=safe(lambda: list(panel.main.GetAbsolute())),
                     mainContentHeight=safe(lambda: sum(c.height for c in panel.main.children)), width=safe(lambda: panel.width), left=safe(lambda: panel.left), top=safe(lambda: panel.top), height=safe(lambda: panel.height), requiredWidths=safe(lambda: [[text(getattr(getattr(c, 'label', None), 'text', None)), c.GetRequiredWidth()] for c in panel.main.children if hasattr(c, 'GetRequiredWidth')]), firstEntry=safe(lambda: list(panel.main.children[0].GetAbsolute())), fieldAbs=safe(lambda: list(panel.search_edit.GetAbsolute())), field=tree(getattr(panel, 'search_edit', None)))
+    def look(o):
+        if o is None:
+            return None
+        d = dict(cls=type(o).__name__)
+        for n in ('opacity', 'effectOpacity', 'saturation', 'glowBrightness', 'isLightBackground', 'isInFocus', 'padBottom', 'spriteEffect', 'blendMode'):
+            if hasattr(o, n):
+                d[n] = safe(lambda: getattr(o, n))
+        if hasattr(o, 'GetRGBA'):
+            d['rgba'] = safe(lambda: [round(x, 4) for x in o.GetRGBA()])
+        d['abs'] = safe(lambda: list(o.GetAbsolute()))
+        return d
+    rows0 = list(getattr(getattr(panel, 'main', None), 'children', None) or [])
+    row = rows0[0] if rows0 else None
+    und = getattr(row, 'underlay', None)
+    lbl0 = getattr(row, 'label', None)
+    ico0 = getattr(row, 'icon', None)
+    looks = dict(panelUnderlay=look(getattr(panel, '_blurred_underlay', None)), panelBackground=[look(b) for b in (getattr(panel, 'background', None) or [])],
+                 lightSetting=safe(lambda: __import__('eve.client.script.ui.shared.neocom.neocom.neocomSettings', fromlist=['x']).neocom_light_background_setting.get()),
+                 idle=dict(underlay=look(und), label=look(lbl0), icon=look(ico0)))
+    safe(lambda: und.set_hovered(True, animate=False))
+    safe(lambda: lbl0.SetRGBA(*__import__('eve.client.script.ui.eveColor', fromlist=['x']).WHITE))
+    looks['hovered'] = dict(underlay=look(und))
+    safe(lambda: und.set_hovered(False, animate=False))
+    safe(lambda: und.select(animate=False))
+    looks['selected'] = dict(underlay=look(und))
+    safe(lambda: und.deselect(animate=False))
+    looks['tungsten'] = safe(lambda: list(__import__('eve.client.script.ui.eveColor', fromlist=['x']).TUNGSTEN_GREY))
+    looks['focusDark'] = safe(lambda: list(__import__('eve.client.script.ui.eveThemeColor', fromlist=['x']).THEME_FOCUSDARK))
     drawn = []
     for e in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         lbl = getattr(e, 'label', None)
@@ -214,6 +242,6 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
