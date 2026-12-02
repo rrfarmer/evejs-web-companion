@@ -2462,17 +2462,24 @@
     if (tab === "fitting") {
       const scale = Math.min(1, Math.max(0.75, innerWidth / 1400));
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, Math.round(640 * scale) + 8 + 280), h: Math.min(H - 16, 676) };
+      const w = Math.min(W - NEOCOM_W - 16, Math.round(640 * scale) + 8 + 280), h = Math.min(H - 16, 676);
+      // where the client first puts it (Window.GetDefaultSizeAndPosition: the base default width 256 and its fixed height 676,
+      // centred - natively 1152, 382 on 2560 x 1440, then 1392 wide; docked-window-first-place.py, 14543), within the desktop
+      return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 676) / 2), H - h)), w, h };
     }
     // the market (marketbase.RegionalMarket: default 900 x 768, at least 650 x 435), within the desktop
     if (tab === "market") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.max(Math.min(650, W - NEOCOM_W - 16), Math.min(W - NEOCOM_W - 16, 900)), h: Math.max(Math.min(435, H - 16), Math.min(H - 16, 768)) };
+      const w = Math.max(Math.min(650, W - NEOCOM_W - 16), Math.min(W - NEOCOM_W - 16, 900)), h = Math.max(Math.min(435, H - 16), Math.min(H - 16, 768));
+      // centred by its default 900 x 768 (natively 830, 336 on 2560 x 1440; docked-window-first-place.py, 14543)
+      return { x: Math.max(0, Math.min(Math.floor((W - 900) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 768) / 2), H - h)), w, h };
     }
     // the contracts window (contractsWnd.ContractsWindow: 630 x 500, SetMinSize 700 x 560), within the desktop
     if (tab === "contracts") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 700), h: Math.min(H - 16, 560) };
+      const w = Math.min(W - NEOCOM_W - 16, 700), h = Math.min(H - 16, 560);
+      // centred by its default 630 x 500, then at its least 700 x 560 (natively 965, 470 on 2560 x 1440; docked-window-first-place.py, 14543)
+      return { x: Math.max(0, Math.min(Math.floor((W - 630) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 500) / 2), H - h)), w, h };
     }
     // the inventory (invWindow.InventoryPrimary: default 600 x 450, default_left 80, default_top '__center__'), with no
     // registered place: 80 from the left, centred by its 450 - natively 80, 495 on 2560 x 1440 (docked-window-first-place.py, 14542)
@@ -2495,7 +2502,9 @@
     // the probe scanner (probeScannerWindow.ProbeScannerWindow: 400 x 400), within the desktop
     if (tab === "scanner") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 400), h: Math.min(H - 16, 400) };
+      const w = Math.min(W - NEOCOM_W - 16, 400), h = Math.min(H - 16, 400);
+      // centred by its default 400 x 400 (natively 1080, 520 on 2560 x 1440; docked-window-first-place.py, 14543)
+      return { x: Math.max(0, Math.min(Math.floor((W - 400) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 400) / 2), H - h)), w, h };
     }
     // the corporation window (corporationWindow.CorporationWindow: 800 x 832, at least 700 x 832), within the desktop
     if (tab === "corporation") {
