@@ -17,13 +17,14 @@ import { assertFleetDroneDeparture, fleetDronesInSpace, recallFleetDrones } from
 import type { BeltDroneRecovery } from "./droneBayOverflow.ts";
 import { FleetObservationUnavailable, fleetReadFailed } from "./stopSignal.ts";
 import { decodeModuleObservation } from "../shared/moduleObservation.ts";
+import { checkModuleShutdown, requestModuleShutdown, type ModuleShutdowns } from "./moduleShutdown.ts";
 
 export type FleetSettlementOptions = {
   expectedDrones?: readonly number[];
   report?: (message: string) => void;
   parkAfterRecallFailure?: () => Promise<void>;
   verifyRetainedModules?: () => Promise<void>;
-  attemptedShutdowns?: Set<number>;
+  attemptedShutdowns?: ModuleShutdowns;
   beltRecovery?: BeltDroneRecovery;
 };
 
@@ -42,7 +43,8 @@ export async function nativeQuiescence(
   session: PilotSession,
   member: Member,
   current: () => void,
-  attemptedShutdowns?: Set<number>,
+  attemptedShutdowns?: ModuleShutdowns,
+  scope?: { systemID: number; managedModules?: ReadonlySet<number> },
 ) {
   const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
   current();
@@ -91,24 +93,41 @@ export async function nativeQuiescence(
     };
     let active = await effects(),
       refusal = "";
-    if (active.length === 1 && attemptedShutdowns && !attemptedShutdowns.has(moduleID)) {
-      const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
-      current();
-      if (
-        !flight.inSpace ||
-        flight.docked ||
-        flight.shipID !== member.shipID ||
-        (flight.transition && flight.transition.phase !== "ready")
-      )
-        throw Error("The original ship's flight changed before module shutdown.");
-      attemptedShutdowns.add(moduleID);
-      try {
-        await session.flow.flying.switchModuleOff(moduleID, { typeID });
-      } catch (error) {
-        current();
-        refusal = " Shutdown response: " + (error instanceof Error ? error.message : String(error));
+    if (attemptedShutdowns && !active.length) attemptedShutdowns.delete(moduleID);
+    if (attemptedShutdowns && active.length) {
+      const managed = scope?.managedModules?.has(moduleID);
+      const attempt = attemptedShutdowns.get(moduleID);
+      if (active.length === 1 || managed || attempt) {
+        const duration = Math.max(0, ...active.map((effect) => effect.durationMs));
+        checkModuleShutdown(attemptedShutdowns, moduleID, Date.now());
+        const canSend = !managed && active.length === 1;
+        // Check the held location before attempting a write, outside the uncertain-write fence.
+        if (canSend && (!attempt || (attempt.retryAt !== null && Date.now() >= attempt.retryAt))) {
+          const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
+          current();
+          if (flight.shipID !== null && flight.shipID !== member.shipID)
+            throw Error("The original ship's flight changed before module shutdown.");
+          if (
+            !flight.inSpace ||
+            flight.docked ||
+            flight.shipID === null ||
+            (scope && flight.solarSystemID !== scope.systemID) ||
+            (flight.transition && flight.transition.phase !== "ready")
+          )
+            throw new FleetObservationUnavailable("The original ship's flight changed before module shutdown.");
+          const failure = await requestModuleShutdown(
+            attemptedShutdowns,
+            moduleID,
+            duration,
+            Date.now,
+            current,
+            () => session.flow.flying.switchModuleOff(moduleID, { typeID }),
+          );
+          if (failure) refusal = " Shutdown response: " + failure;
+          active = await effects();
+          if (!active.length) attemptedShutdowns.delete(moduleID);
+        } else await requestModuleShutdown(attemptedShutdowns, moduleID, duration, Date.now, current);
       }
-      active = await effects();
     }
     if (active.length)
       throw Object.assign(
@@ -242,6 +261,13 @@ export async function settleFleetMember(
     const space = decodeSpaceSnapshot((await getSpaceSnapshot(options).catch(fleetReadFailed)).space);
     current();
     if (
+      (space.shipID !== null && space.shipID !== member.shipID) ||
+      (space.ship &&
+        (space.ship.itemID !== member.shipID ||
+          (space.ship.characterID != null && space.ship.characterID !== run.characterID)))
+    )
+      throw Error("Native module shutdown is unknown; settlement is required.");
+    if (
       attemptedShutdowns &&
       (space.stateValid === false ||
         !space.inSpace ||
@@ -250,18 +276,34 @@ export async function settleFleetMember(
         !space.ship)
     )
       throw new FleetObservationUnavailable("The held ship's module state is temporarily unreadable.");
-    if (
-      space.stateValid === false ||
-      space.shipID !== member.shipID ||
-      space.ship?.itemID !== member.shipID ||
-      (space.ship.characterID != null && space.ship.characterID !== run.characterID) ||
-      (attemptedShutdowns && space.solarSystemID !== flight.solarSystemID)
-    )
+    if (space.stateValid === false || space.shipID === null || !space.ship)
       throw Error("Native module shutdown is unknown; settlement is required.");
+    if (attemptedShutdowns && space.solarSystemID !== flight.solarSystemID)
+      throw new FleetObservationUnavailable("The held ship changed system during settlement.");
     const active = space.ship.activeModuleIDs;
     // A projected active list can lag the exact effects after a cycle ends.
     if (!active || (attemptedShutdowns && (active.length || attemptedShutdowns.size)))
-      await nativeQuiescence(run, session, member, current, attemptedShutdowns).catch(fleetReadFailed);
+      await nativeQuiescence(
+        run,
+        session,
+        member,
+        current,
+        attemptedShutdowns,
+        attemptedShutdowns && space.solarSystemID !== null
+          ? {
+              systemID: space.solarSystemID,
+              managedModules: member.role === "COMMAND"
+                ? new Set([
+                    setup.command?.moduleID,
+                    setup.command?.core?.moduleID,
+                    setup.command?.compressor?.moduleID,
+                    setup.command?.tractor?.moduleID,
+                    ...(setup.command?.bursts?.map(({ moduleID }) => moduleID) ?? []),
+                  ].filter(positive))
+                : undefined,
+            }
+          : undefined,
+      ).catch(fleetReadFailed);
     else if (active.length)
       throw Error("Native module shutdown is unknown; settlement is required.");
   } else if (!flight.docked || (flight.stationID ?? flight.structureID) === null)

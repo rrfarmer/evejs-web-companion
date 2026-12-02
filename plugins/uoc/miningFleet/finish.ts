@@ -19,6 +19,7 @@ import { HAULER_OWN_DEPOSIT_PREFIX, createNativeHauler } from "./nativeHauler.ts
 import { createRawMembers } from "./memberLoops.ts";
 import { fleetHaulDocumentKey, type FleetSetup } from "./runtime.ts";
 import { nativeQuiescence, settleFleetMember, type InactiveProof } from "./settle.ts";
+import type { ModuleShutdowns } from "./moduleShutdown.ts";
 import { iceCycleTiming, observedOreCycleSettled } from "./miningCycle.ts";
 import { validSavedSiteClassification } from "./siteSelection.ts";
 import { targetKey } from "./targetBoard.ts";
@@ -665,7 +666,7 @@ export function createFleetFinishRun(deps: FleetFinishDependencies): BackendRun 
     const producer =
       member.role === "MINER" ||
       (member.role === "COMMAND" && setup.supportPolicy?.selfMining === true);
-    const attemptedShutdowns = new Set<number>();
+    const attemptedShutdowns: ModuleShutdowns = new Map();
     group.busy.add(run.characterID);
     let active = true,
       ended = false,

@@ -33,6 +33,13 @@ import { createRawTypeFacts } from "./typeFacts.ts";
 import { claimedBeltRocks } from "./beltRocks.ts";
 import { readMiningReadiness, type MiningReadiness } from "./nativeBelt.ts";
 import { isDefiniteWarpRefusal, reconcileDefiniteLockRefusal } from "./lockRefusal.ts";
+import {
+  checkModuleShutdown,
+  moduleShutdownBudget,
+  moduleShutdownTimeout,
+  requestModuleShutdown,
+  type ModuleShutdowns,
+} from "./moduleShutdown.ts";
 import type { FleetSetup, MiningCycle } from "./runtime.ts";
 import type { Claim, Target, SynchronousStore } from "./targetBoard.ts";
 import { createMinerDroneFlight } from "./minerDrones.ts";
@@ -537,8 +544,8 @@ export async function createFleetMiningCycle(
     lastEmptySample = -1;
   let timingOreBaseline: number | undefined;
   const activating = new Map<number, string>(),
-    shuttingDown = new Set<number>();
-  const selfUnloadingMiner = setup.haulMode === "SELF_UNLOAD" && member.role === "MINER";
+    shuttingDown: ModuleShutdowns = new Map();
+  const selfUnloading = setup.haulMode === "SELF_UNLOAD";
   const lockRequests = new Map<number, number>(),
     refusedModules = new Map<number, number>(),
     refusedTargets = new Map<number, number>();
@@ -613,7 +620,7 @@ export async function createFleetMiningCycle(
         );
       if (
         !state.activeTargets.length &&
-        (!selfUnloadingMiner || state.effects.every((effect) => effect.effectID === 16))
+        (!selfUnloading || state.effects.every((effect) => effect.effectID === 16))
       )
         shuttingDown.delete(laser.itemID);
       const prior = activating.get(laser.itemID);
@@ -628,28 +635,20 @@ export async function createFleetMiningCycle(
       longest = 0;
     for (const { laser, state } of observed) {
       if (!state || activating.has(laser.itemID)) {
+        checkModuleShutdown(shuttingDown, laser.itemID, approachNow());
         inactive = false;
         continue;
       }
-      if (!state.activeTargets.length) continue;
+      const active = selfUnloading
+        ? state.effects.filter((effect) => effect.effectID !== 16)
+        : state.activeTargets;
+      if (!active.length) continue;
       inactive = false;
-      longest = Math.max(longest, ...state.activeTargets.map((e) => e.durationMs));
-      if (shuttingDown.has(laser.itemID) || (refusedModules.get(laser.itemID) ?? 0) > approachNow())
-        continue;
-      current();
-      shuttingDown.add(laser.itemID);
-      try {
-        await f.bridgeDo("dogmaIM", "Deactivate", [laser.itemID, ""]);
-        current();
-      } catch (error) {
-        current();
-        // A lost reply is reconciled by subsequent effects; a definite rejection
-        // can be reconsidered when the exact module is read again.
-        if (refusal(error)) {
-          shuttingDown.delete(laser.itemID);
-          refusedModules.set(laser.itemID, approachNow() + 5000);
-        }
-      }
+      const duration = Math.max(0, ...active.map((effect) => effect.durationMs));
+      longest = Math.max(longest, duration);
+      await requestModuleShutdown(shuttingDown, laser.itemID, duration, approachNow, current, () =>
+        f.bridgeDo("dogmaIM", "Deactivate", [laser.itemID, ""]),
+      );
     }
     return { inactive, longest };
   }
@@ -694,9 +693,12 @@ export async function createFleetMiningCycle(
     const now = approachNow();
     const idle = observed.flatMap(({ laser, state }) => {
       const range = state?.attributes?.[54];
+      checkModuleShutdown(shuttingDown, laser.itemID, now);
       if (
         !state?.online ||
         state.activeTargets.length ||
+        shuttingDown.has(laser.itemID) ||
+        (selfUnloading && state.effects.some((effect) => effect.effectID !== 16)) ||
         activating.has(laser.itemID) ||
         (refusedModules.get(laser.itemID) ?? 0) > now ||
         typeof range !== "number" ||
@@ -781,9 +783,9 @@ export async function createFleetMiningCycle(
           current();
           if (refusal(error)) {
             lockRequests.delete(id);
-            // AddTarget's TARGET_NOT_FOUND can precede the ballpark removal.
-            // Bypass that stale ball until its removal is visible on the held grid.
-            refusedTargets.set(id, targetGoneRefusal(error) ? Infinity : now + 5000);
+            // TargetingAttemptCancelled may precede ballpark removal or reflect a temporary
+            // visibility failure. A fresh grid still determines whether the rock is gone.
+            refusedTargets.set(id, approachNow() + 5000);
           } else
             injected?.reportDrones?.(
               "Checking target lock",
@@ -1174,7 +1176,7 @@ export async function createFleetMiningCycle(
         belt && member.role === "MINER" && setup.haulMode !== "SELF_UNLOAD";
       const threat = droneFlight?.observeThreat(space) ?? null;
       const priorRock =
-        family === "ore" && droneRock && refusedTargets.get(droneRock.itemID) !== Infinity
+        family === "ore" && droneRock && (refusedTargets.get(droneRock.itemID) ?? 0) <= approachNow()
           ? (space.entities.find(
               (r) => r.itemID === droneRock?.itemID && r.typeID === droneRock.typeID,
             ) ?? null)
@@ -1222,8 +1224,9 @@ export async function createFleetMiningCycle(
         return "blocked" as const;
       }
       const onGrid = beltRocks ?? (await rocksAt(space).catch(observationUnavailable));
+      const now = approachNow();
       const rocks = onGrid.filter((r) =>
-        belt ? refusedTargets.get(r.itemID) !== Infinity : !state.retired.includes(r.itemID),
+        belt ? (refusedTargets.get(r.itemID) ?? 0) <= now : !state.retired.includes(r.itemID),
       );
       const holdTypes = currentHold.rows.map((r) => r.typeID);
       const rockTypes = rocks.map((r) => r.miningYieldTypeID ?? r.typeID).filter(valid);
@@ -1837,12 +1840,14 @@ export async function createFleetMiningCycle(
       if (state.pending) throw Error("Fleet mining mutation requires reconciliation before Stop.");
       if (!setup.site) {
         const first = await suspendBeltModules(true),
-          until = approachNow() + Math.min(305000, Math.max(10000, first.longest) + 30000);
+          until = approachNow() + moduleShutdownBudget(first.longest);
         for (let ready = first.inactive; !ready;) {
-          if (approachNow() >= until)
+          if (approachNow() >= until) {
+            if (selfUnloading) throw moduleShutdownTimeout();
             throw Object.assign(Error("Mining modules have not confirmed native shutdown."), {
               code: "MCC_MODULE_SHUTDOWN_PENDING",
             });
+          }
           await wait(1500);
           current();
           ready = (await suspendBeltModules()).inactive;

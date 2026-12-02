@@ -65,6 +65,7 @@ import {
   recallFleetDrones,
 } from "./droneRecall.ts";
 import type { FleetSettlementOptions } from "./settle.ts";
+import type { ModuleShutdowns } from "./moduleShutdown.ts";
 import { parkNearest, parkWithPolicy } from "../shared/parking.ts";
 import {
   createTargetBoard,
@@ -401,7 +402,7 @@ export type CommandSupportView = {
 export interface MiningCycle {
   droneIDs?(): readonly number[];
   /** Outstanding native shutdowns shared with physical settlement. */
-  readonly moduleShutdowns?: Set<number>;
+  readonly moduleShutdowns?: ModuleShutdowns;
   getFreightStatus?(): FreightStatus | null;
   tick: RawMinerNative["mineCycle"];
   stop(): Promise<void>;
@@ -2100,8 +2101,7 @@ function makeGroup(
       expectedDrones: [
         ...new Set([...(e.cycle?.droneIDs?.() ?? []), ...(e.defender?.droneIDs?.() ?? [])]),
       ],
-      attemptedShutdowns:
-        e.selfUnload && e.member.role === "MINER" ? e.cycle?.moduleShutdowns : undefined,
+      attemptedShutdowns: e.selfUnload ? e.cycle?.moduleShutdowns : undefined,
       beltRecovery: beltRelocation?.oldBeltID
         ? {
             characterID: e.member.characterID,
@@ -3869,7 +3869,6 @@ function makeGroup(
         }
         const queuedDefenderCall = e.member.role === "DEFENDER" && bridgeCallQueueTimeout(error);
         const pendingSelfUnloadShutdown =
-          e.member.role === "MINER" &&
           e.selfUnload &&
           (error as { code?: string } | null)?.code === "MCC_MODULE_SHUTDOWN_PENDING";
         if (queuedDefenderCall || pendingSelfUnloadShutdown)
@@ -3882,6 +3881,8 @@ function makeGroup(
             error = ownerError;
           }
           if (error instanceof FleetObservationUnavailable) {
+            if (!stopping && e.selfUnload && e.member.role === "COMMAND")
+              e.commandMineTurn = true;
             const failures = Math.min((e.observationFailures ?? 0) + 1, 5);
             const seconds = Math.min(30, 3 * 2 ** (failures - 1));
             e.observationFailures = failures;

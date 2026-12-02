@@ -1382,6 +1382,7 @@ async function repeatingBelt(
     dronesEnabled = true,
     sceneEffects = false,
     projectActiveModules = true,
+    role = "MINER",
   }: {
     rockIDs?: number[];
     droneTypes?: number[];
@@ -1399,6 +1400,7 @@ async function repeatingBelt(
     dronesEnabled?: boolean;
     sceneEffects?: boolean;
     projectActiveModules?: boolean;
+    role?: "MINER" | "COMMAND";
   } = {},
 ) {
   const shipID = characterID + 10;
@@ -1406,7 +1408,9 @@ async function repeatingBelt(
     rocks = new Set(rockIDs),
     active = new Map<number, number>();
   const locked = new Set<number>(),
-    writes: { method: string; args: number[] }[] = [];
+    writes: { method: string; args: number[] }[] = [],
+    lingeringEffects = new Set<number>(),
+    shutdownErrors: unknown[] = [];
   const bay = new Map(
     droneTypes.map((typeID) => [typeID + 600, { itemID: typeID + 600, typeID, quantity: 1 }]),
   );
@@ -1430,6 +1434,7 @@ async function repeatingBelt(
     waits = 0;
   let delayReturn = false,
     refuseEngage = false,
+    finishOnWait = true,
     cancelledLock: number | null = null,
     docked = false,
     rockOffset = 0,
@@ -1559,7 +1564,7 @@ async function repeatingBelt(
             solarSystemID: 300,
             ship: {
               ...ship,
-              ...(projectActiveModules ? { activeModuleIDs: [...active.keys()] } : {}),
+              ...(projectActiveModules ? { activeModuleIDs: [...active.keys(), ...lingeringEffects] } : {}),
               ...(sceneEffects
                 ? {
                     activeModuleTargets: [...active],
@@ -1712,6 +1717,7 @@ async function repeatingBelt(
     },
     async switchModuleOff(id: number) {
       writes.push({ method: "Deactivate", args: [id] });
+      if (shutdownErrors.length) throw shutdownErrors.shift();
     },
     readFit: async () => true,
     resolveDroneControlRange: async () => 10000,
@@ -1788,7 +1794,9 @@ async function repeatingBelt(
         ]),
         activeEffects: dict([
           [16, effect(16, null, -1)],
-          ...(active.has(id) ? [[67, effect(67, active.get(id)!, 60000)]] : []),
+          ...(active.has(id) || lingeringEffects.has(id)
+            ? [[67, effect(67, active.get(id) ?? null, 60000)]]
+            : []),
         ]),
         time,
         wallclockTime: time,
@@ -1832,7 +1840,10 @@ async function repeatingBelt(
         active.set(args[0], args[2]);
         return null;
       }
-      if (method === "Deactivate") return null;
+      if (method === "Deactivate") {
+        if (shutdownErrors.length) throw shutdownErrors.shift();
+        return null;
+      }
       if (method === "Jettison") {
         assert.equal(active.size, lasers.length);
         assert.deepEqual(args, [[oreItemID]]);
@@ -1940,7 +1951,8 @@ async function repeatingBelt(
             oreLogistics: { version: 1, remoteCompression: false, compressedJettisonFraction: 0.5 },
           }
         : {}),
-      members: [{ characterID, shipID, role: "MINER" }],
+      ...(role === "COMMAND" ? { supportPolicy: { selfMining: true } } : {}),
+      members: [{ characterID, shipID, role }],
     },
     fetch: fetcher,
   };
@@ -1963,8 +1975,9 @@ async function repeatingBelt(
         wait: async (ms) => {
           waits++;
           clock += ms;
-          for (const w of writes.filter((w) => w.method === "Deactivate"))
-            active.delete(w.args[0]!);
+          if (finishOnWait)
+            for (const w of writes.filter((w) => w.method === "Deactivate"))
+              active.delete(w.args[0]!);
         },
       },
     );
@@ -1976,6 +1989,7 @@ async function repeatingBelt(
       return controller;
     },
     active,
+    lingeringEffects,
     locked,
     rocks,
     writes,
@@ -1984,9 +1998,11 @@ async function repeatingBelt(
     reports,
     requests,
     delivered,
-    cancelLock: (id: number) => {
+    cancelLock: (id: number | null) => {
       cancelledLock = id;
     },
+    shutdownError: (error: unknown) => shutdownErrors.push(error),
+    holdActiveCycles: () => { finishOnWait = false; },
     advanceClock: (ms: number) => {
       clock += ms;
     },
@@ -2223,11 +2239,10 @@ test("running laser effects on the held grid replace Dogma reads while an idle l
   );
   assert.equal(x.active.size, 2);
 });
-test("a cancelled belt lock selects another asteroid while the vanished one is still projected", async () => {
+test("a cancelled belt lock selects another asteroid during the cooldown", async () => {
   const x = await repeatingBelt(1, { dronesEnabled: false });
   x.cancelLock(777);
   assert.equal(await x.tick(), "blocked");
-  x.advanceClock(6000);
   await x.tick();
   await x.tick();
   assert.deepEqual(
@@ -2237,13 +2252,63 @@ test("a cancelled belt lock selects another asteroid while the vanished one is s
   assert.deepEqual([...x.active], [[55, 778]]);
 });
 
+test("a cancelled lock on the last visible asteroid can recover without a new grid", async () => {
+  const x = await repeatingBelt(1, { rockIDs: [777], haulMode: "SELF_UNLOAD", dronesEnabled: false });
+  x.cancelLock(777);
+  assert.equal(await x.tick(), "blocked");
+  x.cancelLock(null);
+  assert.equal(await x.tick(), "blocked");
+  assert.equal(x.writes.filter(({ method }) => method === "AddTarget").length, 1);
+  x.advanceClock(5000);
+  await x.tick();
+  await x.tick();
+  assert.deepEqual(x.writes.filter(({ method }) => method === "AddTarget").map(({ args }) => args), [
+    [777], [777],
+  ]);
+  assert.deepEqual([...x.active], [[55, 777]]);
+});
+
+test("a targetless shutdown effect prevents reactivation until the exact effect ends", async () => {
+  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
+  x.active.set(55, 777);
+  x.ore(9000);
+  assert.equal(await x.tick(), "blocked");
+  x.active.clear();
+  x.lingeringEffects.add(55);
+  x.ore(0);
+  await x.tick();
+  assert.deepEqual(x.writes.map(({ method }) => method), ["Deactivate"]);
+  x.lingeringEffects.clear();
+  await x.tick();
+  await x.tick();
+  x.ore(9000);
+  assert.equal(await x.tick(), "blocked");
+  assert.equal(x.writes.filter(({ method }) => method === "Deactivate").length, 2);
+});
+
+test("an ambiguous Deactivate expires in the belt pass and in Stop without a second write", async () => {
+  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
+  x.active.set(55, 777);
+  x.ore(9000);
+  x.holdActiveCycles();
+  x.shutdownError(Object.assign(Error("Response lost"), { status: 502 }));
+  assert.equal(await x.tick(), "blocked");
+  x.advanceClock(89000);
+  assert.equal(await x.tick(), "blocked");
+  await assert.rejects(x.cycle.stop(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
+  await assert.rejects(x.tick(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
+  assert.deepEqual(x.writes.map(({ method }) => method), ["Deactivate"]);
+  x.active.clear();
+  await x.cycle.stop();
+});
+
 for (const projectActiveModules of [true, false])
   test(
     "self-unload waits for exact module shutdown with " +
       (projectActiveModules ? "a projected active list" : "native ItemGetInfo fallback"),
     async () => {
       const x = await repeatingBelt(1, { projectActiveModules });
-      const attempts = new Set<number>();
+      const attempts = x.cycle.moduleShutdowns!;
       const settle = () =>
         settleFleetMember(x.context, x.session as any, () => {}, { attemptedShutdowns: attempts });
       x.active.set(55, 777);
@@ -2261,9 +2326,49 @@ for (const projectActiveModules of [true, false])
     },
   );
 
+test("settlement retries a definite Deactivate refusal after a fresh exact read and backoff", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", projectActiveModules: false });
+  const settle = () => settleFleetMember(x.context, x.session as any, () => {}, {
+    attemptedShutdowns: x.cycle.moduleShutdowns,
+  });
+  x.active.set(55, 777);
+  x.shutdownError(Object.assign(Error("Native refusal"), { code: "CALL_REFUSED", status: 409 }));
+  await assert.rejects(settle(), /Native refusal/);
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  assert.equal(x.writes.length, 1);
+  const reads = x.requests.filter((key) => key === "module:55").length;
+  t.mock.timers.tick(5000);
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  assert.equal(x.writes.length, 2);
+  assert.ok(x.requests.filter((key) => key === "module:55").length > reads);
+  t.mock.timers.tick(85000);
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
+  x.active.clear();
+  assert.equal((await settle()).modulesInactive, true);
+  assert.equal(x.writes.length, 2);
+});
+
+test("a self-mining Command pilot waits for its support effect without deactivating it from mining settlement", async () => {
+  const x = await repeatingBelt(2, { role: "COMMAND", haulMode: "SELF_UNLOAD" });
+  const settle = () => settleFleetMember({
+    ...x.context,
+    setup: { ...x.context.setup, command: { bursts: [{ moduleID: 56 }] } },
+  }, x.session as any, () => {}, { attemptedShutdowns: x.cycle.moduleShutdowns });
+  x.active.set(55, 777);
+  x.lingeringEffects.add(56);
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  assert.deepEqual(x.writes, [{ method: "Deactivate", args: [55] }]);
+  x.active.clear();
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  assert.equal(x.writes.length, 1);
+  x.lingeringEffects.clear();
+  assert.equal((await settle()).modulesInactive, true);
+});
+
 test("self-unload checks a stale active projection and refuses a different pilot's scene", async () => {
   const x = await repeatingBelt(1);
-  let observedPilot = 1;
+  let observedPilot = 1, observedSystem = 301;
   const settle = () =>
     settleFleetMember(
       {
@@ -2273,14 +2378,18 @@ test("self-unload checks a stale active projection and refuses a different pilot
           const response = await x.context.fetch(input);
           const body = await response.json();
           body.space.ship.characterID = observedPilot;
+          body.space.solarSystemID = observedSystem;
           body.space.ship.activeModuleIDs = [55];
           return Response.json(body);
         },
       },
       x.session as any,
       () => {},
-      { attemptedShutdowns: new Set() },
+      { attemptedShutdowns: new Map() },
     );
+  await assert.rejects(settle(), FleetObservationUnavailable);
+  assert.equal(x.requests.includes("module:55"), false);
+  observedSystem = 300;
   assert.equal((await settle()).modulesInactive, true);
   assert.ok(x.requests.includes("module:55"));
   observedPilot = 2;
@@ -2291,7 +2400,8 @@ test("self-unload checks a stale active projection and refuses a different pilot
   assert.deepEqual(x.writes, []);
 });
 
-test("consecutive self-unloads wait for settlement and resume mining on the same belt", async (t) => {
+for (const projectActiveModules of [true, false])
+test(`consecutive self-unloads settle and resume mining (projected modules: ${projectActiveModules})`, async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
   const operationID = "self-unload-module-retry";
   const pilots = await Promise.all(
@@ -2301,7 +2411,7 @@ test("consecutive self-unloads wait for settlement and resume mining on the same
         operationID,
         haulMode: "SELF_UNLOAD",
         dronesEnabled: false,
-        projectActiveModules: process.env.EVEJS_NATIVE_CLIENT !== "off",
+        projectActiveModules,
       }),
     ),
   );
@@ -2444,6 +2554,15 @@ test("consecutive self-unloads wait for settlement and resume mining on the same
     unitsByType: { "30": 18000 },
     volumeM3: 1800,
   });
+  miner.ore(9000);
+  miner.shutdownError(Object.assign(Error("Response lost"), { status: 502 }));
+  await until(() => count("Deactivate") === 4);
+  miner.advanceClock(90001);
+  await until(() => !!entry.failed);
+  assert.match(entry.failed!, /did not confirm shutdown/);
+  assert.equal(count("Deactivate"), 4);
+  assert.equal(count("Start route"), 2);
+  assert.equal(peer.active.size, 1);
 });
 
 test("self-unload uses the same hold panel to leave at 90 percent of the effective bay", async () => {
