@@ -101,6 +101,7 @@ def measure():
         firstBoard = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(first)))
         blue.synchro.SleepWallclock(15000)
         attempts = []
+        attempts_info = {}
         for attempt in xrange(6):
             b = views.GetView('hangar').shipBehaviour
             before = {}
@@ -119,7 +120,7 @@ def measure():
             t0 = blue.os.GetWallclockTime()
             old = None
             stayed = False
-            for _ in xrange(60):
+            for _ in xrange(120):
                 b = views.GetView('hangar').shipBehaviour
                 if old is None:
                     pd = b.playerDock
@@ -143,6 +144,7 @@ def measure():
                                 continue
                             out['state'] = [str(getattr(m.currentState, 'name', None)) for m in c.stateMachines]
                             out['IsWarping'] = [vec(v.value) for v in c.variables if str(v.name) == 'IsWarping']
+                            out['vars'] = dict((str(v.name), vec(v.value)) for v in c.variables)
                         return out
                     entry['newStd'] = safe(lambda: std(nship))
                     def anim(ship):
@@ -158,6 +160,19 @@ def measure():
                         out['names'] = safe(lambda: len(au.GetAnimationNames()))
                         return out
                     entry['newAnim'] = safe(lambda: anim(nship))
+                    # the one layer read Python has: each mask's layer weight
+                    entry['newWeight'] = safe(lambda: dict((m or 'base', vec(nship.animationUpdater.GetLayerWeight(m or None))) for m in ('', 'TrackMask_Layer1')))
+                    if 'curveSets' not in attempts_info:
+                        def sets(o, depth):
+                            out = []
+                            for cs in (getattr(o, 'curveSets', None) or []):
+                                out.append(dict(owner=str(getattr(o, 'name', ''))[:40], name=str(cs.name), playing=safe(lambda: bool(cs.isPlaying)), ranges=safe(lambda: [(str(r.name), vec(r.startTime), vec(r.endTime)) for r in cs.ranges])))
+                            if depth < 2:
+                                for path in ('children', 'effectChildren'):
+                                    for ch in (getattr(o, path, None) or []):
+                                        out.extend(sets(ch, depth + 1))
+                            return out
+                        attempts_info['curveSets'] = safe(lambda: sets(nship, 0))
                     entry['newDisplay'] = safe(lambda: bool(nship.display))
                     def geo(ship):
                         g = getattr(getattr(ship, 'mesh', None), 'geometry', None)
@@ -253,7 +268,7 @@ def measure():
                     entry['newDockAnim'] = safe(lambda: dockanim(nd))
                     entry['newIsOld'] = nd is oldPD
                 samples.append(entry)
-                blue.synchro.SleepWallclock(500)
+                blue.synchro.SleepWallclock(250)
             def geometry():
                 nd = views.GetView('hangar').shipBehaviour.playerDock
                 exitDist = geo2.Vec3Distance(oldPD.cameraExitPoint, nd.cameraExitPoint)
@@ -264,7 +279,7 @@ def measure():
             attempts.append(dict(newest=newest, stayed=stayed, geometry=safe(geometry), samples=samples))
             if not stayed:
                 break
-        return dict(first=first, firstBoard=firstBoard, attempts=attempts)
+        return dict(first=first, firstBoard=firstBoard, attempts=attempts, info=attempts_info)
     except Exception:
         import traceback
         return {'fixtureError': traceback.format_exc()}
