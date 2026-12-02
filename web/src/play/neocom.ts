@@ -384,6 +384,8 @@ export class Neocom {
   private readonly indicators = new Map<string, HTMLElement>();
   /** The buttons by id, for their blink. */
   private readonly buttons = new Map<string, HTMLElement>();
+  /** The group button (its key) a window's node sits in on the bar, where it is grouped and not a bar button of its own. */
+  private readonly groupOf = new Map<string, string>();
   private readonly walletPopup = new WalletBalancePopup(() => {
     const button = this.buttons.get("wallet");
     return button && button.style.visibility !== "hidden" ? button : this.portrait;
@@ -502,7 +504,9 @@ export class Neocom {
     }
     for (const [id, b] of this.blinks) {
       if (b.left > 0) {
-        const el = this.buttons.get(id) ?? this.root.querySelector<HTMLElement>(".eve");
+        // the node's parent blinks with it (IsBlinking: _IsAnyChildBlinking): a grouped window's group button, else the EVE button
+        const g = this.groupOf.get(id);
+        const el = this.buttons.get(id) ?? (g ? this.buttons.get(g) : undefined) ?? this.root.querySelector<HTMLElement>(".eve");
         // PanelEntryBase.BlinkOnce: the entry's blinkSprite (panelEntryBG in COLORTYPE_UIHILIGHT) 0 -> 1.5 -> 0
         if (!this.buttons.has(id)) for (const m of this.menuEntries) if (m.ids.includes(id) && m.el.isConnected) { m.el.classList.remove("nc-pe-blink"); void m.el.offsetWidth; m.el.classList.add("nc-pe-blink"); }
         if (el) { el.classList.remove("nc-blink"); void el.offsetWidth; el.classList.add("nc-blink"); }
@@ -513,7 +517,22 @@ export class Neocom {
     this.paintIndicators();
     if (![...this.blinks.values()].some((b) => b.left > 0 || now < b.newUntil) && this.pulseTimer) { clearInterval(this.pulseTimer); this.pulseTimer = null; }
   }
+  /** The window ids whose nodes sit under a parent button: a group's grouped windows, the EVE button's EVE menu windows. */
+  private childrenOf(id: string): string[] {
+    if (id === "eveMenu") return [...this.blinks.keys(), ...this.unseen.keys()].filter((c) => !this.buttons.has(c) && !this.groupOf.has(c));
+    return [...this.groupOf].filter(([, g]) => g === id).map(([c]) => c);
+  }
+  /** hasNewActivity: SetHasNewActivityOn sets the parents' too, for the same 8 s. */
+  private hasNew(id: string): boolean {
+    const b = this.blinks.get(id);
+    if (b && Date.now() < b.newUntil) return true;
+    return this.childrenOf(id).some((c) => !this.buttons.has(c) && this.hasNew(c));
+  }
   private important(id: string): boolean {
+    // _UpdateHighlightState: HasAnyChildUnseenItems / IsBlinking (any child) / HasAnyChildNewActivity make a parent important
+    if (id === "eveMenu" || this.groupOf.size && [...this.groupOf.values()].includes(id)) {
+      if (this.childrenOf(id).some((c) => !this.buttons.has(c) && this.important(c))) return true;
+    }
     if (this.unseen.has(id)) return true;
     const b = this.blinks.get(id);
     return !!b && (b.left > 0 || Date.now() < b.newUntil || !!b.hint);
@@ -524,8 +543,7 @@ export class Neocom {
       const state = w === "active" ? "active" : this.important(id) ? "important" : (w ?? "");
       if (ind.dataset.state !== state) ind.dataset.state = state;
       // BaseNeocomButton.UpdateNewActivityState: the newActivityFill at 0.3 while hasNewActivity
-      const b = this.blinks.get(id);
-      this.buttons.get(id)?.classList.toggle("nc-new", !!b && Date.now() < b.newUntil);
+      (id === "eveMenu" ? this.root.querySelector<HTMLElement>(".eve") : this.buttons.get(id))?.classList.toggle("nc-new", this.hasNew(id));
     }
     // the EVE menu's entries (PanelEntryBase.buttonIndicator, CENTERRIGHT): important while their node - or for a group
     // any child (HasAnyChildNewActivity) - blinks; only the nodes GetBtnData finds there (the windows the Neocom has
@@ -1185,6 +1203,8 @@ export class Neocom {
     document.body.appendChild(chatPanel);
     this.menuParts = [menu, sub, chatPanel];
     const eveButton = this.root.querySelector<HTMLElement>(".eve")!;
+    // ButtonEveMenu is a BaseNeocomButton on the EVE menu's root node: its ButtonIndicator, newActivityFill and blink
+    eveButton.append(this.indicator("eveMenu"));
     eveButton.addEventListener("mouseenter", () => { if (menu.hidden) neocomTipOn(eveButton, "eveMenu"); });
     eveButton.addEventListener("mouseleave", neocomTipOff);
     eveButton.addEventListener("mousedown", neocomTipOff);
@@ -1464,6 +1484,7 @@ export class Neocom {
       el.innerHTML = `<img src="${g.icon ?? clientTexture("res:/ui/Texture/WindowIcons/folder.png")}" alt=""><span class="nc-group-abbrev"></span>`;
       tintIcon(el, g.group);
       el.querySelector("span")!.textContent = g.abbrev;
+      el.append(this.indicator(g.group));
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         neocomTipOff();
@@ -1503,8 +1524,10 @@ export class Neocom {
     };
     renderButtons = () => {
       for (const el of mainEls.splice(0)) el.remove();
-      for (const id of mainIDs) this.buttons.delete(id);
+      for (const id of mainIDs) { this.buttons.delete(id); this.indicators.delete(id); }
       mainIDs.clear();
+      this.groupOf.clear();
+      for (const item of currentButtons()) if (isGroup(item)) for (const c of item.ids) if (!this.groupOf.has(c)) this.groupOf.set(c, item.group);
       groupPanel.hidden = true;
       for (const item of currentButtons()) {
         if (isGroup(item)) {

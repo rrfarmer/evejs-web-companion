@@ -309,8 +309,10 @@ button { font: inherit; color: inherit; }
 @keyframes nc-blink { 0% { filter: brightness(1); } 50% { filter: brightness(2.2) drop-shadow(0 0 4px rgba(243, 144, 88, 0.8)); } 100% { filter: brightness(1); } }
 /* BaseNeocomButton.newActivityFill: a THEME_ALERT Fill behind the icon, padding (1, 1, 0, 0), at 0.3 while the button has
    new activity (SetHasNewActivityOn: 8 s, or until the mouse enters) - faded over 0.6 s (natively 63 x 63 at 0.3) */
-.nc-btn::before { content: ""; position: absolute; inset: 1px 0 0 1px; background: rgb(243, 144, 88); opacity: 0; transition: opacity 0.6s; pointer-events: none; }
-.nc-btn.nc-new::before { opacity: 0.3; }
+.nc-btn::before, .neocom .eve::before { content: ""; position: absolute; inset: 1px 0 0 1px; background: rgb(243, 144, 88); opacity: 0; transition: opacity 0.6s; pointer-events: none; }
+.nc-btn.nc-new::before, .neocom .eve.nc-new::before { opacity: 0.3; }
+/* ButtonEveMenu: the same parts on the EVE menu root's node - lit by its EVE menu windows (HasAnyChildNewActivity) */
+.neocom .eve { position: relative; }
 .nc-btn > img, .nc-btn > .nc-tint { position: relative; }
 .nc-btn { position: relative; width: var(--nc-w); height: var(--nc-w); padding: 0; display: grid; place-items: center; background: transparent; border: none; cursor: pointer; }
 /* BaseNeocomButton: the icon in COLOR_IDLE SILVER_GREY (0.69) at glow 0 idle; under the mouse white with glow GLOW_HOVER 0.4 over
