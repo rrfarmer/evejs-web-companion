@@ -1,9 +1,10 @@
 import { trainingTargets, trainingPlanTargets } from "../shared/trainingTargets.ts";
+import { readRequiredSkills, readTypePrices } from "../shared/pilotTypeData.ts";
 export { trainingTargets } from "../shared/trainingTargets.ts";
 import { randomUUID } from "node:crypto";
 import { fittingItems, fittingRow } from "../shared/savedFitting.ts";
 import type { BackendRun, PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
-import { reconcile, preDispatchRefusal } from "./reconcile.ts";
+import { reconcile, preDispatchRefusal, queueSaveRefused } from "./reconcile.ts";
 import { trainingDocument } from "./hr.ts";
 import {
   cents,
@@ -28,9 +29,13 @@ import {
   clearNativeQueue,
   clearQueueSetup,
   compactTrainingInspection,
+  nativeTrainingQueue,
+  pendingTrainingQueue,
   skillReviewKey,
   skillSheetInspection,
+  trainingQueueAdditions,
   trainingQueueProof,
+  verifyReviewedAdditions,
 } from "./queue.ts";
 
 type Setup = {
@@ -42,8 +47,9 @@ type Setup = {
   fittingID?: number;
   fingerprint?: string;
   skillLevel?: number;
-  skillAction?: "purchase-only" | "queue-only";
+  skillAction?: "purchase-only" | "queue-only" | "purchase-and-queue";
   skillReviewKey?: string;
+  reviewedCorporateCents?: number;
   skillGoals?: { typeID: number; level: number }[];
 };
 type Entry = {
@@ -86,6 +92,7 @@ export function trainingSetup(input: unknown): Setup | null {
           "skillLevel",
           "skillAction",
           "skillReviewKey",
+          "reviewedCorporateCents",
           "skillGoals",
         ].includes(k),
     ) ||
@@ -126,7 +133,7 @@ export function trainingSetup(input: unknown): Setup | null {
     independent &&
     (!positive(input.skillLevel) ||
       input.skillLevel > 5 ||
-      !["purchase-only", "queue-only"].includes(input.skillAction) ||
+      !["purchase-only", "queue-only", "purchase-and-queue"].includes(input.skillAction) ||
       input.fittingID !== undefined ||
       input.fingerprint !== undefined ||
       (input.skillAction === "queue-only" && usesCorporation))
@@ -150,7 +157,20 @@ export function trainingSetup(input: unknown): Setup | null {
   )
     return null;
   try {
-    cents(input.maxSpendISK);
+    const spendingLimit = cents(input.maxSpendISK);
+    if (input.skillAction === "purchase-and-queue") {
+      if (
+        input.skillReviewKey === undefined ||
+        input.skillGoals !== undefined ||
+        !Number.isSafeInteger(input.reviewedCorporateCents) ||
+        input.reviewedCorporateCents < 0 ||
+        input.reviewedCorporateCents > spendingLimit ||
+        (!usesCorporation && input.reviewedCorporateCents !== 0)
+      )
+        return null;
+    } else if (input.reviewedCorporateCents !== undefined) {
+      return null;
+    }
   } catch {
     return null;
   }
@@ -166,6 +186,9 @@ export function trainingSetup(input: unknown): Setup | null {
           skillLevel: input.skillLevel,
           skillAction: input.skillAction,
           ...(input.skillReviewKey === undefined ? {} : { skillReviewKey: input.skillReviewKey }),
+          ...(input.reviewedCorporateCents === undefined
+            ? {}
+            : { reviewedCorporateCents: input.reviewedCorporateCents }),
         }
       : {}),
     ...(input.skillGoals
@@ -541,7 +564,10 @@ export function createTrainingRun(
         );
         const data = (await response.json()) as any;
         if (!response.ok || data?.ok === false) {
-          const error = Error(data?.message || data?.error || `Read failed (${response.status}).`);
+          const error = Object.assign(
+            Error(data?.message || data?.error || `Read failed (${response.status}).`),
+            { status: response.status },
+          );
           if (preDispatchRefusal(response.status, data))
             Object.assign(error, { preDispatch: true });
           if (fundingWrite && fundingNotApplied(response.status, data))
@@ -629,20 +655,19 @@ export function createTrainingRun(
         if (setup.fittingID) await readFit();
       };
       const work = async () => {
-        const hull = await fetchJSON(`/api/client-data/type-prices?typeIDs=${setup.goalTypeID}`);
+        const fit = setup.fittingID ? await readFit() : [setup.goalTypeID];
+        if (fit.length > 50)
+          throw Error("The selected fitting exceeds the supported review size.");
+        const types = await readTypePrices(fetchJSON, fit);
         if (
-          hull.available !== true ||
-          hull.categoryID?.[setup.goalTypeID] !== (setup.skillAction ? 16 : 6) ||
-          hull.published?.[setup.goalTypeID] !== true
+          types.available !== true ||
+          types.categoryID?.[setup.goalTypeID] !== (setup.skillAction ? 16 : 6) ||
+          types.published?.[setup.goalTypeID] !== true
         )
           throw Error("The selected goal type is unavailable or unpublished.");
         let goalTypes = [setup.goalTypeID];
         if (setup.fittingID) {
-          const fit = await readFit();
-          if (fit.length > 50)
-            throw Error("The selected fitting exceeds the supported review size.");
-          const types = await fetchJSON(`/api/client-data/type-prices?typeIDs=${fit.join(",")}`);
-          if (types.available !== true || !object(types.categoryID))
+          if (!object(types.categoryID))
             throw Error("Fitting type categories are unavailable.");
           if (fit.some((id) => !positive(types.categoryID[id])))
             throw Error("Fitting type categories are incomplete.");
@@ -651,17 +676,18 @@ export function createTrainingRun(
           );
         }
         const all = [...new Set([...goalTypes, ...(setup.skillGoals ?? []).map((g) => g.typeID)])],
-          required: Record<string, unknown> = {};
+          required: Record<string, unknown> = {},
+          requirementsRead = new Map<number, Record<number, number>>();
         for (let at = 0; at < all.length; at += 50) {
           const ids = all.slice(at, at + 50),
-            req = await fetchJSON(`/api/client-data/required-skills?typeIDs=${ids.join(",")}`);
+            req = await readRequiredSkills(fetchJSON, ids, requirementsRead);
           if (req.available !== true) throw Error("Required skill data is unavailable.");
           Object.assign(required, req.required);
         }
         if (setup.skillGoals?.length)
           for (let at = 0; at < setup.skillGoals.length; at += 50) {
             const ids = setup.skillGoals.slice(at, at + 50).map((g) => g.typeID),
-              meta = await fetchJSON(`/api/client-data/type-prices?typeIDs=${ids.join(",")}`);
+              meta = await readTypePrices(fetchJSON, ids);
             if (meta.available !== true || ids.some((id) => meta.categoryID?.[id] !== 16))
               throw Error("Reviewed skill-goal types are unavailable.");
           }
@@ -681,7 +707,7 @@ export function createTrainingRun(
         let total = 0;
         if (missing.length) {
           const [prices, lists] = await Promise.all([
-            fetchJSON(`/api/client-data/type-prices?typeIDs=${missing.join(",")}`),
+            readTypePrices(fetchJSON, missing),
             fetchJSON(`/api/types/type-lists?typeIDs=${missing.join(",")}&listIDs=93`),
           ]);
           if (
@@ -705,16 +731,24 @@ export function createTrainingRun(
           if (!Number.isSafeInteger(total) || total > cents(setup.maxSpendISK))
             throw Error("Required books exceed the reviewed spending limit.");
         }
+        const reviewedAdditions =
+          setup.skillAction === "purchase-and-queue" ? trainingQueueAdditions(sheet, targets) : undefined;
         if (setup.skillReviewKey) {
           const corporationID = Number(
             scalar(fields(await call("corpRegistry", "GetCorporation")).corporationID),
           );
           if (
             !positive(corporationID) ||
-            skillReviewKey(corporationID, targets, sheet, total) !== setup.skillReviewKey
+            skillReviewKey(corporationID, targets, sheet, total, reviewedAdditions) !==
+              setup.skillReviewKey
           )
             throw Error("The skill sheet, queue or quote changed; review again.");
         }
+        if (
+          reviewedAdditions &&
+          pendingTrainingQueue(sheet).entries.length + reviewedAdditions.length > sheet.queue.maxEntries
+        )
+          throw Error("The skill queue has insufficient capacity.");
         if (missing.length) {
           let startingBalance = await readTrainingPersonalBalance(call);
           let balance = startingBalance;
@@ -750,6 +784,11 @@ export function createTrainingRun(
             );
           if (prior) startingBalance = prior.transfer.balance;
           const amount = trainingTransferAmount(fundingPolicy, total, startingBalance);
+          if (setup.reviewedCorporateCents !== undefined && setup.reviewedCorporateCents !== amount)
+            throw Error(
+              "The personal and corporate funding amounts changed. Review training again." +
+                (prior ? " " + checkFundingHint : ""),
+            );
           if (funds && (prior || amount > 0)) {
             if (!setup.corporationID)
               throw Error("The training corporation Master Wallet is not configured.");
@@ -772,7 +811,10 @@ export function createTrainingRun(
               prior = { books, total, policy: fundingPolicy, transfer, dispatchStartedAt: null };
               updateFunding(funds, null, prior);
               await verifyFit();
-              if (corporateOnly && (await readTrainingPersonalBalance(call)) !== startingBalance)
+              if (
+                (corporateOnly || setup.reviewedCorporateCents !== undefined) &&
+                (await readTrainingPersonalBalance(call)) !== startingBalance
+              )
                 throw Error(
                   "The trainee's wallet changed before corporate funding. Review the skillbooks again.",
                 );
@@ -858,44 +900,45 @@ export function createTrainingRun(
           });
           return;
         }
-        const covered = new Map(sheet.skills.map((s) => [s.typeID, s.level]));
-        for (const e of sheet.queue.entries) {
-          if (e.toLevel !== (covered.get(e.typeID) ?? 0) + 1)
-            throw Error("Existing queue order is not verifiable.");
-          covered.set(e.typeID, e.toLevel);
-        }
-        const additions = targets.filter((t) => t.toLevel > (covered.get(t.typeID) ?? 0));
-        const merged = [...sheet.queue.entries, ...additions];
+        const additions = reviewedAdditions && !missing.length
+          ? reviewedAdditions
+          : trainingQueueAdditions(sheet, targets);
+        if (reviewedAdditions && missing.length) verifyReviewedAdditions(additions, reviewedAdditions);
+        const pending = pendingTrainingQueue(sheet);
+        const merged = [...pending.entries, ...additions];
         if (merged.length > sheet.queue.maxEntries)
           throw Error("The skill queue has insufficient capacity.");
         let verifiedSheet = sheet;
         if (additions.length) {
           const last = await readSheet();
+          const lastQueue = pendingTrainingQueue(last);
           if (
-            signature(last.queue.entries) !== signature(sheet.queue.entries) ||
+            signature(lastQueue.entries) !== signature(pending.entries) ||
             signature(last.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level }))) !==
               signature(sheet.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level })))
           )
             throw Error("The queue or skills changed before submission.");
+          if (merged.length > last.queue.maxEntries)
+            throw Error("The skill queue has insufficient capacity.");
           await verifyFit();
-          const activate = sheet.queue.entries.length ? sheet.queue.active : true;
+          const activate = lastQueue.entries.length ? lastQueue.active : true;
           phase = "Submitting skill queue";
           try {
             await call(
               "skillHandler",
               "SaveNewQueue",
-              [{ type: "dict", entries: merged.map((e, i) => [i, [e.typeID, e.toLevel]]) }],
+              [nativeTrainingQueue(merged)],
               { activate },
               true,
             );
           } catch (error) {
-            if ((error as any)?.preDispatch) throw error; /* no replay */
+            if (queueSaveRefused(error)) throw error; /* no replay */
           }
           verifiedSheet = await reconcile(
             async () => {
               const after = await readSheet();
-              return signature(after.queue.entries) === signature(merged) &&
-                after.queue.active === activate
+              const queue = pendingTrainingQueue(after);
+              return signature(queue.entries) === signature(merged) && queue.active === activate
                 ? after
                 : null;
             },
@@ -911,7 +954,7 @@ export function createTrainingRun(
           readout: {
             goalTypeID: setup.goalTypeID,
             queueVerified: true,
-            ...trainingQueueProof(verifiedSheet),
+            ...trainingQueueProof({ ...verifiedSheet, queue: pendingTrainingQueue(verifiedSheet) }),
             transferReceipt,
             totalCents: totalCents ?? null,
           } as unknown as JsonValue,
@@ -1045,7 +1088,7 @@ export const trainingInspectRun: BackendRun = {
           throw Error("The selected fitting name is unavailable.");
         try {
           if (types.length > 50) throw Error("Fitting is too large to inspect.");
-          const metadata = await json(`/api/client-data/type-prices?typeIDs=${types.join(",")}`);
+          const metadata = await readTypePrices(json, types);
           if (
             metadata.available !== true ||
             !object(metadata.categoryID) ||
@@ -1057,7 +1100,7 @@ export const trainingInspectRun: BackendRun = {
           const relevant = types.filter(
             (id) => id === fit.goalTypeID || [7, 18, 32].includes(metadata.categoryID[id]),
           );
-          const req = await json(`/api/client-data/required-skills?typeIDs=${relevant.join(",")}`);
+          const req = await readRequiredSkills(json, relevant);
           if (req.available !== true) throw Error("Required skill data is unavailable.");
           const target = trainingTargets(relevant, req.required),
             known = new Set(sheet.skills.map((s) => s.typeID));
@@ -1069,7 +1112,7 @@ export const trainingInspectRun: BackendRun = {
           const bookPricesCents: Record<number, number> = {};
           if (missing.length) {
             const [prices, lists] = await Promise.all([
-              json(`/api/client-data/type-prices?typeIDs=${missing.join(",")}`),
+              readTypePrices(json, missing),
               json(`/api/types/type-lists?typeIDs=${missing.join(",")}&listIDs=93`),
             ]);
             if (

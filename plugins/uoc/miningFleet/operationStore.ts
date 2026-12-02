@@ -352,13 +352,20 @@ export function summarizeFleetRun(
     if (journal.receipt) lastDelivery = Math.max(lastDelivery ?? 0, journal.receipt.completedAt);
   };
   for (const member of record?.members ?? []) {
-    if (member.role !== "HAULER") continue;
     const scope = JSON.stringify([operationID, runID, member.characterID, member.shipID]);
-    const own = storage
-      .document(HAULER_OWN_DEPOSIT_PREFIX + scope)
-      .read() as HaulerOwnJournal | null;
-    if (own) addOwnUnload(own);
-    if (!record?.stopRequested || !record.delivery) continue;
+    if (member.role === "HAULER") {
+      const own = storage
+        .document(HAULER_OWN_DEPOSIT_PREFIX + scope)
+        .read() as HaulerOwnJournal | null;
+      if (own) addOwnUnload(own);
+    }
+    if (
+      !record?.stopRequested ||
+      !record.delivery ||
+      (member.role !== "HAULER" &&
+        !(record.haulMode === "SELF_UNLOAD" && (member.role === "MINER" || member.role === "COMMAND")))
+    )
+      continue;
     const parking = (storage.document("mining-fleet-parking-unload:" + scope).read() ??
       storage
         .document("mining-fleet-finish-parking-unload:" + scope)

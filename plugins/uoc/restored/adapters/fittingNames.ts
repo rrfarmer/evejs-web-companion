@@ -15,13 +15,22 @@ export async function fittingNames(
     names: Record<string, string> = {};
   try {
     for (let at = 0; at < ids.length; at += 100) {
-      const chunk = ids.slice(at, at + 100),
-        meta = await read(`/api/client-data/type-meta?typeIDs=${chunk.join(",")}`, options);
-      if (meta?.available === true)
-        for (const id of chunk) {
-          const g = meta.types?.[id]?.groupID;
-          if (Number.isSafeInteger(g) && g > 0) groups.set(id, g);
-        }
+      const chunk = ids.slice(at, at + 100);
+      const client = await read(`/api/client-data/type-meta?typeIDs=${chunk.join(",")}`, options);
+      // The Dogma fallback serves at most 50 types per request.
+      const parts = client?.available === false
+        ? [chunk.slice(0, 50), chunk.slice(50)].filter((part) => part.length)
+        : [chunk];
+      for (const part of parts) {
+        const meta = client?.available === false
+          ? await read(`/api/client-data/dogma-types?typeIDs=${part.join(",")}`, options).catch(() => client)
+          : client;
+        if (meta?.available === true)
+          for (const id of part) {
+            const g = meta.types?.[id]?.groupID;
+            if (Number.isSafeInteger(g) && g > 0) groups.set(id, g);
+          }
+      }
     }
     const items = [
       ...ids.map((id) => ({ kind: "type", id })),

@@ -2,18 +2,17 @@
   import CenterStatus from "./CenterStatus.svelte";
   import TrainingEstimate from "./TrainingEstimate.svelte";
   import {
-    acquireFactorySkills,
-    applyTrainingQueue,
     clearTrainingQueue,
-    reviewSkillAcquisition,
+    confirmIndependentTraining,
     readTrainingSkillSheet,
     readTrainingProgress,
-    reviewIndependentSkill,
+    reviewIndependentTraining,
     checkPendingFunding,
     type ApiOptions,
   } from "../adapters/training.ts";
   import type { FundingPolicy, TrainingSheet } from "../training/types.ts";
   import type { TrainingWallet } from "../training/settings.ts";
+  import { formatTrainingISK } from "../training/estimate.ts";
   let {
     characterID,
     options,
@@ -30,8 +29,7 @@
     queueChanged: (sheet: TrainingSheet) => void;
   } = $props();
   let result = $state<Awaited<ReturnType<typeof readTrainingSkillSheet>> | null>(null);
-  let reviewed = $state<Awaited<ReturnType<typeof reviewIndependentSkill>> | null>(null);
-  let purchase = $state<Awaited<ReturnType<typeof reviewSkillAcquisition>> | null>(null);
+  let reviewed = $state<Awaited<ReturnType<typeof reviewIndependentTraining>> | null>(null);
   let query = $state(""),
     typeID = $state(0),
     level = $state(1),
@@ -61,32 +59,31 @@
     }
   }
   async function load() {
+    reviewed = null;
     const previous = latestSheet;
     const fresh =
       result && !result.catalogUnavailable
-        ? { ...result, sheet: await readTrainingProgress(characterID, options) }
+        ? { ...result, sheet: await readTrainingProgress(characterID, options, result.catalog) }
         : await readTrainingSkillSheet(characterID, options);
     result = fresh;
     if (previous === latestSheet) queueChanged(fresh.sheet);
   }
-  async function refreshProgress() {
-    const previous = latestSheet;
-    const fresh = await readTrainingProgress(characterID, options);
-    if (previous === latestSheet) queueChanged(fresh);
-  }
   async function inspect() {
+    const previous = latestSheet;
     reviewed = null;
-    purchase = null;
-    reviewed = await reviewIndependentSkill(characterID, typeID, level, options);
+    reviewed = await reviewIndependentTraining(
+      { characterID, typeID, level, policy: fundingPolicy, trainingWallet },
+      options,
+      result?.catalogUnavailable ? undefined : result?.catalog,
+    );
+    if (previous === latestSheet) queueChanged(reviewed.sheet);
   }
   async function apply() {
     const id = reviewed?.reviewID;
-    if (!id || !reviewed?.canApply) return;
+    if (!id) return;
     reviewed = null;
-    const outcome = await applyTrainingQueue(id, options);
-    notice = outcome.message;
-    if (outcome.sheet) queueChanged(outcome.sheet);
-    else await refreshProgress();
+    queueChanged(await confirmIndependentTraining(id, options));
+    notice = "The native training queue was verified.";
   }
   async function stopQueue() {
     if (
@@ -98,32 +95,8 @@
       return;
     const cleared = await clearTrainingQueue(sheet, options);
     reviewed = null;
-    purchase = null;
     queueChanged(cleared);
     notice = "Training stopped. The native queue is empty.";
-  }
-  async function reviewPurchase() {
-    purchase = null;
-    purchase = await reviewSkillAcquisition(
-      { characterID, typeID, level, independent: true, policy: fundingPolicy, trainingWallet },
-      options,
-    );
-  }
-  async function confirmPurchase() {
-    const id = purchase?.reviewID;
-    if (!id || !purchase?.canAcquire) return;
-    purchase = null;
-    reviewed = null;
-    const outcome = await acquireFactorySkills(id, null, options);
-    notice = outcome.message;
-    if (outcome.sheet) queueChanged(outcome.sheet);
-    else
-      try {
-        await refreshProgress();
-      } catch {
-        error =
-          "Current skills could not be reloaded. Check the wallet and skills before trying again.";
-      }
   }
   async function verifyFunding(confirmedAbsent?: string) {
     fundingCheck = null;
@@ -139,42 +112,62 @@
     {#if sheet.queue.entries.length}
       {#if options.token}<button type="button" class="danger" disabled={busy} onclick={() => void run(stopQueue)}>Stop / Clear queue</button>{/if}
       <details><summary>Current queue</summary><ol>
-        {#each sheet.queue.entries as entry}<li>{names.get(entry.typeID) ?? `Skill #${entry.typeID}`} · Level {entry.toLevel}</li>{/each}
+        {#each sheet.queue.entries as entry}<li>{names.get(entry.typeID) ?? entry.name ?? `Skill ${entry.typeID}`} · Level {entry.toLevel}</li>{/each}
       </ol></details>
     {/if}
-    {#if result?.catalogUnavailable}<p>Skill catalogue names and independent queue editing are unavailable in this inspection.</p>{/if}
+    {#if result?.catalogUnavailable}<p>The skill catalogue is unavailable. Refresh skills to try again.</p>{/if}
     <div class="choices">
-      <label>Search skills <input type="search" bind:value={query} disabled={busy} oninput={() => { typeID = 0; reviewed = null; purchase = null; }} /></label>
-      <label>Skill <select bind:value={typeID} disabled={busy} onchange={() => { reviewed = null; purchase = null; }}>
+      <label>Search skills <input type="search" bind:value={query} disabled={busy} oninput={() => { typeID = 0; reviewed = null; }} /></label>
+      <label>Skill <select bind:value={typeID} disabled={busy} onchange={() => { reviewed = null; }}>
         <option value={0}>Choose a skill</option>
         {#each matches as skill (skill.typeID)}<option value={skill.typeID}>{skill.name} · {trained.has(skill.typeID) ? `Level ${trained.get(skill.typeID)}` : "Skillbook required"}</option>{/each}
       </select></label>
-      <label>Target level <select bind:value={level} disabled={busy} onchange={() => { reviewed = null; purchase = null; }}>
+      <label>Target level <select bind:value={level} disabled={busy} onchange={() => { reviewed = null; }}>
         {#each [1,2,3,4,5] as target}<option value={target}>{target}</option>{/each}
       </select></label>
     </div>
     {#if !reviewed}
-      <button type="button" disabled={busy || !typeID} onclick={() => void run(inspect)}>Review queue addition</button>
+      <button type="button" disabled={busy || !typeID} onclick={() => void run(inspect)}>Review training</button>
     {:else}
-      {#if reviewed.blockers.length}
-        <ul>{#each reviewed.blockers as blocker}<li>{blocker.message}</li>{/each}</ul>
-        {#if reviewed.blockers.every(blocker => blocker.code === "SKILLBOOK_REQUIRED") && !purchase}
-          <button type="button" disabled={busy} onclick={() => void run(reviewPurchase)}>Review skillbook cost</button>
-        {/if}
-      {:else if reviewed.canApply}
-        <p>Keep {reviewed.existing.length} current entries and append:</p>
-        <ol>{#each reviewed.additions as entry}<li>{entry.name} · Level {entry.toLevel}</li>{/each}</ol>
-        <button type="button" class="primary" disabled={busy} onclick={() => void run(apply)}>Confirm queue addition</button>
-      {:else}<p>This level is already trained or queued.</p>{/if}
-      {#if purchase}
-        <h4>Skillbook purchase</h4>
-        <ul>{#each purchase.skills as skill}<li>{skill.name} · {skill.price} ISK</li>{/each}</ul>
-        <TrainingEstimate estimate={{ totalISK: purchase.total, fundingEstimate: purchase.fundingEstimate }} />
-        {#if purchase.canAcquire}
-          <button type="button" disabled={busy} onclick={() => void run(confirmPurchase)}>Confirm purchase</button>
-        {:else if !purchase.skills.length}<p>The trainee already knows these skills.</p>{/if}
+      <h4>{reviewed.target.name} · Level {reviewed.target.level}</h4>
+      {#if reviewed.prerequisites.length}
+        <h5>Prerequisites</h5>
+        <ul>{#each reviewed.prerequisites as skill (skill.typeID)}
+          <li>{skill.name} · Level {skill.level}
+            {#if skill.reviewState === "TRAINED"} · trained
+            {:else if skill.reviewState === "TRAINING"} · training
+            {:else if skill.reviewState === "ALREADY_QUEUED"} · queued
+            {:else} · will train{/if}
+          </li>
+        {/each}</ul>
       {/if}
-      <button type="button" disabled={busy} onclick={() => { reviewed = null; purchase = null; }}>Back to skills</button>
+      {#if reviewed.books.length}
+        <h5>Skillbooks to buy and inject</h5>
+        <ul>{#each reviewed.books as book (book.typeID)}
+          <li>{book.name} · {book.priceISK === null ? "Price unavailable" : formatTrainingISK(book.priceISK)}</li>
+        {/each}</ul>
+      {:else}
+        <p>No skillbooks needed.</p>
+      {/if}
+      <TrainingEstimate estimate={reviewed} />
+      {#if reviewed.additions.length}
+        <h5>Queue additions</h5>
+        {#if reviewed.sheet.queue.entries.length}
+          <p>Keep {reviewed.sheet.queue.entries.length} current entries.</p>
+        {/if}
+        <ol start={reviewed.sheet.queue.entries.length + 1}>
+          {#each reviewed.additions as entry}<li>{entry.name} · Level {entry.toLevel}</li>{/each}
+        </ol>
+      {:else}
+        <p>This level is already trained or queued.</p>
+      {/if}
+      {#if reviewed.blockers.length}
+        <ul>{#each reviewed.blockers as blocker}<li>{blocker}</li>{/each}</ul>
+      {/if}
+      {#if reviewed.reviewID}
+        <button type="button" class="primary" disabled={busy} onclick={() => void run(apply)}>Confirm training</button>
+      {/if}
+      <button type="button" disabled={busy} onclick={() => { reviewed = null; }}>Back to skills</button>
     {/if}
   {:else if busy}<p>Reading skills…</p>{/if}
   {#if !busy && error}<p role="alert">{error}</p>{/if}

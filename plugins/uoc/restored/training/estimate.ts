@@ -13,6 +13,17 @@ export type TrainingFundingEstimate = {
   reason: string | null;
 };
 
+const iskNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const iskWithCents = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatTrainingISK(value: string | number): string {
+  const amount = Number(value);
+  return `${(Number.isInteger(amount) ? iskNumber : iskWithCents).format(amount)} ISK`;
+}
+
 export function estimateTrainingFunding(
   totalISK: number,
   balanceISK: unknown,

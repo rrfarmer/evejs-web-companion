@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import { cockpitTraining } from "./cockpitTraining.ts";
 import { skillReviewKey, trainingSheetFromProof } from "../../training/queue.ts";
 import type { Session } from "../../../../web/src/plugin-api/index.ts";
-function fixture(owner = "BROWSER") {
+function fixture(
+  owner = "BROWSER",
+  existingQueue: { typeID: number; toLevel: number }[] = [],
+  maxEntries = 50,
+) {
   let skills: any[] = [],
-    queue: any[] = [],
+    queue: any[] = [...existingQueue],
     purchases = 0,
     saves = 0;
   const paths: string[] = [],
@@ -51,7 +55,7 @@ function fixture(owner = "BROWSER") {
         skills: {
           characterID: 7,
           skills,
-          queue: { active: false, maxEntries: 50, entries: queue },
+          queue: { active: false, maxEntries, entries: queue },
         },
       };
     if (path.endsWith("/characters")) return { characters: [{ characterID: 7, corporationID: 9 }] };
@@ -93,6 +97,34 @@ test("a real page-owned Cockpit flow purchases and queues through existing nativ
   await cockpitTraining(f.session, "training", { goalTypeID: 100, maxSpendISK: 130 }, f.read);
   assert.equal(f.purchases, 1);
   assert.equal(f.saves, 1, "current queued state prevents an unnecessary second queue save");
+});
+
+test("Cockpit checks queue capacity before buying and ignores a completed queue projection", async () => {
+  const entries = [{ typeID: 20, toLevel: 1 }];
+  const f = fixture("BROWSER", entries, 1);
+  const setup = { goalTypeID: 100, maxSpendISK: 130 };
+  f.skills.push({ typeID: 20, level: 0 });
+  await assert.rejects(cockpitTraining(f.session, "training", setup, f.read), /insufficient capacity/);
+  assert.equal(f.purchases, 0);
+  assert.equal(f.saves, 0);
+
+  f.skills[0].level = 1;
+  const result = await cockpitTraining(f.session, "training", setup, f.read);
+  assert.equal(f.purchases, 1);
+  assert.equal(f.saves, 1);
+  assert.deepEqual(trainingSheetFromProof(result.readout, 7)?.queue.entries, [{ typeID: 10, toLevel: 1 }]);
+});
+
+test("a real queue gap blocks Cockpit manual Confirm before any purchase", async () => {
+  const f = fixture("BROWSER", [{ typeID: 20, toLevel: 3 }]);
+  f.skills.push({ typeID: 20, level: 1 });
+  Object.assign(f.session.flow.flying, { bridgeDo: async () => assert.fail("unexpected write") });
+  await assert.rejects(cockpitTraining(f.session, "training", {
+    goalTypeID: 10, maxSpendISK: 130, skillLevel: 1, skillAction: "purchase-and-queue",
+    skillReviewKey: "review", reviewedCorporateCents: 0,
+  }, f.read), /Existing queue order/);
+  assert.equal(f.purchases, 0);
+  assert.equal(f.saves, 0);
 });
 test("the lower skills panel reads only the authorized native sheet", async () => {
   const f = fixture();
@@ -156,6 +188,96 @@ test("Cockpit reuses its verified purchase sheet and rejects a stale independent
   assert.equal(f.purchases, 1);
   assert.equal(f.saves, 0);
 });
+
+test("Cockpit manual Confirm verifies one purchase and saves the reviewed additions with the queue still paused", async () => {
+  const entries = [{ typeID: 20, toLevel: 1 }, { typeID: 20, toLevel: 2 }];
+  const f = fixture("BROWSER", entries);
+  f.skills.push({ typeID: 20, level: 0 });
+  const calls: string[] = [];
+  let balance = 1000;
+  const ask = f.session.flow.flying.bridgeAsk;
+  const bridgeAsk: Session["flow"]["flying"]["bridgeAsk"] = (service, method, ...args) =>
+    service === "account" && method === "GetCashBalance"
+      ? Promise.resolve(balance)
+      : ask(service, method, ...args);
+  const bridgeDo: Session["flow"]["flying"]["bridgeDo"] = async (service, method, args, kwargs) => {
+    assert.equal(service, "skillHandler");
+    calls.push(method);
+    if (method === "PurchaseSkills") {
+      assert.deepEqual(args, [[10]]);
+      f.skills.push({ typeID: 10, level: 0 });
+      f.skills[0].level = 1;
+      balance -= 130;
+      throw Error("Purchase reply lost after injection");
+    }
+    assert.equal(method, "SaveNewQueue");
+    assert.deepEqual(kwargs, { activate: false });
+    assert.deepEqual(args, [{ type: "dict", entries: [[0, [20, 2]], [1, [10, 1]]] }]);
+    await f.session.flow.saveSkillQueue([entries[1]!, { typeID: 10, toLevel: 1 }], "test");
+    return null;
+  };
+  Object.assign(f.session.flow.flying, { bridgeAsk, bridgeDo });
+  const targets = [{ typeID: 10, toLevel: 1 }];
+  const outcome = await cockpitTraining(f.session, "training", {
+    goalTypeID: 10,
+    maxSpendISK: 130,
+    skillLevel: 1,
+    skillAction: "purchase-and-queue",
+    skillReviewKey: skillReviewKey(
+      9, targets,
+      { skills: f.skills, queue: { active: false, maxEntries: 50, entries } },
+      13000,
+      targets,
+    ),
+    reviewedCorporateCents: 0,
+  }, f.read);
+  assert.deepEqual(calls, ["PurchaseSkills", "SaveNewQueue"]);
+  assert.equal(f.purchases, 0, "the native batch is the only purchase");
+  assert.deepEqual(trainingSheetFromProof(outcome.readout, 7)?.queue, {
+    active: false,
+    maxEntries: 50,
+    entries: [entries[1], { typeID: 10, toLevel: 1 }],
+  });
+});
+
+for (const status of [403, 409, 422, null])
+  test(`Cockpit preserves a definite queue refusal or reconciles a lost reply (${status ?? "transport"})`, async () => {
+    const entries = [{ typeID: 20, toLevel: 1 }];
+    const f = fixture("BROWSER", entries);
+    f.skills.push({ typeID: 10, level: 0 }, { typeID: 20, level: 0 });
+    const target = { typeID: 10, toLevel: 1 };
+    const setup = {
+      goalTypeID: 10, maxSpendISK: 0, skillLevel: 1, skillAction: "purchase-and-queue",
+      skillReviewKey: skillReviewKey(9, [target], {
+        skills: f.skills, queue: { entries, active: false, maxEntries: 50 },
+      }, 0, [target]),
+      reviewedCorporateCents: 0,
+    };
+    const refusal = Object.assign(Error("QueueCannotPlaceSkillBeforeRequirements"), { status });
+    let attempts = 0;
+    let readsAtSave = 0;
+    Object.assign(f.session.flow.flying, {
+      bridgeDo: async (_service: string, method: string) => {
+        assert.equal(method, "SaveNewQueue");
+        attempts++;
+        readsAtSave = f.paths.length;
+        if (status !== null) throw refusal;
+        await f.session.flow.saveSkillQueue([...entries, target], "test");
+        throw Error("Save reply lost after dispatch");
+      },
+    });
+    if (status !== null) {
+      await assert.rejects(cockpitTraining(f.session, "training", setup, f.read), (error) => error === refusal);
+      assert.equal(f.paths.length, readsAtSave);
+      assert.equal(f.saves, 0);
+    } else {
+      const result = await cockpitTraining(f.session, "training", setup, f.read);
+      assert.equal((result.readout as any).queueVerified, true);
+      assert.ok(f.paths.length > readsAtSave);
+      assert.equal(f.saves, 1);
+    }
+    assert.equal(attempts, 1);
+  });
 test("a hosted token observed in a page is not a page-owned Cockpit mutation capability", async () => {
   const f = fixture("BOT");
   await assert.rejects(

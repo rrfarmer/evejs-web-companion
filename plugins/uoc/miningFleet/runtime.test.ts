@@ -19,7 +19,7 @@ import {
 import { createTargetBoard, targetKey, type Target } from "./targetBoard.ts";
 import { createNativeBeltNavigation, readMiningReadiness } from "./nativeBelt.ts";
 import { pilotServiceOwner, registerRun, runControlRoutes } from "../runControl.ts";
-import { FleetStopBeforeDispatch } from "./stopSignal.ts";
+import { FleetIceSiteDepleted, FleetStopBeforeDispatch } from "./stopSignal.ts";
 import { FleetDroneReturnIncomplete } from "./droneRecall.ts";
 import { createRawTypeFacts } from "./typeFacts.ts";
 import { createBurstGroup } from "./support/burstGroup.ts";
@@ -54,6 +54,62 @@ const base: FleetSetup = {
     { characterID: 3, shipID: 13, role: "HAULER" },
   ],
 };
+
+test("a docked miner reporting depletion of a pinned ICE site starts configured Stop without another mining turn", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+  const { beltID: _id, beltName: _name, ...withoutBelt } = base;
+  const siteTarget = {
+    kind: "ICE" as const, systemID: 300, name: "ICE-243", siteID: 5100003000000,
+    instanceID: 57, position: { x: 1000000, y: 0, z: 0 },
+  };
+  const setup: FleetSetup = {
+    ...withoutBelt, operationID: "pinned-ice-exhaustion", haulMode: "SELF_UNLOAD",
+    members: [base.members[0]!],
+    site: {
+      target: siteTarget, scannerKey: siteTarget.siteID, instanceID: 57,
+      archetypeID: 28, label: siteTarget.name, observedAt: Date.now(),
+      sourceDungeonID: 5497, siteFamily: "ICE",
+    },
+  };
+  const group = createMiningFleetRuntime(deps).getOrCreate(setup);
+  const claim = group.op.reserve(1, siteTarget)!;
+  assert.ok(claim && group.op.activate(1));
+  const reports: string[] = [];
+  let navigation = 0;
+  const entry = {
+    member: setup.members[0],
+    active: true, busy: false, expiry: Date.now() + 600_000,
+    run: {
+      botID: "pinned-ice-miner", characterID: 1, baseUrl: "http://bff",
+      fetch: async () => Response.json({
+        ok: true, flight: { shipID: 11, docked: true, stationID: 600, solarSystemID: 300 },
+      }),
+      report: (r: { why: string }) => reports.push(r.why),
+    },
+    session: {
+      store: { station: { get: () => ({ online: { characterID: 1, corporationID: 77 } }) } },
+      flow: { requestOptions: () => ({}), setLivePush() {} },
+    },
+    native: {
+      async navigate() { navigation++; throw new FleetIceSiteDepleted(claim); },
+      async mineCycle() { assert.fail("The depleted site must not get another mining turn"); },
+    },
+    selfUnload: { snapshot: () => null }, startupManaged: false, lease: null,
+  } as any;
+  group.entries.set(1, entry);
+  try {
+    t.mock.timers.tick(1500);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(navigation, 1);
+    assert.equal(group.op.snapshot().stopRequested, true);
+    assert.equal(group.op.snapshot().stopFreight, "RETURN_HOME");
+    assert.equal(entry.failed, null);
+    assert.ok(reports.some((message) => message.includes("selected ice anomaly is exhausted")));
+  } finally {
+    entry.active = false;
+    group.retireStoppedGroup();
+  }
+});
 
 test("productive fleet passes take no per-pilot parking snapshots; Stop reads current settlement", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });

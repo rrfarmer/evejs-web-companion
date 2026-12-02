@@ -24,3 +24,16 @@ test("missing metadata remains unknown and cannot become an invented group", asy
   assert.equal(rows[0].hullGroupName, null);
   assert.equal(rows[0].hullName, "Ship 592");
 });
+
+test("the Dogma endpoint supplies the group for a saved fit without client metadata", async () => {
+  const rows = await fittingNames([{ goalTypeID: 1944, fingerprint: "exact" }], {}, async path => {
+    if (path.includes("type-meta")) return { available: false };
+    if (path.includes("dogma-types")) return { available: true, types: { 1944: { groupID: 28 } } };
+    assert.equal(path, "/api/names");
+    return { names: { "type:1944": "Bestower", "group:28": "Hauler" } };
+  });
+  assert.equal(rows[0].hullName, "Bestower");
+  assert.equal(rows[0].hullGroupID, 28);
+  assert.equal(rows[0].hullGroupName, "Hauler");
+  assert.equal(rows[0].fingerprint, "exact");
+});

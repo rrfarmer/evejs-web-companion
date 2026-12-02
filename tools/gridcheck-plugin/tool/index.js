@@ -134,7 +134,7 @@ const STEPS = {
       if (value !== true && (value === null || typeof value !== "object" || Array.isArray(value))) ctx.problem("webUp", 'true, or { "build": false, "image": "<tag>" }');
       else if (value !== true) {
         for (const key of Object.keys(value)) {
-          if (!["dir", "reference", "build", "image"].includes(key)) ctx.problem(`webUp.${key}`, "unknown key; webUp takes dir, reference, build and image");
+          if (!["dir", "reference", "client", "build", "image"].includes(key)) ctx.problem(`webUp.${key}`, "unknown key; webUp takes dir, reference, client, build and image");
         }
       }
       return { options: value === true ? {} : value };
@@ -425,6 +425,31 @@ const STEPS = {
       return { ok: true, text: `office ${reply.officeID} flag ${reply.flag}: ${reply.placed.join(", ")}` };
     },
   },
+  iceLeave: {
+    keys: () => ["user", "timeout"],
+    parse: (raw, ctx) => {
+      if (!(Number.isSafeInteger(raw.iceLeave) && raw.iceLeave >= 0)) ctx.problem("iceLeave", "the ice each chunk keeps, a whole number, 0 or more");
+      if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of a pilot in space on the ice site; default the held character");
+      return { quantity: raw.iceLeave, user: raw.user, timeoutMs: timeoutOf(raw, ctx, 0) };
+    },
+    describe: (step) => `each ice chunk around ${step.user || "the held character"} left with ${step.quantity}`,
+    async run(step, io) {
+      const characterID = await colony.characterOf(io, step.user);
+      // With a timeout, a pilot still on its way to the ice is waited for, every five seconds.
+      const deadline = Date.now() + step.timeoutMs;
+      let reply;
+      for (;;) {
+        try {
+          reply = await io.bridge("POST", "/companion/ice/leave", { characterID, quantity: step.quantity });
+          break;
+        } catch (error) {
+          if (!/No generated ice chunk is within/.test(String(error && error.message)) || Date.now() + 5_000 > deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+        }
+      }
+      return done(io, `${reply.chunks.length} chunk(s) in ${reply.systemID}: ${reply.chunks.map((c) => `${c.itemID} ${c.before}->${c.after}`).join(", ")}`);
+    },
+  },
   pluginSignal: {
     keys: () => ["signal"],
     parse: (raw, ctx) => ({ backend: textField(raw, "pluginSignal", ctx, "the plugin's id"), signal: raw.signal === undefined ? "SIGKILL" : String(raw.signal) }),
@@ -462,11 +487,11 @@ function say(io, text) {
 const WEB_COMMANDS = {
   setup: async (_args, flags, io) => say(io, await setupBrowser(io, { bundled: Boolean(flags.bundled) })),
   use: async ([dir], flags, io) => {
-    const chosen = web.chooseCheckout(io, { dir, reference: flags.reference });
-    return say(io, `web client ${chosen.checkout}, reference data from ${chosen.reference}`);
+    const chosen = web.chooseCheckout(io, { dir, reference: flags.reference, client: flags.client });
+    return say(io, `web client ${chosen.checkout}, reference data from ${chosen.reference}, client build ${chosen.client.build} from ${chosen.client.root}`);
   },
   up: async (_args, flags, io) => {
-    const { started, browser } = await webUp(io, { dir: flags.dir, reference: flags.reference, build: !flags["no-build"], image: flags.image });
+    const { started, browser } = await webUp(io, { dir: flags.dir, reference: flags.reference, client: flags.client, build: !flags["no-build"], image: flags.image });
     say(io, `web client up at ${started.url}, ${started.commit || "?"}${started.dirty ? " plus uncommitted changes" : ""}, image ${started.image}; browser ${browser.channel}`);
   },
   down: async (_args, _flags, io) => {
@@ -479,6 +504,7 @@ const WEB_COMMANDS = {
     const status = await web.webClientStatus(io);
     const browser = readBrowserState(io);
     say(io, `checkout   ${settings.dir || "none: gridcheck web use <checkout>"}\nreference  ${settings.reference || "this tree"}\n` +
+      `client     ${settings.client || "the one this tree's Play.bat names"}\n` +
       `playwright ${playwrightInstalled(io) ? "installed" : "not installed: gridcheck web setup"}\n` +
       `web client ${status.up ? `up at ${status.url}` : "down"}\nbrowser    ${browser ? `up, pid ${browser.pid}` : "down"}`);
   },
@@ -532,8 +558,8 @@ const WEB_COMMANDS = {
 };
 
 const WEB_USAGE = [
-  "web setup [--bundled] | use <checkout> [--reference <tree with _local/sde>] | status",
-  "web up [--dir <checkout>] [--reference <tree>] [--no-build] [--image <tag>] | down",
+  "web setup [--bundled] | use <checkout> [--reference <tree with _local/sde>] [--client <EVE install, or a folder of installs>] | status",
+  "web up [--dir <checkout>] [--reference <tree>] [--client <folder>] [--no-build] [--image <tag>] | down",
   "web open [<path>] | login <account> | snapshot [<node>] | text <node> | shot [<label>] | errors | viewport <w> <h>",
   "web click <node> | fill <value> <node> | select <option> <node> | press <key> [<node>] | expect <node> [--contains <text>] [--count N] [--hidden] [--timeout 15]",
   "web bot <account> [--json] | plugin-signal <plugin> [SIGKILL|SIGSTOP]",
@@ -636,6 +662,7 @@ const WEB_TOOL = {
       action: str("What to do.", { enum: Object.keys(WEB_COMMANDS) }),
       value: str("up/use: the checkout; open: the path; login, bot: the account; fill: the text; select: the option; press: the key; shot: the label; plugin-signal: the plugin."),
       reference: str("use, up: a tree with _local/sde."),
+      client: str("use, up: an EVE client install of the server's build, or a folder holding installs. Default: the one this tree's Play.bat names."),
       contains: str("expect: text the node must contain."),
       count: { type: "integer", description: "expect: how many must show." },
       hidden: { type: "boolean", description: "expect: it must not show." },
@@ -654,6 +681,7 @@ const WEB_TOOL = {
       args.push(String(params.value));
     }
     if (params.reference) args.push(`--reference=${params.reference}`);
+    if (params.client) args.push(`--client=${params.client}`);
     if (params.contains !== undefined) args.push(`--contains=${params.contains}`);
     if (params.count !== undefined) args.push(`--count=${params.count}`);
     if (params.timeout !== undefined) args.push(`--timeout=${params.timeout}`);
@@ -696,13 +724,14 @@ const COLONY_TOOL = {
 };
 
 const PRIMER = `Web client (plugin companion). Tests the EVE.js web companion against this tree's server, in a real browser. docs/gridcheck.md in the web client is the guide.
-- Once: web setup (Playwright), web use <checkout> --reference <tree with _local/sde>. A worktree of the client is a checkout.
+- Once: web setup (Playwright), web use <checkout> --reference <tree with _local/sde> [--client <EVE install of the server's build>]. A worktree of the client is a checkout. The client defaults to the one this tree's Play.bat names; web up refuses when its build isn't the server's.
 - A scenario starts its pilots from the recipe pi-colonies, or its own, and says "watch": { "pilot": "<account>" } to follow the web client's pilot (it may come and go; PILOT lines say so; no client view). Never login as that account: one login closes the other. The implicit login holds e2eagent, which is fine.
 - Steps: webUp (builds the image; docker layer cache makes a rebuild quick), { "webLogin": "<account>" }, { "webOpen": "/path" }, { "webClick": <node> }, { "webFill": <node>, "value": ... }, { "webSelect": <node>, "option": ... }, { "webPress": "Enter" }, { "webExpect": <node>, "text"|"count"|"hidden", "timeout": 15 }, { "webShot": "label" }, { "botWait": "<account>", "timeout": 600 }, { "pluginSignal": "<plugin>", "signal": "SIGKILL" }.
 - A node: { "role": "button", "name": "Refresh" } first; or text, label, placeholder, css; with exact and index; { "within": <node> } narrows it. Two matches are an error that lists them. Find names with web snapshot.
 - Colonies: { "colony": { "planetID": 40161463, "extract": [{ "resource": "Base Metals" }] } } (held character, in a recipe), { "colonyAge": 8, "user": "<account>" }, { "colonyStock": { "planetID", "pin": "launchpad|command", "type": "Base Metals", "quantity": 1000 }, "user" }, { "colonyRead": "<account>" }, { "pilotSlash": "/setisk 5000000", "user": "<account>" }. Age moves stored times back, so production and expiry have happened at the next read, against the same wall clock the page uses.
 - Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys).
 - Ready Fit (each a recipe step too; "user" names the online pilot, the held character by default): { "corpFitting": { "name": "<fitting>", "ship": "<hull or type ID>", "items": [["<type>", <flag>, <quantity>?]] } } (a fitting in the corporation library, through corpFittingMgr.SaveFitting on the pilot's session), { "corpOffice": { "isk": 100000000 } } (the corporation wallet paid, then officeManager.RentOffice where the pilot is docked), { "corpStock": { "division": 1, "items": [["<type>", <quantity>?]] } } (packaged goods straight into that office division).
+- Mining: { "iceLeave": 1, "user": "<account>" } (each chunk of the generated ice site around that pilot's ship left with that much ice, through the server's own mining delta; 0 depletes the site; "timeout": seconds waits for a pilot still on its way).
 - Kinds: WEB, WEB_ERROR (what: exception, console, response, dialog), COLONY (extracting, finished, launchpadUnits, commandUnits), BOT (what: issue, result, phase, end; says, why, phase, status, reason, ok), from the steps above. "until": { "any": ["COLONY finished=0"], "from": "start", "timeout": 60 } is the usual stop, since the checks happen in setup; put colonyRead last in setup.
 - The web client stops with the run unless --keep-up; then web snapshot and web shot look at where it stopped. The run's web/ folder keeps the BFF log and bot logs.`;
 

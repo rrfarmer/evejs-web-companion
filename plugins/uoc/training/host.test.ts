@@ -15,18 +15,20 @@ import {
 import { fields } from "./funding.ts";
 import { expandTrainingInspection, skillReviewKey, trainingSheetFromProof } from "./queue.ts";
 import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
+import type { TrainingSheet } from "../restored/training/types.ts";
 import { installTrainingAdapter, runTrainingGoal } from "../restored/adapters/training.ts";
 
 function fixture(
   failPurchase = false,
   corp = false,
   wallet?: { corporateBalance?: number; roles?: string },
+  initial?: Pick<TrainingSheet, "skills" | "queue">,
 ) {
   let balance = corp ? 30 : 200,
     corpBalance = wallet?.corporateBalance ?? 1000,
     bought = false,
-    queue: any[] = [],
-    active = false;
+    queue: any[] = [...(initial?.queue.entries ?? [])],
+    active = initial?.queue.active ?? false;
   const transfers: { amount: number; reason: string }[] = [];
   const calls: string[] = [],
     reports: any[] = [];
@@ -45,8 +47,8 @@ function fixture(
       return response({
         skills: {
           characterID: 7,
-          skills: bought ? [{ typeID: 10, level: 0 }] : [],
-          queue: { active, entries: queue, maxEntries: 50 },
+          skills: [...(initial?.skills ?? []), ...(bought ? [{ typeID: 10, level: 0 }] : [])],
+          queue: { active, entries: queue, maxEntries: initial?.queue.maxEntries ?? 50 },
         },
       });
     }
@@ -223,6 +225,55 @@ test("purchase and queue are verified on the current skill sheet", async () => {
   assert.equal(f.calls.filter((x) => x === "PurchaseSkills").length, 1);
   assert.equal(f.calls.filter((x) => x === "SaveNewQueue").length, 1);
   assert.deepEqual(f.balances(), { personal: 70, corporate: 1000 });
+});
+
+test("fitting Apply reads hull and equipment metadata together and still rechecks the live fit", async () => {
+  const f = fixture();
+  const items = [[20, 27, 1]];
+  const fitting = { fittingID: 5, ownerID: 98, shipTypeID: 100, fitData: { type: "list", items } };
+  const metadataReads: string[] = [];
+  let fitReads = 0;
+  await f.worker().start({
+    ...f.run,
+    setup: {
+      goalTypeID: 100,
+      maxSpendISK: 130,
+      corporationID: 98,
+      fittingID: 5,
+      fingerprint: createHash("sha256").update(JSON.stringify([100, items])).digest("hex"),
+    },
+    fetch: async (url, init) => {
+      const path = new URL(String(url));
+      if (path.pathname === "/api/client-data/type-prices" && path.searchParams.get("typeIDs") !== "10") {
+        metadataReads.push(path.searchParams.get("typeIDs")!);
+        return Response.json({
+          ok: true,
+          available: true,
+          categoryID: { 100: 6, 20: 7 },
+          published: { 100: true },
+        });
+      }
+      if (path.pathname === "/api/client-data/required-skills") {
+        return Response.json({ ok: true, available: true, required: { 100: { 10: 1 }, 20: {}, 10: {} } });
+      }
+      if (path.pathname === "/api/bridge/call" && JSON.parse(String(init?.body)).method === "GetFittings") {
+        fitReads++;
+        return Response.json({
+          ok: true,
+          result: {
+            type: "dict",
+            entries: [[5, { type: "object", args: { type: "dict", entries: Object.entries(fitting) } }]],
+          },
+        });
+      }
+      return f.run.fetch(url, init);
+    },
+  });
+  await finish(f.reports);
+  assert.equal(f.reports[0].phase, "Training queued", f.reports[0].why);
+  assert.deepEqual(metadataReads, ["100,20"]);
+  assert.equal(fitReads, 3, "initial fit and fresh checks before purchase and queue submission");
+  assert.equal(f.calls.filter((method) => method === "SaveNewQueue").length, 1);
 });
 
 test("pilot wallet only refuses insufficient personal funds before any transfer or purchase", async () => {
@@ -849,7 +900,7 @@ test("lost purchase response is verified from fresh skills without replay", asyn
   assert.equal(f.reports[0].phase, "Training queued");
   assert.equal(f.calls.filter((x) => x === "PurchaseSkills").length, 1);
 });
-test("lost queue read verifies original submission without replay", async () => {
+test("lost queue save reply and read failures verify the original submission without replay", async () => {
   const f = fixture(),
     original = f.run.fetch;
   let saved = false,
@@ -857,9 +908,9 @@ test("lost queue read verifies original submission without replay", async () => 
   (f.run as any).fetch = async (url: unknown, init: any) => {
     const method = init?.body && JSON.parse(init.body).method;
     if (method === "SaveNewQueue") {
-      const result = await original(url as string, init);
+      await original(url as string, init);
       saved = true;
-      return result;
+      throw Error("The queue save reply was lost.");
     }
     if (String(url).endsWith("/api/bridge/skills") && saved && lost++ < 3) {
       throw Error("read unavailable");
@@ -872,6 +923,30 @@ test("lost queue read verifies original submission without replay", async () => 
   assert.ok(lost >= 3);
   assert.equal(f.reports[0].phase, "Training queued");
   assert.equal(f.calls.filter((x) => x === "SaveNewQueue").length, 1);
+});
+
+test("a definite hosted queue refusal retains the native reason and performs no readback", async () => {
+  const f = fixture();
+  const original = f.run.fetch;
+  const refusal = "QueueCannotPlaceSkillBeforeRequirements";
+  let submissions = 0;
+  let readsAfterSave = 0;
+  (f.run as any).fetch = async (url: string, init: RequestInit) => {
+    const method = init?.body && JSON.parse(String(init.body)).method;
+    if (method === "SaveNewQueue") {
+      submissions++;
+      return Response.json({ ok: false, error: "CALL_REFUSED", message: refusal }, { status: 409 });
+    }
+    if (submissions && url.endsWith("/api/bridge/skills")) readsAfterSave++;
+    return original(url, init);
+  };
+  await createTrainingRun({ reconcileDelayMs: 1 }).start(f.run);
+  await finish(f.reports);
+  assert.equal(submissions, 1);
+  assert.equal(readsAfterSave, 0);
+  assert.equal(f.reports[0].status, "error");
+  assert.match(f.reports[0].why, new RegExp(refusal));
+  assert.doesNotMatch(f.reports[0].why, /not verified/);
 });
 test("inspection reads the current corporation row and fitting and quotes missing books without writes", async () => {
   const reports: any[] = [],
@@ -964,7 +1039,14 @@ test("inspection reads the current corporation row and fitting and quotes missin
     if (u.pathname === "/api/client-data/required-skills")
       return ok({ available: true, required: { 100: { 10: 1 }, 20: {}, 10: {} } });
     if (u.pathname === "/api/types/type-lists") return ok({ lists: { 10: [93] } });
-    if (u.pathname === "/api/names") return ok({ names: { "type:10": "Mining skill" } });
+    if (u.pathname === "/api/names")
+      return ok({
+        names: Object.fromEntries(
+          body.items.map(({ id }: { id: number }) => [
+            `type:${id}`, id === 10 ? "Mining skill" : `Test skill ${id}`,
+          ]),
+        ),
+      });
     if (u.pathname === "/api/types/dogma")
       return ok({ attributes: { 10: { 275: 1, 180: 165, 181: 166 } } });
     throw Error(`Unexpected ${u.pathname}`);
@@ -1017,6 +1099,7 @@ test("inspection reads the current corporation row and fitting and quotes missin
   );
   assert.equal(outcome.totalISK, "130");
   assert.equal(outcome.requirements[0]?.name, "Mining skill");
+  assert.equal(outcome.queue?.entries[0]?.name, "Test skill 100000");
   assert.equal(outcome.requirements[0]?.bookCostISK, 130);
   assert.deepEqual(outcome.fundingEstimate, {
     personalISK: 0,
@@ -1129,6 +1212,109 @@ function independentBookPrice(fetcher: typeof fetch, price = 100): typeof fetch 
   };
 }
 
+test("manual Confirm verifies purchase and appends the reviewed levels in one held session in all funding modes", async () => {
+  const targets = [{ typeID: 10, toLevel: 1 }, { typeID: 10, toLevel: 2 }];
+  const initial = {
+    skills: [{ typeID: 20, level: 0 }],
+    queue: { active: false, maxEntries: 50, entries: [{ typeID: 20, toLevel: 1 }] },
+  };
+  for (const [fundingPolicy, corporateISK, remainingPersonal] of [
+    ["CHARACTER_WALLET_ONLY", 0, 70],
+    ["CHARACTER_PLUS_CORPORATION_SHORTFALL", 100, 0],
+    ["CORPORATION_WALLET_ONLY", 130, 200],
+  ] as const) {
+    const f = fixture(false, corporateISK === 100, undefined, initial);
+    const setup = {
+      goalTypeID: 10,
+      maxSpendISK: 130,
+      skillLevel: 2,
+      skillAction: "purchase-and-queue",
+      skillReviewKey: skillReviewKey(98, targets, initial, 13000, targets),
+      reviewedCorporateCents: corporateISK * 100,
+      corporationID: 98,
+      fundingPolicy,
+    } as const;
+    const worker = f.worker();
+    assert.equal((await worker.check(setup)).ok, true);
+    await worker.start({ ...f.run, setup, fetch: independentBookPrice(f.run.fetch) });
+    await finish(f.reports);
+    assert.equal(f.reports[0].phase, "Training queued", f.reports[0].why);
+    assert.equal(f.reports[0].readout.totalCents, 13000);
+    const observed = trainingSheetFromProof(f.reports[0].readout, 7);
+    assert.deepEqual(observed?.skills, [...initial.skills, { typeID: 10, level: 0 }]);
+    assert.equal(observed?.queue.active, false);
+    assert.deepEqual(
+      observed?.queue.entries.map((entry) => [entry.typeID, entry.toLevel]),
+      [[20, 1], [10, 1], [10, 2]],
+    );
+    assert.deepEqual(
+      f.calls.filter((call) => ["GiveCashFromCorpAccount", "PurchaseSkills", "SaveNewQueue"].includes(call)),
+      [...(corporateISK ? ["GiveCashFromCorpAccount"] : []), "PurchaseSkills", "SaveNewQueue"],
+    );
+    assert.deepEqual(f.balances(), { personal: remainingPersonal, corporate: 1000 - corporateISK });
+  }
+});
+
+test("manual Confirm refuses a changed funding split or a full queue before any payment", async () => {
+  const targets = [{ typeID: 10, toLevel: 1 }];
+  for (const full of [false, true]) {
+    const initial = {
+      skills: [{ typeID: 20, level: 0 }],
+      queue: { active: false, maxEntries: full ? 1 : 50, entries: [{ typeID: 20, toLevel: 1 }] },
+    };
+    const f = fixture(false, true, undefined, initial);
+    const setup = {
+      goalTypeID: 10,
+      maxSpendISK: 130,
+      skillLevel: 1,
+      skillAction: "purchase-and-queue",
+      skillReviewKey: skillReviewKey(98, targets, initial, 13000, targets),
+      reviewedCorporateCents: 9000,
+      fundingPolicy: "CHARACTER_PLUS_CORPORATION_SHORTFALL",
+      corporationID: 98,
+    } as const;
+    await f.worker().start({ ...f.run, setup, fetch: independentBookPrice(f.run.fetch) });
+    await finish(f.reports);
+    assert.equal(f.reports[0].status, "error");
+    assert.match(f.reports[0].why, full ? /insufficient capacity/ : /funding amounts changed/);
+    assert.equal(
+      f.calls.some((call) => ["GiveCashFromCorpAccount", "PurchaseSkills", "SaveNewQueue"].includes(call)),
+      false,
+    );
+  }
+});
+
+test("manual Confirm queues a known skill without reading or charging a wallet", async () => {
+  const initial = {
+    skills: [{ typeID: 10, level: 1 }],
+    queue: { active: false, maxEntries: 50, entries: [] },
+  };
+  const f = fixture(false, false, undefined, initial);
+  const additions = [{ typeID: 10, toLevel: 2 }];
+  const setup = {
+    goalTypeID: 10,
+    maxSpendISK: 0,
+    skillLevel: 2,
+    skillAction: "purchase-and-queue",
+    skillReviewKey: skillReviewKey(
+      98, [{ typeID: 10, toLevel: 1 }, ...additions], initial, 0, additions,
+    ),
+    reviewedCorporateCents: 0,
+  };
+  await f.worker().start({ ...f.run, setup, fetch: independentBookPrice(f.run.fetch) });
+  await finish(f.reports);
+  const observed = trainingSheetFromProof(f.reports[0].readout, 7);
+  assert.equal(f.reports[0].phase, "Training queued", f.reports[0].why);
+  assert.deepEqual(
+    observed?.queue.entries.map((entry) => [entry.typeID, entry.toLevel]),
+    [[10, 2]],
+  );
+  assert.equal(observed?.queue.active, true);
+  assert.equal(f.calls.includes("PurchaseSkills"), false);
+  assert.equal(f.calls.includes("GetCashBalance"), false);
+  assert.equal(f.calls.includes("GiveCashFromCorpAccount"), false);
+});
+
 test("the held Apply compares the reviewed skill plan and returns the purchased sheet and verified queue", async () => {
   const f = fixture(),
     worker = createTrainingRun({ reconcileDelayMs: 1 }),
@@ -1179,24 +1365,28 @@ test("the held Apply compares the reviewed skill plan and returns the purchased 
   assert.equal(f.calls.includes("PurchaseSkills"), false);
 });
 
-test("a different reviewed queue or book cost blocks a held Apply before any write", async () => {
-  for (const [entries, price] of [
-    [[{ typeID: 11, toLevel: 1 }], 100],
-    [[], 90],
+test("a changed queue, quote or addition order blocks manual Confirm before any write", async () => {
+  const targets = [{ typeID: 10, toLevel: 1 }, { typeID: 10, toLevel: 2 }];
+  for (const [entries, price, reordered] of [
+    [[{ typeID: 11, toLevel: 1 }], 100, false],
+    [[], 90, false],
+    [[], 100, true],
   ] as const) {
     const f = fixture();
     const skillKey = skillReviewKey(
       98,
-      [{ typeID: 10, toLevel: 1 }],
+      targets,
       { skills: [], queue: { active: false, maxEntries: 50, entries } },
       13000,
+      reordered ? [...targets].reverse() : targets,
     );
     const setup = {
       goalTypeID: 10,
       maxSpendISK: 130,
-      skillLevel: 1,
-      skillAction: "purchase-only",
+      skillLevel: 2,
+      skillAction: "purchase-and-queue",
       skillReviewKey: skillKey,
+      reviewedCorporateCents: 0,
     };
     await createTrainingRun({ reconcileDelayMs: 1 }).start({
       ...f.run,
@@ -1271,14 +1461,23 @@ test("independent skill purchase never queues and queue-only never purchases", a
   assert.equal(f.calls.filter((x) => x === "SaveNewQueue").length, 1);
 });
 
-test("independent purchase unknown returns an error without a second purchase or queue", async () => {
+test("manual Confirm with an unverified purchase never sends another purchase or writes the queue", async () => {
   const f = fixture(true),
     orig = f.run.fetch;
+  const targets = [{ typeID: 10, toLevel: 1 }];
   (f.run as any).setup = {
     goalTypeID: 10,
     maxSpendISK: 150,
     skillLevel: 1,
-    skillAction: "purchase-only",
+    skillAction: "purchase-and-queue",
+    skillReviewKey: skillReviewKey(
+      98,
+      targets,
+      { skills: [], queue: { active: false, maxEntries: 50, entries: [] } },
+      13000,
+      targets,
+    ),
+    reviewedCorporateCents: 0,
   };
   (f.run as any).fetch = async (url: any, init: any) => {
     const u = new URL(String(url));

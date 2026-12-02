@@ -1,6 +1,7 @@
 <script lang="ts">
   import ShipMastery from "./ShipMastery.svelte";
   import TrainingEstimate from "./TrainingEstimate.svelte";
+  import { formatTrainingISK } from "../training/estimate.ts";
   import { FITTING_TIERS, type PlanDepth } from "../training/planner.ts";
   import {
     readTrainingHullGoals,
@@ -32,7 +33,8 @@
   let query = $state(""),
     selected = $state(0),
     busy = $state(false);
-  let goals = $state<{ typeID: number; name: string }[]>([]);
+  let hullSearch = $state<Awaited<ReturnType<typeof readTrainingHullGoals>> | null>(null);
+  const goals = $derived(hullSearch?.goals ?? []);
   let kind = $state<"FITTING" | "HULL">("FITTING");
   let planDepth = $state<PlanDepth>("FAST");
   let excludedOptionalTypeIDs = $state<number[]>([]);
@@ -101,15 +103,18 @@
       : [...excludedOptionalTypeIDs, typeID];
     void execute("PREVIEW");
   }
+  function clearHullSearch() {
+    message = "";
+    hullSearch = null;
+    selected = 0;
+    result = null;
+  }
   async function search() {
     if (busy || query.trim().length < 2) return;
     busy = true;
-    message = "";
-    goals = [];
-    selected = 0;
-    result = null;
+    clearHullSearch();
     try {
-      goals = (await readTrainingHullGoals(query.trim(), options)).goals;
+      hullSearch = await readTrainingHullGoals(query, options);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     } finally {
@@ -195,7 +200,7 @@
       {/if}
     {:else}
     <label>Find a ship <input type="search" bind:value={query} disabled={busy}
-      oninput={() => { selected = 0; result = null; }} /></label>
+      oninput={clearHullSearch} /></label>
     <button type="button" disabled={busy || query.trim().length < 2} onclick={() => void search()}>Search</button>
     {#if goals.length}
       <label>Ship <select bind:value={selected} disabled={busy} onchange={() => result = null}>
@@ -212,6 +217,12 @@
       Start training
     </button>
   </div>
+  {#if kind === "HULL" && hullSearch?.unavailableTypeIDs.length}
+    {@const count = hullSearch.unavailableTypeIDs.length}
+    <p role="status">
+      Ship search results are incomplete. Metadata is unavailable for {count} market {count === 1 ? "match" : "matches"}.
+    </p>
+  {/if}
   {#if kind === "FITTING" && library?.unavailableFittingIDs.length}
     <p role="status">
       WC could not verify the saved fitting data needed for training ({library.unavailableFittingIDs.map(id => `#${id}`).join(", ")}).
@@ -228,7 +239,7 @@
             <input type="checkbox" checked={skill.enabled} onchange={event => toggleSkill(skill.typeID,event.currentTarget.checked)} />
             <span><strong>{skill.name} · Level {skill.level}</strong>
               {#if skill.mandatoryLevel} · fitting requires level {skill.mandatoryLevel}{/if}
-              {#if skill.bookNeeded} · {skill.bookCostISK === null ? "Direct book price unavailable" : `Skillbook ${skill.bookCostISK.toLocaleString()} ISK`}{/if}
+              {#if skill.bookNeeded} · {skill.bookCostISK === null ? "Direct book price unavailable" : `Skillbook ${formatTrainingISK(skill.bookCostISK)}`}{/if}
               <small>{skill.reason}</small>
             </span>
           </label>
@@ -243,15 +254,15 @@
           {#if item.reviewState === "ALREADY_QUEUED"} · already queued
           {:else if item.reviewState === "TRAINING"} · training
           {:else if item.reviewState === "TRAINED"} · learned
-          {:else if item.bookMissing} · skillbook needed{item.bookCostISK === undefined ? "" : ` (${item.bookCostISK} ISK)`}
+          {:else if item.bookMissing} · skillbook needed{item.bookCostISK === undefined ? "" : ` (${formatTrainingISK(item.bookCostISK)})`}
           {:else if item.reviewState === "BLOCKED"} · waiting for prerequisite skillbooks{/if}
           {#if item.queuedLevel && item.queuedLevel < item.level && item.queuedLevel > item.currentLevel} · queued through level {item.queuedLevel}{/if}
         </li>
       {/each}</ul>
     {:else if result.requirementsUnavailable}<p>Detailed prerequisites are unavailable in this inspection.</p>{:else}<p>No missing requirements reported.</p>{/if}
     {#if result.phase==='PREVIEW'}<TrainingEstimate estimate={result} showSP={kind==='FITTING'} />
-    {:else if result.totalISK != null}<p>{result.estimatedCost ? "Estimated skillbook cost" : "Skillbook cost"} {result.totalISK} ISK.</p>{/if}
-    {#if result.fundedISK && Number(result.fundedISK) > 0}<p>Verified corporate funding: {result.fundedISK} ISK.</p>{/if}
+    {:else if result.totalISK != null}<p>{result.estimatedCost ? "Estimated skillbook cost" : "Skillbook cost"} {formatTrainingISK(result.totalISK)}.</p>{/if}
+    {#if result.fundedISK && Number(result.fundedISK) > 0}<p>Verified corporate funding {formatTrainingISK(result.fundedISK)}.</p>{/if}
     {#if displayedQueue}
       <p>Current native queue · {displayedQueue.entries.length} queued ·
         {displayedQueue.active ? "Training active" : displayedQueue.entries.length ? "Queue paused" : "Queue empty"}

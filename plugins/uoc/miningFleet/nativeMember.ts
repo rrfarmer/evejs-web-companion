@@ -23,6 +23,7 @@ export function createNativeMiningNavigation(
     beltID?: number;
     site?: NativeSite;
     allowDraining?: boolean;
+    allowExhaustedIce?: boolean;
     authority?: () => { state: string; target: Target; claim: Claim | null } | null;
     document?: (key: string) => SynchronousStore;
     timing?: MccTiming;
@@ -54,8 +55,10 @@ export function createNativeMiningNavigation(
               site,
               claim,
               allowDraining: options.allowDraining,
+              allowExhaustedIce: options.allowExhaustedIce,
               authority: options.authority as any,
-              readSites: discovery.read,
+              readSites: () => discovery.read(options.allowExhaustedIce && site.target.kind === "ICE"
+                ? site.scannerKey : undefined),
               current: options.current,
               movementAdmission: async () => {
                 await options.movementAdmission?.();
@@ -88,6 +91,8 @@ export function createNativeMiningNavigation(
             if (!f.shipID || f.solarSystemID !== site.target.systemID)
               throw Error("Anomaly flight scope changed.");
             if (f.docked) {
+              if (options.allowExhaustedIce && site.target.kind === "ICE")
+                await selected(target, claim).checkBeforeUndock();
               await options.movementAdmission?.();
               options.current();
               await undock(session.flow.flying.bridgeDo, session.flow.flying.readFlightNow, false);
@@ -121,7 +126,7 @@ export function createNativeMiner(
       | "observeFlight"
     > & { mineCycle: RawMinerNative["mineCycle"] },
 ): RawMinerNative {
-  const navigation = createNativeMiningNavigation(run, session, options);
+  const navigation = createNativeMiningNavigation(run, session, { ...options, allowExhaustedIce: true });
   const observer = createNativeRawObserver(run, session, {
     ...options,
     assertAtTarget: navigation.assertAtTarget,

@@ -985,6 +985,14 @@ export interface FleetCompanionObservation extends ScriptObservation {
    */
   readonly myDroneIDs?: readonly number[];
   /**
+   * Drones on this grid that are this pilot's own (owner is its character) and
+   * that no ship controls: the ones it left in space when it warped off, which
+   * the server let go of (controller cleared, owner kept, as retail does) and
+   * which it can take back with a reconnect. Absent or empty means none in view.
+   * Free -- folded from the same snapshot as `myDroneIDs`.
+   */
+  readonly lostDroneIDs?: readonly number[];
+  /**
    * The ship is in space and the scene read came back with no ship in it (or the
    * BFF said `stateValid: false`): a dead ballpark, not a quiet grid.
    *
@@ -1326,6 +1334,12 @@ export type FleetCompanionAction =
    * caller must not read "still on grid" as "the recall was refused".
    */
   | { readonly kind: "recallDrones"; readonly droneIDs: readonly number[] }
+  /**
+   * Rung 6: take control again of this pilot's own drones that nobody controls
+   * (`entity.CmdReconnectToDrones`, the ship menu's "Reconnect to Lost Drones").
+   * ENTITY ids, from `lostDroneIDs`. See `decideLostDroneRecovery`.
+   */
+  | { readonly kind: "reconnectDrones"; readonly droneIDs: readonly number[] }
   /**
    * Rung 6: point drones at a ship. ENTITY ids, like `recallDrones`.
    *
@@ -1922,6 +1936,12 @@ export interface CompanionLadderMemory {
    */
   readonly droneSizeRecalledIDs: readonly number[];
   /**
+   * Lost drones being brought home: reconnected (or asked to be) and then
+   * recalled. See `decideLostDroneRecovery`. Optional so a memory built before
+   * this existed reads as "nothing under way".
+   */
+  readonly droneRecovery?: LostDroneRecovery | null;
+  /**
    * The drone assist modules this rung has switched on (or tried to) for the
    * fight now on. Tried ONCE each: a module the server will not run is not
    * asked again every tick. Cleared as the rung switches them back off.
@@ -2502,6 +2522,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     droneRotationRole: null,
     droneSizeSwitchAtMs: null,
     droneSizeRecalledIDs: [],
+    droneRecovery: null,
     droneAssistLit: [],
     jobOverRecall: null,
     droneLaunch: null,
@@ -3146,6 +3167,12 @@ function decideCompanionStep(
   // includes hearing orders, which is unchanged from how an area job behaves.
   memory = withStandingChatOrders(obs, withAreaJobCleared(obs, withAreaJob(obs, memory)));
 
+  // ⚠ THE TANK IS READ EVERY TICK, NOT ONLY ON THE TICKS RUNG 5 IS REACHED.
+  // Tank-up and the prop and tackle rungs above it issue on most ticks of a
+  // fight, and the rate the flee starts on (`fleeCalledFor`) needs readings
+  // from those ticks too. Taking it twice in one tick is a no-op.
+  memory = withTankSample(request, obs, memory, nowMs);
+
   const supervisors = supervisorsInFleet(obs);
   if (supervisors === null) {
     // FAIL OPEN, deliberately. A transient roster failure must not dock a live
@@ -3219,6 +3246,7 @@ function decideCompanionStep(
     droneRotationRole: memory.droneRotationRole ?? null,
     droneSizeSwitchAtMs: memory.droneSizeSwitchAtMs,
     droneSizeRecalledIDs: memory.droneSizeRecalledIDs,
+    droneRecovery: memory.droneRecovery ?? null,
     droneAssistLit: memory.droneAssistLit,
     jobOverRecall: memory.jobOverRecall,
     droneLaunch: memory.droneLaunch,
@@ -6669,6 +6697,9 @@ function withTankSample(
   if (obs.inSpace !== true) {
     return memory.tankSamples.length === 0 ? memory : { ...memory, tankSamples: [] };
   }
+  if (memory.tankSamples[memory.tankSamples.length - 1]?.atMs === nowMs) {
+    return memory;
+  }
   const { health, layer } = tankRead(request, obs);
   const kept = memory.tankSamples.filter((sample) => nowMs - sample.atMs <= TANK_SAMPLE_WINDOW_MS);
   return { ...memory, tankSamples: health === null ? kept : [...kept, { atMs: nowMs, health, layer }] };
@@ -6707,6 +6738,73 @@ function tankRunsOutInMs(memory: CompanionLadderMemory, nowMs: number): number |
   return latest.health / ((peak.health - latest.health) / spanMs);
 }
 
+/**
+ * How long a run to safety may spend on its recall: the get-safe wait at the
+ * fight cadence.
+ */
+const RECALL_ALLOWANCE_MS = MAX_GET_SAFE_RECALL_WAIT_TICKS * FLEET_COMPANION_CADENCE_MS;
+/**
+ * The shortest stretch of readings the early flee trusts. Longer than the rate's
+ * own minimum because this one acts on a ship still above its floor: one heavy
+ * volley across two ticks must not send a healthy ship home.
+ */
+const EARLY_FLEE_MIN_SPAN_MS = 6000;
+
+/**
+ * Whether the tank says leave now: below the flee floor, or falling so fast
+ * that waiting for the floor would leave no time to get out.
+ *
+ * ⚠ THE FLOOR ALONE WAS TOO LATE AGAINST HEAVY FIRE (seen live 2026-11-30).
+ * Five flees in one site all crossed the 30% floor with under 20 s of tank
+ * left, so `recallBeforeLeaving` left the drones every time and each warp went
+ * out with them still in space. A fixed fraction cannot know how much time it
+ * buys; the rate can. So the flee also starts when, at the rate the tank is
+ * falling, it would run out before a recall AND the align could both finish,
+ * or would reach the second floor before the recall could. With no drones out
+ * only the align is needed.
+ *
+ * ⚠ A SECOND FLOOR OF ZERO turns the early start off, as it turns off leaving
+ * the drones early: the operator has said the floor is the only trigger.
+ */
+function fleeCalledFor(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): boolean {
+  const health = tankHealth(request, obs);
+  if (health === null) {
+    return false;
+  }
+  if (health < request.fleeHealthFloor) {
+    return true;
+  }
+  const secondFloor = abandonDronesFloor(request);
+  if (secondFloor <= 0) {
+    return false;
+  }
+  const samples = memory.tankSamples;
+  const latest = samples[samples.length - 1];
+  const runsOutInMs = tankRunsOutInMs(memory, nowMs);
+  if (latest === undefined || runsOutInMs === null) {
+    return false;
+  }
+  const peak = samples.reduce(
+    (best, sample) => (sample.layer === latest.layer && sample.health > best.health ? sample : best),
+    latest,
+  );
+  if (latest.atMs - peak.atMs < EARLY_FLEE_MIN_SPAN_MS) {
+    return false;
+  }
+  const dronesOut = (obs.myDroneIDs ?? []).length > 0;
+  const recallMs = dronesOut ? RECALL_ALLOWANCE_MS : 0;
+  if (runsOutInMs < recallMs + TIME_NEEDED_TO_LEAVE_MS) {
+    return true;
+  }
+  const reachesSecondFloorInMs = runsOutInMs * Math.max(0, latest.health - secondFloor) / latest.health;
+  return dronesOut && reachesSecondFloorInMs < recallMs;
+}
+
 /** What rung 5 hands back: a decision when it has one, and always its memory. */
 interface FleeStep {
   readonly decision: CompanionDecision | null;
@@ -6741,8 +6839,11 @@ function decideFlee(
   // blind would abandon a fleet on a dropped poll; the honest answer is to
   // decide nothing this tick and look again in two seconds.
   const health = tankHealth(request, obs);
-  if (health === null || health >= request.fleeHealthFloor) {
+  if (health === null || !fleeCalledFor(request, obs, memory, nowMs)) {
     return { decision: null, memory: countTowardsRecovery(request, obs, memory, nowMs) };
+  }
+  if (health >= request.fleeHealthFloor) {
+    noteNotice("The tank is falling too fast to wait for the flee floor: leaving while the drones can still come home.");
   }
 
   // Dropped through the floor, so whatever recovery was being counted is over.
@@ -7535,11 +7636,8 @@ function fleeFirstCall(
     if (running.arrivedSafe || running.ordered === true || running.leaveCalled === true || running.safeSpotWarpIssued) {
       return null;
     }
-  } else {
-    const health = tankHealth(request, obs);
-    if (health === null || health >= request.fleeHealthFloor) {
-      return null;
-    }
+  } else if (!fleeCalledFor(request, obs, memory, nowMs)) {
+    return null;
   }
   const restore = traceSavepoint();
   const fled = decideFlee(request, obs, memory, nowMs).decision;
@@ -10430,7 +10528,7 @@ function withObservedDroneFlights(
 ): CompanionLadderMemory {
   // The drone a rotation is bringing home is not part of the flight an order
   // names (see the engage in `decideDrones`), so it is not a change of flight.
-  const homeward = homewardIDs(memory.droneRotation);
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
   const sameFlight = (observed: readonly number[], ordered: readonly number[]): boolean => {
     const flying = observed.filter((id) => ordered.includes(id) || !homeward.includes(id));
     return flying.length === ordered.length && flying.every((id) => ordered.includes(id));
@@ -10886,6 +10984,140 @@ function gridSeenClear(obs: FleetCompanionObservation): boolean {
   return obs.hostileOnGrid === false;
 }
 
+/**
+ * Lost drones this pilot is taking back. `askedIDs` are the drones a reconnect
+ * named (kept while they are in view, so the recall can tell them from the
+ * flight once they read as controlled); `recalledIDs` the ones already sent
+ * home. Each stamp is the last time that call went.
+ */
+export interface LostDroneRecovery {
+  readonly askedIDs: readonly number[];
+  readonly askedAtMs: number;
+  readonly recalledIDs: readonly number[];
+  readonly recalledAtMs: number | null;
+}
+
+/**
+ * How long a reconnect that brought nothing back waits before it is asked
+ * again. The server answers a full flight or too little bandwidth with a notice
+ * and no error, so without this a refused reconnect would be the tick's one
+ * call on every tick.
+ */
+export const LOST_DRONE_RECONNECT_RETRY_MS = 30_000;
+
+/** The recovering drones that have been sent home and are still in view: no order may name them. */
+function recoveringHomewardIDs(memory: CompanionLadderMemory): readonly number[] {
+  return memory.droneRecovery?.recalledIDs ?? [];
+}
+
+/**
+ * Rung 6, first: take back drones this pilot left in space, and bring them home.
+ *
+ * ⚠ WHY THIS EXISTS. A ship that warps off grid with drones out loses them:
+ * the server clears their controller and keeps their owner
+ * (droneRuntime.js `stopDronesOfDepartedControllers` -> `abandonDroneInSpace`),
+ * which is retail's behaviour, and retail's answer is the ship menu's
+ * "Reconnect to Lost Drones" once the pilot is back on their grid. Nothing in
+ * the companion ever asked that, so a pilot that fled with drones out and came
+ * back to the site left them orbiting nothing, still its own, until somebody
+ * else scooped them.
+ *
+ * Two calls, on two ticks: reconnect the lost drones in view (as many as there
+ * are control slots free), then, once they read as this ship's, recall them.
+ * The recall is the operator's choice ("reconnect and recall them"): they come
+ * back to the bay and the launch branch decides as for any drone in it.
+ *
+ * Not while warping: the client offers the reconnect only to a ship that is not
+ * (celestialCheckers.OfferReconnectToLostDrones), and a drone taken mid-warp
+ * would be let go again as the ship left its grid.
+ *
+ * A destroyed ship's drones are not chased: the capsule never reaches this rung
+ * (rung 0 docks it), and a new hull only meets them if it is sent back there.
+ */
+function decideLostDroneRecovery(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
+  const out = obs.myDroneIDs ?? [];
+  const lost = obs.lostDroneIDs ?? [];
+  const held = memory.droneRecovery ?? null;
+  if (held === null && lost.length === 0) {
+    return { decision: null, memory };
+  }
+
+  // Forget what is out of view (home in the bay, or scooped by somebody), and
+  // a recall that ran past its give-up: those drones are then simply part of
+  // the flight, for the rest of the rung to order like any other.
+  let recovery: LostDroneRecovery | null = held;
+  if (recovery !== null) {
+    const inView = (id: number): boolean => out.includes(id) || lost.includes(id);
+    const recallSpent =
+      recovery.recalledAtMs !== null && nowMs - recovery.recalledAtMs >= DRONE_RECALL_GIVE_UP_MS;
+    const recalledIDs = recallSpent ? [] : recovery.recalledIDs.filter(inView);
+    const askedIDs = recovery.askedIDs.filter(
+      (id) => inView(id) && !(recallSpent && recovery!.recalledIDs.includes(id)),
+    );
+    recovery =
+      askedIDs.length === 0 && recalledIDs.length === 0
+        ? null
+        : { ...recovery, askedIDs, recalledIDs, recalledAtMs: recalledIDs.length === 0 ? null : recovery.recalledAtMs };
+  }
+  memory = recovery === held ? memory : { ...memory, droneRecovery: recovery };
+
+  // Reconnected: send them home.
+  const toRecall = (recovery?.askedIDs ?? []).filter(
+    (id) => out.includes(id) && !(recovery?.recalledIDs ?? []).includes(id),
+  );
+  if (recovery !== null && toRecall.length > 0) {
+    const next: LostDroneRecovery = {
+      ...recovery,
+      recalledIDs: [...recovery.recalledIDs, ...toRecall],
+      recalledAtMs: nowMs,
+    };
+    const after = { ...memory, droneRecovery: next };
+    return {
+      decision: {
+        action: { kind: "recallDrones", droneIDs: toRecall },
+        phase: "Drones",
+        why: `Bringing home ${toRecall.length === 1 ? "a drone" : `${toRecall.length} drones`} this pilot left here earlier.`,
+        memory: after,
+      },
+      memory: after,
+    };
+  }
+
+  // Lost and in view: take them back.
+  const ship = obs.snapshot?.ship ?? null;
+  if (lost.length === 0 || ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return { decision: null, memory };
+  }
+  const waiting = recovery !== null && nowMs - recovery.askedAtMs < LOST_DRONE_RECONNECT_RETRY_MS;
+  const candidates = lost.filter((id) => !(waiting && recovery!.askedIDs.includes(id)));
+  const cap = obs.droneLimits?.maxActive ?? null;
+  const room = cap === null ? candidates.length : Math.max(0, cap - out.length);
+  if (candidates.length === 0 || room === 0) {
+    return { decision: null, memory };
+  }
+  const asking = candidates.slice(0, room);
+  const next: LostDroneRecovery = {
+    askedIDs: [...new Set([...(recovery?.askedIDs ?? []), ...asking])],
+    askedAtMs: nowMs,
+    recalledIDs: recovery?.recalledIDs ?? [],
+    recalledAtMs: recovery?.recalledAtMs ?? null,
+  };
+  const after = { ...memory, droneRecovery: next };
+  return {
+    decision: {
+      action: { kind: "reconnectDrones", droneIDs: asking },
+      phase: "Drones",
+      why: `Reconnecting to ${asking.length === 1 ? "a drone" : `${asking.length} drones`} this pilot left here earlier.`,
+      memory: after,
+    },
+    memory: after,
+  };
+}
+
 function decideDrones(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
@@ -10899,6 +11131,12 @@ function decideDrones(
   if (obs.inSpace !== true || obs.snapshot == null) {
     return { decision: null, memory };
   }
+  const recovering = decideLostDroneRecovery(obs, memory, nowMs);
+  if (recovering.decision !== null) {
+    return recovering;
+  }
+  memory = recovering.memory;
+  nothing = { decision: null, memory };
   const out = obs.myDroneIDs ?? [];
   const role = wantedDroneRole(obs, memory);
   // A job-over recall is over once its drones are home, or once there is a job
@@ -10965,7 +11203,9 @@ function decideDrones(
   memory = rotation.memory;
   nothing = { decision: null, memory };
   const rotationUnderWay = rotationBusy(memory.droneRotation);
-  const homeward = homewardIDs(memory.droneRotation);
+  // Lost drones called home are left out of every order too: an engage would
+  // turn them round. See `decideLostDroneRecovery`.
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
 
   // --- the job is over: bring them home -----------------------------------
   //

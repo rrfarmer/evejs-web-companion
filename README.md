@@ -141,19 +141,25 @@ npm test            # node --test over the JS + web/**/*.test.ts suites
 
 ## Setup — the easy way
 
-If you just want to play, you do not need any of the section below. Start your EveJS
-server however you normally do, then double-click:
+On Windows, start your EveJS server as usual and double-click the setup launcher.
 
 ```text
 SetupWebClient.bat
 ```
 
-It finds your EveJS folder, works out whether the server is running natively or in
-Docker, asks the one question it cannot answer for you (run the client directly or in
-Docker), sets up the connection between them, starts it, and tells you the address to
-open. Run it again any time — it only changes what actually needs changing.
+Setup finds your EveJS folder and detects how the server is running. It asks whether
+to run Web Companion directly on Windows or in Docker, then lets you select an EVE
+Online installation or continue without one. Enter the folder that contains `tq` and
+`ResFiles`. Setup checks `tq/start.ini`, `ResFiles`, `tq/resfileindex.txt`, and
+`tq/bin64/staticdata/mapObjects.db`, then shows the detected client version and build.
+Choose an installation that matches the game build served by your EveJS server.
+On a repeat run, press Enter to keep the saved folder, enter a different folder, or
+type `skip` to clear it. Setup keeps the saved folder when it is temporarily
+unavailable, including with `-NonInteractive`. To supply it in a script, pass
+`-ClientRoot "C:\Games\EVE Online"`.
 
-After that, day to day:
+Setup connects and starts Web Companion. Use the launcher afterward to reuse the
+saved run mode and installation path.
 
 ```text
 StartWebClient.bat          start it
@@ -161,13 +167,20 @@ StartWebClient.bat stop     stop it
 StartWebClient.bat check    say exactly what is wrong if it will not connect
 ```
 
-The rest of this section is what those scripts are doing, and how to do it by hand.
+### Running without EVE Online client files
+
+Web Companion can start and sign in without an installed EVE Online client. Client
+localization, textures, and client-sourced static data are unavailable in this mode.
+**Review member readiness** in the Mining Command Center (MCC) needs the system belt
+catalogue from `mapObjects.db`. Without it, the review can report
+`System belt catalogue is unavailable`. Run Setup again and select an installation
+to make that catalogue available.
 
 ## Docker (optional)
 
 Running this BFF in a container is optional — `npm start` above stays fully supported.
 EveJS itself may be native or in Docker independently, so there are four combinations,
-and **all four work**. Which one you are in decides exactly two settings.
+and **all four work**. The table shows the base launch commands.
 
 | EveJS | This BFF | Command | `EVEJS_WEB_GATEWAY_TOKEN` |
 | --- | --- | --- | --- |
@@ -181,6 +194,32 @@ Whatever the combination, `npm run doctor` names the broken link and what to cha
 ```bash
 npm run doctor
 ```
+
+### Mount EVE Online client files
+
+`StartWebClient.bat` adds the client-files overlay when the saved folder exists.
+If the folder is missing, it warns and starts without the overlay. The saved path
+is used again when the folder is restored.
+For manual Compose commands, set `EVEJS_CLIENT_ROOT` in `.env` to the
+absolute host path (for example, `EVEJS_CLIENT_ROOT='C:/Games/EVE Online'`). Add
+`compose.eve-client.yaml` after the base file and any EveJS server overlay.
+
+```bash
+# Web Companion in Docker, EveJS on the host
+docker compose -f compose.yaml -f compose.eve-client.yaml up --build -d
+
+# Web Companion and EveJS both in Docker
+docker compose -f compose.yaml -f compose.evejs-docker.yaml -f compose.eve-client.yaml up --build -d
+```
+
+The overlay mounts the folder read-only at `/srv/eve-client` and sets
+`EVEJS_CLIENT_ROOT` to that path inside the container. Docker sets
+`EVEJS_NATIVE_CLIENT=off` because the native Python layer requires Windows.
+Web Companion reads the system belt catalogue and localization from the mounted
+client. It reads Dogma from the configured SDE, including the jettison container's
+capacity used by MCC. Features that require the Windows client loader remain limited
+in Docker. To run without client files, omit `compose.eve-client.yaml` and use the
+base commands in the table.
 
 ### Why a token, and why the symptom is confusing
 
@@ -252,8 +291,8 @@ EVEJS_ROOT=/path/to/eve.js
 EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1
 EVEJS_WEB_GATEWAY_TOKEN=
 EVEJS_ICON_CACHE_DIR=/path/to/evejs-web-poc/data/icon-cache
-EVEJS_CLIENT_ROOT=             # the retail client's folder (holding tq and ResFiles), for its words and data; optional
-EVEJS_NATIVE_CLIENT=auto       # game-port pilots run that client's own Python: auto (when EVEJS_CLIENT_ROOT is set, with Python 3; its add-ons ship prebuilt for Windows x64 in scripts/native-prebuilt, else Visual Studio's C++ tools build them) or off
+EVEJS_CLIENT_ROOT=             # installed EVE Online folder on the host, needed for MCC readiness and other client data
+EVEJS_NATIVE_CLIENT=auto       # Windows game-port pilots can use the installed client's Python layer; set off for JS paths
 EVEJS_PILOT_TRANSPORT=gameport # where a chosen pilot's session is held: gameport (default) or gateway
 EVEJS_PILOT_TRANSPORT_OVERRIDES= # single accounts, e.g. "alice=gateway,bob=gameport"
 EVEJS_GAME_HOST=               # the game port's host; default: the gateway's own host
@@ -262,6 +301,11 @@ EVEJS_HOSTED_BOT_REACH=inprocess # how hosted bots ask this BFF: inprocess (defa
 ```
 
 `npm run doctor` checks the game port as well as the gateway, and says which one is shut.
+
+On Windows, `EVEJS_NATIVE_CLIENT=auto` uses the native layer when an installation,
+Python 3, and the required add-ons are available. The project ships Windows x64
+add-ons in `scripts/native-prebuilt`. Visual Studio's C++ tools can build them when
+needed.
 
 Hardening is deliberately out of scope — this is a trusted-environment emulator client
 (see roadmap section 6).

@@ -6,6 +6,7 @@
     type TrainingGoalOutcome,
   } from "../adapters/training.ts";
   import TrainingEstimate from "./TrainingEstimate.svelte";
+  import { formatTrainingISK } from "../training/estimate.ts";
   import type { FundingPolicy, TrainingSheet } from "../training/types.ts";
   import type { TrainingWallet } from "../training/settings.ts";
   import { currentTrainingRequirements } from "../../training/queue.ts";
@@ -98,7 +99,7 @@
   {@const queue = latestSheet?.queue ?? outcome.queue}
   <p>{queue.entries.length} entries · {queue.active?'Training active':queue.entries.length?'Queue paused':'Queue empty'}.</p>
  {/if}
- {#if outcome?.fundedISK}<p>Verified corporate funding: {outcome.fundedISK} ISK.</p>{/if}
+ {#if outcome?.fundedISK}<p>Verified corporate funding {formatTrainingISK(outcome.fundedISK)}.</p>{/if}
  {#if message}<p role="status">{message}</p>{/if}
 </section>
 <style>

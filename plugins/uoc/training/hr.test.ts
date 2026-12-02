@@ -33,6 +33,7 @@ function fixture(lostInvite = false) {
       case "GetCorporation":
         result = row({
           corporationID: b.actor ?? (current === 1 ? 98 : joined ? 98 : 50),
+          corporationName: current === 1 || joined ? "Fixture Corp" : "Hedion University",
           ceoID: 99,
         });
         break;
@@ -122,8 +123,20 @@ function fixture(lostInvite = false) {
 test("native invitation, trainee acceptance and eight typed role masks are independently verified", async () => {
   const f = fixture();
   assert.equal((await f.execute("training-hr", "invite")).phase, "Invitation verified");
-  assert.equal((await f.execute("training-join", "join")).phase, "Membership verified");
-  assert.equal((await f.execute("training-hr", "grant")).phase, "Onboarding verified");
+  const joined = await f.execute("training-join", "join");
+  assert.equal(joined.phase, "Membership verified");
+  assert.deepEqual(joined.readout, {
+    traineeID: 2,
+    corporationID: 98,
+    corporationName: "Fixture Corp",
+  });
+  const granted = await f.execute("training-hr", "grant");
+  assert.equal(granted.phase, "Onboarding verified");
+  assert.equal(granted.readout.corporationName, "Fixture Corp");
+  assert.deepEqual(
+    granted.readout.roleMasks,
+    Object.fromEntries(names.map((name, i) => [name, maskValues[i]])),
+  );
   assert.equal(f.record.phase, "DONE");
   for (const name of [
     "applicationText",

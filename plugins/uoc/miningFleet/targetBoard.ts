@@ -22,7 +22,7 @@ export interface Claim {
   readonly expiresAt: number;
 }
 type State = "AVAILABLE" | "RESERVED" | "ACTIVE" | "DRAINING" | "DEPLETED" | "QUARANTINED";
-type EmptyGrid = { source: "checked-empty-grid"; key: string; observedAt: number };
+type EmptyGrid = { source: "checked-empty-grid" | "checked-depleted-ice-site"; key: string; observedAt: number };
 interface Entry {
   target: Target;
   state: State;
@@ -336,7 +336,8 @@ export function createTargetBoard(
   const provesEmpty = (claim: Claim, evidence: unknown): evidence is EmptyGrid => {
     const e = evidence as EmptyGrid | null;
     return (
-      e?.source === "checked-empty-grid" &&
+      (e?.source === "checked-empty-grid" ||
+        (e?.source === "checked-depleted-ice-site" && claim.key.startsWith("ICE:"))) &&
       e.key === claim.key &&
       Number.isFinite(e.observedAt) &&
       e.observedAt <= now()
