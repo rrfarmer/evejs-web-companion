@@ -1,5 +1,6 @@
 import { nextLocalID } from "../app/localID.ts";
 import type { Session, ApiOptions } from "../../../../web/src/plugin-api/index.ts";
+import type { QueueItem } from "../training/types.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
 import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
 import {
@@ -14,12 +15,13 @@ import {
   readTrainingPersonalBalance,
   type WalletCall,
 } from "../../training/funding.ts";
-import { reconcile } from "../../training/reconcile.ts";
+import { queueSaveRefused, reconcile } from "../../training/reconcile.ts";
 import { readTrainingReviewInputs } from "../../training/reviewInputs.ts";
 import {
   clearNativeQueue,
   clearQueueSetup,
   nativeTrainingQueue,
+  pendingTrainingQueue,
   skillReviewKey,
   skillSheetInspection,
   trainingQueueAdditions,
@@ -27,7 +29,7 @@ import {
   verifyReviewedAdditions,
 } from "../../training/queue.ts";
 type Read = (path: string, options: ApiOptions, body?: unknown) => Promise<any>;
-const signature = (v: any[]) => JSON.stringify(v.map((x) => [x.typeID, x.toLevel]));
+const signature = (v: readonly QueueItem[]) => JSON.stringify(v.map((x) => [x.typeID, x.toLevel]));
 /** Page-owned Cockpit only. Uses its real flow and native RPC; no PluginRunContext, login or backend executor. */
 export async function cockpitTraining(session: Session, kind: string, setup: any, read: Read) {
   const id = session.store.get().station.online?.characterID,
@@ -268,11 +270,14 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     skillReviewKey(pilot.corporationID, required, sheet, total, reviewedAdditions) !== setup.skillReviewKey
   )
     throw Error("The skill sheet, queue or quote changed; review again.");
-  if (
-    reviewedAdditions &&
-    sheet.queue.entries.length + reviewedAdditions.length > sheet.queue.maxEntries
-  )
-    throw Error("The skill queue has insufficient capacity.");
+  if (setup.skillAction !== "purchase-only") {
+    const pending = pendingTrainingQueue(sheet);
+    const additions = reviewedAdditions ?? trainingQueueAdditions(sheet, required, false);
+    if (!Number.isSafeInteger(pending.maxEntries) || pending.maxEntries <= 0)
+      throw Error("The skill queue capacity is unavailable.");
+    if (pending.entries.length + additions.length > pending.maxEntries)
+      throw Error("The skill queue has insufficient capacity.");
+  }
   let purchasedSheet = sheet;
   let transferReceipt: Awaited<ReturnType<typeof readTrainingTransfer>> = null;
   let totalCents: number | undefined;
@@ -390,28 +395,31 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       totalCents,
     });
   const fresh = await native();
-  const additions = trainingQueueAdditions(fresh, required);
+  const pending = pendingTrainingQueue(fresh);
+  const additions = trainingQueueAdditions(fresh, required, combined);
   if (reviewedAdditions) verifyReviewedAdditions(additions, reviewedAdditions);
-  const queue = [...fresh.queue.entries, ...additions];
-  if (queue.length > fresh.queue.maxEntries)
+  const queue = [...pending.entries, ...additions];
+  if (!Number.isSafeInteger(pending.maxEntries) || pending.maxEntries <= 0)
+    throw Error("The skill queue capacity is unavailable.");
+  if (queue.length > pending.maxEntries)
     throw Error("The skill queue has insufficient capacity.");
   let after;
   if (combined && additions.length) {
-    const activate = fresh.queue.entries.length ? fresh.queue.active : true;
+    const activate = pending.entries.length ? pending.active : true;
     current();
     try {
       await session.flow.flying.bridgeDo(
         "skillHandler", "SaveNewQueue", [nativeTrainingQueue(queue)], { activate },
       );
     } catch (error) {
-      if ((error as any)?.status === 400 && (error as any)?.code === "INVALID_REQUEST")
-        throw error;
+      if (queueSaveRefused(error)) throw error;
     }
     after = await reconcile(
       async () => {
         const observed = await native();
-        return signature(observed.queue.entries) === signature(queue) &&
-          observed.queue.active === activate
+        const observedQueue = pendingTrainingQueue(observed);
+        return signature(observedQueue.entries) === signature(queue) &&
+          observedQueue.active === activate
           ? observed
           : null;
       },
@@ -424,15 +432,16 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       queue,
       "UOC training queue",
       "reviewed skills",
-      fresh.queue.entries.length === 0,
+      pending.entries.length === 0,
     );
     current();
   }
   after ??= await native();
-  if (signature(after.queue.entries) !== signature(queue))
+  const verifiedQueue = pendingTrainingQueue(after);
+  if (signature(verifiedQueue.entries) !== signature(queue))
     throw Error("The current native queue differs; inspect it before another edit.");
   return finish("Training queued", {
-    ...trainingQueueProof(after),
+    ...trainingQueueProof({ ...after, queue: verifiedQueue }),
     queueVerified: true,
     scope: "COCKPIT_NATIVE",
     transferReceipt,

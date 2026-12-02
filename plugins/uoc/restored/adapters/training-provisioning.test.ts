@@ -15,6 +15,7 @@ import {
   verifyTrainingMembership,
   loadTrainingEnrollment,
   readTrainingSkillSheet,
+  readTrainingProgress,
 } from "./training.ts";
 import { centerRoster, centerReview, centerInspect, centerApply } from "./provisioning.ts";
 import { installPageContext, ownerOptions } from "../app/context.ts";
@@ -685,6 +686,41 @@ test("skill catalogue uses public static published rows beside the native sheet"
   );
 });
 
+test("skill name fallbacks share a successful catalogue read for the same server and retry failures", async () => {
+  let catalogueReads = 0;
+  installTrainingAdapter({
+    authenticatedJson: async (path, asked) => {
+      if (path === "/api/names") return { names: { "type:10": "Skill 10" } };
+      assert.equal(path, "/api/static/skill-catalogue");
+      if (++catalogueReads === 1) throw Error("Catalogue unavailable");
+      return { skills: [{
+        typeID: 10, name: asked.baseUrl ? "Alternate Mining" : "Mining",
+        groupID: 1, groupName: "Resource Processing", published: true,
+      }] };
+    },
+    runHosted: async (characterID) => ({
+      botID: "skills", phase: "Training skills read", status: "stopped", why: null,
+      readout: {
+        characterID, trained: [[10, 0]],
+        queue: { active: false, maxEntries: 50, entries: [{ typeID: 10, toLevel: 1 }] },
+      },
+    }),
+  });
+  assert.equal((await readTrainingSkillSheet(3, options)).catalogUnavailable, true);
+  const [sheet, progress] = await Promise.all([
+    readTrainingSkillSheet(3, options), readTrainingProgress(3, options),
+  ]);
+  assert.equal(sheet.catalog[0]?.name, "Mining");
+  assert.equal(progress.queue.entries[0]?.name, "Mining");
+  assert.equal((await readTrainingProgress(3, options)).queue.entries[0]?.name, "Mining");
+  assert.equal(catalogueReads, 2);
+  assert.equal(
+    (await readTrainingProgress(3, { ...options, baseUrl: "http://other-bff" })).queue.entries[0]?.name,
+    "Alternate Mining",
+  );
+  assert.equal(catalogueReads, 3);
+});
+
 test("personal hangar review retains exact source through hosted setup", async () => {
   calls.length = 0;
   installTrainingAdapter({ authenticatedJson: auth, runHosted: hosted });
@@ -829,6 +865,7 @@ test("manual Review names the whole plan and Confirm buys and queues through one
 test("manual Training reviews the full corporate payment or just the shortfall", async () => {
   const calls: { kind: string; setup: any }[] = [];
   const queue = { active: false, entries: [], maxEntries: 50 };
+  let balanceISK = 30;
   installTrainingAdapter({
     authenticatedJson: async (path) => {
       if (path.includes("type-prices"))
@@ -842,7 +879,7 @@ test("manual Training reviews the full corporate payment or just the shortfall",
       return kind === "training-inspect"
         ? {
             botID: "i", phase: "Training inspected", status: "stopped", why: null,
-            readout: { characterID, corporationID: 5, skills: [], choices: [], balanceISK: 30, corporateWallet: { balanceISK: 500 }, queue },
+            readout: { characterID, corporationID: 5, skills: [], choices: [], balanceISK, corporateWallet: { balanceISK: 500 }, queue },
           }
         : {
             botID: "q", phase: "Training queued", status: "stopped", why: null,
@@ -873,6 +910,50 @@ test("manual Training reviews the full corporate payment or just the shortfall",
     assert.equal(setup.reviewedCorporateCents, corporateISK * 100);
     assert.equal(setup.fundingPolicy ?? (setup.corporateFunding ? "CHARACTER_PLUS_CORPORATION_SHORTFALL" : null), policy);
   }
+  const shortfall = { ...input, policy: "CHARACTER_PLUS_CORPORATION_SHORTFALL" } as const;
+  const wrongWallet = { corporationID: 6, accountKey: 1000 } as const;
+  const previous = await reviewIndependentTraining(
+    { ...shortfall, trainingWallet: { corporationID: 5, accountKey: 1000 } }, options,
+  );
+  assert.ok(previous.reviewID);
+  for (const [trainingWallet, reason] of [
+    [null, /Configure the corporation Master Wallet/],
+    [wrongWallet, /trainee’s current corporation/],
+  ] as const) {
+    const plan = await reviewIndependentTraining({ ...shortfall, trainingWallet }, options);
+    assert.equal(plan.reviewID, null);
+    assert.match(plan.fundingEstimate?.reason ?? "", reason);
+    assert.equal(plan.books[0]?.priceISK, 130);
+  }
+  await assert.rejects(confirmIndependentTraining(previous.reviewID, options), /unavailable/);
+  balanceISK = 200;
+  for (const trainingWallet of [null, wrongWallet]) {
+    const plan = await reviewIndependentTraining({ ...shortfall, trainingWallet }, options);
+    assert.ok(plan.reviewID);
+    assert.deepEqual(plan.fundingEstimate, { personalISK: 130, corporateISK: 0, shortfallISK: 0, reason: null });
+    await confirmIndependentTraining(plan.reviewID, options);
+    const setup = calls.at(-1)?.setup;
+    assert.equal(setup.reviewedCorporateCents, 0);
+    assert.equal(setup.corporationID, undefined);
+    assert.equal(setup.fundingPolicy, undefined);
+    assert.equal(setup.corporateFunding, undefined);
+  }
+
+  const old = await reviewIndependentTraining({ ...shortfall, trainingWallet: null }, options);
+  const otherAccount = { ...options, token: "other-account" };
+  const otherServer = { ...options, baseUrl: "http://other-bff" };
+  const otherAccountPlan = await reviewIndependentTraining({ ...shortfall, trainingWallet: null }, otherAccount);
+  const otherServerPlan = await reviewIndependentTraining({ ...shortfall, trainingWallet: null }, otherServer);
+  const newest = await reviewIndependentTraining(
+    { ...shortfall, level: 2, trainingWallet: null }, options,
+  );
+  assert.ok(old.reviewID && newest.reviewID && otherAccountPlan.reviewID && otherServerPlan.reviewID);
+  await assert.rejects(confirmIndependentTraining(old.reviewID, options), /unavailable/);
+  await assert.rejects(confirmIndependentTraining(newest.reviewID, otherServer), /unavailable/);
+  await confirmIndependentTraining(newest.reviewID, options);
+  assert.equal(calls.at(-1)?.setup.skillLevel, 2);
+  await confirmIndependentTraining(otherAccountPlan.reviewID, otherAccount);
+  await confirmIndependentTraining(otherServerPlan.reviewID, otherServer);
 });
 
 test("fitting picker reads definitions without adopting native Apply history", async () => {

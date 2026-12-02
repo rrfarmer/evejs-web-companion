@@ -4,6 +4,8 @@ import { estimateAdditionalTraining, estimateTrainingFunding, formatTrainingISK 
 
 test("skillbook and funding amounts group thousands and keep cents", () => {
   assert.equal(formatTrainingISK("1234567.89"), "1,234,567.89 ISK");
+  assert.equal(formatTrainingISK(1234.5), "1,234.50 ISK");
+  assert.equal(formatTrainingISK("0.5"), "0.50 ISK");
   assert.equal(formatTrainingISK(70000), "70,000 ISK");
   assert.equal(formatTrainingISK(0), "0 ISK");
 });

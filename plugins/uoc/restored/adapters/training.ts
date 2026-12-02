@@ -34,6 +34,7 @@ import type {
 import {
   currentTrainingRequirements,
   expandTrainingInspection,
+  pendingTrainingQueue,
   queueIdentity,
   skillReviewKey,
   trainingQueueAdditions,
@@ -137,6 +138,11 @@ type FundingQuote = {
   corporateWallet?: { balanceISK?: unknown; reason?: string | null } | null;
 };
 let context: TrainingAdapterContext | null = null;
+let skillCatalogue: {
+  baseUrl: string;
+  fetch: ApiOptions["fetch"];
+  result: Promise<CatalogueSkill[] | null>;
+} | null = null;
 const skillReviews = new Map<
   string,
   {
@@ -144,6 +150,7 @@ const skillReviews = new Map<
     typeID: number;
     level: number;
     token: string;
+    baseUrl: string;
     identity: string;
     totalISK: number;
     funding: FundingSetup;
@@ -167,6 +174,7 @@ const onboardingReviews = new Map<
 >();
 export function installTrainingAdapter(value: TrainingAdapterContext | null) {
   context = value;
+  skillCatalogue = null;
   skillReviews.clear();
   onboardingReviews.clear();
 }
@@ -1168,7 +1176,19 @@ type CatalogueSkill = {
   published: boolean;
 };
 
-async function readTrainingCatalogue(options: ApiOptions): Promise<CatalogueSkill[] | null> {
+function readTrainingCatalogue(options: ApiOptions): Promise<CatalogueSkill[] | null> {
+  const baseUrl = options.baseUrl ?? "";
+  if (skillCatalogue?.baseUrl === baseUrl && skillCatalogue.fetch === options.fetch)
+    return skillCatalogue.result;
+  const result = fetchTrainingCatalogue(options);
+  skillCatalogue = { baseUrl, fetch: options.fetch, result };
+  void result.then((catalogue) => {
+    if (catalogue === null && skillCatalogue?.result === result) skillCatalogue = null;
+  });
+  return result;
+}
+
+async function fetchTrainingCatalogue(options: ApiOptions): Promise<CatalogueSkill[] | null> {
   try {
     const data = await trainingAdapterContext().authenticatedJson(
       "/api/static/skill-catalogue",
@@ -1314,7 +1334,7 @@ export async function reviewIndependentTraining(
   const sheet: TrainingSheet = {
     characterID,
     skills: quote.skills,
-    queue: namedTrainingQueue(quote.queue, names),
+    queue: namedTrainingQueue(pendingTrainingQueue(quote), names),
   };
   const requirements = currentTrainingRequirements(quote.requirements, sheet).map((skill) => ({
     ...skill,
@@ -1334,6 +1354,11 @@ export async function reviewIndependentTraining(
   const fundingEstimate = quote.unpriced.length
     ? undefined
     : trainingFundingEstimate(quote, policy, trainingWallet);
+  const baseUrl = options.baseUrl ?? "";
+  for (const [id, review] of skillReviews) {
+    if (review.characterID === characterID && review.token === options.token && review.baseUrl === baseUrl)
+      skillReviews.delete(id);
+  }
   let reviewID: string | null = null;
   if (
     additions.length &&
@@ -1348,11 +1373,13 @@ export async function reviewIndependentTraining(
       typeID,
       level,
       token: options.token,
+      baseUrl,
       identity: skillReviewKey(
         quote.corporationID, quote.targets, quote, cents(quote.totalISK), additions,
       ),
       totalISK: quote.totalISK,
-      funding: trainingFundingSetup(quote, policy, trainingWallet),
+      funding:
+        fundingEstimate.corporateISK === 0 ? {} : trainingFundingSetup(quote, policy, trainingWallet),
       reviewedCorporateCents: cents(fundingEstimate.corporateISK),
       names,
     });
@@ -1372,7 +1399,7 @@ export async function reviewIndependentTraining(
 
 export async function confirmIndependentTraining(id: string, options: ApiOptions) {
   const review = skillReviews.get(id);
-  if (!review || review.token !== options.token)
+  if (!review || review.token !== options.token || review.baseUrl !== (options.baseUrl ?? ""))
     throw Error("The training review is unavailable or already dispatched.");
   skillReviews.delete(id);
   const result = await trainingAdapterContext().runHosted(

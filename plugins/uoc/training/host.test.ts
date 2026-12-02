@@ -900,7 +900,7 @@ test("lost purchase response is verified from fresh skills without replay", asyn
   assert.equal(f.reports[0].phase, "Training queued");
   assert.equal(f.calls.filter((x) => x === "PurchaseSkills").length, 1);
 });
-test("lost queue read verifies original submission without replay", async () => {
+test("lost queue save reply and read failures verify the original submission without replay", async () => {
   const f = fixture(),
     original = f.run.fetch;
   let saved = false,
@@ -908,9 +908,9 @@ test("lost queue read verifies original submission without replay", async () => 
   (f.run as any).fetch = async (url: unknown, init: any) => {
     const method = init?.body && JSON.parse(init.body).method;
     if (method === "SaveNewQueue") {
-      const result = await original(url as string, init);
+      await original(url as string, init);
       saved = true;
-      return result;
+      throw Error("The queue save reply was lost.");
     }
     if (String(url).endsWith("/api/bridge/skills") && saved && lost++ < 3) {
       throw Error("read unavailable");
@@ -923,6 +923,30 @@ test("lost queue read verifies original submission without replay", async () => 
   assert.ok(lost >= 3);
   assert.equal(f.reports[0].phase, "Training queued");
   assert.equal(f.calls.filter((x) => x === "SaveNewQueue").length, 1);
+});
+
+test("a definite hosted queue refusal retains the native reason and performs no readback", async () => {
+  const f = fixture();
+  const original = f.run.fetch;
+  const refusal = "QueueCannotPlaceSkillBeforeRequirements";
+  let submissions = 0;
+  let readsAfterSave = 0;
+  (f.run as any).fetch = async (url: string, init: RequestInit) => {
+    const method = init?.body && JSON.parse(String(init.body)).method;
+    if (method === "SaveNewQueue") {
+      submissions++;
+      return Response.json({ ok: false, error: "CALL_REFUSED", message: refusal }, { status: 409 });
+    }
+    if (submissions && url.endsWith("/api/bridge/skills")) readsAfterSave++;
+    return original(url, init);
+  };
+  await createTrainingRun({ reconcileDelayMs: 1 }).start(f.run);
+  await finish(f.reports);
+  assert.equal(submissions, 1);
+  assert.equal(readsAfterSave, 0);
+  assert.equal(f.reports[0].status, "error");
+  assert.match(f.reports[0].why, new RegExp(refusal));
+  assert.doesNotMatch(f.reports[0].why, /not verified/);
 });
 test("inspection reads the current corporation row and fitting and quotes missing books without writes", async () => {
   const reports: any[] = [],

@@ -28,21 +28,32 @@ export function queueIdentity(queue: TrainingQueue): ClearQueue["clearQueue"] {
   return { active: queue.active, entries: queue.entries.map((e) => [e.typeID, e.toLevel]) };
 }
 
+/** A completed level can appear briefly in both the skill sheet and the native queue. */
+export function pendingTrainingQueue(sheet: Pick<TrainingSheet, "skills" | "queue">): TrainingQueue {
+  const learned = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
+  const entries = sheet.queue.entries.filter((entry) => entry.toLevel > (learned.get(entry.typeID) ?? 0));
+  return entries.length === sheet.queue.entries.length
+    ? sheet.queue
+    : { ...sheet.queue, entries, active: sheet.queue.active && entries.length > 0 };
+}
+
 export function trainingQueueAdditions(
   sheet: Pick<TrainingSheet, "skills" | "queue">,
   targets: readonly QueueItem[],
+  verifyOrder = true,
 ): QueueItem[] {
   const covered = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
-  for (const entry of sheet.queue.entries) {
-    if (entry.toLevel !== (covered.get(entry.typeID) ?? 0) + 1)
+  for (const entry of pendingTrainingQueue(sheet).entries) {
+    const level = covered.get(entry.typeID) ?? 0;
+    if (verifyOrder && entry.toLevel !== level + 1)
       throw Error("Existing queue order is not verifiable.");
-    covered.set(entry.typeID, entry.toLevel);
+    covered.set(entry.typeID, Math.max(level, entry.toLevel));
   }
   const additions: QueueItem[] = [];
   for (const target of targets) {
     const level = covered.get(target.typeID) ?? 0;
     if (target.toLevel <= level) continue;
-    if (target.toLevel !== level + 1)
+    if (verifyOrder && target.toLevel !== level + 1)
       throw Error("Skill prerequisite order is not verifiable.");
     additions.push(target);
     covered.set(target.typeID, target.toLevel);
@@ -97,7 +108,7 @@ export function skillReviewKey(
   return JSON.stringify([
     corporationID,
     requirements,
-    queueIdentity(sheet.queue),
+    queueIdentity(additions ? pendingTrainingQueue(sheet) : sheet.queue),
     sheet.queue.maxEntries,
     bookCostCents,
     ...(additions ? [additions.map((entry) => [entry.typeID, entry.toLevel])] : []),

@@ -4,7 +4,7 @@ export { trainingTargets } from "../shared/trainingTargets.ts";
 import { randomUUID } from "node:crypto";
 import { fittingItems, fittingRow } from "../shared/savedFitting.ts";
 import type { BackendRun, PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
-import { reconcile, preDispatchRefusal } from "./reconcile.ts";
+import { reconcile, preDispatchRefusal, queueSaveRefused } from "./reconcile.ts";
 import { trainingDocument } from "./hr.ts";
 import {
   cents,
@@ -30,6 +30,7 @@ import {
   clearQueueSetup,
   compactTrainingInspection,
   nativeTrainingQueue,
+  pendingTrainingQueue,
   skillReviewKey,
   skillSheetInspection,
   trainingQueueAdditions,
@@ -563,7 +564,10 @@ export function createTrainingRun(
         );
         const data = (await response.json()) as any;
         if (!response.ok || data?.ok === false) {
-          const error = Error(data?.message || data?.error || `Read failed (${response.status}).`);
+          const error = Object.assign(
+            Error(data?.message || data?.error || `Read failed (${response.status}).`),
+            { status: response.status },
+          );
           if (preDispatchRefusal(response.status, data))
             Object.assign(error, { preDispatch: true });
           if (fundingWrite && fundingNotApplied(response.status, data))
@@ -742,7 +746,7 @@ export function createTrainingRun(
         }
         if (
           reviewedAdditions &&
-          sheet.queue.entries.length + reviewedAdditions.length > sheet.queue.maxEntries
+          pendingTrainingQueue(sheet).entries.length + reviewedAdditions.length > sheet.queue.maxEntries
         )
           throw Error("The skill queue has insufficient capacity.");
         if (missing.length) {
@@ -900,14 +904,16 @@ export function createTrainingRun(
           ? reviewedAdditions
           : trainingQueueAdditions(sheet, targets);
         if (reviewedAdditions && missing.length) verifyReviewedAdditions(additions, reviewedAdditions);
-        const merged = [...sheet.queue.entries, ...additions];
+        const pending = pendingTrainingQueue(sheet);
+        const merged = [...pending.entries, ...additions];
         if (merged.length > sheet.queue.maxEntries)
           throw Error("The skill queue has insufficient capacity.");
         let verifiedSheet = sheet;
         if (additions.length) {
           const last = await readSheet();
+          const lastQueue = pendingTrainingQueue(last);
           if (
-            signature(last.queue.entries) !== signature(sheet.queue.entries) ||
+            signature(lastQueue.entries) !== signature(pending.entries) ||
             signature(last.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level }))) !==
               signature(sheet.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level })))
           )
@@ -915,7 +921,7 @@ export function createTrainingRun(
           if (merged.length > last.queue.maxEntries)
             throw Error("The skill queue has insufficient capacity.");
           await verifyFit();
-          const activate = last.queue.entries.length ? last.queue.active : true;
+          const activate = lastQueue.entries.length ? lastQueue.active : true;
           phase = "Submitting skill queue";
           try {
             await call(
@@ -926,13 +932,13 @@ export function createTrainingRun(
               true,
             );
           } catch (error) {
-            if ((error as any)?.preDispatch) throw error; /* no replay */
+            if (queueSaveRefused(error)) throw error; /* no replay */
           }
           verifiedSheet = await reconcile(
             async () => {
               const after = await readSheet();
-              return signature(after.queue.entries) === signature(merged) &&
-                after.queue.active === activate
+              const queue = pendingTrainingQueue(after);
+              return signature(queue.entries) === signature(merged) && queue.active === activate
                 ? after
                 : null;
             },
@@ -948,7 +954,7 @@ export function createTrainingRun(
           readout: {
             goalTypeID: setup.goalTypeID,
             queueVerified: true,
-            ...trainingQueueProof(verifiedSheet),
+            ...trainingQueueProof({ ...verifiedSheet, queue: pendingTrainingQueue(verifiedSheet) }),
             transferReceipt,
             totalCents: totalCents ?? null,
           } as unknown as JsonValue,

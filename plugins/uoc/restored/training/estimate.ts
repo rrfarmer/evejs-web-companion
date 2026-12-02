@@ -14,9 +14,14 @@ export type TrainingFundingEstimate = {
 };
 
 const iskNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const iskWithCents = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 export function formatTrainingISK(value: string | number): string {
-  return `${iskNumber.format(Number(value))} ISK`;
+  const amount = Number(value);
+  return `${(Number.isInteger(amount) ? iskNumber : iskWithCents).format(amount)} ISK`;
 }
 
 export function estimateTrainingFunding(
