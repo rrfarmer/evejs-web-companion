@@ -1,0 +1,34 @@
+{
+  "description": "Pilot Training: a skill the pilot lacks is reviewed (book, price, queue additions) and confirmed in a second step; the book is bought and injected and the native queue is verified with both levels.",
+  "recipe": "ship-provision",
+  "watch": { "pilot": "e2eprov" },
+  "setup": [
+    { "login": { "user": "e2eprovobs", "name": "Provision Observer" }, "note": "the held session: never a pilot the web client flies" },
+    { "slash": "/removeskill 140000006 Salvaging", "note": "Provision Pilot by character ID; every other skill stays trained, so Salvaging needs a book and nothing else" },
+    "webUp",
+    { "webLogin": "e2eprov" },
+    { "webOpen": "/uoc/pilot-training/" },
+    { "webSelect": { "role": "combobox", "name": "Trainee" }, "option": "Provision Pilot · e2eprov · Vexor · Saved pilot" },
+    { "webExpect": { "role": "region", "name": "Pilot skills and training queue" }, "timeout": 60 },
+    { "webClick": { "role": "button", "name": "skills", "within": { "role": "region", "name": "Pilot skills and training queue" } }, "note": "Read skills and queue, or Refresh skills when the goal panel already read the sheet: either loads the catalogue" },
+    { "webExpect": { "label": "Search skills" }, "timeout": 120 },
+    { "webFill": { "label": "Search skills" }, "value": "Salvaging" },
+    { "webSelect": { "role": "combobox", "name": "Skill", "exact": true }, "option": "Salvaging · Skillbook required" },
+    { "webSelect": { "role": "combobox", "name": "Target level" }, "option": "2" },
+    { "webClick": { "role": "button", "name": "Review training" } },
+    { "webExpect": { "role": "heading", "name": "Salvaging · Level 2" }, "timeout": 120 },
+    { "webExpect": { "role": "heading", "name": "Queue additions" } },
+    { "webShot": "the review before confirming" },
+    { "webClick": { "role": "button", "name": "Confirm training" } },
+    { "webExpect": { "role": "status", "within": { "role": "region", "name": "Pilot skills and training queue" } }, "text": "The native training queue was verified.", "timeout": 240 },
+    { "webExpect": { "role": "alert", "within": { "role": "region", "name": "Pilot skills and training queue" } }, "hidden": true },
+    { "webExpect": { "text": "2 queued" } },
+    { "webShot": "the confirmed queue" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" },
+    { "match": "no WEB_ERROR what=response", "note": "no API call answered 5xx" }
+  ]
+}
