@@ -19,6 +19,14 @@ const LOWSEC_HANGAR_STRUCTURES = new Set([35827, 35833, 35834]);
 const REFINERIES = new Set([35835, 35836]);
 const ENGINEERING_COMPLEXES = new Set([35825, 35826, 35827]);
 
+/**
+ * GetHangarMidAndHighActivityThresholds: the hangar's activityLevelThresholds (MID_THRESHOLD, HIGH_THRESHOLD) -
+ * JITA_4_4_NORMAL_HANGAR_SIZE's 1000 and 1500, DEFAULT_HANGAR_DICTIONARY's 40 and 100 for every other hangar the page draws.
+ */
+export function hangarActivityThresholds(model: number): readonly [number, number] {
+  return model === JITA_4_4 ? [1000, 1500] : [40, 100];
+}
+
 export interface HangarGraphics {
   model: number;
   scene: number;

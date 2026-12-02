@@ -4716,6 +4716,11 @@ export interface AppFlow {
    * where unread) over max(the stage count, 5). Null with no system.
    */
   hangarInsurgencyVariables(): Promise<{ corruption: number; suppression: number } | null>;
+  /**
+   * hangarView.UpdateActivityLevel's facts: the station's guests (len(self.station.guests)) and whether the pilot's system
+   * is high-sec or higher (is_high_sec_or_higher_solar_system). Null with no system.
+   */
+  hangarActivityFacts(): Promise<{ guests: number; highSec: boolean } | null>;
   readMilitiaEnlistment(): Promise<MilitiaEligibility>;
   readonly militiaEnlistmentChanged: ReadableSignal<number>;
   changeMilitiaEnlistment(characterID: number, factionID: MilitiaFactionID, retire: boolean): Promise<MilitiaAffiliation>;
@@ -25869,6 +25874,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     ]);
     return { corruption: (corruption?.stage || 0) / Math.max(corruptionStages, 5), suppression: (suppression?.stage || 0) / Math.max(suppressionStages, 5) };
   }
+  async function hangarActivityFacts(): Promise<{ guests: number; highSec: boolean } | null> {
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    if (here === null) return null;
+    const graph = await loadRouteGraph().catch(() => null);
+    const level = graph?.security(here) ?? null;
+    // (securityClassHighSec 2)
+    return { guests: store.station.get().guests.length, highSec: level !== null && securityClass(pseudoSecurity(level)) >= 2 };
+  }
   async function insurgencyLocal(): Promise<InsurgencyLocal | null> {
     const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
     if (here === null) return null;
@@ -44522,6 +44535,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     factionWarfareLocal,
     insurgencyLocal,
     hangarInsurgencyVariables,
+    hangarActivityFacts,
     readMilitiaEnlistment,
     militiaEnlistmentChanged: readonlySignal(militiaEnlistmentChanged),
     changeMilitiaEnlistment,

@@ -15,7 +15,7 @@ import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, controllerStatesOf, type SofChildNode } from "../three/hullChildren.ts";
 import { playMovingWorldEvent } from "./uiAudio.ts";
 import { stepOverlays } from "../three/hullOverlay.ts";
-import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
+import { SHIP_FLOATING_HEIGHT, upwellDockKind, hangarActivityThresholds } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
@@ -278,6 +278,9 @@ export class HangarView {
   /** hangarView.updateCorruptionAndSuppressionStates' reading of the system (set by the page), and what it last gave. */
   insurgencyReader: (() => Promise<{ corruption: number; suppression: number } | null>) | null = null;
   private insurgency: { corruption: number; suppression: number } | null = null;
+  /** hangarView.UpdateActivityLevel's facts (set by the page), and the activity level it last gave. */
+  activityReader: (() => Promise<{ guests: number; highSec: boolean } | null>) | null = null;
+  private activity: { activityLevel: number; enablePropaganda: boolean } | null = null;
   /** Each show() call and the dock each showing took (for probes). */
   private readonly showLog: Record<string, unknown>[] = [];
   /** Why the last showing had no dock flight (for probes). */
@@ -420,6 +423,18 @@ export class HangarView {
           this.insurgency = v;
           setControllerVariable(hangar, "corruption", v.corruption);
           setControllerVariable(hangar, "suppression", v.suppression);
+        }).catch(() => {});
+      }
+      // (SetUpModels' UpdateActivityLevel after the hangar loads: activityLevel by the station's guests against the
+      // hangar's thresholds, and enablePropaganda 1 in a high-sec system)
+      if (hangar && hangarGraphics && this.activityReader) {
+        const [mid, high] = hangarActivityThresholds(hangarGraphics.model);
+        void this.activityReader().then((f) => {
+          if (!f || this.hangar !== hangar) return;
+          const activityLevel = f.guests > high ? 2 : f.guests > mid ? 1 : 0;
+          this.activity = { activityLevel, enablePropaganda: f.highSec };
+          setControllerVariable(hangar, "activityLevel", activityLevel);
+          if (f.highSec) setControllerVariable(hangar, "enablePropaganda", 1);
         }).catch(() => {});
       }
       await this.setScene(hangar ? scene : null);
