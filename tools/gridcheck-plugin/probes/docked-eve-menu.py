@@ -448,6 +448,21 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     import carbonui.const as uiconst
     safe(hover_read)
     widthRead['hoverRead'] = hoverRead
+    def clock_read():
+        cl = [c for c in nc2.mainCont.children if text(getattr(c, 'name', '')) == 'clockCont'][0]
+        lbl = [None]
+        def find(o, d=0):
+            for c in list(getattr(o, 'children', None) or []):
+                if text(getattr(c, 'name', '')) == 'clock_label':
+                    lbl[0] = c
+                find(c, d + 1)
+        find(cl)
+        l = lbl[0]
+        widthRead['clock'] = dict(abs=safe(lambda: list(cl.GetAbsolute())), text=safe(lambda: text(l.text)), labelAbs=safe(lambda: list(l.GetAbsolute())), fontsize=safe(lambda: l.fontsize),
+                                  rgba=safe(lambda: [round(x, 3) for x in l.GetRGBA()]), bold=safe(lambda: l.bold if hasattr(l, 'bold') else None),
+                                  bg=safe(lambda: [[type(b).__name__, [round(x, 3) for x in b.GetRGBA()]] for b in (cl.background or [])]),
+                                  fixedAbs=safe(lambda: list(nc2.fixedButtonCont.GetAbsolute())), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]))
+    safe(clock_read)
     calc_place('calc64left')
     safe(lambda: nc2.SetAlignRight())
     blue.synchro.SleepWallclock(800)

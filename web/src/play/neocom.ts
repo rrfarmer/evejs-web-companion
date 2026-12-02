@@ -1582,7 +1582,8 @@ export class Neocom {
       const d = new Date();
       this.clock.textContent = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
     };
+    // InGameClock._update_clock: CLOCK_LABEL_TEXT '<b>%2.2i:%2.2i</b>' of the EVE time, every CLOCK_UPDATE_SLEEP_TIME_MS 5000
     tick();
-    setInterval(tick, 10_000);
+    setInterval(tick, 5_000);
   }
 }
