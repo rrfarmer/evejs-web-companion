@@ -25,6 +25,7 @@ import { CLOUD_FOG, CLOUD_FOG_SCATTERING, CloudOpacityPass, type VolumetricCloud
 import { sceneReflection } from "./celestialModel.ts";
 import { DistortionPass } from "./distortion.ts";
 import { GpuParticlePass } from "./gpuParticlePass.ts";
+import { DepthOfFieldPass, type DepthOfField } from "./depthOfField.ts";
 import { getGpuParticleSystem } from "./gpuParticles.ts";
 import type { SpaceShadowAtlas } from "./spaceShadowAtlas.ts";
 
@@ -76,6 +77,8 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
     depthEffects?: () => boolean;
     shadows?: SpaceShadowAtlas;
     warpBackground?: { active(): boolean; contains(root: THREE.Object3D): boolean };
+    /** The scene post-process's depth of field (Tr2PPDepthOfFieldEffect), or null: drawn after the god rays, as Trinity does. */
+    depthOfField?: () => DepthOfField | null;
   }): Bloom {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const drawn = new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
@@ -239,6 +242,7 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
   };
   const particlePass = new GpuParticlePass();
   let rayPass: GodRaysPass | null = null;
+  let dofPass: DepthOfFieldPass | null = null;
   let opacityPass: CloudOpacityPass | null = null;
 
   return {
@@ -288,6 +292,13 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
       if (sun && godRays && godRays.intensity > 0) {
         rayPass ??= new GodRaysPass();
         frame = rayPass.render(renderer, scene, camera, sun, godRays, frame, drawn.width, drawn.height, cloudOpacity);
+      }
+      // Tr2PostProcessRenderer: fog, god rays, then the depth of field (active: post-processing on, scale > 0), before
+      // the exposure and the bloom
+      const dof = quality.postProcess ? post.depthOfField?.() ?? null : null;
+      if (dof && dof.scale > 0 && drawn.depthTexture) {
+        dofPass ??= new DepthOfFieldPass();
+        frame = dofPass.render(renderer, camera, frame, drawn.depthTexture, drawn.width, drawn.height, dof);
       }
       highPass.uniforms["frame"]!.value = frame;
       output.uniforms["frame"]!.value = frame;
@@ -360,6 +371,7 @@ export function bloomFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
       warpBackground?.dispose();
       particlePass.dispose();
       rayPass?.dispose();
+      dofPass?.dispose();
       opacityPass?.dispose();
     },
   };

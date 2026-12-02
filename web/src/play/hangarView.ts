@@ -19,6 +19,7 @@ import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
 import { impactOverlayOf, type ImpactOverlay } from "../three/impactOverlay.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
+import type { DepthOfField } from "../three/depthOfField.ts";
 import { gfx, spaceRendering } from "./gfxSettings.ts";
 import { DynamicExposure, type DynamicExposureParams } from "../three/exposure.ts";
 import { FOV, MAX_PITCH, MIN_PITCH, ENTRY_SECONDS, IDLE_AFTER_SECONDS, DEFAULT_SWING, zoomLimits, entryAt, idleAt, bobAt, swingOf, modularFocusDistance, modularEntryOffset, type Swing } from "./hangarCamera.ts";
@@ -1091,12 +1092,38 @@ export class HangarView {
     const fade = this.vfx ? effectOutput(this.vfx, "fade.intensity") : null;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
     // a hangar scene names a dynamic exposure and no tone map: the tone map is the effect's own default, method 1
-    this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, { exposure: () => this.exposure, toneMap: 1, quality: () => spaceRendering() });
+    this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, { exposure: () => this.exposure, toneMap: 1, quality: () => spaceRendering(), depthOfField: () => this.depthOfField() });
     this.bloom.render();
   }
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
   controllerStates(): ReturnType<typeof controllerStatesOf> { return this.hangar ? controllerStatesOf(this.hangar) : []; }
+  /**
+   * The scene post-process's depth of field as the hangar VFX drives it (me_generic_hangar_vfx_01a's bindings into
+   * PostProcess.depthOfField): focalDistance the ship's fxAttributes' distanceToCamera (its child at the ship's origin:
+   * the eye's distance to the ship), focalLength and scale DrivenCurve_FxAttribute_CameraDistance's
+   * Expression_BoundingSphereFocalLength and Expression_Strength_over_distance with the ship's boundingSphereRadius and
+   * that distance as their inputs. Null without the VFX.
+   */
+  depthOfField(): DepthOfField | null {
+    const vfx = this.vfx, ship = this.ship;
+    if (!vfx || !ship) return null;
+    const set = "DrivenCurve_FxAttribute_CameraDistance";
+    const sphere = ship.model.userData.boundingSphere as number[] | null | undefined;
+    const radius = sphere?.[3] ?? ship.radius;
+    const distance = this.camera.position.distanceTo(ship.model.getWorldPosition(new THREE.Vector3()));
+    const focal = effectCurve(vfx, set, "Expression_BoundingSphereFocalLength");
+    if (focal) focal["input1"] = radius;
+    const strength = effectCurve(vfx, set, "Expression_Strength_over_distance");
+    if (strength) { strength["input1"] = distance; strength["input4"] = radius; }
+    const offset = effectCurve(vfx, set, "OffSetDOF_by_shipSize");
+    if (offset) offset["input1"] = radius;
+    const first = (v: number | number[] | null): number | null => (Array.isArray(v) ? v[0] ?? null : v);
+    const focalLength = first(effectCurveValue(vfx, set, "Expression_BoundingSphereFocalLength"));
+    const scale = first(effectCurveValue(vfx, set, "Expression_Strength_over_distance"));
+    if (focalLength === null || scale === null || !Number.isFinite(focalLength) || !Number.isFinite(scale)) return null;
+    return { focalDistance: distance, focalLength, scale };
+  }
   /** Each docked ship's own docking multi-effect's controller runs' states (for probes). */
   dockedEffectStates(): ReturnType<typeof controllerStatesOf>[] { return this.dockedMotions.map((m) => m.controllerStates()); }
   /** The shown ship's and each docked ship's controller runs' states, by the ship's item ID (for probes). */
