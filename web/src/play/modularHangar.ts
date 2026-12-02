@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { dnaModel, graphicModel } from "../three/hullModel.ts";
 import type { HangarGraphics } from "./hangarRegistry.ts";
 import { gfx } from "./gfxSettings.ts";
-import { sampleGrannyTrack, type GrannyTrack } from "../three/grannyTrack.ts";
 
 type Pose = [number[], number[], number[]];
 interface Part { name: string; hull: string; pose: Pose; display?: number[]; background?: boolean; children?: Part[] }
@@ -18,115 +17,6 @@ function shownAtQuality(display: readonly number[] | undefined, quality: number)
     : filter === 3 ? quality >= 2 : filter === 4 ? quality === 3 : filter === 5);
 }
 interface Layout { root: string; parts: Part[]; capital?: Pose; paths?: Record<string, number[][]> }
-
-/** A skinned hull's skeleton as the extractor writes it (extract.mjs extractHullSkeleton: <stem>.skeleton.json). */
-interface HullSkeleton {
-  bones: { name: string; parent: number; position: number[]; orientation: number[]; scaleShear: number[]; inverseWorld: number[] | null; masks: Record<string, number> }[];
-  meshes: { name: string | null; count: number; vertexBones: number[] | null }[];
-  animations: { name: string; duration: number; tracks: Record<string, { position: GrannyTrack | null; orientation: GrannyTrack | null; scaleShear: GrannyTrack | null }> }[];
-}
-const skeletons = new Map<string, Promise<HullSkeleton | null>>();
-function hullSkeleton(dna: string): Promise<HullSkeleton | null> {
-  if (!skeletons.has(dna)) {
-    // (a failed read is not kept: the BFF can answer late while it starts)
-    let failed = false;
-    const read = fetch(`/client-assets/dna/${encodeURIComponent(dna)}`).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; })
-      .then((info: { skeleton?: string | null } | null) => (info?.skeleton ? fetch(info.skeleton).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; }) : null))
-      .catch(() => { failed = true; return null; })
-      .then((sk: HullSkeleton | null) => { if (failed) skeletons.delete(dna); return sk; });
-    skeletons.set(dna, read);
-  }
-  return skeletons.get(dna)!;
-}
-
-/**
- * The small docks' instanced controller (mgenh_mh01/ctrl/ctrl_dock_mesh_01a_instanced.black, Dock_Mesh_Instanced_CTRL):
- * its one state, inactive, plays each animation on its track mask's layer (Tr2ActionPlayMeshAnimation; a layer's bones
- * are those whose ExtendedData weight for the mask is set). Bones in no layer keep their rest transform.
- */
-const INACTIVE_LAYERS = [["InActive", "TrackMask_Hangar"], ["RepairOff", "TrackMask_Repair"], ["ChargingOff", "TrackMask_Charging"], ["HatchOff", "TrackMask_Hatch"]] as const;
-
-/** Each bone's skinning matrix for a pose (its posed world x its bind inverse world), in EVE's space. */
-function poseMatrices(sk: HullSkeleton, layers: readonly (readonly [string, string])[]): THREE.Matrix4[] {
-  const world: THREE.Matrix4[] = [];
-  const v: number[] = [];
-  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-  return sk.bones.map((bone, i) => {
-    p.fromArray(bone.position); q.fromArray(bone.orientation).normalize(); s.set(bone.scaleShear[0] ?? 1, bone.scaleShear[4] ?? 1, bone.scaleShear[8] ?? 1);
-    for (const [name, mask] of layers) {
-      if (!(bone.masks[mask]! > 0)) continue;
-      const track = sk.animations.find((a) => a.name === name)?.tracks[bone.name];
-      if (!track) continue;
-      if (track.position) { sampleGrannyTrack(track.position, 0, v); p.set(v[0]!, v[1]!, v[2]!); }
-      if (track.orientation) { sampleGrannyTrack(track.orientation, 0, v); q.set(v[0]!, v[1]!, v[2]!, v[3]!).normalize(); }
-      if (track.scaleShear) { sampleGrannyTrack(track.scaleShear, 0, v); s.set(v[0]!, v[4]!, v[8]!); }
-    }
-    const local = new THREE.Matrix4().compose(p, q, s);
-    world[i] = bone.parent >= 0 && world[bone.parent] ? world[bone.parent]!.clone().multiply(local) : local;
-    return bone.inverseWorld ? world[i]!.clone().multiply(new THREE.Matrix4().fromArray(bone.inverseWorld)) : world[i]!.clone();
-  });
-}
-
-/**
- * A background dock's low LOD posed as its instanced controller leaves it: each vertex moved by its bone's skinning
- * matrix (the binding is rigid; the extracted geometry mirrors EVE's z), on a copy of the geometry (the hull's own LOD
- * is shared with the docks that animate).
- */
-async function bakeInactivePose(dna: string, low: THREE.Object3D): Promise<void> {
-  const sk = await hullSkeleton(dna);
-  if (!sk) return;
-  // (the hull's LOD meshes can come in after its model: wait for them, a while)
-  for (let tries = 0; tries < 240; tries++) {
-    if (bakeInactiveMeshes(sk, low)) return;
-    await new Promise((r) => setTimeout(r, 500));
-  }
-}
-
-/** The pose baked once per source geometry (the docks share their LOD's). */
-const bakedInactive = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
-
-function bakeInactiveMeshes(sk: HullSkeleton, low: THREE.Object3D): number {
-  let mats: THREE.Matrix4[] | null = null, normalMats: THREE.Matrix3[] | null = null;
-  const v = new THREE.Vector3();
-  let posed = 0;
-  low.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    if (mesh.userData.posedInactive) { posed++; return; }
-    const position = mesh.geometry.attributes.position;
-    if (!position) return;
-    const bones = sk.meshes.find((m) => m.count === position.count)?.vertexBones;
-    if (!bones) return;
-    const kept = bakedInactive.get(mesh.geometry);
-    if (kept) { mesh.geometry = kept; mesh.userData.posedInactive = true; posed++; return; }
-    mats ??= poseMatrices(sk, INACTIVE_LAYERS);
-    normalMats ??= mats.map((m) => new THREE.Matrix3().getNormalMatrix(m));
-    const source = mesh.geometry;
-    const g = source.clone();
-    const move = (name: string, matrices: (THREE.Matrix4 | THREE.Matrix3)[], normal: boolean) => {
-      const a = g.attributes[name] as THREE.BufferAttribute | undefined;
-      if (!a) return;
-      for (let i = 0; i < a.count; i++) {
-        const m = matrices[bones[i] ?? 0];
-        if (!m) continue;
-        v.set(a.getX(i), a.getY(i), -a.getZ(i));
-        if (normal) v.applyMatrix3(m as THREE.Matrix3).normalize(); else v.applyMatrix4(m as THREE.Matrix4);
-        a.setXYZ(i, v.x, v.y, -v.z);
-      }
-      a.needsUpdate = true;
-    };
-    move("position", mats!, false);
-    move("normal", normalMats!, true);
-    move("tangent", normalMats!, true);
-    g.computeBoundingSphere();
-    g.computeBoundingBox();
-    bakedInactive.set(source, g);
-    mesh.geometry = g;
-    mesh.userData.posedInactive = true;
-    posed++;
-  });
-  return posed;
-}
 
 function applyPose(object: THREE.Object3D, [[x, y, z], [qx, qy, qz, qw], scale]: Pose): void {
   // Extracted geometry mirrors Z. Reflect both the locator position and rotation into that coordinate system.
@@ -182,8 +72,6 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
       if (low) {
         low.visible = true;
         low.userData.hull = part.hull;
-        // (its Dock_Mesh_Instanced_CTRL's one state: the inactive pose, baked - the part never moves)
-        void bakeInactivePose(`${part.hull}:${material}:generic`, low).catch(() => {});
       }
       attachment.add(low ?? model);
     }));
