@@ -29,13 +29,19 @@ def entry_text(e):
     return str(e)[:80]
 
 def entry_sub(e):
-    sub = getattr(e, 'subMenuData', None)
+    sub = None
+    for k in ('subMenuData', '_subMenuData', 'submenu', 'subMenu'):
+        sub = getattr(e, k, None)
+        if sub is not None:
+            break
+    if sub is None and hasattr(e, 'GetSubMenuData'):
+        sub = safe(e.GetSubMenuData)
     if sub is None and isinstance(e, (list, tuple)) and len(e) > 1:
         sub = e[1]
     if callable(sub):
         sub = safe(sub)
     if isinstance(sub, (list, tuple)):
-        return dict(count=len(sub), first=[entry_text(x) for x in sub[:5]])
+        return dict(count=len(sub), first=[entry_text(x) for x in sub[:20]])
     return None
 
 def walk(o, out, depth=0):
