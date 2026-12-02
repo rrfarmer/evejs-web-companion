@@ -1235,7 +1235,14 @@ export class HangarView {
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
     // a hangar scene names a dynamic exposure and no tone map: the tone map is the effect's own default, method 1
     this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, { exposure: () => this.exposure, toneMap: 1, quality: () => spaceRendering(), depthOfField: () => this.depthOfField() });
-    this.bloom.render();
+    // the scene's world matrices walked once a frame: the post-process renders the hangar scene in four passes (the soft
+    // depth, the frame, the particles' and the distortion's), and each WebGLRenderer.render walked the whole graph again
+    // (updateMatrixWorld and its multiplyMatrices: about 2 s of 9 s profiled docked); an object a ticker moves within
+    // the passes updates its own matrices (the modifiers), the rest is taken up the next frame
+    this.scene.updateMatrixWorld();
+    const autoUpdate = this.scene.matrixWorldAutoUpdate;
+    this.scene.matrixWorldAutoUpdate = false;
+    try { this.bloom.render(); } finally { this.scene.matrixWorldAutoUpdate = autoUpdate; }
   }
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
