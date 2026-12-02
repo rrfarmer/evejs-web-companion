@@ -25,3 +25,9 @@ export async function reconcile<T>(
 export function preDispatchRefusal(status: number, data: any): boolean {
   return status === 400 && data?.ok === false && data?.error === "INVALID_REQUEST";
 }
+
+export function queueSaveRefused(error: unknown): boolean {
+  const refusal = error as { preDispatch?: boolean; status?: number } | null;
+  const status = refusal?.status;
+  return refusal?.preDispatch === true || (typeof status === "number" && status >= 400 && status < 500);
+}

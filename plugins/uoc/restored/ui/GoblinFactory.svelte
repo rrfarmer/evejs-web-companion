@@ -215,6 +215,7 @@
       return;
     }
     busy = true;
+    const ticket = ++generation;
     onboardingMessage = "";
     try {
       const authority = authorityForSettings();
@@ -232,27 +233,27 @@
         },
         options,
       );
+      if (ticket !== generation) return;
       const outcome = await trainingOnboarding(
         "apply",
         { reviewID: value.reviewID, authority, worldID, confirm: true },
         options,
       );
-      if (!outcome.verified) onboardingUncertain = { ...onboardingUncertain, [row.key]: true };
-      onboardingMessage = outcome.verified
-        ? row.pilot.name + ": corporation membership and permissions verified."
-        : row.pilot.name +
-          ": " +
-          (outcome.code || outcome.status || "Onboarding outcome is unknown") +
-          ". " +
-          (outcome.message || "Review the current corporation state before continuing.");
-      const ticket = ++generation;
-      await readPilot(row, ticket);
+      if (ticket !== generation) return;
+      await readPilot(row, ticket, outcome.enrollment);
+      if (ticket !== generation) return;
+      onboardingMessage =
+        row.pilot.name +
+        (outcome.rights === "NONE"
+          ? ": corporation membership verified."
+          : ": corporation membership and permissions verified.");
     } catch (cause) {
+      if (ticket !== generation) return;
       onboardingUncertain = { ...onboardingUncertain, [row.key]: true };
       onboardingMessage =
         panelErrorWords(cause) + " Read the current corporation state before another attempt.";
     } finally {
-      busy = false;
+      if (ticket === generation) busy = false;
     }
   }
   interface PilotRow {
@@ -331,11 +332,16 @@
       if (ticket === generation) busy = false;
     }
   }
-  async function readPilot(row: PilotRow, ticket: number): Promise<void> {
+  async function readPilot(
+    row: PilotRow,
+    ticket: number,
+    confirmedEnrollment?: TrainingEnrollment,
+  ): Promise<void> {
     const options = credentials.get(row.account);
     if (!options || ticket !== generation) return;
     try {
-      let enrollment = await loadTrainingEnrollment(row.pilot.characterID, options);
+      let enrollment =
+        confirmedEnrollment ?? (await loadTrainingEnrollment(row.pilot.characterID, options));
       if (ticket !== generation) return;
       if (
         row.pilot.corporationID &&
@@ -349,19 +355,22 @@
           options,
         );
       }
-      if (ticket === generation)
-        update(row.key, {
-          enrollment,
-          pilot: {
-            ...row.pilot,
-            corporationID: enrollment.corporationID ?? row.pilot.corporationID,
-            corporationName:
-              enrollment.corporationName ??
-              (enrollment.corporationID === row.pilot.corporationID
-                ? row.pilot.corporationName
-                : null),
-          },
-        });
+      if (ticket !== generation) return;
+      const current = rows.find((candidate) => candidate.key === row.key);
+      if (!current) return;
+      const corporationID = enrollment.corporationID ?? current.pilot.corporationID;
+      update(row.key, {
+        enrollment,
+        pilot: {
+          ...current.pilot,
+          corporationID,
+          corporationName:
+            enrollment.corporationName ??
+            (corporationID === current.pilot.corporationID ? current.pilot.corporationName : null) ??
+            corporations.find((corporation) => corporation.corporationID === corporationID)?.name ??
+            null,
+        },
+      });
     } catch (cause) {
       if (ticket === generation) error = panelErrorWords(cause);
     }

@@ -1,4 +1,5 @@
-import type { TrainingQueue, TrainingSheet } from "../restored/training/types.ts";
+import type { QueueItem, TrainingQueue, TrainingSheet } from "../restored/training/types.ts";
+import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 
 export type ClearQueue = { clearQueue: { active: boolean; entries: [number, number][] } };
 
@@ -27,6 +28,57 @@ export function queueIdentity(queue: TrainingQueue): ClearQueue["clearQueue"] {
   return { active: queue.active, entries: queue.entries.map((e) => [e.typeID, e.toLevel]) };
 }
 
+/** A completed level can appear briefly in both the skill sheet and the native queue. */
+export function pendingTrainingQueue(sheet: Pick<TrainingSheet, "skills" | "queue">): TrainingQueue {
+  const learned = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
+  const entries = sheet.queue.entries.filter((entry) => entry.toLevel > (learned.get(entry.typeID) ?? 0));
+  return entries.length === sheet.queue.entries.length
+    ? sheet.queue
+    : { ...sheet.queue, entries, active: sheet.queue.active && entries.length > 0 };
+}
+
+export function trainingQueueAdditions(
+  sheet: Pick<TrainingSheet, "skills" | "queue">,
+  targets: readonly QueueItem[],
+  verifyOrder = true,
+): QueueItem[] {
+  const covered = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
+  for (const entry of pendingTrainingQueue(sheet).entries) {
+    const level = covered.get(entry.typeID) ?? 0;
+    if (verifyOrder && entry.toLevel !== level + 1)
+      throw Error("Existing queue order is not verifiable.");
+    covered.set(entry.typeID, Math.max(level, entry.toLevel));
+  }
+  const additions: QueueItem[] = [];
+  for (const target of targets) {
+    const level = covered.get(target.typeID) ?? 0;
+    if (target.toLevel <= level) continue;
+    if (verifyOrder && target.toLevel !== level + 1)
+      throw Error("Skill prerequisite order is not verifiable.");
+    additions.push(target);
+    covered.set(target.typeID, target.toLevel);
+  }
+  return additions;
+}
+
+/** Existing training may progress while books are bought. Only append reviewed levels. */
+export function verifyReviewedAdditions(
+  additions: readonly QueueItem[],
+  reviewed: readonly QueueItem[],
+) {
+  if (
+    additions.some(
+      ({ typeID, toLevel }) =>
+        !reviewed.some((entry) => entry.typeID === typeID && entry.toLevel === toLevel),
+    )
+  )
+    throw Error("The queue or skills changed during training. Review the current plan.");
+}
+
+export function nativeTrainingQueue(entries: readonly QueueItem[]): JsonValue {
+  return { type: "dict", entries: entries.map((entry, index) => [index, [entry.typeID, entry.toLevel]]) };
+}
+
 export function skillSheetInspection(value: unknown) {
   const setup = value as { skillSheetOnly?: unknown; skillReview?: unknown } | null;
   if (
@@ -46,6 +98,7 @@ export function skillReviewKey(
   targets: readonly { typeID: number; toLevel: number }[],
   sheet: Pick<TrainingSheet, "skills" | "queue">,
   bookCostCents: number,
+  additions?: readonly QueueItem[],
 ): string {
   const learned = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
   const levels = new Map<number, number>();
@@ -55,9 +108,10 @@ export function skillReviewKey(
   return JSON.stringify([
     corporationID,
     requirements,
-    queueIdentity(sheet.queue),
+    queueIdentity(additions ? pendingTrainingQueue(sheet) : sheet.queue),
     sheet.queue.maxEntries,
     bookCostCents,
+    ...(additions ? [additions.map((entry) => [entry.typeID, entry.toLevel])] : []),
   ]);
 }
 

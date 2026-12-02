@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { TrainingGoalOutcome } from "../adapters/training.ts";
+  import { formatTrainingISK } from "../training/estimate.ts";
   type Estimate = Pick<
     TrainingGoalOutcome,
     "totalISK" | "fundingEstimate" | "additionalSP" | "additionalTrainingMs" | "trainingTimeReason"
@@ -15,10 +16,10 @@
   }
 </script>
 
-{#if estimate.totalISK != null}<p>Estimated skillbook cost {estimate.totalISK} ISK.</p>{/if}
+{#if estimate.totalISK != null}<p>Estimated skillbook cost {formatTrainingISK(estimate.totalISK)}.</p>{/if}
 {#if estimate.fundingEstimate}
   {@const funds = estimate.fundingEstimate}
-  <p>Expected funding · personal {funds.personalISK === null ? "unavailable" : `${funds.personalISK} ISK`} · corporation {funds.corporateISK === null ? "unavailable" : `${funds.corporateISK} ISK`}{funds.shortfallISK ? ` · unfunded ${funds.shortfallISK} ISK` : ""}.</p>
+  <p>Expected funding · personal {funds.personalISK === null ? "unavailable" : formatTrainingISK(funds.personalISK)} · corporation {funds.corporateISK === null ? "unavailable" : formatTrainingISK(funds.corporateISK)}{funds.shortfallISK ? ` · unfunded ${formatTrainingISK(funds.shortfallISK)}` : ""}.</p>
   {#if funds.reason}<p>{funds.reason}</p>{/if}
 {/if}
 {#if showSP && estimate.additionalSP != null}<p>Additional skill points: {estimate.additionalSP.toLocaleString()} SP.</p>{/if}

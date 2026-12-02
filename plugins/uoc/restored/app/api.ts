@@ -53,9 +53,6 @@ export {
   verifyTrainingMembership,
   loadTrainingEnrollment,
   loadMinerTraining,
-  reviewSkillAcquisition,
-  acquireFactorySkills,
-  applyTrainingQueue,
 } from "../adapters/training.ts";
 export type { TrainingEnrollment } from "../adapters/training.ts";
 const plugin = "/api/plugins/uoc",

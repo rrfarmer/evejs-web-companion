@@ -319,9 +319,10 @@ export function createTrainingHRRun(
       const corp = async () => {
         const f = fields(await call("GetCorporation")),
           id = Number(scalar(f.corporationID)),
-          ceo = Number(scalar(f.ceoID));
+          ceo = Number(scalar(f.ceoID)),
+          name = scalar(f.corporationName);
         if (!positive(id) || !positive(ceo)) throw Error("Corporation identity is unavailable.");
-        return { id, ceo };
+        return { id, ceo, name: typeof name === "string" && name.trim() ? name.trim() : null };
       };
       const hr = async () => {
         const c = await corp();
@@ -391,7 +392,11 @@ export function createTrainingHRRun(
             run.report({
               status: "stopped",
               phase: "Membership verified",
-              readout: { traineeID: setup.traineeID, corporationID: setup.corporationID },
+              readout: {
+                traineeID: setup.traineeID,
+                corporationID: before.id,
+                corporationName: before.name,
+              },
             });
             return;
           }
@@ -419,7 +424,7 @@ export function createTrainingHRRun(
           } catch (error) {
             if ((error as any)?.preDispatch) throw error; /* reconcile only */
           }
-          let after: { id: number; ceo: number } | null = null;
+          let after: Awaited<ReturnType<typeof corp>> | null = null;
           try {
             after = await corp();
           } catch {
@@ -437,7 +442,11 @@ export function createTrainingHRRun(
           run.report({
             status: "stopped",
             phase: "Membership verified",
-            readout: { traineeID: setup.traineeID, corporationID: setup.corporationID },
+            readout: {
+              traineeID: setup.traineeID,
+              corporationID: after.id,
+              corporationName: after.name,
+            },
           });
           return;
         }
@@ -498,15 +507,18 @@ export function createTrainingHRRun(
             options.reconcileDelayMs,
           );
         }
-        if ((await hr()).ceo !== state.ceoID) throw Error("The corporation CEO changed.");
+        const verifiedCorp = await hr();
+        if (verifiedCorp.ceo !== state.ceoID) throw Error("The corporation CEO changed.");
         save({ phase: "DONE", applicationID: undefined });
         run.report({
           status: "stopped",
           phase: "Onboarding verified",
           readout: {
             traineeID: setup.traineeID,
-            corporationID: setup.corporationID,
+            corporationID: verifiedCorp.id,
+            corporationName: verifiedCorp.name,
             roleMasksVerified: true,
+            roleMasks: observed,
           },
         });
       };
