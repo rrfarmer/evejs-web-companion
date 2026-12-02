@@ -1,6 +1,7 @@
 """Arrive at a seeded Astrahus in a GM-given Osprey, give ten Rifters and dock again so the small docks fill, then give one more Rifter and board it: sample each 0.5 s the ship it replaces in its dock (in the scene or not, clipSphereFactor, activationStrength) and that dock's old multi-effect (materialize, _previousState, docked, its materializer state)."""
 import blue
 import re
+import math
 import geo2
 
 def wait_for(predicate, tries=600, ms=100):
@@ -65,7 +66,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14457'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14458'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -98,7 +99,7 @@ def measure():
         firstBoard = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(first)))
         blue.synchro.SleepWallclock(15000)
         attempts = []
-        for attempt in xrange(3):
+        for attempt in xrange(6):
             b = views.GetView('hangar').shipBehaviour
             before = {}
             for d in list(b.smallDocks or []):
@@ -107,6 +108,10 @@ def measure():
             blue.synchro.SleepWallclock(3000)
             sinv = sm.GetService('invCache').GetInventoryFromId(sid)
             newest = safe(lambda: max(i.itemID for i in sinv.List(const.flagHangar) if i.typeID == 587))
+            oldPD = b.playerDock
+            cam0 = sm.GetService('sceneManager').GetActiveCamera()
+            eye0 = safe(lambda: tuple(cam0.eyePosition))
+            at0 = safe(lambda: tuple(cam0.atPosition))
             safe(lambda: sm.GetService('structureDocking').ActivateShip(newest))
             samples = []
             t0 = blue.os.GetWallclockTime()
@@ -132,9 +137,19 @@ def measure():
                     entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
                     if entry['shipInScene'] is True and len(samples) >= 3:
                         stayed = True
+                    if entry['shipInScene'] is False and len(samples) >= 4 and not stayed:
+                        samples.append(entry)
+                        break
                 samples.append(entry)
                 blue.synchro.SleepWallclock(500)
-            attempts.append(dict(newest=newest, stayed=stayed, samples=samples if stayed or attempt == 2 else samples[:6]))
+            def geometry():
+                nd = views.GetView('hangar').shipBehaviour.playerDock
+                exitDist = geo2.Vec3Distance(oldPD.cameraExitPoint, nd.cameraExitPoint)
+                look = geo2.Vec3Normalize(geo2.Vec3Subtract(at0, eye0))
+                to = geo2.Vec3Normalize(geo2.Vec3Subtract(nd.translation, eye0))
+                angle = math.degrees(math.acos(max(-1.0, min(1.0, geo2.Vec3Dot(look, to)))))
+                return dict(exitDist=vec(exitDist), angle=vec(angle), sameDock=nd is oldPD)
+            attempts.append(dict(newest=newest, stayed=stayed, geometry=safe(geometry), samples=samples if stayed else samples[:3]))
             if stayed:
                 break
         return dict(first=first, firstBoard=firstBoard, attempts=attempts)
