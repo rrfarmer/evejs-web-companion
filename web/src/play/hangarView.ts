@@ -273,6 +273,8 @@ export class HangarView {
    * it at CalculateTargetPoint's distance each frame - so it follows the docking ship - until the pilot moves the camera.
    */
   private modularFollow: { sizeClass: 1 | 2; zoomFactor: number; offset?: [number, number, number] } | null = null;
+  /** The last hangar load's failure (for probes). */
+  private hangarLoadError: { key: string | null; error: string } | null = null;
   /** Each show() call and the dock each showing took (for probes). */
   private readonly showLog: Record<string, unknown>[] = [];
   /** Why the last showing had no dock flight (for probes). */
@@ -378,7 +380,11 @@ export class HangarView {
     })();
     const [{ model, customSkin }, hangar, scene] = await Promise.all([
       modelRead,
-      loadHangar && hangarGraphics ? (hangarGraphics.modular ? modularHangar(hangarGraphics) : graphicModel(hangarGraphics.model)).catch(() => null) : Promise.resolve(currentHangar),
+      loadHangar && hangarGraphics ? (hangarGraphics.modular ? modularHangar(hangarGraphics) : graphicModel(hangarGraphics.model)).catch((e: unknown) => {
+        // (for probes: why a hangar did not load)
+        this.hangarLoadError = { key: hangarKey, error: String((e as Error)?.stack ?? e).slice(0, 600) };
+        return null;
+      }) : Promise.resolve(currentHangar),
       loadHangar && hangarGraphics ? fetch(`/client-assets/graphic/${hangarGraphics.scene}`).then((r) => r.json()).then((g: { scene?: HangarScene }) => g.scene ?? null).catch(() => null) : Promise.resolve(null),
       switching ? new Promise<void>((r) => setTimeout(r, 200)) : null,
     ]);
