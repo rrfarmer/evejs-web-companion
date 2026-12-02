@@ -2366,6 +2366,9 @@
     calculator: { w: 327, h: 340 },
     // the compare tool (compare.TypeCompare 600 x 500) and the route window (autopilotSettings.AutopilotSettings 600 x 450)
     compare: { w: 600, h: 500 }, routeWindow: { w: 600, h: 450 },
+    // the redeem window (redeem.window.RedeemWindowDark 760 x 640, its least too; the menu's ToggleRedeemItems opens it at its
+    // default place) and the daily login rewards (loginRewardsWnd.DailyLoginRewardsWnd 1075 x 680, its least too)
+    redeem: { w: 760, h: 640 }, loginRewards: { w: 1075, h: 680 },
     pointerWindow: { w: 500, h: 500 },
     marketOrders: { w: 600, h: 500 },
     channels: { w: 440, h: 560 },
