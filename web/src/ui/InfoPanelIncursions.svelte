@@ -29,7 +29,9 @@
   import { openIncursionReport } from "./journalRequests.ts";
   import { untrack } from "svelte";
   import { playUiEvent } from "../play/uiAudio.ts";
-  let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
+  let { store, flow, compact, onToggle, onAvailable }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; onAvailable?: (available: boolean) => void } = $props();
+  // whether the panel is available (its IsAvailable), for the container's icon bar
+  $effect(() => { onAvailable?.(!!data); });
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally

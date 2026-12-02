@@ -9,7 +9,9 @@
   import { achievementRequest } from "./achievementRequests.ts";
   import { achievementMilestone, achievementTrackingFor } from "./achievementTracking.ts";
 
-  let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
+  let { store, flow, compact, onToggle, onAvailable }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; onAvailable?: (available: boolean) => void } = $props();
+  // whether the panel is available (its IsAvailable), for the container's icon bar
+  $effect(() => { onAvailable?.(rows.length > 0); });
   // svelte-ignore state_referenced_locally
   const station = store.station;
   // svelte-ignore state_referenced_locally

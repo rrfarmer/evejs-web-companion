@@ -51,16 +51,31 @@
   // Eden (14), System info (1), Route (2) - 16 wide with padRight 4 from LEFTPAD 56, the 18 icon at 0.75; a click sets
   // its panel MODE_HIDDEN or back (OnPanelContainerIconPressed), the button SetSelected while its panel is hidden; the
   // panels under it from 21. Kept per pilot as the page keeps the modes.
-  const ICONS = [
+  const FIXED_ICONS = [
     { id: 14, hint: "Search New Eden", icon: "res:/UI/Texture/Classes/InfoPanels/search.png" },
     { id: 1, hint: "System info", icon: "res:/UI/Texture/Classes/InfoPanels/LocationInfo.png" },
     { id: 2, hint: "Route", icon: "res:/UI/Texture/Classes/InfoPanels/Route.png" },
   ];
+  // ConstructTopIcons: a button for each available panel class in PANELS_BY_SETTINGSID's order (Hangar / Structure: Search,
+  // Location, Route, Incursions, Missions, Factional Warfare, ..., Job Board, Insurgency, ..., Achievement), its hint the
+  // panel's label (GetClassHint), its icon the panel's (GetTexturePath). Natively at Jita 4-4 after ReconstructAllPanels
+  // (docked-infopanel-header-buttons.py, 14522) the reference pilot had the three fixed ones only.
+  let available = $state<Record<number, boolean>>({});
+  const setAvailable = (panel: number, on: boolean): void => { if (available[panel] !== on) available = { ...available, [panel]: on }; };
+  const OPTIONAL_ICONS = [
+    { id: 4, label: "UI/Incursion/HUD/IncursionProfileTitle", own: "Incursions", icon: "res:/UI/Texture/Classes/InfoPanels/taleDefaultIcon.png" },
+    { id: 5, label: "UI/Map/StarMap/FactionalWarfare", own: "Factional Warfare", icon: "res:/UI/Texture/Classes/InfoPanels/FactionalWarfare.png" },
+    { id: 24, label: "UI/Opportunities/WindowTitle", own: "Opportunities", icon: "res:/UI/Texture/eveicon/system_icons/opportunities_board_16px.png" },
+    { id: 25, label: "UI/PirateInsurgencies/dashboardCaption", own: "Insurgencies", icon: "res:/UI/Texture/eveicon/system_icons/pirate_insurgencies_16px.png" },
+    { id: 30, label: "UI/Achievements/Window/Title", own: "Achievements", icon: "res:/UI/Texture/WindowIcons/achievements.png" },
+  ] as const;
+  const ICONS = $derived([...FIXED_ICONS, ...OPTIONAL_ICONS.filter((b) => available[b.id] || (b.id === 24 && count > 0))
+    .map((b) => ({ id: b.id, hint: plainText($words.templates[b.label] ?? "") || b.own, icon: b.icon }))]);
   const hiddenKey = (panel: number) => (me ? `evejs.play.${me}.infoPanelHidden.${panel}` : null);
   let hidden = $state<Record<number, boolean>>({});
   $effect(() => {
     const read: Record<number, boolean> = {};
-    for (const { id } of ICONS) { const k = hiddenKey(id); try { read[id] = k ? localStorage.getItem(k) === "1" : false; } catch { read[id] = false; } }
+    for (const id of [14, 1, 2, 4, 5, 24, 25, 30]) { const k = hiddenKey(id); try { read[id] = k ? localStorage.getItem(k) === "1" : false; } catch { read[id] = false; } }
     hidden = read;
   });
   function toggleHidden(panel: number): void {
@@ -107,10 +122,10 @@
   {/if}
   <div class:hidden={hidden[1]} class="ip-wrap"><InfoPanelLocation {store} {flow} compact={modes[1] === true} onToggle={() => toggleMode(1)} /></div>
   <div class:hidden={hidden[2]} class="ip-wrap"><InfoPanelRoute {store} {flow} compact={modes[2] === true} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
-  <InfoPanelIncursions {store} {flow} compact={modes[4] === true} onToggle={() => toggleMode(4)} />
-  <InfoPanelFactionalWarfare {store} {flow} compact={modes[5] === true} onToggle={() => toggleMode(5)} />
+  <div class:hidden={hidden[4]} class="ip-wrap"><InfoPanelIncursions {store} {flow} compact={modes[4] === true} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
+  <div class:hidden={hidden[5]} class="ip-wrap"><InfoPanelFactionalWarfare {store} {flow} compact={modes[5] === true} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
   <!-- the panel is built while hidden, so its reads run and its count says whether it is available -->
-  <section class="ip-panel" class:hidden={count === 0}>
+  <section class="ip-panel" class:hidden={count === 0 || hidden[24]}>
     <div class="ip-top">
       <div class="ip-gutter">
         <button type="button" class="ip-expand" class:expanded={!compact} aria-label={compact ? "Expand" : "Collapse"} onclick={() => toggleMode(24)}>
@@ -124,8 +139,8 @@
       <MissionTracker {store} {flow} {showAgents} embedded onCount={(n) => { count = n; }} />
     </div>
   </section>
-  <InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} />
-  <InfoPanelAchievement {store} {flow} compact={modes[30] === true} onToggle={() => toggleMode(30)} />
+  <div class:hidden={hidden[25]} class="ip-wrap"><InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>
+  <div class:hidden={hidden[30]} class="ip-wrap"><InfoPanelAchievement {store} {flow} compact={modes[30] === true} onToggle={() => toggleMode(30)} onAvailable={(on) => setAvailable(30, on)} /></div>
 </div>
 
 <style>

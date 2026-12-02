@@ -19,7 +19,9 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "../play/window.ts";
-  let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
+  let { store, flow, compact, onToggle, onAvailable }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; onAvailable?: (available: boolean) => void } = $props();
+  // whether the panel is available (its IsAvailable), for the container's icon bar
+  $effect(() => { onAvailable?.(!!ins); });
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
