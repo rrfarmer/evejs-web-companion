@@ -1,0 +1,176 @@
+// A skinned hull's bones and their animations, as Trinity's Tr2GrannyAnimation plays them on an EveChildMesh (an Upwell
+// dock's Hull: its controllers' Tr2ActionPlayMeshAnimation). The skeleton is the extractor's (extract.mjs
+// extractHullSkeleton: bones with their track mask weights, each LOD's per-vertex bone, the animations). The binding is
+// rigid, so each matching LOD mesh becomes a SkinnedMesh of one joint per vertex at weight 1; its bones' world matrices
+// are set to the pose's skinning matrices (posed world x inverse world, in EVE's space, mirrored into the extracted
+// geometry's z).
+//
+// Layers (Tr2GrannyAnimationLayer): the base layer (no mask) moves every bone; a mask's layer the bones whose
+// ExtendedData weight for the mask is set (GrannyExtractTrackMask) - a mask no bone has moves none. A later layer's bones
+// take its pose over the base's. PlayLayerAnimationByName with replace: the layer's animation replaced; loops 0 plays
+// forever, n plays n times and holds the last frame; it starts after its delay, at its speed.
+import * as THREE from "three";
+import { sampleGrannyTrack, type GrannyTrack } from "./grannyTrack.ts";
+
+export interface HullSkeleton {
+  bones: { name: string; parent: number; position: number[]; orientation: number[]; scaleShear: number[]; inverseWorld: number[] | null; masks: Record<string, number> }[];
+  meshes: { name: string | null; count: number; vertexBones: number[] | null }[];
+  animations: HullAnimation[];
+}
+interface HullAnimation { name: string; duration: number; tracks: Record<string, { position: GrannyTrack | null; orientation: GrannyTrack | null; scaleShear: GrannyTrack | null }> }
+
+const skeletons = new Map<string, Promise<HullSkeleton | null>>();
+/** A DNA's skeleton (its /client-assets/dna answer's skeleton URL), or null; a failed read is not kept. */
+export function hullSkeleton(dna: string): Promise<HullSkeleton | null> {
+  if (!skeletons.has(dna)) {
+    let failed = false;
+    const read = fetch(`/client-assets/dna/${encodeURIComponent(dna)}`).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; })
+      .then((info: { skeleton?: string | null } | null) => (info?.skeleton ? fetch(info.skeleton).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; }) : null))
+      .catch(() => { failed = true; return null; })
+      .then((sk: HullSkeleton | null) => { if (failed) skeletons.delete(dna); return sk; });
+    skeletons.set(dna, read);
+  }
+  return skeletons.get(dna)!;
+}
+
+interface Layer { anim: HullAnimation; start: number; loops: number; speed: number; bones: Set<number> | null }
+
+const MIRROR = new THREE.Matrix4().makeScale(1, 1, -1);
+
+export class MeshRig {
+  readonly skeleton: THREE.Skeleton;
+  private readonly layers = new Map<string, Layer>();
+  private readonly inverse: (THREE.Matrix4 | null)[];
+  private frame = -1;
+  /** Each layer's animation by mask ("" the base), for probes. */
+  get playing(): Record<string, string> { return Object.fromEntries([...this.layers].map(([mask, l]) => [mask, l.anim.name])); }
+
+  constructor(private readonly sk: HullSkeleton) {
+    const bones = sk.bones.map(() => {
+      const b = new THREE.Bone();
+      b.matrixAutoUpdate = false;
+      b.matrixWorldAutoUpdate = false;
+      return b;
+    });
+    this.skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
+    this.inverse = sk.bones.map((b) => (b.inverseWorld ? new THREE.Matrix4().fromArray(b.inverseWorld) : null));
+    this.update(performance.now() / 1000);
+  }
+
+  /** Tr2ActionPlayMeshAnimation's PlayLayerAnimationByName (replace): false where the hull has no such animation. */
+  play(animation: string, mask: string, loops: number, delay: number, speed: number): boolean {
+    const anim = this.sk.animations.find((a) => a.name === animation);
+    if (!anim) return false;
+    const bones = mask ? new Set(this.sk.bones.flatMap((b, i) => ((b.masks[mask] ?? 0) > 0 ? [i] : []))) : null;
+    this.layers.set(mask, { anim, start: performance.now() / 1000 + Math.max(0, delay), loops, speed: speed || 1, bones });
+    return true;
+  }
+
+  /** The bones posed for `now` (seconds). */
+  update(now: number): void {
+    const v: number[] = [];
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    const world: THREE.Matrix4[] = [];
+    const m = new THREE.Matrix4();
+    // (the base layer first, then the masks' layers)
+    const layers = [...this.layers].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : 0)).map(([, l]) => l);
+    this.sk.bones.forEach((bone, i) => {
+      p.fromArray(bone.position); q.fromArray(bone.orientation).normalize(); s.set(bone.scaleShear[0] ?? 1, bone.scaleShear[4] ?? 1, bone.scaleShear[8] ?? 1);
+      for (const layer of layers) {
+        if (layer.bones && !layer.bones.has(i)) continue;
+        const track = layer.anim.tracks[bone.name];
+        if (!track) continue;
+        const dur = layer.anim.duration;
+        let t = Math.max(0, now - layer.start) * layer.speed;
+        let loop = 0;
+        if (layer.loops <= 0) loop = dur;
+        else if (t >= layer.loops * dur) t = dur;
+        else t = dur > 0 ? t % dur : 0;
+        if (track.position) { sampleGrannyTrack(track.position, t, v, loop); p.set(v[0]!, v[1]!, v[2]!); }
+        if (track.orientation) { sampleGrannyTrack(track.orientation, t, v, loop); q.set(v[0]!, v[1]!, v[2]!, v[3]!).normalize(); }
+        if (track.scaleShear) { sampleGrannyTrack(track.scaleShear, t, v, loop); s.set(v[0]!, v[4]!, v[8]!); }
+      }
+      const local = new THREE.Matrix4().compose(p, q, s);
+      world[i] = bone.parent >= 0 && world[bone.parent] ? world[bone.parent]!.clone().multiply(local) : local;
+      m.copy(world[i]!);
+      const inv = this.inverse[i];
+      if (inv) m.multiply(inv);
+      this.skeleton.bones[i]!.matrixWorld.copy(MIRROR).multiply(m).multiply(MIRROR);
+    });
+  }
+
+  /** Once a frame, from a mesh's draw. */
+  tick(renderer: THREE.WebGLRenderer): void {
+    const f = renderer.info.render.frame;
+    if (f === this.frame) return;
+    this.frame = f;
+    if (this.layers.size) this.update(performance.now() / 1000);
+  }
+}
+
+/**
+ * A play asked before the model's rig exists (its skeleton and LOD meshes come in after the model): kept on the model
+ * and played when the rig is made (PlayLayerAnimationByName queues it while the resource is not prepared).
+ */
+export function queueMeshAnimation(model: THREE.Object3D, animation: string, mask: string, loops: number, delay: number, speed: number): void {
+  const rig = model.userData.meshRig as MeshRig | undefined;
+  if (rig) { rig.play(animation, mask, loops, delay, speed); return; }
+  ((model.userData.meshRigQueue ??= []) as [string, string, number, number, number][]).push([animation, mask, loops, delay, speed]);
+}
+
+/**
+ * The model's LOD meshes that match a skeleton mesh (by vertex count) and are not skinned yet made skinned on its rig
+ * (made on the first, and the queued plays played): how many were made. The rig is kept on the model
+ * (userData.meshRig) for its controllers' meshAnimation; call again as more LOD meshes come in.
+ */
+export function attachMeshRig(sk: HullSkeleton, model: THREE.Object3D): number {
+  const found: THREE.Mesh[] = [];
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+    const count = mesh.geometry.attributes.position?.count;
+    if (count && sk.meshes.some((m) => m.count === count && m.vertexBones)) found.push(mesh);
+  });
+  if (!found.length) return 0;
+  let rig = model.userData.meshRig as MeshRig | undefined;
+  if (!rig) {
+    rig = new MeshRig(sk);
+    model.userData.meshRig = rig;
+    for (const [animation, mask, loops, delay, speed] of (model.userData.meshRigQueue ?? []) as [string, string, number, number, number][]) rig.play(animation, mask, loops, delay, speed);
+    delete model.userData.meshRigQueue;
+  }
+  const rigged = rig;
+  const identity = new THREE.Matrix4();
+  for (const mesh of found) {
+    const g = mesh.geometry;
+    if (!g.attributes.skinIndex) {
+      const bones = sk.meshes.find((m) => m.count === g.attributes.position!.count)!.vertexBones!;
+      const index = new Uint16Array(bones.length * 4), weight = new Float32Array(bones.length * 4);
+      bones.forEach((b, i) => { index[i * 4] = b; weight[i * 4] = 1; });
+      g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(index, 4));
+      g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weight, 4));
+    }
+    const skinned = new THREE.SkinnedMesh(g, mesh.material);
+    skinned.name = mesh.name;
+    skinned.userData = mesh.userData;
+    skinned.position.copy(mesh.position); skinned.quaternion.copy(mesh.quaternion); skinned.scale.copy(mesh.scale);
+    skinned.renderOrder = mesh.renderOrder; skinned.castShadow = mesh.castShadow; skinned.receiveShadow = mesh.receiveShadow;
+    skinned.visible = mesh.visible; skinned.layers.mask = mesh.layers.mask;
+    skinned.frustumCulled = false;
+    skinned.bindMode = THREE.DetachedBindMode;
+    skinned.bind(rigged.skeleton, identity);
+    const before = mesh.onBeforeRender;
+    skinned.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
+      rigged.tick(renderer);
+      before.call(this, renderer, scene, camera, geometry, material, group);
+    };
+    const parent = mesh.parent!;
+    const at = parent.children.indexOf(mesh);
+    parent.remove(mesh);
+    parent.add(skinned);
+    // (its place among its siblings kept)
+    parent.children.splice(parent.children.indexOf(skinned), 1);
+    parent.children.splice(at, 0, skinned);
+  }
+  return found.length;
+}

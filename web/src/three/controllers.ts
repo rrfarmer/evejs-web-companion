@@ -56,6 +56,16 @@ export interface SofControllerAction {
   /** Tr2ActionPlaySound: Wwise event and named observer. */
   event?: string;
   observer?: string;
+  /** meshAnimation (Tr2ActionPlayMeshAnimation): the animation, its track mask ("" the base layer), loops (0 forever),
+   * delay, speed, the object's path (Owner.objects["Hull"]) and play / stop actions. */
+  animation?: string;
+  mask?: string;
+  loops?: number;
+  delay?: number;
+  speed?: number;
+  path?: string;
+  play?: number;
+  stop?: number;
 }
 export interface SofControllerState {
   name: string | null;
@@ -305,6 +315,8 @@ export interface ChildEffectHost {
   setOwner?(attribute: string, value: number): void;
   /** Tr2ActionOverlay with targetAnotherOwner: the overlay added to or taken off the object a parameter names. */
   otherOverlay?(other: string, effect: string, on: boolean): void;
+  /** Tr2ActionPlayMeshAnimation: the animation played on the hull's mesh rig, its mask's layer. */
+  meshAnimation?(action: SofControllerAction): void;
   /** Tr2ActionOverlay: the space object's mesh overlay (by its file) added or taken off. */
   overlay?(effect: string, on: boolean): void;
   /** Tr2ActionResetClipSphereCenter: the space object's clip sphere centre moved. */
@@ -500,6 +512,7 @@ export class ControllerRun {
   private enter(state: SofControllerState, run: { live: Live[] }, now: number): void {
     for (const a of state.actions) {
       if (a.k === "playSound" && a.event && a.observer) { this.host.playSound?.(a.event, a.observer, this.owner); continue; }
+      if (a.k === "meshAnimation" && a.animation) { this.host.meshAnimation?.(a); continue; }
       // Tr2ActionSpawnParticles (Start): the emitter spawns rate x its own rate
       if (a.k === "spawnParticles" && a.emitter !== undefined) { this.host.spawn?.(a.emitter, a.rate ?? 1); continue; }
       // Tr2ActionSetExternalControllerVariable: onto the object its destinationOwner names (its controllers and its
