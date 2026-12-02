@@ -49,6 +49,8 @@ const NEOCOM_TOOLTIPS: Readonly<Record<string, { cmd: string | null; name: strin
   agency: { cmd: "OpenAgencyNew", name: "The Agency", description: "Find activities to suit your interests" },
   jobboard: { cmd: "OpenJobBoardWindow", name: "Opportunities", description: "Discover new opportunities and track your ongoing activities" },
   journal: { cmd: "OpenJournal", name: "Journal", description: "Read mission information" },
+  // ButtonEveMenu.LoadTooltipPanel: AddCommandTooltip(OpenEveMenu) - none while its panel is open (native-neocom-tooltips-14577b)
+  eveMenu: { cmd: "OpenEveMenu", name: "Neocom Menu", description: "Access more Neocom options or add shortcuts to them" },
   mail: { cmd: "OpenMail", name: "Mail", description: "Send and receive mail" },
   inventory: { cmd: "OpenInventory", name: "Inventory", description: "Access your cargo hold, hangars, and other local inventories" },
   assets: { cmd: "OpenAssets", name: "Personal Assets", description: "Locate your personal assets across New Eden" },
@@ -1179,6 +1181,10 @@ export class Neocom {
     };
     document.body.appendChild(chatPanel);
     this.menuParts = [menu, sub, chatPanel];
+    const eveButton = this.root.querySelector<HTMLElement>(".eve")!;
+    eveButton.addEventListener("mouseenter", () => { if (menu.hidden) neocomTipOn(eveButton, "eveMenu"); });
+    eveButton.addEventListener("mouseleave", neocomTipOff);
+    eveButton.addEventListener("mousedown", neocomTipOff);
     this.root.querySelector(".eve")!.addEventListener("contextmenu", (e) => {
       const event = e as MouseEvent;
       event.preventDefault();

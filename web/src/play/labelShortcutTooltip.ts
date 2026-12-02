@@ -155,10 +155,12 @@ export function showLabelShortcutTooltip(anchor: HTMLElement, label: string, sho
     if (typeof entry === "object" && "value" in entry) {
       const name = document.createElement("div");
       name.textContent = entry.label;
-      Object.assign(name.style, { fontWeight: "bold", paddingRight: "8px" });
+      // TooltipPanel.AddLabelValue: the label bold with 16 px after it, the value right-aligned in COLOR_NUMBERVALUE - both white
+      // 1.0 natively (the wallet's ISK Balance row: native-neocom-tooltips-14577b)
+      Object.assign(name.style, { fontWeight: "bold", paddingRight: "16px", color: "rgb(255,255,255)" });
       const value = document.createElement("div");
       value.textContent = entry.value;
-      Object.assign(value.style, { textAlign: "right", color: "rgba(255,255,255,0.5)" });
+      Object.assign(value.style, { textAlign: "right", color: "rgb(255,255,255)" });
       grid.append(name, value);
       continue;
     }
