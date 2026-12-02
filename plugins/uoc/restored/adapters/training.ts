@@ -1,6 +1,6 @@
 import { nextLocalID } from "../app/localID.ts";
 import { trainingPlanTargets, trainingTargets } from "../../shared/trainingTargets.ts";
-import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
+import { readHullCatalogue, readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
 import { isListValue, readKeyVal } from "../../shared/wire.ts";
 import {
   FITTING_TIERS,
@@ -891,9 +891,9 @@ export async function runTrainingGoal(
 export async function readTrainingHullGoals(
   query: string,
   options: ApiOptions,
-): Promise<{ goals: { typeID: number; name: string }[] }> {
+): Promise<{ goals: { typeID: number; name: string }[]; unavailableTypeIDs: number[] }> {
   const q = query.trim();
-  if (q.length < 2) return { goals: [] };
+  if (q.length < 2) return { goals: [], unavailableTypeIDs: [] };
   const api = trainingAdapterContext().authenticatedJson,
     data = await api(`/api/market/find?q=${encodeURIComponent(q)}&limit=100`, options);
   if (
@@ -906,26 +906,23 @@ export async function readTrainingHullGoals(
     throw Error("Ship catalogue is unreadable.");
   if (data.capped === true) throw Error("Too many market matches; refine the ship search.");
   const goals: { typeID: number; name: string }[] = [];
+  const unavailableTypeIDs: number[] = [];
   for (let i = 0; i < data.matches.length; i += 50) {
-    const batch = data.matches.slice(i, i + 50),
-      meta = await readTypePrices(path => api(path, options), batch.map((x: any) => x.typeID));
-    if (
-      meta?.available !== true ||
-      !meta.categoryID ||
-      !meta.published ||
-      batch.some(
-        (x: any) =>
-          meta.categoryID[x.typeID] == null || typeof meta.published[x.typeID] !== "boolean",
-      )
-    )
-      throw Error("Ship catalogue qualification is unavailable.");
-    goals.push(
-      ...batch
-        .filter((x: any) => meta.categoryID[x.typeID] === 6 && meta.published[x.typeID] === true)
-        .map((x: any) => ({ typeID: x.typeID, name: x.name })),
+    const batch = data.matches.slice(i, i + 50);
+    const qualifications = await readHullCatalogue(
+      (path) => api(path, options),
+      batch.map((x: any) => x.typeID),
     );
+    options.signal?.throwIfAborted();
+    for (const { typeID, name } of batch) {
+      const qualification = qualifications.get(typeID);
+      if (qualification === "PUBLISHED_HULL") goals.push({ typeID, name });
+      else if (qualification !== "INELIGIBLE") unavailableTypeIDs.push(typeID);
+    }
   }
-  return { goals };
+  if (!goals.length && unavailableTypeIDs.length)
+    throw Error("Ship catalogue qualification is unavailable. No ships could be confirmed. Try the search again.");
+  return { goals, unavailableTypeIDs };
 }
 export async function trainingOnboarding(
   action: "review" | "apply",

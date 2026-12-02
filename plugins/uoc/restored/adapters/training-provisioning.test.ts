@@ -659,6 +659,7 @@ test("personal hangar review retains exact source through hosted setup", async (
 
 test("hull search and training use published ship metadata and real hosted skills quote", async () => {
   const invoked: any[] = [];
+  let published = true;
   const api = async (path: string) => {
     if (path.startsWith("/api/market/find"))
       return {
@@ -671,7 +672,7 @@ test("hull search and training use published ship metadata and real hosted skill
     if (path.includes("type-prices?typeIDs=7,8"))
       return { available: true, categoryID: { 7: 6, 8: 7 }, published: { 7: true, 8: true } };
     if (path.includes("type-prices?typeIDs=7"))
-      return { available: true, categoryID: { 7: 6 }, published: { 7: true } };
+      return { available: true, categoryID: { 7: 6 }, published: { 7: published } };
     if (path.includes("required-skills"))
       return { available: true, required: { 7: { 10: 2 }, 10: { 11: 1 }, 11: {} } };
     if (path.includes("type-prices?typeIDs=11,10"))
@@ -699,9 +700,157 @@ test("hull search and training use published ship metadata and real hosted skill
       [10, 2, true],
     ],
   );
+  const before = invoked.length;
+  published = false;
+  await assert.rejects(runTrainingGoal({ ...body, mode: "START" }, options), /unavailable or unpublished/);
+  assert.equal(invoked.length, before, "the search result cannot authorize a hosted training run");
+  published = true;
   await runTrainingGoal({ ...body, mode: "START" }, options);
   assert.deepEqual(invoked.at(-1).setup, { goalTypeID: 7, maxSpendISK: 195 });
 });
+test("hull search retains verified matches beside incomplete and runtime-only market rows", async () => {
+  const request = (path: string) => {
+    if (path.startsWith("/api/market/find")) return { matches: [
+      { typeID: 7, name: "Venture" },
+      { typeID: 8, name: "Venture Blueprint" },
+      { typeID: 9, name: "Venture II" },
+      { typeID: 10, name: "Runtime Venture" },
+      { typeID: 11, name: "Unknown Venture" },
+      { typeID: 12, name: "Unpublished Venture" },
+      { typeID: 13, name: "Partially described Blueprint" },
+    ] };
+    if (path.endsWith("type-prices?typeIDs=7,8,9,10,11,12,13")) return {
+      available: true, categoryID: { 7: 6, 8: 9, 11: 6, 13: 9 }, published: { 7: true, 8: true, 12: false },
+    };
+    if (path.endsWith("dogma-types?typeIDs=9,10,11")) return { available: true, types: {
+      9: { categoryID: 6, published: true },
+      10: { categoryID: 6, published: true, source: { kind: "GAMEPORT_LOGIN_CATALOG" } },
+      11: { categoryID: 6, published: null },
+    } };
+    throw Error(path);
+  };
+  installTrainingAdapter({ authenticatedJson: async path => request(path), runHosted: hosted });
+  assert.deepEqual(await readTrainingHullGoals("Venture", options), {
+    goals: [{ typeID: 7, name: "Venture" }, { typeID: 9, name: "Venture II" }],
+    unavailableTypeIDs: [11],
+  });
+});
+
+for (const secondBatch of ["available", "unavailable", "timeout"] as const)
+  test(`hull search batches 80 market matches with a second batch that is ${secondBatch}`, async () => {
+    const matches = Array.from({ length: 80 }, (_, i) => ({ typeID: i + 1, name: `Hull ${i + 1}` }));
+    const first = matches.slice(0, 50).map(({ typeID }) => typeID);
+    const second = matches.slice(50).map(({ typeID }) => typeID);
+    const requests: string[] = [];
+    const prices = (ids: number[]) => ({
+      available: true,
+      categoryID: Object.fromEntries(ids.map((id) => [id, 6])),
+      published: Object.fromEntries(ids.map((id) => [id, true])),
+    });
+    const firstRequest = `/api/client-data/type-prices?typeIDs=${first.join(",")}`;
+    const secondRequest = `/api/client-data/type-prices?typeIDs=${second.join(",")}`;
+    const fallback = `/api/client-data/dogma-types?typeIDs=${second.join(",")}`;
+    installTrainingAdapter({
+      authenticatedJson: async (path) => {
+        requests.push(path);
+        if (path === "/api/market/find?q=Hull&limit=100") return { matches };
+        if (path === firstRequest) return prices(first);
+        if (path === secondRequest && secondBatch === "available") return prices(second);
+        if (path === secondRequest || path === fallback) {
+          if (secondBatch === "timeout") throw new DOMException("Catalogue request timed out", "TimeoutError");
+          return { available: false };
+        }
+        throw Error(`Unexpected request ${path}`);
+      },
+      runHosted: hosted,
+    });
+    const complete = secondBatch === "available";
+    assert.deepEqual(await readTrainingHullGoals("Hull", options), {
+      goals: complete ? matches : matches.slice(0, 50),
+      unavailableTypeIDs: complete ? [] : second,
+    });
+    assert.deepEqual(requests, [
+      "/api/market/find?q=Hull&limit=100",
+      firstRequest,
+      secondRequest,
+      ...(complete ? [] : [fallback]),
+    ]);
+  });
+
+for (const failure of [
+  new DOMException("Dogma request timed out", "TimeoutError"),
+  Object.assign(new Error("Dogma service unavailable"), { status: 503 }),
+])
+  test(`${failure.message} preserves confirmed ships from the same batch`, async () => {
+    const hull = { typeID: 7, name: "Venture" };
+    const requests: string[] = [];
+    installTrainingAdapter({
+      authenticatedJson: async (path) => {
+        requests.push(path);
+        if (path.startsWith("/api/market/find"))
+          return { matches: [hull, { typeID: 8, name: "Other Venture" }] };
+        if (path.endsWith("type-prices?typeIDs=7,8"))
+          return { available: true, categoryID: { 7: 6 }, published: { 7: true } };
+        throw failure;
+      },
+      runHosted: hosted,
+    });
+    assert.deepEqual(await readTrainingHullGoals("Venture", options), {
+      goals: [hull],
+      unavailableTypeIDs: [8],
+    });
+    assert.deepEqual(requests, [
+      "/api/market/find?q=Venture&limit=100",
+      "/api/client-data/type-prices?typeIDs=7,8",
+      "/api/client-data/dogma-types?typeIDs=8",
+    ]);
+  });
+
+for (const failure of [
+  Object.assign(new Error("Sign in again"), { status: 401 }),
+  new DOMException("Search cancelled", "AbortError"),
+])
+  test(`hull search passes on ${failure.message} from the catalogue read`, async () => {
+    installTrainingAdapter({
+      authenticatedJson: async (path) => {
+        if (path.startsWith("/api/market/find"))
+          return { matches: [{ typeID: 7, name: "Venture" }] };
+        throw failure;
+      },
+      runHosted: hosted,
+    });
+    await assert.rejects(readTrainingHullGoals("Venture", options), (error) => error === failure);
+  });
+
+for (const blueprintKnown of [false, true])
+  test(`hull search reports unavailable qualification with ${blueprintKnown ? "a known blueprint" : "no known type"}`, async () => {
+    installTrainingAdapter({
+      authenticatedJson: async (path) => {
+        if (path.startsWith("/api/market/find"))
+          return { matches: [{ typeID: 7, name: "Venture" }, { typeID: 8, name: "Venture Blueprint" }] };
+        if (path.includes("/type-prices"))
+          return blueprintKnown ? { available: true, categoryID: { 8: 9 } } : { available: false };
+        if (path.includes("/dogma-types")) return { available: false };
+        throw Error(`Unexpected request ${path}`);
+      },
+      runHosted: hosted,
+    });
+    await assert.rejects(readTrainingHullGoals("Venture", options), /Ship catalogue qualification is unavailable/);
+  });
+
+test("hull search returns an empty result when the only match is a confirmed non-ship", async () => {
+  installTrainingAdapter({
+    authenticatedJson: async (path) => {
+      if (path.startsWith("/api/market/find"))
+        return { matches: [{ typeID: 8, name: "Venture Blueprint" }] };
+      assert.equal(path, "/api/client-data/type-prices?typeIDs=8");
+      return { available: true, categoryID: { 8: 9 } };
+    },
+    runHosted: hosted,
+  });
+  assert.deepEqual(await readTrainingHullGoals("Venture", options), { goals: [], unavailableTypeIDs: [] });
+});
+
 test("hull search rejects capped results rather than hiding candidates", async () => {
   installTrainingAdapter({
     authenticatedJson: async () => ({ matches: [], capped: true }),

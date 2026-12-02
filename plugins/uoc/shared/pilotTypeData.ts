@@ -7,6 +7,45 @@ const skillAttributes = [
 const positiveID = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
+type HullQualification = "PUBLISHED_HULL" | "INELIGIBLE" | "UNAVAILABLE";
+
+function qualifyHull(categoryID: unknown, published: unknown): HullQualification {
+  if (published === false || (positiveID(categoryID) && categoryID !== 6)) return "INELIGIBLE";
+  if (categoryID === 6 && published === true) return "PUBLISHED_HULL";
+  return "UNAVAILABLE";
+}
+
+export async function readHullCatalogue(read: Read, typeIDs: readonly number[]) {
+  // A timeout, network failure or 5xx leaves rows unavailable. A cancelled search,
+  // a refused sign-in or any other request error still reaches the caller.
+  const readSource = (path: string) =>
+    read(path).catch((error) => {
+      const status = error?.status;
+      if (error?.name === "AbortError" || (typeof status === "number" && status < 500)) throw error;
+      return null;
+    });
+  const client = await readSource(`/api/client-data/type-prices?typeIDs=${typeIDs.join(",")}`);
+  const qualifications = new Map<number, HullQualification>();
+  const unresolved: number[] = [];
+  for (const id of typeIDs) {
+    const qualification = qualifyHull(client?.categoryID?.[id], client?.published?.[id]);
+    qualifications.set(id, qualification);
+    if (qualification === "UNAVAILABLE") unresolved.push(id);
+  }
+  if (!unresolved.length) return qualifications;
+  const dogma = await readSource(`/api/client-data/dogma-types?typeIDs=${unresolved.join(",")}`);
+  if (dogma?.available !== true) return qualifications;
+  for (const id of unresolved) {
+    const type = dogma.types?.[id];
+    // Runtime-only rows lack the static qualification used by training.
+    qualifications.set(
+      id,
+      type?.source ? "INELIGIBLE" : qualifyHull(type?.categoryID, type?.published),
+    );
+  }
+  return qualifications;
+}
+
 export async function readTypePrices(read: Read, typeIDs: readonly number[]) {
   const query = `typeIDs=${typeIDs.join(",")}`;
   const client = await read(`/api/client-data/type-prices?${query}`);
