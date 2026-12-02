@@ -535,11 +535,16 @@ export class HangarView {
       if (flightFrom && from && to && dock) {
         // the new dock's ship point: the dock with the platform offset, as SetFlightPath is given it
         const rest = this.camera.position.clone(), focal = this.controls.target.clone();
+        const modularDock = !!this.playerDock && !this.capitalCamera;
+        const sizeClass: 1 | 2 = hangarGraphics?.modular?.dock === "medium" ? 2 : 1;
         const ellipsoid = (model.userData.shapeEllipsoid as { radius?: number[] } | null | undefined)?.radius ?? null;
         const swapRadius = ellipsoid?.length ? Math.max(...ellipsoid) : sphere.radius;
         this.flight = new DockFlight(flightFrom.eye, flightFrom.at,
           { exit1: from.cameraExit, hallway1: from.hallway, hallway2: to.hallway, exit2: to.cameraExit, dock: dock.getWorldPosition(new THREE.Vector3()).add(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small", false).applyQuaternion(model.quaternion)) },
-          flightFrom.at, focal, swapRadius, () => rest);
+          flightFrom.at, focal, swapRadius,
+          // phase 2 eases to the modular camera's own target at PHASE_2_END_ZOOM_LEVEL (CalculateTargetPoint, from the
+          // eye's present direction) in a small or medium Upwell dock; elsewhere to the hangar camera's rest
+          () => (modularDock && this.flight ? this.modularEye(model, PHASE_2_END_ZOOM_LEVEL, this.flight.eye, sizeClass) : rest));
         this.lastFlightStep = performance.now();
         this.controls.enabled = false;
         this.camera.position.copy(this.flight.eye);
@@ -579,6 +584,9 @@ export class HangarView {
     // the docks of the hangar's other ships (a ship gone from the hangar holds none)
     const present = new Set(this.dockedWanted.map((s) => s.itemID));
     const taken = new Set([...this.dockOf].filter(([item]) => item !== id && present.has(item)).map(([, d]) => d));
+    // (the dock the player stands in is active: PlaceShip's emptyDocks take none that isActive - the ship boarded out of
+    // keeps it, though the hangar's list may not hold that ship yet)
+    if (this.playerDock) taken.add(this.playerDock);
     const empty = own.filter((d) => !taken.has(d));
     const dock = (empty.length ? empty : own)[Math.floor(Math.random() * (empty.length ? empty : own).length)]!;
     if (id !== null) {
@@ -717,6 +725,16 @@ export class HangarView {
   private modularFocus(model: THREE.Object3D): THREE.Vector3 {
     const c = (model.userData.shapeEllipsoid as { center?: number[] } | null | undefined)?.center ?? [0, 0, 0];
     return model.localToWorld(new THREE.Vector3(c[0] ?? 0, c[1] ?? 0, -(c[2] ?? 0)));
+  }
+  /** CalculateTargetPoint: the eye at its own direction from the ship's focal point, at the zoom's distance. */
+  private modularEye(model: THREE.Object3D, zoomFactor: number, from: THREE.Vector3, sizeClass: 1 | 2): THREE.Vector3 {
+    const at = this.modularFocus(model);
+    const dir = from.clone().sub(at).normalize();
+    const local = dir.clone().applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()).invert());
+    const shape = model.userData.shapeEllipsoid as { radius?: number[] } | null | undefined;
+    const r = (model.userData as { radius?: number }).radius ?? 50;
+    const radii: [number, number, number] = [shape?.radius?.[0] ?? r, shape?.radius?.[1] ?? r, shape?.radius?.[2] ?? r];
+    return at.addScaledVector(dir, modularFocusDistance([local.x, local.y, local.z], radii, zoomFactor, sizeClass));
   }
   /** EnforceMaxZoom after the entry: the eye at CalculateTargetPoint - its own direction from the focal point, at its distance. */
   private stepModularFollow(): void {
