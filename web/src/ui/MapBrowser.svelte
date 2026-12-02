@@ -88,7 +88,8 @@
       if (current) { data = result; error = result.systems.length === 0; }
     }).catch(() => { if (current) error = true; });
     flow.requestWords([...mapLocationMenuWords, ...Object.values(celestialWords).map(([path]) => path),
-      ...Object.values(celestialNameWords).map(([path]) => path), universeLabel, showAbstractLabel, showPhysicalLabel, cannotShiftSelect, ...["MapBrowser", "CloseMapBrowser", "ShowInWorldMap", "AlignLeft", "AlignRight",
+      ...Object.values(celestialNameWords).map(([path]) => path), universeLabel, showAbstractLabel, showPhysicalLabel, cannotShiftSelect,
+      "UI/Neocom/ClearAllAutopilotWaypoints", "UI/Locations/ShowNearestLocation", "UI/Locations/ShowSystemSovereignty", ...["MapBrowser", "CloseMapBrowser", "ShowInWorldMap", "AlignLeft", "AlignRight",
       "NameRegion", "NameConstellation", "NameSolarSystem", ...sectionLabels].map(key => labelBase + key)]);
     return () => { current = false; };
   });
@@ -273,9 +274,69 @@
       try { localStorage.setItem(abstractPreference, abstract ? "1" : "0"); } catch { /* The open map still changes. */ }
     } };
   }
+  /**
+   * ListSurroundingsBtn.GetMenu (listSurroundingsBtn.py 153 to 250) for the universe, a region or a constellation level:
+   * its items by name (lowercased), past 25 in groups of 25 each under its "first...last" letters (and nothing more),
+   * else the first 30, each its location menu; then a line, Clear All Autopilot Waypoints while there are waypoints, a
+   * line, and the location info panel's Show Nearest Location and Show System Sovereignty (character settings, on by
+   * default). Natively (docked-mapbrowser-surroundings.py, 14515) The Forge listed 13 constellations and the two checkboxes.
+   */
+  const surroundingWords = ["UI/Neocom/ClearAllAutopilotWaypoints", "UI/Locations/ShowNearestLocation", "UI/Locations/ShowSystemSovereignty"];
+  function surroundingsSetting(name: string): string {
+    return `evejs.char.${store.station.get().online?.characterID ?? "local"}.${name}`;
+  }
+  function surroundingsChecked(name: string): boolean {
+    try { return localStorage.getItem(surroundingsSetting(name)) !== "0"; } catch { return true; }
+  }
+  function surroundingsMenu(index: number): (ContextEntry | null)[] {
+    const panel = panels[index];
+    if (!panel) return [];
+    const items = [...panel.points].sort((a, b) => {
+      const x = a.name.toLowerCase(), y = b.name.toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    const itemEntry = (point: (typeof items)[number]): ContextEntry => ({
+      label: point.name || "no name!",
+      sub: mapLocationMenu(store, flow, point.id, () => point.name, place => { bookmark = place; }, showInWorldMap, () => {
+        if (point.typeID === 5) onShowSystemInBrowser(point.id);
+        else if (point.typeID === 4 && selection[1] !== point.id) select(1, point, false);
+      }, point.typeID as 3 | 4 | 5),
+    });
+    if (items.length > 25) {
+      const groups: ContextEntry[] = [];
+      for (let i = 0; i < items.length; i += 25) {
+        const group = items.slice(i, i + 25);
+        const letter = (name: string) => plainText(name).charAt(0) || "???";
+        groups.push({ label: `${letter(group[0]!.name)}...${letter(group[group.length - 1]!.name)}`, sub: group.map(itemEntry) });
+      }
+      return groups;
+    }
+    const entries: (ContextEntry | null)[] = items.slice(0, 30).map(itemEntry);
+    entries.push(null);
+    if (flow.waypoints.get().length) {
+      entries.push({ path: surroundingWords[0], label: label(surroundingWords[0]!, "Clear All Waypoints"), run: () => flow.clearWaypoints() });
+    }
+    entries.push(null);
+    for (const [path, name, fallback] of [[surroundingWords[1]!, "SystemInfoShowNearest", "Show Nearest Location"],
+      [surroundingWords[2]!, "SystemInfoShowSovereignty", "Show System Sovereignty"]] as const) {
+      const on = surroundingsChecked(name);
+      entries.push({ path, label: label(path, fallback), checkbox: true, checked: on, run: () => {
+        try { localStorage.setItem(surroundingsSetting(name), on ? "0" : "1"); } catch { /* not kept */ }
+      } });
+    }
+    return entries;
+  }
+  function openSurroundings(index: number, target: HTMLElement): void {
+    const bounds = target.getBoundingClientRect();
+    mapMenu.open(bounds.left, bounds.bottom, surroundingsMenu(index));
+  }
   function openMapMenu(event: MouseEvent | KeyboardEvent): void {
     const target = event.target;
     if (!(target instanceof HTMLElement) || target.closest(".map-browser-choices")) return;
+    // (the level's name label: its GetMenu the list button's - listbtn.GetMenu = listicon.GetMenu)
+    const listButton = target.closest<HTMLElement>(".map-browser-list");
+    const listIndex = listButton ? Number(listButton.dataset.level) : NaN;
+    if (listButton && listIndex < 3) { event.preventDefault(); openSurroundings(listIndex, listButton); return; }
     const bounds = target.getBoundingClientRect();
     const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
     const x = pointer ? event.clientX : bounds.left;
@@ -358,8 +419,9 @@
       {@const solar = index === 3 ? solarGeometry(panel.points, solarPlotWidth, abstract) : null}
       {@const chart = project(panel.points, panel.edges, panel.neighbors)}
       <section class="map-browser-panel" aria-label={panel.name} data-location={panel.id}>
-        <button class="map-browser-list" type="button" title={panel.title} aria-expanded={shownList === index}
-          onclick={() => { shownList = shownList === index ? null : index; }}>{panel.name}</button>
+        <button class="map-browser-list" type="button" title={panel.title} aria-expanded={index < 3 ? undefined : shownList === index}
+          data-level={index} aria-haspopup={index < 3 ? "menu" : undefined}
+          onclick={event => { if (index < 3) openSurroundings(index, event.currentTarget); else shownList = shownList === index ? null : index; }}>{panel.name}</button>
         <button class="map-browser-world" type="button" title={label(labelBase + "ShowInWorldMap", "Show in world map")}
           aria-label={label(labelBase + "ShowInWorldMap", "Show in world map")} onclick={() => showInWorldMap(panel.id)}>
           <img src={clientTexture("res:/UI/Texture/Shared/arrowLeft.png")} alt="" />

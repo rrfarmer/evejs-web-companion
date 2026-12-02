@@ -1,0 +1,67 @@
+"""The Map Browser's surroundings buttons (ListSurroundingsBtn, one per level): the window opened at the pilot's solar
+system, each level's button found, and its GetMenu() entries read (text, and the count and first texts of a submenu)
+- the menu a click on the list icon opens. Nothing is chosen."""
+import blue
+
+def wait_for(predicate, tries=100, ms=100):
+    for _ in xrange(tries):
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        blue.synchro.SleepWallclock(ms)
+    return False
+
+def safe(fn):
+    try:
+        return fn()
+    except Exception as exc:
+        return 'error: %s' % exc
+
+def entry_text(e):
+    for k in ('text', 'label', 'caption'):
+        v = getattr(e, k, None)
+        if v is not None:
+            return str(getattr(v, 'GetText', lambda: v)() if hasattr(v, 'GetText') else v)[:80]
+    if isinstance(e, (list, tuple)) and e:
+        return str(e[0])[:80]
+    return str(e)[:80]
+
+def entry_sub(e):
+    sub = getattr(e, 'subMenuData', None)
+    if sub is None and isinstance(e, (list, tuple)) and len(e) > 1:
+        sub = e[1]
+    if callable(sub):
+        sub = safe(sub)
+    if isinstance(sub, (list, tuple)):
+        return dict(count=len(sub), first=[entry_text(x) for x in sub[:5]])
+    return None
+
+def walk(o, out, depth=0):
+    if depth > 12:
+        return
+    if type(o).__name__ == 'ListSurroundingsBtn':
+        out.append(o)
+    for c in (getattr(o, 'children', None) or []):
+        walk(c, out, depth + 1)
+
+def measure():
+    from eve.client.script.ui.shared.maps.browserwindow import MapBrowserWnd
+    wnd = MapBrowserWnd.Open(locationID=session.solarsystemid2)
+    blue.synchro.SleepWallclock(4000)
+    btns = []
+    walk(wnd, btns)
+    out = []
+    for b in btns:
+        menu = safe(lambda: b.GetMenu())
+        entries = []
+        if isinstance(menu, (list, tuple)):
+            for e in menu[:25]:
+                entries.append(dict(text=safe(lambda: entry_text(e)), type=type(e).__name__, sub=safe(lambda: entry_sub(e))))
+        out.append(dict(itemID=getattr(b.sr, 'itemID', None), typeID=getattr(b.sr, 'typeID', None), hint=str(getattr(b, 'hint', ''))[:80],
+                        entries=entries, menuType=type(menu).__name__, count=len(menu) if isinstance(menu, (list, tuple)) else None))
+    wnd.Close()
+    return dict(system=session.solarsystemid2, buttons=out)
+
+result = safe(measure)
