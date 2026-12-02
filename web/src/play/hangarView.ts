@@ -642,6 +642,14 @@ export class HangarView {
       model.userData.dockedItemID = ship.itemID;
       this.docked.add(model);
     }));
+    if (run !== this.dockedRun) return;
+    // each dock holding a ship has its docking multi-effect at docked 1 (_ReplaceShipInDock), whose dockingDock machine
+    // sets the dock's isDocked 1 (its docked state's SetExternalControllerVariable on docking_dock); a dock left empty
+    // has it 0 (_RemoveShipIfItsInTheScene). The player's dock is the active ship's docking's (DockingMotion) to set.
+    const holding = new Set(placed.map((p) => p.dock));
+    for (const dock of [...docks.small, ...docks.medium]) {
+      if (dock !== playerDock) setControllerVariable(dock, "isDocked", holding.has(dock) ? 1 : 0);
+    }
   }
   private shownBefore = false;
   /** The station or structure docked in: a change of it is a new docking (the client's hangar view entered again). */
