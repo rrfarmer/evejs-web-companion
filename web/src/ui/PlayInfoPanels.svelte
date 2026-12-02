@@ -69,8 +69,67 @@
     { id: 25, label: "UI/PirateInsurgencies/dashboardCaption", own: "Insurgencies", icon: "res:/UI/Texture/eveicon/system_icons/pirate_insurgencies_16px.png" },
     { id: 30, label: "UI/Achievements/Window/Title", own: "Achievements", icon: "res:/UI/Texture/WindowIcons/achievements.png" },
   ] as const;
+  // The panels' order (infoPanelSettingsController: settings.char.ui InfoPanelModes_<view>, [panelTypeID, mode] entries
+  // whose order sorts the container's classes - SortPanelClasses; a panel without one is appended as it is built,
+  // get_panel_mode): kept per pilot as the list of panel IDs. A bar button dragged onto the bar moves its panel
+  // (OnButtonDragEnd / MovePanelInFrontOf, read natively by docked-infopanel-order.py, 14523).
+  const orderKey = $derived(me ? `evejs.play.${me}.infoPanelOrder` : null);
+  let saved = $state<number[]>([]);
+  $effect(() => {
+    let read: number[] = [];
+    try { const raw = orderKey ? JSON.parse(localStorage.getItem(orderKey) ?? "[]") : []; if (Array.isArray(raw)) read = raw.filter((x) => typeof x === "number"); } catch { /* none kept */ }
+    saved = read;
+  });
+  function saveOrder(list: number[]): void {
+    saved = list;
+    if (orderKey) try { localStorage.setItem(orderKey, JSON.stringify(list)); } catch { /* kept this session */ }
+  }
   const ICONS = $derived([...FIXED_ICONS, ...OPTIONAL_ICONS.filter((b) => available[b.id] || (b.id === 24 && count > 0))
-    .map((b) => ({ id: b.id, hint: plainText($words.templates[b.label] ?? "") || b.own, icon: b.icon }))]);
+    .map((b) => ({ id: b.id, hint: plainText($words.templates[b.label] ?? "") || b.own, icon: b.icon }))]
+    .map((b, i) => ({ b, i, at: saved.indexOf(b.id) })).sort((x, y) => (x.at - y.at) || (x.i - y.i)).map((x) => x.b));
+  // the shown panels' entries appended in their order where the list has none (get_panel_mode on construction)
+  $effect(() => {
+    const missing = ICONS.map((b) => b.id).filter((id) => !saved.includes(id));
+    if (missing.length) saveOrder([...saved, ...missing]);
+  });
+  const panelOrder = (id: number): number => { const at = ICONS.findIndex((b) => b.id === id); return at < 0 ? 99 : at; };
+  // the drag (ButtonIconInfoPanel.GetDragData -> OnButtonDragStart; over the bar the drop line at GetDropIconIdx, hidden
+  // at the dragged button's own two slots; let go over the bar: OnButtonDragEnd)
+  let dragging = $state<number | null>(null), dropAt = $state<number | null>(null);
+  const ICON_STEP = 20; // ButtonIconInfoPanel: 16 wide, padRight 4; the bar (iconCont) sizes to its icons
+  function dropIconIdx(event: DragEvent): number {
+    const bar = event.currentTarget as HTMLElement;
+    const n = ICONS.length, width = n * ICON_STEP;
+    const x = event.clientX - bar.getBoundingClientRect().left;
+    const pos = Math.max(0, Math.min(x / width, 1));
+    return Math.floor((n * 2 * pos) / 2 + 0.5);
+  }
+  function onBarDragOver(event: DragEvent): void {
+    if (dragging === null) return;
+    event.preventDefault();
+    const idx = dropIconIdx(event), dragIdx = ICONS.findIndex((b) => b.id === dragging);
+    dropAt = idx === dragIdx || idx === dragIdx + 1 ? null : idx;
+  }
+  function onBarDrop(event: DragEvent): void {
+    if (dragging === null) return;
+    event.preventDefault();
+    movePanel(dragging, dropIconIdx(event));
+    dragging = null; dropAt = null;
+  }
+  /** OnButtonDragEnd then MovePanelInFrontOf: indexes into the saved list, as the client computes them. */
+  function movePanel(id: number, drop: number): void {
+    const shown = ICONS.map((b) => b.id);
+    let idx = drop;
+    if (shown.indexOf(id) < idx) idx -= 1;
+    const oldID = idx < shown.length ? shown[idx]! : null;
+    const list = [...saved];
+    const at = oldID !== null ? list.indexOf(oldID) : shown.length;
+    const oldAt = list.indexOf(id);
+    if (oldAt < 0 || at < 0 || oldAt === at) return;
+    list.splice(oldAt, 1);
+    list.splice(at, 0, id);
+    saveOrder(list);
+  }
   const hiddenKey = (panel: number) => (me ? `evejs.play.${me}.infoPanelHidden.${panel}` : null);
   let hidden = $state<Record<number, boolean>>({});
   $effect(() => {
@@ -102,14 +161,16 @@
 </script>
 
 <div class="ip-container">
-  <div class="ip-iconbar">
+  <div class="ip-iconbar" role="toolbar" tabindex="-1" ondragover={onBarDragOver} ondrop={onBarDrop} ondragleave={() => { dropAt = null; }}>
+    {#if dropAt !== null}<span class="ip-dropline" style:left={`${dropAt * ICON_STEP - 2}px`}></span>{/if}
     {#each ICONS as b (b.id)}
       <button type="button" class="ip-barbtn" class:selected={hidden[b.id]} aria-label={b.hint} onclick={() => toggleHidden(b.id)}
+        draggable="true" ondragstart={(e) => { dragging = b.id; e.dataTransfer?.setData("text/plain", String(b.id)); hideLabelShortcutTooltip(); }} ondragend={() => { dragging = null; dropAt = null; }}
         onmouseenter={(e) => iconTip(e, b.hint)} onmouseleave={() => hideLabelShortcutTooltip()}><img alt="" src={clientTexture(b.icon)} /></button>
     {/each}
   </div>
   {#if !hidden[14]}
-    <section class="ip-panel ip-search">
+    <section class="ip-panel ip-search" style:order={panelOrder(14)}>
       <div class="ip-top">
         <div class="ip-gutter">
           <span class="ip-expand-slot"></span>
@@ -120,12 +181,12 @@
       </div>
     </section>
   {/if}
-  <div class:hidden={hidden[1]} class="ip-wrap"><InfoPanelLocation {store} {flow} compact={modes[1] === true} onToggle={() => toggleMode(1)} /></div>
-  <div class:hidden={hidden[2]} class="ip-wrap"><InfoPanelRoute {store} {flow} compact={modes[2] === true} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
-  <div class:hidden={hidden[4]} class="ip-wrap"><InfoPanelIncursions {store} {flow} compact={modes[4] === true} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
-  <div class:hidden={hidden[5]} class="ip-wrap"><InfoPanelFactionalWarfare {store} {flow} compact={modes[5] === true} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
+  <div class:hidden={hidden[1]} class="ip-wrap" style:order={panelOrder(1)}><InfoPanelLocation {store} {flow} compact={modes[1] === true} onToggle={() => toggleMode(1)} /></div>
+  <div class:hidden={hidden[2]} class="ip-wrap" style:order={panelOrder(2)}><InfoPanelRoute {store} {flow} compact={modes[2] === true} onToggle={() => toggleMode(2)} {openRouteWindow} /></div>
+  <div class:hidden={hidden[4]} class="ip-wrap" style:order={panelOrder(4)}><InfoPanelIncursions {store} {flow} compact={modes[4] === true} onToggle={() => toggleMode(4)} onAvailable={(on) => setAvailable(4, on)} /></div>
+  <div class:hidden={hidden[5]} class="ip-wrap" style:order={panelOrder(5)}><InfoPanelFactionalWarfare {store} {flow} compact={modes[5] === true} onToggle={() => toggleMode(5)} onAvailable={(on) => setAvailable(5, on)} /></div>
   <!-- the panel is built while hidden, so its reads run and its count says whether it is available -->
-  <section class="ip-panel" class:hidden={count === 0 || hidden[24]}>
+  <section class="ip-panel" class:hidden={count === 0 || hidden[24]} style:order={panelOrder(24)}>
     <div class="ip-top">
       <div class="ip-gutter">
         <button type="button" class="ip-expand" class:expanded={!compact} aria-label={compact ? "Expand" : "Collapse"} onclick={() => toggleMode(24)}>
@@ -139,19 +200,22 @@
       <MissionTracker {store} {flow} {showAgents} embedded onCount={(n) => { count = n; }} />
     </div>
   </section>
-  <div class:hidden={hidden[25]} class="ip-wrap"><InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>
-  <div class:hidden={hidden[30]} class="ip-wrap"><InfoPanelAchievement {store} {flow} compact={modes[30] === true} onToggle={() => toggleMode(30)} onAvailable={(on) => setAvailable(30, on)} /></div>
+  <div class:hidden={hidden[25]} class="ip-wrap" style:order={panelOrder(25)}><InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>
+  <div class:hidden={hidden[30]} class="ip-wrap" style:order={panelOrder(30)}><InfoPanelAchievement {store} {flow} compact={modes[30] === true} onToggle={() => toggleMode(30)} onAvailable={(on) => setAvailable(30, on)} /></div>
 </div>
 
 <style>
   /* the side panels (the live client, gridcheck g264 / g283): the Neocom 48 wide, then TOTOP the crimewatch TimerContainer
      (top 12, 32 high, padBottom 6 - there with no timer too) and under it the InfoPanelContainer at (48, 50) */
-  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; }
+  .ip-container { position: absolute; left: 48px; top: 50px; width: 312px; z-index: 15; pointer-events: none; display: flex; flex-direction: column; }
+  .ip-container > .ip-iconbar { order: -1; }
+  /* InfoPanelContainer.dropIndicatorLine: a line in topCont (gray 1.0 at 0.6, padded 2 top and bottom) at idx * width / n - 2 */
+  .ip-dropline { position: absolute; top: 2px; bottom: 2px; width: 1px; background: rgba(255, 255, 255, 0.6); pointer-events: none; }
   /* the app's section frame (padding 13, a 1 px border) is not the client's: InfoPanelBase draws none */
   .ip-container :global(section.ip-panel) { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .ip-panel { pointer-events: auto; }
   .ip-wrap.hidden { display: none; }
-  .ip-iconbar { display: flex; height: 16px; margin: 0 0 5px 56px; pointer-events: auto; }
+  .ip-iconbar { position: relative; display: flex; height: 16px; margin: 0 0 5px 56px; pointer-events: auto; }
   .ip-barbtn { all: unset; position: relative; width: 16px; height: 16px; margin-right: 4px; cursor: pointer; }
   .ip-barbtn img { position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; max-width: none; opacity: 0.75; }
   .ip-barbtn:hover img { opacity: 1; }
