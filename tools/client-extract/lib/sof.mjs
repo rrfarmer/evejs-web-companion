@@ -10,7 +10,8 @@ import { readBlack } from "./black.mjs";
 
 // 104: hull controllers keep Tr2ActionPlayMeshAnimation (meshAnimation) and Tr2ControllerReference controllers
 // 105: a state's Tr2SyncToAnimation finalizer kept (sync)
-export const SOF_BUILD = 105;
+// 106: a mesh animation action's play / stop default to ENQUEUE_PLAY / ENQUEUE_STOP (1), as Trinity's
+export const SOF_BUILD = 106;
 export const GRAPHIC_SOF_DEFAULTS = "graphicSofDefaults.json";
 
 /** File variant beside the shared mesh for a faction, a graphic's default recipe, or an applied SKIN. */

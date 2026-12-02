@@ -371,7 +371,9 @@ function readController(c, skipped, owner) {
     // names, an Upwell dock's Owner.objects["Hull"])
     if (a.type === "Tr2ActionPlayMeshAnimation" && a.animation) {
       return { k: "meshAnimation", animation: a.animation, mask: a.mask ?? "", loops: a.loops ?? 0, delay: a.delay ?? 0, speed: a.speed ?? 1,
-        path: a.path ?? "", play: a.playAction ?? 0, stop: a.stopAction ?? 0 };
+        // (playAction and stopAction default to ENQUEUE_PLAY 1 and ENQUEUE_STOP 1 in Tr2ActionPlayMeshAnimation's
+        // constructor; shipstandard.black and ctrl_dock_mesh_01a.black name neither)
+        path: a.path ?? "", play: a.playAction ?? 1, stop: a.stopAction ?? 1 };
     }
     if (a.type === "Tr2ActionPlaySound" && a.event && a.emitter) return { k: "playSound", event: a.event, observer: a.emitter };
     // Tr2ActionSetExternalControllerVariable (Start): the variable - its value, or this controller's sourceVariable -

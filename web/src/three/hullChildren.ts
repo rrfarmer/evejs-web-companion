@@ -13,7 +13,7 @@ import { jumpTunnelMaterial } from "./jumpTunnelMaterial.ts";
 import { CLOUD_FOG, CLOUD_FOG_GLSL } from "./cloudOpacity.ts";
 import { uberDistortionMaterial, DISTORTION_LAYER } from "./distortion.ts";
 import { ControllerRun, type SofController, type SofControllerAction } from "./controllers.ts";
-import { queueMeshAnimation } from "./meshRig.ts";
+import { queueMeshAnimation, queueMeshStop } from "./meshRig.ts";
 import { particleObject, type SofChildParticles } from "./particles.ts";
 import type { ParticleSim } from "./particleSim.ts";
 import { GpuEmitter, gpuSystemOf, type GpuEmitterData } from "./gpuParticles.ts";
@@ -1884,7 +1884,15 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
         // Tr2ActionPlayMeshAnimation on Owner.objects["Hull"]: the hull's mesh rig (meshRig.ts), kept on the model above
         meshAnimation: (a: SofControllerAction) => {
           for (let up: THREE.Object3D | null = group; up; up = up.parent) {
-            if (up.userData.meshRig || up.userData.meshRigHost) { queueMeshAnimation(up, a.animation ?? "", a.mask ?? "", a.loops ?? 0, a.delay ?? 0, a.speed ?? 1); return; }
+            if (up.userData.meshRig || up.userData.meshRigHost) { queueMeshAnimation(up, a.animation ?? "", a.mask ?? "", a.loops ?? 0, a.delay ?? 0, a.speed ?? 1, (a.play ?? 1) === 0); return; }
+          }
+        },
+        // its Stop: the layer ended after its loop (ENQUEUE_STOP 1), cleared (STOP 0), or left (NONE 2)
+        meshAnimationStop: (a: SofControllerAction) => {
+          const mode = a.stop ?? 1;
+          if (mode !== 0 && mode !== 1) return;
+          for (let up: THREE.Object3D | null = group; up; up = up.parent) {
+            if (up.userData.meshRig || up.userData.meshRigHost) { queueMeshStop(up, a.mask ?? "", mode === 0); return; }
           }
         },
         otherOwner: (name: string) => {

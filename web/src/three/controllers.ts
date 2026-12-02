@@ -324,6 +324,7 @@ export interface ChildEffectHost {
   otherOverlay?(other: string, effect: string, on: boolean): void;
   /** Tr2ActionPlayMeshAnimation: the animation played on the hull's mesh rig, its mask's layer. */
   meshAnimation?(action: SofControllerAction): void;
+  meshAnimationStop?(action: SofControllerAction): void;
   /** Tr2ActionOverlay: the space object's mesh overlay (by its file) added or taken off. */
   overlay?(effect: string, on: boolean): void;
   /** Tr2ActionResetClipSphereCenter: the space object's clip sphere centre moved. */
@@ -350,7 +351,7 @@ export class ControllerRun {
   private readonly storeVersions = new Map<Record<string, number>, number>();
   /** The last of the object's controller events taken (sendControllerEvent); those before the run began are not. */
   private eventSeq: number | null = null;
-  private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean; syncUntil?: number }[] = [];
+  private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean; syncUntil?: number; pendingTo?: number }[] = [];
 
   /** Each machine's current state's name (a probe's read, as Tr2StateMachine.currentState), with its owner's name. */
   get states(): { owner: string; controller: string; machine: string; state: string | null; vars: Record<string, number> }[] {
@@ -370,7 +371,7 @@ export class ControllerRun {
     this.dirty = false;
     const now = performance.now() / 1000;
     for (const m of data.machines) {
-      const run = { current: -1, stateStart: now, live: [] as Live[], vetoed: false, syncUntil: undefined as number | undefined };
+      const run = { current: -1, stateStart: now, live: [] as Live[], vetoed: false, syncUntil: undefined as number | undefined, pendingTo: undefined as number | undefined };
       this.machines.push(run);
       if (m.start < 0 || !m.states[m.start]) continue;
       run.current = m.start;
@@ -400,7 +401,8 @@ export class ControllerRun {
     for (let hop = 0; hop < 40 && run.current >= 0; hop++) {
       const state = m.states[run.current]!;
       const scope = { vars: this.vars, stateTime: now - run.stateStart, curveSetTime: (name: string) => this.curveSetTime(name), ship: () => this.ship(), object: this.objectInfo };
-      const t = state.transitions.find((tr) => {
+      // (a state finalizing toward a transition already chosen keeps it: Tr2StateMachineState is stopped by then)
+      const t = run.pendingTo !== undefined ? { to: run.pendingTo } : state.transitions.find((tr) => {
         if (tr.to < 0 || !m.states[tr.to]) return false;
         const c = conditionOf(tr.condition);
         if (!c || (c.masked && !allDirty)) return false;
@@ -409,14 +411,22 @@ export class ControllerRun {
       if (!t) return;
       // an action may hold the state (Tr2ActionPlayCurveSet synced to its range: until the range comes round); a
       // vetoed state looks at every transition again on the next update
-      if (run.live.some((a) => a.canTransition && !a.canTransition(now))) { run.vetoed = true; return; }
+      if (run.pendingTo === undefined && run.live.some((a) => a.canTransition && !a.canTransition(now))) { run.vetoed = true; return; }
       // the state's finalizer (Tr2StateMachineState::Stop then Update while finalizing: Tr2SyncToAnimation.CanTransition,
       // the layer's GetAnimationRemainingTime() <= 0): it waits for the end of the cycle its layer was in
       if (state.sync !== undefined) {
-        run.syncUntil ??= this.objectInfo.cycleEnd?.(state.sync, now) ?? now;
-        if (now < run.syncUntil) { run.vetoed = true; return; }
+        if (run.pendingTo === undefined) {
+          // Tr2StateMachineState::Stop first - its actions stopped (a mesh animation's EndAnimation: each control to
+          // complete with its current iteration) - then the finalizer waits for the layer's remaining time
+          for (const a of run.live) a.stop();
+          run.live = [];
+          run.pendingTo = t.to;
+          run.syncUntil = this.objectInfo.cycleEnd?.(state.sync, now) ?? now;
+        }
+        if (now < run.syncUntil!) { run.vetoed = true; return; }
       }
       run.syncUntil = undefined;
+      run.pendingTo = undefined;
       run.vetoed = false;
       for (const a of run.live) a.stop();
       run.live = [];
@@ -541,7 +551,14 @@ export class ControllerRun {
   private enter(state: SofControllerState, run: { live: Live[] }, now: number): void {
     for (const a of state.actions) {
       if (a.k === "playSound" && a.event && a.observer) { this.host.playSound?.(a.event, a.observer, this.owner); continue; }
-      if (a.k === "meshAnimation" && a.animation) { this.host.meshAnimation?.(a); continue; }
+      // Tr2ActionPlayMeshAnimation: Start plays (or enqueues) it, Stop (on leaving the state) ends its layer after the
+      // loop (ENQUEUE_STOP), clears it (STOP) or leaves it (NONE)
+      if (a.k === "meshAnimation" && a.animation) {
+        this.host.meshAnimation?.(a);
+        const host = this.host;
+        run.live.push({ stop: () => host.meshAnimationStop?.(a) });
+        continue;
+      }
       // Tr2ActionSpawnParticles (Start): the emitter spawns rate x its own rate
       if (a.k === "spawnParticles" && a.emitter !== undefined) { this.host.spawn?.(a.emitter, a.rate ?? 1); continue; }
       // Tr2ActionSetExternalControllerVariable: onto the object its destinationOwner names (its controllers and its

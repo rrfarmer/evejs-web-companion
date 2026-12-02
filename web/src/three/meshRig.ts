@@ -63,7 +63,21 @@ export async function rigWhenLoaded(skeleton: Promise<HullSkeleton | null>, mode
   }
 }
 
-interface Layer { anim: HullAnimation; start: number; loops: number; speed: number; bones: Set<number> | null }
+/** A Granny control on a layer: its animation from start, loops (0 forever), speed, and where it is to complete (endAt). */
+interface Control { anim: HullAnimation; start: number; loops: number; speed: number; endAt: number | null }
+/** A layer (Tr2GrannyAnimationLayer): its bones (null: all) and its controls, the newest last. */
+interface Layer { controls: Control[]; bones: Set<number> | null }
+
+/** When a control's current iteration ends (its first, before its start; capped by its loops and its completion). */
+function iterationEnd(c: Control, now: number): number {
+  const cycle = c.anim.duration / c.speed;
+  if (cycle <= 0) return c.start;
+  const elapsed = now - c.start;
+  let end = c.start + (elapsed < 0 ? 1 : Math.floor(elapsed / cycle) + 1) * cycle;
+  if (c.loops > 0) end = Math.min(end, c.start + c.loops * cycle);
+  if (c.endAt !== null) end = Math.min(end, c.endAt);
+  return end;
+}
 
 const MIRROR = new THREE.Matrix4().makeScale(1, 1, -1);
 
@@ -73,7 +87,10 @@ export class MeshRig {
   private readonly inverse: (THREE.Matrix4 | null)[];
   private frame = -1;
   /** Each layer's animation by mask ("" the base), for probes. */
-  get playing(): Record<string, string> { return Object.fromEntries([...this.layers].map(([mask, l]) => [mask, l.anim.name])); }
+  get playing(): Record<string, string> {
+    const now = performance.now() / 1000;
+    return Object.fromEntries([...this.layers].flatMap(([mask, l]) => { const c = this.active(l, now); return c ? [[mask, c.anim.name]] : []; }));
+  }
 
   constructor(private readonly sk: HullSkeleton) {
     const bones = sk.bones.map(() => {
@@ -87,13 +104,49 @@ export class MeshRig {
     this.update(performance.now() / 1000);
   }
 
-  /** Tr2ActionPlayMeshAnimation's PlayLayerAnimationByName (replace): false where the hull has no such animation. */
-  play(animation: string, mask: string, loops: number, delay: number, speed: number): boolean {
+  /**
+   * Tr2ActionPlayMeshAnimation's PlayLayerAnimationByName (Tr2GrannyAnimationLayer::PlayAnimation): replace (PLAY) clears
+   * the layer's controls; else (ENQUEUE_PLAY) each control is made to complete at the end of its current iteration and
+   * the new one starts after the longest of them (delay += their remaining). False where the hull has no such animation.
+   */
+  play(animation: string, mask: string, loops: number, delay: number, speed: number, replace = true): boolean {
     const anim = this.sk.animations.find((a) => a.name === animation);
     if (!anim) return false;
-    const bones = mask ? new Set(this.sk.bones.flatMap((b, i) => ((b.masks[mask] ?? 0) > 0 ? [i] : []))) : null;
-    this.layers.set(mask, { anim, start: performance.now() / 1000 + Math.max(0, delay), loops, speed: speed || 1, bones });
+    const now = performance.now() / 1000;
+    let layer = this.layers.get(mask);
+    if (!layer) {
+      layer = { controls: [], bones: mask ? new Set(this.sk.bones.flatMap((b, i) => ((b.masks[mask] ?? 0) > 0 ? [i] : []))) : null };
+      this.layers.set(mask, layer);
+    }
+    this.prune(layer, now);
+    let wait = 0;
+    if (replace) layer.controls = [];
+    else for (const c of layer.controls) { const end = iterationEnd(c, now); c.endAt = end; wait = Math.max(wait, end - now); }
+    layer.controls.push({ anim, start: now + Math.max(0, delay) + Math.max(0, wait), loops, speed: speed || 1, endAt: null });
     return true;
+  }
+
+  /** The action's Stop: EndAnimation (ENQUEUE_STOP: each control completes with its current iteration) or ClearAnimations. */
+  stop(mask: string, clear: boolean): void {
+    const layer = this.layers.get(mask);
+    if (!layer) return;
+    const now = performance.now() / 1000;
+    if (clear) layer.controls = [];
+    else for (const c of layer.controls) c.endAt = iterationEnd(c, now);
+  }
+
+  /** Controls completed (GrannyFreeControlIfComplete): dropped. */
+  private prune(layer: Layer, now: number): void {
+    layer.controls = layer.controls.filter((c) => c.endAt === null || c.endAt > now);
+  }
+
+  /** The control that poses the layer now: the newest started and not completed (a finished one of loops n holds its end). */
+  private active(layer: Layer, now: number): Control | null {
+    for (let i = layer.controls.length - 1; i >= 0; i--) {
+      const c = layer.controls[i]!;
+      if (c.start <= now && (c.endAt === null || c.endAt > now)) return c;
+    }
+    return null;
   }
 
   /**
@@ -108,13 +161,11 @@ export class MeshRig {
 
   /** When the layer's current cycle ends (now where it plays nothing or has ended; its first, before its delay). */
   cycleEnd(mask: string, now: number): number {
+    // (GetAnimationRemainingTime: the longest of the layer's controls, each to the end of its current iteration)
     const layer = this.layers.get(mask);
     if (!layer) return now;
-    const cycle = layer.anim.duration / layer.speed;
-    if (cycle <= 0) return now;
-    const elapsed = now - layer.start;
-    const end = layer.start + (elapsed < 0 ? 1 : Math.floor(elapsed / cycle) + 1) * cycle;
-    if (layer.loops > 0) return Math.min(end, layer.start + layer.loops * cycle) > now ? Math.min(end, layer.start + layer.loops * cycle) : now;
+    let end = now;
+    for (const c of layer.controls) end = Math.max(end, iterationEnd(c, now));
     return end;
   }
 
@@ -125,7 +176,11 @@ export class MeshRig {
     const world: THREE.Matrix4[] = [];
     const m = new THREE.Matrix4();
     // (the base layer first, then the masks' layers)
-    const layers = [...this.layers].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : 0)).map(([, l]) => l);
+    const layers = [...this.layers].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : 0)).flatMap(([, l]) => {
+      this.prune(l, now);
+      const c = this.active(l, now);
+      return c ? [{ bones: l.bones, anim: c.anim, start: c.start, loops: c.loops, speed: c.speed }] : [];
+    });
     this.sk.bones.forEach((bone, i) => {
       p.fromArray(bone.position); q.fromArray(bone.orientation).normalize(); s.set(bone.scaleShear[0] ?? 1, bone.scaleShear[4] ?? 1, bone.scaleShear[8] ?? 1);
       for (const layer of layers) {
@@ -167,11 +222,18 @@ const skinOf = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttrib
  * A play asked before the model's rig exists (its skeleton and LOD meshes come in after the model): kept on the model
  * and played when the rig is made (PlayLayerAnimationByName queues it while the resource is not prepared).
  */
-export function queueMeshAnimation(model: THREE.Object3D, animation: string, mask: string, loops: number, delay: number, speed: number): void {
+export function queueMeshAnimation(model: THREE.Object3D, animation: string, mask: string, loops: number, delay: number, speed: number, replace = true): void {
   const rig = model.userData.meshRig as MeshRig | undefined;
-  if (rig) { rig.play(animation, mask, loops, delay, speed); return; }
-  ((model.userData.meshRigQueue ??= []) as [string, string, number, number, number][]).push([animation, mask, loops, delay, speed]);
+  if (rig) { rig.play(animation, mask, loops, delay, speed, replace); return; }
+  ((model.userData.meshRigQueue ??= []) as QueuedRigCall[]).push({ kind: "play", animation, mask, loops, delay, speed, replace });
 }
+/** A Stop asked of the rig (kept in order with the plays until the rig is made). */
+export function queueMeshStop(model: THREE.Object3D, mask: string, clear: boolean): void {
+  const rig = model.userData.meshRig as MeshRig | undefined;
+  if (rig) { rig.stop(mask, clear); return; }
+  ((model.userData.meshRigQueue ??= []) as QueuedRigCall[]).push({ kind: "stop", mask, clear });
+}
+type QueuedRigCall = { kind: "play"; animation: string; mask: string; loops: number; delay: number; speed: number; replace: boolean } | { kind: "stop"; mask: string; clear: boolean };
 
 /**
  * The model's LOD meshes that match a skeleton mesh (by vertex count) and are not skinned yet made skinned on its rig
@@ -191,7 +253,10 @@ export function attachMeshRig(sk: HullSkeleton, model: THREE.Object3D): number {
   if (!rig) {
     rig = new MeshRig(sk);
     model.userData.meshRig = rig;
-    for (const [animation, mask, loops, delay, speed] of (model.userData.meshRigQueue ?? []) as [string, string, number, number, number][]) rig.play(animation, mask, loops, delay, speed);
+    for (const q of (model.userData.meshRigQueue ?? []) as QueuedRigCall[]) {
+      if (q.kind === "play") rig.play(q.animation, q.mask, q.loops, q.delay, q.speed, q.replace);
+      else rig.stop(q.mask, q.clear);
+    }
     delete model.userData.meshRigQueue;
   }
   const rigged = rig;
