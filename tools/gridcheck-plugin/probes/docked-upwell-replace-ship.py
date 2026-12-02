@@ -65,7 +65,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14455b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14456b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -90,6 +90,13 @@ def measure():
         if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900, ms=50):
             return {'fixtureError': 'No dock after the second docking'}
         blue.synchro.SleepWallclock(15000)
+        # the first fresh Rifter takes the small dock populate kept free; board it, then the next one has none empty
+        slash.SlashCmd('/ship Rifter')
+        blue.synchro.SleepWallclock(3000)
+        sinv0 = sm.GetService('invCache').GetInventoryFromId(sid)
+        first = safe(lambda: max(i.itemID for i in sinv0.List(const.flagHangar) if i.typeID == 587))
+        firstBoard = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(first)))
+        blue.synchro.SleepWallclock(15000)
         b = views.GetView('hangar').shipBehaviour
         before = {}
         for d in list(b.smallDocks or []):
@@ -109,7 +116,7 @@ def measure():
             if old is None:
                 pd = b.playerDock
                 prior = before.get(id(pd)) if pd is not None else None
-                if prior is not None and prior[1] is not None and prior[0] != newest:
+                if prior is not None and prior[1] is not None and prior[0] != newest and pd.dockedShipItemID == newest:
                     old = prior
             scene = b.hangarScene
             entry = dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, player=safe(lambda: b.playerDock.dockedShipItemID))
@@ -124,7 +131,7 @@ def measure():
                 entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
             samples.append(entry)
             blue.synchro.SleepWallclock(500)
-        return dict(filled=filled, docks=len(list(b.smallDocks or [])), newest=newest, activated=activated, samples=samples)
+        return dict(first=first, firstBoard=firstBoard, filled=filled, docks=len(list(b.smallDocks or [])), newest=newest, activated=activated, samples=samples)
     except Exception:
         import traceback
         return {'fixtureError': traceback.format_exc()}

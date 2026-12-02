@@ -194,6 +194,8 @@ export class HangarView {
   private dockedMotions: [THREE.Object3D, DockingMotion][] = [];
   /** A docked ship replaced in its dock by the boarded hull, dematerializing (for probes too). */
   private leaving: { model: THREE.Object3D; motion: DockingMotion; until: number }[] = [];
+  /** Whether the last board's replaced ship goes at once (PlaceShip's docking branch) rather than dematerializing. */
+  private displacedAtOnce = false;
   /** The item whose dock the last boarded hull took. */
   private displaced: number | null = null;
   /** The active ship's item, and each ship's dock in the loaded hangar (a Dock's dockedShipItemID), kept across boards. */
@@ -509,6 +511,9 @@ export class HangarView {
       return outOfView && !!a && !!b && a.cameraExit.distanceToSquared(b.cameraExit) > 1e6;
     })();
     const switchMaterialize = !first && !!flightFrom && !!hangar && !!dock && !this.dockKept && !switchDocking;
+    // (the docking branch takes the replaced ship and its multi-effect out of the scene at once - hangarScene.objects.remove;
+    // only the materializing one leaves it to dematerialize until _ReplaceShipInDock's cleanUp)
+    this.displacedAtOnce = switchDocking;
     if ((first || capitalFirst || switchDocking || switchMaterialize) && dock) {
       const placed = model;
       // (PlaceShip, which makes the docking multi-effect, comes before ConfigureVFXMultiEffect: applyVfx waits for it)
@@ -643,7 +648,7 @@ export class HangarView {
     const displaced = this.displaced;
     this.displaced = null;
     for (const [model, motion] of this.dockedMotions) {
-      if (displaced !== null && model.userData.dockedItemID === displaced && model.parent === this.docked) {
+      if (displaced !== null && !this.displacedAtOnce && model.userData.dockedItemID === displaced && model.parent === this.docked) {
         this.scene.attach(model);
         motion.dematerialize();
         this.leaving.push({ model, motion, until: performance.now() + 15000 });
