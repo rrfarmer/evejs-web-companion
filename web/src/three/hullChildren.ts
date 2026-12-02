@@ -2130,6 +2130,14 @@ export function effectCurveSet(object: THREE.Object3D, setName: string): Record<
   return out;
 }
 
+/** The controller runs' current states in a built object (each ticker's runs: ControllerRun.states), for probes. */
+export function controllerStatesOf(object: THREE.Object3D): ReturnType<typeof getStates> {
+  const out: ReturnType<typeof getStates> = [];
+  object.traverse((o) => { for (const run of controllerRunsOf.get(o) ?? []) out.push(...run.states); });
+  return out;
+}
+const getStates = (run: ControllerRun) => run.states;
+
 /** A curve's present value in an effect object's curve sets, by the set's name and its own (a Tr2DynamicBinding's source). */
 export function effectCurveValue(object: THREE.Object3D, setName: string, curveName: string): number | number[] | null {
   let out: number | number[] | null = null;

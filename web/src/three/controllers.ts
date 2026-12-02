@@ -333,6 +333,14 @@ export class ControllerRun {
   private eventSeq: number | null = null;
   private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean }[] = [];
 
+  /** Each machine's current state's name (a probe's read, as Tr2StateMachine.currentState), with its owner's name. */
+  get states(): { owner: string; controller: string; machine: string; state: string | null; vars: Record<string, number> }[] {
+    return this.data.machines.map((m, i) => ({
+      owner: this.owner.name, controller: this.data.name ?? "", machine: m.name ?? "",
+      state: m.states[this.machines[i]?.current ?? -1]?.name ?? null, vars: Object.fromEntries(this.vars),
+    }));
+  }
+
   constructor(data: SofController, owner: THREE.Object3D, host: ChildEffectHost, ownerId: number | null = null) {
     this.data = data;
     this.owner = owner;

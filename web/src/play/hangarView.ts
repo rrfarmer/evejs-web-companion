@@ -12,7 +12,7 @@ import type { ApiOptions } from "../app/api.ts";
 import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
-import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, type SofChildNode } from "../three/hullChildren.ts";
+import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, controllerStatesOf, type SofChildNode } from "../three/hullChildren.ts";
 import { playMovingWorldEvent } from "./uiAudio.ts";
 import { stepOverlays } from "../three/hullOverlay.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind } from "./hangarRegistry.ts";
@@ -404,6 +404,7 @@ export class HangarView {
       ? { dock: this.playerDock, eye: this.camera.position.clone(), at: this.controls.target.clone() } : null;
     this.flight = null;
     this.playerDock = dock && !this.capitalCamera ? dock : null;
+    if (hangar) this.markPlayerDock(hangar);
     this.playerDockItem = this.activeItemID;
     // a small or medium dock: the platform placement and display offsets, turned with the dock
     if (dock && !this.capitalCamera) capitalOffset.copy(dockShipOffset(model, hull, hangarGraphics?.modular?.dock === "medium" ? "medium" : "small"));
@@ -1066,13 +1067,28 @@ export class HangarView {
     this.bloom.render();
   }
 
+  /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
+  controllerStates(): ReturnType<typeof controllerStatesOf> { return this.hangar ? controllerStatesOf(this.hangar) : []; }
+
   /**
    * hangarView.updateHangarState: the docked structure's hangar view state (structureHangarViewMgr.GetMyHangarViewState,
    * StructureHangarViewState), kept and applied to the hangar model shown now and to any shown after.
    */
   setStructureState(state: HangarStructureState | null): void {
     this.structureState = state;
-    if (state && this.hangar) this.applyStructureState(this.hangar, state);
+    if (state && this.hangar) { this.applyStructureState(this.hangar, state); this.markPlayerDock(this.hangar); }
+  }
+  /**
+   * modularHangarBehaviours.PlaceShip: the player's dock's childObject SetControllerVariable('isActivePlayerDock', 1)
+   * and every other dock's 0 (the dock containers' DockObjectState activePlayerDock). A dock's own variables shadow
+   * the hangar's for its controllers, so the structure's state is set on each dock too.
+   */
+  private markPlayerDock(hangar: THREE.Object3D): void {
+    const docks = modularDocks(hangar);
+    for (const d of [...docks.small, ...docks.medium]) {
+      if (this.structureState) this.applyStructureState(d, this.structureState);
+      setControllerVariable(d, "isActivePlayerDock", d === this.playerDock ? 1 : 0);
+    }
   }
   /**
    * ModularHangarShipBehaviour.UpdateStructureState: the hangar model's controller variables (SetControllerVariable
