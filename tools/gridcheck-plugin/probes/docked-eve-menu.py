@@ -3,7 +3,8 @@ order - id, label, type, whether visible / available where the button data says 
 menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group's entry panel opened - PanelEntryGroup.ToggleNeocomPanel - to read its drawn
 entries' labels and icons, a group with none opened again after a longer wait; each group's button data children with
 whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon; the search field - its height, hint, focus, its parts' tree - the panel's geometry, and the rows PanelEveMenu.OnSearchEdit
-lists for a few filters), then the panel shut (ToggleEveMenu)."""
+lists for a few filters; every CloseAllPanels, ClosePanel, OnGlobalMouseDown and PanelEveMenu.Close call recorded from ShowEveMenu on,
+the mouse downs and OnNeocomButtonsRecreated - the new Neocom's UpdateButtons - held from closing the panel while it is read), then the panel shut (ToggleEveMenu)."""
 import blue
 
 def safe(fn):
@@ -65,6 +66,52 @@ def measure():
         neocom.CreateNeocom()
         created = True
         blue.synchro.SleepWallclock(2000)
+    import traceback
+    from eve.client.script.ui.shared.neocom.neocom import neocomPanels
+    closes = []
+    t0 = [blue.os.GetWallclockTime()]
+    def stamp():
+        return (blue.os.GetWallclockTime() - t0[0]) / 10000
+    def tb():
+        return [l.strip()[:140] for l in traceback.format_stack()[-7:-1]]
+    origCloseAll = neocom.CloseAllPanels
+    origClosePanel = neocom.ClosePanel
+    origMouseDown = neocom.OnGlobalMouseDown
+    origMenuClose = neocomPanels.PanelEveMenu.Close
+    def closeAll(*a, **k):
+        closes.append(dict(fn='CloseAllPanels', ms=stamp(), stack=tb()))
+        return origCloseAll(*a, **k)
+    def closePanel(*a, **k):
+        closes.append(dict(fn='ClosePanel', ms=stamp(), stack=tb()))
+        return origClosePanel(*a, **k)
+    def mouseDown(cont, *a, **k):
+        closes.append(dict(fn='OnGlobalMouseDown', ms=stamp(), cont=safe(lambda: '%s %s' % (type(cont).__name__, text(cont.name)))))
+        return HOLD[0] or origMouseDown(cont, *a, **k)
+    def menuClose(self, *a, **k):
+        closes.append(dict(fn='PanelEveMenu.Close', ms=stamp(), stack=tb()))
+        return origMenuClose(self, *a, **k)
+    origRecreated = neocom.OnNeocomButtonsRecreated
+    def recreated(*a, **k):
+        closes.append(dict(fn='OnNeocomButtonsRecreated', ms=stamp(), held=HOLD[0]))
+        if not HOLD[0]:
+            return origRecreated(*a, **k)
+    HOLD = [True]
+    neocom.OnNeocomButtonsRecreated = recreated
+    neocom.CloseAllPanels = closeAll
+    neocom.ClosePanel = closePanel
+    neocom.OnGlobalMouseDown = mouseDown
+    neocomPanels.PanelEveMenu.Close = menuClose
+    try:
+        return measure_open(neocom, created, closes, stamp, HOLD)
+    finally:
+        neocom.CloseAllPanels = origCloseAll
+        neocom.ClosePanel = origClosePanel
+        neocom.OnGlobalMouseDown = origMouseDown
+        neocomPanels.PanelEveMenu.Close = origMenuClose
+        neocom.OnNeocomButtonsRecreated = origRecreated
+
+def measure_open(neocom, created, closes, stamp, HOLD):
+    t_show = stamp()
     panel = neocom.ShowEveMenu()
     blue.synchro.SleepWallclock(1500)
     waited = 1500
@@ -94,7 +141,7 @@ def measure():
         return node
     geometry = dict(panel=safe(lambda: list(panel.GetAbsolute())), clip=safe(lambda: panel.clipChildren), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]),
                     neocom=safe(lambda: list(neocom.neocomContainer.GetAbsolute())), main=safe(lambda: list(panel.main.GetAbsolute())),
-                    mainContentHeight=safe(lambda: sum(c.height for c in panel.main.children)), field=tree(getattr(panel, 'search_edit', None)))
+                    mainContentHeight=safe(lambda: sum(c.height for c in panel.main.children)), width=safe(lambda: panel.width), left=safe(lambda: panel.left), top=safe(lambda: panel.top), height=safe(lambda: panel.height), requiredWidths=safe(lambda: [[text(getattr(getattr(c, 'label', None), 'text', None)), c.GetRequiredWidth()] for c in panel.main.children if hasattr(c, 'GetRequiredWidth')]), firstEntry=safe(lambda: list(panel.main.children[0].GetAbsolute())), fieldAbs=safe(lambda: list(panel.search_edit.GetAbsolute())), field=tree(getattr(panel, 'search_edit', None)))
     drawn = []
     for e in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         lbl = getattr(e, 'label', None)
@@ -152,6 +199,6 @@ def measure():
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, geometry=geometry, states=states, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)

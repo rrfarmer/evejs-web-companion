@@ -182,15 +182,16 @@ button { font: inherit; color: inherit; }
 .nc-buttons { display: flex; flex-direction: column; }
 .eve-menu, .eve-menu-sub { position: fixed; left: 48px; top: 0; z-index: 1000; width: 240px; background: rgba(12, 14, 16, 0.96);
   border-right: 1px solid rgba(255, 255, 255, 0.08); padding: 4px 0 0 8px; box-sizing: border-box; }
-.eve-menu { overflow: hidden; } /* PanelEveMenu: default_clipChildren True, the desktop height (SetPanelHeight) - it clips, no scroll */
+.eve-menu { overflow: hidden; width: 220px; } /* PanelEveMenu: default_clipChildren True, the desktop height (SetPanelHeight) - it clips, no scroll */
 /* PanelEveMenu.main: the footer commands follow the groups directly; BTNTYPE_SPACER is a 30 px TOTOP container (after Omega Subscription). */
 .eve-menu-spacer { height: 30px; }
 /* NeoComeSearchField: TOTOP in the panel's searchContainer (no padding), 48 high; main and function_container sit 8 in, 4 below it */
 /* InputUnderlay: a Frame in white 0.05, a Fill 1 px in in black 0.1; the text and hint 8 px in (_textClipper padding 8, 0, 8, 0),
-   the text in TextColor.NORMAL (white 0.75), the hint in TextColor.SECONDARY (white 0.5) */
+   the text in TextColor.NORMAL (white 0.75); the hint natively at white 0.3. The panel is 220 wide (SetPanelWidth: at least 220,
+   the widest entry needing 213) at the Neocom's right, the desktop's height; its entries 8 in, 212 wide, from 52 */
 .eve-menu-search { display: block; box-sizing: border-box; width: calc(100% + 8px); max-width: none; height: 48px; margin: -4px 0 4px -8px; padding: 0 8px;
   background: rgba(0, 0, 0, 0.1) padding-box; border: 1px solid rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.75); font: inherit; outline: none; }
-.eve-menu-search::placeholder { color: rgba(255, 255, 255, 0.5); }
+.eve-menu-search::placeholder { color: rgba(255, 255, 255, 0.3); } /* natively the hint label draws at opacity 0.3 (native-eve-menu-14553b) */
 .eve-menu-main[hidden], .eve-menu-functions[hidden] { display: none; }
 .eve-menu-entry.selected { background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; color: #fff; }
 .eve-menu-sub { padding: 0; }
