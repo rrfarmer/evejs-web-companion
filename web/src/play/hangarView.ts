@@ -13,7 +13,7 @@ import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, controllerStatesOf, type SofChildNode } from "../three/hullChildren.ts";
-import { graphicSkeleton, rigWhenLoaded } from "../three/meshRig.ts";
+import { graphicSkeleton, rigWhenLoaded, typeSkeleton } from "../three/meshRig.ts";
 import { playMovingWorldEvent } from "./uiAudio.ts";
 import { stepOverlays } from "../three/hullOverlay.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind, hangarActivityThresholds } from "./hangarRegistry.ts";
@@ -513,6 +513,8 @@ export class HangarView {
     this.camera.near = Math.max(0.5, radius / 50);
     this.camera.far = hangar ? 1e5 : radius * 400;
     this.ship = { model, customSkin, restY: model.position.y, lookY: look.y, radius: sphere.radius, since: performance.now() };
+    // (an animated hull - the Rifter's rotors, NormalLoop: its shipStandard / shipLoop controllers' mesh animations)
+    void rigWhenLoaded(typeSkeleton(typeID), model);
     this.shipEmblems.setModel(model);
     void this.applyVfx(model, sphere.radius);
     // its damage (LoadShipModel's SetShipDamage)
@@ -734,6 +736,7 @@ export class HangarView {
     await Promise.all(placed.map(async ({ ship, dock }) => {
       const model = await typeModel(ship.typeID).catch(() => null);
       if (!model || run !== this.dockedRun) return;
+      void rigWhenLoaded(typeSkeleton(ship.typeID), model);
       setThrust(model, 0);
       if (this.dirt !== null) setDirtLevel(model, this.dirt);
       const lod = model.getObjectByProperty("type", "LOD") as THREE.LOD | undefined;

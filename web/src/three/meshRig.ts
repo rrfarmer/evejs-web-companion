@@ -36,6 +36,10 @@ function skeletonAt(infoUrl: string): Promise<HullSkeleton | null> {
 export function hullSkeleton(dna: string): Promise<HullSkeleton | null> {
   return skeletonAt(`/client-assets/dna/${encodeURIComponent(dna)}`);
 }
+/** A type's hull skeleton (a ship's: /client-assets/type - 221 ship gr2s animate, NormalLoop and the like), or null. */
+export function typeSkeleton(typeID: number): Promise<HullSkeleton | null> {
+  return skeletonAt(`/client-assets/type/${typeID}`);
+}
 /** A SOF graphic's skeleton (a station hangar's: /client-assets/graphic), or null. */
 export function graphicSkeleton(graphicID: number): Promise<HullSkeleton | null> {
   return skeletonAt(`/client-assets/graphic/${graphicID}`);

@@ -1527,7 +1527,10 @@ async function main() {
     const materialSet = stockDefaults[tg.graphicID];
     const faction = materialSet?.sofFactionName || tg.faction;
     const sofFile = await extractSof(rf, gr2, tg.hull, faction, outRoot, tg.race, { materialSet });
-    console.log(`type ${typeID}: ${tg.hull} as ${faction}${sofFile ? " -> " + path.relative(outRoot, sofFile) : " (no SOF hull)"}`);
+    // (an animated hull - 221 ship gr2s: NormalLoop, the warp and siege states - its skeleton beside its model, which
+    // the type answer names where it exists)
+    const skeleton = await extractHullSkeleton(rf, gr2, outRoot);
+    console.log(`type ${typeID}: ${tg.hull} as ${faction}${sofFile ? " -> " + path.relative(outRoot, sofFile) : " (no SOF hull)"}${skeleton ? ", skeleton" : ""}`);
   }
   if (args.typeSkins.length) {
     if (!sde) throw new Error("--type-skin needs the matching client export (--sde or a configured export folder)");

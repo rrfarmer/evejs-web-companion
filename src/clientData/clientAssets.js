@@ -146,6 +146,8 @@ async function modelResponse(dir, info, args, ensure, canExtract, queueColors, r
     textures: mesh.textures,
     ...(albedoVariants.length ? { albedoVariants } : {}),
     lods: mesh.lods.length,
+    // (an animated hull's skeleton beside its model: extract.mjs extractHullSkeleton)
+    ...(fileExists(path.join(dir, stem + ".skeleton.json")) ? { skeleton: `/client-assets/${stem}.skeleton.json` } : {}),
   };
 }
 
