@@ -67,11 +67,12 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexMediumDock14422'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexMediumDock14433'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
         sid = long(match.group(0))
+        slash.SlashCmd('/upwell state %d shield_vulnerable' % sid)
         slash.SlashCmd('/tr me %d' % sid)
         if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900, ms=50):
             return {'fixtureError': 'No medium dock', 'boarded': boarded}
@@ -100,6 +101,10 @@ def measure():
                                 cam=safe(lambda: dict(eye=vec(cam.eyePosition), at=vec(cam.atPosition))),
                                 shipPos=safe(lambda: vec(ship.worldPosition)),
                                 upkeep=safe(lambda: curve_value(fx, 'upkeepState_cs', 'MF_upkeepCurve')),
+                                dockVars=safe(lambda: dict((k, v) for k, v in variables(b.playerDock.childObject).items() if k.split('.')[-1] in ('isDocked', 'docked', 'isActivePlayerDock', 'shipIsFlying'))),
+                                fxVars2=safe(lambda: dict((k, v) for k, v in variables(fx).items() if k.split('.')[-1] in ('isDocked', 'docked', 'isActivePlayerDock'))),
+                                fxStates=safe(lambda: [(str(c.name), str(m.name), str(getattr(m.currentState, 'name', None))) for c in fx.controllers for m in c.stateMachines if str(m.name) in ('docking', 'activePlayerDock', 'arrowArrival', 'armHolo')]),
+                                meshStates=safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in b.playerDock.childObject.controllers for m in c.stateMachines if str(m.name) in ('docking', 'doors', 'hatch', 'charging')]),
                                 exit=safe(lambda: vec(me.curveSets.FindByName('docking_cs').curves.FindByName('exit_point').value)),
                                 T=safe(lambda: vec(me.curveSets.FindByName('docking_cs').curves.FindByName('Ship_Translate_dynamic').currentValue)),
                                 XYZ=safe(lambda: dict((k, dict(cur=vec(i.currentValue), i1=vec(i.input1), i2=vec(i.input2), i3=vec(i.input3), i4=vec(i.input4))) for k in ('X', 'Y', 'Z') for i in [me.curveSets.FindByName('docking_cs').curves.FindByName('Ship_Translate_dynamic').inputs.FindByName(k)])),

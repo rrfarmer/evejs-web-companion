@@ -375,16 +375,23 @@ export class HangarView {
     // in the hangar the engines are at rest
     setThrust(model, 0);
     const dynamicCamera = gfx().dynamicCameraMovement;
+    // (a hangar loaded now: the player's dock chosen and marked before its first frame - the docks' DockObjectState
+    // activePlayerDock starts in On where isActivePlayerDock is 1 already, as natively, not through wait2's 5.6 s)
+    let chosenDock: THREE.Object3D | undefined;
     if (loadHangar && this.loadedHangar !== hangarKey) {
       if (hangar) setControllerVariable(hangar, "Docking_State", dynamicCamera ? HANGAR_DOCKING_STATE : HANGAR_DOCKED_STATE);
       this.loadedHangar = hangar ? hangarKey : null;
+      if (hangar && hangarGraphics?.modular) {
+        chosenDock = this.activeDock(hangar, hangarGraphics.modular.dock);
+        if (hangarGraphics.modular.dock !== "capital" && chosenDock) { this.playerDock = chosenDock; this.markPlayerDock(hangar); }
+      }
       this.setHangar(hangar);
       await this.setScene(hangar ? scene : null);
       if (retired()) return;
     }
     // DefaultHangarShipBehaviour.PlaceShip: turned half round about y, its bounding box's bottom on the hangar's anchor
     // point (SHIP_FLOATING_HEIGHT up where the hangar has none), moved by half its bounding sphere's centre.
-    const dock = hangar && hangarGraphics?.modular ? this.activeDock(hangar, hangarGraphics.modular.dock) : undefined;
+    const dock = chosenDock ?? (hangar && hangarGraphics?.modular ? this.activeDock(hangar, hangarGraphics.modular.dock) : undefined);
     this.capitalCamera = hangarGraphics?.modular?.dock === "capital";
     const lod = model.getObjectByProperty("type", "LOD") as THREE.LOD | undefined;
     const hull = lod?.levels[0]?.object ?? model;
