@@ -132,6 +132,8 @@ export const NEOCOM_DEFAULT: readonly NeocomButton[] = [
  * structure browser, calculator, pointer window.
  */
 export interface EveMenuGroup { label: string; icon: string; items: readonly { id: string | null; label: string; icon: string }[] }
+/** The EVE menu group's btnData id (neocomRawData: groupActivities, groupFinance ... groupParagonServices, groupUtilities). */
+export const eveMenuGroupID = (g: EveMenuGroup): string => `group${g.label.replace(/\s+/g, "")}`;
 export const EVE_MENU: readonly EveMenuGroup[] = [
   { label: "Activities", icon: icon("directoryActivities"), items: [
     { id: "jobboard", label: "Opportunities", icon: icon("opportunities") },
@@ -293,7 +295,7 @@ export function neocomSideOffset(): { left: number; right: number } {
 /** settings.char.ui 'neocomButtonRawData': the Neocom's main buttons in order (null: the default list). */
 const BUTTONS_KEY = "evejs.play.neocomButtons";
 /** BtnDataNodeGroup (AddNewGroup): a folder of buttons on the Neocom - btnID 'group_<label>', its label, its abbreviation. */
-export interface NeocomGroup { group: string; label: string; abbrev: string; ids: string[] }
+export interface NeocomGroup { group: string; label: string; abbrev: string; ids: string[]; icon?: string }
 export type NeocomEntry = string | NeocomGroup;
 const isGroup = (e: NeocomEntry): e is NeocomGroup => typeof e !== "string";
 const entryKey = (e: NeocomEntry): string => (isGroup(e) ? e.group : e);
@@ -309,7 +311,7 @@ function keptButtons(): NeocomEntry[] | null {
       if (typeof x === "string") return [x];
       const g = x as Partial<NeocomGroup> | null;
       return g && typeof g.group === "string" && typeof g.label === "string" && Array.isArray(g.ids)
-        ? [{ group: g.group, label: g.label, abbrev: typeof g.abbrev === "string" ? g.abbrev : "", ids: g.ids.filter((i): i is string => typeof i === "string") }] : [];
+        ? [{ group: g.group, label: g.label, abbrev: typeof g.abbrev === "string" ? g.abbrev : "", ids: g.ids.filter((i): i is string => typeof i === "string"), ...(typeof g.icon === "string" ? { icon: g.icon } : {}) }] : [];
     });
   } catch { return null; }
 }
@@ -802,6 +804,18 @@ export class Neocom {
     // the Neocom's main buttons: the kept list, else the default one (set up with the buttons below)
     const currentButtons = (): NeocomEntry[] => keptButtons() ?? NEOCOM_DEFAULT.map((b) => b.id);
     let renderButtons: () => void = () => {};
+    // an EVE menu group pinned: a Neocom group with its id, label and icon and its commands (the job board where it is on);
+    // dropped (OnBtnDataDropped) without those the Neocom already has; one already there replaced
+    const pinGroup = (gid: string, at: number | null, dedupe: boolean) => {
+      const g = EVE_MENU.find((x) => eveMenuGroupID(x) === gid);
+      if (!g) return;
+      const list = currentButtons().filter((e) => entryKey(e) !== gid);
+      const have = new Set(list.flatMap((e) => (isGroup(e) ? e.ids : [e])));
+      const ids = g.items.flatMap((i) => (i.id && !(i.id === "jobboard" && jobBoardMode === "disabled") && !(i.id === "journal" && jobBoardMode !== "without-missions") && !(dedupe && have.has(i.id)) ? [i.id] : []));
+      list.splice(at === null ? list.length : Math.min(at, list.length), 0, { group: gid, label: g.label, abbrev: "", ids, icon: g.icon });
+      keepButtons(list);
+      renderButtons();
+    };
     // NeocomContainer.AutoHideThread: every 50 ms, the bar under the mouse, a Neocom panel open or a context menu up keeps
     // it; a second without any of them hides it (HideNeocom: left to 3 - width over 0.7 s, 3 px left showing); the mouse on
     // that strip (OnResizeLineMouseEnter) or the EVE menu opening unhides it (UnhideNeocom: back over 0.2 s, the thread again)
@@ -859,7 +873,9 @@ export class Neocom {
       }
       // AddButtonToRoot(btnData, -1): the command to the end of the Neocom's buttons (one already there moved), the EVE
       // menu keeping its entry
-      if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", run: id ? () => {
+      // a group row: AddButtonToRoot(its btnData) - the EVE menu group to the end of the Neocom as a group of its commands
+      if (kind === "group" && id) entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", run: () => pinGroup(id, null, false) });
+      else if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", run: id ? () => {
         const ids = withoutID(currentButtons(), id);
         keepButtons([...ids, id]);
         renderButtons();
@@ -949,7 +965,7 @@ export class Neocom {
       });
       // a command dragged from the EVE menu onto the bar (NeocomContainer.OnDragEnter / OnDropData -> OnBtnDataDropped:
       // AddButtonToRoot at the index of the button under it, or last), the drop line shown meanwhile
-      if (kind !== "group" && id && id !== "newEdenStore") row.addEventListener("mousedown", (down) => {
+      if (id && id !== "newEdenStore") row.addEventListener("mousedown", (down) => {
         if (down.button !== 0) return;
         const move = (e: MouseEvent) => showDropLine(dropIndexAt(e.clientX, e.clientY));
         const up = (e: MouseEvent) => {
@@ -958,10 +974,12 @@ export class Neocom {
           const at = dropIndexAt(e.clientX, e.clientY);
           showDropLine(null);
           if (at === null) return;
+          close();
+          // OnBtnDataDropped: a group dropped comes without the commands the Neocom has already
+          if (kind === "group") { pinGroup(id, at, true); return; }
           const ids = withoutID(currentButtons(), id);
           ids.splice(Math.min(at, ids.length), 0, id);
           keepButtons(ids);
-          close();
           renderButtons();
         };
         document.addEventListener("mousemove", move, true);
@@ -1026,7 +1044,10 @@ export class Neocom {
     });
     for (const g of EVE_MENU) {
       const el = entry(g.label, g.icon, true);
-      wireRowMenu(el, "group", null);
+      const gid = eveMenuGroupID(g);
+      el.dataset.ncRow = gid;
+      tintIcon(el, gid);
+      wireRowMenu(el, "group", gid);
       this.menuEntries.push({ el, ids: g.items.flatMap((i) => (i.id ? [i.id] : [])), sub: false });
       const show = () => {
         sub.replaceChildren();
@@ -1406,7 +1427,8 @@ export class Neocom {
       el.className = "nc-btn nc-group";
       el.setAttribute("aria-label", g.label);
       el.title = g.label;
-      el.innerHTML = `<img src="${clientTexture("res:/ui/Texture/WindowIcons/folder.png")}" alt=""><span class="nc-group-abbrev"></span>`;
+      el.innerHTML = `<img src="${g.icon ?? clientTexture("res:/ui/Texture/WindowIcons/folder.png")}" alt=""><span class="nc-group-abbrev"></span>`;
+      tintIcon(el, g.group);
       el.querySelector("span")!.textContent = g.abbrev;
       el.addEventListener("click", (e) => {
         e.stopPropagation();
