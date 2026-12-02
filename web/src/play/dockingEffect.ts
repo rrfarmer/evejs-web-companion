@@ -15,7 +15,7 @@
 // light rig's upkeep brightness); the dock's controller variables and the external DockPrimaryColor are not. The exit_point constant is the dock's own exit
 // point (_ReplaceShipInDock sets it to dock.relativeMEExitPoint), not the template's.
 import * as THREE from "three";
-import { effectCurve, effectCurveSet, effectCurveValue, effectObject, effectSetTime, type SofChildNode } from "../three/hullChildren.ts";
+import { controllerStatesOf, effectCurve, effectCurveSet, effectCurveValue, effectObject, effectSetTime, type SofChildNode } from "../three/hullChildren.ts";
 import { setControllerVariable } from "../three/hullModel.ts";
 
 export const DOCKING_EFFECT_GID = 25244;
@@ -222,6 +222,9 @@ export class DockingMotion {
 
   /** A curve's present value in the effect, by its set and name (a probe reads the hover terms with it). */
   curveValue(set: string, curve: string): number | number[] | null { return effectCurveValue(this.effect, set, curve); }
+
+  /** The effect's controller runs' states (a probe reads its docker / materializer machines with it). */
+  controllerStates(): ReturnType<typeof controllerStatesOf> { return controllerStatesOf(this.effect); }
 
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
   setTime(set = "docking_cs"): number | null { return effectSetTime(this.effect, set); }

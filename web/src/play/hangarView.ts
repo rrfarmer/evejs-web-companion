@@ -1097,6 +1097,8 @@ export class HangarView {
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
   controllerStates(): ReturnType<typeof controllerStatesOf> { return this.hangar ? controllerStatesOf(this.hangar) : []; }
+  /** Each docked ship's own docking multi-effect's controller runs' states (for probes). */
+  dockedEffectStates(): ReturnType<typeof controllerStatesOf>[] { return this.dockedMotions.map((m) => m.controllerStates()); }
   /** The shown ship's and each docked ship's controller runs' states, by the ship's item ID (for probes). */
   shipControllerStates(): { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] {
     const out: { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] = [];
