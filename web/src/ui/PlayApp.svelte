@@ -2364,6 +2364,8 @@
     auraGuidance: { w: 400, h: 500 },
     fittingManagement: { w: 620, h: 600 },
     calculator: { w: 327, h: 340 },
+    // the compare tool (compare.TypeCompare 600 x 500) and the route window (autopilotSettings.AutopilotSettings 600 x 450)
+    compare: { w: 600, h: 500 }, routeWindow: { w: 600, h: 450 },
     pointerWindow: { w: 500, h: 500 },
     marketOrders: { w: 600, h: 500 },
     channels: { w: 440, h: 560 },
