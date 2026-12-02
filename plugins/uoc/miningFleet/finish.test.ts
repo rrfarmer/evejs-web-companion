@@ -516,7 +516,7 @@ function fixture(
     };
   }
   const iceSite: any = {
-    scannerKey: 5400003000000,
+    scannerKey: 5100003000000,
     instanceID: 89,
     label: "ice",
     archetypeID: 28,
@@ -527,7 +527,7 @@ function fixture(
       kind: "ICE",
       systemID: 300,
       name: "ice",
-      siteID: 5400003000000,
+      siteID: 5100003000000,
       instanceID: 89,
       position: { x: 1, y: 2, z: 3 },
     },
@@ -636,7 +636,7 @@ function fixture(
     holds = new Set([1, 2]),
     stops = new Map<string, () => void>(),
     released: number[] = [];
-  let attachments = 0;
+  let attachments = 0, emptyIceScan = false;
   const deps: FleetFinishDependencies = {
     document: store,
     operationStore,
@@ -661,7 +661,10 @@ function fixture(
           flying: {
             sessionGeneration: () => 1,
             isSessionClosing: () => false,
-            bridgeAsk: async () => ({
+            bridgeAsk: async (service: string, method: string) => {
+              if (service === "scanMgr" && method === "GetFullState" && emptyIceScan)
+                return Array.from({ length: 4 }, () => ({ type: "dict", entries: [] }));
+              return {
               type: "object",
               name: "util.KeyVal",
               args: {
@@ -686,7 +689,8 @@ function fixture(
                   ["wallclockTime", { type: "long", value: "134385165369240001" }],
                 ],
               },
-            }),
+              };
+            },
           },
         },
       } as any;
@@ -865,6 +869,7 @@ function fixture(
         ({ runID, containerID }) => operationStore("op", runID).readDelivery(containerID)?.receipt,
       ),
     original,
+    emptyIceScan() { emptyIceScan = true; },
     run,
     actor,
     reports,
@@ -1547,6 +1552,21 @@ test("FINISH restores exact saved auto ICE site and reconciles original positive
   assert.deepEqual(c.lastCycle.originalLock, original.originalLock);
   assert.equal(c.lastCycle.gain, 5);
   assert.deepEqual(x.deposits, [1]);
+});
+test("docked FINISH settles a zero-yield ICE cycle when the exact generated site has vanished", async () => {
+  const x = fixture(false, true);
+  pendingIce(x, 1);
+  x.holds.delete(1);
+  x.emptyIceScan();
+  await x.run.start(x.actor(1, { priorTerminal: true }));
+  const r = await outcome(x.reports, 1);
+  assert.equal(r.status, "stopped", r.why);
+  const c = x.store("cycle:1").read() as any;
+  assert.equal(c.closed, true);
+  assert.equal(c.pending, null);
+  assert.equal(c.lastCycle.gain, 0);
+  assert.equal(c.lastCycle.iceTiming.gain, 0);
+  assert.deepEqual(x.deposits, []);
 });
 test("auto ICE recovery rejects competing current owner, tampered site, gain, target and incomplete timing without deposit", async () => {
   for (const mode of ["owner", "site", "gain", "target", "time"]) {

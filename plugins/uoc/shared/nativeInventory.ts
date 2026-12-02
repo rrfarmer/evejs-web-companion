@@ -63,12 +63,20 @@ export async function readNativeShipHolds(
   characterID: number,
   shipID: number,
   flags: readonly number[] = [5, 134, 135, 181, 182],
+  invalidate: "required" | "if-supported" = "required",
 ): Promise<readonly NativeInventoryRow[]> {
   if (!positive(characterID) || !positive(shipID)) throw Error("Invalid held pilot or ship.");
   const rows: NativeInventoryRow[] = [];
   const ids = new Set<number>();
   current();
-  await session.flow.flying.bridgeDo("invCache", "InvalidateLocationCache", [shipID]);
+  try {
+    await session.flow.flying.bridgeDo("invCache", "InvalidateLocationCache", [shipID]);
+  } catch (error) {
+    const refusal = error as { code?: string; status?: number } | null;
+    // Only this client-local call is optional. Gateway's List goes directly to the server.
+    if (invalidate !== "if-supported" || refusal?.code !== "CALL_NOT_ALLOWED" || refusal.status !== 403)
+      throw error;
+  }
   current();
   for (const flag of flags) {
     current();

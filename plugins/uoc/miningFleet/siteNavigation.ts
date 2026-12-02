@@ -2,9 +2,9 @@ import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import type { PilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import { readMiningReadiness } from "./nativeBelt.ts";
 import { targetKey, type Claim, type SynchronousStore } from "./targetBoard.ts";
-import { selectNativeSite, type NativeSite, type SiteTarget } from "./siteDiscovery.ts";
+import { claimedSiteRocks, missingGeneratedIceSite, selectNativeSite, type NativeSite, type SiteTarget } from "./siteDiscovery.ts";
 import { sameSiteClassification, validSavedSiteClassification } from "./siteSelection.ts";
-import { FleetObservationUnavailable, fleetReadFailed } from "./stopSignal.ts";
+import { FleetIceSiteDepleted, FleetObservationUnavailable, fleetReadFailed } from "./stopSignal.ts";
 type Scope = Pick<PluginRunContext, "characterID" | "baseUrl" | "fetch">;
 type Authority = { state: string; target: SiteTarget; claim: Claim | null };
 type Position = { x: number; y: number; z: number };
@@ -53,6 +53,7 @@ export function createSiteNavigation(
     allowDraining?: boolean;
     authority: () => Authority | null;
     readSites: () => Promise<NativeSite[]>;
+    allowExhaustedIce?: boolean;
     current: () => void;
     movementAdmission?: () => Promise<void>;
     document: SynchronousStore;
@@ -64,7 +65,8 @@ export function createSiteNavigation(
 ) {
   const { site, claim, current, document } = config,
     now = config.now ?? Date.now,
-    wait = config.wait ?? delay;
+    wait = config.wait ?? delay,
+    timeout = config.timeoutMs ?? 180000;
   const guard = () => {
     current();
     if (session.store.station.get().online?.characterID !== run.characterID)
@@ -164,6 +166,8 @@ export function createSiteNavigation(
     verifyAuthority();
     const sites = await config.readSites().catch(fleetReadFailed);
     verifyAuthority();
+    if (config.allowExhaustedIce && missingGeneratedIceSite(site, sites))
+      return { sites, missing: true };
     const fresh = selectNativeSite(sites, site.target.kind, site.scannerKey);
     if (!equalSite(fresh, site)) throw Error("Selected site was replaced or changed.");
     if (
@@ -172,7 +176,7 @@ export function createSiteNavigation(
       now() - fresh.observedAt > 15000
     )
       throw Error("Scanner observation is stale.");
-    return fresh;
+    return { sites, missing: false };
   };
   const physical = async () => {
     verifyAuthority();
@@ -186,13 +190,33 @@ export function createSiteNavigation(
       stopped: x.space.ship?.mode?.toUpperCase() === "STOP",
       arrived: x.ready && metres < 150000,
       metres,
+      space: x.space,
       evidence: { sampledAtMs: x.space.sampledAtMs!, position: structuredClone(ship.position) },
     };
   };
   async function observeArrival() {
     await verifySite();
     const position = await physical();
-    await verifySite();
+    const scanned = await verifySite();
+    if (scanned.missing) {
+      if (!position.ready) return false;
+      if (!position.arrived) {
+        const pending = state.pending;
+        if (pending && (
+          !position.stopped ||
+          position.evidence.sampledAtMs <= pending.before.sampledAtMs ||
+          now() - pending.issuedAt < timeout
+        )) return false;
+        throw new FleetIceSiteDepleted(claim);
+      }
+      if (state.pending && position.evidence.sampledAtMs <= state.pending.before.sampledAtMs)
+        return false;
+      try {
+        claimedSiteRocks(position.space, site, scanned.sites, config.shipID, run.characterID, true);
+      } catch (error) {
+        throw new FleetObservationUnavailable("Checking the empty ice grid.", { cause: error });
+      }
+    }
     if (!position.arrived) return false;
     if (state.pending) {
       if (position.evidence.sampledAtMs <= state.pending.before.sampledAtMs) return false;
@@ -215,11 +239,11 @@ export function createSiteNavigation(
         ],
       });
     }
+    if (scanned.missing) throw new FleetIceSiteDepleted(claim);
     return true;
   }
   async function performNavigation() {
     if (await observeArrival()) return;
-    const timeout = config.timeoutMs ?? 180000;
     let needsRoute = !state.pending;
     if (state.pending) {
       const previous = state.pending;
@@ -236,18 +260,21 @@ export function createSiteNavigation(
     if (needsRoute) {
       const before = await physical();
       if (before.arrived) {
-        await verifySite();
+        if ((await verifySite()).missing)
+          throw new FleetObservationUnavailable("Rechecking the vanished ice site after movement.");
         if (state.pending && !(await observeArrival()))
           throw new FleetObservationUnavailable("Waiting for a fresh arrival observation.");
         return;
       }
       if (!before.ready) throw new FleetObservationUnavailable("Ship warp or session transition is unresolved.");
-      await verifySite();
+      if ((await verifySite()).missing)
+        throw new FleetObservationUnavailable("Rechecking the vanished ice site before departure.");
       verifyAuthority();
       await config.movementAdmission?.();
       verifyAuthority();
       const admitted = await physical();
-      await verifySite();
+      if ((await verifySite()).missing)
+        throw new FleetObservationUnavailable("Rechecking the vanished ice site before warp.");
       verifyAuthority();
       if (admitted.arrived) {
         if (state.pending && !(await observeArrival()))
@@ -269,7 +296,15 @@ export function createSiteNavigation(
         await session.flow.warpToProbeResult(site.label, 0);
       } catch (error) {
         guard();
-        if ((error as { code?: unknown } | null)?.code === "CALL_REFUSED") throw error;
+        if ((error as { code?: unknown } | null)?.code === "CALL_REFUSED") {
+          if (config.allowExhaustedIce && site.target.kind === "ICE" &&
+            (await verifySite()).missing) {
+            save({ ...state, pending: null });
+            if (await observeArrival()) return;
+            throw new FleetObservationUnavailable("Rechecking flight after the vanished site's warp was refused.");
+          }
+          throw error;
+        }
         // Keep the pending warp. The next pass first observes this ship at this exact site.
         throw new FleetObservationUnavailable("Checking site warp after: " + String(error), { cause: error });
       }
@@ -298,5 +333,13 @@ export function createSiteNavigation(
       .catch(() => {});
     return task;
   }
-  return { navigate, observeArrival, snapshot: () => structuredClone(state) };
+  return {
+    navigate,
+    observeArrival,
+    async checkBeforeUndock() {
+      if (config.allowExhaustedIce && site.target.kind === "ICE" && (await verifySite()).missing)
+        throw new FleetIceSiteDepleted(claim);
+    },
+    snapshot: () => structuredClone(state),
+  };
 }

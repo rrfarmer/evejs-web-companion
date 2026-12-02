@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSiteNavigation } from "./siteNavigation.ts";
 import { targetKey } from "./targetBoard.ts";
+import { FleetIceSiteDepleted } from "./stopSignal.ts";
 const site: any = {
   scannerKey: 1234,
   instanceID: 5678,
@@ -17,7 +18,15 @@ const site: any = {
     position: { x: 1000000, y: 0, z: 0 },
   },
 };
-function fixture() {
+const generated = {
+  ...site,
+  scannerKey: 5100003000000,
+  sourceDungeonID: 5497,
+  siteFamily: "ICE",
+  target: { ...site.target, siteID: 5100003000000 },
+};
+function fixture(selectedSite = site) {
+  const site = selectedSite;
   let state: unknown = null,
     mode = "STOP",
     position = 0,
@@ -120,10 +129,11 @@ function fixture() {
     timeoutMs: 100,
     pollMs: 10,
   };
-  const make = (allowDraining = false) =>
+  const make = (allowDraining = false, allowExhaustedIce = false) =>
     createSiteNavigation({ characterID: 1, baseUrl: "http://bff", fetch: fetcher }, session, {
       ...config,
       allowDraining,
+      allowExhaustedIce,
     });
   return {
     make,
@@ -170,6 +180,31 @@ function fixture() {
     },
   };
 }
+test("confirmed vanished ICE site ends a return from off-grid or from dock without issuing a warp", async () => {
+  const x = fixture(generated), nav = x.make(false, true);
+  x.setScannerEmpty();
+  await assert.rejects(nav.checkBeforeUndock(), FleetIceSiteDepleted);
+  await assert.rejects(nav.navigate(), FleetIceSiteDepleted);
+  assert.equal(x.warps(), 0);
+  assert.equal(nav.snapshot().pending, null);
+});
+test("a confirmed depleted ICE site waits for an in-flight warp to land without issuing another warp", async () => {
+  const x = fixture(generated);
+  x.removeAfterWarp();
+  const nav = x.make(false, true);
+  await assert.rejects(nav.navigate(), FleetIceSiteDepleted);
+  assert.equal(x.warps(), 1);
+  assert.equal(nav.snapshot().pending, null);
+  assert.equal(nav.snapshot().history.length, 1);
+  const [arrival] = nav.snapshot().history;
+  assert.ok(arrival!.after.sampledAtMs > arrival!.before.sampledAtMs);
+});
+test("site replacement with the same scanner key is not treated as proven ICE depletion", async () => {
+  const x = fixture(generated);
+  x.setReplaced();
+  await assert.rejects(x.make(false, true).navigate(), /replaced or changed/);
+  assert.equal(x.warps(), 0);
+});
 test("native acknowledged warp completes only after fresh non-warp own-scene arrival", async () => {
   const x = fixture(),
     nav = x.make();

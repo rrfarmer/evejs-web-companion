@@ -1,7 +1,8 @@
 import { memoryFleetDocuments, memoryOperationStore } from "./operationStoreFixture.ts";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createFleetMiningCycle, iceCycleTiming, miningCycleDocument } from "./miningCycle.ts";
+import { createFleetMiningCycle, miningCycleDocument } from "./miningCycle.ts";
+import { iceCycleTiming, readIceCycleSettlement } from "./iceCycle.ts";
 import { createRequire } from "node:module";
 import { createMiningFleetRuntime, type FleetSetup } from "./runtime.ts";
 import { settleFleetMember } from "./settle.ts";
@@ -263,8 +264,13 @@ async function cycleFixture(
   logistics?: { enabled: boolean; compress: (id: number) => Promise<any>; support: () => any },
 ) {
   let clockShort = shortCycle,
+    noIceYield = false,
+    delayedIceCredit = false,
+    activationRefusal: unknown,
     q = 0,
     cached = 0,
+    staleHold = false,
+    gatewayInventory = false,
     cycle = false,
     reads = 0,
     locked = false,
@@ -366,7 +372,7 @@ async function cycleFixture(
         type: "dict",
         entries: [
           [16, effect(16, null, moduleID)],
-          ...(cycle ? [[67, effect(67, 777, moduleID)]] : []),
+          ...(cycle ? [[67, effect(67, rockID, moduleID)]] : []),
         ],
       },
       time: long(clockShort ? "134385165369180001" : "134385165369240001"),
@@ -445,6 +451,7 @@ async function cycleFixture(
         failedHoldRead = true;
         throw Error("Hold read interrupted");
       }
+      const displayedQuantity = staleHold ? 0 : q;
       body = {
         activeShipID: 11,
         holds: [
@@ -454,9 +461,11 @@ async function cycleFixture(
             error: null,
             capacity: {
               capacity: logistics ? 100 : 1000,
-              used: fullHold ? (logistics ? 100 : 1000) : q * 0.1,
+              used: fullHold ? (logistics ? 100 : 1000) : displayedQuantity * 0.1,
             },
-            items: q ? [{ itemID: 888, typeID: 30, quantity: q, categoryID: 25 }] : [],
+            items: displayedQuantity
+              ? [{ itemID: 888, typeID: 30, quantity: displayedQuantity, categoryID: 25 }]
+              : [],
           },
         ],
       };
@@ -543,7 +552,7 @@ async function cycleFixture(
     else if (path === "/api/types/volumes") {
       body = { volumes: { 30: 0.1 }, capped: false };
       if (stopOnVolume) stopping = true;
-    } else if (path === "/api/bridge/targets") body = { targetIDs: locked ? [777] : [] };
+    } else if (path === "/api/bridge/targets") body = { targetIDs: locked ? [rockID] : [] };
     else throw Error(`unexpected ${path}`);
     return new Response(JSON.stringify({ ok: true, ...body }), {
       headers: { "content-type": "application/json" },
@@ -593,13 +602,14 @@ async function cycleFixture(
           if (service === "dogmaIM" && method === "ItemGetInfo") {
             if (cycle && reads++ > 0) {
               cycle = false;
-              q = iceMode ? 1 : 100;
+              if (delayedIceCredit) remainingQuantity = 0;
+              if (!noIceYield && !delayedIceCredit) q = iceMode ? q + 1 : 100;
             }
             return module(_args[0]);
           }
           if (service === "invbroker" && method === "List")
             return list(
-              ...(kwargs.flag === 134 && cached
+              ...(kwargs.flag === 134 && (gatewayInventory ? q : cached)
                 ? [
                     {
                       type: "packedrow",
@@ -609,7 +619,7 @@ async function cycleFixture(
                         ownerID: 1,
                         locationID: 11,
                         flagID: 134,
-                        quantity: cached,
+                        quantity: gatewayInventory ? q : cached,
                         categoryID: 25,
                       },
                     },
@@ -620,6 +630,11 @@ async function cycleFixture(
         },
         bridgeDo: async (service: string, method: string) => {
           if (service === "invCache") {
+            if (gatewayInventory)
+              throw Object.assign(
+                Error("Client-local service is unavailable on this transport"),
+                { code: "CALL_NOT_ALLOWED", status: 403 },
+              );
             cached = q;
             return null;
           }
@@ -643,7 +658,9 @@ async function cycleFixture(
           }
           if (method === "Activate") {
             activations++;
+            if (activationRefusal) throw activationRefusal;
             if (loseAck) throw Error("activation acknowledgement lost");
+            reads = 0;
             cycle = true;
             return null;
           }
@@ -684,7 +701,12 @@ async function cycleFixture(
               commandSupport: logistics.support,
             }
           : {}),
-        wait: async () => {},
+        wait: async (ms) => {
+          if (ms === 300 && delayedIceCredit && !cycle) {
+            q++;
+            delayedIceCredit = false;
+          }
+        },
         now: () => Date.now() + clockOffset,
         authority: () => ({
           state: "ACTIVE",
@@ -728,8 +750,23 @@ async function cycleFixture(
     replaceTarget: (id: number) => {
       rockID = id;
     },
+    showTarget: () => {
+      targetVisible = true;
+    },
     depleteTarget: () => {
       remainingQuantity = 0;
+    },
+    loseIceRace: () => {
+      noIceYield = true;
+    },
+    delayIceCredit: () => {
+      delayedIceCredit = true;
+    },
+    refuseActivation: (error: unknown) => {
+      activationRefusal = error;
+    },
+    winIceRace: () => {
+      noIceYield = false;
     },
     gotoLate: () => {
       follow = false;
@@ -767,6 +804,13 @@ async function cycleFixture(
     },
     advanceClock: () => {
       clockShort = false;
+    },
+    keepHoldPanelStale: (initialQuantity = 0) => {
+      q = initialQuantity;
+      staleHold = true;
+    },
+    useGatewayInventory: () => {
+      gatewayInventory = true;
     },
     stopDuringRead: () => {
       stopOnVolume = true;
@@ -907,6 +951,80 @@ test("ICE site selects ice module from mixed fit and observes one whole full-cyc
   assert.equal(x.last().lastCycle.gain, 1);
   assert.equal(x.last().lastCycle.details.moduleID, 56);
 });
+test("ICE confirms a completed cycle against native inventory while the hold panel is stale", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.keepHoldPanelStale(4);
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "yield");
+  assert.equal(x.last().lastCycle.details.before, 4);
+  assert.equal(x.last().lastCycle.gain, 1);
+  await x.controller.stop();
+  assert.equal(x.last().pending, null);
+  assert.equal(x.activations(), 1);
+});
+
+test("ICE settles an exhausted target without cargo gain and mines another chunk", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.loseIceRace();
+  await assert.rejects(x.controller.tick(iceTarget, iceClaim), /original ice target to update/);
+  assert.equal(x.last().pending.kind, "mining-cycle");
+  assert.equal(x.last().pending.details.targetID, 777);
+  x.hideTarget();
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "blocked");
+  assert.equal(x.last().pending, null);
+  assert.equal(x.last().lastCycle.gain, 0);
+  assert.deepEqual(x.last().retired, [777]);
+  assert.equal(x.activations(), 1);
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "blocked");
+  x.replaceTarget(778);
+  x.showTarget();
+  x.winIceRace();
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "yield");
+  assert.equal(x.last().lastCycle.details.targetID, 778);
+  assert.equal(x.last().lastCycle.gain, 1);
+  await x.controller.stop();
+  assert.equal(x.last().pending, null);
+  assert.equal(x.activations(), 2);
+});
+
+test("ICE Stop waits for depletion evidence and settles the same zero-gain cycle without replay", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.loseIceRace();
+  await assert.rejects(x.controller.tick(iceTarget, iceClaim), /original ice target to update/);
+  await assert.rejects(x.controller.stop(), /original ice target to update/);
+  x.depleteTarget();
+  await x.controller.stop();
+  assert.equal(x.last().pending, null);
+  assert.equal(x.last().lastCycle.gain, 0);
+  assert.equal(x.activations(), 1);
+});
+test("ICE settles the last unit as a yield when the first fresh hold read arrives before the credit", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.delayIceCredit();
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "yield");
+  assert.equal(x.last().lastCycle.gain, 1);
+  assert.deepEqual(x.last().retired, []);
+  assert.equal(x.activations(), 1);
+});
+test("ICE settles a definitive disappeared-target activation refusal without inventing a cycle", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.refuseActivation(Object.assign(Error("The last chunk disappeared before activation"), {
+    code: "CALL_REFUSED", status: 409, refusal: { key: "DeniedActivateTargetNotPresent" },
+  }));
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "blocked");
+  assert.equal(x.last().pending, null);
+  assert.equal(x.last().lastRefusal.refusal.key, "DeniedActivateTargetNotPresent");
+  assert.equal(x.last().lastCycle, undefined);
+  await x.controller.stop();
+  assert.equal(x.activations(), 1);
+});
+test("ICE uses server-backed hold readings when the Gateway has no local inventory cache", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.useGatewayInventory();
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "yield");
+  assert.equal(x.last().lastCycle.gain, 1);
+  await x.controller.stop();
+  assert.equal(x.last().pending, null);
+});
 test("ICE rejects ore-family rock and reports full general hold before any activation", async () => {
   const wrong = await cycleFixture(false, false, true, true, true);
   await assert.rejects(wrong.controller.tick(iceTarget, iceClaim), /No source-qualified/);
@@ -962,12 +1080,34 @@ test("Stop read-only reconciles the original proven ICE cycle after native time 
   assert.equal(x.activations(), 1);
 });
 
+test("ICE Stop reconciles a retained cycle with a fresh inventory read and no replay", async () => {
+  const x = await cycleFixture(false, false, true, true, false, false, true);
+  x.keepHoldPanelStale();
+  await assert.rejects(x.controller.tick(iceTarget, iceClaim), /Full native ice cycle/);
+  await assert.rejects(x.controller.stop(), /reconciliation/);
+  x.advanceClock();
+  await x.controller.stop();
+  assert.equal(x.last().pending, null);
+  assert.equal(x.last().lastCycle.gain, 1);
+  assert.equal(x.last().lastCycle.reconciledReadOnly, true);
+  assert.equal(x.activations(), 1);
+});
+
 test("ICE timing refuses short, active, wrong-owner, wrong-target, zero-gain and missing-duration proof", async () => {
   const x = await cycleFixture(false, false, true, true, false, false, true);
   await assert.rejects(x.controller.tick(iceTarget, iceClaim), /Full native ice cycle/);
   const active = x.last().pending.activeProof,
     after = { ...active, activeTargets: [], timeFiletime: "134385165369240001" };
   assert.ok(iceCycleTiming(active, after, 777, 1));
+  assert.equal(iceCycleTiming(active, after, 777, 0, true)?.gain, 0);
+  assert.equal(iceCycleTiming(active, after, 777, -1, true), null);
+  await assert.rejects(
+    readIceCycleSettlement(active, active, 777, 0,
+      async () => assert.fail("Hold read before original effect ends"),
+      async () => assert.fail("Depletion read before original effect ends"),
+    ),
+    /Waiting for the original Ice Harvester effect/,
+  );
   for (const [a, b, target, gain] of [
     [active, { ...after, ownerID: 2 }, 777, 1],
     [active, { ...after, activeTargets: active.activeTargets }, 777, 1],
