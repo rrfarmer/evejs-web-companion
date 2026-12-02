@@ -46,6 +46,14 @@
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { avoidanceItems, isAvoidablePlace } from "../nav/autopilotSettings.ts";
   import { AVOID_WORDS, avoidEntryWords } from "./avoidLocation.ts";
+  import { onDestroy } from "svelte";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { celestialRouteEntries } from "../nav/waypoints.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
+  import { showInfo } from "./showInfo.ts";
+  import { typeIconUrl } from "./typeIcons.ts";
   let { store, flow, found, searchedFor, grouped = false }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean } = $props();
   /** Item types (ResultType.item_type): grouped by their category, as the window shows them. */
   let typeCategories = $state<ReadonlyMap<number, number | null>>(new Map());
@@ -110,6 +118,42 @@
     return $waypoints.at(-1) !== place.id;
   }
   const canBeWaypoint = (place: LocationFound): boolean => place.resultType === 7 || place.resultType === 9 || place.resultType === 13;
+  // In the window (grouped) each row is the client's entry - SolarSystem for a system or station ('<rating> <name> (<jumps>)'),
+  // Item for an item type (its icon and name), a name for the others - with its actions in its menu (right-click), Show
+  // Info on a double-click; read natively (docked-search-entries.py, 14534): a system's menu Show Info, Set Destination,
+  // Add Waypoint, Save Location, Show Location on Map, Show in Map Browser, Avoid; an item type's Show Info.
+  const entryMenu = new ContextMenu();
+  onDestroy(() => entryMenu.close());
+  let bookmark = $state<BookmarkPlace | null>(null);
+  $effect(() => { if (grouped) flow.requestWords([...mapLocationMenuWords, "UI/Commands/ShowInfo"]); });
+  function entryInfo(place: LocationFound): void {
+    if (place.resultType === 10) showInfo({ kind: "type", typeID: place.id });
+    else if (place.resultType === 7 || place.resultType === 6 || place.resultType === 8) showInfo({ kind: "mapLocation", typeID: place.resultType === 7 ? 5 : place.resultType === 6 ? 4 : 3, itemID: place.id });
+    else if (place.resultType === 1 || place.resultType === 2) showInfo({ kind: "character", characterID: place.id });
+    else if (place.resultType === 3) showInfo({ kind: "corporation", corporationID: place.id });
+    else if (place.resultType === 4) showInfo({ kind: "alliance", allianceID: place.id });
+    else if (place.resultType === 5) showInfo({ kind: "faction", factionID: place.id });
+    else showInfo({ kind: "spaceObject", itemID: place.id, typeID: null });
+  }
+  function entryMenuEntries(place: LocationFound): (ContextEntry | null)[] {
+    const info: ContextEntry = { path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => entryInfo(place) };
+    if (place.resultType === 7 || place.resultType === 6 || place.resultType === 8) {
+      return mapLocationMenu(store, flow, place.id, () => place.name, (p) => { bookmark = p; }, undefined, undefined, place.resultType === 7 ? 5 : place.resultType === 6 ? 4 : 3);
+    }
+    const entries: (ContextEntry | null)[] = [info];
+    if (canBeWaypoint(place)) {
+      const route = celestialRouteEntries(place.id, true, from, $waypoints);
+      if (route.setDestination) entries.push({ path: SEARCH_RESULT_WORDS.setDestination, label: word(SEARCH_RESULT_WORDS.setDestination, "Set Destination"), run: () => flow.setDestination(place.id) });
+      if (route.addWaypoint) entries.push({ path: SEARCH_RESULT_WORDS.addWaypoint, label: word(SEARCH_RESULT_WORDS.addWaypoint, "Add Waypoint"), run: () => flow.addWaypoint(place.id) });
+      if (route.removeWaypoint) entries.push({ path: SEARCH_RESULT_WORDS.removeWaypoint, label: word(SEARCH_RESULT_WORDS.removeWaypoint, "Remove Waypoint"), run: () => flow.clearWaypoints(place.id) });
+    }
+    return entries;
+  }
+  function openEntryMenu(event: MouseEvent, place: LocationFound): void {
+    if (!grouped) return;
+    event.preventDefault();
+    entryMenu.open(event.clientX, event.clientY, entryMenuEntries(place));
+  }
 </script>
 
 <h3>{word(SEARCH_RESULT_WORDS.header, "Search results")}</h3>
@@ -128,14 +172,16 @@
       <ul class="search-found">
         {#each places as place (place.id)}
           {@const rating = kind.resultType === 7 || kind.resultType === 9 ? entryRating(place) : null}
-          <li>
+          <li data-search-entry={place.id} oncontextmenu={(e) => openEntryMenu(e, place)} ondblclick={() => { if (grouped) entryInfo(place); }}>
             {#if kind.resultType === 7 || kind.resultType === 9}
               {#if rating !== null}<span style:color={rating.color}>{rating.text}</span>{/if}
               {place.name} ({entryJumps(place)})
+            {:else if grouped && kind.resultType === 10}
+              <img class="search-type-icon" alt="" src={typeIconUrl(place.id)} />{place.name}
             {:else}
               {place.name}
             {/if}
-            {#if canBeWaypoint(place)}
+            {#if !grouped && canBeWaypoint(place)}
               {#if destinationOffered(place)}
                 <button type="button" class="minor" onclick={() => flow.setDestination(place.id)}>{word(SEARCH_RESULT_WORDS.setDestination, "Head there")}</button>
               {/if}
@@ -145,7 +191,7 @@
                 <button type="button" class="minor" onclick={() => flow.addWaypoint(place.id)}>{word(SEARCH_RESULT_WORDS.addWaypoint, "Put on the route")}</button>
               {/if}
             {/if}
-            {#if isAvoidablePlace(place.id)}
+            {#if !grouped && isAvoidablePlace(place.id)}
               {@const avoided = avoidanceItems($routeSettingsKept).includes(place.id)}
               <button type="button" class="minor" onclick={() => (avoided ? flow.stopAvoidingLocation(place.id) : flow.avoidLocation(place.id))}>{avoidEntryWords(avoided, place.id, $words.templates, nameOf)}</button>
             {/if}
@@ -156,3 +202,10 @@
     {/if}
   {/each}
 {/if}
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />
+{/if}
+
+<style>
+  .search-type-icon { width: 24px; height: 24px; vertical-align: middle; margin-right: 4px; }
+</style>
