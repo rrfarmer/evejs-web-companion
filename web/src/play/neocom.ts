@@ -715,6 +715,17 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    // neocomSvc.CheckPanelPosition (PANEL_SHOWONSIDE) for a panel off a bar button: beside the bar (left of it when it is on
+    // the right), its top at the button's top, or - where that would pass the desktop's foot - its foot at the button's foot
+    // (natively the overflow panel at the button's top where it fits: native-eve-menu-14575)
+    const placeBeside = (panel: HTMLElement, button: HTMLElement) => {
+      const r = button.getBoundingClientRect();
+      const bar = this.root.getBoundingClientRect();
+      const h = panel.offsetHeight;
+      const top = r.top + h > innerHeight ? r.bottom - h : r.top;
+      panel.style.top = `${Math.max(0, top)}px`;
+      panel.style.left = isAlignedRight() ? `${bar.left - panel.offsetWidth}px` : `${bar.right}px`;
+    };
     let menuAt = { x: 0, y: 0 };
     // NeocomButtonColorPicker.LoadTooltipPanel: UI/Mail/Select Color over a ColorPanel of the twelve hues in six columns, its
     // clear button (UI/SystemMenu/ResetSettings/Clear) back to the default; a pick kept and the icons drawn in it
@@ -1341,10 +1352,8 @@ export class Neocom {
         else c.addEventListener("click", () => { panel.hidden = true; open(id); });
         panel.appendChild(c);
       }
-      const r = overflow.getBoundingClientRect();
-      panel.style.left = `${r.right}px`;
       panel.hidden = false;
-      panel.style.top = `${Math.max(0, r.bottom - panel.getBoundingClientRect().height)}px`;
+      placeBeside(panel, overflow);
     });
     document.addEventListener("click", () => { panel.hidden = true; }, { signal });
     const observer = new ResizeObserver(check);
@@ -1467,9 +1476,7 @@ export class Neocom {
           groupPanel.appendChild(empty);
         }
         groupPanel.hidden = false;
-        const r = el.getBoundingClientRect();
-        groupPanel.style.top = `${Math.max(0, Math.min(r.top, innerHeight - groupPanel.offsetHeight))}px`;
-        groupPanel.style.left = isAlignedRight() ? `${this.root.getBoundingClientRect().left - groupPanel.offsetWidth}px` : `${this.root.getBoundingClientRect().right}px`;
+        placeBeside(groupPanel, el);
         enter(groupPanel);
       });
       el.addEventListener("contextmenu", (event) => {

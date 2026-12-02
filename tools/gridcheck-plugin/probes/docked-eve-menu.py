@@ -472,6 +472,27 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     safe(lambda: set_width(48))
     blue.synchro.SleepWallclock(1500)
     calc_place('calc48left')
+    def overflow_read():
+        set_width(72)
+        blue.synchro.SleepWallclock(1800)
+        ob = nc2.overflowBtn
+        d = dict(width=nc2.width, buttonCont=list(nc2.buttonCont.GetAbsolute()), hidden=[text(c.name) for c in nc2.buttonCont.children if not c.display],
+                 shown=len([c for c in nc2.buttonCont.children if c.display]), overflowBtn=safe(lambda: [list(ob.GetAbsolute()), ob.state, ob.height, ob.padBottom]),
+                 icon=safe(lambda: [text(ob.icon.texturePath), list(ob.icon.GetAbsolute()), [round(x, 3) for x in ob.icon.GetRGBA()]]))
+        safe(lambda: ob.ToggleNeocomPanel())
+        blue.synchro.SleepWallclock(900)
+        pn = getattr(ob, '_openNeocomPanel', None)
+        d['panel'] = safe(lambda: dict(cls=type(pn).__name__, abs=list(pn.GetAbsolute()), rows=[[text(getattr(getattr(r, 'label', None), 'text', None)), list(r.GetAbsolute())] for r in pn.main.children]))
+        def cp():
+            pn.Close()
+            if pn in neocom.currPanels:
+                neocom.currPanels.remove(pn)
+        safe(cp)
+        set_width(48)
+        blue.synchro.SleepWallclock(1500)
+        d['after'] = dict(width=nc2.width, hidden=[text(c.name) for c in nc2.buttonCont.children if not c.display], overflowState=safe(lambda: nc2.overflowBtn.state))
+        widthRead['overflow'] = d
+    safe(overflow_read)
     widthRead['back'] = dict(width=safe(lambda: nc2.width), setting=safe(lambda: widthSetting.get()), buttons=btns())
     hideRead['resizeLine'] = safe(lambda: [list(nc2.resizeLine.GetAbsolute()), type(nc2.resizeLine).__name__])
     return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, hideRead=hideRead, widthRead=widthRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
