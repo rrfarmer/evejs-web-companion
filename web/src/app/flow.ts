@@ -1042,7 +1042,7 @@ import {
 import { systemGraphOnce } from "../nav/systemGraphKept.ts";
 import { autopilotDistances, isKnownSpaceSystem, autopilotJumpCounts, autopilotMap, autopilotPath, type AutopilotMap, type AutopilotRouteType, type AutopilotSettings } from "../nav/autopilotRoute.ts";
 import { availableJumpGateJumps, type JumpGateJump } from "../nav/jumpGates.ts";
-import { decodeCharacterStructureDirectory, decodeCorporationStructures, decodeJumpBridgesWithMyAccess, decodeStructureMapData, decodeStructureProfileNames, decodeStructureProfiles, encodeStructureDescription, MAX_STRUCTURE_DESCRIPTION_LENGTH, type StructureBrowserDirectory } from "../bridge/structures.ts";
+import { decodeCharacterStructureDirectory, decodeCorporationStructures, decodeJumpBridgesWithMyAccess, decodeStructureMapData, decodeStructureProfileNames, decodeStructureProfiles, encodeStructureDescription, MAX_STRUCTURE_DESCRIPTION_LENGTH, type StructureBrowserDirectory, type StructureMapEntry } from "../bridge/structures.ts";
 import { decodeProfileSettingRows, profileSettingSignature, PROFILE_SETTING_CATEGORIES, type ProfileSettingRow } from "../bridge/structureProfileSettings.ts";
 import { decodeMercenaryDen, decodeMercenaryDenActivities, mercenaryDenID, mercenaryDenInteger, mercenaryDenRecord, type MercenaryDenActivities, type MercenaryDenActivity, type MercenaryDenRow, type MercenaryDensRead } from "../bridge/mercenaryDens.ts";
 import { NO_REINFORCEMENT_WEEKDAY, structureDecommissionAction, structureDecommissionSeconds } from "../bridge/structureBrowserFilters.ts";
@@ -5447,6 +5447,8 @@ export interface AppFlow {
   configureShip(key: ShipConfigKey, value: boolean): Promise<void>;
   /** A solar system's celestials and NPC stations, as the client's own map lists them (mapSvc.GetSolarsystemItems). */
   mapSystemObjects(solarSystemID: number, includePosition?: boolean): Promise<{ readonly available: boolean; readonly objects: readonly api.SystemObjectRow[] }>;
+  /** A solar system's structures as the map knows them (structureDirectory.GetStructureMapData: each one's type, group, name, celestial and orbit index). */
+  systemStructures(solarSystemID: number): Promise<readonly StructureMapEntry[]>;
   /**
    * The info window's route to a constellation or a solar system (starMapSvc.ShortestGeneralPath): the autopilot's path
    * from the pilot's system to each of its systems, the shortest, less the system the pilot is in; each system with
@@ -42159,6 +42161,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
     mapSystemObjects(solarSystemID, includePosition) {
       return api.getSystemObjects(solarSystemID, callOptions, includePosition);
+    },
+    async systemStructures(solarSystemID) {
+      return decodeStructureMapData(await bridgeAsk("structureDirectory", "GetStructureMapData", [solarSystemID]));
     },
     async mapLocationRoute(itemID) {
       const sourceID = pilotPlace().solarSystemID;

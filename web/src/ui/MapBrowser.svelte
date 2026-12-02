@@ -15,7 +15,7 @@
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
-  import { locationInfoSetting, setLocationInfoSetting } from "./locationInfoSettings.ts";
+  import { surroundingsTailEntries, systemSurroundingsEntries, systemSurroundingsWords } from "./systemSurroundings.ts";
   import { notify } from "./notices.ts";
 
   let { store, flow, request, onClose, onShowLocation, onShowSystemInBrowser, viewingPlanetID, onViewPlanet, onLeavePlanet }: {
@@ -285,60 +285,27 @@
   const surroundingWords = ["UI/Neocom/ClearAllAutopilotWaypoints", "UI/Locations/ShowNearestLocation", "UI/Locations/ShowSystemSovereignty"];
   // (the settings shared with the location info panel: locationInfoSettings.ts)
   /** The tail of every level's menu: a line, Clear All Autopilot Waypoints while there are waypoints, a line, and the checkboxes. */
+  /** The tail every level shares (systemSurroundings.ts). */
   function surroundingsTail(): (ContextEntry | null)[] {
-    const entries: (ContextEntry | null)[] = [null];
-    if (flow.waypoints.get().length) {
-      entries.push({ path: surroundingWords[0], label: label(surroundingWords[0]!, "Clear All Waypoints"), run: () => flow.clearWaypoints() });
-    }
-    entries.push(null);
-    for (const [path, name, fallback] of [[surroundingWords[1]!, "SystemInfoShowNearest", "Show Nearest Location"],
-      [surroundingWords[2]!, "SystemInfoShowSovereignty", "Show System Sovereignty"]] as const) {
-      const characterID = store.station.get().online?.characterID;
-      const on = locationInfoSetting(characterID, name);
-      entries.push({ path, label: label(path, fallback), checkbox: true, checked: on, run: () => setLocationInfoSetting(characterID, name, !on) });
-    }
-    return entries;
+    return surroundingsTailEntries(store, flow, label);
   }
-  const surroundingGroups: readonly (readonly [number, string, string])[] = [[9, "UI/Common/LocationTypes/AsteroidBelts", "Asteroid Belts"],
-    [7, "UI/Common/LocationTypes/Planets", "Planets"], [10, "UI/Common/LocationTypes/Stargates", "Stargates"], [15, "UI/Common/LocationTypes/Stations", "Stations"]];
-  const planetTypeWords: Readonly<Record<number, readonly [string, string]>> = { 2016: ["UI/PI/PlanetType/Barren", "Barren"], 2017: ["UI/PI/PlanetType/Storm", "Storm"],
-    2015: ["UI/PI/PlanetType/Lava", "Lava"], 73911: ["UI/PI/PlanetType/Scorched", "Scorched"], 30889: ["UI/PI/PlanetType/Shattered", "Shattered"],
-    11: ["UI/PI/PlanetType/Temperate", "Temperate"], 12: ["UI/PI/PlanetType/Ice", "Ice"], 13: ["UI/PI/PlanetType/Gas", "Gas"],
-    2014: ["UI/PI/PlanetType/Oceanic", "Oceanic"], 2063: ["UI/PI/PlanetType/Plasma", "Plasma"] };
-  const surroundingSystemWords = [...surroundingGroups.map(([, path]) => path), ...Object.values(planetTypeWords).map(([path]) => path),
-    "UI/Locations/LocationMoonLong", "UI/Locations/LocationMoonShort"];
+  const surroundingSystemWords = systemSurroundingsWords;
   /**
-   * The solar system level (groupByType): Show Info on the system, then its Asteroid Belts, Planets, Stargates and Stations
-   * (each a group with things, by its label), each thing by its celestial and orbit index then name (ExpandTypeMenu) under
-   * _GetEntryName - a planet "<name> (<its type>)", a station's moon in its short form, the home station in CRYO_BLUE -
-   * with its celestial menu under it (a station by its planet then its name: its map item has no orbit index - natively
-   * Jita IV's M10 and M11 before M4); then the tail. Natively docked at Jita (14516): Show Info, Planets, Stargates,
-   * Stations, the lines and the checkboxes. (Structures, anomalies, bookmarks, missions, operations, contracts and
-   * mercenary dens come from in-space data this map has not.)
+   * The solar system level (systemSurroundings.ts, shared with the location info panel): its static map items carry no
+   * station orbit index (natively Jita IV's M10 and M11 before M4, 14516) and no structures - each thing's submenu the
+   * map's celestial menu.
    */
   function systemSurroundings(panel: (typeof panels)[number]): (ContextEntry | null)[] {
     const flight = store.flight.get().status, online = store.station.get().online;
     const here = flight?.solarSystemID ?? online?.solarSystemID ?? null;
-    const groupOf = (point: Point) => (point.station ? 15 : point.groupID ?? 0);
-    const rowOf = (id: number) => objects.find(row => row.itemID === id) ?? null;
-    const entryName = (point: Point): string => {
-      const group = groupOf(point);
-      if (group === 7) { const t = planetTypeWords[point.typeID]; return t ? `${point.name} (${label(t[0], t[1])})` : point.name; }
-      if (group === 15) {
-        const long = label("UI/Locations/LocationMoonLong", "Moon") + " ", short = label("UI/Locations/LocationMoonShort", "M");
-        return point.name.split(long).join(short).split(long.toLowerCase()).join(short.toLowerCase());
-      }
-      return point.name || "no name!";
-    };
-    const typeMenu = (list: readonly Point[]): ContextEntry[] => list
-      .map(point => { const row = rowOf(point.id); return { point, name: entryName(point), at: [row?.celestialIndex ?? 0, groupOf(point) === 15 ? 0 : row?.orbitIndex ?? 0] as const }; })
-      .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-      .map(({ point, name }) => ({ label: name, ...(point.station && point.id === homeStationID ? { color: "#58A7BF" } : {}), sub: celestialMenu(point, here) }));
-    const entries: (ContextEntry | null)[] = [{ ...celestialEntry("info"), info: true, run: () => showInfo({ kind: "mapLocation", typeID: 5, itemID: panel.id }) }];
-    const groups = surroundingGroups.map(([group, path, fallback]) => ({ label: label(path, fallback), list: panel.points.filter(point => groupOf(point) === group) }))
-      .filter(group => group.list.length).sort((a, b) => a.label.localeCompare(b.label));
-    for (const group of groups) entries.push({ label: group.label, sub: typeMenu(group.list) });
-    return [...entries, ...surroundingsTail()];
+    const things = panel.points.map(point => { const row = objects.find(r => r.itemID === point.id) ?? null;
+      return { id: point.id, name: point.name, typeID: point.typeID, groupID: point.station ? 15 : point.groupID ?? null, station: !!point.station,
+        structure: false, celestialIndex: row?.celestialIndex ?? 0, orbitIndex: row?.orbitIndex ?? 0 }; });
+    const pointOf = new Map(panel.points.map(point => [point.id, point]));
+    return [...systemSurroundingsEntries({ things, word: label, homeStationID, keepStationOrbit: false,
+      showSystemInfo: () => showInfo({ kind: "mapLocation", typeID: 5, itemID: panel.id }),
+      sub: thing => celestialMenu(pointOf.get(thing.id)!, here),
+      groupName: group => resolvedName($names.resolved, "group", group, String(group)) }), ...surroundingsTail()];
   }
   function surroundingsMenu(index: number): (ContextEntry | null)[] {
     const panel = panels[index];

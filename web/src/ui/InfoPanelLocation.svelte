@@ -11,10 +11,14 @@
   // station or structure (a showinfo link, alt CurrentStation); in space, the nearest of the ballpark's asteroid
   // belts, moons, planets and stargates by surface distance (GetNearestBall, checked every 1313 ms; alt Nearest) -,
   // then UpdateSOVLocationInfo: a faction's system its faction (a showinfo link), a wormhole Unclaimable.
-  // Not here: the surroundings menu (ListSurroundingsBtn), the claimable systems' sovereignty (sov holders, the
+  // The header button opens ListSurroundingsBtn's groupByType menu for the system (systemSurroundings.ts, the map's dynamic
+  // items: a station's orbit index kept, plus the system's structures). Not here: the claimable systems' sovereignty (sov holders, the
   // defence multiplier), factional warfare's victory points, the dynamic bounty output, the emanation lock, the
   // interference and security tooltips, TiDi, the abyssal and void names.
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { celestialRouteEntries, isDeprecatedStationType } from "../nav/waypoints.ts";
+  import { celestialRowName, surroundingsTailEntries, systemSurroundingsEntries, systemSurroundingsWords, systemThings, type SurroundingThing } from "./systemSurroundings.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { StarMapData } from "../app/api.ts";
@@ -40,9 +44,43 @@
   const word = (label: string, own: string) => plainText($words.templates[label] ?? "") || own;
   let map = $state<StarMapData | null>(null);
   onMount(() => {
-    flow.requestWords(LABELS);
+    flow.requestWords([...LABELS, ...systemSurroundingsWords, ...ROUTE_WORDS.map(([path]) => path)]);
     void flow.loadStarMap().then((m) => { map = m; }, () => {});
   });
+  const surroundingsMenu = new ContextMenu();
+  onDestroy(() => surroundingsMenu.close());
+  const ROUTE_WORDS = [["UI/Inflight/SetDestination", "Set Destination"], ["UI/Inflight/AddWaypoint", "Add Waypoint"], ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"]] as const;
+  /** A thing's submenu: Show Info and, for a station, its route entries (menusvc.py _CelestialMenu). */
+  function thingMenu(thing: SurroundingThing, here: number | null): (ContextEntry | null)[] {
+    const entries: (ContextEntry | null)[] = [{ path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true,
+      run: () => showInfo({ kind: "spaceObject", itemID: thing.id, typeID: thing.typeID }) }];
+    if ((thing.station && !isDeprecatedStationType(thing.typeID)) || thing.structure) {
+      const route = celestialRouteEntries(thing.id, true, here, flow.waypoints.get());
+      const [dest, add, remove] = ROUTE_WORDS;
+      if (route.setDestination) entries.push({ path: dest[0], label: word(dest[0], dest[1]), run: () => flow.setDestination(thing.id) });
+      if (route.addWaypoint) entries.push({ path: add[0], label: word(add[0], add[1]), run: () => flow.addWaypoint(thing.id) });
+      if (route.removeWaypoint) entries.push({ path: remove[0], label: word(remove[0], remove[1]), run: () => flow.clearWaypoints(thing.id) });
+    }
+    return entries;
+  }
+  /** ListSurroundingsBtn (groupByType, useDynamicMapItems): the system's celestials with their orbit indexes and its structures. */
+  async function openSurroundings(event: MouseEvent): Promise<void> {
+    const target = event.currentTarget as HTMLElement;
+    const here = systemID;
+    if (here === null) return;
+    const [objects, structures] = await Promise.all([flow.mapSystemObjects(here), flow.systemStructures(here).catch(() => [])]);
+    const rows = objects.objects.filter((row) => row.itemID !== here);
+    await flow.resolveNamesNow([...rows.map((row) => row.itemID >= 60_000_000 && row.itemID < 64_000_000 ? { kind: "station" as const, id: row.itemID } : { kind: "type" as const, id: row.typeID }),
+      ...structures.map((s) => ({ kind: "group" as const, id: s.groupID ?? 0 }))]).catch(() => {});
+    const systemName = system?.[7] ?? String(here);
+    const things = systemThings(rows, structures, (row, isStation) => celestialRowName(row, here, String(systemName), isStation, $words.templates, $names.resolved,
+      (id) => { const s = map?.systems.find((x) => x[0] === id)?.[7]; return s === undefined ? undefined : String(s); }));
+    const bounds = target.getBoundingClientRect();
+    surroundingsMenu.open(bounds.left, bounds.bottom, [...systemSurroundingsEntries({ things, word, homeStationID: null, keepStationOrbit: true,
+      showSystemInfo: () => showInfo({ kind: "mapLocation", typeID: 5, itemID: here }),
+      sub: (thing) => thingMenu(thing, here),
+      groupName: (group) => resolvedName($names.resolved, "group", group, String(group)) }), ...surroundingsTailEntries(store, flow, word)]);
+  }
   const systemID = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
   const system = $derived(map && systemID ? map.systems.find((s) => s[0] === systemID) ?? null : null);
   const constellation = $derived(map && system ? map.constellations?.find((c) => c[0] === system[6]) ?? null : null);
@@ -163,7 +201,7 @@
     <div class="ip-gutter">
       <button type="button" class="ip-expand" class:expanded={!compact} aria-label={compact ? "Expand" : "Collapse"} onclick={onToggle}>
         <img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} /></button>
-      <span class="ip-icon" title={word("UI/Neocom/ListItemsInSystem", "List items in system")}><img alt="" src={clientTexture("res:/UI/Texture/Classes/InfoPanels/LocationInfo.png")} /></span>
+      <button type="button" class="ip-icon" title={word("UI/Neocom/ListItemsInSystem", "List items in system")} onclick={(e) => void openSurroundings(e)}><img alt="" src={clientTexture("res:/UI/Texture/Classes/InfoPanels/LocationInfo.png")} /></button>
     </div>
     <div class="loc-header">
       {#if systemID && isWormhole && !system}
