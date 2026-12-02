@@ -1,6 +1,15 @@
+<script lang="ts" module>
+  import { ROUTE_SETTING_WORD_LABELS as SETTING_LABELS } from "../nav/autopilotSettings.ts";
+  const MP = "UI/Map/MapPallet/";
+  /** The menu's words, asked for by the route panel as it is built so the menu opens in the client's words. */
+  export const ROUTE_MENU_WORD_LABELS: readonly string[] = [MP + "lblSearchForLocation", MP + "btnSearchForLocation", ...SETTING_LABELS, MP + "AutopilotActive",
+    MP + "ShowRoutePathInSpace", MP + "cbDisableAtEachWaypoint", "UI/Neocom/ClearAllAutopilotWaypoints", MP + "OptimizeRoute", MP + "ManageRoute"];
+</script>
+
 <script lang="ts">
   // The route info panel's header menu (infoPanels/infoPanelRoute.InfoPanelRoute.GetSettingsMenu), in its order:
-  // AutopilotActive (disabled docked; autoPilot SetOn / SetOff), [ShowRoutePathInSpace - no route drawn in space here],
+  // AutopilotActive (disabled docked; autoPilot SetOn / SetOff), ShowRoutePathInSpace (the user's routeVisualizationEnabled,
+  // on by default - routeVisualizer.ToggleRouteVisualization; kept here, the page drawing no route in space),
   // the route types cbPreferShorter / cbPreferSafer / cbPreferRisky (SetAutopilotRouteType), the security penalty slider
   // 1-100 ("lblSecurityPenelity %i", set on release), a space, IncludeJumpGates, cbAdvoidPodkill,
   // cbAvoidTriglavianTales, cbAvoidEdencomSystems, cbAdvoidSystemsOnList (each warning as it is turned on - flow's
@@ -8,7 +17,7 @@
   // OptimizeRoute (with more than one), ManageRoute. The same settings as the workspace's route panel (Travel.svelte).
   // AddSearchBox at its top: a 220-wide line (maxLength 64, hint lblSearchForLocation) and btnSearchForLocation; Return
   // or the button opens the search results window (SearchForLocation - GetResultsInNewWindow, LocationSearchWindow) and
-  // closes the menu. Not here: ShowRoutePathInSpace.
+  // closes the menu. Read natively docked at Jita 4-4 (docked-route-settings-menu.py, 14525): these entries in this order.
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -33,8 +42,7 @@
   // svelte-ignore state_referenced_locally
   const stopEach = disableAutopilotAtEachWaypoint;
   const M = "UI/Map/MapPallet/";
-  const LABELS = [M + "lblSearchForLocation", M + "btnSearchForLocation", ...ROUTE_SETTING_WORD_LABELS, M + "AutopilotActive", M + "cbDisableAtEachWaypoint", "UI/Neocom/ClearAllAutopilotWaypoints", M + "OptimizeRoute", M + "ManageRoute"];
-  onMount(() => flow.requestWords(LABELS));
+  onMount(() => flow.requestWords(ROUTE_MENU_WORD_LABELS));
   const text = (label: string): string | null => { const t = $words.templates[label]; return typeof t === "string" ? plainText(t) : null; };
   const word = (label: string, own: string) => text(label) ?? own;
   const settings = $derived($kept);
@@ -43,6 +51,12 @@
   let penalty = $state(penaltyOf(flow.autopilotSettings()));
   $effect(() => { penalty = penaltyOf($kept); });
   let searchText = $state("");
+  const ROUTE_PATH_KEPT = "evejs-web-user-ui:routeVisualizationEnabled";
+  let showRoutePath = $state((() => { try { return localStorage.getItem(ROUTE_PATH_KEPT) !== "0"; } catch { return true; } })());
+  function toggleRoutePath(): void {
+    showRoutePath = !showRoutePath;
+    try { localStorage.setItem(ROUTE_PATH_KEPT, showRoutePath ? "1" : "0"); } catch { /* kept this page's life */ }
+  }
 </script>
 
 <div class="rs-menu" role="menu" tabindex="-1">
@@ -54,6 +68,7 @@
   <hr />
   <label class:disabled={docked}><input type="checkbox" checked={$autopilotOn} disabled={docked}
     onchange={(e) => { if (e.currentTarget.checked) void flow.activateAutopilot(); else flow.deactivateAutopilot(); }} /> {word(M + "AutopilotActive", "Autopilot Active")}</label>
+  <label><input type="checkbox" checked={showRoutePath} onchange={toggleRoutePath} /> {word(M + "ShowRoutePathInSpace", "Show route path in space")}</label>
   {#each OFFERED_ROUTE_TYPES as routeType (routeType)}
     <label><input type="radio" name="ip-route-type" checked={routeTypeOf(settings) === routeType} onchange={() => flow.setAutopilotRouteType(routeType)} />
       {routeSettingWords(routeType as "shortest" | "safe" | "unsafe", text)}</label>

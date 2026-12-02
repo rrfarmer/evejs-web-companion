@@ -25,7 +25,7 @@
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "../play/window.ts";
   import { showInfo } from "./showInfo.ts";
-  import RouteSettingsMenu from "./RouteSettingsMenu.svelte";
+  import RouteSettingsMenu, { ROUTE_MENU_WORD_LABELS } from "./RouteSettingsMenu.svelte";
   let { store, flow, compact, onToggle, openRouteWindow }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void; openRouteWindow?: () => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -41,7 +41,7 @@
   const LABELS = ["UI/InfoWindow/TabNames/Route", "UI/Market/MarketQuote/NumberOfJumps", "UI/Inflight/NoDestination", R + "CurrentDestination", R + "NextSystemInRoute", "UI/Map/MapPallet/ManageRoute"];
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   let map = $state<StarMapData | null>(null), plan = $state<RouteWindowWaypoints | null>(null), menu = $state(false);
-  onMount(() => { flow.requestWords(LABELS); void flow.loadStarMap().then((m) => { map = m; }, () => {}); });
+  onMount(() => { flow.requestWords([...LABELS, ...ROUTE_MENU_WORD_LABELS]); void flow.loadStarMap().then((m) => { map = m; }, () => {}); });
   const systemID = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
   // OnDestinationSet: the waypoints changed, the pilot's system, or the autopilot's settings (the star map plots the
   // route again on OnAutopilotUpdated).
