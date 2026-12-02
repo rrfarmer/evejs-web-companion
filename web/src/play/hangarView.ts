@@ -1236,6 +1236,16 @@ export class HangarView {
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
   controllerStates(): ReturnType<typeof controllerStatesOf> { return this.hangar ? controllerStatesOf(this.hangar) : []; }
+  /** Each rigged object in the hangar model (a dock or part), in traversal order, with its mesh rig's playing layers and
+   *  its own controllers' states - a probe's read of one dock's machines beside its animations. */
+  riggedStates(): { index: number; playing: Record<string, string>; states: ReturnType<typeof controllerStatesOf> }[] {
+    const out: { index: number; playing: Record<string, string>; states: ReturnType<typeof controllerStatesOf> }[] = [];
+    this.hangar?.traverse((o) => {
+      const rig = o.userData.meshRig as { playing: Record<string, string> } | undefined;
+      if (rig) out.push({ index: out.length, playing: rig.playing, states: controllerStatesOf(o) });
+    });
+    return out;
+  }
   /**
    * The scene post-process's depth of field as the hangar VFX drives it (me_generic_hangar_vfx_01a's bindings into
    * PostProcess.depthOfField): focalDistance the ship's fxAttributes' distanceToCamera (its child at the ship's origin:

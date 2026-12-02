@@ -191,6 +191,35 @@ def measure():
                     entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
                     if entry['shipInScene'] is True and len(samples) >= 3:
                         stayed = True
+                # the old player dock (the one that held the ship before the board): its Dock_Mesh_CTRL machines and
+                # isActivePlayerDock / isDocked, and its own dock object state, beside the new dock's
+                def dockvars(dock):
+                    out = {}
+                    for c in (getattr(dock.childObject, 'controllers', None) or []):
+                        c = getattr(c, 'controller', None) or c
+                        for m in (getattr(c, 'stateMachines', None) or []):
+                            if str(m.name) in ('docking', 'HatchCTRL', 'ChargeCTRL', 'charging'):
+                                out[str(m.name)] = str(getattr(m.currentState, 'name', None))
+                        for v in (getattr(c, 'variables', None) or []):
+                            if str(v.name) in ('isActivePlayerDock', 'isDocked'):
+                                out[str(v.name)] = vec(v.value)
+                    return out
+                def dockobj(dock):
+                    out = {}
+                    for k in dir(dock):
+                        if k.startswith('__') or not ('ctive' in k or 'ock' in k.lower() or k in ('state', 'dockedShipItemID')):
+                            continue
+                        v = getattr(dock, k)
+                        if callable(v):
+                            continue
+                        out[k] = v if isinstance(v, (int, long, float, bool)) or v is None else str(v)[:60]
+                    return out
+                if oldPD is not None:
+                    entry['oldDock'] = safe(lambda: dockvars(oldPD))
+                    entry['oldDockObj'] = safe(lambda: dockobj(oldPD))
+                if nd is not None:
+                    entry['newDock'] = safe(lambda: dockvars(nd))
+                    entry['newIsOld'] = nd is oldPD
                 samples.append(entry)
                 blue.synchro.SleepWallclock(500)
             def geometry():
