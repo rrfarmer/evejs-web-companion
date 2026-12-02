@@ -1,4 +1,4 @@
-"""GM-transport the pilot to an NPC station (Rens, the Minmatar mh1 hangar) and list the hangar scene's objects and each
+"""GM-transport the pilot to an NPC station (Rens 60004588, the Minmatar mh1 hangar; or Perimeter 60003754, the Caldari ch1) and list the hangar scene's objects and each
 one's effect children (names, types), then transport back."""
 import blue
 
@@ -27,7 +27,7 @@ def kids(o):
 
 def measure():
     home = session.stationid
-    dest = 60004588
+    dest = 60003754
     slash = sm.RemoteSvc('slash')
     views = sm.GetService('viewState')
     try:
