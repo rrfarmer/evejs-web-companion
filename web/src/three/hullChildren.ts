@@ -1874,6 +1874,13 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
         }),
         // an EveMultiEffect's parameters (the hangar's VFX: its "ship"): bound on the clone or above it (otherOwners)
         otherOwner: (name: string) => {
+          // "Owner": the controller owner's root object (ITr2ControllerOwner variables["Owner"] = GetRootObject() - the space
+          // object the children hang under: the hangar's suppression effect sets its bobPlay there for the police bobs)
+          if (name === "Owner") {
+            let top: THREE.Object3D = group;
+            while (top.parent && !(top.parent as THREE.Scene).isScene) top = top.parent;
+            return top;
+          }
           for (let up: THREE.Object3D | null = group; up; up = up.parent) {
             const bound = (up.userData.otherOwners as Record<string, THREE.Object3D> | undefined)?.[name];
             if (bound) return bound;
