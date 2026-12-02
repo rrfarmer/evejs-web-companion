@@ -201,8 +201,9 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-dragging { opacity: 0.6; }
 /* an icon in its Neocom colour: the icon as a mask over it (on the bar times SILVER_GREY idle, as the plain icons' opacity) */
 .nc-tint { display: inline-block; background-color: var(--tint); -webkit-mask: var(--tex) center / 100% 100% no-repeat; mask: var(--tex) center / 100% 100% no-repeat; }
-.nc-btn .nc-tint { width: calc(var(--nc-w) - 8px); height: calc(var(--nc-w) - 8px); opacity: .78; }
-.nc-btn:hover .nc-tint { opacity: 1; }
+.nc-btn .nc-tint { width: calc(var(--nc-w) - 8px); height: calc(var(--nc-w) - 8px); filter: brightness(0.69); transition: filter 0.3s linear; }
+.nc-btn:hover .nc-tint { filter: brightness(1.4); transition: filter 0.1s linear; }
+.nc-btn:active .nc-tint { filter: brightness(1.6); transition: filter 0.1s linear; }
 .eve-menu-entry .nc-tint { width: 32px; height: 32px; flex: none; }
 /* NeocomButtonColorPicker's tooltip: Select Color over six columns of swatches and the clear button */
 .nc-color-panel { position: fixed; z-index: 2100; padding: 8px; background: rgba(14, 16, 18, 0.95); border: 1px solid rgba(255, 255, 255, 0.1); }
@@ -305,7 +306,10 @@ button { font: inherit; color: inherit; }
 .neocom .eve.nc-blink { animation: nc-blink 1s ease-in-out; }
 @keyframes nc-blink { 0% { filter: brightness(1); } 50% { filter: brightness(2.2) drop-shadow(0 0 4px rgba(255, 255, 255, 0.8)); } 100% { filter: brightness(1); } }
 .nc-btn { position: relative; width: var(--nc-w); height: var(--nc-w); padding: 0; display: grid; place-items: center; background: transparent; border: none; cursor: pointer; }
-.nc-btn img { width: calc(var(--nc-w) - 8px); height: calc(var(--nc-w) - 8px); opacity: .78; }
+/* BaseNeocomButton: the icon in COLOR_IDLE SILVER_GREY (0.69) at glow 0 idle; under the mouse white with glow GLOW_HOVER 0.4 over
+   TIME_ENTRY 0.1 s, back over TIME_EXIT 0.3 s; pressed glow GLOW_MOUSEDOWN 0.6 over TIME_MOUSEDOWN 0.1 s (the glow drawn as brightness);
+   no hover background (natively nothing else on the button changes - native-eve-menu-14572) */
+.nc-btn img { width: calc(var(--nc-w) - 8px); height: calc(var(--nc-w) - 8px); filter: brightness(0.69); transition: filter 0.3s linear; }
 /* ButtonSkills (g265): the gauges over the 48 button, the icon 40 x 40 in SILVER_GREY only while not training */
 .nc-btn.nc-skills svg.nc-sk-gauges { position: absolute; inset: 0; width: var(--nc-w); height: var(--nc-w); pointer-events: none; }
 .nc-skills circle { fill: none; }
@@ -320,8 +324,9 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-skills img.nc-sk-check { position: absolute; left: 3px; top: 5.5px; width: 42px; height: 37px; opacity: 0; pointer-events: none; mix-blend-mode: plus-lighter; }
 .nc-btn.nc-skills[data-state="idle"] img.nc-sk-icon { visibility: visible; }
 .nc-btn.nc-portrait img { width: var(--nc-w); height: var(--nc-w); opacity: 1; }
-.nc-btn:hover { background: url(/client-res/ui/texture/classes/neocom/buttonhover.png) center / 100% 100% no-repeat; }
-.nc-btn:hover img { opacity: 1; }
+.nc-btn:hover img { filter: brightness(1.4); transition: filter 0.1s linear; }
+.nc-btn:active img { filter: brightness(1.6); transition: filter 0.1s linear; }
+.nc-btn.nc-portrait img, .nc-btn.nc-portrait:hover img, .nc-btn.nc-portrait:active img { filter: none; }
 .nc-fill { flex: 1; }
 .neocom .nc-buttons { flex: 0 1 auto; min-height: 0; overflow: hidden; }
 .neocom .nc-buttons > .nc-btn { flex: none; }

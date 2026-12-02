@@ -418,6 +418,36 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         blue.synchro.SleepWallclock(400)
     safe(click_read)
     widthRead['clickRead'] = clickRead
+    hoverRead = []
+    def hover_read():
+        b = [c for c in nc2.buttonCont.children if text(getattr(c, 'name', '')) == 'mail'][0]
+        def parts(tag):
+            ic = b.icon
+            vis = []
+            def walk(o, d=0):
+                if d > 3:
+                    return
+                for c in list(getattr(o, 'children', None) or []) + list(getattr(o, 'background', None) or []):
+                    vis.append([type(c).__name__, text(getattr(c, 'name', '')), safe(lambda: bool(c.display)), safe(lambda: round(c.opacity, 2)), safe(lambda: text(getattr(c, 'texturePath', None)))])
+                    walk(c, d + 1)
+            walk(b)
+            hoverRead.append(dict(tag=tag, glow=safe(lambda: round(ic.glowBrightness, 3)), rgba=safe(lambda: [round(x, 3) for x in ic.GetRGBA()]), parts=vis))
+        parts('idle')
+        b.OnMouseEnter()
+        blue.synchro.SleepWallclock(400)
+        parts('hover')
+        b.OnMouseDown(uiconst.MOUSELEFT)
+        blue.synchro.SleepWallclock(300)
+        parts('down')
+        b.OnMouseUp(uiconst.MOUSELEFT)
+        blue.synchro.SleepWallclock(300)
+        parts('up')
+        b.OnMouseExit()
+        blue.synchro.SleepWallclock(600)
+        parts('exit')
+    import carbonui.const as uiconst
+    safe(hover_read)
+    widthRead['hoverRead'] = hoverRead
     calc_place('calc64left')
     safe(lambda: nc2.SetAlignRight())
     blue.synchro.SleepWallclock(800)
