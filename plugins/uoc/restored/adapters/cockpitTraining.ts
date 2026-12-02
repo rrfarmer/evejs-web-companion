@@ -1,6 +1,7 @@
 import { nextLocalID } from "../app/localID.ts";
 import type { Session, ApiOptions } from "../../../../web/src/plugin-api/index.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
+import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
 import {
   cents,
   fields,
@@ -119,7 +120,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
   if (!Number.isSafeInteger(pilot?.corporationID))
     throw Error("The Cockpit corporation is unreadable.");
   const targets = async (types: number[]) => {
-    const r = await read(`/api/client-data/required-skills?typeIDs=${types.join(",")}`, options);
+    const r = await readRequiredSkills(path => read(path, options), types);
     current();
     if (r.available !== true) throw Error("Native prerequisites are unavailable.");
     return trainingTargets(types, r.required);
@@ -245,7 +246,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     for (let at = 0; at < setup.skillGoals.length; at += 50) {
       const goals = setup.skillGoals.slice(at, at + 50),
         ids = goals.map((g: any) => g.typeID),
-        meta = await read(`/api/client-data/type-prices?typeIDs=${ids.join(",")}`, options);
+        meta = await readTypePrices(path => read(path, options), ids);
       current();
       if (meta.available !== true || ids.some((id: number) => meta.categoryID?.[id] !== 16))
         throw Error("Reviewed skill-goal types are unavailable.");

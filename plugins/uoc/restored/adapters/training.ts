@@ -1,5 +1,6 @@
 import { nextLocalID } from "../app/localID.ts";
 import { trainingPlanTargets, trainingTargets } from "../../shared/trainingTargets.ts";
+import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
 import { isListValue, readKeyVal } from "../../shared/wire.ts";
 import {
   FITTING_TIERS,
@@ -545,9 +546,10 @@ async function hullQuote(
 ) {
   if (!positive(goalTypeID)) throw Error(skill ? "Choose an exact skill." : "Choose an exact ship type.");
   const api = trainingAdapterContext().authenticatedJson;
+  const read = (path: string) => api(path, options);
   const [hull, graph] = await Promise.all([
-    api(`/api/client-data/type-prices?typeIDs=${goalTypeID}`, options),
-    api(`/api/client-data/required-skills?typeIDs=${goalTypeID}`, options),
+    readTypePrices(read, [goalTypeID]),
+    readRequiredSkills(read, [goalTypeID]),
   ]);
   if (
     hull?.available !== true ||
@@ -575,7 +577,7 @@ async function directBookPrices(
     const batch = ids.slice(at, at + 50),
       query = batch.join(",");
     const [prices, lists] = await Promise.all([
-      api(`/api/client-data/type-prices?typeIDs=${query}`, options),
+      readTypePrices(path => api(path, options), batch),
       api(`/api/types/type-lists?typeIDs=${query}&listIDs=93`, options),
     ]);
     if (prices?.available !== true || !prices.basePrice || !prices.published || !lists?.lists)
@@ -917,10 +919,7 @@ export async function readTrainingHullGoals(
   const goals: { typeID: number; name: string }[] = [];
   for (let i = 0; i < data.matches.length; i += 50) {
     const batch = data.matches.slice(i, i + 50),
-      meta = await api(
-        `/api/client-data/type-prices?typeIDs=${batch.map((x: any) => x.typeID).join(",")}`,
-        options,
-      );
+      meta = await readTypePrices(path => api(path, options), batch.map((x: any) => x.typeID));
     if (
       meta?.available !== true ||
       !meta.categoryID ||
@@ -1405,12 +1404,10 @@ export async function confirmIndependentTraining(id: string, options: ApiOptions
 async function expandedGoals(types: number[], goals: SkillGoal[], options: ApiOptions) {
   const all = [...new Set([...types, ...goals.map((g) => g.typeID)])],
     required: Record<string, unknown> = {},
-    api = trainingAdapterContext().authenticatedJson;
+    api = trainingAdapterContext().authenticatedJson,
+    requirementsRead = new Map<number, Record<number, number>>();
   for (let at = 0; at < all.length; at += 50) {
-    const r = await api(
-      `/api/client-data/required-skills?typeIDs=${all.slice(at, at + 50).join(",")}`,
-      options,
-    );
+    const r = await readRequiredSkills(path => api(path, options), all.slice(at, at + 50), requirementsRead);
     if (r.available !== true) throw Error("Native prerequisites are unavailable.");
     Object.assign(required, r.required);
   }

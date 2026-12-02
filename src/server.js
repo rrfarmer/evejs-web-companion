@@ -18,6 +18,7 @@ const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
 const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
+const { createSdeSystemObjects } = require("./clientData/sdeSystemObjects");
 const { hullBrowserData } = require("./clientData/hullBrowser");
 const { readFitting } = require("./clientData/importFitting");
 const { createClientConstants } = require("./clientData/clientConstants");
@@ -357,31 +358,29 @@ const serverSiteNames = options.serverSiteNames || createServerSiteNames({
   eveRoot: config.eveRoot,
   onError: (error, file) => console.warn(`[site-names] ${file} could not be read: ${error && error.message}`),
 });
-// The retail client's built data, read by the client's own loaders from the
-// same install (src/clientData/clientBuiltData.js).
+// The install supplies direct resources on every platform and FSD loaders on Windows.
 const clientDataSource = options.clientBuiltData || createClientBuiltData({
   clientRoot: config.clientRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] a table of the client's built data could not be read: ${error && error.message}`),
 });
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
-// Where there is no install, the tables the dogma-types route reads, from CCP's SDE of the same build
-// (src/clientData/sdeBuiltData.js; docs/native-layer-optional-plan.md, phase 2). With one, the client's own are read.
-const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(
-  options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex }),
-);
-const dogmaBuiltData = () => (typeof clientBuiltData.available === "function" && !clientBuiltData.available() ? sdeBuiltData : clientBuiltData);
+const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
+const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
+// Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
+const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
+const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
 const clientConstants = options.clientConstants || createClientConstants({
-  clientRoot: config.clientRoot,
+  clientRoot: windowsLoaderRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] the client's constants could not be read: ${error && error.message}`),
 });
 // How the retail client words each kind of notification, read by running its
 // code from the same install (src/clientData/clientNotificationFormats.js).
 const clientNotificationFormats = options.clientNotificationFormats || createClientNotificationFormats({
-  clientRoot: config.clientRoot,
+  clientRoot: windowsLoaderRoot,
   python: config.clientPython,
   onError: (error) => console.warn(`[client-data] the client's notification formats could not be read: ${error && error.message}`),
 });
@@ -12972,16 +12971,22 @@ app.get("/api/client-data/accounting-entry-types", requireAuth, async (req, res,
 // A solar system's items as the client lists them (mapSvc.GetSolarsystemItems: eveCfg.GetLocationsLocalBySystem, from
 // the client's own map database): each celestial and NPC station by its number, type, group, the item it orbits and
 // its celestial and orbit index; a stargate with the system it leads to, and a celestial with a name of its own (its
-// celestialNameID, GenericText) with that name. The page names the rest as the client's formatters do. `available`
-// is false when the client cannot be read.
-app.get("/api/client-data/system-objects/:id", requireAuth, (req, res, next) => {
+// celestialNameID, GenericText) with that name. Without the client map, the SDE supplies the objects and their
+// orbits. The page names the rest as the client's formatters do.
+app.get("/api/client-data/system-objects/:id", requireAuth, async (req, res, next) => {
   const solarSystemID = Number(req.params.id);
   if (!Number.isSafeInteger(solarSystemID) || solarSystemID < 30_000_000 || solarSystemID >= 40_000_000) {
     res.status(400).json({ ok: false, error: "INVALID_SOLAR_SYSTEM", message: "A solar system's number is required." });
     return;
   }
   try {
-    const read = clientBuiltData.systemObjects ? clientBuiltData.systemObjects(solarSystemID) : null;
+    let read = null;
+    try {
+      read = clientBuiltData.systemObjects?.(solarSystemID) ?? null;
+    } catch (error) {
+      console.warn(`[client-data] the client's map could not be read: ${error && error.message}`);
+    }
+    read ??= await readSdeSystemObjects(solarSystemID);
     if (read === null) {
       res.json({ ok: true, available: false, objects: [] });
       return;
@@ -12999,6 +13004,8 @@ app.get("/api/client-data/system-objects/:id", requireAuth, (req, res, next) => 
         orbitIndex: row.orbitIndex,
         ...(row.groupID === GROUP_STARGATE ? { destinationID: row.celestialNameID } : {}),
         ...(row.celestialNameID !== null && row.groupID !== GROUP_STARGATE ? { name: names[String(row.celestialNameID)] ?? null } : {}),
+        // The SDE gives a celestial's own name as text where there is no client to word its celestialNameID.
+        ...(row.celestialNameID === null && typeof row.name === "string" ? { name: row.name } : {}),
       })),
       // An NPC station's group is its type's (evetypes.GetGroupID).
       ...read.stations.map((row) => ({
@@ -13722,9 +13729,10 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
     };
     const wanted = listed("typeIDs", 50);
     const askedAttributes = listed("attributeIDs", 200);
-    // The client's tables, or with no install the SDE's (dogmaBuiltData): the Show Info windows choose their kind by
-    // a type's category from here, and fail without it.
-    const built = dogmaBuiltData();
+    // Keep types, attributes, and effects from the same build. Direct client
+    // resources can still be read on a platform without a Windows loader.
+    const canLoadClientTables = clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.();
+    const built = canLoadClientTables === false ? sdeBuiltData : clientBuiltData;
     const [dogmaRows, typeRows, attributeRows, groupCategories, requiredSkills, materialRows, basePrices, portionSizes] = await Promise.all([
       built.rows("typeDogma", wanted),
       built.rows("types", wanted),
@@ -14774,16 +14782,25 @@ app.get("/api/types/volumes", requireAuth, async (req, res, next) => {
       }
     }
     const volumes = {};
-    // And each type's packaged volume (inventorycommon/util.py GetPackagedVolume: the client's own override for the
-    // type, else for its group, else the type's own; src/clientData/holdCapacity.js), where the client's tables can be
-    // read; null where they cannot, or the type is not known. The multibuy window's volume is so reckoned.
+    // The client has packaged volume overrides by type and group (GetPackagedVolume).
+    // For missing reads use the explicit packaged volume from the SDE or effective catalog.
     const packagedTables = await packagedTablesOrNull();
     const packaged = {};
+    const missing = [];
     for (const typeID of asked.slice(0, TYPE_VOLUME_TYPE_LIMIT)) {
-      volumes[String(typeID)] = staticTypeVolume(typeID);
-      const type = typeof staticData.getType === "function" ? staticData.getType(typeID) : null;
-      const packed = packagedTables && type ? packagedVolume(typeID, Number(type.groupID), staticTypeVolume, packagedTables) : null;
-      packaged[String(typeID)] = typeof packed === "number" && Number.isFinite(packed) ? packed : null;
+      const volume = staticTypeVolume(typeID);
+      volumes[typeID] = volume;
+      const type = packagedTables && typeof staticData.getType === "function" ? staticData.getType(typeID) : null;
+      const packed = type ? packagedVolume(typeID, Number(type.groupID), () => volume, packagedTables) : null;
+      packaged[typeID] = Number.isFinite(packed) ? packed : null;
+      if (packaged[typeID] === null) missing.push(typeID);
+    }
+    if (missing.length) {
+      const rows = await sdeBuiltData.rows("types", missing).catch(() => null);
+      for (const typeID of missing) {
+        const packed = rows?.[typeID]?.packagedVolume;
+        if (Number.isFinite(packed)) packaged[typeID] = packed;
+      }
     }
     res.json({
       ok: true,

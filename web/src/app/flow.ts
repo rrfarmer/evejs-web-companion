@@ -14092,21 +14092,32 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
-  /**
-   * Each book's facts as the books window wants them: sold (evetypes.IsSkillAvailableForPurchase: published, and on
-   * the list; without the client's data the list alone goes), and its base price.
-   */
+  /** Direct NPC skillbook sales use the purchase list, publication and the type's base price. */
   async function skillBookFacts(typeIDs: readonly number[]): Promise<Readonly<Record<number, { readonly sold: boolean; readonly basePrice: number | null }>>> {
-    const lists: Record<number, readonly number[] | null> = {};
+    const facts: Record<number, { sold: boolean; basePrice: number | null }> = {};
     for (let at = 0; at < typeIDs.length; at += 32) {
-      Object.assign(lists, await api.loadTypeListsHolding(typeIDs.slice(at, at + 32), [SKILLS_FOR_PURCHASE_LIST], callOptions));
+      const ids = typeIDs.slice(at, at + 32);
+      const [lists, prices] = await Promise.all([
+        api.loadTypeListsHolding(ids, [SKILLS_FOR_PURCHASE_LIST], callOptions),
+        api.getTypePrices(ids, callOptions).catch(() => null),
+      ]);
+      const listed = ids.filter((id) => lists[id]?.includes(SKILLS_FOR_PURCHASE_LIST));
+      const missing = listed.filter((id) => prices?.basePrice[id] == null || prices?.published[id] == null);
+      const dogma = missing.length ? await api.getDogmaTypes(missing, [], callOptions).catch(() => null) : null;
+      for (const id of ids) {
+        const row = dogma?.available ? dogma.types[id] : null;
+        const book = row?.categoryID === CATEGORY_SKILL_TYPES ? row : null;
+        const published = prices?.published[id] ?? book?.published;
+        const fallbackBasePrice = book?.basePrice ?? 0;
+        facts[id] = {
+          sold: listed.includes(id) && (published ?? !prices?.available),
+          // The SDE reader defaults an absent base price to zero.
+          basePrice: prices?.basePrice[id] ??
+            (Number.isFinite(fallbackBasePrice) && fallbackBasePrice > 0 ? fallbackBasePrice : null),
+        };
+      }
     }
-    const prices = await api.getTypePrices(typeIDs, callOptions)
-      .catch(() => ({ available: false, basePrice: {} as Readonly<Record<number, number | null>>, published: {} as Readonly<Record<number, boolean | null>> }));
-    return Object.fromEntries(typeIDs.map((skill) => [skill, {
-      sold: lists[skill]?.includes(SKILLS_FOR_PURCHASE_LIST) === true && (!prices.available || prices.published[skill] === true),
-      basePrice: prices.basePrice[skill] ?? null,
-    }]));
+    return facts;
   }
 
   async function buyMissingSkillBooks(typeIDs: readonly number[]): Promise<boolean> {

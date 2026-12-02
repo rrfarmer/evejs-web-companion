@@ -1,4 +1,5 @@
 import { trainingTargets, trainingPlanTargets } from "../shared/trainingTargets.ts";
+import { readRequiredSkills, readTypePrices } from "../shared/pilotTypeData.ts";
 export { trainingTargets } from "../shared/trainingTargets.ts";
 import { randomUUID } from "node:crypto";
 import { fittingItems, fittingRow } from "../shared/savedFitting.ts";
@@ -653,7 +654,7 @@ export function createTrainingRun(
         const fit = setup.fittingID ? await readFit() : [setup.goalTypeID];
         if (fit.length > 50)
           throw Error("The selected fitting exceeds the supported review size.");
-        const types = await fetchJSON(`/api/client-data/type-prices?typeIDs=${fit.join(",")}`);
+        const types = await readTypePrices(fetchJSON, fit);
         if (
           types.available !== true ||
           types.categoryID?.[setup.goalTypeID] !== (setup.skillAction ? 16 : 6) ||
@@ -671,17 +672,18 @@ export function createTrainingRun(
           );
         }
         const all = [...new Set([...goalTypes, ...(setup.skillGoals ?? []).map((g) => g.typeID)])],
-          required: Record<string, unknown> = {};
+          required: Record<string, unknown> = {},
+          requirementsRead = new Map<number, Record<number, number>>();
         for (let at = 0; at < all.length; at += 50) {
           const ids = all.slice(at, at + 50),
-            req = await fetchJSON(`/api/client-data/required-skills?typeIDs=${ids.join(",")}`);
+            req = await readRequiredSkills(fetchJSON, ids, requirementsRead);
           if (req.available !== true) throw Error("Required skill data is unavailable.");
           Object.assign(required, req.required);
         }
         if (setup.skillGoals?.length)
           for (let at = 0; at < setup.skillGoals.length; at += 50) {
             const ids = setup.skillGoals.slice(at, at + 50).map((g) => g.typeID),
-              meta = await fetchJSON(`/api/client-data/type-prices?typeIDs=${ids.join(",")}`);
+              meta = await readTypePrices(fetchJSON, ids);
             if (meta.available !== true || ids.some((id) => meta.categoryID?.[id] !== 16))
               throw Error("Reviewed skill-goal types are unavailable.");
           }
@@ -701,7 +703,7 @@ export function createTrainingRun(
         let total = 0;
         if (missing.length) {
           const [prices, lists] = await Promise.all([
-            fetchJSON(`/api/client-data/type-prices?typeIDs=${missing.join(",")}`),
+            readTypePrices(fetchJSON, missing),
             fetchJSON(`/api/types/type-lists?typeIDs=${missing.join(",")}&listIDs=93`),
           ]);
           if (
@@ -1080,7 +1082,7 @@ export const trainingInspectRun: BackendRun = {
           throw Error("The selected fitting name is unavailable.");
         try {
           if (types.length > 50) throw Error("Fitting is too large to inspect.");
-          const metadata = await json(`/api/client-data/type-prices?typeIDs=${types.join(",")}`);
+          const metadata = await readTypePrices(json, types);
           if (
             metadata.available !== true ||
             !object(metadata.categoryID) ||
@@ -1092,7 +1094,7 @@ export const trainingInspectRun: BackendRun = {
           const relevant = types.filter(
             (id) => id === fit.goalTypeID || [7, 18, 32].includes(metadata.categoryID[id]),
           );
-          const req = await json(`/api/client-data/required-skills?typeIDs=${relevant.join(",")}`);
+          const req = await readRequiredSkills(json, relevant);
           if (req.available !== true) throw Error("Required skill data is unavailable.");
           const target = trainingTargets(relevant, req.required),
             known = new Set(sheet.skills.map((s) => s.typeID));
@@ -1104,7 +1106,7 @@ export const trainingInspectRun: BackendRun = {
           const bookPricesCents: Record<number, number> = {};
           if (missing.length) {
             const [prices, lists] = await Promise.all([
-              json(`/api/client-data/type-prices?typeIDs=${missing.join(",")}`),
+              readTypePrices(json, missing),
               json(`/api/types/type-lists?typeIDs=${missing.join(",")}&listIDs=93`),
             ]);
             if (

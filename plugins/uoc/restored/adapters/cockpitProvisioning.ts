@@ -17,6 +17,7 @@ import {
   type ExistingHull,
 } from "../../provisioning/existingHull.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
+import { readRequiredSkills } from "../../shared/pilotTypeData.ts";
 import { loadFitting } from "../../../../web/src/plugin-api/flying.ts";
 type Read = (path: string, options: ApiOptions, body?: unknown) => Promise<any>;
 const reviews = new Map<
@@ -115,7 +116,7 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
     const types = [
       ...new Set<number>([shipTypeID, ...r.contract.equipment.map((e: number[]) => e[1])]),
     ];
-    const graph = await json(`/api/client-data/required-skills?typeIDs=${types.join(",")}`),
+    const graph = await readRequiredSkills(json, types),
       sheet = (await json("/api/bridge/skills")).skills;
     if (
       graph.available !== true ||
