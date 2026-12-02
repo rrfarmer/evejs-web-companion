@@ -62,11 +62,13 @@ const COMPONENT: Record<string, number> = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, 
 function mixerValue(c: Record<string, unknown>, linear: boolean): number[] {
   const a = Array.isArray(c.color1) ? (c.color1 as number[]) : [0, 0, 0, 1], b = Array.isArray(c.color2) ? (c.color2 as number[]) : [0, 0, 0, 1];
   const t = typeof c.lerpValue === "number" ? c.lerpValue : 0;
-  let out = [0, 1, 2, 3].map((i) => (a[i] ?? (i === 3 ? 1 : 0)) + ((b[i] ?? (i === 3 ? 1 : 0)) - (a[i] ?? (i === 3 ? 1 : 0))) * t);
+  // (one array, worked in place)
+  const out = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) { const from = a[i] ?? (i === 3 ? 1 : 0), to = b[i] ?? (i === 3 ? 1 : 0); out[i] = from + (to - from) * t; }
   const sat = typeof c.saturation === "number" ? c.saturation : 1;
-  if (sat !== 1) { const i = out[0]! * 0.299 + out[1]! * 0.587 + out[2]! * 0.114; out = out.map((v) => i + (v - i) * Math.max(0, sat)); }
+  if (sat !== 1) { const i = out[0]! * 0.299 + out[1]! * 0.587 + out[2]! * 0.114; const s = Math.max(0, sat); for (let j = 0; j < 4; j++) out[j] = i + (out[j]! - i) * s; }
   const k = typeof c.brightness === "number" ? c.brightness : 1;
-  out = out.map((v) => v * k);
+  for (let j = 0; j < 4; j++) out[j] = out[j]! * k;
   if (typeof c.alphaOverride === "number" && c.alphaOverride !== -1) out[3] = Math.min(1, Math.max(0, c.alphaOverride));
   if (linear) for (let i = 0; i < 3; i++) { const x = out[i]!; out[i] = x < 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }
   return out;
@@ -650,7 +652,11 @@ export class ChildAnimator {
     const a = q.attr ?? this.quadColour;
     if (!a) return;
     const k = this.shown(q) ? q.brightness : 0;
-    a.setXYZW(q.index, (q.color[0] ?? 1) * k, (q.color[1] ?? 1) * k, (q.color[2] ?? 1) * k, (q.color[3] ?? 1) * k);
+    const r = (q.color[0] ?? 1) * k, g = (q.color[1] ?? 1) * k, b = (q.color[2] ?? 1) * k, w = (q.color[3] ?? 1) * k;
+    // (the buffer written and marked for upload only when this quad's colour changed: every quad's write each frame
+    // re-uploaded the whole colour buffer each frame)
+    if (a.getX(q.index) === Math.fround(r) && a.getY(q.index) === Math.fround(g) && a.getZ(q.index) === Math.fround(b) && a.getW(q.index) === Math.fround(w)) return;
+    a.setXYZW(q.index, r, g, b, w);
     a.needsUpdate = true;
   }
 
