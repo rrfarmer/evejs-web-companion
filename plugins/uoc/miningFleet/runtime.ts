@@ -2521,7 +2521,12 @@ function makeGroup(
     nextBeltReadAt = 0,
     nextBeltReason = "Three valid native grids show no remaining asteroids.";
   async function beltDepleted(entry: Entry, claim: Claim) {
-    if (stopping || relocating || target?.kind !== "BELT" || !effectiveSetup.beltID) return;
+    if (stopping || relocating) return;
+    if (target?.kind === "ICE") {
+      report(entry, "Ice site depleted", "No ice targets remain at the assigned site.", "paused");
+      return;
+    }
+    if (target?.kind !== "BELT" || !effectiveSetup.beltID) return;
     report(entry, "Belt depleted", nextBeltReason, "paused");
     if (selectingNext || Date.now() < nextBeltReadAt) return;
     if (

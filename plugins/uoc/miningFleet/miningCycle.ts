@@ -98,12 +98,14 @@ export function iceCycleTiming(
   after: Awaited<ReturnType<typeof decodeModuleObservation>>,
   targetID: number,
   gain: number,
+  targetDepleted = false,
 ) {
   const matching = active.activeTargets.filter((e) => e.targetID === targetID);
   if (
     matching.length !== 1 ||
     !Number.isSafeInteger(gain) ||
-    gain <= 0 ||
+    gain < 0 ||
+    (gain === 0 && !targetDepleted) ||
     after.moduleID !== active.moduleID ||
     after.typeID !== active.typeID ||
     after.ownerID !== active.ownerID ||
@@ -120,10 +122,8 @@ export function iceCycleTiming(
     !/^\d+$/.test(after.timeFiletime)
   )
     return null;
-  if (
-    BigInt(after.timeFiletime) - BigInt(effect.startFiletime) <
-    BigInt(Math.ceil(effect.durationMs * 10000))
-  )
+  const elapsed = BigInt(after.timeFiletime) - BigInt(effect.startFiletime);
+  if (elapsed < 0n || (gain > 0 && elapsed < BigInt(Math.ceil(effect.durationMs * 10000))))
     return null;
   return {
     targetID,
@@ -206,9 +206,16 @@ export async function createFleetMiningCycle(
   const discovery = setup.site
     ? createSiteDiscovery(run, session, { shipID, systemID: setup.systemID, current })
     : null;
-  const rocksAt = async (space: Awaited<ReturnType<typeof readMiningReadiness>>["space"]) =>
+  const rocksAt = async (space: MiningReadiness["space"]) =>
     setup.site
-      ? claimedSiteRocks(space, setup.site, await discovery!.read(), shipID, run.characterID)
+      ? claimedSiteRocks(
+          space,
+          setup.site,
+          await discovery!.read(),
+          shipID,
+          run.characterID,
+          family === "ice",
+        )
       : claimedBeltRocks(space, {
           shipID,
           characterID: run.characterID,
@@ -901,10 +908,30 @@ export async function createFleetMiningCycle(
       );
     return { rows, observedAt: Date.now(), holds, primary };
   }
-  const quantity = (rows: Awaited<ReturnType<typeof holds>>["rows"], typeID: number) => {
+  const quantity = (rows: readonly Pick<NativeInventoryRow, "typeID" | "quantity">[], typeID: number) => {
     const n = rows.filter((r) => r.typeID === typeID).reduce((sum, r) => sum + r.quantity, 0);
     if (!Number.isSafeInteger(n)) throw Error("Native ore quantity is invalid.");
     return n;
+  };
+  const iceQuantity = async (typeID: number) => {
+    const rows = await readNativeShipHolds(
+      session,
+      current,
+      run.characterID,
+      shipID,
+      miningBays.map(([, flag]) => flag),
+    ).catch((error) => {
+      // Gateway List already goes to the server. It has no client-local inventory cache.
+      const refusal = error as { code?: string; status?: number; message?: string } | null;
+      if (
+        refusal?.code === "CALL_NOT_ALLOWED" &&
+        refusal.status === 403 &&
+        refusal.message === "invCache.InvalidateLocationCache is not on the web-call allowlist."
+      )
+        return null;
+      return fleetReadFailed(error);
+    });
+    return quantity(rows ?? (await holds()).rows, typeID);
   };
   const intent = (kind: string, details: unknown) => {
     beforeAction();
@@ -1005,7 +1032,28 @@ export async function createFleetMiningCycle(
     return false;
   }
 
-  async function reconcileMiningEffect() {
+  async function readIceCycleTiming(
+    active: Awaited<ReturnType<typeof moduleState>>,
+    after: Awaited<ReturnType<typeof moduleState>>,
+    targetID: number,
+    gain: number,
+  ) {
+    if (gain !== 0) return iceCycleTiming(active, after, targetID, gain);
+    const finished = iceCycleTiming(active, after, targetID, gain, true);
+    if (!finished) return null;
+    const { ready, space } = await readMiningReadiness(
+      run, session, shipID, setup.systemID, current,
+    ).catch(observationUnavailable);
+    if (!ready) throw new FleetObservationUnavailable("Checking the original ice grid.");
+    await rocksAt(space).catch(observationUnavailable);
+    current();
+    const rock = space.entities.find((e) => e.itemID === targetID);
+    if (rock && rock.remainingQuantity !== 0)
+      throw new FleetObservationUnavailable("Waiting for the original ice target to update.");
+    return finished;
+  }
+
+  async function reconcileMiningEffect(working = false) {
     const pending = state.pending,
       details = pending.details,
       active = pending.activeProof as Awaited<ReturnType<typeof moduleState>> | undefined;
@@ -1034,29 +1082,42 @@ export async function createFleetMiningCycle(
       typeID: details.typeID,
       flagID: details.flagID,
     });
-    const gain = quantity((await holds()).rows, details.oreTypeID) - details.before;
-    const timing = family === "ice" ? iceCycleTiming(active, after, details.targetID, gain) : null;
+    const afterQuantity =
+      family === "ice"
+        ? await iceQuantity(details.oreTypeID)
+        : quantity((await holds()).rows, details.oreTypeID);
+    const gain = afterQuantity - details.before;
+    const timing = family === "ice"
+      ? await readIceCycleTiming(active, after, details.targetID, gain)
+      : null;
     current();
     if (
       family === "ice" ? !timing : !observedOreCycleSettled(active, after, details.targetID, gain)
     )
-      throw Error("Fleet mining mutation requires reconciliation before Stop.");
+      throw Error(working
+        ? "Full native ice cycle is not proven; activation remains fenced."
+        : "Fleet mining mutation requires reconciliation before Stop.");
     const next = {
       ...state,
       identity,
+      retired:
+        timing && gain === 0 && !state.retired.includes(details.targetID)
+          ? [...state.retired, details.targetID]
+          : state.retired,
       lastCycle: {
         ...pending,
         activeObserved: true,
         gain,
         observedAt: Date.now(),
         ...(timing ? { iceTiming: timing } : {}),
-        reconciledReadOnly: true,
+        ...(!working ? { reconciledReadOnly: true } : {}),
       },
       pending: null,
     };
     document.write(next);
     state = next;
     cycleOwner = run.botID;
+    return gain;
   }
 
   return {
@@ -1211,7 +1272,9 @@ export async function createFleetMiningCycle(
         return "blocked" as const;
       }
       const onGrid = beltRocks ?? (await rocksAt(space).catch(observationUnavailable));
-      const rocks = onGrid.filter((r) => belt || !state.retired.includes(r.itemID));
+      const rocks = onGrid.filter((r) =>
+        belt || (!state.retired.includes(r.itemID) && (family !== "ice" || r.remainingQuantity !== 0)),
+      );
       const holdTypes = currentHold.rows.map((r) => r.typeID);
       const rockTypes = rocks.map((r) => r.miningYieldTypeID ?? r.typeID).filter(valid);
       const dropThreshold = compression
@@ -1381,6 +1444,7 @@ export async function createFleetMiningCycle(
       }
       if (!rocks.length) {
         if (belt) return "blocked" as const;
+        if (family === "ice") return "depleted" as const;
         throw Error("No exact claimed-source asteroid is observable.");
       }
       if (rocks.some((r) => !r.geometryAvailable)) throw Error("Asteroid geometry is unreadable.");
@@ -1696,7 +1760,10 @@ export async function createFleetMiningCycle(
         if (!locked) throw Error("Target lock remains unresolved during Stop.");
         return "blocked" as const;
       }
-      const before = quantity((await holds()).rows, chosen.typeID),
+      const before =
+          family === "ice"
+            ? await iceQuantity(chosen.typeID)
+            : quantity((await holds()).rows, chosen.typeID),
         cycleMs = (await moduleState(module)).attributes?.[73];
       if (typeof cycleMs !== "number" || cycleMs <= 0)
         throw Error("Native mining cycle duration is unavailable.");
@@ -1760,7 +1827,9 @@ export async function createFleetMiningCycle(
         before,
         current,
         module: () => moduleState(module),
-        quantity: async () => quantity((await holds()).rows, chosen.typeID),
+        // Ice is credited at the end of the effect. Read the actual gain after native inactivity.
+        quantity: async () =>
+          family === "ice" ? before : quantity((await holds()).rows, chosen.typeID),
         onActive(observed) {
           if (!state.pending.activeProof) {
             state.pending.activeProof = observed;
@@ -1771,12 +1840,7 @@ export async function createFleetMiningCycle(
         wait,
       });
       if (family === "ice") {
-        const active = state.pending.activeProof as
-            Awaited<ReturnType<typeof moduleState>> | undefined,
-          after = await moduleState(module),
-          timing = active && iceCycleTiming(active, after, chosen.rock.itemID, result.gain);
-        if (!timing) throw Error("Full native ice cycle is not proven; activation remains fenced.");
-        state.pending.iceTiming = timing;
+        return (await reconcileMiningEffect(true)) > 0 ? "yield" as const : "blocked" as const;
       }
       state.lastCycle = {
         ...state.pending,

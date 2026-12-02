@@ -2,7 +2,7 @@ import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import type { PilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import { readMiningReadiness } from "./nativeBelt.ts";
 import { targetKey, type Claim, type SynchronousStore } from "./targetBoard.ts";
-import { selectNativeSite, type NativeSite, type SiteTarget } from "./siteDiscovery.ts";
+import { claimedSiteRocks, selectNativeSite, type NativeSite, type SiteTarget } from "./siteDiscovery.ts";
 import { sameSiteClassification, validSavedSiteClassification } from "./siteSelection.ts";
 import { FleetObservationUnavailable, fleetReadFailed } from "./stopSignal.ts";
 type Scope = Pick<PluginRunContext, "characterID" | "baseUrl" | "fetch">;
@@ -53,6 +53,7 @@ export function createSiteNavigation(
     allowDraining?: boolean;
     authority: () => Authority | null;
     readSites: () => Promise<NativeSite[]>;
+    allowExhaustedIce?: boolean;
     current: () => void;
     movementAdmission?: () => Promise<void>;
     document: SynchronousStore;
@@ -160,10 +161,18 @@ export function createSiteNavigation(
     )
       throw Error("Exact site claim is stale or lost.");
   };
-  const verifySite = async () => {
+  const verifySite = async (allowMissingIceSite = false) => {
     verifyAuthority();
     const sites = await config.readSites().catch(fleetReadFailed);
     verifyAuthority();
+    if (
+      allowMissingIceSite &&
+      config.allowExhaustedIce &&
+      !state.pending &&
+      site.target.kind === "ICE" &&
+      !sites.some((candidate) => candidate.scannerKey === site.scannerKey)
+    )
+      return { sites, missing: true };
     const fresh = selectNativeSite(sites, site.target.kind, site.scannerKey);
     if (!equalSite(fresh, site)) throw Error("Selected site was replaced or changed.");
     if (
@@ -172,7 +181,7 @@ export function createSiteNavigation(
       now() - fresh.observedAt > 15000
     )
       throw Error("Scanner observation is stale.");
-    return fresh;
+    return { sites, missing: false };
   };
   const physical = async () => {
     verifyAuthority();
@@ -186,13 +195,23 @@ export function createSiteNavigation(
       stopped: x.space.ship?.mode?.toUpperCase() === "STOP",
       arrived: x.ready && metres < 150000,
       metres,
+      space: x.space,
       evidence: { sampledAtMs: x.space.sampledAtMs!, position: structuredClone(ship.position) },
     };
   };
   async function observeArrival() {
-    await verifySite();
+    await verifySite(true);
     const position = await physical();
-    await verifySite();
+    const scanned = await verifySite(true);
+    if (scanned.missing) {
+      if (!position.arrived)
+        throw new FleetObservationUnavailable("Checking the last observed ice site.");
+      try {
+        claimedSiteRocks(position.space, site, scanned.sites, config.shipID, run.characterID, true);
+      } catch (error) {
+        throw new FleetObservationUnavailable("Checking the empty ice grid.", { cause: error });
+      }
+    }
     if (!position.arrived) return false;
     if (state.pending) {
       if (position.evidence.sampledAtMs <= state.pending.before.sampledAtMs) return false;

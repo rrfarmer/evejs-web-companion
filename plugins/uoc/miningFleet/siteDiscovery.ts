@@ -169,15 +169,22 @@ export function claimedSiteRocks(
   sites: readonly NativeSite[],
   shipID: number,
   characterID: number,
+  allowEmptyIceSite = false,
 ) {
-  const fresh = selectNativeSite(sites, site.target.kind, site.scannerKey);
-  if (
-    JSON.stringify(fresh.target) !== JSON.stringify(site.target) ||
-    fresh.instanceID !== site.instanceID ||
-    fresh.label !== site.label ||
-    !sameSiteClassification(site, fresh)
-  )
-    throw Error("Mining site was replaced.");
+  const missingIceSite =
+    allowEmptyIceSite &&
+    site.target.kind === "ICE" &&
+    !sites.some((s) => s.scannerKey === site.scannerKey);
+  if (!missingIceSite) {
+    const fresh = selectNativeSite(sites, site.target.kind, site.scannerKey);
+    if (
+      JSON.stringify(fresh.target) !== JSON.stringify(site.target) ||
+      fresh.instanceID !== site.instanceID ||
+      fresh.label !== site.label ||
+      !sameSiteClassification(site, fresh)
+    )
+      throw Error("Mining site was replaced.");
+  }
   const d = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) =>
       Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z),
     p = site.target.position;
@@ -215,7 +222,7 @@ export function claimedSiteRocks(
       ))
   )
     throw Error("Mining site grid overlaps another source.");
-  return space.entities.filter(
+  const rocks = space.entities.filter(
     (e) =>
       e.categoryID === 25 &&
       e.itemID > 0 &&
@@ -224,6 +231,10 @@ export function claimedSiteRocks(
       d(e.position, p) < 150000 &&
       (!generatedIce || (e.itemID > site.scannerKey && e.itemID < site.scannerKey + 100)),
   );
+  // The scanner can remove a depleted ice site before the last miners observe their cycle end.
+  if (missingIceSite && (!generatedIce || rocks.some((r) => r.remainingQuantity !== 0)))
+    throw Error("Missing ice site does not match an empty native grid.");
+  return rocks;
 }
 /** The held session alone supplies both flight identity and the bound system scanner. */
 export function createSiteDiscovery(

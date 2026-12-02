@@ -1,7 +1,12 @@
 import { splitMiningSites } from "./inspect.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeNativeSites, selectNativeSite, createSiteDiscovery } from "./siteDiscovery.ts";
+import {
+  claimedSiteRocks,
+  decodeNativeSites,
+  selectNativeSite,
+  createSiteDiscovery,
+} from "./siteDiscovery.ts";
 const dict = (entries: any[] = []) => ({ type: "dict", entries }),
   kv = (entries: any[]) => ({ type: "object", name: "util.KeyVal", args: dict(entries) }),
   real = (value: number) => ({ type: "real", value });
@@ -36,6 +41,41 @@ test("valid scanner empty is distinct from unreadable tuple or unresolved mining
     [dict(), dict([[1, {}]]), dict(), dict()],
   ])
     assert.throws(() => decodeNativeSites(raw, 300, 100));
+});
+
+test("a vanished generated ice site needs an empty native grid at the original position", () => {
+  const systemID = 30002507;
+  const scannerKey = 5400025070000;
+  const site = decodeNativeSites(
+    [dict([[scannerKey, kv([
+      ["instanceID", 17],
+      ["targetID", "BZF-292"],
+      ["dungeonID", 5497],
+      ["archetypeID", 28],
+      ["scanStrengthAttribute", 211],
+      ["solarSystemID", systemID],
+      ["position", [1, 2, 3]],
+    ])]]), dict(), dict(), dict()],
+    systemID,
+    100,
+  )[0]!;
+  const scene = {
+    inSpace: true,
+    solarSystemID: systemID,
+    shipID: 11,
+    sampledAtMs: 100,
+    ship: { itemID: 11, geometryAvailable: true, position: site.target.position },
+    entities: [],
+  } as unknown as Parameters<typeof claimedSiteRocks>[0];
+  assert.deepEqual(claimedSiteRocks(scene, site, [], 11, 1, true), []);
+  assert.throws(() => claimedSiteRocks({ ...scene, stateValid: false }, site, [], 11, 1, true), /grid is unavailable/);
+  const rocks = [
+    { itemID: scannerKey + 1, categoryID: 25, geometryAvailable: true,
+      beltID: null, position: site.target.position, remainingQuantity: null },
+  ] as unknown as typeof scene.entities;
+  assert.throws(() => claimedSiteRocks({ ...scene, entities: rocks }, site, [], 11, 1, true), /empty native grid/);
+  const replaced = { ...site, instanceID: 18 };
+  assert.throws(() => claimedSiteRocks(scene, site, [replaced], 11, 1, true), /site was replaced/);
 });
 test("held scanner read checks exact pilot and flight scope around GetFullState", async () => {
   let calls = 0;

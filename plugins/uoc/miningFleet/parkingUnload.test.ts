@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { unloadParkingFreight } from "./parkingUnload.ts";
+import { createOperation } from "./operation.ts";
+import { summarizeFleetRun } from "./operationStore.ts";
+import { memoryFleetDocuments, memoryOperationStore } from "./operationStoreFixture.ts";
+import { createTargetBoard } from "./targetBoard.ts";
 test("parking unload uses exact own freight and reconciles lost transfer without replay", async () => {
   let rows: any[] = [
       {
@@ -93,4 +97,24 @@ test("parking unload uses exact own freight and reconciles lost transfer without
   const receipt = await unloadParkingFreight(run, session, config);
   assert.equal(receipt?.source.kind, "own-ship-freight");
   assert.equal(writes, 1);
+
+  const storage = memoryFleetDocuments();
+  storage.document("mining-fleet-parking-unload:" + JSON.stringify(["op", "run", 3, 13])).write(saved);
+  const operation = createOperation(
+    memoryOperationStore(),
+    createTargetBoard(storage.document("target-board")),
+    {
+      operationID: "op",
+      runID: "run",
+      systemID: 300,
+      destinationID: config.delivery.destinationID,
+      haulMode: "SELF_UNLOAD",
+      delivery: config.delivery,
+      members: [{ characterID: 3, shipID: 13, role: "MINER" }],
+    },
+  );
+  const selfUnload = { ...operation.snapshot(), stopRequested: true as const };
+  assert.equal(summarizeFleetRun(storage, "op", "run", selfUnload, null)?.deliveredUnits, 10);
+  const elsewhere = { ...selfUnload, delivery: { ...config.delivery, destinationID: 601 } };
+  assert.equal(summarizeFleetRun(storage, "op", "run", elsewhere, null)?.deliveredUnits, 0);
 });

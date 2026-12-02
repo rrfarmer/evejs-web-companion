@@ -23,6 +23,7 @@ export function createNativeMiningNavigation(
     beltID?: number;
     site?: NativeSite;
     allowDraining?: boolean;
+    allowExhaustedIce?: boolean;
     authority?: () => { state: string; target: Target; claim: Claim | null } | null;
     document?: (key: string) => SynchronousStore;
     timing?: MccTiming;
@@ -54,6 +55,7 @@ export function createNativeMiningNavigation(
               site,
               claim,
               allowDraining: options.allowDraining,
+              allowExhaustedIce: options.allowExhaustedIce,
               authority: options.authority as any,
               readSites: discovery.read,
               current: options.current,
@@ -121,7 +123,7 @@ export function createNativeMiner(
       | "observeFlight"
     > & { mineCycle: RawMinerNative["mineCycle"] },
 ): RawMinerNative {
-  const navigation = createNativeMiningNavigation(run, session, options);
+  const navigation = createNativeMiningNavigation(run, session, { ...options, allowExhaustedIce: true });
   const observer = createNativeRawObserver(run, session, {
     ...options,
     assertAtTarget: navigation.assertAtTarget,
