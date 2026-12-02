@@ -22,10 +22,15 @@ interface Layout { root: string; parts: Part[]; capital?: Pose; paths?: Record<s
 /** A dock hull's mesh rig, its LOD meshes taken as they come in (they follow the model; a while). */
 async function rigWhenLoaded(dna: string, model: THREE.Object3D): Promise<void> {
   const sk = await hullSkeleton(dna).catch(() => null);
-  if (!sk) return;
-  for (let tries = 0; tries < 120; tries++) {
+  for (let tries = 0; sk && tries < 120; tries++) {
     attachMeshRig(sk, model);
     await new Promise((r) => setTimeout(r, 1000));
+  }
+  // (a hull of one bone and no animations - mgenh_mh01_simple, mgenh_pl01, mgenh_ow01, mgenh_ch01: its controllers'
+  // mesh animations find nothing to play, natively too; their plays are not kept)
+  if (!model.userData.meshRig) {
+    delete model.userData.meshRigHost;
+    delete model.userData.meshRigQueue;
   }
 }
 
