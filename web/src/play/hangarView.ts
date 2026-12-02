@@ -267,6 +267,8 @@ export class HangarView {
    * it at CalculateTargetPoint's distance each frame - so it follows the docking ship - until the pilot moves the camera.
    */
   private modularFollow: { sizeClass: 1 | 2; zoomFactor: number; offset?: [number, number, number] } | null = null;
+  /** Why the last showing had no dock flight (for probes). */
+  private flightSkip: Record<string, unknown> | null = null;
   private idle: { since: number; from: { yaw: number; pitch: number; distance: number } } | null = null;
   private lastInput = performance.now();
   private lastBob = 0;
@@ -414,6 +416,8 @@ export class HangarView {
     // a board in the same hangar from one dock to another: the camera flies (SetFlightPath), from where it is
     const flightFrom = !loadHangar && this.playerDock && dock && !this.capitalCamera && this.playerDock !== dock && this.ship
       ? { dock: this.playerDock, eye: this.camera.position.clone(), at: this.controls.target.clone() } : null;
+    // (for probes: why a showing had no flight)
+    this.flightSkip = flightFrom ? null : { loadHangar, hadDock: !!this.playerDock, dock: !!dock, capital: this.capitalCamera, sameDock: this.playerDock === dock, ship: !!this.ship };
     this.flight = null;
     this.playerDock = dock && !this.capitalCamera ? dock : null;
     if (hangar) this.markPlayerDock(hangar);
@@ -510,6 +514,7 @@ export class HangarView {
     // (a small or medium Upwell dock: ModularHangarCamera's own arrival, not the station hangar's swing)
     const modularArrival = first && !!this.playerDock;
     this.entryFrom = first && !modularArrival ? performance.now() : null;
+    const priorZoom = this.modularFollow?.zoomFactor;
     this.modularFollow = null;
     if (modularArrival) {
       this.modularFollow = { sizeClass: hangarGraphics?.modular?.dock === "medium" ? 2 : 1, zoomFactor: 0.9 };
@@ -551,6 +556,11 @@ export class HangarView {
         this.camera.lookAt(this.flight.at);
         this.setFov(1);
       }
+    }
+    // ModularHangarCamera stays the camera through any showing in a small or medium Upwell dock: with no flight (a ship
+    // shown in the dock it stood in, or none to fly from) it keeps following at its zoom
+    if (!first && !this.flight && this.playerDock && !this.capitalCamera) {
+      this.modularFollow = { sizeClass: hangarGraphics?.modular?.dock === "medium" ? 2 : 1, zoomFactor: priorZoom ?? PHASE_2_END_ZOOM_LEVEL };
     }
     if (hangar) this.probe(this.capitalCamera ? model.position : look);
     void this.placeDockedShips();

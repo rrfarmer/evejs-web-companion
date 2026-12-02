@@ -120,7 +120,8 @@ export class DockFlight {
     const blendRamp = (PHASE_1_TO_2_BLEND_DURATION - e) / PHASE_1_TO_2_BLEND_DURATION;
     this.camSpeed.multiplyScalar(Math.pow(0.6 + 0.4 * blendRamp, dt * 60));
     const progress = (PHASE_2_DURATION - e) / PHASE_2_DURATION;
-    this.eye.copy(target.lerp(rest, 1 - progress));
+    // (the client's lerp by 1 - progress each update, at its own frame rate: per 1/60 s here, as the speed's decay)
+    this.eye.copy(target.lerp(rest, perFrame(1 - progress, dt)));
     if (this.eye.distanceToSquared(rest) < 5) this.phase = 0;
   }
 }
