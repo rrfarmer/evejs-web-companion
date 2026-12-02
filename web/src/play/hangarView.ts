@@ -616,7 +616,11 @@ export class HangarView {
     if (!first && !this.flight && this.playerDock && !this.capitalCamera) {
       this.modularFollow = { sizeClass: hangarGraphics?.modular?.dock === "medium" ? 2 : 1, zoomFactor: priorZoom ?? PHASE_2_END_ZOOM_LEVEL };
     }
-    if (hangar) this.probe(this.capitalCamera ? model.position : look);
+    // the page's stand-in probe cube, rendered as a hangar loads and not again for a showing in the same hangar: natively
+    // a board does no probe work (ShowView turns reflections off - DisableReflectionProbe, reflectionQuality OFF - and
+    // the hangar scene's reflectionProbe is None in 3698585, so PlaceReflectionProbe does nothing), where this cube's six
+    // faces and PMREM blocked the page's main thread 2.2 s at each board
+    if (hangar && (loadHangar || !this.probeEnv)) this.probe(this.capitalCamera ? model.position : look);
     void this.placeDockedShips();
   }
 
