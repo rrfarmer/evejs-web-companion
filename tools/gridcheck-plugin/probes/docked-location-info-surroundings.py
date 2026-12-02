@@ -1,5 +1,6 @@
 """The location info panel's ListSurroundingsBtn (its header button, groupByType, useDynamicMapItems): its GetMenu()
-entries and their submenus' first texts, docked; nothing is chosen."""
+entries and their submenus' first texts, docked, and the first thing's own submenu under Stations and Structures
+(deeper: each entry's text, type and whether it has a submenu); nothing is chosen."""
 import blue
 
 def wait_for(predicate, tries=100, ms=100):
@@ -43,6 +44,30 @@ def entry_sub(e):
         return dict(count=len(sub), first=[entry_text(x) for x in sub[:20]])
     return None
 
+def raw_sub(e):
+    sub = None
+    for k in ('subMenuData', '_subMenuData', 'submenu', 'subMenu'):
+        sub = getattr(e, k, None)
+        if sub is not None:
+            break
+    if sub is None and hasattr(e, 'GetSubMenuData'):
+        sub = safe(e.GetSubMenuData)
+    if sub is None and isinstance(e, (list, tuple)) and len(e) > 1:
+        sub = e[1]
+    if callable(sub):
+        sub = safe(sub)
+    return sub if isinstance(sub, (list, tuple)) else None
+
+def thing_menu(group):
+    things = raw_sub(group)
+    if not things:
+        return None
+    first = things[0]
+    inner = raw_sub(first)
+    if inner is None:
+        return dict(thing=entry_text(first), menu=None)
+    return dict(thing=entry_text(first), menu=[dict(text=safe(lambda: entry_text(x)) if x is not None else None, type=type(x).__name__, sub=raw_sub(x) is not None if x is not None else False) for x in inner[:40]])
+
 def walk(o, out, depth=0):
     if depth > 12:
         return
@@ -74,7 +99,13 @@ def measure():
         if isinstance(menu, (list, tuple)):
             for e in menu[:30]:
                 entries.append(dict(text=safe(lambda: entry_text(e)), type=type(e).__name__, sub=safe(lambda: entry_sub(e))))
-        out.append(dict(hint=str(getattr(b, 'hint', ''))[:80], itemID=getattr(b.sr, 'itemID', None), entries=entries))
+        deeper = {}
+        if isinstance(menu, (list, tuple)):
+            for e in menu:
+                t = safe(lambda: entry_text(e))
+                if t in ('Stations', 'Structures'):
+                    deeper[t] = safe(lambda: thing_menu(e))
+        out.append(dict(hint=str(getattr(b, 'hint', ''))[:80], itemID=getattr(b.sr, 'itemID', None), entries=entries, deeper=deeper))
     return dict(system=session.solarsystemid2, station=session.stationid, buttons=out)
 
 result = safe(measure)

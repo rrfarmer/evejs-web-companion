@@ -27,6 +27,9 @@
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "../play/window.ts";
   import { showInfo } from "./showInfo.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
   import { locationInfoSetting, locationInfoSettingsChanged } from "./locationInfoSettings.ts";
   import { hideLabelShortcutTooltip, showSecurityStatusTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
@@ -49,17 +52,33 @@
   });
   const surroundingsMenu = new ContextMenu();
   onDestroy(() => surroundingsMenu.close());
-  const ROUTE_WORDS = [["UI/Inflight/SetDestination", "Set Destination"], ["UI/Inflight/AddWaypoint", "Add Waypoint"], ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"]] as const;
-  /** A thing's submenu: Show Info and, for a station, its route entries (menusvc.py _CelestialMenu). */
+  const ROUTE_WORDS = [["UI/Inflight/SetDestination", "Set Destination"], ["UI/Inflight/AddWaypoint", "Add Waypoint"], ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
+    ["UI/Inflight/BookmarkLocation", "Save Location..."], ["UI/Menusvc/SetHomeStation", "Set Home Station"]] as const;
+  let bookmark = $state<BookmarkPlace | null>(null);
+  let homeStationID = $state<number | null>(null);
+  /**
+   * A thing's submenu (menusvc.py _CelestialMenu, read natively docked at Jita): Show Info and, for a station or a
+   * structure, its route entries, then after a line a station's Save Location... and, docked and not in a Triglavian
+   * system (celestialCheckers.OfferSetHomeStation), Set Home Station - in the Map Browser's celestial menu's order.
+   */
   function thingMenu(thing: SurroundingThing, here: number | null): (ContextEntry | null)[] {
     const entries: (ContextEntry | null)[] = [{ path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true,
       run: () => showInfo({ kind: "spaceObject", itemID: thing.id, typeID: thing.typeID }) }];
     if ((thing.station && !isDeprecatedStationType(thing.typeID)) || thing.structure) {
       const route = celestialRouteEntries(thing.id, true, here, flow.waypoints.get());
-      const [dest, add, remove] = ROUTE_WORDS;
+      const [dest, add, remove, save, home] = ROUTE_WORDS;
       if (route.setDestination) entries.push({ path: dest[0], label: word(dest[0], dest[1]), run: () => flow.setDestination(thing.id) });
       if (route.addWaypoint) entries.push({ path: add[0], label: word(add[0], add[1]), run: () => flow.addWaypoint(thing.id) });
       if (route.removeWaypoint) entries.push({ path: remove[0], label: word(remove[0], remove[1]), run: () => flow.clearWaypoints(thing.id) });
+      const docked = $flight.status?.docked ?? ($station.online?.stationID != null || $station.online?.structureID != null);
+      const late: ContextEntry[] = [];
+      if (thing.station) late.push({ path: save[0], label: word(save[0], save[1]), run: () => {
+        homeStationID = null;
+        flow.requestNames([{ kind: "type", id: thing.typeID }]);
+        bookmark = { itemID: thing.id, name: () => thing.name, typeName: () => resolvedName($names.resolved, "type", thing.typeID, "Station"), askIfKnown: true };
+      } });
+      if (docked && !isPochven) late.push({ path: home[0], label: word(home[0], home[1]), run: () => { bookmark = null; homeStationID = thing.id; } });
+      if (late.length) entries.push(null, ...late);
     }
     return entries;
   }
@@ -237,6 +256,15 @@
     </div>
   {/if}
 </section>
+
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />
+{/if}
+{#if homeStationID !== null}
+  {#key homeStationID}
+    <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
+  {/key}
+{/if}
 
 <style>
   /* the links first: their all: unset must not undo the label sizes below */
