@@ -153,6 +153,10 @@ interface SetDefinition { set: SofCurveSet; owners: number[]; start: number }
 interface SetRun extends SetDefinition {
   playing: boolean; last: number; time: number; sampledTime: number;
   range: { min: number; max: number; looped: boolean } | null; applyAt: number | null; scale: number;
+  /** Its bindings that reach nothing here (by index), kept while the animator's targets, transforms, curves and bindings
+   *  stand as they were (deadKey): those of a kind whose sinks come later - controller variables, triggers, lights, grids,
+   *  outputs, set scales - are never kept dead. */
+  dead?: boolean[]; deadKey?: string;
 }
 
 interface Playback {
@@ -445,6 +449,7 @@ export class ChildAnimator {
   step(objects: Map<number, THREE.Object3D[]>, seen: { visibility: number; xforms?: Map<number, number>; srts?: Map<number, number> }, instance?: object): void {
     const now = performance.now();
     const { sets, curves, bindings, curveOwners } = this.playback(instance);
+    const deadKey = `${this.targets.size}:${this.xforms.size}:${curves.size}:${bindings.size}`;
     for (const run of sets) {
       if (!run.playing && run.applyAt === null) continue;
       const set = run.set;
@@ -459,7 +464,11 @@ export class ChildAnimator {
       const time = run.time;
       run.sampledTime = time;
       const values = new Map<number, Value>();
-      for (const b of set.bindings) {
+      if (run.deadKey !== deadKey) { run.dead = []; run.deadKey = deadKey; }
+      const dead = run.dead!;
+      for (let bi = 0; bi < set.bindings.length; bi++) {
+        if (dead[bi]) continue;
+        const b = set.bindings[bi]!;
         // (what the binding's own fields say, read once: its attributes split and its kinds tested)
         const k = bindingKindOf(b);
         const attr0 = k.attr0;
@@ -489,7 +498,11 @@ export class ChildAnimator {
         const grids = gridAttribute === undefined ? [] : (objects.get(b.destination) ?? [])
           .flatMap(o => (o.userData.agentGrid as AgentGridState | undefined)?.grid ?? []);
         const output = k.output;
-        if (!output && !grids.length && !triggers.length && !lightRecords.length && !target && !xf && !curve && !binding && !sinks.length && !setScale) continue;
+        if (!output && !grids.length && !triggers.length && !lightRecords.length && !target && !xf && !curve && !binding && !sinks.length && !setScale) {
+          // (reaching nothing, and of no kind whose sink comes later: not walked again until the maps change)
+          if (!k.controllerVariable && !k.trigger && !k.light && k.gridAttribute === undefined && !k.output && !k.setScale) dead[bi] = true;
+          continue;
+        }
         let src: Value;
         const sourceOwner = b.sourceCurve?.id === undefined ? undefined : curveOwners.get(b.sourceCurve.id);
         const srcCurve = b.source !== null ? set.curves[b.source] : sourceOwner?.curve ?? b.sourceCurve;
