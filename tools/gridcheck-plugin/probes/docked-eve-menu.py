@@ -2,7 +2,7 @@
 order - id, label, type, whether visible / available where the button data says - then the bottom buttons; read with the
 menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group's entry panel opened - PanelEntryGroup.ToggleNeocomPanel - to read its drawn
 entries' labels and icons, a group with none opened again after a longer wait; each group's button data children with
-whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon; the search field - its height, hint, focus - and the rows PanelEveMenu.OnSearchEdit
+whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon; the search field - its height, hint, focus, its parts' tree - the panel's geometry, and the rows PanelEveMenu.OnSearchEdit
 lists for a few filters), then the panel shut (ToggleEveMenu)."""
 import blue
 
@@ -67,8 +67,34 @@ def measure():
         blue.synchro.SleepWallclock(2000)
     panel = neocom.ShowEveMenu()
     blue.synchro.SleepWallclock(1500)
+    waited = 1500
+    while waited < 7500 and not list(getattr(getattr(panel, 'main', None), 'children', None) or []):
+        blue.synchro.SleepWallclock(500)
+        waited += 500
+    states = dict(waited=waited, panelDestroyed=safe(lambda: bool(panel.destroyed)), panelDisplay=safe(lambda: bool(panel.display)),
+                  parent=safe(lambda: type(panel.parent).__name__), open=safe(lambda: neocom.IsEveMenuOpen() if hasattr(neocom, 'IsEveMenuOpen') else None))
     texts = []
     safe(lambda: panel_texts(panel, texts))
+    def tree(o, depth=0):
+        if depth > 5 or o is None:
+            return None
+        node = dict(cls=type(o).__name__, name=safe(lambda: text(o.name)), abs=safe(lambda: list(o.GetAbsolute())),
+                    display=safe(lambda: bool(o.display)), align=safe(lambda: o.align), pad=safe(lambda: [o.padLeft, o.padTop, o.padRight, o.padBottom]))
+        for attr in ('texturePath', 'text', 'fontsize', 'fontSize', 'opacity', 'clipChildren'):
+            if hasattr(o, attr):
+                node[attr] = safe(lambda: text(getattr(o, attr)) if attr in ('texturePath', 'text') else getattr(o, attr))
+        if hasattr(o, 'GetRGBA'):
+            node['rgba'] = safe(lambda: [round(x, 3) for x in o.GetRGBA()])
+        kids = [tree(c, depth + 1) for c in (getattr(o, 'children', None) or [])]
+        if kids:
+            node['children'] = kids
+        bg = [tree(c, depth + 1) for c in (getattr(o, 'background', None) or [])]
+        if bg:
+            node['background'] = bg
+        return node
+    geometry = dict(panel=safe(lambda: list(panel.GetAbsolute())), clip=safe(lambda: panel.clipChildren), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]),
+                    neocom=safe(lambda: list(neocom.neocomContainer.GetAbsolute())), main=safe(lambda: list(panel.main.GetAbsolute())),
+                    mainContentHeight=safe(lambda: sum(c.height for c in panel.main.children)), field=tree(getattr(panel, 'search_edit', None)))
     drawn = []
     for e in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         lbl = getattr(e, 'label', None)
@@ -126,6 +152,6 @@ def measure():
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, geometry=geometry, states=states, hovered=hovered)
 
 result = safe(measure)
