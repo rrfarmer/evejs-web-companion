@@ -2451,6 +2451,11 @@
     if (tab === "locationSearch" || tab === "searchResults") {
       const other = wins.find((w) => w.id === (tab === "locationSearch" ? "searchResults" : "locationSearch"));
       if (other) return { x: other.x + 11, y: other.y + 11, w: 340, h: 400 };
+      // else where the client puts a window with no registered place (Window.GetDefaultSizeAndPosition, default_left /
+      // default_top __center__): centred on the desktop by its DEFAULT size - ListWindow 256 x 128, so natively 1152, 656 on
+      // 2560 x 1440 - here kept within the desktop at its 340 x 400
+      const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
+      return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - 340)), y: Math.max(0, Math.min(Math.floor((H - 128) / 2), H - 400)), w: 340, h: 400 };
     }
     // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): the 640 base x GetScaleFactor + 8, the right
     // panel's PANEL_WIDTH_RIGHT 280 (open by default), WND_NORMAL_HEIGHT 676 high; within the desktop
