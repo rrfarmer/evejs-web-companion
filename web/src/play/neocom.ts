@@ -284,6 +284,12 @@ function setSizeLocked(on: boolean): void {
   try { localStorage.setItem(LOCK_KEY, on ? "on" : "off"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-locked", on);
 }
+/** neocomUtil.GetSideOffset: (width, 0) with the Neocom on the left, (0, width) on the right - what Window.UpdatePosition
+ * pushes a window at the desktop's left or right edge by. */
+export function neocomSideOffset(): { left: number; right: number } {
+  const w = neocomWidth();
+  return isAlignedRight() ? { left: 0, right: w } : { left: w, right: 0 };
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }

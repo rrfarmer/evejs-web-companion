@@ -185,7 +185,7 @@
   import { HangarView, hangarStructureStateOf } from "../play/hangarView.ts";
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
-  import { Neocom, neocomSkillState, type ChatRailEntry } from "../play/neocom.ts";
+  import { Neocom, neocomSkillState, neocomSideOffset, type ChatRailEntry } from "../play/neocom.ts";
   import { createChatUnread } from "../play/chatUnread.ts";
   import { chatWordPattern } from "../bridge/chatWordFilters.ts";
   import { clientTexture } from "../play/window.ts";
@@ -2346,7 +2346,17 @@
   });
 
   /** The Neocom's width: a window opens right of it, as the eve-cs mirror's windows never sit on its Neocom. */
-  const NEOCOM_W = 48;
+  // neocomUtil.GetSideOffset (the Neocom's width on its side - neocom.ts settings): a window opens off it
+  const neocomSide = () => { const s = neocomSideOffset(); return s.left + s.right; };
+  /** Window.UpdatePosition: a window at the desktop's left (here anywhere left of the push + 8 - the page's cascade) moves
+   *  right by the left push; one at its right edge (or 16 px in) left by the right push. */
+  function offNeocom<T extends { x: number; w: number }>(w: T): T {
+    const side = neocomSideOffset();
+    if (side.left && w.x < side.left + 8) return { ...w, x: w.x + side.left };
+    const dw = flightDesktopSize().w;
+    if (side.right && w.x + w.w >= dw - 16) return { ...w, x: Math.max(0, w.x - side.right) };
+    return w;
+  }
   /** The sizes the play page opens these windows at (the eve-cs mirror's, page pixels, title bar included). */
   const FLY_SIZES: Partial<Record<TabID, { w: number; h: number }>> = { drones: { w: 566, h: 216 }, inventory: { w: 600, h: 450 } };
   /**
@@ -2436,7 +2446,7 @@
     const next = openWindow(list, tab, FLY_SIZES[tab], defaultPlace);
     if (had) return next;
     const saved = keptPlace(tab);
-    if (!saved) return next.map(w => w.id === tab && w.x < NEOCOM_W + 8 ? { ...w, x: w.x + NEOCOM_W } : w);
+    if (!saved) return next.map(w => w.id === tab ? offNeocom(w) : w);
     const desktop = flightDesktopSize();
     const min = flightWindowMinimum(tab);
     const w = tab === "fitting" && defaultPlace ? defaultPlace.w : Math.max(min.w, Math.min(saved.w, desktop.w));
@@ -2467,7 +2477,7 @@
     if (tab === "fitting") {
       const scale = Math.min(1, Math.max(0.75, innerWidth / 1400));
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - NEOCOM_W - 16, Math.round(640 * scale) + 8 + 280), h = Math.min(H - 16, 676);
+      const w = Math.min(W - neocomSide() - 16, Math.round(640 * scale) + 8 + 280), h = Math.min(H - 16, 676);
       // where the client first puts it (Window.GetDefaultSizeAndPosition: the base default width 256 and its fixed height 676,
       // centred - natively 1152, 382 on 2560 x 1440, then 1392 wide; docked-window-first-place.py, 14543), within the desktop
       return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 676) / 2), H - h)), w, h };
@@ -2475,14 +2485,14 @@
     // the market (marketbase.RegionalMarket: default 900 x 768, at least 650 x 435), within the desktop
     if (tab === "market") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.max(Math.min(650, W - NEOCOM_W - 16), Math.min(W - NEOCOM_W - 16, 900)), h = Math.max(Math.min(435, H - 16), Math.min(H - 16, 768));
+      const w = Math.max(Math.min(650, W - neocomSide() - 16), Math.min(W - neocomSide() - 16, 900)), h = Math.max(Math.min(435, H - 16), Math.min(H - 16, 768));
       // centred by its default 900 x 768 (natively 830, 336 on 2560 x 1440; docked-window-first-place.py, 14543)
       return { x: Math.max(0, Math.min(Math.floor((W - 900) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 768) / 2), H - h)), w, h };
     }
     // the contracts window (contractsWnd.ContractsWindow: 630 x 500, SetMinSize 700 x 560), within the desktop
     if (tab === "contracts") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - NEOCOM_W - 16, 700), h = Math.min(H - 16, 560);
+      const w = Math.min(W - neocomSide() - 16, 700), h = Math.min(H - 16, 560);
       // centred by its default 630 x 500, then at its least 700 x 560 (natively 965, 470 on 2560 x 1440; docked-window-first-place.py, 14543)
       return { x: Math.max(0, Math.min(Math.floor((W - 630) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 500) / 2), H - h)), w, h };
     }
@@ -2500,31 +2510,31 @@
     const size = CLIENT_SIZES[tab];
     if (size) {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - NEOCOM_W - 16, size.w), h = Math.min(H - 16, size.h);
+      const w = Math.min(W - neocomSide() - 16, size.w), h = Math.min(H - 16, size.h);
       if (tab === "calculator") return { x: 0, y: 0, w, h };
       return { x: Math.max(0, Math.min(Math.floor((W - size.w) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - size.h) / 2), H - h)), w, h };
     }
     // the probe scanner (probeScannerWindow.ProbeScannerWindow: 400 x 400), within the desktop
     if (tab === "scanner") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - NEOCOM_W - 16, 400), h = Math.min(H - 16, 400);
+      const w = Math.min(W - neocomSide() - 16, 400), h = Math.min(H - 16, 400);
       // centred by its default 400 x 400 (natively 1080, 520 on 2560 x 1440; docked-window-first-place.py, 14543)
       return { x: Math.max(0, Math.min(Math.floor((W - 400) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 400) / 2), H - h)), w, h };
     }
     // the corporation window (corporationWindow.CorporationWindow: 800 x 832, at least 700 x 832), within the desktop
     if (tab === "corporation") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 800), h: Math.min(H - 16, 832) };
+      return { x: neocomSideOffset().left + 8, y: 8, w: Math.min(W - neocomSide() - 16, 800), h: Math.min(H - 16, 832) };
     }
     // the fleet window (fleetwindow.FleetWindow: 500 x 400, at least 270 x 120), within the desktop
     if (tab === "fleet") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 500), h: Math.min(H - 16, 400) };
+      return { x: neocomSideOffset().left + 8, y: 8, w: Math.min(W - neocomSide() - 16, 500), h: Math.min(H - 16, 400) };
     }
     // the industry window (industryWnd.Industry: 800 high, at least 1004 x 650), within the desktop
     if (tab === "industry") {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 1004), h: Math.min(H - 16, 800) };
+      return { x: neocomSideOffset().left + 8, y: 8, w: Math.min(W - neocomSide() - 16, 1004), h: Math.min(H - 16, 800) };
     }
     if (tab !== "chat") return null;
     const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;

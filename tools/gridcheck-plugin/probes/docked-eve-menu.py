@@ -358,8 +358,26 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     safe(lambda: set_width(64))
     blue.synchro.SleepWallclock(1500)
     widthRead['at64'] = dict(width=safe(lambda: nc2.width), setting=safe(lambda: widthSetting.get()), neocom=safe(lambda: list(nc2.GetAbsolute())), buttons=btns())
+    from eve.client.script.ui.shared.neocom.calculator import Calculator
+    def calc_place(tag):
+        def run():
+            if Calculator.GetIfOpen():
+                Calculator.GetIfOpen().Close()
+            w = Calculator.Open()
+            blue.synchro.SleepWallclock(800)
+            widthRead[tag] = dict(calc=list(w.GetAbsolute()), default=list(Calculator.GetDefaultSizeAndPosition()), side=list(Calculator.GetSideOffset()), width=nc2.width, align=nc2.align)
+            w.Close()
+            blue.synchro.SleepWallclock(300)
+        safe(run)
+    calc_place('calc64left')
+    safe(lambda: nc2.SetAlignRight())
+    blue.synchro.SleepWallclock(800)
+    calc_place('calc64right')
+    safe(lambda: nc2.SetAlignLeft())
+    blue.synchro.SleepWallclock(800)
     safe(lambda: set_width(48))
     blue.synchro.SleepWallclock(1500)
+    calc_place('calc48left')
     widthRead['back'] = dict(width=safe(lambda: nc2.width), setting=safe(lambda: widthSetting.get()), buttons=btns())
     hideRead['resizeLine'] = safe(lambda: [list(nc2.resizeLine.GetAbsolute()), type(nc2.resizeLine).__name__])
     return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, hideRead=hideRead, widthRead=widthRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
