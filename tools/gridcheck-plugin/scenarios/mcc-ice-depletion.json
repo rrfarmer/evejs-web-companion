@@ -1,6 +1,7 @@
 {
   "description": "Three Mining Command Center miners on one generated ice anomaly in Osmon, started from the page, mine until the anomaly runs dry; then Stop brings them home and unloads them. Partway through, every chunk is left with 1 unit (iceLeave), so harvesters finish cycles on chunks another miner has just emptied and gain nothing; later every chunk is emptied (iceLeave 0), so the server withdraws the anomaly from the scanner while the miners are on its grid. The run fails if a zero-yield cycle is never settled (Stop then needs attention), if the vanished anomaly strands a miner, or if the final unload is not counted as delivered.",
   "recipe": "mcc-ice",
+  "watch": { "pilot": "e2eice1" },
   "setup": [
     { "login": { "user": "e2eiceobs", "name": "Ice Observer" }, "note": "the held session: never a pilot the web client flies" },
     "webUp",
@@ -42,7 +43,7 @@
     { "webShot": "stopped" },
     { "webExpect": { "text": "Last run · 0 units" }, "hidden": true, "timeout": 5, "note": "the final unloads count as delivered" }
   ],
-  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "until": { "any": ["SCREENSHOT reason=stopped"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
