@@ -1599,8 +1599,10 @@ async function main() {
       const faction = (materialSet?.sofFactionName || g.sofFactionName) ?? null;
       await extractSof(rf, gr2, g.sofHullName, faction, outRoot, g.sofRaceName ?? null, { materialSet });
       const layout = hangarLayout(sof, g);
+      // (a station hangar's own animated bones: ah1's transports, ch1's elevators, chjita's fans and doors)
+      const skeleton = await extractHullSkeleton(rf, gr2, outRoot);
       writeExtracted(file, JSON.stringify({ graphicID, hull: g.sofHullName, faction, race: g.sofRaceName ?? null, gr2,
-        ...(layout && { hangarLayout: layout }),
+        ...(layout && { hangarLayout: layout }), ...(skeleton && { skeleton }),
         ...(materialSet && { sofMaterialSetID: materialSet._key }) }));
       console.log(`graphic ${graphicID}: ${g.sofHullName} as ${faction ?? "none"}`);
     }

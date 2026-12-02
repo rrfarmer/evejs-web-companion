@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { dnaModel, graphicModel } from "../three/hullModel.ts";
 import type { HangarGraphics } from "./hangarRegistry.ts";
 import { gfx } from "./gfxSettings.ts";
-import { attachMeshRig, hullSkeleton } from "../three/meshRig.ts";
+import { hullSkeleton, rigWhenLoaded } from "../three/meshRig.ts";
 
 type Pose = [number[], number[], number[]];
 interface Part { name: string; hull: string; pose: Pose; display?: number[]; background?: boolean; children?: Part[] }
@@ -18,21 +18,6 @@ function shownAtQuality(display: readonly number[] | undefined, quality: number)
     : filter === 3 ? quality >= 2 : filter === 4 ? quality === 3 : filter === 5);
 }
 interface Layout { root: string; parts: Part[]; capital?: Pose; paths?: Record<string, number[][]> }
-
-/** A dock hull's mesh rig, its LOD meshes taken as they come in (they follow the model; a while). */
-async function rigWhenLoaded(dna: string, model: THREE.Object3D): Promise<void> {
-  const sk = await hullSkeleton(dna).catch(() => null);
-  for (let tries = 0; sk && tries < 120; tries++) {
-    attachMeshRig(sk, model);
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-  // (a hull of one bone and no animations - mgenh_mh01_simple, mgenh_pl01, mgenh_ow01, mgenh_ch01: its controllers'
-  // mesh animations find nothing to play, natively too; their plays are not kept)
-  if (!model.userData.meshRig) {
-    delete model.userData.meshRigHost;
-    delete model.userData.meshRigQueue;
-  }
-}
 
 function applyPose(object: THREE.Object3D, [[x, y, z], [qx, qy, qz, qw], scale]: Pose): void {
   // Extracted geometry mirrors Z. Reflect both the locator position and rotation into that coordinate system.
@@ -91,8 +76,8 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
       }
       // (a dock that animates: its hull's bones, for its controllers' mesh animations)
       if (!low) {
-        model.userData.meshRigHost = true;
-        void rigWhenLoaded(`${part.hull}:${material}:generic`, model);
+        // (only mgenh_mh01 has a skeleton; mgenh_mh01_simple, mgenh_pl01, mgenh_ow01 and mgenh_ch01 are one bone)
+        void rigWhenLoaded(hullSkeleton(`${part.hull}:${material}:generic`), model);
       }
       attachment.add(low ?? model);
     }));

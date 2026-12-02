@@ -20,17 +20,43 @@ export interface HullSkeleton {
 interface HullAnimation { name: string; duration: number; tracks: Record<string, { position: GrannyTrack | null; orientation: GrannyTrack | null; scaleShear: GrannyTrack | null }> }
 
 const skeletons = new Map<string, Promise<HullSkeleton | null>>();
-/** A DNA's skeleton (its /client-assets/dna answer's skeleton URL), or null; a failed read is not kept. */
-export function hullSkeleton(dna: string): Promise<HullSkeleton | null> {
-  if (!skeletons.has(dna)) {
+/** The skeleton an asset answer names (its skeleton URL), or null; a failed read is not kept. */
+function skeletonAt(infoUrl: string): Promise<HullSkeleton | null> {
+  if (!skeletons.has(infoUrl)) {
     let failed = false;
-    const read = fetch(`/client-assets/dna/${encodeURIComponent(dna)}`).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; })
+    const read = fetch(infoUrl).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; })
       .then((info: { skeleton?: string | null } | null) => (info?.skeleton ? fetch(info.skeleton).then((r) => { if (!r.ok) failed = true; return r.ok ? r.json() : null; }) : null))
       .catch(() => { failed = true; return null; })
-      .then((sk: HullSkeleton | null) => { if (failed) skeletons.delete(dna); return sk; });
-    skeletons.set(dna, read);
+      .then((sk: HullSkeleton | null) => { if (failed) skeletons.delete(infoUrl); return sk; });
+    skeletons.set(infoUrl, read);
   }
-  return skeletons.get(dna)!;
+  return skeletons.get(infoUrl)!;
+}
+/** A DNA's skeleton (an Upwell part's: /client-assets/dna), or null. */
+export function hullSkeleton(dna: string): Promise<HullSkeleton | null> {
+  return skeletonAt(`/client-assets/dna/${encodeURIComponent(dna)}`);
+}
+/** A SOF graphic's skeleton (a station hangar's: /client-assets/graphic), or null. */
+export function graphicSkeleton(graphicID: number): Promise<HullSkeleton | null> {
+  return skeletonAt(`/client-assets/graphic/${graphicID}`);
+}
+
+/**
+ * A model's mesh rig, its LOD meshes taken as they come in (they follow the model; a while); the model marked as the
+ * rig's host at once, so its controllers' plays wait for it. A hull of one bone and no animations gets none - its
+ * controllers' mesh animations find nothing to play, natively too - and its plays are not kept.
+ */
+export async function rigWhenLoaded(skeleton: Promise<HullSkeleton | null>, model: THREE.Object3D): Promise<void> {
+  model.userData.meshRigHost = true;
+  const sk = await skeleton.catch(() => null);
+  for (let tries = 0; sk && tries < 120; tries++) {
+    attachMeshRig(sk, model);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!model.userData.meshRig) {
+    delete model.userData.meshRigHost;
+    delete model.userData.meshRigQueue;
+  }
 }
 
 interface Layer { anim: HullAnimation; start: number; loops: number; speed: number; bones: Set<number> | null }

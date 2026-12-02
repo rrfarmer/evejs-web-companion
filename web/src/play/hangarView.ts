@@ -13,6 +13,7 @@ import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
 import { appliedShipSkinrModel, disposeShipSkinrMaterials } from "../three/shipSkinrModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { effectObject, effectOutput, effectCurve, effectCurveValue, setEffectSoundHandler, controllerStatesOf, type SofChildNode } from "../three/hullChildren.ts";
+import { graphicSkeleton, rigWhenLoaded } from "../three/meshRig.ts";
 import { playMovingWorldEvent } from "./uiAudio.ts";
 import { stepOverlays } from "../three/hullOverlay.ts";
 import { SHIP_FLOATING_HEIGHT, upwellDockKind, hangarActivityThresholds } from "./hangarRegistry.ts";
@@ -415,6 +416,9 @@ export class HangarView {
         if (hangarGraphics.modular.dock !== "capital" && chosenDock) { this.playerDock = chosenDock; this.markPlayerDock(hangar); }
       }
       this.setHangar(hangar);
+      // (a station hangar's own animated bones - ah1's transports, ch1's elevators, chjita's fans and doors: its hull
+      // controllers' mesh animations play on them)
+      if (hangar && hangarGraphics && !hangarGraphics.modular) void rigWhenLoaded(graphicSkeleton(hangarGraphics.model), hangar);
       // (a hangar loaded: its corruption and suppression variables from the system's stages - the suppression and
       // corruption loaders' child effects come in above 0)
       if (hangar && this.insurgencyReader) {

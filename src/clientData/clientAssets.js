@@ -300,8 +300,8 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     }
     if (g.scene) return { json: g };
     g = await stockModelInfo(dir, g, ensure, canExtract);
-    const { graphicID, hull, faction, race, hangarLayout } = g;
-    return { json: { graphicID, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors, Boolean(g.sofMaterialSetID)), hull, faction, race, hangarLayout } };
+    const { graphicID, hull, faction, race, hangarLayout, skeleton = null } = g;
+    return { json: { graphicID, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors, Boolean(g.sofMaterialSetID)), hull, faction, race, hangarLayout, skeleton } };
   }
   const dna = /^\/dna\/([A-Za-z0-9_]+(?::[A-Za-z0-9_-]*){0,2})$/.exec(rel);
   if (dna) {
