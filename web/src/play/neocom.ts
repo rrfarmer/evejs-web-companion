@@ -290,6 +290,14 @@ export function neocomSideOffset(): { left: number; right: number } {
   const w = neocomWidth();
   return isAlignedRight() ? { left: 0, right: w } : { left: w, right: 0 };
 }
+/** settings.char.ui 'neocomButtonRawData': the Neocom's main buttons in order (null: the default list). */
+const BUTTONS_KEY = "evejs.play.neocomButtons";
+function keptButtons(): string[] | null {
+  try { const v = JSON.parse(localStorage.getItem(BUTTONS_KEY) ?? "null") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null; } catch { return null; }
+}
+function keepButtons(ids: readonly string[] | null): void {
+  try { if (ids) localStorage.setItem(BUTTONS_KEY, JSON.stringify(ids)); else localStorage.removeItem(BUTTONS_KEY); } catch { /* storage off */ }
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -332,6 +340,8 @@ export class Neocom {
   private menuEntries: { el: HTMLElement; ids: string[]; sub: boolean }[] = [];
   /** The buttons CheckOverflow hid. */
   private overflowIDs: string[] = [];
+  /** A client yes / no question by its dialog name (flow.askDialog); without it a question is taken as Yes. */
+  ask: ((dialog: string, fallback: string) => Promise<boolean>) | null = null;
   /**
    * HasUnseenItems (btnData.GetItemCount, e.g. BtnDataNodeAchievements: the unclaimed rewards): important for as long as
    * there are any, the hint (GetUnseenItemsHint) in the tooltip; OnBadgeCountChanged blinks the button as they come.
@@ -639,6 +649,9 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    // the Neocom's main buttons: the kept list, else the default one (set up with the buttons below)
+    const currentButtons = (): string[] => keptButtons() ?? NEOCOM_DEFAULT.map((b) => b.id);
+    let renderButtons: () => void = () => {};
     // NeocomContainer.AutoHideThread: every 50 ms, the bar under the mouse, a Neocom panel open or a context menu up keeps
     // it; a second without any of them hides it (HideNeocom: left to 3 - width over 0.7 s, 3 px left showing); the mouse on
     // that strip (OnResizeLineMouseEnter) or the EVE menu opening unhides it (UnhideNeocom: back over 0.2 s, the thread again)
@@ -694,7 +707,13 @@ export class Neocom {
           if (on && this.blinks.delete(id)) this.paintIndicators();
         } });
       }
-      if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", disabled: notYet });
+      // AddButtonToRoot(btnData, -1): the command to the end of the Neocom's buttons (one already there moved), the EVE
+      // menu keeping its entry
+      if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", run: id ? () => {
+        const ids = currentButtons().filter((x) => x !== id);
+        keepButtons([...ids, id]);
+        renderButtons();
+      } : undefined, disabled: id ? null : notYet });
       if (kind !== "footer") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
       return entries;
     };
@@ -705,7 +724,11 @@ export class Neocom {
     // chat Open Channels, Icon Color (the page's chat button keeps its own panel). GM: Blink! (ROLE_PROGRAMMER) is left out.
     const buttonEntries = (id: string): (ContextEntry | null)[] => {
       const entries: (ContextEntry | null)[] = [];
-      if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards") entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", disabled: notYet });
+      // btnDataNode.Remove: off the Neocom's buttons (the EVE menu keeps its entry)
+      if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards") entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => {
+        keepButtons(currentButtons().filter((x) => x !== id));
+        renderButtons();
+      } });
       const on = isBlinkEnabled(id);
       entries.push({ label: on ? "Disable Button Blink" : "Enable Button Blink", path: on ? "UI/Neocom/ConfigBlinkOff" : "UI/Neocom/ConfigBlinkOn", run: () => {
         setBlinkEnabled(id, !on);
@@ -747,7 +770,15 @@ export class Neocom {
           setAllBlinkEnabled(!all);
           if (all && this.blinks.size) { this.blinks.clear(); this.paintIndicators(); }
         } },
-        { label: "Reset buttons", path: "UI/Neocom/ResetButtons", disabled: notYet },
+        // ResetNeocomButtons: AskRestartNeocomButtons (YESNO), then neocomButtonRawData cleared and the width back to 48
+        { label: "Reset buttons", path: "UI/Neocom/ResetButtons", run: () => {
+          void (this.ask?.("AskRestartNeocomButtons", "Are you sure you want to reset the Neocom buttons?") ?? Promise.resolve(true)).then((yes) => {
+            if (!yes) return;
+            keepButtons(null);
+            applyNeocomWidth(48);
+            renderButtons();
+          });
+        } },
       ];
     };
     const wireRowMenu = (row: HTMLElement, kind: "group" | "command" | "footer", id: string | null) => {
@@ -1010,8 +1041,7 @@ export class Neocom {
     skills.addEventListener("mouseleave", neocomTipOff);
     wireButtonMenu(skills, "skills");
     list.appendChild(skills);
-    for (const b of NEOCOM_DEFAULT) {
-      if (b.id === "jobboard" && !boardAvailable) continue;
+    const makeButton = (b: NeocomButton): HTMLElement => {
       const el = document.createElement("button");
       el.className = "nc-btn";
       el.dataset.uiPointer = neocomPointerName(b.id);
@@ -1033,8 +1063,8 @@ export class Neocom {
         const bl = this.blinks.get(b.id);
         if (bl) { bl.hint = ""; if (!this.important(b.id)) this.blinks.delete(b.id); this.paintIndicators(); }
       });
-      list.appendChild(el);
-    }
+      return el;
+    };
     // fixedButtonCont (the live client, g291): over the clock, between two 1 px lines in white 0.2 - AURA guidance, Daily
     // Login Campaigns (gift.png) and the Aurum store; here the one the page has a window for. Under it the 30 high
     // ResourceLoadingIndicator's place.
@@ -1052,12 +1082,18 @@ export class Neocom {
     document.body.appendChild(panel);
     this.menuParts.push(panel);
     const defaults = new Map(NEOCOM_DEFAULT.map((b) => [b.id, b]));
+    // a pinned EVE menu command: its entry's label and icon
+    const pinnable = new Map<string, NeocomButton>();
+    for (const g of EVE_MENU) for (const item of g.items) if (item.id) pinnable.set(item.id, { id: item.id, label: item.label, icon: item.icon });
+    for (const item of EVE_MENU_FOOTER) pinnable.set(item.id, item);
+    const mainIDs = new Set<string>();
+    const mainEls: HTMLElement[] = [];
     const check = () => {
       const listEl = list as HTMLElement;
       const h = listEl.clientHeight;
       const hidden: string[] = [];
       for (const [id, el] of this.buttons) {
-        if (!defaults.has(id) || el.parentElement !== listEl) continue;
+        if (!mainIDs.has(id) || el.parentElement !== listEl) continue;
         const out = el.offsetTop - listEl.offsetTop + el.offsetHeight > h + 0.5;
         el.style.visibility = out ? "hidden" : "";
         if (out) hidden.push(id);
@@ -1073,7 +1109,8 @@ export class Neocom {
       if (!panel.hidden) { panel.hidden = true; return; }
       panel.replaceChildren();
       for (const id of this.overflowIDs) {
-        const b = defaults.get(id)!;
+        const b = defaults.get(id) ?? pinnable.get(id);
+        if (!b) continue;
         const c = document.createElement("button");
         c.className = "eve-menu-entry";
         c.dataset.uiPointer = neocomPointerName(id);
@@ -1092,6 +1129,24 @@ export class Neocom {
     const observer = new ResizeObserver(check);
     observer.observe(list as HTMLElement);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+    // the main buttons from the kept list: each a default button or a pinned EVE menu command (the job board only where
+    // it is on), the overflow checked again
+    renderButtons = () => {
+      for (const el of mainEls.splice(0)) el.remove();
+      for (const id of mainIDs) this.buttons.delete(id);
+      mainIDs.clear();
+      for (const id of currentButtons()) {
+        const b = defaults.get(id) ?? pinnable.get(id);
+        if (!b || mainIDs.has(id) || (id === "jobboard" && !boardAvailable)) continue;
+        const el = makeButton(b);
+        mainIDs.add(id);
+        mainEls.push(el);
+        list.appendChild(el);
+      }
+      this.paintIndicators();
+      requestAnimationFrame(check);
+    };
+    renderButtons();
     requestAnimationFrame(check);
     const fixed = document.createElement("div");
     fixed.className = "nc-fixed";

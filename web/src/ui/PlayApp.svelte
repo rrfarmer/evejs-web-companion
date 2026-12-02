@@ -1657,6 +1657,7 @@
   $effect(() => {
     if (!neocomHost) return;
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
+    neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
     neocomHost.appendChild(neocom.root);
     neocomInst = neocom;
     return () => { neocomInst = null; neocom.root.remove(); neocom.dispose(); };
