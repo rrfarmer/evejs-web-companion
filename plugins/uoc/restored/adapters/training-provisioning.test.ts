@@ -806,6 +806,22 @@ for (const failure of [
     ]);
   });
 
+for (const failure of [
+  Object.assign(new Error("Sign in again"), { status: 401 }),
+  new DOMException("Search cancelled", "AbortError"),
+])
+  test(`hull search passes on ${failure.message} from the catalogue read`, async () => {
+    installTrainingAdapter({
+      authenticatedJson: async (path) => {
+        if (path.startsWith("/api/market/find"))
+          return { matches: [{ typeID: 7, name: "Venture" }] };
+        throw failure;
+      },
+      runHosted: hosted,
+    });
+    await assert.rejects(readTrainingHullGoals("Venture", options), (error) => error === failure);
+  });
+
 for (const blueprintKnown of [false, true])
   test(`hull search reports unavailable qualification with ${blueprintKnown ? "a known blueprint" : "no known type"}`, async () => {
     installTrainingAdapter({

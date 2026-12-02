@@ -16,7 +16,14 @@ function qualifyHull(categoryID: unknown, published: unknown): HullQualification
 }
 
 export async function readHullCatalogue(read: Read, typeIDs: readonly number[]) {
-  const readSource = (path: string) => read(path).catch(() => null);
+  // A timeout, network failure or 5xx leaves rows unavailable. A cancelled search,
+  // a refused sign-in or any other request error still reaches the caller.
+  const readSource = (path: string) =>
+    read(path).catch((error) => {
+      const status = error?.status;
+      if (error?.name === "AbortError" || (typeof status === "number" && status < 500)) throw error;
+      return null;
+    });
   const client = await readSource(`/api/client-data/type-prices?typeIDs=${typeIDs.join(",")}`);
   const qualifications = new Map<number, HullQualification>();
   const unresolved: number[] = [];

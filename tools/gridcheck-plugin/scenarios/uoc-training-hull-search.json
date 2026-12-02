@@ -1,0 +1,24 @@
+{
+  "description": "Pilot Training: a hull-only search whose market matches mix the ship with its blueprint and other types lists the published ship, and says nothing about the catalogue being unavailable.",
+  "recipe": "ship-provision",
+  "watch": { "pilot": "e2eprov" },
+  "setup": [
+    { "login": { "user": "e2eprovobs", "name": "Provision Observer" }, "note": "the held session: never a pilot the web client flies" },
+    "webUp",
+    { "webLogin": "e2eprov" },
+    { "webOpen": "/uoc/pilot-training/" },
+    { "webExpect": { "role": "region", "name": "Training goal" }, "timeout": 60 },
+    { "webSelect": { "role": "combobox", "name": "Train for" }, "option": "Hull only" },
+    { "webFill": { "label": "Find a ship" }, "value": "Bestower" },
+    { "webClick": { "role": "button", "name": "Search", "exact": true } },
+    { "webExpect": { "role": "combobox", "name": "Ship" }, "text": "Bestower", "timeout": 60, "note": "the market matches include the Bestower Blueprint; the hull still qualifies" },
+    { "webExpect": { "text": "Ship catalogue qualification is unavailable" }, "hidden": true },
+    { "webShot": "the hull search lists the ship" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" },
+    { "match": "no WEB_ERROR what=response", "note": "no API call answered 5xx" }
+  ]
+}
