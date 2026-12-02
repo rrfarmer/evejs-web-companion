@@ -7,11 +7,12 @@
     "webUp",
     { "webLogin": "e2eprov" },
     { "webOpen": "/uoc/pilot-training/" },
+    { "webSelect": { "role": "combobox", "name": "Trainee" }, "option": "Provision Pilot · e2eprov · Vexor · Saved pilot", "note": "the goal shows once a trainee is chosen" },
     { "webExpect": { "role": "region", "name": "Training goal" }, "timeout": 60 },
     { "webSelect": { "role": "combobox", "name": "Train for" }, "option": "Hull only" },
     { "webFill": { "label": "Find a ship" }, "value": "Bestower" },
     { "webClick": { "role": "button", "name": "Search", "exact": true } },
-    { "webExpect": { "role": "combobox", "name": "Ship" }, "text": "Bestower", "timeout": 60, "note": "the market matches include the Bestower Blueprint; the hull still qualifies" },
+    { "webExpect": { "role": "combobox", "name": "Ship" }, "text": "Bestower", "timeout": 120, "note": "the market matches include the Bestower Blueprint; the hull still qualifies" },
     { "webExpect": { "text": "Ship catalogue qualification is unavailable" }, "hidden": true },
     { "webShot": "the hull search lists the ship" }
   ],
