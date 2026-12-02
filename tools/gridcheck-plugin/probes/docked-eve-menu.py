@@ -463,6 +463,15 @@ def measure_open(neocom, created, closes, stamp, HOLD):
                                   bg=safe(lambda: [[type(b).__name__, [round(x, 3) for x in b.GetRGBA()]] for b in (cl.background or [])]),
                                   fixedAbs=safe(lambda: list(nc2.fixedButtonCont.GetAbsolute())), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]))
     safe(clock_read)
+    def loading_read():
+        li = nc2.resourceLoadingIndicator
+        parts = []
+        for c in list(li.children) + list(getattr(li, 'background', None) or []):
+            parts.append(dict(cls=type(c).__name__, name=text(getattr(c, 'name', '')), display=safe(lambda: bool(c.display)), opacity=safe(lambda: round(c.opacity, 3)),
+                              rgba=safe(lambda: [round(x, 3) for x in c.GetRGBA()]), tex=safe(lambda: text(getattr(c, 'texturePath', None))), abs=safe(lambda: list(c.GetAbsolute()))))
+        widthRead['loading'] = dict(abs=safe(lambda: list(li.GetAbsolute())), display=safe(lambda: bool(li.display)), enabled=safe(lambda: li.enabled), clip=safe(lambda: li.clipChildren), parts=parts,
+                                    tip=safe(lambda: text(localization.GetByLabel('Tooltips/Neocom/ResourceLoadingIndicator'))))
+    safe(loading_read)
     calc_place('calc64left')
     safe(lambda: nc2.SetAlignRight())
     blue.synchro.SleepWallclock(800)

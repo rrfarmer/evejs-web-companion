@@ -1573,6 +1573,15 @@ export class Neocom {
     fixed.append(aura, rewards, store);
     const loading = document.createElement("div");
     loading.className = "nc-loading";
+    // ResourceLoadingIndicator (30 high, TOBOTTOM): idle, loadingWheel_full.png 48 x 48 centred at 0.1 in COLORTYPE_UIHILIGHTGLOW
+    // over its black 0.2 fill (the spinning wheel at 0, the download / load / queue bars hidden - the page streams no client
+    // resources, so they stay so); its tooltip Tooltips/Neocom/ResourceLoadingIndicator in bold (native-eve-menu-14576)
+    const wheel = document.createElement("span");
+    wheel.className = "nc-loading-wheel";
+    wheel.style.setProperty("--tex", `url("${clientTexture("res:/UI/Texture/loadingWheel_full.png")}")`);
+    loading.appendChild(wheel);
+    loading.addEventListener("mouseenter", () => tooltipDue(loading, () => showLabelShortcutTooltip(loading, this.word("Tooltips/Neocom/ResourceLoadingIndicator", "Resource loading"), "", [], "left")));
+    loading.addEventListener("mouseleave", neocomTipOff);
     this.root.append(overflow, fixed, loading);
     this.clock.className = "nc-clock";
     this.root.appendChild(this.clock);
