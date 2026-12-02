@@ -32,7 +32,8 @@
   let query = $state(""),
     selected = $state(0),
     busy = $state(false);
-  let goals = $state<{ typeID: number; name: string }[]>([]);
+  let hullSearch = $state<Awaited<ReturnType<typeof readTrainingHullGoals>> | null>(null);
+  const goals = $derived(hullSearch?.goals ?? []);
   let kind = $state<"FITTING" | "HULL">("FITTING");
   let planDepth = $state<PlanDepth>("FAST");
   let excludedOptionalTypeIDs = $state<number[]>([]);
@@ -101,15 +102,18 @@
       : [...excludedOptionalTypeIDs, typeID];
     void execute("PREVIEW");
   }
+  function clearHullSearch() {
+    message = "";
+    hullSearch = null;
+    selected = 0;
+    result = null;
+  }
   async function search() {
     if (busy || query.trim().length < 2) return;
     busy = true;
-    message = "";
-    goals = [];
-    selected = 0;
-    result = null;
+    clearHullSearch();
     try {
-      goals = (await readTrainingHullGoals(query.trim(), options)).goals;
+      hullSearch = await readTrainingHullGoals(query, options);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     } finally {
@@ -195,7 +199,7 @@
       {/if}
     {:else}
     <label>Find a ship <input type="search" bind:value={query} disabled={busy}
-      oninput={() => { selected = 0; result = null; }} /></label>
+      oninput={clearHullSearch} /></label>
     <button type="button" disabled={busy || query.trim().length < 2} onclick={() => void search()}>Search</button>
     {#if goals.length}
       <label>Ship <select bind:value={selected} disabled={busy} onchange={() => result = null}>
@@ -212,6 +216,12 @@
       Start training
     </button>
   </div>
+  {#if kind === "HULL" && hullSearch?.unavailableTypeIDs.length}
+    {@const count = hullSearch.unavailableTypeIDs.length}
+    <p role="status">
+      Ship search results are incomplete. Metadata is unavailable for {count} market {count === 1 ? "match" : "matches"}.
+    </p>
+  {/if}
   {#if kind === "FITTING" && library?.unavailableFittingIDs.length}
     <p role="status">
       WC could not verify the saved fitting data needed for training ({library.unavailableFittingIDs.map(id => `#${id}`).join(", ")}).

@@ -7,35 +7,41 @@ const skillAttributes = [
 const positiveID = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-export async function readTypePrices(
-  read: Read,
-  typeIDs: readonly number[],
-  options: { catalogueOnly?: boolean } = {},
-) {
+type HullQualification = "PUBLISHED_HULL" | "INELIGIBLE" | "UNAVAILABLE";
+
+function qualifyHull(categoryID: unknown, published: unknown): HullQualification {
+  if (published === false || (positiveID(categoryID) && categoryID !== 6)) return "INELIGIBLE";
+  if (categoryID === 6 && published === true) return "PUBLISHED_HULL";
+  return "UNAVAILABLE";
+}
+
+export async function readHullCatalogue(read: Read, typeIDs: readonly number[]) {
+  const readSource = (path: string) => read(path).catch(() => null);
+  const client = await readSource(`/api/client-data/type-prices?typeIDs=${typeIDs.join(",")}`);
+  const qualifications = new Map<number, HullQualification>();
+  const unresolved: number[] = [];
+  for (const id of typeIDs) {
+    const qualification = qualifyHull(client?.categoryID?.[id], client?.published?.[id]);
+    qualifications.set(id, qualification);
+    if (qualification === "UNAVAILABLE") unresolved.push(id);
+  }
+  if (!unresolved.length) return qualifications;
+  const dogma = await readSource(`/api/client-data/dogma-types?typeIDs=${unresolved.join(",")}`);
+  if (dogma?.available !== true) return qualifications;
+  for (const id of unresolved) {
+    const type = dogma.types?.[id];
+    // Runtime-only rows lack the static qualification used by training.
+    qualifications.set(
+      id,
+      type?.source ? "INELIGIBLE" : qualifyHull(type?.categoryID, type?.published),
+    );
+  }
+  return qualifications;
+}
+
+export async function readTypePrices(read: Read, typeIDs: readonly number[]) {
   const query = `typeIDs=${typeIDs.join(",")}`;
   const client = await read(`/api/client-data/type-prices?${query}`);
-  if (options.catalogueOnly) {
-    const categoryID: Record<number, number> = {};
-    const published: Record<number, boolean> = {};
-    const qualify = (id: number, category: unknown, publication: unknown) => {
-      if (!positiveID(category) || typeof publication !== "boolean") return false;
-      categoryID[id] = category;
-      published[id] = publication;
-      return true;
-    };
-    const unresolved = typeIDs.filter(id => !qualify(id, client?.categoryID?.[id], client?.published?.[id]));
-    if (unresolved.length) {
-      const dogma = await read(`/api/client-data/dogma-types?typeIDs=${unresolved.join(",")}`);
-      if (dogma?.available === true) {
-        for (const id of unresolved) {
-          const type = dogma.types?.[id];
-          // As in the full training review, a runtime-only row does not establish a trainable hull.
-          if (!type?.source) qualify(id, type?.categoryID, type?.published);
-        }
-      }
-    }
-    return { available: Object.keys(categoryID).length > 0, categoryID, published };
-  }
   if (client?.available !== false) return client;
 
   const dogma = await read(`/api/client-data/dogma-types?${query}`);
