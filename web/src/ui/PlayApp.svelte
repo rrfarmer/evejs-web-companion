@@ -3016,7 +3016,17 @@
     return entries.sort((left, right) => left.label.localeCompare(right.label));
   }
 
-  function neocomOpen(id: string) {
+  function neocomOpen(id: string, from?: "button") {
+    // ButtonWindow.OnClickCommand -> Window.ToggleMinimize: a bar button's one window minimised comes back, behind another
+    // it comes to the front, in front it is minimised (a window the client cannot minimise toggles open / shut, below)
+    if (from === "button") {
+      const tab = NEOCOM_TABS[id];
+      const win = tab ? wins.find((w) => w.id === tab) : undefined;
+      if (win && !win.minimized && !(tab === "shipTree" || tab === "marketOrders" || tab === "help" || tab === "newEdenStore" || tab === "omegaUpsell" || tab === "projectDiscovery")) {
+        const front = wins.filter((w) => !w.minimized).reduce<WinState | null>((top, w) => (top && top.z > w.z ? top : w), null);
+        if (front === win) { wins = wins.map((w) => (w.id === tab ? { ...w, minimized: true } : w)); return; }
+      }
+    }
     if (id === "map") { toggleStarMap(); return; }
     if (id === "bountyOffice") { toggleBountyOffice(); return; }
     if (id === "multibuy") { openMultibuy(); return; }

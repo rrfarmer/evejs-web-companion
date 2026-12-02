@@ -395,6 +395,25 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     safe(close_two)
     openRead['closed'] = bar_read()
     widthRead['openRead'] = openRead
+    clickRead = []
+    def click_read():
+        w = Calculator.Open()
+        blue.synchro.SleepWallclock(800)
+        btn = [c for c in nc2.buttonCont.children if text(getattr(c, 'name', '')) == 'form.Calculator']
+        b = btn[0] if btn else None
+        def state(tag):
+            ind = getattr(b, 'buttonIndicator', None)
+            clickRead.append(dict(tag=tag, minimized=safe(lambda: w.IsMinimized()), front=safe(lambda: w.GetParentLayer().children[0] is w), display=safe(lambda: bool(w.display)),
+                                  indicator=safe(lambda: [round(ind.opacity, 2), ind.height]) if ind is not None else None, minimizable=safe(lambda: w.minimizable)))
+        state('opened')
+        for i in range(2):
+            safe(lambda: b.OnClickCommand())
+            blue.synchro.SleepWallclock(1200)
+            state('click%d' % (i + 1))
+        w.Close()
+        blue.synchro.SleepWallclock(400)
+    safe(click_read)
+    widthRead['clickRead'] = clickRead
     calc_place('calc64left')
     safe(lambda: nc2.SetAlignRight())
     blue.synchro.SleepWallclock(800)

@@ -672,7 +672,7 @@ export class Neocom {
     }
   }
 
-  constructor(open: (id: string) => void, chatEntries?: () => readonly ChatRailEntry[], jobBoardMode: JobBoardMode = "full") {
+  constructor(open: (id: string, from?: "button") => void, chatEntries?: () => readonly ChatRailEntry[], jobBoardMode: JobBoardMode = "full") {
     const { signal } = this.listeners;
     this.root.className = "neocom";
     this.root.innerHTML = `<div class="eve" title="EVE Menu"></div><div class="nc-buttons"></div><div class="nc-fill"></div>`;
@@ -1258,7 +1258,8 @@ export class Neocom {
       el.append(this.indicator(b.id));
       this.buttons.set(b.id, el);
       if (b.id === "chat") wireChatTrigger(el);
-      else { wireButtonMenu(el, b.id); el.addEventListener("click", () => { neocomTipOff(); open(b.id); }); }
+      // ButtonWindow.OnClickCommand: a bar button's click toggles its window (open says it came from the bar)
+      else { wireButtonMenu(el, b.id); el.addEventListener("click", () => { neocomTipOff(); open(b.id, "button"); }); }
       el.addEventListener("mouseenter", () => {
         const bl = this.blinks.get(b.id);
         // GetBlinkHint: the blink hint, then the unseen items' hint under it
