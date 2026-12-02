@@ -221,6 +221,11 @@ export function attachMeshRig(sk: HullSkeleton, model: THREE.Object3D): number {
     skinned.renderOrder = mesh.renderOrder; skinned.castShadow = mesh.castShadow; skinned.receiveShadow = mesh.receiveShadow;
     skinned.visible = mesh.visible; skinned.layers.mask = mesh.layers.mask;
     skinned.frustumCulled = false;
+    // its bounding sphere the geometry's own, unskinned: the renderer reads it only for the sort's depth (culling is
+    // off), and a null one makes it skin every vertex on the CPU (SkinnedMesh.computeBoundingSphere) - 3.9 s in the
+    // first frame after a board, for the new hull's rigged meshes; a rigid skin's parts move within the hull
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    skinned.boundingSphere = g.boundingSphere!.clone();
     skinned.bindMode = THREE.DetachedBindMode;
     skinned.bind(rigged.skeleton, identity);
     const before = mesh.onBeforeRender;
