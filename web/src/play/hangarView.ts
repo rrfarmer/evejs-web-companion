@@ -640,6 +640,8 @@ export class HangarView {
       dock.getWorldQuaternion(model.quaternion);
       dock.getWorldPosition(model.position).add(offset.applyQuaternion(model.quaternion));
       model.userData.dockedItemID = ship.itemID;
+      // its dock's docking multi-effect at docked 1: the dockingDock machine's docked state sets docking_ship isDocked 1
+      setControllerVariable(model, "isDocked", 1);
       this.docked.add(model);
     }));
     if (run !== this.dockedRun) return;
@@ -1084,6 +1086,13 @@ export class HangarView {
 
   /** The hangar model's controllers' current states (a probe's read, as the native machines' currentState). */
   controllerStates(): ReturnType<typeof controllerStatesOf> { return this.hangar ? controllerStatesOf(this.hangar) : []; }
+  /** The shown ship's and each docked ship's controller runs' states, by the ship's item ID (for probes). */
+  shipControllerStates(): { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] {
+    const out: { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] = [];
+    if (this.ship) out.push({ itemID: this.activeItemID ?? null, active: true, states: controllerStatesOf(this.ship.model) });
+    for (const model of this.docked.children) out.push({ itemID: (model.userData.dockedItemID as number | undefined) ?? null, active: false, states: controllerStatesOf(model) });
+    return out;
+  }
 
   /**
    * hangarView.updateHangarState: the docked structure's hangar view state (structureHangarViewMgr.GetMyHangarViewState,
