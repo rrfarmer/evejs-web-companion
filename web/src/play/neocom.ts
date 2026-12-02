@@ -292,10 +292,28 @@ export function neocomSideOffset(): { left: number; right: number } {
 }
 /** settings.char.ui 'neocomButtonRawData': the Neocom's main buttons in order (null: the default list). */
 const BUTTONS_KEY = "evejs.play.neocomButtons";
-function keptButtons(): string[] | null {
-  try { const v = JSON.parse(localStorage.getItem(BUTTONS_KEY) ?? "null") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null; } catch { return null; }
+/** BtnDataNodeGroup (AddNewGroup): a folder of buttons on the Neocom - btnID 'group_<label>', its label, its abbreviation. */
+export interface NeocomGroup { group: string; label: string; abbrev: string; ids: string[] }
+export type NeocomEntry = string | NeocomGroup;
+const isGroup = (e: NeocomEntry): e is NeocomGroup => typeof e !== "string";
+const entryKey = (e: NeocomEntry): string => (isGroup(e) ? e.group : e);
+/** The list without the id, at the top or in a group. */
+function withoutID(list: readonly NeocomEntry[], id: string): NeocomEntry[] {
+  return list.filter((e) => e !== id).map((e) => (isGroup(e) ? { ...e, ids: e.ids.filter((x) => x !== id) } : e));
 }
-function keepButtons(ids: readonly string[] | null): void {
+function keptButtons(): NeocomEntry[] | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(BUTTONS_KEY) ?? "null") as unknown;
+    if (!Array.isArray(v)) return null;
+    return v.flatMap((x): NeocomEntry[] => {
+      if (typeof x === "string") return [x];
+      const g = x as Partial<NeocomGroup> | null;
+      return g && typeof g.group === "string" && typeof g.label === "string" && Array.isArray(g.ids)
+        ? [{ group: g.group, label: g.label, abbrev: typeof g.abbrev === "string" ? g.abbrev : "", ids: g.ids.filter((i): i is string => typeof i === "string") }] : [];
+    });
+  } catch { return null; }
+}
+function keepButtons(ids: readonly NeocomEntry[] | null): void {
   try { if (ids) localStorage.setItem(BUTTONS_KEY, JSON.stringify(ids)); else localStorage.removeItem(BUTTONS_KEY); } catch { /* storage off */ }
 }
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
@@ -342,6 +360,8 @@ export class Neocom {
   private overflowIDs: string[] = [];
   /** A client yes / no question by its dialog name (flow.askDialog); without it a question is taken as Yes. */
   ask: ((dialog: string, fallback: string) => Promise<boolean>) | null = null;
+  /** The client's word for a label path where the page has it (flow.requestWords); else the page's own. */
+  word: (label: string, own: string) => string = (_label, own) => own;
   /**
    * HasUnseenItems (btnData.GetItemCount, e.g. BtnDataNodeAchievements: the unclaimed rewards): important for as long as
    * there are any, the hint (GetUnseenItemsHint) in the tooltip; OnBadgeCountChanged blinks the button as they come.
@@ -649,8 +669,55 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    // NeocomGroupNamePopup: a 320 x 230 window (UI/Neocom/NeocomGroup) - the name (UI/Neocom/NeocomGroupName, 30 at most) and
+    // the abbreviation (UI/Neocom/NeocomGroupNameAbbrev, 2 at most), Confirm (return in either) and Cancel
+    const askGroupName = (label: string, abbrev: string, done: (label: string, abbrev: string) => void) => {
+      document.querySelector(".nc-group-popup")?.remove();
+      const box = document.createElement("div");
+      box.className = "nc-group-popup";
+      box.setAttribute("role", "dialog");
+      const head = document.createElement("div");
+      head.className = "nc-group-popup-head";
+      head.textContent = this.word("UI/Neocom/NeocomGroup", "Neocom Group");
+      const field = (caption: string, value: string, max: number) => {
+        const wrap = document.createElement("label");
+        wrap.className = "nc-group-popup-field";
+        const cap = document.createElement("span");
+        cap.textContent = caption;
+        const input = document.createElement("input");
+        input.type = "text";
+        input.maxLength = max;
+        input.value = value;
+        wrap.append(cap, input);
+        return { wrap, input };
+      };
+      const name = field(this.word("UI/Neocom/NeocomGroupName", "Group name"), label, 30);
+      const abbr = field(this.word("UI/Neocom/NeocomGroupNameAbbrev", "Abbreviation"), abbrev, 2);
+      const buttons = document.createElement("div");
+      buttons.className = "nc-group-popup-buttons";
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.className = "primary";
+      ok.textContent = this.word("UI/Common/Confirm", "Confirm");
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = this.word("UI/Commands/Cancel", "Cancel");
+      buttons.append(ok, cancel);
+      box.append(head, name.wrap, abbr.wrap, buttons);
+      const confirm = () => { box.remove(); done(name.input.value.trim(), abbr.input.value.trim()); };
+      ok.addEventListener("click", confirm);
+      cancel.addEventListener("click", () => box.remove());
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); confirm(); }
+        else if (e.key === "Escape") { e.preventDefault(); box.remove(); }
+      });
+      box.addEventListener("click", (e) => e.stopPropagation());
+      box.addEventListener("mousedown", (e) => e.stopPropagation());
+      document.body.appendChild(box);
+      name.input.focus();
+    };
     // the Neocom's main buttons: the kept list, else the default one (set up with the buttons below)
-    const currentButtons = (): string[] => keptButtons() ?? NEOCOM_DEFAULT.map((b) => b.id);
+    const currentButtons = (): NeocomEntry[] => keptButtons() ?? NEOCOM_DEFAULT.map((b) => b.id);
     let renderButtons: () => void = () => {};
     // NeocomContainer.AutoHideThread: every 50 ms, the bar under the mouse, a Neocom panel open or a context menu up keeps
     // it; a second without any of them hides it (HideNeocom: left to 3 - width over 0.7 s, 3 px left showing); the mouse on
@@ -710,7 +777,7 @@ export class Neocom {
       // AddButtonToRoot(btnData, -1): the command to the end of the Neocom's buttons (one already there moved), the EVE
       // menu keeping its entry
       if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", run: id ? () => {
-        const ids = currentButtons().filter((x) => x !== id);
+        const ids = withoutID(currentButtons(), id);
         keepButtons([...ids, id]);
         renderButtons();
       } : undefined, disabled: id ? null : notYet });
@@ -726,7 +793,7 @@ export class Neocom {
       const entries: (ContextEntry | null)[] = [];
       // btnDataNode.Remove: off the Neocom's buttons (the EVE menu keeps its entry)
       if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards") entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => {
-        keepButtons(currentButtons().filter((x) => x !== id));
+        keepButtons(withoutID(currentButtons(), id));
         renderButtons();
       } });
       const on = isBlinkEnabled(id);
@@ -758,7 +825,15 @@ export class Neocom {
           ? { label: "Disable Light Background", path: "/Carbon/UI/Controls/Window/DisableLightBackground", run: () => applyLightBackground(false) }
           : { label: "Enable Light Background", path: "/Carbon/UI/Controls/Window/EnableLightBackground", run: () => applyLightBackground(true) },
         null,
-        { label: "Create group", path: "UI/Neocom/CreateNewGroup", disabled: notYet },
+        // BtnDataNodeRoot.AddNewGroup: NeocomGroupNamePopup, then a group at the end (its label the name, else Button Group)
+        { label: "Create group", path: "UI/Neocom/CreateNewGroup", run: () => askGroupName("", "", (label, abbrev) => {
+          const list = currentButtons();
+          const name = label || this.word("UI/Neocom/ButtonGroup", "Button Group");
+          let key = `group_${name}`;
+          for (let n = 2; list.some((e) => entryKey(e) === key); n++) key = `group_${name}_${n}`;
+          keepButtons([...list, { group: key, label: name, abbrev, ids: [] }]);
+          renderButtons();
+        }) },
         null,
         isAutoHideActive()
           ? { label: "Turn Autohide Off", path: "UI/Neocom/AutohideOff", run: () => { setAutoHideActive(false); autoHide.stop(); autoHide.unhide(); } }
@@ -798,7 +873,7 @@ export class Neocom {
           const at = dropIndexAt(e.clientX, e.clientY);
           showDropLine(null);
           if (at === null) return;
-          const ids = currentButtons().filter((x) => x !== id);
+          const ids = withoutID(currentButtons(), id);
           ids.splice(Math.min(at, ids.length), 0, id);
           keepButtons(ids);
           close();
@@ -1182,6 +1257,7 @@ export class Neocom {
       el.addEventListener("mousedown", (down) => {
         if (down.button !== 0 || isSizeLocked()) return;
         let dragging = false;
+        let target: HTMLElement | null = null;
         const move = (e: MouseEvent) => {
           if (!dragging && Math.abs(e.clientY - down.clientY) < 4) return;
           if (!dragging) { dragging = true; el.classList.add("nc-dragging"); neocomTipOff(); }
@@ -1190,6 +1266,11 @@ export class Neocom {
           const size = el.getBoundingClientRect().height || 48;
           const at = Math.max(0, Math.min(els.length - 1, Math.floor((e.clientY - first) / size)));
           const now = els.indexOf(el);
+          // _CheckSwitch: over a group (and not a group itself) the button goes into it when let go, not past it
+          const over = els[at];
+          for (const g of els) g.classList.toggle("nc-drop-target", g === over && g !== el && !!g.dataset.ncGroup && !el.dataset.ncGroup);
+          if (over && over !== el && over.dataset.ncGroup && !el.dataset.ncGroup) { target = over; return; }
+          target = null;
           if (at !== now) {
             const ref = els[at]!;
             list.insertBefore(el, at > now ? ref.nextSibling : ref);
@@ -1200,7 +1281,19 @@ export class Neocom {
           document.removeEventListener("mouseup", up, true);
           if (!dragging) return;
           el.classList.remove("nc-dragging");
-          keepButtons(placed().map((x) => x.dataset.ncId!));
+          for (const g of placed()) g.classList.remove("nc-drop-target");
+          const byKey = new Map(currentButtons().map((x) => [entryKey(x), x] as const));
+          let next = placed().map((x) => byKey.get(x.dataset.ncId!)).filter((x): x is NeocomEntry => x !== undefined);
+          // OnButtonDragEnd -> AddToFolder: the button moved into the group it was let go over
+          if (target) {
+            const id = el.dataset.ncId!;
+            const key = target.dataset.ncId!;
+            next = withoutID(next, id).map((x) => (isGroup(x) && x.group === key ? { ...x, ids: [...x.ids, id] } : x));
+            keepButtons(next);
+            renderButtons();
+            return;
+          }
+          keepButtons(next);
           // the click that ends a drag opens nothing
           el.addEventListener("click", (c) => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true });
         };
@@ -1208,11 +1301,82 @@ export class Neocom {
         document.addEventListener("mouseup", up, true);
       });
     };
+    // ButtonGroup: folder.png, its abbreviation under it (EveLabelMedium in SILVER_GREY, 6 up from the foot); a click
+    // toggles its PanelGroup beside it (ToggleNeocomPanel, PANEL_SHOWONSIDE) - a row per button in it; its menu Unpin From
+    // Neocom (the group and its buttons) and Edit (NeocomGroupNamePopup with its name and abbreviation)
+    const groupPanel = document.createElement("div");
+    groupPanel.className = "eve-menu-sub nc-group-panel";
+    groupPanel.hidden = true;
+    document.body.appendChild(groupPanel);
+    this.menuParts.push(groupPanel);
+    groupPanel.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", () => { groupPanel.hidden = true; }, { signal });
+    let groupOpen: string | null = null;
+    const makeGroupButton = (g: NeocomGroup): HTMLElement => {
+      const el = document.createElement("button");
+      el.className = "nc-btn nc-group";
+      el.setAttribute("aria-label", g.label);
+      el.title = g.label;
+      el.innerHTML = `<img src="${clientTexture("res:/ui/Texture/WindowIcons/folder.png")}" alt=""><span class="nc-group-abbrev"></span>`;
+      el.querySelector("span")!.textContent = g.abbrev;
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        neocomTipOff();
+        if (!groupPanel.hidden && groupOpen === g.group) { groupPanel.hidden = true; return; }
+        close();
+        groupOpen = g.group;
+        groupPanel.replaceChildren();
+        for (const id of g.ids) {
+          const b = defaults.get(id) ?? pinnable.get(id);
+          if (!b) continue;
+          const c = entry(b.label, b.icon, false);
+          c.addEventListener("click", () => { groupPanel.hidden = true; open(id); });
+          groupPanel.appendChild(c);
+        }
+        if (!g.ids.length) {
+          const empty = document.createElement("div");
+          empty.className = "nc-group-empty";
+          empty.textContent = this.word("UI/Neocom/GroupEmpty", "Group is empty");
+          groupPanel.appendChild(empty);
+        }
+        groupPanel.hidden = false;
+        const r = el.getBoundingClientRect();
+        groupPanel.style.top = `${Math.max(0, Math.min(r.top, innerHeight - groupPanel.offsetHeight))}px`;
+        groupPanel.style.left = isAlignedRight() ? `${this.root.getBoundingClientRect().left - groupPanel.offsetWidth}px` : `${this.root.getBoundingClientRect().right}px`;
+        enter(groupPanel);
+      });
+      el.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        rowMenu.open(event.clientX, event.clientY, [
+          { label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => { keepButtons(currentButtons().filter((x) => entryKey(x) !== g.group)); renderButtons(); } },
+          { label: "Edit", path: "UI/Neocom/Edit", run: () => askGroupName(g.label, g.abbrev, (label, abbrev) => {
+            keepButtons(currentButtons().map((x) => (isGroup(x) && x.group === g.group ? { ...x, label: label || x.label, abbrev } : x)));
+            renderButtons();
+          }) },
+        ]);
+      });
+      return el;
+    };
     renderButtons = () => {
       for (const el of mainEls.splice(0)) el.remove();
       for (const id of mainIDs) this.buttons.delete(id);
       mainIDs.clear();
-      for (const id of currentButtons()) {
+      groupPanel.hidden = true;
+      for (const item of currentButtons()) {
+        if (isGroup(item)) {
+          if (mainIDs.has(item.group)) continue;
+          const el = makeGroupButton(item);
+          el.dataset.ncId = item.group;
+          el.dataset.ncGroup = "1";
+          wireButtonDrag(el);
+          this.buttons.set(item.group, el);
+          mainIDs.add(item.group);
+          mainEls.push(el);
+          list.appendChild(el);
+          continue;
+        }
+        const id = item;
         const b = defaults.get(id) ?? pinnable.get(id);
         if (!b || mainIDs.has(id) || (id === "jobboard" && !boardAvailable)) continue;
         const el = makeButton(b);

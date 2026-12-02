@@ -1658,6 +1658,8 @@
     if (!neocomHost) return;
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
     neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
+    neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
+    session.flow.requestWords(["UI/Neocom/NeocomGroup", "UI/Neocom/NeocomGroupName", "UI/Neocom/NeocomGroupNameAbbrev", "UI/Neocom/ButtonGroup", "UI/Neocom/GroupEmpty", "UI/Common/Confirm", "UI/Commands/Cancel"]);
     neocomHost.appendChild(neocom.root);
     neocomInst = neocom;
     return () => { neocomInst = null; neocom.root.remove(); neocom.dispose(); };
