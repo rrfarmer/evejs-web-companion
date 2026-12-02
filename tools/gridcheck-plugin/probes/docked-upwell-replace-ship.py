@@ -65,7 +65,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14456b'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14457'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -97,41 +97,47 @@ def measure():
         first = safe(lambda: max(i.itemID for i in sinv0.List(const.flagHangar) if i.typeID == 587))
         firstBoard = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(first)))
         blue.synchro.SleepWallclock(15000)
-        b = views.GetView('hangar').shipBehaviour
-        before = {}
-        for d in list(b.smallDocks or []):
-            before[id(d)] = (d.dockedShipItemID, d.dockedShip, d.dockMultiEffect)
-        filled = sum(1 for d in list(b.smallDocks or []) if d.dockedShip is not None)
-        given = str(slash.SlashCmd('/ship Rifter'))
-        blue.synchro.SleepWallclock(3000)
-        sinv = sm.GetService('invCache').GetInventoryFromId(sid)
-        rifters = safe(lambda: [i.itemID for i in sinv.List(const.flagHangar) if i.typeID == 587])
-        newest = max(rifters) if isinstance(rifters, list) and rifters else None
-        activated = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(newest)))
-        samples = []
-        t0 = blue.os.GetWallclockTime()
-        old = None
-        for _ in xrange(44):
+        attempts = []
+        for attempt in xrange(3):
             b = views.GetView('hangar').shipBehaviour
-            if old is None:
-                pd = b.playerDock
-                prior = before.get(id(pd)) if pd is not None else None
-                if prior is not None and prior[1] is not None and prior[0] != newest and pd.dockedShipItemID == newest:
-                    old = prior
-            scene = b.hangarScene
-            entry = dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, player=safe(lambda: b.playerDock.dockedShipItemID))
-            if old is not None:
-                ship, me = old[1], old[2]
-                entry['oldItem'] = old[0]
-                entry['shipInScene'] = safe(lambda: ship in scene.objects)
-                entry['meInScene'] = safe(lambda: me in scene.objects) if me is not None else None
-                entry['clip'] = safe(lambda: vec(ship.clipSphereFactor))
-                entry['act'] = safe(lambda: vec(ship.activationStrength))
-                entry['me'] = safe(lambda: dict((v.name, vec(v.value)) for c in me.controllers for v in c.variables if v.name in ('materialize', '_previousState', 'docked', '_animationProgress'))) if me is not None else None
-                entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
-            samples.append(entry)
-            blue.synchro.SleepWallclock(500)
-        return dict(first=first, firstBoard=firstBoard, filled=filled, docks=len(list(b.smallDocks or [])), newest=newest, activated=activated, samples=samples)
+            before = {}
+            for d in list(b.smallDocks or []):
+                before[id(d)] = (d.dockedShipItemID, d.dockedShip, d.dockMultiEffect)
+            slash.SlashCmd('/ship Rifter')
+            blue.synchro.SleepWallclock(3000)
+            sinv = sm.GetService('invCache').GetInventoryFromId(sid)
+            newest = safe(lambda: max(i.itemID for i in sinv.List(const.flagHangar) if i.typeID == 587))
+            safe(lambda: sm.GetService('structureDocking').ActivateShip(newest))
+            samples = []
+            t0 = blue.os.GetWallclockTime()
+            old = None
+            stayed = False
+            for _ in xrange(34):
+                b = views.GetView('hangar').shipBehaviour
+                if old is None:
+                    pd = b.playerDock
+                    prior = before.get(id(pd)) if pd is not None else None
+                    if prior is not None and prior[1] is not None and prior[0] != newest and pd.dockedShipItemID == newest:
+                        old = prior
+                scene = b.hangarScene
+                entry = dict(ms=(blue.os.GetWallclockTime() - t0) / 10000)
+                if old is not None:
+                    ship, me = old[1], old[2]
+                    entry['oldItem'] = old[0]
+                    entry['shipInScene'] = safe(lambda: ship in scene.objects)
+                    entry['meInScene'] = safe(lambda: me in scene.objects) if me is not None else None
+                    entry['clip'] = safe(lambda: vec(ship.clipSphereFactor))
+                    entry['act'] = safe(lambda: vec(ship.activationStrength))
+                    entry['me'] = safe(lambda: dict((v.name, vec(v.value)) for c in me.controllers for v in c.variables if v.name in ('materialize', '_previousState', '_animationProgress', 'materializeDelay'))) if me is not None else None
+                    entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
+                    if entry['shipInScene'] is True and len(samples) >= 3:
+                        stayed = True
+                samples.append(entry)
+                blue.synchro.SleepWallclock(500)
+            attempts.append(dict(newest=newest, stayed=stayed, samples=samples if stayed or attempt == 2 else samples[:6]))
+            if stayed:
+                break
+        return dict(first=first, firstBoard=firstBoard, attempts=attempts)
     except Exception:
         import traceback
         return {'fixtureError': traceback.format_exc()}
