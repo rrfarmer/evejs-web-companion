@@ -559,6 +559,11 @@ export class Neocom {
       button.addEventListener("focus", () => { sub.hidden = true; });
       button.addEventListener("click", () => { close(); open(item.id); });
       footer.appendChild(button);
+      if (item.id === "omegaUpsell") {
+        const spacer = document.createElement("div");
+        spacer.className = "eve-menu-spacer";
+        footer.appendChild(spacer);
+      }
     }
     menu.appendChild(footer);
     document.body.appendChild(menu);
