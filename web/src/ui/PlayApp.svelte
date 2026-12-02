@@ -2369,7 +2369,7 @@
     channels: { w: 440, h: 560 },
     characterSheet: { w: 1235, h: 768 }, assets: { w: 550, h: 450 }, locations: { w: 450, h: 450 }, contacts: { w: 600, h: 500 },
     mail: { w: 800, h: 600 }, finder: { w: 1188, h: 694 }, wallet: { w: 900, h: 600 }, planets: { w: 500, h: 500 }, log: { w: 400, h: 200 },
-    notepad: { w: 400, h: 300 }, calendar: { w: 580, h: 400 }, jobBoard: { w: 720, h: 960 }, journal: { w: 525, h: 300 }, paintTool: { w: 1030, h: 650 }, locationSearch: { w: 420, h: 480 }, searchResults: { w: 420, h: 480 }, achievements: { w: 1040, h: 825 },
+    notepad: { w: 400, h: 300 }, calendar: { w: 580, h: 400 }, jobBoard: { w: 720, h: 960 }, journal: { w: 525, h: 300 }, paintTool: { w: 1030, h: 650 }, locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 }, achievements: { w: 1040, h: 825 },
     mercenaryDens: { w: 900, h: 572 },
     shipSkinr: { w: 1024, h: 700 },
     hyperNet: { w: 1024, h: 720 },
@@ -2386,6 +2386,8 @@
     characterRecustomization: { w: 610, h: 442 },
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
+    // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
+    locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 },
     journal: { w: 465, h: 300 },
     mercenaryDens: { w: 650, h: 572 },
     projectDiscovery: { w: 1268, h: 726 },
@@ -2444,6 +2446,12 @@
    * (chat/client/util.py: 450 / 360 / 260 wide from 1680 / 1200 px, 350 / 320 / 260 high from 1200 / 960 px).
    */
   function flyPlace(tab: TabID): { x: number; y: number; w: number; h: number } | null {
+    // the two search windows (ListWindow addressBookSearch / mySearch): one opened while the other is open 11 px right and down of it
+    // (natively 1152, 656 then 1163, 667 - docked-search-windows-place.py, 14539)
+    if (tab === "locationSearch" || tab === "searchResults") {
+      const other = wins.find((w) => w.id === (tab === "locationSearch" ? "searchResults" : "locationSearch"));
+      if (other) return { x: other.x + 11, y: other.y + 11, w: 340, h: 400 };
+    }
     // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): the 640 base x GetScaleFactor + 8, the right
     // panel's PANEL_WIDTH_RIGHT 280 (open by default), WND_NORMAL_HEIGHT 676 high; within the desktop
     if (tab === "fitting") {
