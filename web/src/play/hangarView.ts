@@ -668,6 +668,16 @@ export class HangarView {
     // populateDocksWithInventoryShips); a hull that comes into the hangar after stands in no dock until boarded
     const populate = this.populatedHangar !== this.loadedHangar && ships.length > 0;
     if (populate) this.populatedHangar = this.loadedHangar;
+    // (populateDocksWithInventoryShips first keeps a random dock of each size for the player - isPlayer, isActive - and
+    // stands no other ship in it: the player's dock in its own size, a free one in the other, which PlaceShip's first
+    // showing frees for the next hull of that size)
+    if (populate) {
+      for (const size of ["small", "medium"] as const) {
+        if (docks[size].includes(playerDock)) continue;
+        const free = docks[size].filter((d) => !used.has(d));
+        if (free.length) used.add(free[Math.floor(Math.random() * free.length)]!);
+      }
+    }
     for (const size of populate ? (["small", "medium"] as const) : ([] as const)) {
       for (const ship of ships.filter((s) => upwellDockKind(s.groupID) === size && !placed.some((p) => p.ship === s))) {
         const open = docks[size].filter((d) => !used.has(d));

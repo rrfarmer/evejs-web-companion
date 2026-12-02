@@ -1,0 +1,137 @@
+"""Arrive at a seeded Astrahus in a GM-given Osprey, give ten Rifters and dock again so the small docks fill, then give one more Rifter and board it: sample each 0.5 s the ship it replaces in its dock (in the scene or not, clipSphereFactor, activationStrength) and that dock's old multi-effect (materialize, _previousState, docked, its materializer state)."""
+import blue
+import re
+import geo2
+
+def wait_for(predicate, tries=600, ms=100):
+    for _ in xrange(tries):
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        blue.synchro.SleepWallclock(ms)
+    return False
+
+def vec(value):
+    try:
+        return [round(float(x), 3) for x in value]
+    except Exception:
+        try:
+            return round(float(value), 3)
+        except Exception:
+            return None
+
+def safe(fn):
+    try:
+        return fn()
+    except Exception as exc:
+        return 'error: %s' % exc
+
+def names(objs):
+    return [(getattr(o, 'name', None), type(o).__name__) for o in (objs or [])][:20]
+
+def find_dockfx(child):
+    for path in ('objects', 'effectChildren'):
+        for o in getattr(child, path, None) or []:
+            if getattr(o, 'name', '') == 'dockfx':
+                return o
+    return None
+
+def curve_value(owner, setName, curveName):
+    cs = owner.curveSets.FindByName(setName)
+    return vec(cs.curves.FindByName(curveName).currentValue)
+
+def variables(owner):
+    return dict((c.name + '.' + v.name, vec(v.value)) for c in owner.controllers for v in c.variables)
+
+def measure():
+    station = session.stationid
+    slash = sm.RemoteSvc('slash')
+    views = sm.GetService('viewState')
+    sid = None
+    try:
+        inv = sm.GetService('invCache').GetInventory(const.containerHangar)
+        rifters = safe(lambda: [i.itemID for i in inv.List(const.flagHangar) if i.typeID == 620])
+        boarded = 'already'
+        if session.shipid not in (rifters if isinstance(rifters, list) else []):
+            given = str(slash.SlashCmd('/ship Osprey'))
+            blue.synchro.SleepWallclock(3000)
+            items = safe(lambda: [i for i in inv.List(const.flagHangar) if i.typeID == 620])
+            if not isinstance(items, list) or not items:
+                return {'fixtureError': 'No Osprey in the station hangar', 'given': given}
+            rifters = [i.itemID for i in items]
+            boarded = safe(lambda: str(sm.GetService('station').TryActivateShip(items[-1])))
+            if not wait_for(lambda: session.shipid in rifters, tries=600):
+                return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
+            blue.synchro.SleepWallclock(3000)
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14455b'))
+        match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
+        if match is None:
+            return {'fixtureError': seeded}
+        sid = long(match.group(0))
+        slash.SlashCmd('/upwell state %d shield_vulnerable' % sid)
+        slash.SlashCmd('/tr me %d' % sid)
+        if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900, ms=50):
+            return {'fixtureError': 'No medium dock', 'boarded': boarded}
+        b = views.GetView('hangar').shipBehaviour
+        dock = b.playerDock
+        child = dock.childObject
+        fx = safe(lambda: find_dockfx(child))
+        blue.synchro.SleepWallclock(12000)
+        # fill the small docks: twelve Rifters, then leave and dock again so populateDocksWithInventoryShips stands them in
+        for _ in xrange(12):
+            slash.SlashCmd('/ship Rifter')
+            blue.synchro.SleepWallclock(1500)
+        slash.SlashCmd('/tr me %d' % station)
+        wait_for(lambda: session.stationid == station, tries=900)
+        blue.synchro.SleepWallclock(3000)
+        slash.SlashCmd('/tr me %d' % sid)
+        if not wait_for(lambda: session.structureid == sid and views.GetView('hangar').shipBehaviour.playerDock.dockMultiEffect is not None, tries=900, ms=50):
+            return {'fixtureError': 'No dock after the second docking'}
+        blue.synchro.SleepWallclock(15000)
+        b = views.GetView('hangar').shipBehaviour
+        before = {}
+        for d in list(b.smallDocks or []):
+            before[id(d)] = (d.dockedShipItemID, d.dockedShip, d.dockMultiEffect)
+        filled = sum(1 for d in list(b.smallDocks or []) if d.dockedShip is not None)
+        given = str(slash.SlashCmd('/ship Rifter'))
+        blue.synchro.SleepWallclock(3000)
+        sinv = sm.GetService('invCache').GetInventoryFromId(sid)
+        rifters = safe(lambda: [i.itemID for i in sinv.List(const.flagHangar) if i.typeID == 587])
+        newest = max(rifters) if isinstance(rifters, list) and rifters else None
+        activated = safe(lambda: str(sm.GetService('structureDocking').ActivateShip(newest)))
+        samples = []
+        t0 = blue.os.GetWallclockTime()
+        old = None
+        for _ in xrange(44):
+            b = views.GetView('hangar').shipBehaviour
+            if old is None:
+                pd = b.playerDock
+                prior = before.get(id(pd)) if pd is not None else None
+                if prior is not None and prior[1] is not None and prior[0] != newest:
+                    old = prior
+            scene = b.hangarScene
+            entry = dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, player=safe(lambda: b.playerDock.dockedShipItemID))
+            if old is not None:
+                ship, me = old[1], old[2]
+                entry['oldItem'] = old[0]
+                entry['shipInScene'] = safe(lambda: ship in scene.objects)
+                entry['meInScene'] = safe(lambda: me in scene.objects) if me is not None else None
+                entry['clip'] = safe(lambda: vec(ship.clipSphereFactor))
+                entry['act'] = safe(lambda: vec(ship.activationStrength))
+                entry['me'] = safe(lambda: dict((v.name, vec(v.value)) for c in me.controllers for v in c.variables if v.name in ('materialize', '_previousState', 'docked', '_animationProgress'))) if me is not None else None
+                entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
+            samples.append(entry)
+            blue.synchro.SleepWallclock(500)
+        return dict(filled=filled, docks=len(list(b.smallDocks or [])), newest=newest, activated=activated, samples=samples)
+    except Exception:
+        import traceback
+        return {'fixtureError': traceback.format_exc()}
+    finally:
+        if sid:
+            slash.SlashCmd('/tr me %d' % station)
+            wait_for(lambda: session.stationid == station)
+            slash.SlashCmd('/upwell remove %d' % sid)
+
+result = measure()
