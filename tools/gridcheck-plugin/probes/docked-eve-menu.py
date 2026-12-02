@@ -342,8 +342,27 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         hideRead['samples'].append(['off+%d' % ((blue.os.GetWallclockTime() - t_u) / 10000), safe(lambda: nc2.left), safe(lambda: list(nc2.GetAbsolute())), safe(lambda: nc2.isHidden)])
         blue.synchro.SleepWallclock(60)
     hideRead['width'] = safe(lambda: nc2.width)
+    from eve.client.script.ui.shared.neocom.neocom.neocomSettings import neocom_width_setting as widthSetting
+    def btns():
+        out = []
+        for b in [nc2.eveMenuBtn, nc2.charSheetBtn, nc2.skillPlannerBtn] + list(nc2.buttonCont.children)[:3]:
+            ic = getattr(b, 'icon', None)
+            out.append([safe(lambda: text(b.name)), safe(lambda: list(b.GetAbsolute())), safe(lambda: list(ic.GetAbsolute())) if ic is not None else None])
+        return out
+    widthRead = dict(bounds=safe(lambda: [widthSetting.min_value, widthSetting.max_value]) , locked=safe(lambda: nc2.IsSizeLocked()), before=dict(width=safe(lambda: nc2.width), buttons=btns()))
+    def set_width(w):
+        nc2.width = w
+        nc2._ConstructCharCont()
+        widthSetting.set(w)
+        sm.ScatterEvent('OnNeocomResized')
+    safe(lambda: set_width(64))
+    blue.synchro.SleepWallclock(1500)
+    widthRead['at64'] = dict(width=safe(lambda: nc2.width), setting=safe(lambda: widthSetting.get()), neocom=safe(lambda: list(nc2.GetAbsolute())), buttons=btns())
+    safe(lambda: set_width(48))
+    blue.synchro.SleepWallclock(1500)
+    widthRead['back'] = dict(width=safe(lambda: nc2.width), setting=safe(lambda: widthSetting.get()), buttons=btns())
     hideRead['resizeLine'] = safe(lambda: [list(nc2.resizeLine.GetAbsolute()), type(nc2.resizeLine).__name__])
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, hideRead=hideRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, hideRead=hideRead, widthRead=widthRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
 import json

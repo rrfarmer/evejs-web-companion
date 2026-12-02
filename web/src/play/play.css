@@ -174,12 +174,15 @@ button { font: inherit; color: inherit; }
 /* the Neocom (neocom.ts): the client's left bar, its button art from res:/UI/Texture/classes/Neocom */
 /* NeocomContainer: 48 wide; its buttons 48 x 48, their icons 40 at 4, 4; the EVE menu button 48 x 48 (the live client,
    gridcheck g248) */
-.neocom { position: absolute; left: 0; top: 0; bottom: 0; width: 48px; display: flex; flex-direction: column; z-index: 6;
+/* neocom_width_setting: the bar's width, 32 .. 72 (NEOCOM_MINSIZE / _MAXSIZE), 48 by default - each button a square of it,
+   its icon TOALL with padding 4 */
+:root { --nc-w: 48px; }
+.neocom { position: absolute; left: 0; top: 0; bottom: 0; width: var(--nc-w); display: flex; flex-direction: column; z-index: 6;
   /* the app's own .neocom (styles.css) pads and frames its panel; none of that here */
   padding: 0; border: 0; gap: 0; border-right: 1px solid rgba(255, 255, 255, 0.08);
   /* NeocomContainer._ConstructBackground: a BlurredSceneUnderlay with the Neocom's light background, not in focus */
   background: var(--win-bg-light, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop-light, blur(6px)); }
-.neocom .eve { height: 48px; flex: none; background: url(/client-res/ui/texture/classes/neocom/evebuttonbg.png) center / 48px 48px no-repeat;
+.neocom .eve { height: var(--nc-w); flex: none; background: url(/client-res/ui/texture/classes/neocom/evebuttonbg.png) center / var(--nc-w) var(--nc-w) no-repeat;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
 .nc-buttons { display: flex; flex-direction: column; }
 .eve-menu, .eve-menu-sub { position: fixed; left: 48px; top: 0; z-index: 1000; width: 240px; background: rgba(12, 14, 16, 0.96);
@@ -191,6 +194,10 @@ button { font: inherit; color: inherit; }
    unfocused windows without it - natively saturation 0.30, effectOpacity 0.75 */
 /* Autohide (HideNeocom / UnhideNeocom): slid out to leave 3 px over 0.7 s, back over 0.2 s */
 .neocom { transition: transform 0.2s ease-in-out; }
+/* the resize line (resizeLine, 3 wide on the bar's inner edge): drags the width unless the Neocom is locked */
+.nc-resize { position: absolute; top: 0; bottom: 0; right: 0; width: 3px; cursor: ew-resize; z-index: 2; }
+.nc-right .nc-resize { right: auto; left: 0; }
+.nc-locked .nc-resize { cursor: default; }
 .neocom.nc-hidden { transform: translateX(calc(3px - 100%)); transition: transform 0.7s ease-in-out; }
 .nc-right .neocom.nc-hidden { transform: translateX(calc(100% - 3px)); }
 /* Align Right: the Neocom at the desktop's right, its edge (resize) line on its left */
@@ -269,10 +276,10 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-blink img { animation: nc-blink 1s ease-in-out; }
 .neocom .eve.nc-blink { animation: nc-blink 1s ease-in-out; }
 @keyframes nc-blink { 0% { filter: brightness(1); } 50% { filter: brightness(2.2) drop-shadow(0 0 4px rgba(255, 255, 255, 0.8)); } 100% { filter: brightness(1); } }
-.nc-btn { position: relative; width: 48px; height: 48px; padding: 0; display: grid; place-items: center; background: transparent; border: none; cursor: pointer; }
-.nc-btn img { width: 40px; height: 40px; opacity: .78; }
+.nc-btn { position: relative; width: var(--nc-w); height: var(--nc-w); padding: 0; display: grid; place-items: center; background: transparent; border: none; cursor: pointer; }
+.nc-btn img { width: calc(var(--nc-w) - 8px); height: calc(var(--nc-w) - 8px); opacity: .78; }
 /* ButtonSkills (g265): the gauges over the 48 button, the icon 40 x 40 in SILVER_GREY only while not training */
-.nc-btn.nc-skills svg.nc-sk-gauges { position: absolute; inset: 0; width: 48px; height: 48px; pointer-events: none; }
+.nc-btn.nc-skills svg.nc-sk-gauges { position: absolute; inset: 0; width: var(--nc-w); height: var(--nc-w); pointer-events: none; }
 .nc-skills circle { fill: none; }
 .nc-skills .nc-sk-bg { stroke: #000; opacity: 0; }
 .nc-skills .nc-sk-plan { stroke: rgba(243, 144, 88, 0.6); opacity: 0; }
@@ -284,7 +291,7 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-skills img.nc-sk-icon { visibility: hidden; }
 .nc-btn.nc-skills img.nc-sk-check { position: absolute; left: 3px; top: 5.5px; width: 42px; height: 37px; opacity: 0; pointer-events: none; mix-blend-mode: plus-lighter; }
 .nc-btn.nc-skills[data-state="idle"] img.nc-sk-icon { visibility: visible; }
-.nc-btn.nc-portrait img { width: 48px; height: 48px; opacity: 1; }
+.nc-btn.nc-portrait img { width: var(--nc-w); height: var(--nc-w); opacity: 1; }
 .nc-btn:hover { background: url(/client-res/ui/texture/classes/neocom/buttonhover.png) center / 100% 100% no-repeat; }
 .nc-btn:hover img { opacity: 1; }
 .nc-fill { flex: 1; }

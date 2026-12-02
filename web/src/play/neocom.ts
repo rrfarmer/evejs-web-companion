@@ -268,6 +268,22 @@ function applyAlignRight(right: boolean): void {
 const AUTOHIDE_KEY = "evejs.play.neocomAutohide";
 function isAutoHideActive(): boolean { try { return localStorage.getItem(AUTOHIDE_KEY) === "on"; } catch { return false; } }
 function setAutoHideActive(on: boolean): void { try { localStorage.setItem(AUTOHIDE_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
+/** neocom_width_setting (32 .. 72, 48) and settings.char.ui 'neocomSizeLocked' (Lock / Unlock Neocom). */
+const WIDTH_KEY = "evejs.play.neocomWidth";
+const LOCK_KEY = "evejs.play.neocomLocked";
+function neocomWidth(): number {
+  try { const w = Number(localStorage.getItem(WIDTH_KEY)); return w >= 32 && w <= 72 ? Math.round(w) : 48; } catch { return 48; }
+}
+function applyNeocomWidth(w: number): void {
+  const width = Math.max(32, Math.min(72, Math.round(w)));
+  document.documentElement.style.setProperty("--nc-w", `${width}px`);
+  try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* storage off */ }
+}
+function isSizeLocked(): boolean { try { return localStorage.getItem(LOCK_KEY) === "on"; } catch { return false; } }
+function setSizeLocked(on: boolean): void {
+  try { localStorage.setItem(LOCK_KEY, on ? "on" : "off"); } catch { /* storage off */ }
+  document.documentElement.classList.toggle("nc-locked", on);
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -646,6 +662,22 @@ export class Neocom {
     if (isAutoHideActive()) queueMicrotask(() => this.root.classList.add("nc-hidden"));
     document.documentElement.classList.toggle("nc-nolight", !isLightBackground());
     document.documentElement.classList.toggle("nc-right", isAlignedRight());
+    document.documentElement.classList.toggle("nc-locked", isSizeLocked());
+    if (neocomWidth() !== 48) applyNeocomWidth(neocomWidth());
+    // OnResizerDrag: the width from the mouse - its x with the Neocom on the left, the desktop's width less it on the
+    // right - kept within 32 .. 72; OnReisizeLineMouseDown does nothing while the Neocom is locked
+    const resizeLine = document.createElement("div");
+    resizeLine.className = "nc-resize";
+    this.root.appendChild(resizeLine);
+    resizeLine.addEventListener("mousedown", (down) => {
+      if (down.button !== 0 || isSizeLocked()) return;
+      down.preventDefault();
+      down.stopPropagation();
+      const move = (e: MouseEvent) => applyNeocomWidth(isAlignedRight() ? innerWidth - e.clientX : e.clientX);
+      const up = () => { document.removeEventListener("mousemove", move, true); document.removeEventListener("mouseup", up, true); };
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("mouseup", up, true);
+    }, { signal });
     const notYet = "Not in the play page yet";
     const rowEntries = (kind: "group" | "command" | "footer", id: string | null): ContextEntry[] => {
       const entries: ContextEntry[] = [];
@@ -690,7 +722,9 @@ export class Neocom {
     const eveButtonEntries = (): (ContextEntry | null)[] => {
       const all = isAllBlinkEnabled();
       return [
-        { label: "Lock Neocom", path: "UI/Neocom/LockNeocom", disabled: notYet },
+        isSizeLocked()
+          ? { label: "Unlock Neocom", path: "UI/Neocom/UnlockNeocom", run: () => setSizeLocked(false) }
+          : { label: "Lock Neocom", path: "UI/Neocom/LockNeocom", run: () => setSizeLocked(true) },
         isLightBackground()
           ? { label: "Disable Light Background", path: "/Carbon/UI/Controls/Window/DisableLightBackground", run: () => applyLightBackground(false) }
           : { label: "Enable Light Background", path: "/Carbon/UI/Controls/Window/EnableLightBackground", run: () => applyLightBackground(true) },
