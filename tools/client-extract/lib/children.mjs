@@ -398,6 +398,16 @@ function readController(c, skipped, owner) {
   return { name: c.name ?? null, variables: (c.variables ?? []).filter((v) => v?.name).map((v) => ({ name: v.name, value: v.defaultValue ?? 0, id: idOf(v) })), machines, ...(eventHandlers.length ? { eventHandlers } : {}) };
 }
 let readRf = null;
+/** A Tr2ControllerReference's controller (its path's file, .red read as .black), or null. */
+function referencedController(ref) {
+  const res = String(ref?.path ?? "").toLowerCase().replace(/\.red$/, ".black");
+  if (!res || !readRf?.has(res)) return null;
+  try {
+    return readBlack(readRf.read(res), res);
+  } catch {
+    return null;
+  }
+}
 let preserveDisplayFilters = false;
 let externalTextureNames;
 // the faction the hull is built for (its colour set: Tr2FactionLight)
@@ -962,7 +972,10 @@ function readShown(o, skipped) {
       else skipped[l?.type ?? "?"] = (skipped[l?.type ?? "?"] ?? 0) + 1;
     }
     const curveSets = (o.curveSets ?? []).filter((cs) => cs?.type === "TriCurveSet").map(readCurveSet);
-    const controllers = (o.controllers ?? []).filter((c) => c?.type === "Tr2Controller").map((c) => readController(c, skipped, o));
+    // (a Tr2ControllerReference: the controller its path's file holds, linked to this container as its own -
+    // Tr2ControllerReference Initialize / Link; the hangars' corruption effects play their stage curve set by one)
+    const controllers = (o.controllers ?? []).map((c) => c?.type === "Tr2ControllerReference" ? referencedController(c) : c)
+      .filter((c) => c?.type === "Tr2Controller").map((c) => readController(c, skipped, o));
     // its fx attributes (EveChildContainer.fxAttributes: their values gathered each update, read by its sets' bindings)
     const fxAttributes = (o.fxAttributes ?? []).filter((f) => /^Eve(Camera|SpaceObject)FxAttributes$/.test(f?.type ?? "")).map((f) => ({ id: idOf(f), type: f.type }));
     // its sound emitters (EveChildContainer.observers: TriObserverLocal, named as Tr2ActionPlaySound's emitter is -
