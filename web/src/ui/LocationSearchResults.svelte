@@ -41,6 +41,7 @@
   // categoryID, each labelled its category's name (_AppendScrollGroupsInvItems). Read natively, docked-search-panel.py (14530).
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, LocationFound } from "../app/flow.ts";
+  import type { StarMapData } from "../app/api.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
@@ -51,10 +52,13 @@
   import { celestialRouteEntries } from "../nav/waypoints.ts";
   import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import { showInfo } from "./showInfo.ts";
   import { typeIconUrl } from "./typeIcons.ts";
-  let { store, flow, found, searchedFor, grouped = false }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean } = $props();
+  let { store, flow, found, searchedFor, grouped = false, onShowSystem, onShowMapBrowser }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean;
+    /** The star map at a system and the Map Browser (a system's Show Location on Map / Show in Map Browser). */
+    onShowSystem?: (systemID: number) => void; onShowMapBrowser?: (systemID: number) => void } = $props();
   /** Item types (ResultType.item_type): grouped by their category, as the window shows them. */
   let typeCategories = $state<ReadonlyMap<number, number | null>>(new Map());
   $effect(() => {
@@ -125,7 +129,10 @@
   const entryMenu = new ContextMenu();
   onDestroy(() => entryMenu.close());
   let bookmark = $state<BookmarkPlace | null>(null);
-  $effect(() => { if (grouped) flow.requestWords([...mapLocationMenuWords, "UI/Commands/ShowInfo"]); });
+  let homeStationID = $state<number | null>(null);
+  let starMap = $state<StarMapData | null>(null);
+  $effect(() => { if (grouped && !starMap) void flow.loadStarMap().then((m) => { starMap = m; }, () => {}); });
+  $effect(() => { if (grouped) flow.requestWords([...mapLocationMenuWords, "UI/Commands/ShowInfo", "UI/Menusvc/SetHomeStation"]); });
   function entryInfo(place: LocationFound): void {
     if (place.resultType === 10) showInfo({ kind: "type", typeID: place.id });
     else if (place.resultType === 7 || place.resultType === 6 || place.resultType === 8) showInfo({ kind: "mapLocation", typeID: place.resultType === 7 ? 5 : place.resultType === 6 ? 4 : 3, itemID: place.id });
@@ -138,7 +145,7 @@
   function entryMenuEntries(place: LocationFound): (ContextEntry | null)[] {
     const info: ContextEntry = { path: "UI/Commands/ShowInfo", label: word("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => entryInfo(place) };
     if (place.resultType === 7 || place.resultType === 6 || place.resultType === 8) {
-      return mapLocationMenu(store, flow, place.id, () => place.name, (p) => { bookmark = p; }, undefined, undefined, place.resultType === 7 ? 5 : place.resultType === 6 ? 4 : 3);
+      return mapLocationMenu(store, flow, place.id, () => place.name, (p) => { bookmark = p; }, onShowSystem, onShowMapBrowser, place.resultType === 7 ? 5 : place.resultType === 6 ? 4 : 3);
     }
     const entries: (ContextEntry | null)[] = [info];
     if (canBeWaypoint(place)) {
@@ -146,6 +153,19 @@
       if (route.setDestination) entries.push({ path: SEARCH_RESULT_WORDS.setDestination, label: word(SEARCH_RESULT_WORDS.setDestination, "Set Destination"), run: () => flow.setDestination(place.id) });
       if (route.addWaypoint) entries.push({ path: SEARCH_RESULT_WORDS.addWaypoint, label: word(SEARCH_RESULT_WORDS.addWaypoint, "Add Waypoint"), run: () => flow.addWaypoint(place.id) });
       if (route.removeWaypoint) entries.push({ path: SEARCH_RESULT_WORDS.removeWaypoint, label: word(SEARCH_RESULT_WORDS.removeWaypoint, "Remove Waypoint"), run: () => flow.clearWaypoints(place.id) });
+    }
+    // a station's (natively, docked-search-entries.py 14535): after a line Save Location... and, docked and not in a
+    // Triglavian system (celestialCheckers.OfferSetHomeStation), Set Home Station - in the order the page's celestial menus draw them
+    if (place.resultType === 9) {
+      const late: ContextEntry[] = [{ path: "UI/Inflight/BookmarkLocation", label: word("UI/Inflight/BookmarkLocation", "Save Location..."), run: () => {
+        homeStationID = null;
+        bookmark = { itemID: place.id, askIfKnown: true, name: () => place.name, typeName: () => word("UI/Common/LocationTypes/Station", "Station") };
+      } }];
+      const docked = $flight.status?.docked ?? ($station.online?.stationID != null || $station.online?.structureID != null);
+      // idCheckers.IsTriglavianSystem: a system of Pochven (region 10000070) on the star map
+      const triglavian = place.solarSystemID !== null && starMap?.systems.find((row) => row[0] === place.solarSystemID)?.[5] === 10_000_070;
+      if (docked && !triglavian) late.push({ path: "UI/Menusvc/SetHomeStation", label: word("UI/Menusvc/SetHomeStation", "Set Home Station"), run: () => { bookmark = null; homeStationID = place.id; } });
+      entries.push(null, ...late);
     }
     return entries;
   }
@@ -204,6 +224,11 @@
 {/if}
 {#if bookmark}
   <BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />
+{/if}
+{#if homeStationID !== null}
+  {#key homeStationID}
+    <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
+  {/key}
 {/if}
 
 <style>

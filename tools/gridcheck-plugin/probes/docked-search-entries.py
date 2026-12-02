@@ -1,8 +1,8 @@
 """The Search info panel's search: the container rebuilt for the current view (as infoPanelSvc.OnViewStateChanged does),
 'Perimeter' put in InfoPanelSearch's searchEdit and its Search run in its own tasklet (searchUtil.GetResultsInNewWindow
 waits in ListWindow.ShowList for a choice), the window it opens read - caption, header text, its scroll's groups with
-their counts and entries' labels -, each group opened (its row's OnClick) and the entries read (class, label, the row's
-texts) with the menu of each class's first entry (its panel's GetMenu), and closed."""
+their counts and entries' labels -, each closed group opened (its row's OnClick; the client keeps a group's open state) and the entries read (class, label, the row's
+texts) with the menu of each class's first entry and of the first station row (its panel's GetMenu), and closed."""
 import blue
 import uthread
 
@@ -68,7 +68,7 @@ def measure():
     out['rows'] = rows
     out['nodeCount'] = safe(lambda: len(nodes))
     for n in list(nodes)[:8] if isinstance(nodes, list) else []:
-        if getattr(n, 'decoClass', None) is not None and n.decoClass.__name__ == 'ListGroup' and getattr(n, 'panel', None) is not None:
+        if getattr(n, 'decoClass', None) is not None and n.decoClass.__name__ == 'ListGroup' and getattr(n, 'panel', None) is not None and not getattr(n, 'open', False):
             safe(lambda: n.panel.OnClick())
             blue.synchro.SleepWallclock(600)
     blue.synchro.SleepWallclock(1000)
@@ -80,7 +80,8 @@ def measure():
         if getattr(n, 'panel', None) is not None:
             safe(lambda: texts_of(n.panel, rowTexts))
         entries.append(dict(cls=cls, label=safe(lambda: text(getattr(n, 'label', None))), itemID=safe(lambda: getattr(n, 'itemID', None)), typeID=safe(lambda: getattr(n, 'typeID', None)), charID=safe(lambda: getattr(n, 'charID', None)), row=rowTexts[:4]))
-        if cls not in ('ListGroup',) and cls not in menus and getattr(n, 'panel', None) is not None:
+        key = cls + ('/station' if cls == 'SolarSystem' and safe(lambda: n.typeID) != 5 else '')
+        if cls not in ('ListGroup',) and key not in menus and getattr(n, 'panel', None) is not None:
             m = safe(lambda: n.panel.GetMenu())
             labels = []
             if isinstance(m, (list, tuple)):
@@ -92,7 +93,7 @@ def measure():
                     labels.append(safe(lambda: text(t if isinstance(t, basestring) else str(t))))
             else:
                 labels = m
-            menus[cls] = dict(label=safe(lambda: text(getattr(n, 'label', None))), menu=labels)
+            menus[key] = dict(label=safe(lambda: text(getattr(n, 'label', None))), menu=labels)
     out['entries'] = entries
     out['menus'] = menus
     safe(lambda: window.CloseByUser())

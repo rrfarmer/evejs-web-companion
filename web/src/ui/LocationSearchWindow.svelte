@@ -9,7 +9,7 @@
   import { plainText } from "../bridge/clientWords.ts";
   import LocationSearchResults from "./LocationSearchResults.svelte";
   import { createLocationSearch, locationSearchRequests, serveLocationSearchRequest } from "./locationSearchRequests.ts";
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, onShowSystem, onShowMapBrowser }: { store: ClientStore; flow: AppFlow; onShowSystem?: (systemID: number) => void; onShowMapBrowser?: (systemID: number) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -48,7 +48,7 @@
   </div>
   {#if $searchState.busy}<p class="note" role="status">…</p>{/if}
   {#if $searchState.error}<p class="error" role="alert">{$searchState.error}</p>{/if}
-  {#if $searchState.result}<LocationSearchResults {store} {flow} found={$searchState.result.found} searchedFor={$searchState.result.query} grouped />{/if}
+  {#if $searchState.result}<LocationSearchResults {store} {flow} found={$searchState.result.found} searchedFor={$searchState.result.query} grouped {onShowSystem} {onShowMapBrowser} />{/if}
 </div>
 
 <style>
