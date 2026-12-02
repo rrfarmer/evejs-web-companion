@@ -67,7 +67,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14442'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14444'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -123,7 +123,13 @@ def measure():
             blue.synchro.SleepWallclock(1000)
         b = views.GetView('hangar').shipBehaviour
         def kids(ship):
-            return [str(getattr(o, 'name', '')) for o in (getattr(ship, 'effectChildren', None) or [])]
+            out = []
+            for o in (getattr(ship, 'effectChildren', None) or []):
+                entry = str(getattr(o, 'name', '')) + ':' + type(o).__name__
+                if str(getattr(o, 'name', '')) == 'fxAttributes':
+                    entry += ' ' + repr(dict((k, safe(lambda: repr(getattr(o, k))[:160])) for k in dir(o) if not k.startswith('_') and k not in ('TypeInfo',)))[:1500]
+                out.append(entry)
+            return out
         docks = safe(lambda: [dict(name=str(getattr(d.childObject, 'name', '')), item=d.dockedShipItemID, player=d is b.playerDock, shipType=safe(lambda: type(d.dockedShip).__name__), kids=safe(lambda: kids(d.dockedShip)), me=d.dockMultiEffect is not None, meKids=safe(lambda: [str(p.name) + ':' + str(getattr(p.object, 'name', None)) for p in d.dockMultiEffect.parameters]) if d.dockMultiEffect is not None else None) for d in list(b.smallDocks or []) + list(b.bigDocks or []) if d.dockedShip is not None])
         return dict(activated=activated, samples=samples, docks=docks)
     except Exception:
