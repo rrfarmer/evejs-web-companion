@@ -68,6 +68,8 @@ export interface SofControllerAction {
   stop?: number;
 }
 export interface SofControllerState {
+  /** Tr2SyncToAnimation: the state, once a transition holds, waits for this mask's animation layer ("" the base). */
+  sync?: string;
   name: string | null;
   actions: SofControllerAction[];
   transitions: { condition: string; to: number }[];
@@ -81,7 +83,7 @@ export interface SofController {
 }
 
 /** The owning space object's numbers a few functions read (BoundingSphereRadius, ShipBoosterIntensity, GetExternalControllerVariable). */
-type ObjectInfo = { radius(): number; booster(): number; external(name: string): number | undefined; animationPlaying?(layer: string): boolean };
+type ObjectInfo = { radius(): number; booster(): number; external(name: string): number | undefined; animationPlaying?(layer: string): boolean; cycleEnd?(layer: string, now: number): number };
 type Scope = { vars: Map<string, number>; stateTime: number; curveSetTime: (name: string) => number; ship?: () => { speed: number; max: number }; curve?: (x: number) => number; object?: ObjectInfo };
 
 /**
@@ -348,7 +350,7 @@ export class ControllerRun {
   private readonly storeVersions = new Map<Record<string, number>, number>();
   /** The last of the object's controller events taken (sendControllerEvent); those before the run began are not. */
   private eventSeq: number | null = null;
-  private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean }[] = [];
+  private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean; syncUntil?: number }[] = [];
 
   /** Each machine's current state's name (a probe's read, as Tr2StateMachine.currentState), with its owner's name. */
   get states(): { owner: string; controller: string; machine: string; state: string | null; vars: Record<string, number> }[] {
@@ -368,7 +370,7 @@ export class ControllerRun {
     this.dirty = false;
     const now = performance.now() / 1000;
     for (const m of data.machines) {
-      const run = { current: -1, stateStart: now, live: [] as Live[], vetoed: false };
+      const run = { current: -1, stateStart: now, live: [] as Live[], vetoed: false, syncUntil: undefined as number | undefined };
       this.machines.push(run);
       if (m.start < 0 || !m.states[m.start]) continue;
       run.current = m.start;
@@ -408,6 +410,13 @@ export class ControllerRun {
       // an action may hold the state (Tr2ActionPlayCurveSet synced to its range: until the range comes round); a
       // vetoed state looks at every transition again on the next update
       if (run.live.some((a) => a.canTransition && !a.canTransition(now))) { run.vetoed = true; return; }
+      // the state's finalizer (Tr2StateMachineState::Stop then Update while finalizing: Tr2SyncToAnimation.CanTransition,
+      // the layer's GetAnimationRemainingTime() <= 0): it waits for the end of the cycle its layer was in
+      if (state.sync !== undefined) {
+        run.syncUntil ??= this.objectInfo.cycleEnd?.(state.sync, now) ?? now;
+        if (now < run.syncUntil) { run.vetoed = true; return; }
+      }
+      run.syncUntil = undefined;
       run.vetoed = false;
       for (const a of run.live) a.stop();
       run.live = [];
@@ -499,6 +508,13 @@ export class ControllerRun {
       return undefined;
     },
     // (the owning space object's mesh rig: meshRig.ts, on the model above)
+    cycleEnd: (layer, now) => {
+      for (let o: THREE.Object3D | null = this.owner; o; o = o.parent) {
+        const rig = o.userData.meshRig as { cycleEnd(mask: string, now: number): number } | undefined;
+        if (rig) return rig.cycleEnd(layer, now);
+      }
+      return now;
+    },
     animationPlaying: (layer) => {
       for (let o: THREE.Object3D | null = this.owner; o; o = o.parent) {
         const rig = o.userData.meshRig as { remaining(mask: string): number } | undefined;

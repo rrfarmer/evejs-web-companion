@@ -396,6 +396,8 @@ function readController(c, skipped, owner) {
         name: st.name ?? null,
         actions: readActions(st.actions),
         transitions: (st.transitions ?? []).filter(Boolean).map((t) => ({ condition: String(t.condition ?? ""), to: indexOf(t.name) })),
+        // its finalizer (Tr2SyncToAnimation: the state leaves only once the mask's animation layer has no time left)
+        ...(st.finalizer?.type === "Tr2SyncToAnimation" ? { sync: String(st.finalizer.mask ?? "") } : {}),
       })),
     };
   });

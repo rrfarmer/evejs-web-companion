@@ -9,7 +9,8 @@
 import { readBlack } from "./black.mjs";
 
 // 104: hull controllers keep Tr2ActionPlayMeshAnimation (meshAnimation) and Tr2ControllerReference controllers
-export const SOF_BUILD = 104;
+// 105: a state's Tr2SyncToAnimation finalizer kept (sync)
+export const SOF_BUILD = 105;
 export const GRAPHIC_SOF_DEFAULTS = "graphicSofDefaults.json";
 
 /** File variant beside the shared mesh for a faction, a graphic's default recipe, or an applied SKIN. */

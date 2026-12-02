@@ -97,14 +97,25 @@ export class MeshRig {
   }
 
   /**
-   * A layer's animation time left (Tr2GrannyAnimationLayer GetAnimationRemainingTime): its loops' end less now, after
-   * its delay; forever (Infinity) for a looping one; 0 for a layer that plays nothing.
+   * A layer's animation time left (Tr2GrannyAnimationLayer GetAnimationRemainingTime: each control's loop count set to
+   * end with its current iteration, its duration left): to the end of the current cycle (of the last, for loops n); 0 for
+   * a layer that plays nothing or has ended.
    */
   remaining(mask: string): number {
+    const now = performance.now() / 1000;
+    return Math.max(0, this.cycleEnd(mask, now) - now);
+  }
+
+  /** When the layer's current cycle ends (now where it plays nothing or has ended; its first, before its delay). */
+  cycleEnd(mask: string, now: number): number {
     const layer = this.layers.get(mask);
-    if (!layer) return 0;
-    if (layer.loops <= 0) return Infinity;
-    return Math.max(0, layer.start + (layer.loops * layer.anim.duration) / layer.speed - performance.now() / 1000);
+    if (!layer) return now;
+    const cycle = layer.anim.duration / layer.speed;
+    if (cycle <= 0) return now;
+    const elapsed = now - layer.start;
+    const end = layer.start + (elapsed < 0 ? 1 : Math.floor(elapsed / cycle) + 1) * cycle;
+    if (layer.loops > 0) return Math.min(end, layer.start + layer.loops * cycle) > now ? Math.min(end, layer.start + layer.loops * cycle) : now;
+    return end;
   }
 
   /** The bones posed for `now` (seconds). */
