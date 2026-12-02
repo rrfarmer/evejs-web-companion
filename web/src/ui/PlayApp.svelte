@@ -246,7 +246,7 @@
     achievements: "achievements", agency: "finder", jobboard: "jobBoard", journal: "journal", mail: "mail", inventory: "inventory", assets: "assets", wallet: "wallet", market: "market",
     fitting: "fitting", map: "travel", charactersheet: "characterSheet", skills: "skills", loginRewards: "loginRewards", chat: "chat", channels: "channels", shipTree: "shipTree",
     // the EVE menu's commands (play/neocom.ts EVE_MENU)
-    marketorders: "marketOrders", contracts: "contracts", industry: "industry", miningScan: "miningScan", miningLedger: "miningLedger", planets: "planets", locations: "locations",
+    marketorders: "marketOrders", contracts: "contracts", industry: "industry", miningScan: "miningScan", miningLedger: "miningLedger", planets: "planets", mercenaryDens: "mercenaryDens", locations: "locations",
     contacts: "contacts", fleet: "fleet", corporation: "corporation", structureBrowser: "structureBrowser", compare: "compare", log: "log", notepad: "notepad", calendar: "calendar",
     calculator: "calculator", pointerWindow: "pointerWindow", fittingmanagement: "fittingManagement",
     accessGroups: "accessGroups",

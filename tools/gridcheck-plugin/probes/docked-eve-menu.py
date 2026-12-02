@@ -1,6 +1,6 @@
 """The Neocom's EVE menu as the client holds it (neocomSvc.GetEveMenuBtnDataRoot): each group in order with its children in
 order - id, label, type, whether visible / available where the button data says - then the bottom buttons; read with the
-menu's panel open (neocomSvc.ShowEveMenu): the root, and the open panel's texts in order (each group hovered to list
+menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group hovered to list
 its entries), then the panel shut (ToggleEveMenu)."""
 import blue
 
@@ -58,6 +58,11 @@ def panel_texts(o, out, depth=0):
 
 def measure():
     neocom = sm.GetService('neocom')
+    created = False
+    if getattr(neocom, 'neocomContainer', None) is None:
+        neocom.CreateNeocom()
+        created = True
+        blue.synchro.SleepWallclock(2000)
     panel = neocom.ShowEveMenu()
     blue.synchro.SleepWallclock(1500)
     texts = []
@@ -90,6 +95,6 @@ def measure():
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, hovered=hovered)
 
 result = safe(measure)

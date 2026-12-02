@@ -125,7 +125,10 @@ export const NEOCOM_DEFAULT: readonly NeocomButton[] = [
 /**
  * The EVE menu (neocomRawData.GetEveMenuRawData, neocomConst's RAWDATA_EVEMENU_GROUP_*, btnDataRaw's labels and
  * icons): its groups in the client's order, each with the commands it holds; a command the play page has a window
- * for carries that window's id, the rest are listed and say they are not there yet.
+ * for carries that window's id, the rest are listed and say they are not there yet. Read natively with the Neocom created
+ * (docked-eve-menu.py, 14548): Industry is industry, planetary industry, my mercenary dens, mining ledger - no mining
+ * scan results; Ship fitting, ship tree, fitting management; Utilities notepad, compare tool, log and messages,
+ * structure browser, calculator, pointer window.
  */
 export interface EveMenuGroup { label: string; icon: string; items: readonly { id: string | null; label: string; icon: string }[] }
 export const EVE_MENU: readonly EveMenuGroup[] = [
@@ -149,9 +152,9 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   ] },
   { label: "Industry", icon: icon("directoryIndustry"), items: [
     { id: "industry", label: "Industry", icon: icon("industry") },
-    { id: "miningScan", label: "Mining Scan Results", icon: clientTexture("res:/ui/texture/eveicon/control_icons/mining_overlay_toggle_default_32px.png") },
-    { id: "miningLedger", label: "Mining Ledger", icon: icon("industry") },
     { id: "planets", label: "Planetary Colonies", icon: icon("planets") },
+    { id: "mercenaryDens", label: "My Mercenary Dens", icon: clientTexture("res:/UI/Texture/eveicon/product_icons/mercenary_den_product_64px.png") },
+    { id: "miningLedger", label: "Mining Ledger", icon: icon("industry") },
   ] },
   { label: "Inventory", icon: icon("directoryInventory"), items: [
     { id: "inventory", label: "Inventory", icon: icon("items") },
@@ -163,8 +166,8 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   ] },
   { label: "Ship", icon: icon("directoryShip"), items: [
     { id: "fitting", label: "Fitting", icon: icon("fitting") },
-    { id: "fittingmanagement", label: "Fitting Management", icon: clientTexture("res:/UI/Texture/WindowIcons/fittingManagement.png") },
     { id: "shipTree", label: "Ship Tree", icon: icon("isis") },
+    { id: "fittingmanagement", label: "Fitting Management", icon: clientTexture("res:/UI/Texture/WindowIcons/fittingManagement.png") },
   ] },
   { label: "Social", icon: icon("directorySocial"), items: [
     { id: "contacts", label: "Contacts", icon: icon("peopleandplaces") },
@@ -180,11 +183,11 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
     { id: "achievements", label: "Achievements", icon: icon("achievements") },
   ] },
   { label: "Utilities", icon: icon("directoryUtilities"), items: [
-    { id: "calculator", label: "Calculator", icon: clientTexture("res:/UI/Texture/WindowIcons/calculator.png") },
     { id: "notepad", label: "Notepad", icon: icon("notepad") },
     { id: "compare", label: "Compare Tool", icon: icon("comparetool") },
     { id: "log", label: "Log", icon: icon("log") },
     { id: "structureBrowser", label: "Structure Browser", icon: icon("structureBrowser") },
+    { id: "calculator", label: "Calculator", icon: clientTexture("res:/UI/Texture/WindowIcons/calculator.png") },
     { id: "pointerWindow", label: "Pointer Window", icon: icon("UIHelper") },
   ] },
 ];
