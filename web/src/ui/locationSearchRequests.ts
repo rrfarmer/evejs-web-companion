@@ -5,14 +5,16 @@ import { createSignal, readonlySignal, type ReadableSignal } from "../store/sign
 import type { AppFlow, LocationFound, LocationSearchOptions } from "../app/flow.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 
-export interface LocationSearchRequest { readonly n: number; readonly text: string; readonly kinds?: readonly number[] }
+/** Which window a search is for: the route menu's (addressBookSearch) or the Search info panel's (mySearch). */
+export type SearchWindow = "route" | "panel";
+export interface LocationSearchRequest { readonly n: number; readonly text: string; readonly kinds?: readonly number[]; readonly window: SearchWindow }
 const request = createSignal<LocationSearchRequest | null>(null);
 let serial = 0;
 export const locationSearchRequests: ReadableSignal<LocationSearchRequest | null> = readonlySignal(request);
 
 /** GetResultsInNewWindow(searchText, [solar systems, constellations, regions, stations, structures]). */
-export function searchLocationsInWindow(text: string, kinds?: readonly number[]): void {
-  request.set({ n: ++serial, text, ...(kinds ? { kinds } : {}) });
+export function searchLocationsInWindow(text: string, kinds?: readonly number[], window: SearchWindow = "route"): void {
+  request.set({ n: ++serial, text, window, ...(kinds ? { kinds } : {}) });
 }
 
 /** The window has taken the request. */

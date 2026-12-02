@@ -1381,7 +1381,8 @@
   // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
   $effect(() => untrack(() => journalRequests.subscribe((request) => { if (request) open("journal", true); })));
   // The route panel's search (GetResultsInNewWindow): the search results window, which takes the request.
-  $effect(() => locationSearchRequests.subscribe((request) => { if (request) open("locationSearch"); }));
+  // each search opens its own window: the route menu's (addressBookSearch) and the Search info panel's (mySearch)
+  $effect(() => locationSearchRequests.subscribe((request) => { if (request) open(request.window === "panel" ? "searchResults" : "locationSearch"); }));
   $effect(() => agencyRequests.subscribe((request) => { if (request) open("finder"); }));
   $effect(() => theatersOfWarRequests.subscribe((request) => { if (request) open("theatersOfWar"); }));
   $effect(() => achievementRequest.subscribe(id => { if (id) open("achievements"); }));
@@ -2368,7 +2369,7 @@
     channels: { w: 440, h: 560 },
     characterSheet: { w: 1235, h: 768 }, assets: { w: 550, h: 450 }, locations: { w: 450, h: 450 }, contacts: { w: 600, h: 500 },
     mail: { w: 800, h: 600 }, finder: { w: 1188, h: 694 }, wallet: { w: 900, h: 600 }, planets: { w: 500, h: 500 }, log: { w: 400, h: 200 },
-    notepad: { w: 400, h: 300 }, calendar: { w: 580, h: 400 }, jobBoard: { w: 720, h: 960 }, journal: { w: 525, h: 300 }, paintTool: { w: 1030, h: 650 }, locationSearch: { w: 420, h: 480 }, achievements: { w: 1040, h: 825 },
+    notepad: { w: 400, h: 300 }, calendar: { w: 580, h: 400 }, jobBoard: { w: 720, h: 960 }, journal: { w: 525, h: 300 }, paintTool: { w: 1030, h: 650 }, locationSearch: { w: 420, h: 480 }, searchResults: { w: 420, h: 480 }, achievements: { w: 1040, h: 825 },
     mercenaryDens: { w: 900, h: 572 },
     shipSkinr: { w: 1024, h: 700 },
     hyperNet: { w: 1024, h: 720 },

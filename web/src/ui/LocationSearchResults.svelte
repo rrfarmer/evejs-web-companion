@@ -68,6 +68,8 @@
     void flow.typeFacts(ids).then((facts) => { typeCategories = new Map(ids.map((id) => [id, facts?.get(id)?.categoryID ?? null])); }, () => {});
   });
   const typeGroups = $derived.by(() => {
+    // (held back until every type's category is known: the client lists them by category at once - not one 'Types' group first)
+    if ((found.get(10) ?? []).some((place) => !typeCategories.has(place.id))) return [];
     const byCategory = new Map<number, LocationFound[]>();
     for (const place of found.get(10) ?? []) { const c = typeCategories.get(place.id) ?? -1; byCategory.set(c, [...(byCategory.get(c) ?? []), place]); }
     return [...byCategory].sort((a, b) => a[0] - b[0]).map(([categoryID, places]) => ({ key: `inv_10_${categoryID}`,

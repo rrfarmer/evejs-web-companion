@@ -49,6 +49,7 @@ export type CoreTabID =
   | "paintTool"
   | "shipSkinr"
   | "locationSearch"
+  | "searchResults"
   | "achievements"
   | "skills"
   | "planets"
@@ -274,6 +275,8 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "shipSkinr", label: "Ship SKINR", where: "both", launchable: false },
   // searchUtil.GetResultsInNewWindow's window, from the route info panel's search box.
   { id: "locationSearch", label: "Search Results", where: "both", launchable: false },
+  // the Search info panel's (InfoPanelSearch.Search: windowName mySearch), beside the route menu's (addressBookSearch).
+  { id: "searchResults", label: "Search Results", where: "both", launchable: false },
   { id: "achievements", label: "Achievements", where: "both" },
   { id: "skills", label: "Skills", where: "both" },
   { id: "planets", label: "Planets", where: "both" },

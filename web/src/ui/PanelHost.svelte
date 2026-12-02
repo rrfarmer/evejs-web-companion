@@ -367,6 +367,8 @@
   <AchievementsWindow {store} {flow} />
 {:else if tab === "locationSearch"}
   <LocationSearchWindow {store} {flow} {onShowSystem} {onShowMapBrowser} />
+{:else if tab === "searchResults"}
+  <LocationSearchWindow {store} {flow} {onShowSystem} {onShowMapBrowser} window="panel" />
 {:else if tab === "jobBoard"}
   <JobBoardWindow {store} {flow} {onShowSystem} {onShowMapBrowser} openCorporation={() => onOpen?.("corporation")} showAgents={() => onOpen?.("agents")} />
 {:else if tab === "journal"}

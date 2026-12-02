@@ -8,8 +8,10 @@
   import { onDestroy } from "svelte";
   import { plainText } from "../bridge/clientWords.ts";
   import LocationSearchResults from "./LocationSearchResults.svelte";
-  import { createLocationSearch, locationSearchRequests, serveLocationSearchRequest } from "./locationSearchRequests.ts";
-  let { store, flow, onShowSystem, onShowMapBrowser }: { store: ClientStore; flow: AppFlow; onShowSystem?: (systemID: number) => void; onShowMapBrowser?: (systemID: number) => void } = $props();
+  import { createLocationSearch, locationSearchRequests, serveLocationSearchRequest, type SearchWindow } from "./locationSearchRequests.ts";
+  let { store, flow, onShowSystem, onShowMapBrowser, window: which = "route" }: { store: ClientStore; flow: AppFlow; onShowSystem?: (systemID: number) => void; onShowMapBrowser?: (systemID: number) => void;
+    /** The search this window serves (each its own window, as the client's addressBookSearch and mySearch). */
+    window?: SearchWindow } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -32,7 +34,7 @@
   onDestroy(search.reset);
   $effect(() => {
     const r = $locationSearchRequests;
-    if (!r) return;
+    if (!r || (r.window ?? "route") !== which) return;
     serveLocationSearchRequest(r.n);
     text = r.text;
     kinds = r.kinds;

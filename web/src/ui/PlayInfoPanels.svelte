@@ -177,7 +177,7 @@
   let searchText = $state("");
   function runSearch(): void {
     const text = searchText.trim();
-    if (text) searchLocationsInWindow(text, ALL_SEARCH_KINDS);
+    if (text) searchLocationsInWindow(text, ALL_SEARCH_KINDS, "panel");
   }
   const caption = $derived(plainText($words.templates["UI/Opportunities/WindowTitle"] ?? "") || "Opportunities");
 </script>
