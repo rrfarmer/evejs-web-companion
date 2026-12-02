@@ -169,6 +169,15 @@ def measure():
                                 out[k] = safe(lambda: bool(getattr(g, k)))
                         return out
                     entry['newGeo'] = safe(lambda: geo(nship))
+                    def dockmesh(dock):
+                        out = {}
+                        for c in (getattr(dock.childObject, 'controllers', None) or []):
+                            c = getattr(c, 'controller', None) or c
+                            for m in (getattr(c, 'stateMachines', None) or []):
+                                if str(m.name) in ('docking', 'HatchCTRL', 'ChargeCTRL', 'charging'):
+                                    out[str(m.name)] = str(getattr(m.currentState, 'name', None))
+                        return out
+                    entry['newDockMesh'] = safe(lambda: dockmesh(nd))
                     entry['newDocking'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if str(m.name) in ('docking', 'dockingDock')]) if nme is not None else None
                     entry['newMat'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if nme is not None else None
                 if old is not None:
