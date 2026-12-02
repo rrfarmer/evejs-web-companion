@@ -405,6 +405,8 @@ export class Neocom {
   ask: ((dialog: string, fallback: string) => Promise<boolean>) | null = null;
   /** The client's word for a label path where the page has it (flow.requestWords); else the page's own. */
   word: (label: string, own: string) => string = (_label, own) => own;
+  /** The button's window while it is open: whether minimised, and its Minimize / Maximize and Close (the page's windows). */
+  windowMenu: ((id: string) => { minimized: boolean; toggle: () => void; close: () => void } | null) | null = null;
   /**
    * HasUnseenItems (btnData.GetItemCount, e.g. BtnDataNodeAchievements: the unclaimed rewards): important for as long as
    * there are any, the hint (GetUnseenItemsHint) in the tooltip; OnBadgeCountChanged blinks the button as they come.
@@ -893,6 +895,15 @@ export class Neocom {
     // chat Open Channels, Icon Color (the page's chat button keeps its own panel). GM: Blink! (ROLE_PROGRAMMER) is left out.
     const buttonEntries = (id: string): (ContextEntry | null)[] => {
       const entries: (ContextEntry | null)[] = [];
+      // ButtonWindow.GetMenu with its one window open: the window's Minimize (Maximize when minimised), then the button's,
+      // then Close (natively: Minimize, -, [GM: Blink!,] Disable Button Blink, Icon Color, -, Close)
+      const wm = this.windowMenu?.(id) ?? null;
+      if (wm) {
+        entries.push(wm.minimized
+          ? { label: this.word("/Carbon/UI/Controls/Window/Maximize", "Maximize"), path: "/Carbon/UI/Controls/Window/Maximize", run: wm.toggle }
+          : { label: this.word("/Carbon/UI/Controls/Window/Minimize", "Minimize"), path: "/Carbon/UI/Controls/Window/Minimize", run: wm.toggle });
+        entries.push(null);
+      }
       // btnDataNode.Remove: off the Neocom's buttons (the EVE menu keeps its entry)
       if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards" && !this.windowStates.has(id)) entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => {
         keepButtons(withoutID(currentButtons(), id));
@@ -905,6 +916,7 @@ export class Neocom {
       } });
       if (id === "agency") entries.push(null);
       if (id !== "charactersheet" && id !== "help") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", run: () => openColorPanel(id) });
+      if (wm) entries.push(null, { label: this.word("/Carbon/UI/Common/Close", "Close"), path: "/Carbon/UI/Common/Close", run: wm.close });
       return entries;
     };
     const wireButtonMenu = (button: HTMLElement, id: string) => {

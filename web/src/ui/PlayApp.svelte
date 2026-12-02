@@ -1659,6 +1659,14 @@
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
     neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
     neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
+    // the Neocom button's window while it is open: Window.GetMenu's Minimize / Maximize and Close for it
+    neocom.windowMenu = (id) => {
+      const tab = NEOCOM_TABS[id];
+      const win = tab ? wins.find((w) => w.id === tab) : undefined;
+      if (!tab || !win) return null;
+      return { minimized: win.minimized, toggle: () => { wins = toggleMinimize(wins, tab); }, close: () => { wins = closeWindow(wins, tab); } };
+    };
+    session.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close"]);
     session.flow.requestWords(["UI/Neocom/NeocomGroup", "UI/Neocom/NeocomGroupName", "UI/Neocom/NeocomGroupNameAbbrev", "UI/Neocom/ButtonGroup", "UI/Neocom/GroupEmpty", "UI/Common/Confirm", "UI/Commands/Cancel"]);
     neocomHost.appendChild(neocom.root);
     neocomInst = neocom;

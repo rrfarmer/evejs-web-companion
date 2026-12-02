@@ -62,6 +62,8 @@ def panel_texts(o, out, depth=0):
 def menu_of(row):
     out = []
     m = safe(lambda: row.GetMenu())
+    if m is not None and not isinstance(m, (list, basestring)) and hasattr(m, '__iter__'):
+        m = safe(lambda: list(m))
     if not isinstance(m, list):
         return m
     for e in m:
@@ -406,6 +408,8 @@ def measure_open(neocom, created, closes, stamp, HOLD):
             clickRead.append(dict(tag=tag, minimized=safe(lambda: w.IsMinimized()), front=safe(lambda: w.GetParentLayer().children[0] is w), display=safe(lambda: bool(w.display)),
                                   indicator=safe(lambda: [round(ind.opacity, 2), ind.height]) if ind is not None else None, minimizable=safe(lambda: w.minimizable)))
         state('opened')
+        widthRead['openMenu'] = menu_of(b) if b is not None else None
+        widthRead['wndMenu'] = safe(lambda: [e if e is None else (text(e[0]) if isinstance(e, tuple) and isinstance(e[0], basestring) else safe(lambda: text(localization.GetByLabel(e[0][0]))) if isinstance(e, tuple) else safe(lambda: text(e.GetText() if hasattr(e, 'GetText') else getattr(e, 'text', None)))) for e in (w.GetMenu() or [])])
         for i in range(2):
             safe(lambda: b.OnClickCommand())
             blue.synchro.SleepWallclock(1200)
