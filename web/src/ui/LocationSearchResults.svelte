@@ -1,22 +1,4 @@
-<script lang="ts">
-  // A location search's results as the client's search window lists them (searchUtil.GetResultsInNewWindow, 65 to 84):
-  // the header (SearchResults), the count (WindowHeaderNumResults / WindowHeaderOverMax at search_const.max_result_count
-  // 500, NoResultsReturned), then by kind in RESULT_ORDER (30 to 42) under its label. A system's and a station's entry
-  // its system's rating and its jumps from here (SolarSystem._GetText, 35 to 45); a system, station or structure the
-  // route entries (CelestialChecker OfferSetDestination - not the system the pilot is in nor the route's last
-  // waypoint - and OfferAddWaypoint / RemoveWaypoint); an avoidable place Avoid / Do Not Avoid. Shared by the
-  // workspace's route panel (Travel.svelte) and the play view's search results window (LocationSearchWindow.svelte).
-  // `grouped` (the search window, ListWindow.ShowList lstDataIsGrouped): each kind a ListGroup, collapsed, labelled
-  // SectionHeader '<kind> (<count>)' (GetScrollListGroup, 140 to 152); item types grouped by their category, sorted by
-  // categoryID, each labelled its category's name (_AppendScrollGroupsInvItems). Read natively, docked-search-panel.py (14530).
-  import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow, LocationFound } from "../app/flow.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
-  import { resolvedName, type NameRef } from "../store/names.ts";
-  import { avoidanceItems, isAvoidablePlace } from "../nav/autopilotSettings.ts";
-  import { AVOID_WORDS, avoidEntryWords } from "./avoidLocation.ts";
-  let { store, flow, found, searchedFor, grouped = false }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean } = $props();
+<script lang="ts" module>
   const SEARCH_RESULT_WORDS = {
     header: "UI/Common/SearchResults",
     numResults: "UI/Search/UniversalSearch/WindowHeaderNumResults",
@@ -42,6 +24,29 @@
     { resultType: 13, label: "UI/Common/LocationTypes/Structures", own: "Structures" },
     { resultType: 6, label: "UI/Search/UniversalSearch/Constellations", own: "Constellations" },
   ];
+  /** Every word the results show, asked for by the Search info panel as it is built so the window opens in the client's words. */
+  export const SEARCH_RESULT_WORD_LABELS: readonly string[] = [...Object.values(SEARCH_RESULT_WORDS), ...RESULT_ORDER.map((k) => k.label), "UI/Search/UniversalSearch/Types"];
+</script>
+
+<script lang="ts">
+  // A location search's results as the client's search window lists them (searchUtil.GetResultsInNewWindow, 65 to 84):
+  // the header (SearchResults), the count (WindowHeaderNumResults / WindowHeaderOverMax at search_const.max_result_count
+  // 500, NoResultsReturned), then by kind in RESULT_ORDER (30 to 42) under its label. A system's and a station's entry
+  // its system's rating and its jumps from here (SolarSystem._GetText, 35 to 45); a system, station or structure the
+  // route entries (CelestialChecker OfferSetDestination - not the system the pilot is in nor the route's last
+  // waypoint - and OfferAddWaypoint / RemoveWaypoint); an avoidable place Avoid / Do Not Avoid. Shared by the
+  // workspace's route panel (Travel.svelte) and the play view's search results window (LocationSearchWindow.svelte).
+  // `grouped` (the search window, ListWindow.ShowList lstDataIsGrouped): each kind a ListGroup, collapsed, labelled
+  // SectionHeader '<kind> (<count>)' (GetScrollListGroup, 140 to 152); item types grouped by their category, sorted by
+  // categoryID, each labelled its category's name (_AppendScrollGroupsInvItems). Read natively, docked-search-panel.py (14530).
+  import type { ClientStore } from "../store/clientStore.ts";
+  import type { AppFlow, LocationFound } from "../app/flow.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
+  import { resolvedName, type NameRef } from "../store/names.ts";
+  import { avoidanceItems, isAvoidablePlace } from "../nav/autopilotSettings.ts";
+  import { AVOID_WORDS, avoidEntryWords } from "./avoidLocation.ts";
+  let { store, flow, found, searchedFor, grouped = false }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean } = $props();
   /** Item types (ResultType.item_type): grouped by their category, as the window shows them. */
   let typeCategories = $state<ReadonlyMap<number, number | null>>(new Map());
   $effect(() => {

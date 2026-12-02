@@ -25,6 +25,7 @@
   import { openJobBoard } from "./jobBoardRequests.ts";
   import { searchLocationsInWindow } from "./locationSearchRequests.ts";
   import { ALL_SEARCH_KINDS } from "../app/flow.ts";
+  import { SEARCH_RESULT_WORD_LABELS } from "./LocationSearchResults.svelte";
   import { tooltipDue, showLabelShortcutTooltip, hideLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
   let { store, flow, showAgents, openRouteWindow }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -32,6 +33,8 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   const me = $derived($station.online?.characterID ?? null);
+  // the search window's words, asked for now so its first opening shows the client's (unit 14533)
+  $effect(() => { flow.requestWords(SEARCH_RESULT_WORD_LABELS); });
   // svelte-ignore state_referenced_locally
   const flight = store.flight;
   // The container's settingsID is the view (infoPanelSvc.OnViewStateChanged -> ReconstructAllPanels(settingsID=newView);
