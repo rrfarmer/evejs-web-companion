@@ -3,7 +3,7 @@
 // backend (backend.ts).
 
 import { type SpaceSnapshot } from "../../../web/src/plugin-api/blocks.ts";
-import { AUTOMATIC_UTILITY_FAMILIES, FLEET_BROADCAST_SCOPE_ALL, FLEET_BROADCAST_TTL_MS, acceptFleetInvite as acceptFleetInviteCall, applyFitting, authoritativeFleetMemberCharacterIDs, buildSlots, canBroadcastInFleet, canMyShipOrderDrone, canTagInFleet, combatFit, combatUtilityFit, decodeChargeFits, decodeChatChannel, decodeContainer, decodeDroneBay, decodeDroneLimits, decodeFleetCenter, decodeFlightStatus, decodeInventoryRows, decodeShipBays, decodeSpaceSnapshot, decodeTargetIDs, defense, droneStackSizes, evaluateRequirements, fleetCommanderCharacterIDs, fleetCommanderWhereabouts, hostileRows, isFleetBroadcastFresh, isSceneBlind, isTargetedByPlayer, known, leaveFleet as leaveFleetCall, lockTarget as lockTargetCall, lowestHealth, moveItems as moveItemsCall, nameKey, officeAt, repairItemsAtShop, repairTargets, returnDronesToBay, salvageWithDrones, scrammedByWarpScrambler, slotFlagOf, splitDroneRoles, tacklersHolding, tagFleetTarget, type CombatUtilities, type CombatWeapons, type DroneRoleIDs, type FleetCenterSnapshot, undock as undockCall, warpToFleetMember as warpToFleetMemberCall, warpToItem as warpToItemCall, wholeStackLaunch } from "../../../web/src/plugin-api/flying.ts";
+import { AUTOMATIC_UTILITY_FAMILIES, FLEET_BROADCAST_SCOPE_ALL, FLEET_BROADCAST_TTL_MS, acceptFleetInvite as acceptFleetInviteCall, applyFitting, authoritativeFleetMemberCharacterIDs, buildSlots, canBroadcastInFleet, canMyShipOrderDrone, canTagInFleet, combatFit, combatUtilityFit, decodeChargeFits, decodeChatChannel, decodeContainer, decodeDroneBay, decodeDroneLimits, decodeFleetCenter, decodeFlightStatus, decodeInventoryRows, decodeShipBays, decodeSpaceSnapshot, decodeTargetIDs, defense, droneStackSizes, evaluateRequirements, fleetCommanderCharacterIDs, fleetCommanderWhereabouts, hostileRows, isFleetBroadcastFresh, isSceneBlind, isTargetedByPlayer, known, leaveFleet as leaveFleetCall, lockTarget as lockTargetCall, lowestHealth, moveItems as moveItemsCall, nameKey, officeAt, reconnectToDrones, repairItemsAtShop, repairTargets, returnDronesToBay, salvageWithDrones, scrammedByWarpScrambler, slotFlagOf, splitDroneRoles, tacklersHolding, tagFleetTarget, type CombatUtilities, type CombatWeapons, type DroneRoleIDs, type FleetCenterSnapshot, undock as undockCall, warpToFleetMember as warpToFleetMemberCall, warpToItem as warpToItemCall, wholeStackLaunch } from "../../../web/src/plugin-api/flying.ts";
 import { CHARGE_ATTRIBUTE_IDS, chargeFactsFromAttributes, type ChargeFacts } from "./ammoReach.ts";
 import { WEAPON_CYCLE_ATTRIBUTE_IDS, type WeaponCycleFacts, weaponCycleFromAttributes } from "./companionAmmo.ts";
 import { companionFitWarnings, requestForFit, type CompanionFitFacts } from "./companionFitCheck.ts";
@@ -671,7 +671,23 @@ export function createCompanionFlow(store: ClientStore, flow: AppFlow) {
         // being shot, so it needs that drone's own shield and not the fold.
         const myDrones: { itemID: number; shieldRatio: number | null; armorRatio: number | null; hullRatio: number | null }[] = [];
         let lowestDroneHealth: number | null = null;
+        // This pilot's own drones that no ship controls: the ones it left in
+        // space when it warped away, which the server let go of with their
+        // owner kept. The client's own "Reconnect to Lost Drones" candidates
+        // (droneFunctions._ReconnectToDroneCandidates): drones in the park, the
+        // character's, not among the ship's own. See `decideLostDroneRecovery`.
+        const lostDroneIDs: number[] = [];
+        const myCharacterID = store.station.get().online?.characterID ?? null;
         for (const entity of snapshot?.entities ?? []) {
+          if (
+            entity.kind === "drone" &&
+            myCharacterID !== null &&
+            entity.ownerID === myCharacterID &&
+            (entity.controllerID ?? 0) <= 0
+          ) {
+            lostDroneIDs.push(entity.itemID);
+            continue;
+          }
           if (canMyShipOrderDrone(entity, myShipID) !== true) {
             continue;
           }
@@ -916,6 +932,7 @@ export function createCompanionFlow(store: ClientStore, flow: AppFlow) {
           lowestDroneHealth,
           // Absent, not empty, on a blind scene: "did not look" (see `sceneBlind`).
           myDroneIDs: sceneBlind ? undefined : myDroneIDs,
+          lostDroneIDs: sceneBlind ? undefined : lostDroneIDs,
           // Absent, not empty, when there was no snapshot: "did not look".
           myDrones: snapshot == null || sceneBlind ? undefined : myDrones,
           droneBayItemIDs,
@@ -1154,6 +1171,12 @@ export function createCompanionFlow(store: ClientStore, flow: AppFlow) {
           // duplicate what it is already doing.
           case "recallDrones":
             await returnDronesToBay(flow.flying.bridgeDo, action.droneIDs);
+            return;
+          // ⚠ A REFUSAL IS AN ANSWER, NOT A THROW. The server answers a full
+          // flight or too little bandwidth with a notice; the drone then simply
+          // stays lost, and the rung asks again after its retry wait.
+          case "reconnectDrones":
+            await reconnectToDrones(flow.flying.bridgeDo, action.droneIDs);
             return;
           // ⚠ ONE CALL, TWO MEANINGS, AND THE SERVER PICKS. `CmdEngage` aimed at
           // a hostile is an attack; aimed at a friendly ship it is dispatched to
