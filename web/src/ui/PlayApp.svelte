@@ -2474,11 +2474,16 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 700), h: Math.min(H - 16, 560) };
     }
-    // The other windows at the client's own default sizes (their default_width / default_height), within the desktop.
+    // The other windows at the client's own default sizes (their default_width / default_height), within the desktop, where
+    // the client puts a window it has no registered place for (Window.GetDefaultSizeAndPosition): default_left / default_top
+    // '__center__' - centred by that default size - but for the calculator's 0, 0 (calculator.py default_left / default_top).
+    // Natively on 2560 x 1440 the notepad (400 x 300) at 1080, 570, the calculator at 0, 0 (docked-window-first-place.py, 14541).
     const size = CLIENT_SIZES[tab];
     if (size) {
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, size.w), h: Math.min(H - 16, size.h) };
+      const w = Math.min(W - NEOCOM_W - 16, size.w), h = Math.min(H - 16, size.h);
+      if (tab === "calculator") return { x: 0, y: 0, w, h };
+      return { x: Math.max(0, Math.min(Math.floor((W - size.w) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - size.h) / 2), H - h)), w, h };
     }
     // the probe scanner (probeScannerWindow.ProbeScannerWindow: 400 x 400), within the desktop
     if (tab === "scanner") {
