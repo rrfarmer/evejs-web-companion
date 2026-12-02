@@ -177,6 +177,39 @@ function curveLength(c: unknown): number {
 export const HULL_OWNER = 0;
 
 /** One hull's curve sets and what their bindings reach; shared by the model's clones (found by their key). */
+/** What a curve-set binding's own fields say, read once (its attributes split, its kinds tested): step reads it each frame. */
+interface BindingKind {
+  attr0: string | undefined; comp: string | undefined; srcComp: string | undefined;
+  xform: boolean; curve: boolean; bindingScale: boolean; controllerVariable: boolean; setScale: boolean; light: boolean;
+  trigger: boolean; gridAttribute: "fullness" | "info" | "spacing" | undefined; output: boolean; sourceInput: boolean;
+}
+const bindingKinds = new WeakMap<object, BindingKind>();
+function bindingKindOf(b: SofCurveSet["bindings"][number]): BindingKind {
+  let k = bindingKinds.get(b);
+  if (k) return k;
+  const [attr0, comp] = b.destinationAttribute.split(".");
+  const [, srcComp] = b.sourceAttribute.split(".");
+  const type = b.destinationType ?? "";
+  k = {
+    attr0, comp, srcComp,
+    xform: attr0 === "translation" || attr0 === "rotation" || attr0 === "scaling",
+    // (a Tr2CurveConstant's value: the constant its readers take; an expression's inputs input1 .. input4)
+    curve: attr0 === "timeOffset" || type === "TriPerlinCurve" || type === "Tr2CurveColorMixer"
+      || (/Expression$/.test(type) && /^input[1-4]$/.test(attr0 ?? "")) || (type === "Tr2CurveConstant" && attr0 === "value"),
+    bindingScale: attr0 === "scale" && type === "TriValueBinding",
+    controllerVariable: type === "Tr2ControllerFloatVariable",
+    setScale: type === "TriCurveSet" && attr0 === "scale",
+    light: (/^Tr2(Point|Spot|Faction)Light$/.test(type) && /^(brightness|color|radius)$/.test(attr0 ?? ""))
+      || (/^EveSmartLight(Point|Spot)Light$/.test(type) && attr0 === "brightness"),
+    trigger: type === "EveChildEffectPropagator" && attr0 === "trigger",
+    gridAttribute: type === "SpawnDrones" ? GRID_ATTRIBUTES[attr0 ?? ""] : undefined,
+    output: type === "PostProcessOutput",
+    sourceInput: /^input[1-4]$/.test(b.sourceAttribute),
+  };
+  bindingKinds.set(b, k);
+  return k;
+}
+
 export class ChildAnimator {
   readonly key = THREE.MathUtils.generateUUID();
   private readonly targets = new Map<number, Target>();
@@ -416,37 +449,35 @@ export class ChildAnimator {
       run.sampledTime = time;
       const values = new Map<number, Value>();
       for (const b of set.bindings) {
-        const [attr0] = b.destinationAttribute.split(".");
-        const xf = attr0 === "translation" || attr0 === "rotation" || attr0 === "scaling" ? this.xforms.get(b.destination) : undefined;
+        // (what the binding's own fields say, read once: its attributes split and its kinds tested)
+        const k = bindingKindOf(b);
+        const attr0 = k.attr0;
+        const xf = k.xform ? this.xforms.get(b.destination) : undefined;
         const target = this.targets.get(b.destination);
         // a curve's own number: a scalar's timeOffset, a TriPerlinCurve's speed, scale, offset and the like (its value is
         // its output: set, then read over)
         // (and an expression's inputs: input1 .. input4, which its terms read)
-        const curve = (attr0 === "timeOffset" || b.destinationType === "TriPerlinCurve" || b.destinationType === "Tr2CurveColorMixer"
-          || (/Expression$/.test(b.destinationType ?? "") && /^input[1-4]$/.test(attr0 ?? ""))
-          // (a Tr2CurveConstant's value: the constant its readers take)
-          || (b.destinationType === "Tr2CurveConstant" && attr0 === "value")) ? curves.get(b.destination) : undefined;
-        const binding = attr0 === "scale" && b.destinationType === "TriValueBinding" ? bindings.get(b.destination) : undefined;
+        // (a Tr2CurveConstant's value: the constant its readers take - bindingKindOf's curve)
+        const curve = k.curve ? curves.get(b.destination) : undefined;
+        const binding = k.bindingScale ? bindings.get(b.destination) : undefined;
         // a controller's float variable (this clone's controller runs put a setter under its id)
-        const sinks = !target && !xf && !curve && !binding && b.destinationType === "Tr2ControllerFloatVariable"
+        const sinks = !target && !xf && !curve && !binding && k.controllerVariable
           ? (objects.get(b.destination) ?? []).filter((o) => typeof o.userData.setVariable === "function") : [];
         // another curve set's speed (TriCurveSet.scale: a set that waits at scale nought until one of its own sets it)
-        const setScale = !target && !xf && !curve && !binding && b.destinationType === "TriCurveSet" && attr0 === "scale";
+        const setScale = !target && !xf && !curve && !binding && k.setScale;
         // an effect propagator's trigger (a bool: each update the value is not nought it is set, and the propagator
         // reads its locators and plays again - this clone's run, put on its holder)
         // a child's light (Tr2PointLight / Tr2SpotLight / Tr2FactionLight: this clone's record, dynamicLights.ts): its
         // brightness, colour (r, g, b, a) or radius (x the scale it is drawn at), as Tr2Light's attributes take them
-        const ordinaryLight = /^Tr2(Point|Spot|Faction)Light$/.test(b.destinationType ?? "") && /^(brightness|color|radius)$/.test(attr0 ?? "");
-        const smartLight = /^EveSmartLight(Point|Spot)Light$/.test(b.destinationType ?? "") && attr0 === "brightness";
-        const lightRecords = ordinaryLight || smartLight
+        const lightRecords = k.light
           ? (objects.get(b.destination) ?? []).map((o) => o.userData.lightRecord as { brightness: number; color: number[]; radius: number; scale?: number } | undefined).filter((x) => !!x) : [];
         // (its holder is also a display target: the trigger is looked at first)
-        const triggers = b.destinationType === "EveChildEffectPropagator" && attr0 === "trigger"
+        const triggers = k.trigger
           ? (objects.get(b.destination) ?? []).filter((o) => typeof o.userData.onTrigger === "function") : [];
-        const gridAttribute = b.destinationType === "SpawnDrones" ? GRID_ATTRIBUTES[attr0 ?? ""] : undefined;
+        const gridAttribute = k.gridAttribute;
         const grids = gridAttribute === undefined ? [] : (objects.get(b.destination) ?? [])
           .flatMap(o => (o.userData.agentGrid as AgentGridState | undefined)?.grid ?? []);
-        const output = b.destinationType === "PostProcessOutput";
+        const output = k.output;
         if (!output && !grids.length && !triggers.length && !lightRecords.length && !target && !xf && !curve && !binding && !sinks.length && !setScale) continue;
         let src: Value;
         const sourceOwner = b.sourceCurve?.id === undefined ? undefined : curveOwners.get(b.sourceCurve.id);
@@ -465,15 +496,15 @@ export class ChildAnimator {
         } else if (!srcCurve) continue;
         // (a binding from an expression's own input field - hover_cs Hover_times_shipHeight's input1, the ship's height,
         // into the docking translation's Y input3 - copies the field as it is: the native's 23 for a Rifter throughout)
-        else if (/^input[1-4]$/.test(b.sourceAttribute) && typeof (srcCurve as unknown as Record<string, unknown>)[b.sourceAttribute] === "number") src = (srcCurve as unknown as Record<string, number>)[b.sourceAttribute]!;
+        else if (k.sourceInput && typeof (srcCurve as unknown as Record<string, unknown>)[b.sourceAttribute] === "number") src = (srcCurve as unknown as Record<string, number>)[b.sourceAttribute]!;
         else if (srcCurve.type === "Tr2CurveColorMixer") src = mixerValue(srcCurve as unknown as Record<string, unknown>, b.sourceAttribute === "convertedLinearValue");
         else if (b.source !== null) {
           if (!values.has(b.source)) values.set(b.source, valueOf(srcCurve, time));
           src = values.get(b.source)!;
         } else src = valueOf(srcCurve, sourceOwner?.run.sampledTime ?? time);
-        const [srcAttr, srcComp] = b.sourceAttribute.split(".");
-        void srcAttr;
-        const [attr, comp] = b.destinationAttribute.split(".");
+        const srcComp = k.srcComp;
+        const attr = k.attr0;
+        const comp = k.comp;
         const srcC = srcComp !== undefined ? COMPONENT[srcComp] ?? null : null;
         if (output) { this.outputs.set(b.destinationAttribute, copied(src, srcC, b.scale, b.offset, 0, null) as number); continue; }
         if (sinks.length) { const v = copied(src, srcC, b.scale, b.offset, 0, null) as number; for (const o of sinks) (o.userData.setVariable as (v: number) => void)(v); continue; }
