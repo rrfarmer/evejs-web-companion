@@ -327,8 +327,8 @@ export class ControllerRun {
   /** A variable set since the last update: the transitions that read variables are looked at again. */
   private dirty = false;
   /** The last external inputs taken from the nearest object with controller variables. */
-  private inputStore: Record<string, number> | undefined;
-  private varsVersion = -1;
+  /** Each ancestor's kept variables taken so far, by store: the version last taken. */
+  private readonly storeVersions = new Map<Record<string, number>, number>();
   /** The last of the object's controller events taken (sendControllerEvent); those before the run began are not. */
   private eventSeq: number | null = null;
   private readonly machines: { current: number; stateStart: number; live: Live[]; vetoed: boolean }[] = [];
@@ -437,21 +437,26 @@ export class ControllerRun {
   /** Its variables that have ids (a binding may set them). */
   get variableIds(): { id: number; name: string }[] { return this.data.variables.filter((v) => v.id !== undefined).map((v) => ({ id: v.id!, name: v.name })); }
 
-  /** The space object's kept controller variables, where they changed: each one this controller has, set. */
+  /**
+   * The kept controller variables of the owner and every object above it, where they changed (SetControllerVariable
+   * on an object reaches every controller below it - a dock container's isActivePlayerDock its part model's dockfx,
+   * though the part model keeps variables of its own): each one this controller has, set - the farthest first, so a
+   * nearer object's write of the same name in the same update stands.
+   */
   private takeObjectVariables(): void {
-    for (let o: THREE.Object3D | null = this.owner; o; o = o.parent) {
-      const store = o.userData.controllerVars as Record<string, number> | undefined;
-      if (!store) continue;
-      const previousVersion = this.inputStore === store ? this.varsVersion : -1;
+    const chain: THREE.Object3D[] = [];
+    for (let o: THREE.Object3D | null = this.owner; o; o = o.parent) if (o.userData.controllerVars) chain.push(o);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const o = chain[i]!;
+      const store = o.userData.controllerVars as Record<string, number>;
+      const previousVersion = this.storeVersions.get(store) ?? -1;
       const version = (o.userData.controllerVarsVersion as number | undefined) ?? 0;
-      if (version === previousVersion) return;
-      this.inputStore = store;
-      this.varsVersion = version;
+      if (version === previousVersion) continue;
+      this.storeVersions.set(store, version);
       const writes = o.userData.controllerVarWrites as Record<string, number> | undefined;
       for (const [name, value] of Object.entries(store)) {
         if ((writes?.[name] ?? version) > previousVersion) this.setVariable(name, value);
       }
-      return;
     }
   }
 
