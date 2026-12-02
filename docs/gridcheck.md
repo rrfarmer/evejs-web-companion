@@ -142,6 +142,7 @@ Name the first step's account yourself: a world recipe leaves its last pilot as 
 | `{ "shipHealth": { "shield": 0, "armor": 0.4 }, "user": "<account>" }` | That pilot's ship in space left at those fractions of each layer named, with the notices real damage sends, so its client and the page see it as damage taken. A hull of 0 is refused: it sets health, it never destroys a ship. A few steps two seconds apart make health fall at a known rate. |
 | `{ "corpFitting": { "name": "Hauler", "ship": "Bestower", "items": [["Expanded Cargohold I", 11], ["10MN Afterburner I", 19, 1]] }, "user": "<account>" }` | A fitting in that pilot's corporation library (the held character when `user` is left out), saved through `corpFittingMgr.SaveFitting` on its own session, so the pilot must be online and allowed to save one: found a corporation first with `/corpcreate`. Types go by name, or by type ID where a name is not unique; each item is `[type, flag, quantity]`, quantity 1 when left out. In a scenario or a recipe. |
 | `{ "corpOffice": { "isk": 100000000 }, "user": "<account>" }` | An office for that pilot's corporation in the station it is docked in. The corporation's wallet is paid `isk` first, then `officeManager.RentOffice` runs on the pilot's own session, so the rent needs the roles and the price the server asks. In a scenario or a recipe. |
+| `{ "iceLeave": 1, "user": "<account>", "timeout": 180 }` | Each chunk of the generated ice anomaly within 150 km of that pilot's ship left with that much ice, through `applyMiningDelta`, the call a mining cycle makes: the grid hears of it, a chunk left with none is removed, and the last one completes the anomaly, which then leaves the scanner. With a `timeout`, a pilot still on its way to the ice is waited for. |
 | `{ "corpStock": { "division": 1, "items": [[1944, 1], ["Expanded Cargohold I", 5]] }, "user": "<account>" }` | Packaged goods owned by the corporation, put straight into that division of its office where the pilot is docked (flag 114 + division), as `colonyStock` puts goods in a pin. Types go by name or type ID. In a scenario or a recipe. |
 
 **A node** is `{ "role": "button", "name": "Refresh" }` first, since that's what a player or a screen
@@ -243,6 +244,19 @@ On `ship-provision`:
 | `ship-provision-corp` | The same from division 1 of the corporation's office: the packaged hull is withdrawn into the personal hangar first, then assembled, boarded and fitted from the corporation's stock. |
 | `uoc-training-hull-search` | Pilot Training's hull-only search for Bestower, whose market matches mix the ship with its blueprint, lists the ship and says nothing about the catalogue being unavailable. |
 | `uoc-training-skill-review-confirm` | Pilot Training with Salvaging removed: the skill to level 2 is reviewed (book, price, queue additions) and confirmed in a second step, and the page says the native queue was verified with both levels queued. |
+
+The recipe `mcc-ice` has three pilots with every skill in Osmon, a high-security system with generated ice anomalies, docked at Osmon IV - Moon 4 - Hyasyoda Corporation Mineral Reserve:
+
+| Account | Pilot | Ship |
+| --- | --- | --- |
+| `e2eice1`, `e2eice2`, `e2eice3` | Ice Miner One, Two, Three | A Procurer with an Ice Harvester II. |
+| `e2eiceobs` | Ice Observer | Nothing: it holds the server session. |
+
+On `mcc-ice`:
+
+| Scenario | What it checks |
+| --- | --- |
+| `mcc-ice-depletion` | A Mining Command Center operation of the three miners, made and started in the page, mines an ice anomaly; `iceLeave` leaves each chunk 1 unit, then none, so the anomaly leaves the scanner while the miners are on its grid. Nothing may need attention, Stop must end the run, and the final unloads must count as delivered. On master the last cycles, which gained no ice, are never settled: all three pilots show "Full native ice cycle is not proven; activation remains fenced." About seven minutes. |
 
 They live in `tools/gridcheck-plugin/scenarios/`. To check a feature of your own, add a scenario there
 with the feature, or write one in the tree's `tools/gridcheck-scenarios/`, or pass a path.
