@@ -762,8 +762,13 @@ export class HangarView {
     const eye = new THREE.CubeCamera(1, 1e5, target);
     eye.position.copy(at);
     this.turntable.visible = false;
+    // the hangar's reflection-only children (displayFilter ONLY_REFLECTIONS) drawn into the cube alone
+    const reflectionOnly: THREE.Object3D[] = [];
+    this.scene.traverse((o) => { if (o.userData.onlyReflections) reflectionOnly.push(o); });
+    for (const o of reflectionOnly) o.visible = true;
     this.scene.updateMatrixWorld(true);
     eye.update(this.renderer, this.scene);
+    for (const o of reflectionOnly) o.visible = false;
     this.turntable.visible = true;
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.probeEnv = pmrem.fromCubemap(target.texture).texture;

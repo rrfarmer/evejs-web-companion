@@ -2073,7 +2073,7 @@ export function setEffectSoundHandler(object: THREE.Object3D, playSound: (event:
 }
 
 /** The installed DisplayModifierChooser values, with bits for Low, Medium and High respectively. */
-const shaderQualityMasks = [0b001, 0b011, 0b010, 0b110, 0b100, 0b111];
+const shaderQualityMasks = [0b001, 0b011, 0b010, 0b110, 0b100, 0b111, 0b000];
 
 // Filter the groups independently of the controller's display and pose bindings.
 export function setEffectShaderQuality(object: THREE.Object3D, quality: 1 | 2 | 3): void {
@@ -2319,6 +2319,8 @@ export async function hullChildren(children: SofHullChild[] | undefined, effects
         const g = new THREE.Group();
         g.name = `child-container:${node.name ?? ""}`;
         if (node.displayFilter !== undefined) g.userData.childDisplayFilter = node.displayFilter;
+        // ONLY_REFLECTIONS: never drawn in the view (EveChildContainer::IsRendering), only into a reflection probe's cube
+        if (node.displayFilter === 6) { g.visible = false; g.userData.onlyReflections = true; }
         // a controller's owner: the child effects its states load go here
         if (node.controllers?.length) {
           g.userData.controllerOwner = controllers.length; g.userData.controllerOwnerId = node.id ?? null; controllers.push(node.controllers);

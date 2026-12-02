@@ -38,6 +38,8 @@ import { readBlack } from "./black.mjs";
 import { COLOR_TYPES, colorOf } from "./sof.mjs";
 
 const HIGH_QUALITY = new Set([3, 4, 5]);
+/** EveChildContainer::DisplayQualityModifier ONLY_REFLECTIONS: IsRendering false, updated for the reflection cubemap. */
+const ONLY_REFLECTIONS = 6;
 const SHADER_QUALITY_MASKS = [0b001, 0b011, 0b010, 0b110, 0b100, 0b111];
 const STATIC_SPRITE_EFFECTS = new Set(["1layernoatlasv2", "1layerdecalv2"]);
 // motionvectorramp.fx is drawn in the permutations the client's child meshes use (its file's permutations:
@@ -940,7 +942,8 @@ function readShown(o, skipped) {
   }
   if (o.type === "EveChildContainer") {
     const displayFilter = o.displayFilter ?? 5;
-    if (!preserveDisplayFilters && !HIGH_QUALITY.has(displayFilter)) return null;
+    // (ONLY_REFLECTIONS - 6 - draws only into the reflection cubemap: kept, with its filter, for the page's probe)
+    if (!preserveDisplayFilters && !HIGH_QUALITY.has(displayFilter) && displayFilter !== ONLY_REFLECTIONS) return null;
     const objects = (o.objects ?? []).map((c) => readNode(c, skipped)).filter(Boolean);
     if (!preserveDisplayFilters && displayFilter !== 5) {
       const filterSprites = (node) => {
@@ -972,7 +975,7 @@ function readShown(o, skipped) {
       modifiers: (o.transformModifiers ?? []).map((t) => t.type), srt: srtOf(o.transformModifiers),
       objects,
       lights,
-      ...(preserveDisplayFilters && displayFilter !== 5 ? { displayFilter } : {}),
+      ...((preserveDisplayFilters && displayFilter !== 5) || displayFilter === ONLY_REFLECTIONS ? { displayFilter } : {}),
       ...(controllers.length ? { controllers } : {}),
       ...(fxAttributes.length ? { fxAttributes } : {}),
       emitters,
