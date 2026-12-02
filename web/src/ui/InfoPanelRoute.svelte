@@ -123,7 +123,7 @@
       <div class="rt-header"><span class="rt-title">{word("UI/InfoWindow/TabNames/Route") || "Route"}</span>
         {#if $waypointsSignal.length}<span class="rt-small">{word("UI/Market/MarketQuote/NumberOfJumps", { num: numJumps })}</span>{/if}</div>
     {:else if route.length}
-      <div class="rt-header rt-compact"><span class="rt-small">{word(R + "CurrentDestination")}</span>{@render traceLine(route[0]!, word(R + "CurrentDestination"))}</div>
+      <div class="rt-header rt-compact">{@render traceLine(route[0]!, word(R + "CurrentDestination"))}</div>
     {:else}
       <div class="rt-header rt-compact">{word("UI/Inflight/NoDestination") || "No Destination"}</div>
     {/if}
@@ -167,13 +167,18 @@
   .rt-header { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   /* the caption EveCaptionSmall (Condensed 19, 0.9) as the live client draws it (g283) */
   .rt-title { font: 19px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
-  .rt-compact { flex-wrap: wrap; font-size: 13px; }
+  /* the compact header (headerCompact, EveCaptionSmall: _GetCurrentDestinationLabel(routeData[0]) - the trace of the route's
+     first system, its link alt CurrentDestination, the system and its security in the caption, the constellation and
+     region traces in fontsize 12, not centred; read natively, docked-infopanel-compact.py, 14529) */
+  .rt-compact { flex-wrap: wrap; font: 19px/23px "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.9); }
+  .rt-compact .rt-trace { justify-content: flex-start; font: inherit; }
   .rt-small { font-size: 12px; opacity: 0.85; }
   .ip-main { padding-left: 56px; }
   .rt-none { font: 14px/18px "EVE Sans Neue", sans-serif; color: rgb(255 255 255 / 0.75); }
   .rt-box { background: rgb(0 0 0 / 0.3); padding: 8px; text-align: center; }
   .rt-trace { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px; font-size: 12px; }
-  .rt-system { font-weight: bold; }
+  /* not bold: the trace has a closing </b> and no opening one (native, 14526 / 14529) */
+  .rt-system { font-weight: normal; }
   .rt-pointer { display: block; width: 10px; height: 10px; opacity: 0.3; }
   .rt-pointer.up { margin-top: 2px; }
   .rt-markers { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 0; }
