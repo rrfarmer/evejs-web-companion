@@ -67,7 +67,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14438'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14440'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -95,7 +95,7 @@ def measure():
             fxo = find_dockfx(d.childObject)
             return dict(vars=safe(lambda: dict((k, v) for k, v in variables(d.childObject).items() if k.split('.')[-1] in ('isDocked', 'docked', 'isActivePlayerDock'))),
                         fx=safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in fxo.controllers for m in c.stateMachines if str(m.name) in ('docking', 'activePlayerDock', 'arrowArrival', 'arrowDeparture')]),
-                        mesh=safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in d.childObject.controllers for m in c.stateMachines if str(m.name) in ('docking', 'doors', 'hatch', 'charging', 'ChargeCTRL', 'HatchCTRL', 'doorBob', 'spinCounterReset_on_inactiveDock', 'FirstShipBoarding', 'repair', 'radar')]),
+                        mesh=safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in d.childObject.controllers for m in c.stateMachines if str(m.name) in ('docking', 'doors', 'hatch', 'charging', 'ChargeCTRL', 'HatchCTRL', 'doorBob', 'spinCounterReset_on_inactiveDock', 'FirstShipBoarding', 'repair', 'radar', 'operatingState', 'UpkeepState', 'doorBob_wear', 'doorBobSpecialTriggering')]),
                         me=safe(lambda: dict((v.name, vec(v.value)) for c in d.dockMultiEffect.controllers for v in c.variables if v.name in ('materialize', 'docked', '_previousState'))) if d.dockMultiEffect is not None else None)
         samples = []
         t0 = blue.os.GetWallclockTime()
