@@ -4,6 +4,7 @@ MF_upkeepCurve and DockObjectState variables), the camera's eye / at, the ship's
 cameraRotation, brightnessByRotation and LightRigBrightness through the docking."""
 import blue
 import re
+import geo2
 
 def wait_for(predicate, tries=600, ms=100):
     for _ in xrange(tries):
@@ -67,7 +68,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14444'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexSwitchDocks14450b'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -119,7 +120,7 @@ def measure():
             b = views.GetView('hangar').shipBehaviour
             new = b.playerDock
             samples.append(dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, ship=safe(lambda: views.GetView('hangar').GetActiveShipTypeID()),
-                                same=new is old, old=safe(lambda: dock_state(old)), new=safe(lambda: dock_state(new)) if new is not old else None))
+                                same=new is old, cam=safe(lambda: dict(zf=vec(sm.GetService('sceneManager').GetActiveCamera().zoomFactor), dist=vec(geo2.Vec3Distance(sm.GetService('sceneManager').GetActiveCamera().eyePosition, views.GetView('hangar').activeShipModel.worldPosition)), eye=vec(sm.GetService('sceneManager').GetActiveCamera().eyePosition), at=vec(sm.GetService('sceneManager').GetActiveCamera().atPosition), ship=vec(views.GetView('hangar').activeShipModel.worldPosition), dFP=vec(getattr(sm.GetService('sceneManager').GetActiveCamera(), 'distanceToFP', None)), changing=safe(lambda: sm.GetService('sceneManager').GetActiveCamera().GetIsChangingShip()), minZ=vec(getattr(sm.GetService('sceneManager').GetActiveCamera(), 'minZoom', None)), maxZ=vec(getattr(sm.GetService('sceneManager').GetActiveCamera(), 'maxZoom', None)), cls=type(sm.GetService('sceneManager').GetActiveCamera()).__name__)), old=safe(lambda: dock_state(old)) if len(samples) % 6 == 0 else None, new=safe(lambda: dock_state(new)) if new is not old and len(samples) % 6 == 0 else None))
             blue.synchro.SleepWallclock(1000)
         b = views.GetView('hangar').shipBehaviour
         def kids(ship):

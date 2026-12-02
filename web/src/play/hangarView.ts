@@ -40,6 +40,8 @@ interface HangarScene {
 
 /** hangarRegistry.py HANGAR_VFX_TRIGGERS_MULTIEFFECT_GID: the hangar's VFX multi-effect (me_generic_hangar_vfx_01a). */
 const HANGAR_VFX_GID = 28022;
+/** modularHangarBehavioursConstants.PHASE_2_END_ZOOM_LEVEL: the modular camera's zoomFactor as a ship swap ends. */
+const PHASE_2_END_ZOOM_LEVEL = 0.5;
 
 // hangarView.py sets these on the hangar model before starting its controllers.
 const HANGAR_DOCKING_STATE = 0;
@@ -777,6 +779,11 @@ export class HangarView {
         this.flight = null;
         this.controls.enabled = true;
         this.lastInput = now;
+        // ModularHangarCamera._EndShipSwapping: the swap over, the camera follows the new ship at
+        // PHASE_2_END_ZOOM_LEVEL (0.5) - in a small or medium Upwell dock (the size class the dock's)
+        if (this.playerDock && !this.capitalCamera) {
+          this.modularFollow = { sizeClass: this.playerDock.name.startsWith("medium") ? 2 : 1, zoomFactor: PHASE_2_END_ZOOM_LEVEL };
+        }
       } else return;
     }
     if (this.capitalCamera) {
