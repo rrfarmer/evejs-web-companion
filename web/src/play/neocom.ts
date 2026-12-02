@@ -1532,7 +1532,7 @@ export class Neocom {
       tempOrder = tempOrder.filter((id) => this.windowStates.has(id));
       for (const id of this.windowStates.keys()) if (!tempOrder.includes(id)) tempOrder.push(id);
       for (const id of tempOrder) {
-        if (onBar.has(id) || id === "chat" || id === "charactersheet" || id === "skills" || id === "loginRewards") continue;
+        if (onBar.has(id) || id === "auraGuidance" || id === "newEdenStore" || id === "chat" || id === "charactersheet" || id === "skills" || id === "loginRewards") continue;
         const b = defaults.get(id) ?? pinnable.get(id);
         if (!b) continue;
         const el = makeButton(b);
@@ -1558,7 +1558,12 @@ export class Neocom {
     // ButtonReward.LoadTooltipPanel replaces the base one: its label and description only, no blink / unseen hint
     rewards.addEventListener("mouseenter", () => neocomTipOn(rewards, "loginRewards"));
     rewards.addEventListener("mouseleave", neocomTipOff);
-    fixed.append(rewards);
+    // fixedButtonDataRoot (native-eve-menu-14558b): AURA guidance (a ButtonWindow), the login rewards (ButtonReward), the New
+    // Eden Store (a ButtonWindow) - each a square of the Neocom's width between the two lines (UpdateFixedButtons)
+    const footerItem = (id: string) => EVE_MENU_FOOTER.find((i) => i.id === id)!;
+    const aura = makeButton(footerItem("auraGuidance"));
+    const store = makeButton(footerItem("newEdenStore"));
+    fixed.append(aura, rewards, store);
     const loading = document.createElement("div");
     loading.className = "nc-loading";
     this.root.append(overflow, fixed, loading);
