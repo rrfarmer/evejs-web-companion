@@ -193,12 +193,42 @@ def measure():
                         stayed = True
                 # the old player dock (the one that held the ship before the board): its Dock_Mesh_CTRL machines and
                 # isActivePlayerDock / isDocked, and its own dock object state, beside the new dock's
+                MASKS = ('', 'TrackMask_Hangar', 'LiftMask', 'TrackMask_Repair', 'TrackMask_Charging', 'TrackMask_Radar', 'TrackMask_Hatch')
+                def dockanim(dock):
+                    # the dock's animation updater (on its child object or a mesh below): each layer's remaining time, as
+                    # IsAnimationPlaying reads it (GetAnimationRemainingTime(mask) > 0)
+                    found = []
+                    def look(o, depth):
+                        au = getattr(o, 'animationUpdater', None)
+                        if au is not None:
+                            found.append(au)
+                        if depth < 3:
+                            for path in ('objects', 'children', 'effectChildren'):
+                                for c in (getattr(o, path, None) or []):
+                                    look(c, depth + 1)
+                    look(dock.childObject, 0)
+                    if not found:
+                        return None
+                    au = found[0]
+                    out = {'type': type(au).__name__}
+                    # (its Python face, once: what it offers to read a layer's animation)
+                    if not samples:
+                        out['dir'] = [k for k in dir(au) if not k.startswith('__')]
+                        res = getattr(au, 'grannyRes', None)
+                        out['resDir'] = [k for k in dir(res) if not k.startswith('__')] if res is not None else None
+                    for name in ('GetAnimationRemainingTime', 'GetRemainingTime', 'GetLayerAnimationName', 'GetCurrentAnimation', 'GetAnimationTime'):
+                        fn = getattr(au, name, None)
+                        if fn is None:
+                            continue
+                        for mask in MASKS:
+                            out[name + ':' + (mask or 'base')] = safe(lambda: vec(fn(mask)))
+                    return out
                 def dockvars(dock):
                     out = {}
                     for c in (getattr(dock.childObject, 'controllers', None) or []):
                         c = getattr(c, 'controller', None) or c
                         for m in (getattr(c, 'stateMachines', None) or []):
-                            if str(m.name) in ('docking', 'HatchCTRL', 'ChargeCTRL', 'charging'):
+                            if str(m.name) in ('docking', 'HatchCTRL', 'ChargeCTRL', 'charging', 'spinCounterReset_on_inactiveDock', 'doors', 'radar', 'repair'):
                                 out[str(m.name)] = str(getattr(m.currentState, 'name', None))
                         for v in (getattr(c, 'variables', None) or []):
                             if str(v.name) in ('isActivePlayerDock', 'isDocked'):
@@ -216,9 +246,11 @@ def measure():
                     return out
                 if oldPD is not None:
                     entry['oldDock'] = safe(lambda: dockvars(oldPD))
+                    entry['oldAnim'] = safe(lambda: dockanim(oldPD))
                     entry['oldDockObj'] = safe(lambda: dockobj(oldPD))
                 if nd is not None:
                     entry['newDock'] = safe(lambda: dockvars(nd))
+                    entry['newDockAnim'] = safe(lambda: dockanim(nd))
                     entry['newIsOld'] = nd is oldPD
                 samples.append(entry)
                 blue.synchro.SleepWallclock(500)
