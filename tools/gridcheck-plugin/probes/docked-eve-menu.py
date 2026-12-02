@@ -169,27 +169,42 @@ def measure_open(neocom, created, closes, stamp, HOLD):
             lbl = getattr(e, 'label', None)
             ico = getattr(e, 'icon', None)
             entries.append(dict(cls=type(e).__name__, id=safe(lambda: text(e.btnData.id)), label=text(getattr(lbl, 'text', None)),
-                                icon=safe(lambda: text(ico.texturePath)) if ico is not None else None))
+                                icon=safe(lambda: text(ico.texturePath)) if ico is not None else None, abs=safe(lambda: list(e.GetAbsolute())),
+                                required=safe(lambda: e.GetRequiredWidth()), labelAbs=safe(lambda: list(lbl.GetAbsolute())), iconAbs=safe(lambda: list(ico.GetAbsolute()))))
         cmds = []
         for c in children_of(g.btnData):
             cmds.append(dict(id=safe(lambda: text(c.id)), btnType=safe(lambda: c.btnType), cmd=safe(lambda: text(getattr(c, 'cmdName', None))),
                              executable=safe(lambda: bool(uicore.cmd.GetCommandToExecute(c.cmdName)))))
-        hovered.append(dict(group=safe(lambda: text(g.btnData.label)), panel=type(sub).__name__, tries=tries, entries=entries, btnChildren=cmds))
-        safe(lambda: neocom.CloseChildrenPanels(g.btnData.parent))
+        hovered.append(dict(group=safe(lambda: text(g.btnData.label)), panel=type(sub).__name__, tries=tries, entries=entries, btnChildren=cmds,
+                            groupAbs=safe(lambda: list(g.GetAbsolute())), subAbs=safe(lambda: list(sub.GetAbsolute())), subSize=safe(lambda: [sub.left, sub.top, sub.width, sub.height]),
+                            subMain=safe(lambda: list(sub.main.GetAbsolute())), subMainPad=safe(lambda: [sub.main.padLeft, sub.main.padTop, sub.main.padRight, sub.main.padBottom])))
+        def close_sub():
+            sub.Close()
+            if sub in neocom.currPanels:
+                neocom.currPanels.remove(sub)
+        safe(close_sub)
+        g._openNeocomPanel = None
         blue.synchro.SleepWallclock(300)
+    menuAfterGroups = dict(destroyed=safe(lambda: bool(panel.destroyed)), parent=safe(lambda: type(panel.parent).__name__))
     edit = getattr(panel, 'search_edit', None)
     search = dict(cls=type(edit).__name__, height=safe(lambda: edit.height), hint=safe(lambda: text(edit.hintText)),
                   focused=safe(lambda: uicore.registry.GetFocus() is edit), filters={})
     for f in ('mar', 'log', 'fit', 'mr', 'skin', 'zzz', 'set'):
         err = safe(lambda: panel.OnSearchEdit(f))
         blue.synchro.SleepWallclock(300)
+        drawnRows = []
+        for e in list(getattr(getattr(panel, 'function_container', None), 'children', None) or []):
+            und = getattr(e, 'underlay', None)
+            drawnRows.append(dict(label=text(getattr(getattr(e, 'label', None), 'text', None)), display=safe(lambda: bool(e.display)), abs=safe(lambda: list(e.GetAbsolute())),
+                                  underlay=safe(lambda: type(und).__name__), selected=safe(lambda: [getattr(und, n) for n in ('isSelected', '_isSelected', 'selected', '_selected') if hasattr(und, n)]),
+                                  underlayParts=safe(lambda: [[type(b).__name__, round(b.opacity, 3), [round(x, 3) for x in b.GetRGBA()] if hasattr(b, 'GetRGBA') else None] for b in (getattr(und, 'children', None) or []) + (getattr(und, 'background', None) or [])])))
         scored = safe(lambda: [text(c.label) for c in panel.GetFilterFunctionButtons(f)])
         collected = safe(lambda: len(panel.CollectCommands()))
         rows = []
         for e in list(getattr(getattr(panel, 'function_container', None), 'children', None) or []):
             rows.append([text(getattr(getattr(e, 'label', None), 'text', None)), safe(lambda: bool(e.display)), safe(lambda: e.height),
                          safe(lambda: bool(getattr(e, 'isSelected', False) or getattr(e, '_selected', False)))])
-        search['filters'][f] = dict(err=err, scored=scored, collected=collected, rows=rows, idx=safe(lambda: panel.selection_idx), mainShown=safe(lambda: bool(panel.main.display)))
+        search['filters'][f] = dict(drawnRows=drawnRows, err=err, scored=scored, collected=collected, rows=rows, idx=safe(lambda: panel.selection_idx), mainShown=safe(lambda: bool(panel.main.display)))
     safe(lambda: panel.OnSearchEdit(''))
     root = neocom.GetEveMenuBtnDataRoot()
     out = []
@@ -199,6 +214,6 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
