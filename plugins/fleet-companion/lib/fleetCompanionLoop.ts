@@ -3146,6 +3146,12 @@ function decideCompanionStep(
   // includes hearing orders, which is unchanged from how an area job behaves.
   memory = withStandingChatOrders(obs, withAreaJobCleared(obs, withAreaJob(obs, memory)));
 
+  // ⚠ THE TANK IS READ EVERY TICK, NOT ONLY ON THE TICKS RUNG 5 IS REACHED.
+  // Tank-up and the prop and tackle rungs above it issue on most ticks of a
+  // fight, and the rate the flee starts on (`fleeCalledFor`) needs readings
+  // from those ticks too. Taking it twice in one tick is a no-op.
+  memory = withTankSample(request, obs, memory, nowMs);
+
   const supervisors = supervisorsInFleet(obs);
   if (supervisors === null) {
     // FAIL OPEN, deliberately. A transient roster failure must not dock a live
@@ -6669,6 +6675,9 @@ function withTankSample(
   if (obs.inSpace !== true) {
     return memory.tankSamples.length === 0 ? memory : { ...memory, tankSamples: [] };
   }
+  if (memory.tankSamples[memory.tankSamples.length - 1]?.atMs === nowMs) {
+    return memory;
+  }
   const { health, layer } = tankRead(request, obs);
   const kept = memory.tankSamples.filter((sample) => nowMs - sample.atMs <= TANK_SAMPLE_WINDOW_MS);
   return { ...memory, tankSamples: health === null ? kept : [...kept, { atMs: nowMs, health, layer }] };
@@ -6707,6 +6716,73 @@ function tankRunsOutInMs(memory: CompanionLadderMemory, nowMs: number): number |
   return latest.health / ((peak.health - latest.health) / spanMs);
 }
 
+/**
+ * How long a run to safety may spend on its recall: the get-safe wait at the
+ * fight cadence.
+ */
+const RECALL_ALLOWANCE_MS = MAX_GET_SAFE_RECALL_WAIT_TICKS * FLEET_COMPANION_CADENCE_MS;
+/**
+ * The shortest stretch of readings the early flee trusts. Longer than the rate's
+ * own minimum because this one acts on a ship still above its floor: one heavy
+ * volley across two ticks must not send a healthy ship home.
+ */
+const EARLY_FLEE_MIN_SPAN_MS = 6000;
+
+/**
+ * Whether the tank says leave now: below the flee floor, or falling so fast
+ * that waiting for the floor would leave no time to get out.
+ *
+ * ⚠ THE FLOOR ALONE WAS TOO LATE AGAINST HEAVY FIRE (seen live 2026-11-30).
+ * Five flees in one site all crossed the 30% floor with under 20 s of tank
+ * left, so `recallBeforeLeaving` left the drones every time and each warp went
+ * out with them still in space. A fixed fraction cannot know how much time it
+ * buys; the rate can. So the flee also starts when, at the rate the tank is
+ * falling, it would run out before a recall AND the align could both finish,
+ * or would reach the second floor before the recall could. With no drones out
+ * only the align is needed.
+ *
+ * ⚠ A SECOND FLOOR OF ZERO turns the early start off, as it turns off leaving
+ * the drones early: the operator has said the floor is the only trigger.
+ */
+function fleeCalledFor(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): boolean {
+  const health = tankHealth(request, obs);
+  if (health === null) {
+    return false;
+  }
+  if (health < request.fleeHealthFloor) {
+    return true;
+  }
+  const secondFloor = abandonDronesFloor(request);
+  if (secondFloor <= 0) {
+    return false;
+  }
+  const samples = memory.tankSamples;
+  const latest = samples[samples.length - 1];
+  const runsOutInMs = tankRunsOutInMs(memory, nowMs);
+  if (latest === undefined || runsOutInMs === null) {
+    return false;
+  }
+  const peak = samples.reduce(
+    (best, sample) => (sample.layer === latest.layer && sample.health > best.health ? sample : best),
+    latest,
+  );
+  if (latest.atMs - peak.atMs < EARLY_FLEE_MIN_SPAN_MS) {
+    return false;
+  }
+  const dronesOut = (obs.myDroneIDs ?? []).length > 0;
+  const recallMs = dronesOut ? RECALL_ALLOWANCE_MS : 0;
+  if (runsOutInMs < recallMs + TIME_NEEDED_TO_LEAVE_MS) {
+    return true;
+  }
+  const reachesSecondFloorInMs = runsOutInMs * Math.max(0, latest.health - secondFloor) / latest.health;
+  return dronesOut && reachesSecondFloorInMs < recallMs;
+}
+
 /** What rung 5 hands back: a decision when it has one, and always its memory. */
 interface FleeStep {
   readonly decision: CompanionDecision | null;
@@ -6741,8 +6817,11 @@ function decideFlee(
   // blind would abandon a fleet on a dropped poll; the honest answer is to
   // decide nothing this tick and look again in two seconds.
   const health = tankHealth(request, obs);
-  if (health === null || health >= request.fleeHealthFloor) {
+  if (health === null || !fleeCalledFor(request, obs, memory, nowMs)) {
     return { decision: null, memory: countTowardsRecovery(request, obs, memory, nowMs) };
+  }
+  if (health >= request.fleeHealthFloor) {
+    noteNotice("The tank is falling too fast to wait for the flee floor: leaving while the drones can still come home.");
   }
 
   // Dropped through the floor, so whatever recovery was being counted is over.
@@ -7535,11 +7614,8 @@ function fleeFirstCall(
     if (running.arrivedSafe || running.ordered === true || running.leaveCalled === true || running.safeSpotWarpIssued) {
       return null;
     }
-  } else {
-    const health = tankHealth(request, obs);
-    if (health === null || health >= request.fleeHealthFloor) {
-      return null;
-    }
+  } else if (!fleeCalledFor(request, obs, memory, nowMs)) {
+    return null;
   }
   const restore = traceSavepoint();
   const fled = decideFlee(request, obs, memory, nowMs).decision;
