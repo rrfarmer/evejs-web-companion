@@ -23,6 +23,7 @@ export type FleetSettlementOptions = {
   expectedDrones?: readonly number[];
   report?: (message: string) => void;
   parkAfterRecallFailure?: () => Promise<void>;
+  dockBeforeModuleSettlement?: () => Promise<void>;
   verifyRetainedModules?: () => Promise<void>;
   attemptedShutdowns?: ModuleShutdowns;
   beltRecovery?: BeltDroneRecovery;
@@ -47,6 +48,8 @@ export async function nativeQuiescence(
   scope?: { systemID: number; managedModules?: ReadonlySet<number> },
 ) {
   const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
+  const bounded = (run.setup as unknown as FleetSetup)?.haulMode === "SELF_UNLOAD" &&
+    member.role === "MINER";
   current();
   const fit = await loadFitting(options);
   current();
@@ -97,10 +100,10 @@ export async function nativeQuiescence(
     if (attemptedShutdowns && active.length) {
       const managed = scope?.managedModules?.has(moduleID);
       const attempt = attemptedShutdowns.get(moduleID);
-      if (active.length === 1 || managed || attempt) {
+      if (!managed && (active.length === 1 || attempt)) {
         const duration = Math.max(0, ...active.map((effect) => effect.durationMs));
         checkModuleShutdown(attemptedShutdowns, moduleID, Date.now());
-        const canSend = !managed && active.length === 1;
+        const canSend = active.length === 1;
         // Check the held location before attempting a write, outside the uncertain-write fence.
         if (canSend && (!attempt || (attempt.retryAt !== null && Date.now() >= attempt.retryAt))) {
           const flight = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
@@ -122,11 +125,12 @@ export async function nativeQuiescence(
             Date.now,
             current,
             () => session.flow.flying.switchModuleOff(moduleID, { typeID }),
+            bounded,
           );
           if (failure) refusal = " Shutdown response: " + failure;
           active = await effects();
           if (!active.length) attemptedShutdowns.delete(moduleID);
-        } else await requestModuleShutdown(attemptedShutdowns, moduleID, duration, Date.now, current);
+        } else await requestModuleShutdown(attemptedShutdowns, moduleID, duration, Date.now, current, undefined, bounded);
       }
     }
     if (active.length)
@@ -224,6 +228,7 @@ export async function settleFleetMember(
     } else if (!flight.docked || !(flight.stationID ?? flight.structureID) || controlled)
       throw Error("A stable native dock and no in-space drones are required to settle this ship.");
   }
+  const dockBeforeModuleSettlement = flight.inSpace ? droneOptions?.dockBeforeModuleSettlement : undefined;
   let parkAfterRecall = false;
   if (droneOptions && (controlled || droneOptions.expectedDrones?.length)) {
     const result = await recallFleetDrones(run, session, member.shipID, current, {
@@ -231,7 +236,8 @@ export async function settleFleetMember(
       onProgress: droneOptions.report,
       beltRecovery: droneOptions.beltRecovery,
     });
-    parkAfterRecall = result.stillControlled.length > 0 && !!droneOptions.parkAfterRecallFailure;
+    parkAfterRecall = result.stillControlled.length > 0 &&
+      !!(dockBeforeModuleSettlement || droneOptions.parkAfterRecallFailure);
     const warning = parkAfterRecall
       ? "Drone return did not finish. Leaving drone IDs " +
         result.unrecovered.join(", ") +
@@ -239,7 +245,26 @@ export async function settleFleetMember(
       : assertFleetDroneDeparture(result);
     if (warning) droneOptions.report?.(warning);
   }
-  if (retained) {
+  const dockAndVerify = async (park: () => Promise<void>) => {
+    await park();
+    current();
+    const [dock, after] = await Promise.all([getFlightStatus(options), getDrones(options)]).catch(fleetReadFailed);
+    current();
+    const observed = decodeFlightStatus(dock.flight);
+    if (
+      !observed.docked ||
+      observed.shipID !== member.shipID ||
+      !(observed.stationID ?? observed.structureID) ||
+      after.activeShipID !== member.shipID ||
+      after.errors?.inSpace !== null ||
+      !Array.isArray(after.inSpace) ||
+      after.inSpace.some((row) => (row as { controlled?: unknown })?.controlled !== false)
+    )
+      throw Error("The held ship's docking or controlled-drone disposition is still unknown.");
+  };
+  if (dockBeforeModuleSettlement) {
+    await dockAndVerify(dockBeforeModuleSettlement);
+  } else if (retained) {
     await retained();
     current();
     const after = decodeFlightStatus((await getFlightStatus(options).catch(fleetReadFailed)).flight);
@@ -308,23 +333,8 @@ export async function settleFleetMember(
       throw Error("Native module shutdown is unknown; settlement is required.");
   } else if (!flight.docked || (flight.stationID ?? flight.structureID) === null)
     throw Error("The pilot's physical location is unknown.");
-  if (parkAfterRecall) {
-    await droneOptions!.parkAfterRecallFailure!();
-    current();
-    const [dock, after] = await Promise.all([getFlightStatus(options), getDrones(options)]).catch(fleetReadFailed);
-    current();
-    const observed = decodeFlightStatus(dock.flight);
-    if (
-      !observed.docked ||
-      observed.shipID !== member.shipID ||
-      !(observed.stationID ?? observed.structureID) ||
-      after.activeShipID !== member.shipID ||
-      after.errors?.inSpace !== null ||
-      !Array.isArray(after.inSpace) ||
-      after.inSpace.some((row) => (row as { controlled?: unknown })?.controlled !== false)
-    )
-      throw Error("The held ship's docking or controlled-drone disposition is still unknown.");
-  }
+  if (parkAfterRecall && !dockBeforeModuleSettlement)
+    await dockAndVerify(droneOptions!.parkAfterRecallFailure!);
   attemptedShutdowns?.clear();
   return { modulesInactive: true, dronesSafe: true, observedAt: Date.now() };
 }

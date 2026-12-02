@@ -140,6 +140,7 @@ export function createSelfUnload(config: {
   sourceKind?: "own-ship-raw" | "own-ship-freight";
   readRaw: () => Promise<RawItem[]>;
   settle: () => Promise<void>;
+  refreshCargoAtDock?: boolean;
   travel: (
     movement: Trip["movement"],
     beforeRoute: () => void,
@@ -231,7 +232,20 @@ export function createSelfUnload(config: {
     current();
     if (!state!.pending!.movement.arrivedAt) {
       const p = state!.pending!;
-      save({ ...state!, pending: { ...p, movement: { ...p.movement, arrivedAt: Date.now() } } });
+      let items = p.items;
+      if (config.refreshCargoAtDock) {
+        // Mining can finish another cycle while aligning. Capture the docked
+        // stacks before the first deposit and keep that same source on retry.
+        items = await config.readRaw();
+        current();
+        const remaining = new Map<number, number>();
+        for (const item of items) remaining.set(item.typeID, (remaining.get(item.typeID) ?? 0) + item.quantity);
+        for (const item of p.items) remaining.set(item.typeID, (remaining.get(item.typeID) ?? 0) - item.quantity);
+        if (!validItems(items) || [...remaining.values()].some((quantity) => quantity < 0))
+          throw Error("The self-unload hold changed before arrival; verify the original cargo.");
+      }
+      pending = { ...p, items, movement: { ...p.movement, arrivedAt: Date.now() } };
+      save({ ...state!, pending });
     }
     const source: OwnShipRawSource = {
       kind: config.sourceKind ?? "own-ship-raw",
@@ -281,6 +295,7 @@ export function createNativeSelfUnload(
     delivery?: FleetDelivery;
     current: () => void;
     settle: () => Promise<void>;
+    refreshCargoAtDock?: boolean;
     store: SynchronousStore;
     tripDocument: (ordinal: number) => SynchronousStore;
   },
@@ -482,6 +497,7 @@ export function createNativeSelfUnload(
     current: guard,
     store: config.store,
     settle: config.settle,
+    refreshCargoAtDock: config.refreshCargoAtDock,
     readRaw,
     travel,
     deposit: (source, ordinal) =>

@@ -1609,6 +1609,7 @@ async function repeatingBelt(
     quantity,
   });
   const delivered: ReturnType<typeof oreRow>[] = [];
+  const liveLasersAtRouteStart: number[] = [];
   function finishReturn(id: number) {
     const drone = out.get(id)!;
     out.delete(id);
@@ -2069,7 +2070,10 @@ async function repeatingBelt(
       async startRoute(destinationID: number) {
         assert.equal(destinationID, 600);
         assert.equal(docked, false);
-        assert.equal(active.size, 0);
+        liveLasersAtRouteStart.push(active.size);
+        // EveJS stops warp-unsafe effects at warp start, before docking.
+        active.clear();
+        lingeringEffects.clear();
         writes.push({ method: "Start route", args: [destinationID] });
         return { started: true };
       },
@@ -2138,6 +2142,7 @@ async function repeatingBelt(
     reports,
     requests,
     delivered,
+    liveLasersAtRouteStart,
     cancelLock: (id: number | null) => {
       cancelledLock = id;
     },
@@ -2410,36 +2415,68 @@ test("a cancelled lock on the last visible asteroid can recover without a new gr
 
 test("a targetless shutdown effect prevents reactivation until the exact effect ends", async () => {
   const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
-  x.active.set(55, 777);
-  x.ore(9000);
-  assert.equal(await x.tick(), "blocked");
-  x.active.clear();
+  x.locked.add(777);
   x.lingeringEffects.add(55);
-  x.ore(0);
   await x.tick();
-  assert.deepEqual(x.writes.map(({ method }) => method), ["Deactivate"]);
+  assert.deepEqual(x.writes, []);
   x.lingeringEffects.clear();
   await x.tick();
   await x.tick();
+  assert.equal(x.active.get(55), 777);
   x.ore(9000);
-  assert.equal(await x.tick(), "blocked");
-  assert.equal(x.writes.filter(({ method }) => method === "Deactivate").length, 2);
+  assert.equal(await x.tick(), "hold-full");
+  assert.equal(x.writes.filter(({ method }) => method === "Deactivate").length, 0);
 });
 
-test("an ambiguous Deactivate expires in the belt pass and in Stop without a second write", async () => {
-  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
+test("hauler-service Stop retains the original bounded wait without a per-module deadline", async () => {
+  const x = await repeatingBelt(1, { dronesEnabled: false });
   x.active.set(55, 777);
-  x.ore(9000);
   x.holdActiveCycles();
   x.shutdownError(Object.assign(Error("Response lost"), { status: 502 }));
-  assert.equal(await x.tick(), "blocked");
-  x.advanceClock(89000);
-  assert.equal(await x.tick(), "blocked");
-  await assert.rejects(x.cycle.stop(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
-  await assert.rejects(x.tick(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
+  await assert.rejects(x.cycle.stop(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  await x.tick();
+  await assert.rejects(x.cycle.stop(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
   assert.deepEqual(x.writes.map(({ method }) => method), ["Deactivate"]);
   x.active.clear();
   await x.cycle.stop();
+});
+
+test("belt SELF_UNLOAD can depart when an exact mining-module read is temporarily unavailable", async (t) => {
+  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
+  x.active.set(55, 777);
+  const read = x.session.flow.flying.bridgeAsk;
+  const rejectModuleRead = t.mock.method(x.session.flow.flying, "bridgeAsk", (...args: Parameters<typeof read>) => {
+    if (args[1] === "ItemGetInfo")
+      throw Object.assign(Error("Module read timed out"), { code: "CALL_TIMEOUT" });
+    return read(...args);
+  });
+  await assert.rejects(x.tick(), FleetObservationUnavailable);
+  x.ore(9000);
+  assert.equal(await x.tick(), "hold-full");
+  await x.cycle.stop();
+  assert.equal(rejectModuleRead.mock.calls.filter(({ arguments: args }) => args[1] === "ItemGetInfo").length, 1);
+  assert.deepEqual(x.writes, []);
+});
+
+test("return-home settlement retries a refused move and verifies the stable dock", async () => {
+  const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", dronesEnabled: false });
+  x.active.set(55, 777);
+  const refused = Object.assign(Error("Warp temporarily refused"), { code: "CALL_REFUSED", status: 409 });
+  let attempts = 0;
+  const settle = () => settleFleetMember(x.context, x.session as any, () => {}, {
+    attemptedShutdowns: x.cycle.moduleShutdowns,
+    async dockBeforeModuleSettlement() {
+      if (++attempts === 1) throw refused;
+      x.active.clear();
+      await x.session.flow.flying.dockStep(600);
+    },
+  });
+  await assert.rejects(settle(), refused);
+  assert.equal(x.active.size, 1);
+  assert.deepEqual(x.writes, []);
+  assert.equal((await settle()).modulesInactive, true);
+  assert.deepEqual(x.writes, [{ method: "Dock", args: [600] }]);
+  assert.equal(x.requests.includes("module:55"), false);
 });
 
 for (const projectActiveModules of [true, false])
@@ -2447,7 +2484,7 @@ for (const projectActiveModules of [true, false])
     "self-unload waits for exact module shutdown with " +
       (projectActiveModules ? "a projected active list" : "native ItemGetInfo fallback"),
     async () => {
-      const x = await repeatingBelt(1, { projectActiveModules });
+      const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", projectActiveModules });
       const attempts = x.cycle.moduleShutdowns!;
       const settle = () =>
         settleFleetMember(x.context, x.session as any, () => {}, { attemptedShutdowns: attempts });
@@ -2484,9 +2521,12 @@ test("settlement retries a definite Deactivate refusal after a fresh exact read 
   assert.ok(x.requests.filter((key) => key === "module:55").length > reads);
   t.mock.timers.tick(85000);
   await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_TIMEOUT" });
+  assert.equal(x.cycle.moduleShutdowns!.has(55), false);
+  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  assert.equal(x.writes.length, 3);
   x.active.clear();
   assert.equal((await settle()).modulesInactive, true);
-  assert.equal(x.writes.length, 2);
+  assert.equal(x.writes.length, 3);
 });
 
 test("a self-mining Command pilot waits for its support effect without deactivating it from mining settlement", async () => {
@@ -2500,7 +2540,8 @@ test("a self-mining Command pilot waits for its support effect without deactivat
   await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
   assert.deepEqual(x.writes, [{ method: "Deactivate", args: [55] }]);
   x.active.clear();
-  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+  await assert.rejects(settle(), /A fitted module remains active. Module 56/);
+  assert.equal(x.cycle.moduleShutdowns!.has(56), false);
   assert.equal(x.writes.length, 1);
   x.lingeringEffects.clear();
   assert.equal((await settle()).modulesInactive, true);
@@ -2541,7 +2582,7 @@ test("self-unload checks a stale active projection and refuses a different pilot
 });
 
 for (const projectActiveModules of [true, false])
-test(`consecutive self-unloads settle and resume mining (projected modules: ${projectActiveModules})`, async (t) => {
+test(`consecutive self-unloads use native warp and resume mining (projected modules: ${projectActiveModules})`, async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: Date.now() });
   const operationID = "self-unload-module-retry";
   const pilots = await Promise.all(
@@ -2564,46 +2605,11 @@ test(`consecutive self-unloads settle and resume mining (projected modules: ${pr
     division: 1,
     members: pilots.flatMap((pilot) => pilot.context.setup.members),
   };
-  let blindSettlement = true,
-    lateEffect = true;
   const runtime = createMiningFleetRuntime({
     storage: memoryFleetDocuments(),
     attach: async (run) => pilots[run.held.characterID - 1]!.session as any,
     createCycle: async (run) => pilots[run.characterID - 1]!.cycle,
-    settle(run, session, current, options) {
-      if (run.characterID === 1 && miner.delivered.length === 1 && lateEffect) {
-        lateEffect = false;
-        miner.active.set(55, 777);
-      }
-      return settleFleetMember(
-        {
-          ...run,
-          fetch: async (input, init) => {
-            if (
-              blindSettlement &&
-              run.characterID === 1 &&
-              String(input).endsWith("/space/snapshot")
-            ) {
-              blindSettlement = false;
-              return Response.json({
-                ok: true,
-                space: {
-                  inSpace: true,
-                  shipID: 11,
-                  solarSystemID: 300,
-                  stateValid: false,
-                  ship: null,
-                },
-              });
-            }
-            return run.fetch(input, init);
-          },
-        },
-        session,
-        current,
-        options,
-      );
-    },
+    settle: settleFleetMember,
   });
   t.after(() => runtime.shutdown());
   const group = runtime.getOrCreate(fleet);
@@ -2648,37 +2654,8 @@ test(`consecutive self-unloads settle and resume mining (projected modules: ${pr
   await until(() => miner.active.size === 1 && peer.active.size === 1);
   for (const trip of [1, 2]) {
     miner.ore(9000);
-    await until(() => count("Deactivate") === trip);
-    await turn();
-    assert.equal(miner.active.size, 1);
-    assert.equal(count("Start route"), trip - 1);
-    assert.equal(entry.selfUnload!.snapshot().pending, null);
-    miner.completeLaserCycles();
-    if (trip === 1) {
-      await until(() => miner.reports.some((report) => report.phase === "Retrying native observation"));
-      assert.equal(entry.failed, null);
-      assert.equal(count("Start route"), 0);
-      assert.equal(entry.selfUnload!.snapshot().pending, null);
-      const peerBefore = peer.requests.length;
-      await turn();
-      assert.ok(peer.requests.length > peerBefore);
-    } else {
-      await until(() =>
-        miner.reports.some((report) =>
-          report.phase === "Retrying native observation" &&
-          report.why.includes("A fitted module remains active"),
-        ),
-      );
-      assert.equal(entry.failed, null);
-      assert.equal(count("Start route"), 1);
-      await turn();
-      await turn();
-      await turn();
-      assert.equal(count("Deactivate"), 3, "the native shutdown already requested is not replayed");
-      miner.completeLaserCycles();
-    }
     await until(() => miner.delivered.length === trip && miner.active.size === 1);
-    assert.equal(count("Deactivate"), trip === 1 ? 1 : 3);
+    assert.equal(count("Deactivate"), 0);
     assert.equal(count("Start route"), trip);
     assert.equal(count("Dock"), trip);
     assert.equal(count("Add"), trip);
@@ -2694,15 +2671,7 @@ test(`consecutive self-unloads settle and resume mining (projected modules: ${pr
     unitsByType: { "30": 18000 },
     volumeM3: 1800,
   });
-  miner.ore(9000);
-  miner.shutdownError(Object.assign(Error("Response lost"), { status: 502 }));
-  await until(() => count("Deactivate") === 4);
-  miner.advanceClock(90001);
-  await until(() => !!entry.failed);
-  assert.match(entry.failed!, /did not confirm shutdown/);
-  assert.equal(count("Deactivate"), 4);
-  assert.equal(count("Start route"), 2);
-  assert.equal(peer.active.size, 1);
+  assert.deepEqual(miner.liveLasersAtRouteStart, [1, 1]);
 });
 
 test("self-unload uses the same hold panel to leave at 90 percent of the effective bay", async () => {
@@ -2957,10 +2926,8 @@ test("a full mining bay still requests unload when ordinary cargo is empty", asy
   assert.equal(x.active.size, 2);
   assert.equal(x.writes.filter((w) => w.method === "Deactivate").length, 0);
   x.ore(150000);
-  assert.equal(await x.tick(), "blocked");
-  assert.equal(x.writes.filter((w) => w.method === "Deactivate").length, 2);
-  x.completeLaserCycles();
   assert.equal(await x.tick(), "hold-full");
+  assert.equal(x.writes.filter((w) => w.method === "Deactivate").length, 0);
 });
 
 // A drone recall can span several existing mining passes. Advance only the
@@ -3642,6 +3609,11 @@ test("hosted Miners and Defenders resume after transient reads through two hosti
     },
     async park(run) {
       const id = (run as any).characterID as number;
+      const miner = miners[id - 1];
+      if (miner && !parked.has(id)) {
+        miner.active.clear();
+        await miner.session.flow.flying.dockStep(600);
+      }
       parked.add(id);
       events.push("park:" + id);
       return { destinationID: 600, kind: "station", systemID: 300 };

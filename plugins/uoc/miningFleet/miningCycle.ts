@@ -34,10 +34,7 @@ import { claimedBeltRocks } from "./beltRocks.ts";
 import { readMiningReadiness, type MiningReadiness } from "./nativeBelt.ts";
 import { isDefiniteWarpRefusal, reconcileDefiniteLockRefusal } from "./lockRefusal.ts";
 import {
-  checkModuleShutdown,
   moduleShutdownBudget,
-  moduleShutdownTimeout,
-  requestModuleShutdown,
   type ModuleShutdowns,
 } from "./moduleShutdown.ts";
 import type { FleetSetup, MiningCycle } from "./runtime.ts";
@@ -511,7 +508,8 @@ export async function createFleetMiningCycle(
   let timingOreBaseline: number | undefined;
   const activating = new Map<number, string>(),
     shuttingDown: ModuleShutdowns = new Map();
-  const selfUnloading = setup.haulMode === "SELF_UNLOAD";
+  const selfUnloading = setup.haulMode === "SELF_UNLOAD" && member.role === "MINER";
+  const nativeWarpSettlement = selfUnloading && !setup.site && !setup.siteSearch;
   const lockRequests = new Map<number, number>(),
     refusedModules = new Map<number, number>(),
     refusedTargets = new Map<number, number>();
@@ -601,20 +599,26 @@ export async function createFleetMiningCycle(
       longest = 0;
     for (const { laser, state } of observed) {
       if (!state || activating.has(laser.itemID)) {
-        checkModuleShutdown(shuttingDown, laser.itemID, approachNow());
         inactive = false;
         continue;
       }
-      const active = selfUnloading
-        ? state.effects.filter((effect) => effect.effectID !== 16)
-        : state.activeTargets;
-      if (!active.length) continue;
+      if (!state.activeTargets.length) continue;
       inactive = false;
-      const duration = Math.max(0, ...active.map((effect) => effect.durationMs));
-      longest = Math.max(longest, duration);
-      await requestModuleShutdown(shuttingDown, laser.itemID, duration, approachNow, current, () =>
-        f.bridgeDo("dogmaIM", "Deactivate", [laser.itemID, ""]),
-      );
+      longest = Math.max(longest, ...state.activeTargets.map((effect) => effect.durationMs));
+      if (shuttingDown.has(laser.itemID) || (refusedModules.get(laser.itemID) ?? 0) > approachNow())
+        continue;
+      current();
+      shuttingDown.set(laser.itemID, { deadline: null, retryAt: null });
+      try {
+        await f.bridgeDo("dogmaIM", "Deactivate", [laser.itemID, ""]);
+        current();
+      } catch (error) {
+        current();
+        if (refusal(error)) {
+          shuttingDown.delete(laser.itemID);
+          refusedModules.set(laser.itemID, approachNow() + 5000);
+        }
+      }
     }
     return { inactive, longest };
   }
@@ -659,7 +663,6 @@ export async function createFleetMiningCycle(
     const now = approachNow();
     const idle = observed.flatMap(({ laser, state }) => {
       const range = state?.attributes?.[54];
-      checkModuleShutdown(shuttingDown, laser.itemID, now);
       if (
         !state?.online ||
         state.activeTargets.length ||
@@ -1203,7 +1206,7 @@ export async function createFleetMiningCycle(
         setup.haulMode === "SELF_UNLOAD" &&
         currentHold.primary.capacity.used >= currentHold.primary.capacity.capacity * 0.9
       )
-        return belt && !(await suspendBeltModules()).inactive
+        return belt && !nativeWarpSettlement && !(await suspendBeltModules()).inactive
           ? ("blocked" as const)
           : ("hold-full" as const);
       if (depleted) return "depleted" as const;
@@ -1357,7 +1360,7 @@ export async function createFleetMiningCycle(
         const items = dropSelection(false);
         consideredDrop = items.length > 0;
         if (consideredDrop && (await drop(items))) {
-          return belt && !mineThroughJettison && !(await suspendBeltModules()).inactive
+          return belt && !nativeWarpSettlement && !mineThroughJettison && !(await suspendBeltModules()).inactive
             ? ("blocked" as const)
             : ("hold-full" as const);
         }
@@ -1437,7 +1440,7 @@ export async function createFleetMiningCycle(
           const items = dropSelection(true);
           if (items.length) await drop(items);
         }
-        return belt && !mineThroughJettison && !(await suspendBeltModules()).inactive
+        return belt && !nativeWarpSettlement && !mineThroughJettison && !(await suspendBeltModules()).inactive
           ? ("blocked" as const)
           : ("hold-full" as const);
       }
@@ -1861,12 +1864,13 @@ export async function createFleetMiningCycle(
         cycleOwner = run.botID;
       }
       if (state.pending) throw Error("Fleet mining mutation requires reconciliation before Stop.");
-      if (!setup.site) {
+      // A departing belt Miner leaves shutdown to EveJS at warp start.
+      // In-place settlement still verifies the actual fitted effects.
+      if (!setup.site && !nativeWarpSettlement) {
         const first = await suspendBeltModules(true),
           until = approachNow() + moduleShutdownBudget(first.longest);
         for (let ready = first.inactive; !ready;) {
           if (approachNow() >= until) {
-            if (selfUnloading) throw moduleShutdownTimeout();
             throw Object.assign(Error("Mining modules have not confirmed native shutdown."), {
               code: "MCC_MODULE_SHUTDOWN_PENDING",
             });
@@ -1875,7 +1879,7 @@ export async function createFleetMiningCycle(
           current();
           ready = (await suspendBeltModules()).inactive;
         }
-      } else
+      } else if (setup.site)
         for (const m of await modules()) {
           const observed = await moduleState(m);
           if (observed.activeTargets.length)

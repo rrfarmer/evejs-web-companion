@@ -1,4 +1,4 @@
-export type ModuleShutdowns = Map<number, { deadline: number; retryAt: number | null }>;
+export type ModuleShutdowns = Map<number, { deadline: number | null; retryAt: number | null }>;
 
 const REFUSAL_BACKOFF_MS = 5000;
 
@@ -19,7 +19,10 @@ export function moduleShutdownTimeout(moduleID?: number) {
 
 export function checkModuleShutdown(attempts: ModuleShutdowns, moduleID: number, now: number) {
   const attempt = attempts.get(moduleID);
-  if (attempt && now >= attempt.deadline) throw moduleShutdownTimeout(moduleID);
+  if (attempt?.deadline != null && now >= attempt.deadline) {
+    attempts.delete(moduleID);
+    throw moduleShutdownTimeout(moduleID);
+  }
 }
 
 /** Call only when an exact native read still shows an active effect on this module. */
@@ -30,12 +33,13 @@ export async function requestModuleShutdown(
   now: () => number,
   current: () => void,
   dispatch?: () => Promise<unknown>,
+  bounded = false,
 ) {
   const time = now();
   checkModuleShutdown(attempts, moduleID, time);
   let attempt = attempts.get(moduleID);
   if (!attempt) {
-    attempt = { deadline: time + moduleShutdownBudget(durationMs), retryAt: time };
+    attempt = { deadline: bounded ? time + moduleShutdownBudget(durationMs) : null, retryAt: time };
     attempts.set(moduleID, attempt);
   }
   if (!dispatch || attempt.retryAt === null || time < attempt.retryAt) return;
