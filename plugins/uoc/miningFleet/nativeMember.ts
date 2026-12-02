@@ -57,7 +57,8 @@ export function createNativeMiningNavigation(
               allowDraining: options.allowDraining,
               allowExhaustedIce: options.allowExhaustedIce,
               authority: options.authority as any,
-              readSites: discovery.read,
+              readSites: () => discovery.read(options.allowExhaustedIce && site.target.kind === "ICE"
+                ? site.scannerKey : undefined),
               current: options.current,
               movementAdmission: async () => {
                 await options.movementAdmission?.();
@@ -90,6 +91,8 @@ export function createNativeMiningNavigation(
             if (!f.shipID || f.solarSystemID !== site.target.systemID)
               throw Error("Anomaly flight scope changed.");
             if (f.docked) {
+              if (options.allowExhaustedIce && site.target.kind === "ICE")
+                await selected(target, claim).checkBeforeUndock();
               await options.movementAdmission?.();
               options.current();
               await undock(session.flow.flying.bridgeDo, session.flow.flying.readFlightNow, false);

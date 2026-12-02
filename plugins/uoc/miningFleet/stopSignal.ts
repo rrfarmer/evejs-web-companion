@@ -1,4 +1,5 @@
 import { transientNativeRead } from "../shared/progressDeadline.ts";
+import type { Claim } from "./targetBoard.ts";
 
 /** The cycle verified Stop before writing a new native intent, with no earlier pending mutation. */
 export class FleetStopBeforeDispatch extends Error {
@@ -10,6 +11,14 @@ export class FleetStopBeforeDispatch extends Error {
 
 /** A native read was temporarily unavailable under the same held owner. */
 export class FleetObservationUnavailable extends Error {}
+
+export class FleetIceSiteDepleted extends Error {
+  readonly claim: Claim;
+  constructor(claim: Claim) {
+    super("The assigned ice anomaly has depleted.");
+    this.claim = claim;
+  }
+}
 
 export class FleetShipChanged extends Error {
   readonly capsule: boolean;

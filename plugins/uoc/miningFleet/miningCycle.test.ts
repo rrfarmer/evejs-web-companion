@@ -1,7 +1,8 @@
 import { memoryFleetDocuments, memoryOperationStore } from "./operationStoreFixture.ts";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createFleetMiningCycle, iceCycleTiming, miningCycleDocument } from "./miningCycle.ts";
+import { createFleetMiningCycle, miningCycleDocument } from "./miningCycle.ts";
+import { iceCycleTiming, readIceCycleSettlement } from "./iceCycle.ts";
 import { createRequire } from "node:module";
 import { createMiningFleetRuntime, type FleetSetup } from "./runtime.ts";
 import { settleFleetMember } from "./settle.ts";
@@ -264,6 +265,8 @@ async function cycleFixture(
 ) {
   let clockShort = shortCycle,
     noIceYield = false,
+    delayedIceCredit = false,
+    activationRefusal: unknown,
     q = 0,
     cached = 0,
     staleHold = false,
@@ -599,13 +602,14 @@ async function cycleFixture(
           if (service === "dogmaIM" && method === "ItemGetInfo") {
             if (cycle && reads++ > 0) {
               cycle = false;
-              if (!noIceYield) q = iceMode ? q + 1 : 100;
+              if (delayedIceCredit) remainingQuantity = 0;
+              if (!noIceYield && !delayedIceCredit) q = iceMode ? q + 1 : 100;
             }
             return module(_args[0]);
           }
           if (service === "invbroker" && method === "List")
             return list(
-              ...(kwargs.flag === 134 && cached
+              ...(kwargs.flag === 134 && (gatewayInventory ? q : cached)
                 ? [
                     {
                       type: "packedrow",
@@ -615,7 +619,7 @@ async function cycleFixture(
                         ownerID: 1,
                         locationID: 11,
                         flagID: 134,
-                        quantity: cached,
+                        quantity: gatewayInventory ? q : cached,
                         categoryID: 25,
                       },
                     },
@@ -628,7 +632,7 @@ async function cycleFixture(
           if (service === "invCache") {
             if (gatewayInventory)
               throw Object.assign(
-                Error("invCache.InvalidateLocationCache is not on the web-call allowlist."),
+                Error("Client-local service is unavailable on this transport"),
                 { code: "CALL_NOT_ALLOWED", status: 403 },
               );
             cached = q;
@@ -654,6 +658,7 @@ async function cycleFixture(
           }
           if (method === "Activate") {
             activations++;
+            if (activationRefusal) throw activationRefusal;
             if (loseAck) throw Error("activation acknowledgement lost");
             reads = 0;
             cycle = true;
@@ -696,7 +701,12 @@ async function cycleFixture(
               commandSupport: logistics.support,
             }
           : {}),
-        wait: async () => {},
+        wait: async (ms) => {
+          if (ms === 300 && delayedIceCredit && !cycle) {
+            q++;
+            delayedIceCredit = false;
+          }
+        },
         now: () => Date.now() + clockOffset,
         authority: () => ({
           state: "ACTIVE",
@@ -748,6 +758,12 @@ async function cycleFixture(
     },
     loseIceRace: () => {
       noIceYield = true;
+    },
+    delayIceCredit: () => {
+      delayedIceCredit = true;
+    },
+    refuseActivation: (error: unknown) => {
+      activationRefusal = error;
     },
     winIceRace: () => {
       noIceYield = false;
@@ -958,7 +974,7 @@ test("ICE settles an exhausted target without cargo gain and mines another chunk
   assert.equal(x.last().lastCycle.gain, 0);
   assert.deepEqual(x.last().retired, [777]);
   assert.equal(x.activations(), 1);
-  assert.equal(await x.controller.tick(iceTarget, iceClaim), "depleted");
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "blocked");
   x.replaceTarget(778);
   x.showTarget();
   x.winIceRace();
@@ -979,6 +995,26 @@ test("ICE Stop waits for depletion evidence and settles the same zero-gain cycle
   await x.controller.stop();
   assert.equal(x.last().pending, null);
   assert.equal(x.last().lastCycle.gain, 0);
+  assert.equal(x.activations(), 1);
+});
+test("ICE settles the last unit as a yield when the first fresh hold read arrives before the credit", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.delayIceCredit();
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "yield");
+  assert.equal(x.last().lastCycle.gain, 1);
+  assert.deepEqual(x.last().retired, []);
+  assert.equal(x.activations(), 1);
+});
+test("ICE settles a definitive disappeared-target activation refusal without inventing a cycle", async () => {
+  const x = await cycleFixture(false, false, true, true);
+  x.refuseActivation(Object.assign(Error("The last chunk disappeared before activation"), {
+    code: "CALL_REFUSED", status: 409, refusal: { key: "DeniedActivateTargetNotPresent" },
+  }));
+  assert.equal(await x.controller.tick(iceTarget, iceClaim), "blocked");
+  assert.equal(x.last().pending, null);
+  assert.equal(x.last().lastRefusal.refusal.key, "DeniedActivateTargetNotPresent");
+  assert.equal(x.last().lastCycle, undefined);
+  await x.controller.stop();
   assert.equal(x.activations(), 1);
 });
 test("ICE uses server-backed hold readings when the Gateway has no local inventory cache", async () => {
@@ -1065,6 +1101,13 @@ test("ICE timing refuses short, active, wrong-owner, wrong-target, zero-gain and
   assert.ok(iceCycleTiming(active, after, 777, 1));
   assert.equal(iceCycleTiming(active, after, 777, 0, true)?.gain, 0);
   assert.equal(iceCycleTiming(active, after, 777, -1, true), null);
+  await assert.rejects(
+    readIceCycleSettlement(active, active, 777, 0,
+      async () => assert.fail("Hold read before original effect ends"),
+      async () => assert.fail("Depletion read before original effect ends"),
+    ),
+    /Waiting for the original Ice Harvester effect/,
+  );
   for (const [a, b, target, gain] of [
     [active, { ...after, ownerID: 2 }, 777, 1],
     [active, { ...after, activeTargets: active.activeTargets }, 777, 1],

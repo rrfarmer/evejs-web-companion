@@ -25,7 +25,9 @@ import { HAULER_OWN_DEPOSIT_PREFIX, createNativeHauler } from "./nativeHauler.ts
 import { createRawMembers } from "./memberLoops.ts";
 import { fleetHaulDocumentKey, type FleetSetup } from "./runtime.ts";
 import { settleFleetMember } from "./settle.ts";
-import { iceCycleTiming, observedOreCycleSettled } from "./miningCycle.ts";
+import { observedOreCycleSettled } from "./miningCycle.ts";
+import { iceHoldFlags, iceQuantity, readIceCycleSettlement, readIceHolds } from "./iceCycle.ts";
+import { createSiteDiscovery, missingGeneratedIceSite } from "./siteDiscovery.ts";
 import { validSavedSiteClassification } from "./siteSelection.ts";
 import { targetKey } from "./targetBoard.ts";
 import { decodeModuleObservation } from "../shared/moduleObservation.ts";
@@ -1301,26 +1303,6 @@ export function createFleetFinishRun(deps: FleetFinishDependencies): BackendRun 
             },
           );
           current();
-          const rows = await (deps.readHolds ?? readNativeShipHolds)(
-            session,
-            current,
-            member.characterID,
-            member.shipID,
-          );
-          current();
-          if (
-            rows.some(
-              (r) =>
-                r.ownerID !== member.characterID ||
-                r.locationID !== member.shipID ||
-                ![5, 134, 181, 182].includes(r.flagID) ||
-                !positive(r.itemID) ||
-                !positive(r.typeID) ||
-                !Number.isSafeInteger(r.quantity) ||
-                r.quantity < 0,
-            )
-          )
-            throw Error("Pending mining hold identity is uncertain.");
           const resourceFacts = await (
             deps.rawFacts ??
             ((r: PluginRunContext, c: () => void, ids: readonly number[]) =>
@@ -1334,18 +1316,48 @@ export function createFleetFinishRun(deps: FleetFinishDependencies): BackendRun 
             fact.freightKind !== "RAW" ||
             fact.resourceFamily !== family ||
             !Number.isFinite(fact.unitVolumeM3) ||
-            fact.unitVolumeM3 <= 0 ||
-            rows.some(
-              (r) => r.typeID === d.oreTypeID && r.categoryID !== null && r.categoryID !== 25,
-            )
+            fact.unitVolumeM3 <= 0
           )
             throw Error("Pending mining yield type does not match the native resource family.");
-          const after = rows
-              .filter((r) => r.typeID === d.oreTypeID)
-              .reduce((n, r) => n + r.quantity, 0),
+          const heldSession = session;
+          const readQuantity = async () => {
+            const flags: readonly number[] | undefined = family === "ice" ? iceHoldFlags : undefined;
+            const read = deps.readHolds ?? (family === "ice" ? readIceHolds : readNativeShipHolds);
+            const rows = await read(heldSession, current, member.characterID, member.shipID, flags);
+            current();
+            if (rows.some((r) =>
+              r.ownerID !== member.characterID ||
+              r.locationID !== member.shipID ||
+              !(flags ?? [5, 134, 181, 182]).includes(r.flagID) ||
+              !positive(r.itemID) ||
+              !positive(r.typeID) ||
+              !Number.isSafeInteger(r.quantity) ||
+              r.quantity < 0
+            )) throw Error("Pending mining hold identity is uncertain.");
+            if (rows.some(
+              (r) => r.typeID === d.oreTypeID && r.categoryID !== null && r.categoryID !== 25,
+            )) throw Error("Pending mining yield type does not match the native resource family.");
+            return family === "ice"
+              ? iceQuantity(rows, d.oreTypeID)
+              : rows.filter((r) => r.typeID === d.oreTypeID).reduce((n, r) => n + r.quantity, 0);
+          };
+          const ice = family === "ice" ? await readIceCycleSettlement(
+            active as any, observed, d.targetID, d.before, readQuantity,
+            async () => {
+              const site = setup.site!;
+              if (deps.board.read(claim.key)?.depletion) return;
+              if (flight.solarSystemID !== site.target.systemID)
+                throw Error("The original ice target cannot be checked from this delivery system.");
+              const sites = await createSiteDiscovery(operational, heldSession, {
+                shipID: member.shipID, systemID: setup.systemID, current,
+              }).read(site.scannerKey);
+              if (!missingGeneratedIceSite(site, sites))
+                throw Error("The original ice target is not confirmed depleted.");
+            },
+          ) : null;
+          const timing = ice?.timing,
+            after = family === "ice" ? (ice?.afterQuantity ?? d.before) : await readQuantity(),
             gain = after - d.before;
-          const timing =
-            family === "ice" ? iceCycleTiming(active as any, observed, d.targetID, gain) : null;
           if (
             family === "ice"
               ? !timing

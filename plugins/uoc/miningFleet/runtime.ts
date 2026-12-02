@@ -118,6 +118,7 @@ import {
 } from "./fleetAssembly.ts";
 import {
   fleetReadFailed,
+  FleetIceSiteDepleted,
   FleetObservationUnavailable,
   FleetShipChanged,
   FleetStopBeforeDispatch,
@@ -2523,7 +2524,42 @@ function makeGroup(
   async function beltDepleted(entry: Entry, claim: Claim) {
     if (stopping || relocating) return;
     if (target?.kind === "ICE") {
-      report(entry, "Ice site depleted", "No ice targets remain at the assigned site.", "paused");
+      const current = op.snapshot().claim;
+      if (!current || current.key !== claim.key || current.generation !== claim.generation)
+        return;
+      const row = board.read(claim.key);
+      if (!row?.depletion && !board.noteDepletion(claim, {
+        source: "checked-depleted-ice-site",
+        key: claim.key,
+        observedAt: Date.now(),
+      })) return;
+      if (selectingNext || Date.now() < nextBeltReadAt) return;
+      if (setup.siteSearch?.family !== "ICE") {
+        requestStop();
+        report(entry, "Ice site depleted", "The selected ice anomaly is exhausted. Finishing the operation.", "paused");
+        return;
+      }
+      selectingNext = true;
+      const scope = {
+        operationID: setup.operationID,
+        operationRunID: setup.operationRunID,
+        claimKey: claim.key,
+        claimGeneration: claim.generation,
+      };
+      try {
+        const next = await prepareRelocation(scope);
+        if (stopping || relocating) return;
+        if (next && requestRelocation({ ...scope, next })) return;
+        if (next) throw Error("The replacement claim could not be prepared.");
+        requestStop();
+        report(entry, "Ice site depleted", "No eligible ice anomaly remains. Finishing the operation.", "paused");
+      } catch (error) {
+        if (!stopping && !relocating)
+          report(entry, "Ice site depleted", "Rechecking replacement sites: " + message(error), "paused");
+      } finally {
+        selectingNext = false;
+        nextBeltReadAt = Date.now() + 10000;
+      }
       return;
     }
     if (target?.kind !== "BELT" || !effectiveSetup.beltID) return;
@@ -3837,7 +3873,12 @@ function makeGroup(
     e.timing?.beginPass();
     const runWork = async () => {
       if (stopping && !e.emergency && !startupBlocked(e) && (await parkStopCapsule(e))) return;
-      await work();
+      try {
+        await work();
+      } catch (error) {
+        if (!(error instanceof FleetIceSiteDepleted)) throw error;
+        if (e.active && !stopping && !relocating) await beltDepleted(e, error.claim);
+      }
     };
     e.work = runWork()
       .then(() => {
@@ -4566,6 +4607,13 @@ function makeGroup(
           (e.member.role === "COMMAND" && setup.supportPolicy?.selfMining && e.commandMineTurn))
       )
         launch(e, async () => {
+          if (target?.kind === "ICE") {
+            const claim = op.assignment(e.member.characterID)?.claim;
+            if (claim && board.read(claim.key)?.depletion) {
+              await beltDepleted(e, claim);
+              return;
+            }
+          }
           if (e.startupManaged) {
             await initializeSelectedTarget(e);
             if (stopping || relocating || !admitted(e)) return;

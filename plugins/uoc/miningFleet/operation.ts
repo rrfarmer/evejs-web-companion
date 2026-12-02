@@ -2044,13 +2044,14 @@ export function createOperation(
       const old = board.read(r.oldClaim.key);
       if (
         old &&
+        !(old.target.kind === "ICE" && old.state === "DEPLETED") &&
         (!old.claim ||
           old.claim.operationID !== state.operationID ||
           old.claim.runID !== state.runID ||
           old.claim.generation !== r.oldClaim.generation)
       )
         return false;
-      commit({ ...state, claim: old ? r.oldClaim : null, relocation: undefined });
+      commit({ ...state, claim: old?.claim ? r.oldClaim : null, relocation: undefined });
       return true;
     }
     return false;
@@ -2165,14 +2166,17 @@ export function createOperation(
       const old = board.read(r.oldClaim.key);
       if (
         old &&
+        !(old.target.kind === "ICE" && old.state === "DEPLETED") &&
         (!old.claim ||
           old.claim.operationID !== state.operationID ||
           old.claim.runID !== state.runID ||
           old.claim.generation !== r.oldClaim.generation ||
-          !board.releaseDrained(r.oldClaim, {
-            allMembersSettledInPlace: true,
-            freightSettled: true,
-          }))
+          !(old.target.kind === "ICE" && old.depletion
+            ? board.finish(r.oldClaim, undefined, true)
+            : board.releaseDrained(r.oldClaim, {
+                allMembersSettledInPlace: true,
+                freightSettled: true,
+              })))
       )
         return false;
       commit({ ...state, claim: null, relocation: { ...r, phase: "RESERVING" } });

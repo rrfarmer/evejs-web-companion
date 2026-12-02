@@ -1397,6 +1397,37 @@ test("relocation drains old custody and physically settled roster before reservi
   assert.ok(createOperation(store, board, def, now));
 });
 
+test("ICE relocation retains exact old site depletion while activating a distinct native instance", () => {
+  const now = () => 1000;
+  const board = createTargetBoard(memory(), now);
+  const op = createOperation(memoryOperationStore(), board, def, now);
+  const site: Target = {
+    kind: "ICE", systemID: 300, name: "ICE-243", siteID: 5100003000000,
+    instanceID: 9, position: { x: 1000000, y: 0, z: 0 },
+  };
+  const old = op.reserve(1, site)!;
+  assert.ok(old && op.activate(1));
+  assert.ok(board.noteDepletion(old, {
+    source: "checked-depleted-ice-site", key: old.key, observedAt: now(),
+  }));
+  const next = { ...site, name: "ICE-244", siteID: site.siteID + 100, instanceID: 10 };
+  assert.ok(op.prepareRelocation(1, old, next));
+  assert.ok(op.drainRelocation());
+  for (const m of crew)
+    assert.ok(op.settleMember(m.characterID, {
+      source: "native-settlement", runID: "run", shipID: m.shipID,
+      modulesInactive: true, dronesSafe: true, observedAt: now(),
+    }));
+  assert.ok(op.relocateAfterSettlement(crew.map((m) => ({
+    source: "native-flight" as const, characterID: m.characterID, shipID: m.shipID,
+    systemID: 300, inSpace: true, docked: false, observedAt: now(),
+  }))));
+  assert.equal(board.read(old.key)?.state, "DEPLETED");
+  assert.equal(board.read(old.key)?.claim, null);
+  assert.ok(op.activate(1));
+  assert.equal(op.assignment(1)?.claim?.key, targetKey(next));
+});
+
 for (const depleted of [false, true])
   test(`emergency dock survives ${depleted ? "depleted-belt rotation" : "site relocation"} and reloading the record`, () => {
     const now = () => 1000,

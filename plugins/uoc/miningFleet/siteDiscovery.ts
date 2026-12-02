@@ -162,6 +162,28 @@ export function selectNativeSite(
   if (hits.length !== 1) throw Error("Selected exact mining site is missing or ambiguous.");
   return structuredClone(hits[0]!);
 }
+function generatedIceSite(site: NativeSite) {
+  // Generated ice is anchored 120 km from an ordinary belt. Its child IDs encode that anchor.
+  const offset = site.scannerKey - 5_100_000_000_000 - site.target.systemID * 10_000;
+  return site.target.kind === "ICE" &&
+    site.target.siteID === site.scannerKey &&
+    site.target.instanceID === site.instanceID &&
+    site.archetypeID === 28 &&
+    site.siteFamily === "ICE" &&
+    typeof site.sourceDungeonID === "number" &&
+    site.sourceDungeonID > 0 &&
+    validSavedSiteClassification(site) &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    offset < 10_000 &&
+    offset % 100 === 0;
+}
+
+/** EveJS withdraws a generated ice anomaly from the system scan when its last member depletes. */
+export function missingGeneratedIceSite(site: NativeSite, sites: readonly NativeSite[]) {
+  return generatedIceSite(site) && !sites.some((s) => s.scannerKey === site.scannerKey);
+}
+
 /** Conservative site-grid association: no neighboring mining site or belt may overlap this grid. */
 export function claimedSiteRocks(
   space: ReturnType<typeof decodeSpaceSnapshot>,
@@ -171,10 +193,7 @@ export function claimedSiteRocks(
   characterID: number,
   allowEmptyIceSite = false,
 ) {
-  const missingIceSite =
-    allowEmptyIceSite &&
-    site.target.kind === "ICE" &&
-    !sites.some((s) => s.scannerKey === site.scannerKey);
+  const missingIceSite = allowEmptyIceSite && missingGeneratedIceSite(site, sites);
   if (!missingIceSite) {
     const fresh = selectNativeSite(sites, site.target.kind, site.scannerKey);
     if (
@@ -200,20 +219,7 @@ export function claimedSiteRocks(
     d(space.ship.position, p) >= 150000
   )
     throw Error("Exact site grid is unavailable.");
-  // Generated ice is anchored 120 km from an ordinary belt. Its stable public
-  // child IDs encode the exact generated anchor; ordinary belt rocks do not.
-  const generatedOffset = site.scannerKey - 5_100_000_000_000 - site.target.systemID * 10_000;
-  const generatedIce =
-    site.target.kind === "ICE" &&
-    site.archetypeID === 28 &&
-    site.siteFamily === "ICE" &&
-    typeof site.sourceDungeonID === "number" &&
-    site.sourceDungeonID > 0 &&
-    validSavedSiteClassification(site) &&
-    Number.isSafeInteger(generatedOffset) &&
-    generatedOffset >= 0 &&
-    generatedOffset < 10_000 &&
-    generatedOffset % 100 === 0;
+  const generatedIce = generatedIceSite(site);
   if (
     sites.some((s) => s.scannerKey !== site.scannerKey && d(s.target.position, p) < 300000) ||
     (!generatedIce &&
@@ -232,7 +238,7 @@ export function claimedSiteRocks(
       (!generatedIce || (e.itemID > site.scannerKey && e.itemID < site.scannerKey + 100)),
   );
   // The scanner can remove a depleted ice site before the last miners observe their cycle end.
-  if (missingIceSite && (!generatedIce || rocks.some((r) => r.remainingQuantity !== 0)))
+  if (missingIceSite && rocks.some((r) => r.remainingQuantity !== 0))
     throw Error("Missing ice site does not match an empty native grid.");
   return rocks;
 }
@@ -259,7 +265,7 @@ export function createSiteDiscovery(
     return s;
   };
   return {
-    async read() {
+    async read(checkIceScannerKey?: number) {
       const before = await flight();
       config.current();
       const raw = await session.flow.flying.bridgeAsk("scanMgr", "GetFullState", []);
@@ -274,7 +280,12 @@ export function createSiteDiscovery(
         before.structureID !== after.structureID
       )
         throw Error("Scanner scope changed during observation.");
-      return decodeNativeSites(raw, config.systemID, now());
+      const sites = decodeNativeSites(raw, config.systemID, now());
+      if (checkIceScannerKey !== undefined &&
+        !sites.some((s) => s.scannerKey === checkIceScannerKey) &&
+        [...dict((raw as unknown[])[0]).keys()].some((key) => integer(key) === checkIceScannerKey))
+        throw Error("The original ice scanner key now has a different classification.");
+      return sites;
     },
   };
 }

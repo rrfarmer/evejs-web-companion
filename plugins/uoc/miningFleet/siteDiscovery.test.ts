@@ -106,6 +106,28 @@ test("held scanner read checks exact pilot and flight scope around GetFullState"
   assert.equal((await scan.read())[0]?.instanceID, 5678);
   assert.equal(calls, 1);
 });
+test("a non-mining row at the original ICE scanner key is not proof of disappearance", async () => {
+  const session: any = {
+    store: { station: { get: () => ({ online: { characterID: 1 } }) } },
+    flow: {
+      requestOptions: () => ({}),
+      flying: { bridgeAsk: async () => [dict([[1234, kv([["archetypeID", 24]])]]), dict(), dict(), dict()] },
+    },
+  };
+  const scanner = createSiteDiscovery(
+    {
+      characterID: 1,
+      baseUrl: "http://bff",
+      fetch: async () => Response.json({
+        ok: true, flight: { shipID: 11, solarSystemID: 300, docked: true, stationID: 600 },
+      }),
+    },
+    session,
+    { shipID: 11, systemID: 300, current() {} },
+  );
+  assert.deepEqual(await scanner.read(), []);
+  await assert.rejects(scanner.read(1234), /different classification/);
+});
 
 test("valid unrelated unclassified or unsupported anomalies do not block a valid mining site", () => {
   const scan = [
