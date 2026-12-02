@@ -47,7 +47,7 @@ it is skipped, the same line says why.
 
 ```bash
 gridcheck web setup                                                   # once: Playwright, in _local/gridcheck/companion/
-gridcheck web use <web client checkout> --reference <tree with _local/sde>
+gridcheck web use <web client checkout> --reference <tree with _local/sde> [--client <EVE client install>]
 gridcheck run pi-haul
 ```
 
@@ -55,6 +55,17 @@ gridcheck run pi-haul
 plugin is linked from: to test a branch, name its worktree. `--reference` names the tree whose
 `_local/gameStore/data` and `_local/sde` the web client reads its static data from. It is this tree
 when this tree has them.
+
+The web client logs pilots in as the client build its install says it is, and without one it says it
+is the build of the SDE it ships with, which may not be the one this tree's server speaks. The server
+refuses that login ("Incompatible release"). So `web up` mounts an EVE client install read-only at
+`/srv/eve-client` and sets `EVEJS_CLIENT_ROOT` to it, with `EVEJS_NATIVE_CLIENT=off`: the container
+reads the install's build and files, and never runs it. The install is the one this tree's `Play.bat`
+names (`EVEJS_CLIENT_PATH` in `tools/ClientSETUP/scripts/EvEJSConfig.bat`), or `--client`, which names
+an install or a folder holding installs (`D:/` holding `EVE Online - 3396210`, say), and is
+remembered. Its build, from `tq/start.ini`, must be the `clientBuild` in the server's
+`src/network/protocolProfile.js`; `web use` and `web up` refuse any other, and say which build they
+need.
 
 `gridcheck run` lists the plugin's scenarios with the rest. The report is in the run's folder under
 `_local/gridcheck/runs/`, and the commit under test is in it.
@@ -230,6 +241,8 @@ On `ship-provision`:
 | --- | --- |
 | `ship-provision` | Ready Fit's Provision Ship from the personal hangar: the plan is reviewed and confirmed, and the page assembles the Bestower, boards it, fits all seven modules one by one and shows the fresh final review as COMPLETE. |
 | `ship-provision-corp` | The same from division 1 of the corporation's office: the packaged hull is withdrawn into the personal hangar first, then assembled, boarded and fitted from the corporation's stock. |
+| `uoc-training-hull-search` | Pilot Training's hull-only search for Bestower, whose market matches mix the ship with its blueprint, lists the ship and says nothing about the catalogue being unavailable. |
+| `uoc-training-skill-review-confirm` | Pilot Training with Salvaging removed: the skill to level 2 is reviewed (book, price, queue additions) and confirmed in a second step, and the page says the native queue was verified with both levels queued. |
 
 They live in `tools/gridcheck-plugin/scenarios/`. To check a feature of your own, add a scenario there
 with the feature, or write one in the tree's `tools/gridcheck-scenarios/`, or pass a path.
