@@ -119,7 +119,7 @@ def measure():
             t0 = blue.os.GetWallclockTime()
             old = None
             stayed = False
-            for _ in xrange(80):
+            for _ in xrange(60):
                 b = views.GetView('hangar').shipBehaviour
                 if old is None:
                     pd = b.playerDock
@@ -145,6 +145,30 @@ def measure():
                             out['IsWarping'] = [vec(v.value) for v in c.variables if str(v.name) == 'IsWarping']
                         return out
                     entry['newStd'] = safe(lambda: std(nship))
+                    def anim(ship):
+                        au = getattr(ship, 'animationUpdater', None)
+                        if au is None:
+                            return None
+                        res = getattr(au, 'grannyRes', None)
+                        out = dict(type=type(au).__name__, enabled=safe(lambda: bool(au.animationEnabled)), res=type(res).__name__ if res is not None else None)
+                        if res is not None:
+                            for k in ('isGood', 'isLoading', 'isPrepared', 'isPurged', 'loaded'):
+                                if hasattr(res, k):
+                                    out[k] = safe(lambda: bool(getattr(res, k)))
+                        out['names'] = safe(lambda: len(au.GetAnimationNames()))
+                        return out
+                    entry['newAnim'] = safe(lambda: anim(nship))
+                    entry['newDisplay'] = safe(lambda: bool(nship.display))
+                    def geo(ship):
+                        g = getattr(getattr(ship, 'mesh', None), 'geometry', None)
+                        if g is None:
+                            return None
+                        out = dict(meshes=safe(lambda: g.meshCount), anims=safe(lambda: g.animationCount))
+                        for k in ('isGood', 'isLoading', 'isPrepared', 'isPurged'):
+                            if hasattr(g, k):
+                                out[k] = safe(lambda: bool(getattr(g, k)))
+                        return out
+                    entry['newGeo'] = safe(lambda: geo(nship))
                     entry['newDocking'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if str(m.name) in ('docking', 'dockingDock')]) if nme is not None else None
                     entry['newMat'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if nme is not None else None
                 if old is not None:
