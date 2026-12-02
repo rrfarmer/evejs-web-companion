@@ -31,12 +31,30 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   const me = $derived($station.online?.characterID ?? null);
+  // svelte-ignore state_referenced_locally
+  const flight = store.flight;
+  // The container's settingsID is the view (infoPanelSvc.OnViewStateChanged -> ReconstructAllPanels(settingsID=newView);
+  // viewStateConst.ViewState): docked in a station 'hangar', in an Upwell structure 'structure', in space 'inflight'. Each
+  // keeps its own order and modes (InfoPanelModes_<settingsID>); none of the three has a default other than normal
+  // (PANEL_DEFAULT_MODE_BY_SETTINGSID lists only the ship tree, planet, new system map, skill plan, paint tool and SKINR).
+  const view = $derived.by(() => {
+    const online = $station.online, docked = $flight.status?.docked ?? (online?.stationID != null || online?.structureID != null);
+    if (!docked) return "inflight";
+    return online?.structureID != null ? "structure" : "hangar";
+  });
+  /** A per-view key; the page's keys before 14524 had no view and are read as the station hangar's. */
+  const viewKey = (name: string): string | null => (me ? `evejs.play.${me}.${view}.${name}` : null);
+  function readKept(name: string): string | null {
+    const k = viewKey(name);
+    if (!k) return null;
+    try { return localStorage.getItem(k) ?? (view === "hangar" ? localStorage.getItem(`evejs.play.${me}.${name}`) : null); } catch { return null; }
+  }
   // Each remaining panel's mode by its panelTypeID. 24.02 removed the career panel (23).
-  const modeKey = (panel: number) => (me ? `evejs.play.${me}.infoPanelMode.${panel}` : null);
+  const modeKey = (panel: number) => viewKey(`infoPanelMode.${panel}`);
   let modes = $state<Record<number, boolean>>({}), count = $state(0);
   $effect(() => {
     const read: Record<number, boolean> = {};
-    for (const panel of [1, 2, 4, 5, 24, 25, 30]) { const k = modeKey(panel); try { read[panel] = k ? localStorage.getItem(k) === "compact" : false; } catch { read[panel] = false; } }
+    for (const panel of [1, 2, 4, 5, 24, 25, 30]) read[panel] = readKept(`infoPanelMode.${panel}`) === "compact";
     modes = read;
   });
   function toggleMode(panel: number): void {
@@ -73,11 +91,11 @@
   // whose order sorts the container's classes - SortPanelClasses; a panel without one is appended as it is built,
   // get_panel_mode): kept per pilot as the list of panel IDs. A bar button dragged onto the bar moves its panel
   // (OnButtonDragEnd / MovePanelInFrontOf, read natively by docked-infopanel-order.py, 14523).
-  const orderKey = $derived(me ? `evejs.play.${me}.infoPanelOrder` : null);
+  const orderKey = $derived(viewKey("infoPanelOrder"));
   let saved = $state<number[]>([]);
   $effect(() => {
     let read: number[] = [];
-    try { const raw = orderKey ? JSON.parse(localStorage.getItem(orderKey) ?? "[]") : []; if (Array.isArray(raw)) read = raw.filter((x) => typeof x === "number"); } catch { /* none kept */ }
+    try { const raw = JSON.parse(readKept("infoPanelOrder") ?? "[]"); if (Array.isArray(raw)) read = raw.filter((x) => typeof x === "number"); } catch { /* none kept */ }
     saved = read;
   });
   function saveOrder(list: number[]): void {
@@ -130,11 +148,11 @@
     list.splice(at, 0, id);
     saveOrder(list);
   }
-  const hiddenKey = (panel: number) => (me ? `evejs.play.${me}.infoPanelHidden.${panel}` : null);
+  const hiddenKey = (panel: number) => viewKey(`infoPanelHidden.${panel}`);
   let hidden = $state<Record<number, boolean>>({});
   $effect(() => {
     const read: Record<number, boolean> = {};
-    for (const id of [14, 1, 2, 4, 5, 24, 25, 30]) { const k = hiddenKey(id); try { read[id] = k ? localStorage.getItem(k) === "1" : false; } catch { read[id] = false; } }
+    for (const id of [14, 1, 2, 4, 5, 24, 25, 30]) read[id] = readKept(`infoPanelHidden.${id}`) === "1";
     hidden = read;
   });
   function toggleHidden(panel: number): void {
