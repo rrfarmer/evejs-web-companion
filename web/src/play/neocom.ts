@@ -244,6 +244,10 @@ function blinkSettings(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(BLINK_KEY) ?? "{}") as Record<string, boolean>; } catch { return {}; }
 }
 export function isBlinkEnabled(id: string): boolean { return blinkSettings()[id] !== false; }
+/** neocomUtil.IsBlinkingEnabled: the Neocom's own switch for all its buttons (Disable all button blinking). */
+const BLINK_ALL_KEY = "evejs.play.neoblinkAll";
+function isAllBlinkEnabled(): boolean { try { return localStorage.getItem(BLINK_ALL_KEY) !== "off"; } catch { return true; } }
+function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
 }
@@ -361,7 +365,7 @@ export class Neocom {
     // _IsAnyChildBlinking; ProcessNeocomBlinkPulse -> BlinkOnce)
     if (!this.buttons.has(id) && !EVE_MENU.some((g) => g.items.some((i) => i.id === id))) return;
     // SetBlinkingOn: nothing while the button's blinking is switched off (Disable Button Blink)
-    if (!isBlinkEnabled(id)) return;
+    if (!isBlinkEnabled(id) || !isAllBlinkEnabled()) return;
     const was = this.blinks.get(id);
     if (was && was.left > 0) return;
     this.blinks.set(id, { left: 3, newUntil: Date.now() + 8000, hint: hint || was?.hint || "" });
@@ -606,6 +610,50 @@ export class Neocom {
       if (kind !== "footer") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
       return entries;
     };
+    // The Neocom bar's buttons (BaseNeocomButton.GetMenu: the button data's menu - Unpin From Neocom for a removable
+    // button, its blink switch - then Icon Color where colourable). Natively (native-eve-menu-14558b): a window button
+    // Unpin From Neocom, Disable Button Blink, Icon Color (the Agency's with a divider before Icon Color, EVE Help's without
+    // it); the character sheet Disable Button Blink; the skills and the login rewards Disable Button Blink, Icon Color; the
+    // chat Open Channels, Icon Color (the page's chat button keeps its own panel). GM: Blink! (ROLE_PROGRAMMER) is left out.
+    const buttonEntries = (id: string): (ContextEntry | null)[] => {
+      const entries: (ContextEntry | null)[] = [];
+      if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards") entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", disabled: notYet });
+      const on = isBlinkEnabled(id);
+      entries.push({ label: on ? "Disable Button Blink" : "Enable Button Blink", path: on ? "UI/Neocom/ConfigBlinkOff" : "UI/Neocom/ConfigBlinkOn", run: () => {
+        setBlinkEnabled(id, !on);
+        if (on && this.blinks.delete(id)) this.paintIndicators();
+      } });
+      if (id === "agency") entries.push(null);
+      if (id !== "charactersheet" && id !== "help") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
+      return entries;
+    };
+    const wireButtonMenu = (button: HTMLElement, id: string) => {
+      button.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        neocomTipOff();
+        rowMenu.open(event.clientX, event.clientY, buttonEntries(id));
+      });
+    };
+    // ButtonEveMenu.GetMenu = neocomSvc.GetMenu: Lock Neocom, Disable Light Background, Create group, Turn Autohide On, Align
+    // Right, Disable all button blinking, Reset buttons (and, for ROLEMASK_ELEVATEDPLAYER, Reload / Toggle Insider - left out)
+    const eveButtonEntries = (): (ContextEntry | null)[] => {
+      const all = isAllBlinkEnabled();
+      return [
+        { label: "Lock Neocom", path: "UI/Neocom/LockNeocom", disabled: notYet },
+        { label: "Disable Light Background", path: "/Carbon/UI/Controls/Window/DisableLightBackground", disabled: notYet },
+        null,
+        { label: "Create group", path: "UI/Neocom/CreateNewGroup", disabled: notYet },
+        null,
+        { label: "Turn Autohide On", path: "UI/Neocom/AutohideOn", disabled: notYet },
+        { label: "Align Right", path: "UI/Neocom/AlignRight", disabled: notYet },
+        { label: all ? "Disable all button blinking" : "Enable all button blinking", path: all ? "UI/Neocom/ConfigAllBlinkOff" : "UI/Neocom/ConfigAllBlinkOn", run: () => {
+          setAllBlinkEnabled(!all);
+          if (all && this.blinks.size) { this.blinks.clear(); this.paintIndicators(); }
+        } },
+        { label: "Reset buttons", path: "UI/Neocom/ResetButtons", disabled: notYet },
+      ];
+    };
     const wireRowMenu = (row: HTMLElement, kind: "group" | "command" | "footer", id: string | null) => {
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
@@ -772,6 +820,12 @@ export class Neocom {
     };
     document.body.appendChild(chatPanel);
     this.menuParts = [menu, sub, chatPanel];
+    this.root.querySelector(".eve")!.addEventListener("contextmenu", (e) => {
+      const event = e as MouseEvent;
+      event.preventDefault();
+      event.stopPropagation();
+      rowMenu.open(event.clientX, event.clientY, eveButtonEntries());
+    });
     this.root.querySelector(".eve")!.addEventListener("click", (e) => {
       closeChat();
       e.stopPropagation(); menu.hidden = !menu.hidden; sub.hidden = true;
@@ -806,6 +860,7 @@ export class Neocom {
     sheet.addEventListener("click", () => { neocomTipOff(); open("charactersheet"); });
     sheet.addEventListener("mouseenter", () => neocomTipOn(sheet, "charactersheet"));
     sheet.addEventListener("mouseleave", neocomTipOff);
+    wireButtonMenu(sheet, "charactersheet");
     list.appendChild(sheet);
     // ButtonSkills: under the portrait (the live client, gridcheck g265: skillsBtn at 96, 48 x 48, OpenSkillsWindow)
     const skills = this.skills;
@@ -855,6 +910,7 @@ export class Neocom {
         ? [{ text: "You have no skills in training!", color: "rgb(243, 144, 88)" }, "Click to find Skill Plans or Skills to train"] : [], "left", true);
     };
     skills.addEventListener("mouseleave", neocomTipOff);
+    wireButtonMenu(skills, "skills");
     list.appendChild(skills);
     for (const b of NEOCOM_DEFAULT) {
       if (b.id === "jobboard" && !boardAvailable) continue;
@@ -866,7 +922,7 @@ export class Neocom {
       el.append(this.indicator(b.id));
       this.buttons.set(b.id, el);
       if (b.id === "chat") wireChatTrigger(el);
-      else el.addEventListener("click", () => { neocomTipOff(); open(b.id); });
+      else { wireButtonMenu(el, b.id); el.addEventListener("click", () => { neocomTipOff(); open(b.id); }); }
       el.addEventListener("mouseenter", () => {
         const bl = this.blinks.get(b.id);
         // GetBlinkHint: the blink hint, then the unseen items' hint under it
@@ -947,6 +1003,7 @@ export class Neocom {
     rewards.innerHTML = `<img src="${icon("gift")}" alt="">`;
     rewards.append(this.indicator("loginRewards"));
     this.buttons.set("loginRewards", rewards);
+    wireButtonMenu(rewards, "loginRewards");
     rewards.addEventListener("click", () => { neocomTipOff(); open("loginRewards"); });
     // ButtonReward.LoadTooltipPanel replaces the base one: its label and description only, no blink / unseen hint
     rewards.addEventListener("mouseenter", () => neocomTipOn(rewards, "loginRewards"));

@@ -200,6 +200,23 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         r = rows0[idx] if len(rows0) > idx else None
         if r is not None:
             rowMenus['%d %s' % (idx, text(getattr(getattr(r, 'label', None), 'text', None)))] = menu_of(r)
+    barMenus = []
+    def walk_buttons(o, where, depth=0):
+        if depth > 8 or o is None:
+            return
+        for c in list(getattr(o, 'children', None) or []):
+            if hasattr(c, 'GetMenu') and hasattr(c, 'btnData'):
+                barMenus.append(dict(where=where, id=safe(lambda: text(c.btnData.id)), cls=type(c).__name__, label=safe(lambda: text(c.btnData.label)),
+                                     btnType=safe(lambda: c.btnData.btnType), y=safe(lambda: c.GetAbsolute()[1]), menu=menu_of(c)))
+            else:
+                walk_buttons(c, where, depth + 1)
+    nc = getattr(neocom, 'neocomContainer', None)
+    for attr in ('eveMenuBtn', 'charSheetBtn', 'skillPlannerBtn'):
+        b = getattr(nc, attr, None)
+        if b is not None:
+            barMenus.append(dict(where=attr, id=safe(lambda: text(b.btnData.id)), cls=type(b).__name__, y=safe(lambda: b.GetAbsolute()[1]), menu=menu_of(b)))
+    walk_buttons(getattr(nc, 'buttonCont', None), 'buttonCont')
+    walk_buttons(getattr(nc, 'fixedButtonCont', None), 'fixedButtonCont')
     drawn = []
     for e in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         lbl = getattr(e, 'label', None)
@@ -275,6 +292,8 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
+import json
+result = safe(lambda: json.loads(json.dumps(result, default=lambda o: str(o)[:120])))
