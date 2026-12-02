@@ -1,6 +1,6 @@
 <script lang="ts">
   import CenterStatus from "./CenterStatus.svelte";
-  import TrainingEstimate from "./TrainingEstimate.svelte";
+  import TrainingReviewDetails from "./TrainingReviewDetails.svelte";
   import {
     clearTrainingQueue,
     confirmIndependentTraining,
@@ -12,7 +12,6 @@
   } from "../adapters/training.ts";
   import type { FundingPolicy, TrainingSheet } from "../training/types.ts";
   import type { TrainingWallet } from "../training/settings.ts";
-  import { formatTrainingISK } from "../training/estimate.ts";
   let {
     characterID,
     options,
@@ -130,40 +129,7 @@
       <button type="button" disabled={busy || !typeID} onclick={() => void run(inspect)}>Review training</button>
     {:else}
       <h4>{reviewed.target.name} · Level {reviewed.target.level}</h4>
-      {#if reviewed.prerequisites.length}
-        <h5>Prerequisites</h5>
-        <ul>{#each reviewed.prerequisites as skill (skill.typeID)}
-          <li>{skill.name} · Level {skill.level}
-            {#if skill.reviewState === "TRAINED"} · trained
-            {:else if skill.reviewState === "TRAINING"} · training
-            {:else if skill.reviewState === "ALREADY_QUEUED"} · queued
-            {:else} · will train{/if}
-          </li>
-        {/each}</ul>
-      {/if}
-      {#if reviewed.books.length}
-        <h5>Skillbooks to buy and inject</h5>
-        <ul>{#each reviewed.books as book (book.typeID)}
-          <li>{book.name} · {book.priceISK === null ? "Price unavailable" : formatTrainingISK(book.priceISK)}</li>
-        {/each}</ul>
-      {:else}
-        <p>No skillbooks needed.</p>
-      {/if}
-      <TrainingEstimate estimate={reviewed} />
-      {#if reviewed.additions.length}
-        <h5>Queue additions</h5>
-        {#if reviewed.sheet.queue.entries.length}
-          <p>Keep {reviewed.sheet.queue.entries.length} current entries.</p>
-        {/if}
-        <ol start={reviewed.sheet.queue.entries.length + 1}>
-          {#each reviewed.additions as entry}<li>{entry.name} · Level {entry.toLevel}</li>{/each}
-        </ol>
-      {:else}
-        <p>This level is already trained or queued.</p>
-      {/if}
-      {#if reviewed.blockers.length}
-        <ul>{#each reviewed.blockers as blocker}<li>{blocker}</li>{/each}</ul>
-      {/if}
+      <TrainingReviewDetails {reviewed} />
       {#if reviewed.reviewID}
         <button type="button" class="primary" disabled={busy} onclick={() => void run(apply)}>Confirm training</button>
       {/if}

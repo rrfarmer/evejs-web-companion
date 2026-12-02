@@ -1315,6 +1315,47 @@ test("manual Confirm queues a known skill without reading or charging a wallet",
   assert.equal(f.calls.includes("GiveCashFromCorpAccount"), false);
 });
 
+test("a changed corporation plan is refused before funding, purchases or queue mutations", async () => {
+  const sheet: Pick<TrainingSheet, "skills" | "queue"> = {
+    skills: [{ typeID: 20, level: 0 }], queue: { entries: [], active: false, maxEntries: 50 },
+  };
+  const f = fixture(false, true, undefined, sheet);
+  const id = "AAAAAAAAAAAAAAAAAAAAAQ==";
+  const targets = [{ typeID: 10, toLevel: 1 }, { typeID: 20, toLevel: 1 }];
+  const run: PluginRunContext = {
+    ...f.run,
+    setup: {
+      goalTypeID: 10, skillLevel: 1, skillAction: "purchase-and-queue", maxSpendISK: 130,
+      corporationID: 98, corporationPlanID: id, corporateFunding: true, reviewedCorporateCents: 10000,
+      skillReviewKey: skillReviewKey(98, targets, sheet, 13000, targets),
+    },
+    fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/public-gateway/request") {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          request: "eve_public.corporation.skill.plan.GetRequest", payload: { skill_plan: { uuid: id } },
+        });
+        return Response.json({ statusCode: 200, payload: { skill_plan: { name: "Corporate plan",
+          skill_requirements: [{ skill_type: { sequential: "10" }, level: 1 },
+            { skill_type: { sequential: "20" }, level: 2 }],
+        } } });
+      }
+      if (path === "/api/client-data/required-skills")
+        return Response.json({ available: true, required: { 10: {}, 20: {} } });
+      if (path === "/api/client-data/type-prices")
+        return Response.json({ available: true, categoryID: { 10: 16, 20: 16 },
+          basePrice: { 10: 100 }, published: { 10: true, 20: true } });
+      return f.run.fetch(input, init);
+    },
+  };
+  const worker = f.worker();
+  assert.equal((await worker.check(run.setup)).ok, true);
+  await worker.start(run);
+  await finish(f.reports);
+  assert.match(f.reports[0].why, /changed; review again/);
+  assert.ok(!f.calls.some(name => ["GiveCashFromCorpAccount", "PurchaseSkills", "SaveNewQueue"].includes(name)));
+});
+
 test("the held Apply compares the reviewed skill plan and returns the purchased sheet and verified queue", async () => {
   const f = fixture(),
     worker = createTrainingRun({ reconcileDelayMs: 1 }),
