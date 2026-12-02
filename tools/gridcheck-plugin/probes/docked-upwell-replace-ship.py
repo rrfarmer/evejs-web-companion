@@ -66,7 +66,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14460'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14462'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -132,6 +132,8 @@ def measure():
                     entry['newClip'] = safe(lambda: vec(nship.clipSphereFactor))
                     entry['newAct'] = safe(lambda: vec(nship.activationStrength))
                     entry['newMe'] = safe(lambda: dict((v.name, vec(v.value)) for c in nme.controllers for v in c.variables if v.name in ('materialize', '_previousState', '_animationProgress', 'materializeDelay', 'docked'))) if nme is not None else None
+                    entry['newPos'] = safe(lambda: vec(nship.worldPosition))
+                    entry['newDocking'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if str(m.name) in ('docking', 'dockingDock')]) if nme is not None else None
                     entry['newMat'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if nme is not None else None
                 if old is not None:
                     ship, me = old[1], old[2]
@@ -144,9 +146,6 @@ def measure():
                     entry['mat'] = safe(lambda: [(str(m.name), str(getattr(m.currentState, 'name', None))) for c in me.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if me is not None else None
                     if entry['shipInScene'] is True and len(samples) >= 3:
                         stayed = True
-                    if entry['shipInScene'] is False and len(samples) >= 4 and not stayed:
-                        samples.append(entry)
-                        break
                 samples.append(entry)
                 blue.synchro.SleepWallclock(500)
             def geometry():
@@ -156,8 +155,8 @@ def measure():
                 to = geo2.Vec3Normalize(geo2.Vec3Subtract(nd.translation, eye0))
                 angle = math.degrees(math.acos(max(-1.0, min(1.0, geo2.Vec3Dot(look, to)))))
                 return dict(exitDist=vec(exitDist), angle=vec(angle), sameDock=nd is oldPD)
-            attempts.append(dict(newest=newest, stayed=stayed, geometry=safe(geometry), samples=samples if stayed else samples[:3]))
-            if stayed:
+            attempts.append(dict(newest=newest, stayed=stayed, geometry=safe(geometry), samples=samples))
+            if not stayed:
                 break
         return dict(first=first, firstBoard=firstBoard, attempts=attempts)
     except Exception:
