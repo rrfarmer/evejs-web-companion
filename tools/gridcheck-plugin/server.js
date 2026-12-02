@@ -14,6 +14,7 @@
 //   POST /companion/fitting/corp { characterID, name, ship, items: [[type, flag, quantity?]] }   a corporation fitting
 //   POST /companion/corp/office { characterID, isk? }   the corporation's office where the pilot is docked
 //   POST /companion/corp/stock  { characterID, division, items: [[type, quantity?]] }   goods in one of its divisions
+//   POST /companion/ice/leave   { characterID, quantity }   each chunk of the generated ice site the pilot is on left with that much ice
 //
 // Fleets, health, fittings and offices go through the server's own calls and notices, so the pilots' sessions hear of them as
 // they would hear of a fleet invitation, or of damage taken.
@@ -318,6 +319,45 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     return { statusCode: 200, body: { ok: true, corporationID, officeID: officeIDOf(office), flag: 114 + division, placed } };
   }
 
+  // Each chunk of the generated ice site around the pilot's ship left with that much ice, through
+  // applyMiningDelta, the call a mining cycle makes: the chunk's notices go to the grid, and a chunk
+  // left with none is removed, completing the site when it was the last. Generated ice chunks are
+  // the site's anchor ID plus one to 99, the anchor being 5_100_000_000_000 + systemID * 10_000, plus 100 for each later site.
+  function iceLeave({ body }) {
+    const characterID = positive(body && body.characterID);
+    const quantity = Math.trunc(Number(body && body.quantity));
+    if (!characterID) return refused("A positive characterID is required.");
+    if (!(quantity >= 0)) return refused("quantity: the ice each chunk keeps, 0 or more.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const runtime = serverRequire("space/runtime");
+    const shipID = positive(session._space && session._space.shipID);
+    const scene = shipID ? runtime.getSceneForSession(session) : null;
+    const ship = scene ? scene.getEntityByID(shipID) : null;
+    if (!ship || ship.kind !== "ship") return refused("That pilot is not in a ship in space.");
+    const mining = serverRequire("services/mining/miningRuntimeState");
+    const cache = mining.ensureSceneMiningState(scene);
+    const anchorBase = 5_100_000_000_000 + Number(scene.systemID) * 10_000;
+    const near = (entity) => entity && entity.position && ship.position &&
+      Math.hypot(entity.position.x - ship.position.x, entity.position.y - ship.position.y, entity.position.z - ship.position.z) < 150_000;
+    const chunks = [];
+    for (const entityID of [...cache.byEntityID.keys()]) {
+      const offset = Number(entityID) - anchorBase;
+      if (!(offset > 0 && offset < 10_000 && offset % 100 !== 0)) continue;
+      const entity = scene.getEntityByID(Number(entityID));
+      const state = mining.getMineableState(scene, entityID);
+      if (!near(entity) || !state) continue;
+      const before = Number(state.remainingQuantity);
+      if (before > quantity) {
+        const applied = mining.applyMiningDelta(scene, entity, before - quantity, 0, { broadcast: true, nowMs: Date.now() });
+        if (!applied || applied.success === false) return refused(`chunk ${entityID} refused: ${(applied && applied.errorMsg) || "no reason given"}`);
+      }
+      chunks.push({ itemID: Number(entityID), before, after: Math.min(before, quantity) });
+    }
+    if (chunks.length === 0) return refused("No generated ice chunk is within 150 km of that pilot's ship.");
+    return { statusCode: 200, body: { ok: true, systemID: Number(scene.systemID), chunks } };
+  }
+
   return {
     routes: {
       "GET /companion/colonies": colonies,
@@ -330,6 +370,7 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
       "POST /companion/fitting/corp": corpFitting,
       "POST /companion/corp/office": corpOffice,
       "POST /companion/corp/stock": corpStock,
+      "POST /companion/ice/leave": iceLeave,
     },
   };
 }

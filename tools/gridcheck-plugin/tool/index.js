@@ -425,6 +425,31 @@ const STEPS = {
       return { ok: true, text: `office ${reply.officeID} flag ${reply.flag}: ${reply.placed.join(", ")}` };
     },
   },
+  iceLeave: {
+    keys: () => ["user", "timeout"],
+    parse: (raw, ctx) => {
+      if (!(Number.isSafeInteger(raw.iceLeave) && raw.iceLeave >= 0)) ctx.problem("iceLeave", "the ice each chunk keeps, a whole number, 0 or more");
+      if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of a pilot in space on the ice site; default the held character");
+      return { quantity: raw.iceLeave, user: raw.user, timeoutMs: timeoutOf(raw, ctx, 0) };
+    },
+    describe: (step) => `each ice chunk around ${step.user || "the held character"} left with ${step.quantity}`,
+    async run(step, io) {
+      const characterID = await colony.characterOf(io, step.user);
+      // With a timeout, a pilot still on its way to the ice is waited for, every five seconds.
+      const deadline = Date.now() + step.timeoutMs;
+      let reply;
+      for (;;) {
+        try {
+          reply = await io.bridge("POST", "/companion/ice/leave", { characterID, quantity: step.quantity });
+          break;
+        } catch (error) {
+          if (!/No generated ice chunk is within/.test(String(error && error.message)) || Date.now() + 5_000 > deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+        }
+      }
+      return done(io, `${reply.chunks.length} chunk(s) in ${reply.systemID}: ${reply.chunks.map((c) => `${c.itemID} ${c.before}->${c.after}`).join(", ")}`);
+    },
+  },
   pluginSignal: {
     keys: () => ["signal"],
     parse: (raw, ctx) => ({ backend: textField(raw, "pluginSignal", ctx, "the plugin's id"), signal: raw.signal === undefined ? "SIGKILL" : String(raw.signal) }),
@@ -706,6 +731,7 @@ const PRIMER = `Web client (plugin companion). Tests the EVE.js web companion ag
 - Colonies: { "colony": { "planetID": 40161463, "extract": [{ "resource": "Base Metals" }] } } (held character, in a recipe), { "colonyAge": 8, "user": "<account>" }, { "colonyStock": { "planetID", "pin": "launchpad|command", "type": "Base Metals", "quantity": 1000 }, "user" }, { "colonyRead": "<account>" }, { "pilotSlash": "/setisk 5000000", "user": "<account>" }. Age moves stored times back, so production and expiry have happened at the next read, against the same wall clock the page uses.
 - Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys).
 - Ready Fit (each a recipe step too; "user" names the online pilot, the held character by default): { "corpFitting": { "name": "<fitting>", "ship": "<hull or type ID>", "items": [["<type>", <flag>, <quantity>?]] } } (a fitting in the corporation library, through corpFittingMgr.SaveFitting on the pilot's session), { "corpOffice": { "isk": 100000000 } } (the corporation wallet paid, then officeManager.RentOffice where the pilot is docked), { "corpStock": { "division": 1, "items": [["<type>", <quantity>?]] } } (packaged goods straight into that office division).
+- Mining: { "iceLeave": 1, "user": "<account>" } (each chunk of the generated ice site around that pilot's ship left with that much ice, through the server's own mining delta; 0 depletes the site; "timeout": seconds waits for a pilot still on its way).
 - Kinds: WEB, WEB_ERROR (what: exception, console, response, dialog), COLONY (extracting, finished, launchpadUnits, commandUnits), BOT (what: issue, result, phase, end; says, why, phase, status, reason, ok), from the steps above. "until": { "any": ["COLONY finished=0"], "from": "start", "timeout": 60 } is the usual stop, since the checks happen in setup; put colonyRead last in setup.
 - The web client stops with the run unless --keep-up; then web snapshot and web shot look at where it stopped. The run's web/ folder keeps the BFF log and bot logs.`;
 
