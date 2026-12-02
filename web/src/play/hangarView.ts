@@ -187,6 +187,8 @@ export class HangarView {
   private readonly docked = new THREE.Group();
   private dockedKey = "";
   private dockedRun = 0;
+  /** The docked ships' own docking multi-effects (populateDocksWithInventoryShips), stepped each frame. */
+  private dockedMotions: DockingMotion[] = [];
   /** The active ship's item, and each ship's dock in the loaded hangar (a Dock's dockedShipItemID), kept across boards. */
   private activeItemID: number | null = null;
   private readonly dockOf = new Map<number, THREE.Object3D>();
@@ -602,6 +604,8 @@ export class HangarView {
     if (key === this.dockedKey) return;
     this.dockedKey = key;
     const run = ++this.dockedRun;
+    for (const motion of this.dockedMotions) motion.dispose();
+    this.dockedMotions = [];
     this.docked.clear();
     if (!hangar || !playerDock) return;
     if (this.docked.parent !== this.scene) this.scene.add(this.docked);
@@ -643,6 +647,12 @@ export class HangarView {
       // its dock's docking multi-effect at docked 1: the dockingDock machine's docked state sets docking_ship isDocked 1
       setControllerVariable(model, "isDocked", 1);
       this.docked.add(model);
+      // populateDocksWithInventoryShips' _placeShipInDock: each docked ship has its own docking multi-effect at docked 1 (its
+      // docker_lightRig, fxAttributes and gas children on the ship, as natively), started for any ship but the player's
+      const motion = await DockingMotion.start(this.scene, model, dock, hangar, false, false, true).catch(() => null);
+      if (!motion) return;
+      if (run !== this.dockedRun || model.parent !== this.docked) { motion.dispose(); return; }
+      this.dockedMotions.push(motion);
     }));
     if (run !== this.dockedRun) return;
     // each dock holding a ship has its docking multi-effect at docked 1 (_ReplaceShipInDock), whose dockingDock machine
@@ -1055,6 +1065,7 @@ export class HangarView {
     this.animate(performance.now());
     // the docking ship's pose from its dock's multi-effect (after the hangar's own placing and bob)
     if (this.docking && !this.docking.update()) this.docking = null;
+    for (const motion of this.dockedMotions) motion.update();
     if (!this.capitalCamera && !this.flight) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
