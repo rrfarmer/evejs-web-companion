@@ -539,7 +539,8 @@ export class Neocom {
   }
   private paintIndicators(): void {
     for (const [id, ind] of this.indicators) {
-      const w = this.windowStates.get(id);
+      // BtnDataNodeChat.IsOpen is always True: the chat button keeps the open line (natively highlightState 2, 2 x 8 SILVER_GREY)
+      const w = this.windowStates.get(id) ?? (id === "chat" ? "open" : undefined);
       const state = w === "active" ? "active" : this.important(id) ? "important" : (w ?? "");
       if (ind.dataset.state !== state) ind.dataset.state = state;
       // BaseNeocomButton.UpdateNewActivityState: the newActivityFill at 0.3 while hasNewActivity
@@ -1195,8 +1196,12 @@ export class Neocom {
       const rect = trigger.getBoundingClientRect();
       const pointer = context && (context.clientX !== 0 || context.clientY !== 0) ? context : null;
       chatPanel.hidden = false;
-      chatPanel.style.left = `${Math.max(0, Math.min(pointer?.clientX ?? rect.right, innerWidth - chatPanel.offsetWidth))}px`;
-      chatPanel.style.top = `${Math.max(0, Math.min(pointer?.clientY ?? rect.top, innerHeight - chatPanel.offsetHeight))}px`;
+      // ButtonChat.ToggleNeocomPanel: a PanelGroup placed by CheckPanelPosition (placeBeside); off the overflow panel's row
+      // beside that row, and a right-click menu at the pointer, as before
+      if (pointer || fromOverflow) {
+        chatPanel.style.left = `${Math.max(0, Math.min(pointer?.clientX ?? rect.right, innerWidth - chatPanel.offsetWidth))}px`;
+        chatPanel.style.top = `${Math.max(0, Math.min(pointer?.clientY ?? rect.top, innerHeight - chatPanel.offsetHeight))}px`;
+      } else placeBeside(chatPanel, trigger);
       trigger.setAttribute("aria-expanded", "true");
       chatPanel.querySelector("button")?.focus();
     };
