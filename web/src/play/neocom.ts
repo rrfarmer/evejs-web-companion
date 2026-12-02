@@ -556,6 +556,15 @@ export class Neocom {
     // (the menu draws over the windows, as the client's panels do: it lives on the page's body, placed beside the
     // Neocom when it opens - the Neocom's own layer is under the windows')
     const close = () => { menu.hidden = true; sub.hidden = true; };
+    // PanelBase.EntryAnimation, each time a panel is shown: its rows 100 / rows ms apart (.nc-entering in play.css)
+    const enter = (panel: HTMLElement) => {
+      const rows = [...panel.querySelectorAll<HTMLElement>(".eve-menu-main .eve-menu-entry, .eve-menu-main .eve-menu-spacer")];
+      const list = rows.length ? rows : [...panel.querySelectorAll<HTMLElement>(":scope > .eve-menu-entry")];
+      list.forEach((row, i) => row.style.setProperty("--nc-entry-delay", `${(i * 100) / list.length}ms`));
+      panel.classList.remove("nc-entering");
+      void panel.offsetWidth;
+      panel.classList.add("nc-entering");
+    };
     const entry = (label: string, iconUrl: string, group: boolean) => {
       const el = document.createElement("button");
       el.className = "eve-menu-entry" + (group ? " group" : "");
@@ -644,6 +653,7 @@ export class Neocom {
         sub.style.top = `${el.getBoundingClientRect().top}px`;
         sub.style.left = `${menu.getBoundingClientRect().right}px`;
         sub.hidden = false;
+        enter(sub);
       };
       el.addEventListener("mouseenter", show);
       el.addEventListener("click", show);
@@ -724,7 +734,7 @@ export class Neocom {
       e.stopPropagation(); menu.hidden = !menu.hidden; sub.hidden = true;
       const r = this.root.getBoundingClientRect();
       menu.style.left = `${r.right}px`; menu.style.top = `${r.top}px`; menu.style.height = `${r.height}px`;
-      if (!menu.hidden) { selection = 0; search.value = ""; runFilter(); search.focus(); }
+      if (!menu.hidden) { selection = 0; search.value = ""; runFilter(); search.focus(); enter(menu); }
     });
     menu.addEventListener("click", (e) => e.stopPropagation());
     sub.addEventListener("click", (e) => e.stopPropagation());

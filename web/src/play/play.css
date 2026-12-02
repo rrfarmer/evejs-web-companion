@@ -196,20 +196,29 @@ button { font: inherit; color: inherit; }
   background: rgba(0, 0, 0, 0.1) padding-box; border: 1px solid rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.75); font: inherit; outline: none; }
 .eve-menu-search::placeholder { color: rgba(255, 255, 255, 0.3); } /* natively the hint label draws at opacity 0.3 (native-eve-menu-14553b) */
 .eve-menu-main[hidden], .eve-menu-functions[hidden] { display: none; }
-.eve-menu-entry.selected { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat; color: #fff; }
+.eve-menu-entry.selected { background-color: color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent); color: #fff; }
 .eve-menu-sub { padding: 0; }
 /* PanelGroup (a group's commands): 220 wide (SetPanelWidth's least - the widest row needs 207), at the EVE menu's right and the group entry's top, no padding */
 .eve-menu-sub:not(.nc-chat-panel) { width: 220px; }
 .nc-chat-panel { width: min(220px, 100vw); max-height: 100vh; overflow: auto; }
 .eve-menu-entry { position: relative; display: flex; align-items: center; width: 100%; height: 48px; padding: 0 28px 0 8px; gap: 12px;
-  background: none; border: none; color: #d9d9d9; font-size: 13px; text-align: left; cursor: pointer; }
+  background: transparent padding-box; border: none; border-bottom: 1px solid transparent; box-sizing: border-box; color: #d9d9d9; font-size: 13px;
+  text-align: left; cursor: pointer; transition: color 0.3s linear, background-color 0.3s linear; }
+/* OnMouseEnter / OnMouseExit: the label to WHITE over uiconst.TIME_ENTRY 0.1 s, back over TIME_EXIT 0.3 s; the underlay
+   FadeTo over 0.3 s either way; the icon's glowBrightness to neocomButtonConst.GLOW_HOVER 0.4 (drawn here as brightness) */
+.eve-menu-entry img { transition: filter 0.3s linear; }
+.eve-menu-entry:hover:not(:disabled) img { filter: brightness(1.4); transition: filter 0.1s linear; }
+/* PanelBase.EntryAnimation: the panel FadeIn over 0.3 s, each row from 0 FadeTo 1 over 0.3 s, started 100 / rows ms apart */
+@keyframes eve-menu-fade { from { opacity: 0; } to { opacity: 1; } }
+.eve-menu.nc-entering, .eve-menu-sub.nc-entering { animation: eve-menu-fade 0.3s linear; }
+.nc-entering .eve-menu-main .eve-menu-entry, .nc-entering .eve-menu-main .eve-menu-spacer, .eve-menu-sub.nc-entering > .eve-menu-entry { animation: eve-menu-fade 0.3s linear both; animation-delay: var(--nc-entry-delay, 0ms); }
 /* PanelEntryBase: the label TUNGSTEN_GREY, white under the mouse; its ListEntryUnderlay (bgParent main, padBottom 1) a
    THEME_FOCUSDARK fill at 0 idle, 0.2 hovered, 0.4 selected (native-eve-menu-14555) */
 .eve-menu-entry img { width: 32px; height: 32px; mix-blend-mode: plus-lighter; }
 .eve-menu-entry.nc-chat-channel { height: 28px; min-height: 0; }
 .eve-menu-entry.nc-chat-channel img { width: 16px; height: 16px; flex: none; }
 .eve-menu-entry.nc-chat-channel > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eve-menu-entry:hover:not(:disabled) { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; color: #fff; }
+.eve-menu-entry:hover:not(:disabled) { background-color: color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent); color: #fff; transition: color 0.1s linear, background-color 0.3s linear; }
 .eve-menu-entry.group::after { content: "\203A"; position: absolute; right: 16px; color: #9aa0a6; }
 .eve-menu-entry:disabled { opacity: 0.4; cursor: default; }
 .eve-menu-entry::before { content: ""; position: absolute; inset: 0; background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; opacity: 0; pointer-events: none; }

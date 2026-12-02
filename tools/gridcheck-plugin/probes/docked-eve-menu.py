@@ -113,7 +113,14 @@ def measure():
 def measure_open(neocom, created, closes, stamp, HOLD):
     t_show = stamp()
     panel = neocom.ShowEveMenu()
-    blue.synchro.SleepWallclock(1500)
+    samples = []
+    t_open = blue.os.GetWallclockTime()
+    for i in range(14):
+        rows = list(getattr(getattr(panel, 'main', None), 'children', None) or [])
+        samples.append(dict(ms=(blue.os.GetWallclockTime() - t_open) / 10000, panel=safe(lambda: round(panel.opacity, 3)),
+                            rows=[safe(lambda: round(r.opacity, 3)) for r in rows[:4]] + [safe(lambda: round(rows[-1].opacity, 3))] if rows else []))
+        blue.synchro.SleepWallclock(50)
+    blue.synchro.SleepWallclock(800)
     waited = 1500
     while waited < 7500 and not list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         blue.synchro.SleepWallclock(500)
@@ -242,6 +249,6 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
