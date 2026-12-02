@@ -275,6 +275,9 @@ export class HangarView {
   private modularFollow: { sizeClass: 1 | 2; zoomFactor: number; offset?: [number, number, number] } | null = null;
   /** The last hangar load's failure (for probes). */
   private hangarLoadError: { key: string | null; error: string } | null = null;
+  /** hangarView.updateCorruptionAndSuppressionStates' reading of the system (set by the page), and what it last gave. */
+  insurgencyReader: (() => Promise<{ corruption: number; suppression: number } | null>) | null = null;
+  private insurgency: { corruption: number; suppression: number } | null = null;
   /** Each show() call and the dock each showing took (for probes). */
   private readonly showLog: Record<string, unknown>[] = [];
   /** Why the last showing had no dock flight (for probes). */
@@ -409,6 +412,16 @@ export class HangarView {
         if (hangarGraphics.modular.dock !== "capital" && chosenDock) { this.playerDock = chosenDock; this.markPlayerDock(hangar); }
       }
       this.setHangar(hangar);
+      // (a hangar loaded: its corruption and suppression variables from the system's stages - the suppression and
+      // corruption loaders' child effects come in above 0)
+      if (hangar && this.insurgencyReader) {
+        void this.insurgencyReader().then((v) => {
+          if (!v || this.hangar !== hangar) return;
+          this.insurgency = v;
+          setControllerVariable(hangar, "corruption", v.corruption);
+          setControllerVariable(hangar, "suppression", v.suppression);
+        }).catch(() => {});
+      }
       await this.setScene(hangar ? scene : null);
       if (retired()) return;
     }

@@ -1534,6 +1534,7 @@
     const hangar = new HangarView();
     hangarHost.appendChild(hangar.root);
     (window as unknown as { __hangar: unknown }).__hangar = hangar;
+    hangar.insurgencyReader = () => session?.flow.hangarInsurgencyVariables() ?? Promise.resolve(null);
     const stop = $effect.root(() => {
       $effect(() => {
         const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID;

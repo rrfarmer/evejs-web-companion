@@ -4710,6 +4710,12 @@ export interface AppFlow {
    * Null where no campaign covers the system or the campaigns could not be read.
    */
   insurgencyLocal(): Promise<InsurgencyLocal | null>;
+  /**
+   * The hangar model's corruption and suppression controller variables (hangarView.updateCorruptionAndSuppressionStates):
+   * the pilot's system's stage (corruptionSuppressionSvc.GetCurrentSystemCorruption_Cached / ..Suppression_Cached, 0
+   * where unread) over max(the stage count, 5). Null with no system.
+   */
+  hangarInsurgencyVariables(): Promise<{ corruption: number; suppression: number } | null>;
   readMilitiaEnlistment(): Promise<MilitiaEligibility>;
   readonly militiaEnlistmentChanged: ReadableSignal<number>;
   changeMilitiaEnlistment(characterID: number, factionID: MilitiaFactionID, retire: boolean): Promise<MilitiaAffiliation>;
@@ -25850,6 +25856,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }));
     return new Map(rows);
   }
+  async function hangarInsurgencyVariables(): Promise<{ corruption: number; suppression: number } | null> {
+    const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    if (here === null) return null;
+    const stageCount = async (kind: InsurgencyTrack): Promise<number> => {
+      const result = await api.publicGatewayRequest(`eve_public.pirate.${kind}.api.GetStageThresholdsRequest`, {}, callOptions).catch(() => null);
+      const values = result?.statusCode === 200 ? pirateRecord(result.payload).thresholds : null;
+      return Array.isArray(values) ? values.length : 0;
+    };
+    const [corruptionStages, suppressionStages, corruption, suppression] = await Promise.all([
+      stageCount("corruption"), stageCount("suppression"), readInsurgencyProgress("corruption", here), readInsurgencyProgress("suppression", here),
+    ]);
+    return { corruption: (corruption?.stage || 0) / Math.max(corruptionStages, 5), suppression: (suppression?.stage || 0) / Math.max(suppressionStages, 5) };
+  }
   async function insurgencyLocal(): Promise<InsurgencyLocal | null> {
     const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
     if (here === null) return null;
@@ -44502,6 +44521,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencyIncursion,
     factionWarfareLocal,
     insurgencyLocal,
+    hangarInsurgencyVariables,
     readMilitiaEnlistment,
     militiaEnlistmentChanged: readonlySignal(militiaEnlistmentChanged),
     changeMilitiaEnlistment,
