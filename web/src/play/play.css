@@ -189,6 +189,10 @@ button { font: inherit; color: inherit; }
 .eve-menu, .eve-menu-sub { background: var(--win-bg-light, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop-light, blur(6px)); }
 /* the light background switched off (the EVE button's Disable Light Background): the Neocom and its panels as the
    unfocused windows without it - natively saturation 0.30, effectOpacity 0.75 */
+/* Autohide (HideNeocom / UnhideNeocom): slid out to leave 3 px over 0.7 s, back over 0.2 s */
+.neocom { transition: transform 0.2s ease-in-out; }
+.neocom.nc-hidden { transform: translateX(calc(3px - 100%)); transition: transform 0.7s ease-in-out; }
+.nc-right .neocom.nc-hidden { transform: translateX(calc(100% - 3px)); }
 /* Align Right: the Neocom at the desktop's right, its edge (resize) line on its left */
 .nc-right .neocom { position: fixed; left: auto; right: 0; border-right: 0; border-left: 1px solid rgba(255, 255, 255, 0.08); }
 .nc-nolight .neocom, .nc-nolight .eve-menu, .nc-nolight .eve-menu-sub { background: var(--win-bg, rgba(14, 16, 18, 0.88)); backdrop-filter: var(--win-backdrop, blur(6px)); }

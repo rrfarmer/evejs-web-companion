@@ -329,7 +329,21 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     safe(lambda: neocom.neocomContainer.SetAlignLeft())
     blue.synchro.SleepWallclock(800)
     safe(lambda: read_align('left'))
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    hideRead = dict(mouse=safe(lambda: [uicore.uilib.x, uicore.uilib.y]), mouseOver=safe(lambda: type(uicore.uilib.mouseOver).__name__), samples=[])
+    nc2 = neocom.neocomContainer
+    t_h = blue.os.GetWallclockTime()
+    safe(lambda: nc2.SetAutoHideOn())
+    for i in range(26):
+        hideRead['samples'].append([(blue.os.GetWallclockTime() - t_h) / 10000, safe(lambda: nc2.left), safe(lambda: list(nc2.GetAbsolute())), safe(lambda: nc2.isHidden)])
+        blue.synchro.SleepWallclock(100)
+    t_u = blue.os.GetWallclockTime()
+    safe(lambda: nc2.SetAutoHideOff())
+    for i in range(5):
+        hideRead['samples'].append(['off+%d' % ((blue.os.GetWallclockTime() - t_u) / 10000), safe(lambda: nc2.left), safe(lambda: list(nc2.GetAbsolute())), safe(lambda: nc2.isHidden)])
+        blue.synchro.SleepWallclock(60)
+    hideRead['width'] = safe(lambda: nc2.width)
+    hideRead['resizeLine'] = safe(lambda: [list(nc2.resizeLine.GetAbsolute()), type(nc2.resizeLine).__name__])
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, hideRead=hideRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
 import json

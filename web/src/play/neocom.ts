@@ -264,6 +264,10 @@ function applyAlignRight(right: boolean): void {
   try { localStorage.setItem(ALIGN_KEY, right ? "right" : "left"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-right", right);
 }
+/** settings.char.ui 'neocomAutoHideActive' (SetAutoHideOn / SetAutoHideOff), off by default. */
+const AUTOHIDE_KEY = "evejs.play.neocomAutohide";
+function isAutoHideActive(): boolean { try { return localStorage.getItem(AUTOHIDE_KEY) === "on"; } catch { return false; } }
+function setAutoHideActive(on: boolean): void { try { localStorage.setItem(AUTOHIDE_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -613,6 +617,33 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    // NeocomContainer.AutoHideThread: every 50 ms, the bar under the mouse, a Neocom panel open or a context menu up keeps
+    // it; a second without any of them hides it (HideNeocom: left to 3 - width over 0.7 s, 3 px left showing); the mouse on
+    // that strip (OnResizeLineMouseEnter) or the EVE menu opening unhides it (UnhideNeocom: back over 0.2 s, the thread again)
+    const autoHide = (() => {
+      let timer: ReturnType<typeof setInterval> | null = null;
+      let since = 0;
+      let over = false;
+      const hidden = () => this.root.classList.contains("nc-hidden");
+      const panelOpen = () => !menu.hidden || !sub.hidden || rowMenu.isOpen || this.menuParts.some((p) => p !== menu && p !== sub && !p.hidden);
+      const tick = () => {
+        if (!isAutoHideActive()) { stop(); return; }
+        if (over || panelOpen()) { since = Date.now(); return; }
+        if (Date.now() - since > 1000) { this.root.classList.add("nc-hidden"); stop(); }
+      };
+      const start = () => { stop(); since = Date.now(); timer = setInterval(tick, 50); };
+      const stop = () => { if (timer) clearInterval(timer); timer = null; };
+      const unhide = () => {
+        if (!hidden()) return;
+        this.root.classList.remove("nc-hidden");
+        if (isAutoHideActive()) start();
+      };
+      this.root.addEventListener("mouseenter", () => { over = true; unhide(); }, { signal });
+      this.root.addEventListener("mouseleave", () => { over = false; }, { signal });
+      signal.addEventListener("abort", stop);
+      return { start, stop, unhide };
+    })();
+    if (isAutoHideActive()) queueMicrotask(() => this.root.classList.add("nc-hidden"));
     document.documentElement.classList.toggle("nc-nolight", !isLightBackground());
     document.documentElement.classList.toggle("nc-right", isAlignedRight());
     const notYet = "Not in the play page yet";
@@ -666,7 +697,9 @@ export class Neocom {
         null,
         { label: "Create group", path: "UI/Neocom/CreateNewGroup", disabled: notYet },
         null,
-        { label: "Turn Autohide On", path: "UI/Neocom/AutohideOn", disabled: notYet },
+        isAutoHideActive()
+          ? { label: "Turn Autohide Off", path: "UI/Neocom/AutohideOff", run: () => { setAutoHideActive(false); autoHide.stop(); autoHide.unhide(); } }
+          : { label: "Turn Autohide On", path: "UI/Neocom/AutohideOn", run: () => { setAutoHideActive(true); autoHide.start(); } },
         isAlignedRight()
           ? { label: "Align Left", path: "UI/Neocom/AlignLeft", run: () => { close(); applyAlignRight(false); } }
           : { label: "Align Right", path: "UI/Neocom/AlignRight", run: () => { close(); applyAlignRight(true); } },
@@ -856,7 +889,7 @@ export class Neocom {
       e.stopPropagation(); menu.hidden = !menu.hidden; sub.hidden = true;
       const r = this.root.getBoundingClientRect();
       menu.style.left = isAlignedRight() ? `${r.left - menu.offsetWidth}px` : `${r.right}px`; menu.style.top = `${r.top}px`; menu.style.height = `${r.height}px`;
-      if (!menu.hidden) { selection = 0; search.value = ""; runFilter(); search.focus(); enter(menu); }
+      if (!menu.hidden) { autoHide.unhide(); selection = 0; search.value = ""; runFilter(); search.focus(); enter(menu); }
     });
     menu.addEventListener("click", (e) => e.stopPropagation());
     sub.addEventListener("click", (e) => e.stopPropagation());
