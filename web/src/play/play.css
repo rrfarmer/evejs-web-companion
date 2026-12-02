@@ -197,6 +197,8 @@ button { font: inherit; color: inherit; }
 /* the resize line (resizeLine, 3 wide on the bar's inner edge): drags the width unless the Neocom is locked */
 .nc-resize { position: absolute; top: 0; bottom: 0; right: 0; width: 3px; cursor: ew-resize; z-index: 2; }
 .nc-right .nc-resize { right: auto; left: 0; }
+.nc-drop-line { position: absolute; left: 0; width: 100%; height: 1px; background: rgba(179, 179, 179, 0.3); pointer-events: none; z-index: 3; }
+.nc-btn.nc-dragging { opacity: 0.6; }
 .nc-locked .nc-resize { cursor: default; }
 .neocom.nc-hidden { transform: translateX(calc(3px - 100%)); transition: transform 0.7s ease-in-out; }
 .nc-right .neocom.nc-hidden { transform: translateX(calc(100% - 3px)); }

@@ -787,6 +787,26 @@ export class Neocom {
         event.stopPropagation();
         rowMenu.open(event.clientX, event.clientY, rowEntries(kind, id));
       });
+      // a command dragged from the EVE menu onto the bar (NeocomContainer.OnDragEnter / OnDropData -> OnBtnDataDropped:
+      // AddButtonToRoot at the index of the button under it, or last), the drop line shown meanwhile
+      if (kind !== "group" && id && id !== "newEdenStore") row.addEventListener("mousedown", (down) => {
+        if (down.button !== 0) return;
+        const move = (e: MouseEvent) => showDropLine(dropIndexAt(e.clientX, e.clientY));
+        const up = (e: MouseEvent) => {
+          document.removeEventListener("mousemove", move, true);
+          document.removeEventListener("mouseup", up, true);
+          const at = dropIndexAt(e.clientX, e.clientY);
+          showDropLine(null);
+          if (at === null) return;
+          const ids = currentButtons().filter((x) => x !== id);
+          ids.splice(Math.min(at, ids.length), 0, id);
+          keepButtons(ids);
+          close();
+          renderButtons();
+        };
+        document.addEventListener("mousemove", move, true);
+        document.addEventListener("mouseup", up, true);
+      });
     };
     // PanelEveMenu.ConstructMainCont: the search field (NeoComeSearchField, PanelEntryBase.default_height 48 high, hint
     // UI/Search/SearchForFunction, focused when the menu opens and cleared on focus) above main (the groups and the
@@ -1131,6 +1151,63 @@ export class Neocom {
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
     // the main buttons from the kept list: each a default button or a pinned EVE menu command (the job board only where
     // it is on), the overflow checked again
+    // the main buttons in their order on the bar, and where a drop at (x, y) lands: the index of the button under it, the
+    // end over the rest of the bar, none off it (OnButtonDragEnter / OnNeocomTaskbarMouseEnter)
+    const placed = () => [...list.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !!c.dataset.ncId && mainIDs.has(c.dataset.ncId));
+    const dropIndexAt = (x: number, y: number): number | null => {
+      const r = this.root.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+      const els = placed();
+      const i = els.findIndex((el) => { const b = el.getBoundingClientRect(); return y >= b.top && y < b.bottom; });
+      return i >= 0 ? i : els.length;
+    };
+    // dropIndicatorLine: grey 0.7 at 0.3, the bar's width, at the top of the button it goes before
+    const dropLine = document.createElement("div");
+    dropLine.className = "nc-drop-line";
+    dropLine.hidden = true;
+    this.root.appendChild(dropLine);
+    const showDropLine = (index: number | null) => {
+      if (index === null) { dropLine.hidden = true; return; }
+      const els = placed();
+      const rr = this.root.getBoundingClientRect();
+      const ref = els[index];
+      const last = els[els.length - 1];
+      const top = ref ? ref.getBoundingClientRect().top : last ? last.getBoundingClientRect().bottom : rr.top;
+      dropLine.style.top = `${top - rr.top}px`;
+      dropLine.hidden = false;
+    };
+    // BaseNeocomButton dragged (not while the Neocom is locked): it swaps with the button whose slot it passes
+    // (_CheckSwitch / _GetButtonByXCoord), the order kept when it is let go (OnButtonDragEnd)
+    const wireButtonDrag = (el: HTMLElement) => {
+      el.addEventListener("mousedown", (down) => {
+        if (down.button !== 0 || isSizeLocked()) return;
+        let dragging = false;
+        const move = (e: MouseEvent) => {
+          if (!dragging && Math.abs(e.clientY - down.clientY) < 4) return;
+          if (!dragging) { dragging = true; el.classList.add("nc-dragging"); neocomTipOff(); }
+          const els = placed();
+          const first = els[0]?.getBoundingClientRect().top ?? 0;
+          const size = el.getBoundingClientRect().height || 48;
+          const at = Math.max(0, Math.min(els.length - 1, Math.floor((e.clientY - first) / size)));
+          const now = els.indexOf(el);
+          if (at !== now) {
+            const ref = els[at]!;
+            list.insertBefore(el, at > now ? ref.nextSibling : ref);
+          }
+        };
+        const up = () => {
+          document.removeEventListener("mousemove", move, true);
+          document.removeEventListener("mouseup", up, true);
+          if (!dragging) return;
+          el.classList.remove("nc-dragging");
+          keepButtons(placed().map((x) => x.dataset.ncId!));
+          // the click that ends a drag opens nothing
+          el.addEventListener("click", (c) => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true });
+        };
+        document.addEventListener("mousemove", move, true);
+        document.addEventListener("mouseup", up, true);
+      });
+    };
     renderButtons = () => {
       for (const el of mainEls.splice(0)) el.remove();
       for (const id of mainIDs) this.buttons.delete(id);
@@ -1139,6 +1216,8 @@ export class Neocom {
         const b = defaults.get(id) ?? pinnable.get(id);
         if (!b || mainIDs.has(id) || (id === "jobboard" && !boardAvailable)) continue;
         const el = makeButton(b);
+        el.dataset.ncId = id;
+        wireButtonDrag(el);
         mainIDs.add(id);
         mainEls.push(el);
         list.appendChild(el);
