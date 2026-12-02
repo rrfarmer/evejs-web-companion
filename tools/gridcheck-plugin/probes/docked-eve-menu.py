@@ -1,7 +1,7 @@
 """The Neocom's EVE menu as the client holds it (neocomSvc.GetEveMenuBtnDataRoot): each group in order with its children in
 order - id, label, type, whether visible / available where the button data says - then the bottom buttons; read with the
-menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group hovered to list
-its entries), then the panel shut (ToggleEveMenu)."""
+menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group's entry panel opened - PanelEntryGroup.ToggleNeocomPanel - to read its drawn
+entries' labels and icons), then the panel shut (ToggleEveMenu)."""
 import blue
 
 def safe(fn):
@@ -67,26 +67,22 @@ def measure():
     blue.synchro.SleepWallclock(1500)
     texts = []
     safe(lambda: panel_texts(panel, texts))
-    groups = []
-    def find_groups(o, depth=0):
-        if depth > 16:
-            return
-        btn = getattr(o, 'btnData', None)
-        if btn is not None and safe(lambda: btn.btnType) is not None and 'Group' in type(btn).__name__:
-            groups.append(o)
-        for c in (getattr(o, 'children', None) or []):
-            find_groups(c, depth + 1)
-    safe(lambda: find_groups(panel))
     hovered = []
-    for g in groups:
-        safe(lambda: g.OnMouseEnter())
+    for g in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
+        if type(g).__name__ != 'PanelEntryGroup':
+            continue
+        safe(lambda: g.ToggleNeocomPanel())
         blue.synchro.SleepWallclock(700)
-        sub = []
-        for p in safe(lambda: list(uicore.layer.abovemain.children)) or []:
-            if p is not panel and 'Panel' in type(p).__name__:
-                safe(lambda: panel_texts(p, sub))
-        hovered.append(dict(group=safe(lambda: text(g.btnData.label)), entries=sub))
-        safe(lambda: g.OnMouseExit())
+        sub = getattr(g, '_openNeocomPanel', None)
+        entries = []
+        for e in list(getattr(getattr(sub, 'main', None), 'children', None) or []):
+            lbl = getattr(e, 'label', None)
+            ico = getattr(e, 'icon', None)
+            entries.append(dict(cls=type(e).__name__, id=safe(lambda: text(e.btnData.id)), label=text(getattr(lbl, 'text', None)),
+                                icon=safe(lambda: text(ico.texturePath)) if ico is not None else None))
+        hovered.append(dict(group=safe(lambda: text(g.btnData.label)), panel=type(sub).__name__, entries=entries))
+        safe(lambda: neocom.CloseChildrenPanels(g.btnData.parent))
+        blue.synchro.SleepWallclock(300)
     root = neocom.GetEveMenuBtnDataRoot()
     out = []
     for group in children_of(root):

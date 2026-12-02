@@ -134,7 +134,7 @@ export interface EveMenuGroup { label: string; icon: string; items: readonly { i
 export const EVE_MENU: readonly EveMenuGroup[] = [
   { label: "Activities", icon: icon("directoryActivities"), items: [
     { id: "jobboard", label: "Opportunities", icon: icon("opportunities") },
-    { id: "agency", label: "Agency", icon: icon("theAgency") },
+    { id: "agency", label: "The Agency", icon: icon("theAgency") },
     { id: "map", label: "Map", icon: icon("map") },
     { id: "journal", label: "Journal", icon: icon("journal") },
     { id: "projectDiscovery", label: "Project Discovery", icon: icon("projectdiscovery") },
@@ -152,13 +152,13 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   ] },
   { label: "Industry", icon: icon("directoryIndustry"), items: [
     { id: "industry", label: "Industry", icon: icon("industry") },
-    { id: "planets", label: "Planetary Colonies", icon: icon("planets") },
-    { id: "mercenaryDens", label: "My Mercenary Dens", icon: clientTexture("res:/UI/Texture/eveicon/product_icons/mercenary_den_product_64px.png") },
-    { id: "miningLedger", label: "Mining Ledger", icon: icon("industry") },
+    { id: "planets", label: "Planetary Industry", icon: icon("planets") },
+    { id: "mercenaryDens", label: "My Mercenary Dens", icon: clientTexture("res:/UI/Texture/eveicon/product_icons/mercenary_den_product_icon_64px.png") },
+    { id: "miningLedger", label: "Mining Ledger", icon: icon("miningLedger") },
   ] },
   { label: "Inventory", icon: icon("directoryInventory"), items: [
     { id: "inventory", label: "Inventory", icon: icon("items") },
-    { id: "assets", label: "Assets", icon: icon("assets") },
+    { id: "assets", label: "Personal Assets", icon: icon("assets") },
   ] },
   { label: "Personal", icon: icon("directoryPersonal"), items: [
     { id: "charactersheet", label: "Character Sheet", icon: icon("charactersheet") },
@@ -171,9 +171,9 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   ] },
   { label: "Social", icon: icon("directorySocial"), items: [
     { id: "contacts", label: "Contacts", icon: icon("peopleandplaces") },
-    { id: "channels", label: "Channels", icon: icon("chatchannels") },
+    { id: "channels", label: "Chat Channels", icon: icon("chatchannels") },
     { id: "fleet", label: "Fleet", icon: icon("fleet") },
-    { id: "mail", label: "EVE Mail", icon: icon("evemail") },
+    { id: "mail", label: "Mail", icon: icon("evemail") },
     { id: "corporation", label: "Corporation", icon: icon("corporation") },
     { id: "calendar", label: "Calendar", icon: icon("calendar") },
     { id: "accessGroups", label: "Access Lists", icon: clientTexture("res:/UI/Texture/WindowIcons/accessGroups.png") },
@@ -185,7 +185,7 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   { label: "Utilities", icon: icon("directoryUtilities"), items: [
     { id: "notepad", label: "Notepad", icon: icon("notepad") },
     { id: "compare", label: "Compare Tool", icon: icon("comparetool") },
-    { id: "log", label: "Log", icon: icon("log") },
+    { id: "log", label: "Log and Messages", icon: icon("log") },
     { id: "structureBrowser", label: "Structure Browser", icon: icon("structureBrowser") },
     { id: "calculator", label: "Calculator", icon: clientTexture("res:/UI/Texture/WindowIcons/calculator.png") },
     { id: "pointerWindow", label: "Pointer Window", icon: icon("UIHelper") },
