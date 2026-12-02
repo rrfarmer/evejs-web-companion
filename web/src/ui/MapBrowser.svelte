@@ -15,6 +15,7 @@
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
+  import { locationInfoSetting, setLocationInfoSetting } from "./locationInfoSettings.ts";
   import { notify } from "./notices.ts";
 
   let { store, flow, request, onClose, onShowLocation, onShowSystemInBrowser, viewingPlanetID, onViewPlanet, onLeavePlanet }: {
@@ -282,12 +283,7 @@
    * default). Natively (docked-mapbrowser-surroundings.py, 14515) The Forge listed 13 constellations and the two checkboxes.
    */
   const surroundingWords = ["UI/Neocom/ClearAllAutopilotWaypoints", "UI/Locations/ShowNearestLocation", "UI/Locations/ShowSystemSovereignty"];
-  function surroundingsSetting(name: string): string {
-    return `evejs.char.${store.station.get().online?.characterID ?? "local"}.${name}`;
-  }
-  function surroundingsChecked(name: string): boolean {
-    try { return localStorage.getItem(surroundingsSetting(name)) !== "0"; } catch { return true; }
-  }
+  // (the settings shared with the location info panel: locationInfoSettings.ts)
   /** The tail of every level's menu: a line, Clear All Autopilot Waypoints while there are waypoints, a line, and the checkboxes. */
   function surroundingsTail(): (ContextEntry | null)[] {
     const entries: (ContextEntry | null)[] = [null];
@@ -297,10 +293,9 @@
     entries.push(null);
     for (const [path, name, fallback] of [[surroundingWords[1]!, "SystemInfoShowNearest", "Show Nearest Location"],
       [surroundingWords[2]!, "SystemInfoShowSovereignty", "Show System Sovereignty"]] as const) {
-      const on = surroundingsChecked(name);
-      entries.push({ path, label: label(path, fallback), checkbox: true, checked: on, run: () => {
-        try { localStorage.setItem(surroundingsSetting(name), on ? "0" : "1"); } catch { /* not kept */ }
-      } });
+      const characterID = store.station.get().online?.characterID;
+      const on = locationInfoSetting(characterID, name);
+      entries.push({ path, label: label(path, fallback), checkbox: true, checked: on, run: () => setLocationInfoSetting(characterID, name, !on) });
     }
     return entries;
   }

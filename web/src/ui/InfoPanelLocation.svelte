@@ -23,6 +23,7 @@
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "../play/window.ts";
   import { showInfo } from "./showInfo.ts";
+  import { locationInfoSetting, locationInfoSettingsChanged } from "./locationInfoSettings.ts";
   import { hideLabelShortcutTooltip, showSecurityStatusTooltip, tooltipDue } from "../play/labelShortcutTooltip.ts";
   let { store, flow, compact, onToggle }: { store: ClientStore; flow: AppFlow; compact: boolean; onToggle: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -96,6 +97,11 @@
     hideLabelShortcutTooltip();
   }
   const factionID = $derived(system && system[4] ? system[4] : null);
+  // SYSTEM_INFO_SHOW_NEAREST_SETTING / SYSTEM_INFO_SHOW_SOVEREIGNTY (ListSurroundingsBtn's checkboxes): the station or
+  // nearest line and the sovereignty container shown only while on (UpdateNearestOrStationLocationInfo,
+  // UpdateSOVLocationInfo), redrawn as either changes
+  const showNearest = $derived.by(() => { void $locationInfoSettingsChanged; return locationInfoSetting($station.online?.characterID, "SystemInfoShowNearest"); });
+  const showSovereignty = $derived.by(() => { void $locationInfoSettingsChanged; return locationInfoSetting($station.online?.characterID, "SystemInfoShowSovereignty"); });
   $effect(() => { if (factionID) flow.requestNames([{ kind: "faction", id: factionID }]); });
   // UpdateNearestOrStationLocationInfo
   const docked = $derived($flight.status?.docked === true);
@@ -178,12 +184,14 @@
   </div>
   {#if !compact}
     <div class="ip-main loc-body">
-      {#if docked && dockedAt}
+      {#if !showNearest}
+      {:else if docked && dockedAt}
         <button type="button" class="evelink" title={word("UI/Generic/CurrentStation", "Current Station")} onclick={() => showInfo({ kind: "spaceObject", itemID: dockedAt, typeID: null })}>{$station.station?.stationName ?? resolvedName($names.resolved, "evelocation", dockedAt, "")}</button>
       {:else if nearest}
         <button type="button" class="evelink" title={word("UI/Neocom/Nearest", "Nearest")} onclick={() => showInfo({ kind: "spaceObject", itemID: nearest!.itemID, typeID: nearest!.typeID })}>{nearest.name || resolvedName($names.resolved, "evelocation", nearest.itemID, "")}</button>
       {/if}
-      {#if factionID}
+      {#if !showSovereignty}
+      {:else if factionID}
         <div class="loc-sov">{#if SMALL_ICONS[factionID]}<span class="loc-sov-icon"><img alt="" src={clientTexture(`res:/ui/texture/icons/75_32_${SMALL_ICONS[factionID]}.png`)} /></span>{/if}<button type="button" class="evelink" onclick={() => showInfo({ kind: "faction", factionID: factionID! })}>{resolvedName($names.resolved, "faction", factionID, "")}</button></div>
       {:else if isWormhole}
         <div class="loc-sov">{word("UI/Neocom/Unclaimable", "Unclaimable")}</div>
