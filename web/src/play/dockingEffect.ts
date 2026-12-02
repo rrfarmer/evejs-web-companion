@@ -229,6 +229,9 @@ export class DockingMotion {
   /** The docking curve set's time (docking_cs, as its controller plays its ranges). */
   setTime(set = "docking_cs"): number | null { return effectSetTime(this.effect, set); }
 
+  /** _ReplaceShipInDock on the ship a dock held: its multi-effect's materialize 0 - the dematerialization plays. */
+  dematerialize(): void { setControllerVariable(this.effect, "materialize", 0); }
+
   /** The ship back on its placed pose (the effect is going). */
   finish(): void {
     if (this.finished) return;

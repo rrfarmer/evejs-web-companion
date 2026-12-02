@@ -191,7 +191,11 @@ export class HangarView {
   private dockedKey = "";
   private dockedRun = 0;
   /** The docked ships' own docking multi-effects (populateDocksWithInventoryShips), stepped each frame. */
-  private dockedMotions: DockingMotion[] = [];
+  private dockedMotions: [THREE.Object3D, DockingMotion][] = [];
+  /** A docked ship replaced in its dock by the boarded hull, dematerializing (for probes too). */
+  private leaving: { model: THREE.Object3D; motion: DockingMotion; until: number }[] = [];
+  /** The item whose dock the last boarded hull took. */
+  private displaced: number | null = null;
   /** The active ship's item, and each ship's dock in the loaded hangar (a Dock's dockedShipItemID), kept across boards. */
   private activeItemID: number | null = null;
   private readonly dockOf = new Map<number, THREE.Object3D>();
@@ -608,7 +612,8 @@ export class HangarView {
     const pool = empty.length ? empty : notPlayer.length ? notPlayer : own;
     const dock = pool[Math.floor(Math.random() * pool.length)]!;
     if (id !== null) {
-      for (const [item, d] of this.dockOf) if (d === dock && item !== id) this.dockOf.delete(item);
+      // (a ship standing there is replaced: it dematerializes - _ReplaceShipInDock - as the docked set is laid out again)
+      for (const [item, d] of this.dockOf) if (d === dock && item !== id) { this.dockOf.delete(item); this.displaced = item; }
       this.dockOf.set(id, dock);
     }
     return dock;
@@ -633,7 +638,17 @@ export class HangarView {
     if (key === this.dockedKey) return;
     this.dockedKey = key;
     const run = ++this.dockedRun;
-    for (const motion of this.dockedMotions) motion.dispose();
+    // the ship the boarded hull replaced in its dock: kept out of the docked set while its multi-effect dematerializes it
+    // (materialize 0), gone 15 s on (_ReplaceShipInDock's cleanUp)
+    const displaced = this.displaced;
+    this.displaced = null;
+    for (const [model, motion] of this.dockedMotions) {
+      if (displaced !== null && model.userData.dockedItemID === displaced && model.parent === this.docked) {
+        this.scene.attach(model);
+        motion.dematerialize();
+        this.leaving.push({ model, motion, until: performance.now() + 15000 });
+      } else motion.dispose();
+    }
     this.dockedMotions = [];
     this.docked.clear();
     if (!hangar || !playerDock) return;
@@ -681,7 +696,7 @@ export class HangarView {
       const motion = await DockingMotion.start(this.scene, model, dock, hangar, false, false, true).catch(() => null);
       if (!motion) return;
       if (run !== this.dockedRun || model.parent !== this.docked) { motion.dispose(); return; }
-      this.dockedMotions.push(motion);
+      this.dockedMotions.push([model, motion]);
     }));
     if (run !== this.dockedRun) return;
     // each dock holding a ship has its docking multi-effect at docked 1 (_ReplaceShipInDock), whose dockingDock machine
@@ -1109,7 +1124,26 @@ export class HangarView {
     this.animate(performance.now());
     // the docking ship's pose from its dock's multi-effect (after the hangar's own placing and bob)
     if (this.docking && !this.docking.update()) this.docking = null;
-    for (const motion of this.dockedMotions) motion.update();
+    for (const [, motion] of this.dockedMotions) motion.update();
+    // the replaced ships: their effects' activationStrength and clip sphere onto them, gone at their cleanUp
+    const nowMs = performance.now();
+    this.leaving = this.leaving.filter((l) => {
+      if (nowMs > l.until || this.stopped) { l.motion.dispose(); l.model.removeFromParent(); return false; }
+      l.motion.update();
+      const act = l.motion.shipActivation();
+      if (act !== null) setOwnerActivation(l.model, act);
+      stepOverlays(l.model);
+      const c = l.motion.shipClip();
+      if (c) {
+        const ud = l.model.userData;
+        if (ud.clipSphereFactor !== c.factor || (ud.clipSphereCenter as number[] | undefined)?.[2] !== -c.centerZ) {
+          ud.clipSphereFactor = c.factor;
+          ud.clipSphereCenter = [0, 0, -c.centerZ];
+          setClipSphere(l.model, l.model);
+        }
+      }
+      return true;
+    });
     if (!this.capitalCamera && !this.flight) this.controls.update();
     // the VFX's bindings from the hangar's colours into the ship's child effects (the light rigs' colour)
     if (this.vfx && this.hangarColors) this.applyExternalBindings(this.vfx, this.hangarColors);
@@ -1168,7 +1202,7 @@ export class HangarView {
     return { focalDistance: distance, focalLength, scale };
   }
   /** Each docked ship's own docking multi-effect's controller runs' states (for probes). */
-  dockedEffectStates(): ReturnType<typeof controllerStatesOf>[] { return this.dockedMotions.map((m) => m.controllerStates()); }
+  dockedEffectStates(): ReturnType<typeof controllerStatesOf>[] { return this.dockedMotions.map(([, m]) => m.controllerStates()); }
   /** The shown ship's and each docked ship's controller runs' states, by the ship's item ID (for probes). */
   shipControllerStates(): { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] {
     const out: { itemID: number | null; active: boolean; states: ReturnType<typeof controllerStatesOf> }[] = [];
