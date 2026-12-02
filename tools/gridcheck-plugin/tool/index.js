@@ -426,7 +426,7 @@ const STEPS = {
     },
   },
   iceLeave: {
-    keys: () => ["user"],
+    keys: () => ["user", "retry"],
     parse: (raw, ctx) => {
       if (!(Number.isSafeInteger(raw.iceLeave) && raw.iceLeave >= 0)) ctx.problem("iceLeave", "the ice each chunk keeps, a whole number, 0 or more");
       if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of a pilot in space on the ice site; default the held character");
