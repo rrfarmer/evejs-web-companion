@@ -316,6 +316,45 @@ function keptButtons(): NeocomEntry[] | null {
 function keepButtons(ids: readonly NeocomEntry[] | null): void {
   try { if (ids) localStorage.setItem(BUTTONS_KEY, JSON.stringify(ids)); else localStorage.removeItem(BUTTONS_KEY); } catch { /* storage off */ }
 }
+/** neocomIconColorSettings: settings 'neocom_icon_color_<btnID>' - 0 the default (white), 1 .. 12 the hues HSB((n - 1) / 12,
+ * 0.75, 1) (get_neocom_icon_color). */
+const ICON_COLORS_KEY = "evejs.play.neocomIconColors";
+function iconColors(): Record<string, number> {
+  try { const v = JSON.parse(localStorage.getItem(ICON_COLORS_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? (v as Record<string, number>) : {}; } catch { return {}; }
+}
+export function iconColorID(id: string): number { const n = iconColors()[id]; return typeof n === "number" && n >= 1 && n <= 12 ? n : 0; }
+function setIconColorID(id: string, n: number): void {
+  try { const all = iconColors(); if (n) all[id] = n; else delete all[id]; localStorage.setItem(ICON_COLORS_KEY, JSON.stringify(all)); } catch { /* storage off */ }
+}
+/** Color().SetHSB(h, 0.75, 1.0): the hue's colour as CSS rgb. */
+export function iconColorCss(n: number): string | null {
+  if (!n) return null;
+  const h = (n - 1) / 12, s = 0.75, v = 1;
+  const i = Math.floor(h * 6), f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  const [r, g, b] = ([[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]] as const)[i % 6]!;
+  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+}
+/** A button's or row's icon in its colour (the icon as a mask over the colour), or the plain icon where it has none. */
+function tintIcon(host: HTMLElement, id: string): void {
+  const img = host.querySelector<HTMLImageElement>(":scope > img");
+  const span = host.querySelector<HTMLElement>(":scope > .nc-tint");
+  const url = img?.getAttribute("src") ?? span?.dataset.src;
+  if (!url) return;
+  const color = iconColorCss(iconColorID(id));
+  if (color) {
+    const tint = span ?? document.createElement("span");
+    tint.className = "nc-tint";
+    tint.dataset.src = url;
+    tint.style.setProperty("--tex", `url("${url}")`);
+    tint.style.setProperty("--tint", color);
+    if (img) img.replaceWith(tint);
+  } else if (span) {
+    const plain = document.createElement("img");
+    plain.src = url;
+    plain.alt = "";
+    span.replaceWith(plain);
+  }
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -669,6 +708,50 @@ export class Neocom {
     // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
+    let menuAt = { x: 0, y: 0 };
+    // NeocomButtonColorPicker.LoadTooltipPanel: UI/Mail/Select Color over a ColorPanel of the twelve hues in six columns, its
+    // clear button (UI/SystemMenu/ResetSettings/Clear) back to the default; a pick kept and the icons drawn in it
+    const openColorPanel = (id: string) => {
+      document.querySelector(".nc-color-panel")?.remove();
+      const box = document.createElement("div");
+      box.className = "nc-color-panel";
+      const caption = document.createElement("div");
+      caption.className = "nc-color-caption";
+      caption.textContent = this.word("UI/Mail/Select Color", "Select Color");
+      const grid = document.createElement("div");
+      grid.className = "nc-color-grid";
+      const current = iconColorID(id);
+      const pick = (n: number) => {
+        box.remove();
+        setIconColorID(id, n);
+        renderButtons();
+        for (const host of document.querySelectorAll<HTMLElement>(`.eve-menu-entry[data-nc-row="${id}"]`)) tintIcon(host, id);
+      };
+      for (let n = 1; n <= 12; n++) {
+        const sw = document.createElement("button");
+        sw.type = "button";
+        sw.className = "nc-color-swatch" + (n === current ? " selected" : "");
+        sw.style.background = iconColorCss(n)!;
+        sw.dataset.color = String(n);
+        sw.addEventListener("click", () => pick(n));
+        grid.appendChild(sw);
+      }
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "nc-color-clear";
+      clear.title = this.word("UI/SystemMenu/ResetSettings/Clear", "Clear");
+      clear.innerHTML = `<img src="${clientTexture("res:/UI/Texture/eveicon/system_icons/close_16px.png")}" alt="">`;
+      clear.addEventListener("click", () => pick(0));
+      grid.appendChild(clear);
+      box.append(caption, grid);
+      box.style.left = `${menuAt.x}px`;
+      box.style.top = `${menuAt.y}px`;
+      box.addEventListener("mousedown", (e) => e.stopPropagation());
+      box.addEventListener("click", (e) => e.stopPropagation());
+      const away = (e: MouseEvent) => { if (!box.contains(e.target as Node)) { box.remove(); document.removeEventListener("mousedown", away, true); } };
+      document.addEventListener("mousedown", away, true);
+      document.body.appendChild(box);
+    };
     // NeocomGroupNamePopup: a 320 x 230 window (UI/Neocom/NeocomGroup) - the name (UI/Neocom/NeocomGroupName, 30 at most) and
     // the abbreviation (UI/Neocom/NeocomGroupNameAbbrev, 2 at most), Confirm (return in either) and Cancel
     const askGroupName = (label: string, abbrev: string, done: (label: string, abbrev: string) => void) => {
@@ -781,7 +864,7 @@ export class Neocom {
         keepButtons([...ids, id]);
         renderButtons();
       } : undefined, disabled: id ? null : notYet });
-      if (kind !== "footer") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
+      if (kind !== "footer") entries.push(id ? { label: "Icon Color", path: "UI/Neocom/IconColorMenu", run: () => openColorPanel(id) } : { label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
       return entries;
     };
     // The Neocom bar's buttons (BaseNeocomButton.GetMenu: the button data's menu - Unpin From Neocom for a removable
@@ -802,7 +885,7 @@ export class Neocom {
         if (on && this.blinks.delete(id)) this.paintIndicators();
       } });
       if (id === "agency") entries.push(null);
-      if (id !== "charactersheet" && id !== "help") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
+      if (id !== "charactersheet" && id !== "help") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", run: () => openColorPanel(id) });
       return entries;
     };
     const wireButtonMenu = (button: HTMLElement, id: string) => {
@@ -810,6 +893,7 @@ export class Neocom {
         event.preventDefault();
         event.stopPropagation();
         neocomTipOff();
+        menuAt = { x: event.clientX, y: event.clientY };
         rowMenu.open(event.clientX, event.clientY, buttonEntries(id));
       });
     };
@@ -860,6 +944,7 @@ export class Neocom {
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        menuAt = { x: event.clientX, y: event.clientY };
         rowMenu.open(event.clientX, event.clientY, rowEntries(kind, id));
       });
       // a command dragged from the EVE menu onto the bar (NeocomContainer.OnDragEnter / OnDropData -> OnBtnDataDropped:
@@ -917,6 +1002,8 @@ export class Neocom {
       functions.replaceChildren();
       for (const cmd of eveMenuFilter(commands, filter)) {
         const row = entry(cmd.label, cmd.icon, false);
+        row.dataset.ncRow = cmd.id;
+        tintIcon(row, cmd.id);
         if (cmd.id === "hyperNet" && !this.hyperNetAvailable) row.style.display = "none";
         wireRowMenu(row, EVE_MENU_FOOTER.some((i) => i.id === cmd.id) ? "footer" : "command", cmd.id);
         row.addEventListener("click", () => { close(); open(cmd.id); });
@@ -947,6 +1034,7 @@ export class Neocom {
         for (const item of g.items) {
           if (item.id === "jobboard" && !boardAvailable || item.id === "journal" && jobBoardMode !== "without-missions") continue;
           const c = entry(item.label, item.icon, false);
+          if (item.id) { c.dataset.ncRow = item.id; tintIcon(c, item.id); }
           if (item.id) {
             const id = item.id;
             c.dataset.uiPointer = neocomPointerName(id);
@@ -1142,6 +1230,7 @@ export class Neocom {
       el.dataset.uiPointer = neocomPointerName(b.id);
       el.setAttribute("aria-label", b.label);
       el.innerHTML = `<img src="${b.icon}" alt="">`;
+      tintIcon(el, b.id);
       el.append(this.indicator(b.id));
       this.buttons.set(b.id, el);
       if (b.id === "chat") wireChatTrigger(el);
