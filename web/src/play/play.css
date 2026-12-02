@@ -185,6 +185,12 @@ button { font: inherit; color: inherit; }
 .eve-menu { overflow: auto; }
 /* PanelEveMenu.main: the footer commands follow the groups directly; BTNTYPE_SPACER is a 30 px TOTOP container (after Omega Subscription). */
 .eve-menu-spacer { height: 30px; }
+/* NeoComeSearchField: TOTOP in the panel's searchContainer (no padding), 48 high; main and function_container sit 8 in, 4 below it */
+.eve-menu-search { display: block; box-sizing: border-box; width: calc(100% + 8px); height: 48px; margin: -4px 0 4px -8px; padding: 0 12px;
+  background: rgba(255, 255, 255, 0.04); border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); color: #fff; font: inherit; outline: none; }
+.eve-menu-search::placeholder { color: rgba(255, 255, 255, 0.4); }
+.eve-menu-main[hidden], .eve-menu-functions[hidden] { display: none; }
+.eve-menu-entry.selected { background: url(/client-res/ui/texture/classes/neocom/panelentrybg.png) center / 100% 100% no-repeat; color: #fff; }
 .eve-menu-sub { padding: 0; }
 .nc-chat-panel { width: min(220px, 100vw); max-height: 100vh; overflow: auto; }
 .eve-menu-entry { position: relative; display: flex; align-items: center; width: 100%; height: 48px; padding: 0 28px 0 8px; gap: 12px;

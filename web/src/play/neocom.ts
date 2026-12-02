@@ -192,6 +192,51 @@ export const EVE_MENU: readonly EveMenuGroup[] = [
   ] },
 ];
 
+/** fuzzy.levenshtein (the client's fuzzy package). */
+function levenshtein(left: string, right: string): number {
+  if (left === right) return 0;
+  if (!left) return right.length;
+  if (!right) return left.length;
+  let current = Array.from({ length: right.length + 1 }, (_, i) => i);
+  for (let r = 1; r <= left.length; r++) {
+    const previous = current;
+    current = [r, ...new Array<number>(right.length).fill(0)];
+    for (let c = 1; c <= right.length; c++) {
+      current[c] = Math.min(previous[c - 1]! + (left[r - 1] === right[c - 1] ? 0 : 1), previous[c]! + 1, current[c - 1]! + 1);
+    }
+  }
+  return current[right.length]!;
+}
+
+/**
+ * PanelEveMenu.GetFilterFunctionButtons: every search word must match some label word that starts with its letter, by
+ * the Levenshtein distance (under 3) between the word's prefix of the search word's length and the search word; the
+ * score is the sum of each search word's best distance, sorted by score, then by the lower-cased label.
+ */
+export function eveMenuFilter<T extends { label: string }>(commands: readonly T[], filter: string): T[] {
+  const searchWords = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const scored: [number, string, T][] = [];
+  for (const cmd of commands) {
+    const labelLower = cmd.label.toLowerCase();
+    const labelWords = labelLower.split(/\s+/).filter(Boolean);
+    let total = 0;
+    let all = true;
+    for (const word of searchWords) {
+      let best = -1;
+      for (const lw of labelWords) {
+        if (lw[0] !== word[0]) continue;
+        const dist = levenshtein(lw.slice(0, word.length), word);
+        if (dist < 3 && (best === -1 || dist < best)) best = dist;
+      }
+      if (best === -1) { all = false; break; }
+      total += best;
+    }
+    if (all) scored.push([total, labelLower, cmd]);
+  }
+  scored.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  return scored.map((s) => s[2]);
+}
+
 const EVE_MENU_FOOTER = [
   { id: "newEdenStore", label: "New Eden Store", icon: icon("NES") },
   { id: "plexVault", label: "PLEX Vault", icon: clientTexture("res:/UI/Texture/Plex/plex_128_gradient_white.png") },
@@ -519,6 +564,59 @@ export class Neocom {
       return el;
     };
     const boardAvailable = jobBoardMode !== "disabled";
+    // PanelEveMenu.ConstructMainCont: the search field (NeoComeSearchField, PanelEntryBase.default_height 48 high, hint
+    // UI/Search/SearchForFunction, focused when the menu opens and cleared on focus) above main (the groups and the
+    // footer) and function_container (the filter's commands, hidden until a filter is typed)
+    const search = document.createElement("input");
+    search.className = "eve-menu-search";
+    search.type = "text";
+    search.placeholder = "Search for function";
+    search.setAttribute("aria-label", "Search for function");
+    const main = document.createElement("div");
+    main.className = "eve-menu-main";
+    const functions = document.createElement("div");
+    functions.className = "eve-menu-functions";
+    functions.hidden = true;
+    menu.append(search, main, functions);
+    // CollectCommands: each group's commands, then the footer's (the page's ones with a window; ConstructFunctionButtons
+    // skips a command uicore.cmd has none for)
+    const commands: { id: string; label: string; icon: string }[] = [];
+    for (const g of EVE_MENU) for (const item of g.items) {
+      if (!item.id || item.id === "jobboard" && !boardAvailable || item.id === "journal" && jobBoardMode !== "without-missions") continue;
+      commands.push({ id: item.id, label: item.label, icon: item.icon });
+    }
+    for (const item of EVE_MENU_FOOTER) commands.push(item);
+    let selection = 0;
+    const rows = () => [...functions.children].filter((c) => (c as HTMLElement).style.display !== "none") as HTMLElement[];
+    const paintSelection = () => rows().forEach((r, i) => r.classList.toggle("selected", i === selection));
+    const runFilter = () => {
+      const filter = search.value.trim().toLowerCase();
+      if (!filter) { main.hidden = false; functions.hidden = true; return; }
+      main.hidden = true;
+      functions.hidden = false;
+      sub.hidden = true;
+      functions.replaceChildren();
+      for (const cmd of eveMenuFilter(commands, filter)) {
+        const row = entry(cmd.label, cmd.icon, false);
+        if (cmd.id === "hyperNet" && !this.hyperNetAvailable) row.style.display = "none";
+        row.addEventListener("click", () => { close(); open(cmd.id); });
+        functions.appendChild(row);
+      }
+      paintSelection();
+    };
+    search.addEventListener("input", runFilter);
+    search.addEventListener("focus", () => { search.value = ""; runFilter(); });
+    search.addEventListener("keydown", (event) => {
+      if (functions.hidden) return;
+      // MoveFilterSelectionDown / Up (Up may leave nothing selected, at -1); ExecFilter on return: the selected row, or the first
+      if (event.key === "ArrowDown") { selection = Math.min(selection + 1, rows().length - 1); paintSelection(); event.preventDefault(); }
+      else if (event.key === "ArrowUp") { if (selection >= 0) selection -= 1; paintSelection(); event.preventDefault(); }
+      else if (event.key === "Enter") {
+        const list = rows();
+        const pick = selection >= 0 && selection < list.length ? list[selection] : list[0];
+        if (pick) { event.preventDefault(); pick.click(); }
+      }
+    });
     for (const g of EVE_MENU) {
       const el = entry(g.label, g.icon, true);
       this.menuEntries.push({ el, ids: g.items.flatMap((i) => (i.id ? [i.id] : [])), sub: false });
@@ -549,7 +647,7 @@ export class Neocom {
       };
       el.addEventListener("mouseenter", show);
       el.addEventListener("click", show);
-      menu.appendChild(el);
+      main.appendChild(el);
     }
     const footer = document.createElement("div");
     footer.className = "eve-menu-footer";
@@ -565,7 +663,7 @@ export class Neocom {
         footer.appendChild(spacer);
       }
     }
-    menu.appendChild(footer);
+    main.appendChild(footer);
     document.body.appendChild(menu);
     document.body.appendChild(sub);
     const chatPanel = document.createElement("div");
@@ -626,6 +724,7 @@ export class Neocom {
       e.stopPropagation(); menu.hidden = !menu.hidden; sub.hidden = true;
       const r = this.root.getBoundingClientRect();
       menu.style.left = `${r.right}px`; menu.style.top = `${r.top}px`; menu.style.height = `${r.height}px`;
+      if (!menu.hidden) { selection = 0; search.value = ""; runFilter(); search.focus(); }
     });
     menu.addEventListener("click", (e) => e.stopPropagation());
     sub.addEventListener("click", (e) => e.stopPropagation());

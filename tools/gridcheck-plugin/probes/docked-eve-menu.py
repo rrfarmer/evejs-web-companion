@@ -2,7 +2,8 @@
 order - id, label, type, whether visible / available where the button data says - then the bottom buttons; read with the
 menu's panel open (neocomSvc.ShowEveMenu; the Neocom first created where the client has none - CreateNeocom): the root, and the open panel's texts in order (each group's entry panel opened - PanelEntryGroup.ToggleNeocomPanel - to read its drawn
 entries' labels and icons, a group with none opened again after a longer wait; each group's button data children with
-whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon), then the panel shut (ToggleEveMenu)."""
+whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon; the search field - its height, hint, focus - and the rows PanelEveMenu.OnSearchEdit
+lists for a few filters), then the panel shut (ToggleEveMenu)."""
 import blue
 
 def safe(fn):
@@ -103,6 +104,20 @@ def measure():
         hovered.append(dict(group=safe(lambda: text(g.btnData.label)), panel=type(sub).__name__, tries=tries, entries=entries, btnChildren=cmds))
         safe(lambda: neocom.CloseChildrenPanels(g.btnData.parent))
         blue.synchro.SleepWallclock(300)
+    edit = getattr(panel, 'search_edit', None)
+    search = dict(cls=type(edit).__name__, height=safe(lambda: edit.height), hint=safe(lambda: text(edit.hintText)),
+                  focused=safe(lambda: uicore.registry.GetFocus() is edit), filters={})
+    for f in ('mar', 'log', 'fit', 'mr', 'skin', 'zzz', 'set'):
+        err = safe(lambda: panel.OnSearchEdit(f))
+        blue.synchro.SleepWallclock(300)
+        scored = safe(lambda: [text(c.label) for c in panel.GetFilterFunctionButtons(f)])
+        collected = safe(lambda: len(panel.CollectCommands()))
+        rows = []
+        for e in list(getattr(getattr(panel, 'function_container', None), 'children', None) or []):
+            rows.append([text(getattr(getattr(e, 'label', None), 'text', None)), safe(lambda: bool(e.display)), safe(lambda: e.height),
+                         safe(lambda: bool(getattr(e, 'isSelected', False) or getattr(e, '_selected', False)))])
+        search['filters'][f] = dict(err=err, scored=scored, collected=collected, rows=rows, idx=safe(lambda: panel.selection_idx), mainShown=safe(lambda: bool(panel.main.display)))
+    safe(lambda: panel.OnSearchEdit(''))
     root = neocom.GetEveMenuBtnDataRoot()
     out = []
     for group in children_of(root):
@@ -111,6 +126,6 @@ def measure():
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, hovered=hovered)
 
 result = safe(measure)
