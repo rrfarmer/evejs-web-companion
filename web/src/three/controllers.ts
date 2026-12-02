@@ -81,7 +81,7 @@ export interface SofController {
 }
 
 /** The owning space object's numbers a few functions read (BoundingSphereRadius, ShipBoosterIntensity, GetExternalControllerVariable). */
-type ObjectInfo = { radius(): number; booster(): number; external(name: string): number | undefined };
+type ObjectInfo = { radius(): number; booster(): number; external(name: string): number | undefined; animationPlaying?(layer: string): boolean };
 type Scope = { vars: Map<string, number>; stateTime: number; curveSetTime: (name: string) => number; ship?: () => { speed: number; max: number }; curve?: (x: number) => number; object?: ObjectInfo };
 
 /**
@@ -179,9 +179,14 @@ export function compileCondition(src: string): Compiled {
         // it has none)
         if (t === "ShipSpeed" && !args.length) { pure = false; return (s) => s.ship?.().speed ?? 0; }
         if (t === "ShipMaxSpeed" && !args.length) { pure = false; return (s) => { const m = s.ship?.().max ?? 0; return m > 0 ? m : 1; }; }
-        // IsAnimationPlaying("layer") and AnimationTime("name"): the owner's geometry animations - none play here, so
-        // nought (a hull controller's transitions wait on them)
-        if ((t === "IsAnimationPlaying" || t === "AnimationTime") && args.length === 1 && typeof args[0] === "string") { pure = false; return () => 0; }
+        // IsAnimationPlaying("layer"): 1 while the owner's mesh rig's layer has time left (Tr2ControllerExpression:
+        // GetAnimationRemainingTime() > 0; "" the base layer), else 0 - and 0 without a rig; AnimationTime("name"): nought
+        if (t === "IsAnimationPlaying" && args.length === 1 && typeof args[0] === "string") {
+          const layer = args[0];
+          pure = false;
+          return (s) => (s.object?.animationPlaying?.(layer) ? 1 : 0);
+        }
+        if (t === "AnimationTime" && args.length === 1 && typeof args[0] === "string") { pure = false; return () => 0; }
         // Curve(x): an AnimateValue's curve at x (Tr2ActionAnimateValue's extra function; nought without one)
         if (t === "Curve" && args.length === 1 && typeof args[0] === "function") {
           const x = args[0];
@@ -492,6 +497,14 @@ export class ControllerRun {
         if (store && name in store) return store[name];
       }
       return undefined;
+    },
+    // (the owning space object's mesh rig: meshRig.ts, on the model above)
+    animationPlaying: (layer) => {
+      for (let o: THREE.Object3D | null = this.owner; o; o = o.parent) {
+        const rig = o.userData.meshRig as { remaining(mask: string): number } | undefined;
+        if (rig) return rig.remaining(layer) > 0;
+      }
+      return false;
     },
   };
 

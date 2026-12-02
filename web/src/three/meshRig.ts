@@ -96,6 +96,17 @@ export class MeshRig {
     return true;
   }
 
+  /**
+   * A layer's animation time left (Tr2GrannyAnimationLayer GetAnimationRemainingTime): its loops' end less now, after
+   * its delay; forever (Infinity) for a looping one; 0 for a layer that plays nothing.
+   */
+  remaining(mask: string): number {
+    const layer = this.layers.get(mask);
+    if (!layer) return 0;
+    if (layer.loops <= 0) return Infinity;
+    return Math.max(0, layer.start + (layer.loops * layer.anim.duration) / layer.speed - performance.now() / 1000);
+  }
+
   /** The bones posed for `now` (seconds). */
   update(now: number): void {
     const v: number[] = [];
