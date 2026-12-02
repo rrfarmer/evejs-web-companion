@@ -387,6 +387,8 @@ export class Neocom {
     return button && button.style.visibility !== "hidden" ? button : this.portrait;
   });
   private windowStates: ReadonlyMap<string, "open" | "active"> = new Map();
+  /** The open windows' own buttons rebuilt (set up with the buttons). */
+  private refreshTemps: () => void = () => {};
   /**
    * btnDataNode's blink: SetBlinkingOn - NUM_BLINKS 3 (each neocomSvc blink pulse, BLINK_INTERVAL 1 s, BlinkOnce: the
    * icon's glow 0 -> 2 and back, ANIM_WAVE), hasNewActivity for 8 s and the blink hint; hovering ends the blinks and the
@@ -630,6 +632,7 @@ export class Neocom {
    */
   setWindowStates(states: ReadonlyMap<string, "open" | "active">): void {
     this.windowStates = states;
+    this.refreshTemps();
     // a window brought up ends its button's blink (the client's CheckContinueBlinking on opening it)
     for (const [id, st] of states) if (st === "active" && this.blinks.has(id)) this.blinks.delete(id);
     this.paintIndicators();
@@ -891,7 +894,7 @@ export class Neocom {
     const buttonEntries = (id: string): (ContextEntry | null)[] => {
       const entries: (ContextEntry | null)[] = [];
       // btnDataNode.Remove: off the Neocom's buttons (the EVE menu keeps its entry)
-      if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards") entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => {
+      if (id !== "charactersheet" && id !== "skills" && id !== "loginRewards" && !this.windowStates.has(id)) entries.push({ label: "Unpin From Neocom", path: "UI/Neocom/UnpinFromNeocom", run: () => {
         keepButtons(withoutID(currentButtons(), id));
         renderButtons();
       } });
@@ -1497,8 +1500,35 @@ export class Neocom {
         mainEls.push(el);
         list.appendChild(el);
       }
+      this.refreshTemps();
       this.paintIndicators();
       requestAnimationFrame(check);
+    };
+    // neocomSvc.OnWindowOpened -> ConstructWindowButtonData: a window open whose button is nowhere on the Neocom gets one at
+    // the end of the bar (BTNTYPE_WINDOW, its caption and icon, open); OnWindowClosed -> RemoveWindowButton takes it away
+    const tempEls: HTMLElement[] = [];
+    // in the order the windows were opened (each one appended as it comes)
+    let tempOrder: string[] = [];
+    this.refreshTemps = () => {
+      for (const el of tempEls.splice(0)) {
+        const id = el.dataset.ncTemp!;
+        if (this.buttons.get(id) === el) this.buttons.delete(id);
+        el.remove();
+      }
+      const onBar = new Set(currentButtons().flatMap((e) => (isGroup(e) ? e.ids : [e])));
+      tempOrder = tempOrder.filter((id) => this.windowStates.has(id));
+      for (const id of this.windowStates.keys()) if (!tempOrder.includes(id)) tempOrder.push(id);
+      for (const id of tempOrder) {
+        if (onBar.has(id) || id === "chat" || id === "charactersheet" || id === "skills" || id === "loginRewards") continue;
+        const b = defaults.get(id) ?? pinnable.get(id);
+        if (!b) continue;
+        const el = makeButton(b);
+        el.classList.add("nc-temp");
+        el.dataset.ncTemp = id;
+        tempEls.push(el);
+        list.appendChild(el);
+      }
+      this.paintIndicators();
     };
     renderButtons();
     requestAnimationFrame(check);

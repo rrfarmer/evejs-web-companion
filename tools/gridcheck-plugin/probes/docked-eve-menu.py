@@ -369,6 +369,32 @@ def measure_open(neocom, created, closes, stamp, HOLD):
             w.Close()
             blue.synchro.SleepWallclock(300)
         safe(run)
+    def bar_read():
+        rows = []
+        for c in list(nc2.buttonCont.children):
+            bd = getattr(c, 'btnData', None)
+            ind = getattr(c, 'buttonIndicator', None)
+            rows.append(dict(name=safe(lambda: text(c.name)), cls=type(c).__name__, y=safe(lambda: c.GetAbsolute()[1]), open=safe(lambda: bool(bd.isOpen) if hasattr(bd, 'isOpen') else None),
+                             children=safe(lambda: len(bd.children)), label=safe(lambda: text(bd.label)), indicator=safe(lambda: [ind.display, round(ind.opacity, 2), ind.height] if ind is not None else None)))
+        return rows
+    from eve.client.script.ui.shared.neocom.notepad import NotepadWindow
+    openRead = dict(before=bar_read())
+    def open_two():
+        Calculator.Open()
+        blue.synchro.SleepWallclock(600)
+        NotepadWindow.Open()
+        blue.synchro.SleepWallclock(1200)
+    safe(open_two)
+    openRead['opened'] = bar_read()
+    def close_two():
+        for cls in (Calculator, NotepadWindow):
+            w = cls.GetIfOpen()
+            if w:
+                w.Close()
+        blue.synchro.SleepWallclock(1200)
+    safe(close_two)
+    openRead['closed'] = bar_read()
+    widthRead['openRead'] = openRead
     calc_place('calc64left')
     safe(lambda: nc2.SetAlignRight())
     blue.synchro.SleepWallclock(800)
