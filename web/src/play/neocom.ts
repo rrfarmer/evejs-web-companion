@@ -7,6 +7,7 @@ import { CHAT_POINTERS, neocomPointerName } from "./uiPointer.ts";
 import { shortcutOf } from "./shortcutKeys.ts";
 import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue, showSkillTrainingTooltip, type SkillTrainingTip, type TooltipValue } from "./labelShortcutTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
+import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
 import { WalletBalancePopup, type WalletBalanceUpdate } from "./walletBalancePopup.ts";
 import type { SkillsState } from "../store/types.ts";
 import type { JobBoardMode } from "../bridge/jobBoardMode.ts";
@@ -237,6 +238,16 @@ export function eveMenuFilter<T extends { label: string }>(commands: readonly T[
   return scored.map((s) => s[2]);
 }
 
+/** btnDataNode.IsBlinkingEnabled / _SetBlink: settings.char.ui 'neoblinkByID', a button's blinking on unless set off. */
+const BLINK_KEY = "evejs.play.neoblinkByID";
+function blinkSettings(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(BLINK_KEY) ?? "{}") as Record<string, boolean>; } catch { return {}; }
+}
+export function isBlinkEnabled(id: string): boolean { return blinkSettings()[id] !== false; }
+function setBlinkEnabled(id: string, on: boolean): void {
+  try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
+}
+
 const EVE_MENU_FOOTER = [
   { id: "newEdenStore", label: "New Eden Store", icon: icon("NES") },
   { id: "plexVault", label: "PLEX Vault", icon: clientTexture("res:/UI/Texture/Plex/plex_128_gradient_white.png") },
@@ -349,6 +360,8 @@ export class Neocom {
     // only (Calendar, in Social) blinks its node, and the EVE menu button pulses while any child blinks (IsBlinking:
     // _IsAnyChildBlinking; ProcessNeocomBlinkPulse -> BlinkOnce)
     if (!this.buttons.has(id) && !EVE_MENU.some((g) => g.items.some((i) => i.id === id))) return;
+    // SetBlinkingOn: nothing while the button's blinking is switched off (Disable Button Blink)
+    if (!isBlinkEnabled(id)) return;
     const was = this.blinks.get(id);
     if (was && was.left > 0) return;
     this.blinks.set(id, { left: 3, newUntil: Date.now() + 8000, hint: hint || was?.hint || "" });
@@ -573,6 +586,33 @@ export class Neocom {
       return el;
     };
     const boardAvailable = jobBoardMode !== "disabled";
+    // PanelEntryBase.GetMenu: the button data's menu (a command: its blink switch - btnDataNode.GetMenu; a group in the EVE
+    // menu: none), Pin To Neocom where CanPinToNeocom (not the New Eden Store while its own button shows), then Icon Color
+    // (not for the footer's ids, get_veto_tags) - natively (native-eve-menu-14557): a group Pin To Neocom, Icon Color; a
+    // group's command Disable Button Blink, Pin To Neocom, Icon Color; the footer Disable Button Blink, Pin To Neocom, the New
+    // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
+    const rowMenu = new ContextMenu();
+    const notYet = "Not in the play page yet";
+    const rowEntries = (kind: "group" | "command" | "footer", id: string | null): ContextEntry[] => {
+      const entries: ContextEntry[] = [];
+      if (kind !== "group" && id) {
+        const on = isBlinkEnabled(id);
+        entries.push({ label: on ? "Disable Button Blink" : "Enable Button Blink", path: on ? "UI/Neocom/ConfigBlinkOff" : "UI/Neocom/ConfigBlinkOn", run: () => {
+          setBlinkEnabled(id, !on);
+          if (on && this.blinks.delete(id)) this.paintIndicators();
+        } });
+      }
+      if (id !== "newEdenStore") entries.push({ label: "Pin To Neocom", path: "UI/Neocom/PinToNeocom", disabled: notYet });
+      if (kind !== "footer") entries.push({ label: "Icon Color", path: "UI/Neocom/IconColorMenu", disabled: notYet });
+      return entries;
+    };
+    const wireRowMenu = (row: HTMLElement, kind: "group" | "command" | "footer", id: string | null) => {
+      row.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        rowMenu.open(event.clientX, event.clientY, rowEntries(kind, id));
+      });
+    };
     // PanelEveMenu.ConstructMainCont: the search field (NeoComeSearchField, PanelEntryBase.default_height 48 high, hint
     // UI/Search/SearchForFunction, focused when the menu opens and cleared on focus) above main (the groups and the
     // footer) and function_container (the filter's commands, hidden until a filter is typed)
@@ -608,6 +648,7 @@ export class Neocom {
       for (const cmd of eveMenuFilter(commands, filter)) {
         const row = entry(cmd.label, cmd.icon, false);
         if (cmd.id === "hyperNet" && !this.hyperNetAvailable) row.style.display = "none";
+        wireRowMenu(row, EVE_MENU_FOOTER.some((i) => i.id === cmd.id) ? "footer" : "command", cmd.id);
         row.addEventListener("click", () => { close(); open(cmd.id); });
         functions.appendChild(row);
       }
@@ -628,6 +669,7 @@ export class Neocom {
     });
     for (const g of EVE_MENU) {
       const el = entry(g.label, g.icon, true);
+      wireRowMenu(el, "group", null);
       this.menuEntries.push({ el, ids: g.items.flatMap((i) => (i.id ? [i.id] : [])), sub: false });
       const show = () => {
         sub.replaceChildren();
@@ -646,7 +688,7 @@ export class Neocom {
             c.addEventListener("mouseenter", () => neocomTipOn(c, id, this.buttons.has(id) ? "" : this.blinks.get(id)?.hint ?? ""));
           }
           if (item.id === null) { c.disabled = true; c.title = "Not in the play page yet"; }
-          else c.addEventListener("click", () => { close(); open(item.id!); });
+          else { wireRowMenu(c, "command", item.id); c.addEventListener("click", () => { close(); open(item.id!); }); }
           sub.appendChild(c);
         }
         this.paintIndicators();
@@ -663,6 +705,7 @@ export class Neocom {
     footer.className = "eve-menu-footer";
     for (const item of EVE_MENU_FOOTER) {
       const button = entry(item.label, item.icon, false);
+      wireRowMenu(button, "footer", item.id);
       button.addEventListener("mouseenter", () => { sub.hidden = true; });
       button.addEventListener("focus", () => { sub.hidden = true; });
       button.addEventListener("click", () => { close(); open(item.id); });

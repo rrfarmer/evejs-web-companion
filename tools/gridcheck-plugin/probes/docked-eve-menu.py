@@ -5,7 +5,7 @@ entries' labels and icons, a group with none opened again after a longer wait; e
 whether uicore.cmd has their command; the panel's own entries - groups, spacers, footer - with label and icon; the search field - its height, hint, focus, its parts' tree - the panel's geometry, and the rows PanelEveMenu.OnSearchEdit
 lists for a few filters; every CloseAllPanels, ClosePanel, OnGlobalMouseDown and PanelEveMenu.Close call recorded from ShowEveMenu on,
 the mouse downs and OnNeocomButtonsRecreated - the new Neocom's UpdateButtons - held from closing the panel while it is read), then the panel shut (ToggleEveMenu)."""
-import blue
+import blue, localization
 
 def safe(fn):
     try:
@@ -58,6 +58,24 @@ def panel_texts(o, out, depth=0):
         out.append([type(o).__name__, text(t)])
     for c in (getattr(o, 'children', None) or []):
         panel_texts(c, out, depth + 1)
+
+def menu_of(row):
+    out = []
+    m = safe(lambda: row.GetMenu())
+    if not isinstance(m, list):
+        return m
+    for e in m:
+        if e is None:
+            out.append(None)
+            continue
+        if isinstance(e, tuple):
+            lbl = e[0]
+            label = safe(lambda: text(lbl)) if isinstance(lbl, basestring) else safe(lambda: text(localization.GetByLabel(lbl[0])) if isinstance(lbl, tuple) else text(getattr(lbl, 'text', None) or unicode(lbl)))
+            out.append(dict(kind='tuple', label=label, labelType=type(lbl).__name__, fn=safe(lambda: getattr(e[1], '__name__', str(e[1])[:60])), args=safe(lambda: len(e[2]) if len(e) > 2 else 0)))
+        else:
+            out.append(dict(kind=type(e).__name__, label=safe(lambda: text(e.GetText() if hasattr(e, 'GetText') else getattr(e, 'text', None))), view=safe(lambda: getattr(getattr(e, 'menuEntryViewClass', None), '__name__', None)),
+                            sub=safe(lambda: type(e.subMenuData).__name__), enabled=safe(lambda: getattr(e, 'enabled', None))))
+    return out
 
 def measure():
     neocom = sm.GetService('neocom')
@@ -177,6 +195,11 @@ def measure_open(neocom, created, closes, stamp, HOLD):
     safe(lambda: und.deselect(animate=False))
     looks['tungsten'] = safe(lambda: list(__import__('eve.client.script.ui.eveColor', fromlist=['x']).TUNGSTEN_GREY))
     looks['focusDark'] = safe(lambda: list(__import__('eve.client.script.ui.eveThemeColor', fromlist=['x']).THEME_FOCUSDARK))
+    rowMenus = {}
+    for idx in (0, 1, 9, 11, 13, 16):
+        r = rows0[idx] if len(rows0) > idx else None
+        if r is not None:
+            rowMenus['%d %s' % (idx, text(getattr(getattr(r, 'label', None), 'text', None)))] = menu_of(r)
     drawn = []
     for e in list(getattr(getattr(panel, 'main', None), 'children', None) or []):
         lbl = getattr(e, 'label', None)
@@ -206,6 +229,9 @@ def measure_open(neocom, created, closes, stamp, HOLD):
             entries.append(dict(cls=type(e).__name__, id=safe(lambda: text(e.btnData.id)), label=text(getattr(lbl, 'text', None)),
                                 icon=safe(lambda: text(ico.texturePath)) if ico is not None else None, abs=safe(lambda: list(e.GetAbsolute())),
                                 required=safe(lambda: e.GetRequiredWidth()), labelAbs=safe(lambda: list(lbl.GetAbsolute())), iconAbs=safe(lambda: list(ico.GetAbsolute()))))
+        subRows = list(getattr(getattr(sub, 'main', None), 'children', None) or [])
+        if subRows and len(rowMenus) < 9:
+            rowMenus['%s / %s' % (text(g.btnData.label), text(getattr(getattr(subRows[0], 'label', None), 'text', None)))] = menu_of(subRows[0])
         cmds = []
         for c in children_of(g.btnData):
             cmds.append(dict(id=safe(lambda: text(c.id)), btnType=safe(lambda: c.btnType), cmd=safe(lambda: text(getattr(c, 'cmdName', None))),
@@ -249,6 +275,6 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
