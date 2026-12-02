@@ -6,6 +6,9 @@
   // route entries (CelestialChecker OfferSetDestination - not the system the pilot is in nor the route's last
   // waypoint - and OfferAddWaypoint / RemoveWaypoint); an avoidable place Avoid / Do Not Avoid. Shared by the
   // workspace's route panel (Travel.svelte) and the play view's search results window (LocationSearchWindow.svelte).
+  // `grouped` (the search window, ListWindow.ShowList lstDataIsGrouped): each kind a ListGroup, collapsed, labelled
+  // SectionHeader '<kind> (<count>)' (GetScrollListGroup, 140 to 152); item types grouped by their category, sorted by
+  // categoryID, each labelled its category's name (_AppendScrollGroupsInvItems). Read natively, docked-search-panel.py (14530).
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, LocationFound } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -13,7 +16,7 @@
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { avoidanceItems, isAvoidablePlace } from "../nav/autopilotSettings.ts";
   import { AVOID_WORDS, avoidEntryWords } from "./avoidLocation.ts";
-  let { store, flow, found, searchedFor }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string } = $props();
+  let { store, flow, found, searchedFor, grouped = false }: { store: ClientStore; flow: AppFlow; found: ReadonlyMap<number, readonly LocationFound[]>; searchedFor: string; grouped?: boolean } = $props();
   const SEARCH_RESULT_WORDS = {
     header: "UI/Common/SearchResults",
     numResults: "UI/Search/UniversalSearch/WindowHeaderNumResults",
@@ -23,15 +26,40 @@
     setDestination: "UI/Inflight/SetDestination",
     removeWaypoint: "UI/Inflight/RemoveWaypoint",
     addWaypoint: "UI/Inflight/AddWaypoint",
+    sectionHeader: "UI/Search/UniversalSearch/SectionHeader",
   } as const;
   /** The kinds in the order the client lists them (searchUtil.py RESULT_ORDER, 30 to 42), with its label for each. */
   const RESULT_ORDER: readonly { readonly resultType: number; readonly label: string; readonly own: string }[] = [
+    { resultType: 1, label: "UI/Search/UniversalSearch/Agents", own: "Agents" },
+    { resultType: 2, label: "UI/Search/UniversalSearch/Characters", own: "Characters" },
+    { resultType: 5, label: "UI/Search/UniversalSearch/Factions", own: "Factions" },
+    { resultType: 3, label: "UI/Search/UniversalSearch/Corporations", own: "Corporations" },
+    { resultType: 4, label: "UI/Search/UniversalSearch/Alliances", own: "Alliances" },
     { resultType: 8, label: "UI/Search/UniversalSearch/Regions", own: "Regions" },
     { resultType: 7, label: "UI/Search/UniversalSearch/SolarSystems", own: "Solar systems" },
     { resultType: 9, label: "UI/Common/LocationTypes/Stations", own: "Stations" },
+    { resultType: 12, label: "UI/Common/LocationTypes/Structures", own: "Structures" },
     { resultType: 13, label: "UI/Common/LocationTypes/Structures", own: "Structures" },
     { resultType: 6, label: "UI/Search/UniversalSearch/Constellations", own: "Constellations" },
   ];
+  /** Item types (ResultType.item_type): grouped by their category, as the window shows them. */
+  let typeCategories = $state<ReadonlyMap<number, number | null>>(new Map());
+  $effect(() => {
+    const ids = (found.get(10) ?? []).map((place) => place.id);
+    if (!ids.length) return;
+    flow.requestNames(ids.map((id) => ({ kind: "typeCategory" as const, id })));
+    void flow.typeFacts(ids).then((facts) => { typeCategories = new Map(ids.map((id) => [id, facts?.get(id)?.categoryID ?? null])); }, () => {});
+  });
+  const typeGroups = $derived.by(() => {
+    const byCategory = new Map<number, LocationFound[]>();
+    for (const place of found.get(10) ?? []) { const c = typeCategories.get(place.id) ?? -1; byCategory.set(c, [...(byCategory.get(c) ?? []), place]); }
+    return [...byCategory].sort((a, b) => a[0] - b[0]).map(([categoryID, places]) => ({ key: `inv_10_${categoryID}`,
+      label: resolvedName($names.resolved, "typeCategory", places[0]!.id, word("UI/Search/UniversalSearch/Types", "Types")), places }));
+  });
+  /** The groups in the window's order: each kind under its label, then the item types by category. */
+  const shownGroups = $derived([...RESULT_ORDER.map((kind) => ({ key: String(kind.resultType), resultType: kind.resultType, label: word(kind.label, kind.own), places: found.get(kind.resultType) ?? [] })),
+    ...typeGroups.map((g) => ({ ...g, resultType: 10 }))].filter((g) => g.places.length > 0));
+  const sectionLabel = (label: string, count: number): string => countWord(SEARCH_RESULT_WORDS.sectionHeader, { resultType: label, numberReturned: count }, `${label} (${count})`);
   /** search_const.max_result_count: at that many, the client says there are more. */
   const MAX_RESULT_COUNT = 500;
   // svelte-ignore state_referenced_locally
@@ -86,10 +114,12 @@
   <p class="note">{total >= MAX_RESULT_COUNT
     ? countWord(SEARCH_RESULT_WORDS.overMax, { maxNumber: MAX_RESULT_COUNT, searchStr: searchedFor }, `More than ${MAX_RESULT_COUNT} found for “${searchedFor}”.`)
     : countWord(SEARCH_RESULT_WORDS.numResults, { numResults: total, searchStr: searchedFor }, `${total} found for “${searchedFor}”.`)}</p>
-  {#each RESULT_ORDER as kind (kind.resultType)}
-    {@const places = found.get(kind.resultType) ?? []}
+  {#each shownGroups as group (group.key)}
+    {@const places = group.places}
+    {@const kind = { resultType: group.resultType }}
     {#if places.length > 0}
-      <h4>{word(kind.label, kind.own)}</h4>
+      <details class="search-group" open={!grouped}>
+      <summary>{grouped ? sectionLabel(group.label, places.length) : group.label}</summary>
       <ul class="search-found">
         {#each places as place (place.id)}
           {@const rating = kind.resultType === 7 || kind.resultType === 9 ? entryRating(place) : null}
@@ -117,6 +147,7 @@
           </li>
         {/each}
       </ul>
+      </details>
     {/if}
   {/each}
 {/if}

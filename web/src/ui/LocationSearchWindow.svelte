@@ -18,7 +18,10 @@
   $effect(() => { flow.requestWords([M + "lblSearchForLocation", M + "btnSearchForLocation"]); });
   const word = (label: string, own: string) => { const t = $words.templates[label]; return typeof t === "string" ? plainText(t) : own; };
   let text = $state("");
-  const search = createLocationSearch((query) => flow.searchLocations(query));
+  /** The kinds the window's search asks for: the request's (the Search info panel's, all_result_types), else the route menu's five. */
+  let kinds = $state<readonly number[] | undefined>(undefined);
+  const runSearch = (query: string) => search.run(query, kinds ? { kinds } : undefined);
+  const search = createLocationSearch((query, options) => flow.searchLocations(query, options));
   const searchState = search.state;
   const pilot = $derived($station.online?.characterID ?? null);
   $effect(() => {
@@ -32,19 +35,20 @@
     if (!r) return;
     serveLocationSearchRequest(r.n);
     text = r.text;
-    void search.run(r.text);
+    kinds = r.kinds;
+    void runSearch(r.text);
   });
 </script>
 
 <div class="ls">
   <div class="ls-top">
     <input type="search" maxlength="64" placeholder={word(M + "lblSearchForLocation", "Search for location")} bind:value={text}
-      onkeydown={(e) => { if (e.key === "Enter") void search.run(text); }} />
-    <button type="button" disabled={!text.trim()} onclick={() => void search.run(text)}>{word(M + "btnSearchForLocation", "Search")}</button>
+      onkeydown={(e) => { if (e.key === "Enter") void runSearch(text); }} />
+    <button type="button" disabled={!text.trim()} onclick={() => void runSearch(text)}>{word(M + "btnSearchForLocation", "Search")}</button>
   </div>
   {#if $searchState.busy}<p class="note" role="status">…</p>{/if}
   {#if $searchState.error}<p class="error" role="alert">{$searchState.error}</p>{/if}
-  {#if $searchState.result}<LocationSearchResults {store} {flow} found={$searchState.result.found} searchedFor={$searchState.result.query} />{/if}
+  {#if $searchState.result}<LocationSearchResults {store} {flow} found={$searchState.result.found} searchedFor={$searchState.result.query} grouped />{/if}
 </div>
 
 <style>

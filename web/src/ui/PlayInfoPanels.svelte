@@ -24,6 +24,7 @@
   import InfoPanelAchievement from "./InfoPanelAchievement.svelte";
   import { openJobBoard } from "./jobBoardRequests.ts";
   import { searchLocationsInWindow } from "./locationSearchRequests.ts";
+  import { ALL_SEARCH_KINDS } from "../app/flow.ts";
   import { tooltipDue, showLabelShortcutTooltip, hideLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
   let { store, flow, showAgents, openRouteWindow }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -173,7 +174,7 @@
   let searchText = $state("");
   function runSearch(): void {
     const text = searchText.trim();
-    if (text) searchLocationsInWindow(text);
+    if (text) searchLocationsInWindow(text, ALL_SEARCH_KINDS);
   }
   const caption = $derived(plainText($words.templates["UI/Opportunities/WindowTitle"] ?? "") || "Opportunities");
 </script>

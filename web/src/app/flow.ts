@@ -1390,6 +1390,11 @@ const TYPE_CONSTELLATION = 4;
 const TYPE_REGION = 3;
 /** The name kind each of those is named by in the page's name cache. */
 const LOCATION_NAME_KINDS: Readonly<Record<number, "system" | "constellation" | "region" | "station">> = { 7: "system", 6: "constellation", 8: "region", 9: "station" };
+/** search_const.all_result_types (agent, alliance, character, corporation, constellation, faction, item type, region, solar
+ * system, station, structure, wormhole): what the Search info panel asks for (infoPanelSearch.py Search). */
+export const ALL_SEARCH_KINDS = [1, 4, 2, 3, 6, 5, 10, 8, 7, 9, 12, 11] as const;
+/** The name kind each search result kind is named by in the page's name cache. */
+const SEARCH_NAME_KINDS: Readonly<Record<number, NameRef["kind"]>> = { ...LOCATION_NAME_KINDS, 1: "agent", 2: "character", 3: "corporation", 4: "alliance", 5: "faction", 10: "type", 11: "system", 12: "structure" };
 
 /** The route as the route panel shows it: its markers, each with its system's security, and its jumps. */
 export interface WaypointsRoute {
@@ -41446,8 +41451,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         }
         const id = Number(item);
         if (!Number.isSafeInteger(id) || id <= 0) continue;
-        places.push({ resultType, id, name: "", solarSystemID: resultType === 7 ? id : null });
-        refs.push({ kind: LOCATION_NAME_KINDS[resultType] ?? "system", id });
+        places.push({ resultType, id, name: "", solarSystemID: resultType === 7 || resultType === 11 ? id : null });
+        refs.push({ kind: SEARCH_NAME_KINDS[resultType] ?? "system", id });
       }
       found.set(resultType, places);
     }
@@ -41460,7 +41465,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return new Map([...found].map(([resultType, places]) => [resultType, places
       .map((place) => {
         if (place.name !== "") return place;
-        const name = resolved[nameKey(LOCATION_NAME_KINDS[resultType] ?? "system", place.id)];
+        const name = resolved[nameKey(SEARCH_NAME_KINDS[resultType] ?? "system", place.id)];
         return { ...place, name: typeof name === "string" && name !== "" ? name : String(place.id) };
       })
       .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))]));

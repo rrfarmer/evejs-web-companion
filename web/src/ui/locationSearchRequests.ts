@@ -5,14 +5,14 @@ import { createSignal, readonlySignal, type ReadableSignal } from "../store/sign
 import type { AppFlow, LocationFound, LocationSearchOptions } from "../app/flow.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 
-export interface LocationSearchRequest { readonly n: number; readonly text: string }
+export interface LocationSearchRequest { readonly n: number; readonly text: string; readonly kinds?: readonly number[] }
 const request = createSignal<LocationSearchRequest | null>(null);
 let serial = 0;
 export const locationSearchRequests: ReadableSignal<LocationSearchRequest | null> = readonlySignal(request);
 
 /** GetResultsInNewWindow(searchText, [solar systems, constellations, regions, stations, structures]). */
-export function searchLocationsInWindow(text: string): void {
-  request.set({ n: ++serial, text });
+export function searchLocationsInWindow(text: string, kinds?: readonly number[]): void {
+  request.set({ n: ++serial, text, ...(kinds ? { kinds } : {}) });
 }
 
 /** The window has taken the request. */
