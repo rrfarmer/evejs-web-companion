@@ -100,6 +100,13 @@ function copied(src: Value, srcComponent: number | null, scale: number, offset: 
   return (Array.isArray(s) ? (s[0] ?? 0) : s) * scale + (offset[0] ?? 0);
 }
 
+/** Whether two number lists hold the same numbers (a driven transform's value unchanged since the last frame). */
+function sameNumbers(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /**
  * One object per curve id within a set: the extracted JSON writes a curve again wherever another curve takes it as an
  * input, where Trinity has the one object (so a binding onto it reaches every reader). The first copy met is kept.
@@ -243,6 +250,7 @@ export class ChildAnimator {
   xform(id: number, t: number[], r: number[], s: number[]): void { this.xforms.set(id, { t: t.slice(0, 3), r: r.slice(0, 4), s: s.slice(0, 3), dirty: 1 }); }
   /** An SRT modifier a binding may drive: its owner's objects carry its transform in userData.srt. */
   srt(id: number, owner: number, srt: { translation: number[]; rotation: number[]; scaling: number[] }): void {
+    this.srtTargetsOf = -1;
     this.targets.set(id, { kind: "srt", owner, translation: srt.translation.slice(0, 3), rotation: srt.rotation.slice(0, 4), scaling: srt.scaling.slice(0, 3), dirty: 0 });
   }
   /** A container (hidden where its file has it so: a set shows it). */
@@ -252,6 +260,9 @@ export class ChildAnimator {
     const start = performance.now();
     for (const set of sets ?? []) this.definitions.push({ set, owners, start });
   }
+
+  private srtTargets: [number, SrtTarget][] = [];
+  private srtTargetsOf = -1;
 
   private playback(instance?: object): Playback {
     let local = instance ? this.objectPlayback.get(instance) : this.defaultPlayback;
@@ -541,8 +552,10 @@ export class ChildAnimator {
         if (binding) { binding.scale = copied(src, srcC, b.scale, b.offset, binding.scale, null) as number; continue; }
         if (xf) {
           const key = attr === "translation" ? "t" : attr === "rotation" ? "r" : "s";
-          xf[key] = copied(src, srcComp !== undefined ? COMPONENT[srcComp] ?? null : null, b.scale, b.offset, xf[key], comp !== undefined ? COMPONENT[comp] ?? null : null) as number[];
-          xf.dirty++;
+          const next = copied(src, srcComp !== undefined ? COMPONENT[srcComp] ?? null : null, b.scale, b.offset, xf[key], comp !== undefined ? COMPONENT[comp] ?? null : null) as number[];
+          // (marked changed only when it changed: a held curve's transform is not recomposed, nor its subtree walked,
+          // each frame - the animator's step was about 28 ms of a 110 ms docked frame, h9093)
+          if (!sameNumbers(xf[key], next)) { xf[key] = next; xf.dirty++; }
           continue;
         }
         if (!target) continue;
@@ -552,8 +565,10 @@ export class ChildAnimator {
     if (seen.visibility !== this.visibility) { seen.visibility = this.visibility; this.applyVisibility(objects); }
     // the driven SRT modifiers, onto their owners in this clone (the modifier pass reads userData.srt each frame)
     seen.srts ??= new Map();
-    for (const [id, t] of this.targets) {
-      if (t.kind !== "srt" || seen.srts.get(id) === t.dirty) continue;
+    // (the SRT targets alone, kept while the targets do not change: every target was walked here each frame)
+    if (this.srtTargetsOf !== this.targets.size) { this.srtTargets = [...this.targets].filter(([, t]) => t.kind === "srt") as [number, SrtTarget][]; this.srtTargetsOf = this.targets.size; }
+    for (const [id, t] of this.srtTargets) {
+      if (this.targets.get(id) !== t || seen.srts.get(id) === t.dirty) continue;
       seen.srts.set(id, t.dirty);
       for (const o of objects.get(t.owner) ?? []) if (o.userData.srt) o.userData.srt = { id, translation: t.translation, rotation: t.rotation, scaling: t.scaling };
     }
@@ -600,7 +615,10 @@ export class ChildAnimator {
         else if (attr === "display") { const d = onOf(src, srcComp); if (d !== target.display) { target.display = d; this.visibility++; } }
         return;
       case "srt":
-        if (attr === "rotation" || attr === "translation" || attr === "scaling") { target[attr] = copied(src, srcComp, scale, offset, target[attr], comp) as number[]; target.dirty++; }
+        if (attr === "rotation" || attr === "translation" || attr === "scaling") {
+          const next = copied(src, srcComp, scale, offset, target[attr], comp) as number[];
+          if (!sameNumbers(target[attr], next)) { target[attr] = next; target.dirty++; }
+        }
         return;
       case "object": case "container":
         if (attr === "display") { const d = onOf(src, srcComp); if (d !== target.display) { target.display = d; this.visibility++; } }

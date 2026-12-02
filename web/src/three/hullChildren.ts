@@ -1768,13 +1768,20 @@ const propagatorRunsOf = new WeakMap<THREE.Object3D, { id: number | null; run: P
 /** Each clone's controller runs (found by its ticker), started on its first frame. */
 const controllerRunsOf = new WeakMap<THREE.Object3D, ControllerRun[]>();
 const controllerSounds = new WeakMap<THREE.Object3D, (event: string, observer: string) => void>();
+/**
+ * The ticker hook's parts, each on unless a probe turns it off (window.__tickerParts: an in-page A/B of what the
+ * docked frame spends in the hook - nothing in the page turns one off).
+ */
+export const tickerParts = { smart: true, offer: true, fx: true, step: true, cycling: true, agents: true, props: true, controllers: true, modifiers: true };
+if (typeof window !== "undefined") (window as unknown as { __tickerParts?: typeof tickerParts }).__tickerParts = tickerParts;
 tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
   const group = object.parent;
   if (!group) return;
+  const P = tickerParts;
   const smartSources = group.userData.smartLightSources as SmartLightSources | undefined;
-  if (smartSources) updateSmartLights(group, smartSources, camera);
+  if (smartSources && P.smart) updateSmartLights(group, smartSources, camera);
   // its lights, for the dynamic lights' next list (dynamicLights.ts)
-  offerLights(renderer, camera, group);
+  if (P.offer) offerLights(renderer, camera, group);
   // the curve sets (childAnimation.ts): their objects found in this clone of the model by their ids
   const animator = animators.get(group.userData.animatorKey as string);
   if (animator) {
@@ -1801,8 +1808,8 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
       played = { objects, seen: { visibility: 0 }, fx };
       playedOf.set(object, played);
     }
-    if (played.fx.length) gatherFx(played.fx, camera);
-    animator.step(played.objects, played.seen, group);
+    if (played.fx.length && P.fx) gatherFx(played.fx, camera);
+    if (P.step) animator.step(played.objects, played.seen, group);
   }
   // the procedural containers, each clone's own
   let cycling = cyclingRunsOf.get(object);
@@ -1814,7 +1821,7 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
     });
     cyclingRunsOf.set(object, cycling);
   }
-  if (cycling.length) { const now = performance.now() / 1000; for (const c of cycling) c.update(now); }
+  if (cycling.length && P.cycling) { const now = performance.now() / 1000; for (const c of cycling) c.update(now); }
   // the behaviour systems' agents (after the curve sets: a grid's fullness may be bound), each clone's own
   let agentRuns = agentRunsOf.get(object);
   if (!agentRuns) {
@@ -1822,7 +1829,7 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
     group.traverse((o) => { if (o.userData.agentsHolder) agentRuns!.push({ holder: o, run: new AgentRun(o) }); });
     agentRunsOf.set(object, agentRuns);
   }
-  for (const a of agentRuns) a.run.update(renderer, camera, a.holder);
+  if (P.agents) for (const a of agentRuns) a.run.update(renderer, camera, a.holder);
   // the effect propagators (propagator.ts), each clone's own, stepped before its controllers (which may trigger them)
   let props = propagatorRunsOf.get(object);
   if (!props) {
@@ -1851,7 +1858,7 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
     });
     propagatorRunsOf.set(object, props);
   }
-  if (props.length) {
+  if (props.length && P.props) {
     const now = performance.now() / 1000;
     for (const p of props) { p.run.update(Math.min(0.25, now - p.last)); p.last = now; }
   }
@@ -1975,7 +1982,7 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
       }
       controllerRunsOf.set(object, runs);
     }
-    for (const r of runs) r.update();
+    if (P.controllers) for (const r of runs) r.update();
   }
   let list = modifiedOf.get(object);
   if (!list) {
@@ -1983,6 +1990,7 @@ tickerMaterial.onBeforeRender = (renderer, _s, camera, _g, object) => {
     group.traverse((o) => { if (o.userData.modifiers) list!.push(o); });
     modifiedOf.set(object, list);
   }
+  if (!P.modifiers) return;
   group.updateWorldMatrix(true, false);
   const toEve = group.matrixWorld.clone().invert();
   const nativeEye = camera.getWorldPosition(new THREE.Vector3());
