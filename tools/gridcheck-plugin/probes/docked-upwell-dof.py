@@ -1,6 +1,7 @@
 """Dock a GM-given Osprey at a seeded Astrahus and read the hangar scene's post-process (hangarView ConfigureVFXMultiEffect binds the VFX PostProcess to activeHangarScene.postprocess): its depthOfField's type and attributes each second, and the gfx settings that name post-processing, depth of field, shaders or quality."""
 import blue
 import re
+import geo2
 
 def wait_for(predicate, tries=600, ms=100):
     for _ in xrange(tries):
@@ -64,7 +65,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexDof14446'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexDof14449'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -97,10 +98,13 @@ def measure():
         except Exception as exc:
             static['gfx'] = 'error: %s' % exc
         samples = []
-        for _ in xrange(10):
-            dof = safe(lambda: view.activeHangarScene.postprocess.depthOfField)
+        schedule = [0.9] * 3 + [0.0] * 8 + [0.3] * 5 + [0.9] * 6
+        for zf in schedule:
             cam = sm.GetService('sceneManager').GetActiveCamera()
-            samples.append(dict(dof=safe(lambda: attrs(dof)) if dof is not None and not isinstance(dof, str) else dof, eye=safe(lambda: vec(cam.eyePosition)), at=safe(lambda: vec(cam.atPosition))))
+            safe(lambda: setattr(cam, 'zoomFactor', zf))
+            dof = safe(lambda: view.activeHangarScene.postprocess.depthOfField)
+            ship = view.activeShipModel
+            samples.append(dict(zf=zf, camZoom=safe(lambda: vec(cam.zoomFactor)), dist=safe(lambda: vec(geo2.Vec3Distance(cam.eyePosition, ship.worldPosition))), radius=safe(lambda: vec(ship.boundingSphereRadius)), fd=safe(lambda: vec(dof.focalDistance)), fl=safe(lambda: vec(dof.focalLength)), scale=safe(lambda: vec(dof.scale))))
             blue.synchro.SleepWallclock(1000)
         return dict(static=static, samples=samples)
     except Exception:
