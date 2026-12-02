@@ -29,7 +29,7 @@
     { "webExpect": { "text": "Mining the assigned ice anomaly." }, "count": 3, "timeout": 240 },
     { "wait": 30, "note": "the page says Mining before the miners are on the grid; the drain below retries until they are" },
     { "webShot": "mining" },
-    { "iceLeave": 1, "user": "e2eice1", "retry": { "every": 10, "for": 180 }, "note": "the cycles in flight finish on 1-unit chunks: a miner sharing a chunk gains nothing" },
+    { "iceLeave": 1, "user": "e2eice1", "timeout": 180, "note": "the cycles in flight finish on 1-unit chunks: a miner sharing a chunk gains nothing" },
     { "wait": 160, "note": "one Ice Harvester II cycle (about 2.5 minutes)" },
     { "webShot": "after the 1-unit chunks" },
     { "webExpect": { "text": "needs attention" }, "hidden": true, "timeout": 5 },
