@@ -301,7 +301,35 @@ def measure_open(neocom, created, closes, stamp, HOLD):
         out.append(row)
     safe(lambda: neocom.ToggleEveMenu())
     blue.synchro.SleepWallclock(500)
-    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
+    alignRead = {}
+    def read_align(tag):
+        nc = neocom.neocomContainer
+        p2 = neocom.ShowEveMenu()
+        blue.synchro.SleepWallclock(900)
+        d = dict(align=safe(lambda: nc.align), neocom=safe(lambda: list(nc.GetAbsolute())), panel=safe(lambda: list(p2.GetAbsolute())),
+                 resizeLine=safe(lambda: [nc.resizeLine.align, list(nc.resizeLine.GetAbsolute())]), desktop=safe(lambda: [uicore.desktop.width, uicore.desktop.height]))
+        grp = [c for c in (getattr(getattr(p2, 'main', None), 'children', None) or []) if type(c).__name__ == 'PanelEntryGroup']
+        if grp:
+            safe(lambda: grp[1].ToggleNeocomPanel())
+            blue.synchro.SleepWallclock(600)
+            sp = getattr(grp[1], '_openNeocomPanel', None)
+            d['group'] = safe(lambda: list(grp[1].GetAbsolute()))
+            d['groupPanel'] = safe(lambda: list(sp.GetAbsolute()))
+            def cs():
+                sp.Close()
+                if sp in neocom.currPanels:
+                    neocom.currPanels.remove(sp)
+            safe(cs)
+        safe(lambda: neocom.ToggleEveMenu())
+        blue.synchro.SleepWallclock(400)
+        alignRead[tag] = d
+    safe(lambda: neocom.neocomContainer.SetAlignRight())
+    blue.synchro.SleepWallclock(800)
+    safe(lambda: read_align('right'))
+    safe(lambda: neocom.neocomContainer.SetAlignLeft())
+    blue.synchro.SleepWallclock(800)
+    safe(lambda: read_align('left'))
+    return dict(station=session.stationid, created=created, menu=out, panel=safe(lambda: type(panel).__name__), texts=texts, drawn=drawn, search=search, looks=looks, samples=samples, rowMenus=rowMenus, barMenus=barMenus, lightRead=lightRead, alignRead=alignRead, menuAfterGroups=menuAfterGroups, geometry=geometry, states=states, closes=closes, shownAt=t_show, hovered=hovered)
 
 result = safe(measure)
 import json

@@ -256,6 +256,14 @@ function applyLightBackground(on: boolean): void {
   try { localStorage.setItem(LIGHT_KEY, on ? "on" : "off"); } catch { /* storage off */ }
   document.documentElement.classList.toggle("nc-nolight", !on);
 }
+/** neocom_align_setting (SetAlignRight / SetAlignLeft): the Neocom at the desktop's left (TOLEFT, the default) or right
+ * (TORIGHT), its resize line on the other side; drawn by .nc-right on the document. */
+const ALIGN_KEY = "evejs.play.neocomAlign";
+function isAlignedRight(): boolean { try { return localStorage.getItem(ALIGN_KEY) === "right"; } catch { return false; } }
+function applyAlignRight(right: boolean): void {
+  try { localStorage.setItem(ALIGN_KEY, right ? "right" : "left"); } catch { /* storage off */ }
+  document.documentElement.classList.toggle("nc-right", right);
+}
 function setAllBlinkEnabled(on: boolean): void { try { localStorage.setItem(BLINK_ALL_KEY, on ? "on" : "off"); } catch { /* storage off */ } }
 function setBlinkEnabled(id: string, on: boolean): void {
   try { const all = blinkSettings(); all[id] = on; localStorage.setItem(BLINK_KEY, JSON.stringify(all)); } catch { /* storage off */ }
@@ -606,6 +614,7 @@ export class Neocom {
     // Eden Store Disable Button Blink only. The page's Neocom has no pinning or icon colours: those two are shown greyed.
     const rowMenu = new ContextMenu();
     document.documentElement.classList.toggle("nc-nolight", !isLightBackground());
+    document.documentElement.classList.toggle("nc-right", isAlignedRight());
     const notYet = "Not in the play page yet";
     const rowEntries = (kind: "group" | "command" | "footer", id: string | null): ContextEntry[] => {
       const entries: ContextEntry[] = [];
@@ -658,7 +667,9 @@ export class Neocom {
         { label: "Create group", path: "UI/Neocom/CreateNewGroup", disabled: notYet },
         null,
         { label: "Turn Autohide On", path: "UI/Neocom/AutohideOn", disabled: notYet },
-        { label: "Align Right", path: "UI/Neocom/AlignRight", disabled: notYet },
+        isAlignedRight()
+          ? { label: "Align Left", path: "UI/Neocom/AlignLeft", run: () => { close(); applyAlignRight(false); } }
+          : { label: "Align Right", path: "UI/Neocom/AlignRight", run: () => { close(); applyAlignRight(true); } },
         { label: all ? "Disable all button blinking" : "Enable all button blinking", path: all ? "UI/Neocom/ConfigAllBlinkOff" : "UI/Neocom/ConfigAllBlinkOn", run: () => {
           setAllBlinkEnabled(!all);
           if (all && this.blinks.size) { this.blinks.clear(); this.paintIndicators(); }
@@ -753,8 +764,10 @@ export class Neocom {
         }
         this.paintIndicators();
         sub.style.top = `${el.getBoundingClientRect().top}px`;
-        sub.style.left = `${menu.getBoundingClientRect().right}px`;
         sub.hidden = false;
+        // CheckPanelPosition (PANEL_SHOWONSIDE): beside the trigger - at the EVE menu's right with the Neocom on the left,
+        // at the group entry's left less the panel's width with it on the right (natively 8 over the menu: 2080 for 2300)
+        sub.style.left = isAlignedRight() ? `${el.getBoundingClientRect().left - sub.offsetWidth}px` : `${menu.getBoundingClientRect().right}px`;
         enter(sub);
       };
       el.addEventListener("mouseenter", show);
@@ -842,7 +855,7 @@ export class Neocom {
       closeChat();
       e.stopPropagation(); menu.hidden = !menu.hidden; sub.hidden = true;
       const r = this.root.getBoundingClientRect();
-      menu.style.left = `${r.right}px`; menu.style.top = `${r.top}px`; menu.style.height = `${r.height}px`;
+      menu.style.left = isAlignedRight() ? `${r.left - menu.offsetWidth}px` : `${r.right}px`; menu.style.top = `${r.top}px`; menu.style.height = `${r.height}px`;
       if (!menu.hidden) { selection = 0; search.value = ""; runFilter(); search.focus(); enter(menu); }
     });
     menu.addEventListener("click", (e) => e.stopPropagation());
