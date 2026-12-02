@@ -66,7 +66,7 @@ def measure():
             if not wait_for(lambda: session.shipid in rifters, tries=600):
                 return {'fixtureError': 'Osprey not boarded in the station', 'boarded': boarded, 'shipid': session.shipid}
             blue.synchro.SleepWallclock(3000)
-        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14458'))
+        seeded = str(slash.SlashCmd('/upwell seed astrahus CodexReplace14460'))
         match = re.search(r'(?<!\d)\d{10,}(?!\d)', seeded)
         if match is None:
             return {'fixtureError': seeded}
@@ -126,6 +126,13 @@ def measure():
                         old = prior
                 scene = b.hangarScene
                 entry = dict(ms=(blue.os.GetWallclockTime() - t0) / 10000)
+                nd = b.playerDock
+                if nd is not None and nd.dockedShipItemID == newest:
+                    nship, nme = nd.dockedShip, nd.dockMultiEffect
+                    entry['newClip'] = safe(lambda: vec(nship.clipSphereFactor))
+                    entry['newAct'] = safe(lambda: vec(nship.activationStrength))
+                    entry['newMe'] = safe(lambda: dict((v.name, vec(v.value)) for c in nme.controllers for v in c.variables if v.name in ('materialize', '_previousState', '_animationProgress', 'materializeDelay', 'docked'))) if nme is not None else None
+                    entry['newMat'] = safe(lambda: [str(getattr(m.currentState, 'name', None)) for c in nme.controllers for m in c.stateMachines if 'ateriali' in str(m.name)]) if nme is not None else None
                 if old is not None:
                     ship, me = old[1], old[2]
                     entry['oldItem'] = old[0]
