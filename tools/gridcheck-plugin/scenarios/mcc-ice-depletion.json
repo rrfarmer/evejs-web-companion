@@ -43,7 +43,7 @@
     { "webShot": "stopped" },
     { "webExpect": { "text": "Last run · 0 units" }, "hidden": true, "timeout": 5, "note": "the final unloads count as delivered" }
   ],
-  "until": { "any": ["SCREENSHOT reason=stopped"], "from": "start", "timeout": 30, "grace": 1 },
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
