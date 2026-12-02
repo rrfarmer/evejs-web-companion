@@ -2474,6 +2474,13 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       return { x: NEOCOM_W + 8, y: 8, w: Math.min(W - NEOCOM_W - 16, 700), h: Math.min(H - 16, 560) };
     }
+    // the inventory (invWindow.InventoryPrimary: default 600 x 450, default_left 80, default_top '__center__'), with no
+    // registered place: 80 from the left, centred by its 450 - natively 80, 495 on 2560 x 1440 (docked-window-first-place.py, 14542)
+    if (tab === "inventory") {
+      const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
+      const w = Math.min(W - 80, 600), h = Math.min(H, 450);
+      return { x: 80, y: Math.max(0, Math.floor((H - 450) / 2)), w, h };
+    }
     // The other windows at the client's own default sizes (their default_width / default_height), within the desktop, where
     // the client puts a window it has no registered place for (Window.GetDefaultSizeAndPosition): default_left / default_top
     // '__center__' - centred by that default size - but for the calculator's 0, 0 (calculator.py default_left / default_top).
