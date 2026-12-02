@@ -366,6 +366,13 @@ function readController(c, skipped, owner) {
       return { k: "spawnParticles", emitter: idOf(a.emitter), rate: a.rate ?? 1 };
     }
     if (a.type === "Tr2ActionPlayCurveSet") return { k: "playCurveSet", set: a.curveSetName ?? "", range: a.rangeName ?? "", sync: a.syncToRange === true };
+    // Tr2ActionPlayMeshAnimation (Start: a layer per track mask - AddAnimationLayerWithTrackMask - then
+    // PlayLayerAnimationByName(mask, animation, playAction == PLAY, max(loops, 0), delay, speed) on the object its path
+    // names, an Upwell dock's Owner.objects["Hull"])
+    if (a.type === "Tr2ActionPlayMeshAnimation" && a.animation) {
+      return { k: "meshAnimation", animation: a.animation, mask: a.mask ?? "", loops: a.loops ?? 0, delay: a.delay ?? 0, speed: a.speed ?? 1,
+        path: a.path ?? "", play: a.playAction ?? 0, stop: a.stopAction ?? 0 };
+    }
     if (a.type === "Tr2ActionPlaySound" && a.event && a.emitter) return { k: "playSound", event: a.event, observer: a.emitter };
     // Tr2ActionSetExternalControllerVariable (Start): the variable - its value, or this controller's sourceVariable -
     // set on the object bound to destinationOwner (an EveMultiEffect's parameter: "ship", "Hangar", "activeDock")

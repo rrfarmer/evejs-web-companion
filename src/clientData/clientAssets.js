@@ -308,8 +308,9 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     const name = dna[1];
     const args = ["--dna", name];
     const g = readJson(await ensure(`dna/${name.toLowerCase().replace(/:/g, ".")}.json`, args));
-    const { hull, faction, race } = g;
-    return { json: { dna: name, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors), hull, faction, race } };
+    const { hull, faction, race, skeleton = null } = g;
+    // (skeleton: a skinned hull's bones, per-vertex bones and animations - an Upwell dock's)
+    return { json: { dna: name, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors), hull, faction, race, skeleton } };
   }
   const skin = /^\/type\/([1-9]\d{0,9})\/skin\/([1-9]\d{0,9})$/.exec(rel);
   const skinCatalog = /^\/firstPartySkins\/(all|licenses|[1-9]\d{0,9})\.json$/.exec(rel);

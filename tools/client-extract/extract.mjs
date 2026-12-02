@@ -568,6 +568,46 @@ export async function extractTurret(rf, graphicFile, outRoot) {
 }
 
 /**
+ * A skinned hull's skeleton and animations (an Upwell dock's mgenh_mh01: its arm, hatches, doors - played by its
+ * controllers' Tr2ActionPlayMeshAnimation on a track mask's bones), written beside its model as <stem>.skeleton.json:
+ * each bone's name, parent, local transform and inverse world (EVE's space, row-major) and its track mask weights (the
+ * bone's ExtendedData - GrannyExtractTrackMask reads a mask by that name), each mesh's (LOD's) per-vertex bone (rigid:
+ * BoneIndices with no weights, the first index into the mesh's bone bindings, in the gr2's vertex order) and its
+ * animations (lib/grannyAnim.mjs). The URL, or null for a hull of one bone or no animations.
+ */
+async function extractHullSkeleton(rf, gr2, outRoot) {
+  if (!gr2 || !rf.has(gr2)) return null;
+  const g = await readGranny(rf.read(gr2), gr2);
+  const bones = g.root.Skeletons?.[0]?.Bones ?? [];
+  const { animations } = readAnimations(g.root);
+  if (bones.length < 2 || !animations?.length) return null;
+  const byName = new Map(bones.map((b, i) => [b.Name, i]));
+  const meshes = (g.root.Meshes ?? []).map((mesh) => {
+    const vertices = mesh?.PrimaryVertexData?.Vertices;
+    const col = vertices?.columns?.BoneIndices ?? null;
+    const binding = (mesh?.BoneBindings ?? []).map((b) => byName.get(b.BoneName) ?? 0);
+    return {
+      name: mesh?.Name ?? null, count: vertices?.count ?? 0,
+      vertexBones: col ? Array.from({ length: vertices.count }, (_, i) => binding[col.data[i * col.width]] ?? 0) : null,
+    };
+  });
+  const skeleton = {
+    bones: bones.map((b) => ({
+      name: b.Name, parent: b.ParentIndex, position: b.Transform?.position ?? [0, 0, 0], orientation: b.Transform?.orientation ?? [0, 0, 0, 1],
+      scaleShear: b.Transform?.scaleShear ?? [1, 0, 0, 0, 1, 0, 0, 0, 1], inverseWorld: b.InverseWorldTransform ?? null,
+      masks: b.ExtendedData && typeof b.ExtendedData === "object" ? Object.fromEntries(Object.entries(b.ExtendedData).filter(([k, v]) => /mask/i.test(k) && typeof v === "number")) : {},
+    })),
+    meshes,
+    animations,
+  };
+  const stem = gr2.slice("res:/".length, -".gr2".length);
+  const file = path.join(outRoot, ...`${stem}.skeleton.json`.split("/"));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeExtracted(file, JSON.stringify(skeleton));
+  return `/client-assets/${stem}.skeleton.json`;
+}
+
+/**
  * A system's planets and moons, each as the client builds it (lib/typeGraphics.mjs findSystemCelestials): its preset's
  * object file extracted (extractCelestial) and its height maps copied, written as celestials/<solarSystemID>.json:
  * { solarSystemID, items: { itemID: { typeID, kind, population, celestial, NormalHeight1, NormalHeight2, geometry } } }.
@@ -1580,9 +1620,10 @@ async function main() {
     if (!gr2) throw new Error(`--dna ${dna}: the hull has no geometry (${String(sofHull.geometryResFilePath ?? "none")})`);
     if (meshMissing(gr2)) specs.push(gr2);
     await extractSof(rf, gr2, hullName, factionName, outRoot, raceName);
+    const skeleton = await extractHullSkeleton(rf, gr2, outRoot);
     const file = path.join(outRoot, "dna", `${dna.toLowerCase().replace(/:/g, ".")}.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeExtracted(file, JSON.stringify({ dna, hull: hullName, faction: factionName, race: raceName, gr2 }));
+    writeExtracted(file, JSON.stringify({ dna, hull: hullName, faction: factionName, race: raceName, gr2, ...(skeleton ? { skeleton } : {}) }));
     console.log(`dna ${dna}: ${gr2}`);
   }
   const done = [];
