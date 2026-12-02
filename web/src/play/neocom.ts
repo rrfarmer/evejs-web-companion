@@ -523,6 +523,9 @@ export class Neocom {
       const w = this.windowStates.get(id);
       const state = w === "active" ? "active" : this.important(id) ? "important" : (w ?? "");
       if (ind.dataset.state !== state) ind.dataset.state = state;
+      // BaseNeocomButton.UpdateNewActivityState: the newActivityFill at 0.3 while hasNewActivity
+      const b = this.blinks.get(id);
+      this.buttons.get(id)?.classList.toggle("nc-new", !!b && Date.now() < b.newUntil);
     }
     // the EVE menu's entries (PanelEntryBase.buttonIndicator, CENTERRIGHT): important while their node - or for a group
     // any child (HasAnyChildNewActivity) - blinks; only the nodes GetBtnData finds there (the windows the Neocom has
