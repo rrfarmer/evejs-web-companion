@@ -267,6 +267,8 @@ export class HangarView {
    * it at CalculateTargetPoint's distance each frame - so it follows the docking ship - until the pilot moves the camera.
    */
   private modularFollow: { sizeClass: 1 | 2; zoomFactor: number; offset?: [number, number, number] } | null = null;
+  /** Each show() call and the dock each showing took (for probes). */
+  private readonly showLog: Record<string, unknown>[] = [];
   /** Why the last showing had no dock flight (for probes). */
   private flightSkip: Record<string, unknown> | null = null;
   private idle: { since: number; from: { yaw: number; pitch: number; distance: number } } | null = null;
@@ -339,6 +341,8 @@ export class HangarView {
   async show(typeID: number | null, hangarGraphics: HangarGraphics | null = null,
     skin: ShipSkinrApplication | null = null, options?: ApiOptions, skinMaterialSetID: number | null = null): Promise<void> {
     const hangarKey = hangarGraphics ? `${hangarGraphics.model}:${hangarGraphics.scene}` : null;
+    this.showLog.push({ at: Math.round(performance.now()), stage: "call", item: this.activeItemID, type: typeID, shownType: this.shownType, playerDockItem: this.playerDockItem });
+    if (this.showLog.length > 20) this.showLog.shift();
     this.hangarType = hangarGraphics?.hangarType ?? 0;
     if (hangarGraphics) void hangarColorSet(hangarGraphics).then((c) => { if (this.shownHangar === `${hangarGraphics.model}:${hangarGraphics.scene}`) this.hangarColors = c; });
     else this.hangarColors = null;
@@ -416,6 +420,7 @@ export class HangarView {
     // a board in the same hangar from one dock to another: the camera flies (SetFlightPath), from where it is
     const flightFrom = !loadHangar && this.playerDock && dock && !this.capitalCamera && this.playerDock !== dock && this.ship
       ? { dock: this.playerDock, eye: this.camera.position.clone(), at: this.controls.target.clone() } : null;
+    this.showLog.push({ at: Math.round(performance.now()), stage: "dock", item: this.activeItemID, type: typeID, dockIsPlayer: !!dock && dock === this.playerDock, kept: this.dockKept, loadHangar, flight: !!flightFrom });
     // (for probes: why a showing had no flight)
     this.flightSkip = flightFrom ? null : { loadHangar, hadDock: !!this.playerDock, dock: !!dock, capital: this.capitalCamera, sameDock: this.playerDock === dock, ship: !!this.ship };
     this.flight = null;
@@ -598,7 +603,10 @@ export class HangarView {
     // keeps it, though the hangar's list may not hold that ship yet)
     if (this.playerDock) taken.add(this.playerDock);
     const empty = own.filter((d) => !taken.has(d));
-    const dock = (empty.length ? empty : own)[Math.floor(Math.random() * (empty.length ? empty : own).length)]!;
+    // (none empty: PlaceShip's nonPlayerDocks - any of the size but the player's - and only then any at all)
+    const notPlayer = own.filter((d) => d !== this.playerDock);
+    const pool = empty.length ? empty : notPlayer.length ? notPlayer : own;
+    const dock = pool[Math.floor(Math.random() * pool.length)]!;
     if (id !== null) {
       for (const [item, d] of this.dockOf) if (d === dock && item !== id) this.dockOf.delete(item);
       this.dockOf.set(id, dock);
