@@ -76,6 +76,19 @@
   /** The groups in the window's order: each kind under its label, then the item types by category. */
   const shownGroups = $derived([...RESULT_ORDER.map((kind) => ({ key: String(kind.resultType), resultType: kind.resultType, label: word(kind.label, kind.own), places: found.get(kind.resultType) ?? [] })),
     ...typeGroups.map((g) => ({ ...g, resultType: 10 }))].filter((g) => g.places.length > 0));
+  // A group's open state, kept per character as the client keeps a ListGroup's (carbonui registry Get/SetListGroupOpenState:
+  // settings.char.ui listgroups['search_cat'][<searchGroupID>].open, closed by default): here per pilot in the browser.
+  let openKept = $state(0);
+  const groupKey = (key: string): string => `evejs.char.${$station.online?.characterID ?? "local"}.listgroups.search_cat.${key}`;
+  function groupOpen(key: string): boolean {
+    void openKept;
+    try { return localStorage.getItem(groupKey(key)) === "1"; } catch { return false; }
+  }
+  function keepGroupOpen(key: string, open: boolean): void {
+    if (groupOpen(key) === open) return;
+    try { localStorage.setItem(groupKey(key), open ? "1" : "0"); } catch { /* kept for this page */ }
+    openKept++;
+  }
   const sectionLabel = (label: string, count: number): string => countWord(SEARCH_RESULT_WORDS.sectionHeader, { resultType: label, numberReturned: count }, `${label} (${count})`);
   /** search_const.max_result_count: at that many, the client says there are more. */
   const MAX_RESULT_COUNT = 500;
@@ -187,7 +200,7 @@
     {@const places = group.places}
     {@const kind = { resultType: group.resultType }}
     {#if places.length > 0}
-      <details class="search-group" open={!grouped}>
+      <details class="search-group" open={!grouped || groupOpen(group.key)} ontoggle={(e) => { if (grouped) keepGroupOpen(group.key, e.currentTarget.open); }}>
       <summary>{grouped ? sectionLabel(group.label, places.length) : group.label}</summary>
       <ul class="search-found">
         {#each places as place (place.id)}
