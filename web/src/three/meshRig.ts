@@ -134,6 +134,9 @@ export class MeshRig {
   }
 }
 
+/** A LOD vertex buffer's rigid skin (joint indices, weights normalized to 1), shared by the meshes drawing from it. */
+const skinOf = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, { index: THREE.BufferAttribute; weight: THREE.BufferAttribute }>();
+
 /**
  * A play asked before the model's rig exists (its skeleton and LOD meshes come in after the model): kept on the model
  * and played when the rig is made (PlayLayerAnimationByName queues it while the resource is not prepared).
@@ -170,11 +173,20 @@ export function attachMeshRig(sk: HullSkeleton, model: THREE.Object3D): number {
   for (const mesh of found) {
     const g = mesh.geometry;
     if (!g.attributes.skinIndex) {
-      const bones = sk.meshes.find((m) => m.count === g.attributes.position!.count)!.vertexBones!;
-      const index = new Uint16Array(bones.length * 4), weight = new Float32Array(bones.length * 4);
-      bones.forEach((b, i) => { index[i * 4] = b; weight[i * 4] = 1; });
-      g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(index, 4));
-      g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weight, 4));
+      // (one pair per LOD vertex buffer: a LOD's area meshes share its positions - a pair each made chjita's 2.7 GB)
+      const position = g.attributes.position!;
+      let skin = skinOf.get(position);
+      if (!skin) {
+        const bones = sk.meshes.find((m) => m.count === position.count)!.vertexBones!;
+        const wide = sk.bones.length > 255;
+        const index = wide ? new Uint16Array(bones.length * 4) : new Uint8Array(bones.length * 4);
+        const weight = new Uint8Array(bones.length * 4);
+        bones.forEach((b, i) => { index[i * 4] = b; weight[i * 4] = 255; });
+        skin = { index: new THREE.BufferAttribute(index, 4), weight: new THREE.BufferAttribute(weight, 4, true) };
+        skinOf.set(position, skin);
+      }
+      g.setAttribute("skinIndex", skin.index);
+      g.setAttribute("skinWeight", skin.weight);
     }
     const skinned = new THREE.SkinnedMesh(g, mesh.material);
     skinned.name = mesh.name;
