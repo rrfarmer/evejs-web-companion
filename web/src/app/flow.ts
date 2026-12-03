@@ -2997,6 +2997,10 @@ export interface AppFlow {
   marketableInventoryTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
   /** inventoryrestrictions is_contractable: the types on neither TYPE_LIST_NON_CONTRACTABLE_ITEMS (337) nor TYPE_LIST_SOULBOUND_ITEMS (142). */
   contractableTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
+  /** inventoryrestrictions is_trashable: the types not on TYPE_LIST_NON_TRASHABLE_ITEMS (298). */
+  trashableTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
+  /** A ship type's holds (GetHoldsInType: each hold whose attribute the type has above nought), by holdName. */
+  shipTypeHoldNames(typeID: number): Promise<ReadonlySet<string>>;
   answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void>;
   readonly assetRepairShop: ReadableSignal<AssetRepairShop | null>;
   openAssetRepair(items?: readonly PersonalAssetSelection[]): Promise<void>;
@@ -43872,6 +43876,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     repackageAssets,
     repackableAssetTypes,
     marketableInventoryTypes,
+    async trashableTypes(typeIDs) {
+      const lists: Record<number, readonly number[] | null> = {};
+      const types = [...new Set(typeIDs)];
+      for (let at = 0; at < types.length; at += 32) Object.assign(lists, await api.loadTypeListsHolding(types.slice(at, at + 32), [298], callOptions));
+      return new Set(types.filter((typeID) => { const holding = lists[typeID]; return Array.isArray(holding) && !holding.includes(298); }));
+    },
+    async shipTypeHoldNames(typeID) {
+      const staticData = await dogmaStaticFor([typeID], SHIP_HOLD_ATTRIBUTES);
+      if (staticData === null) return new Set<string>();
+      const typeValue = (attributeID: number): number | null => staticData.types[typeID]?.attributes.find(([id]) => id === attributeID)?.[1] ?? null;
+      return new Set(trackedShipHolds(typeValue).map((hold) => hold.holdName));
+    },
     async contractableTypes(typeIDs) {
       const lists: Record<number, readonly number[] | null> = {};
       const types = [...new Set(typeIDs)];

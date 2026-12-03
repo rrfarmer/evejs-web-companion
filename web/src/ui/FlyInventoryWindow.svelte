@@ -148,7 +148,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -303,6 +303,14 @@
     current = `hship:${id}`;
     if ($inventoryState.openShip?.itemID !== id) void flow.openShipBays(id).catch(() => {});
   }
+  /** A hangar ship's bay opened from its menu (OpenShipBay): the ship's entry expanded, the bay shown, its bays read first. */
+  function openHangarShipBay(id: number, bayKey: string): void {
+    hangarShipOpen = id;
+    current = `hship:${id}:${bayKey}`;
+    if ($inventoryState.openShip?.itemID !== id) void flow.openShipBays(id).catch(() => {});
+  }
+  // openFunctions.GetOpenShipBaysMenu's holds after the cargo, in its order: [holdName, label, the label's English]
+  const OPEN_BAY_ENTRIES: readonly (readonly [string, string, string])[] = [["ShipDroneBay","UI/Commands/OpenDroneBay","Open Drone Bay"],["ShipFighterBay","UI/Commands/OpenFighterBay","Open Fighter Bay"],["ShipMaintenanceBay","UI/Commands/OpenShipMaintenanceBay","Open Ship Maintenance Bay"],["ShipFleetHangar","UI/Commands/OpenFleetHangar","Open Fleet Hangar"],["ShipFuelBay","UI/Commands/OpenFuelBay","Open Fuel Bay"],["ShipGeneralMiningHold","UI/Commands/OpenGeneralMiningHold","Open Mining Hold"],["ShipGasHold","UI/Commands/OpenGasHold","Open Gas Hold"],["ShipMineralHold","UI/Commands/OpenMineralHold","Open Mineral Hold"],["ShipSalvageHold","UI/Commands/OpenSalvageHold","Open Salvage Hold"],["ShipShipHold","UI/Commands/OpenShipHold","Open Ship Hold"],["ShipSmallShipHold","UI/Commands/OpenSmallShipHold","Open Small Ship Hold"],["ShipMediumShipHold","UI/Commands/OpenMediumShipHold","Open Medium Ship Hold"],["ShipLargeShipHold","UI/Commands/OpenLargeShipHold","Open Large Ship Hold"],["ShipIndustrialShipHold","UI/Commands/OpenIndustrialShipHold","Open Industrial Ship Hold"],["ShipAmmoHold","UI/Commands/OpenAmmoHold","Open Ammo Hold"],["ShipCommandCenterHold","UI/Commands/OpenCommandCenterHold","Open Command Center Hold"],["ShipPlanetaryCommoditiesHold","UI/PI/Common/OpenPlanetaryCommoditiesHold","Open Planetary Commodities Hold"],["ShipQuafeHold","UI/Commands/OpenQuafeBay","Open Quafe Bay"],["ShipCorpseHold","UI/Commands/OpenCorpseBay","Open Corpse Bay"],["ShipBoosterHold","UI/Commands/OpenBoosterBay","Open Booster Bay"],["ShipSubsystemHold","UI/Commands/OpenSubsystemBay","Open Subsystem Bay"],["ShipMobileDepotHold","UI/Commands/OpenMobileDepotHold","Open Mobile Depot Hold"],["ShipColonyResourcesHold","UI/Commands/OpenInfrastructureHold","Open Infrastructure Hold"],["ShipExpeditionHold","UI/Commands/OpenExpeditionHold","Open Expedition Hold"]];
   function toggleHangarShip(id: number): void {
     hangarShipOpen = hangarShipOpen === id ? null : id;
     void playUiEvent(hangarShipOpen === id ? "ui_expand_play" : "ui_collapse_play");
@@ -942,6 +950,15 @@
       if (own && insureHere && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure"), run: () => { insuranceTarget.ask(first.itemID); dispatchEvent(new CustomEvent("evejs:open-insurance")); } }, 2.5);
       if (own && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Inventory/ItemActions/ViewContents", "View Contents"), run: () => void flow.openAssetContainerContents(sel).catch(() => {}) }, 3);
       if (first.singleton) entries.push({ label: word("UI/Commands/OpenCargoHold", "Open Cargohold"), run: () => pickHangarShip(first.itemID) }, 3);
+      // openFunctions.GetOpenShipBaysMenu: each hold the ship's type has (OfferOpen<hold>: OfferOpenCargoHold and the type's
+      // attribute), after Open Cargohold in its order; the type's holds read before the menu shows (at most 2 s)
+      if (first.singleton && first.groupID !== 29) {
+        const holds = await Promise.race([flow.shipTypeHoldNames(first.typeID).catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 2000))]);
+        OPEN_BAY_ENTRIES.forEach(([holdName, label, own], n) => {
+          const bayKey = SHIP_HOLDS.find((h) => h.holdName === holdName)?.bayKey ?? null;
+          if (holds?.has(holdName) && bayKey) entries.push({ label: word(label, own), run: () => openHangarShipBay(first.itemID, bayKey) }, 3, n + 1);
+        });
+      }
       if (own && first.singleton) entries.push({ label: word("UI/Commands/ChangeName", "Change Name"), run: () => void flow.renameShip(first.itemID).catch(() => {}) }, 11);
     }
     if (!multi) {
@@ -964,16 +981,25 @@
           flow.contractableTypes(owned.map((r) => r.typeID)).catch(() => new Set<number>()),
           packageTypes,
           flow.marketableInventoryTypes(owned.map((r) => r.typeID)).catch(() => new Set<number>()),
+          flow.trashableTypes(owned.map((r) => r.typeID)).catch(() => new Set<number>()),
         ]);
         // contextMenu.ShowMenu builds the whole menu first: its reads settle, at most 2 s
         const read = await Promise.race([reads, new Promise<null>((done) => setTimeout(() => done(null), 2000))]);
         if (read) {
-          const [contractable, packages, marketable] = read;
+          const [contractable, packages, marketable, trashable] = read;
           const sellable = owned.filter((r) => marketable.has(r.typeID) && (!r.singleton || packages.has(r.typeID)));
           if (sellable.length === owned.length) entries.push({ label: multi ? word("UI/Inventory/ItemActions/MultiSell", "Sell Items") : word("UI/Inventory/ItemActions/SellThisItem", "Sell This Item"), run: () => void flow.openAssetSale(sellable.map(sel)).catch(() => {}) }, 10, 1);
           if (owned.every((r) => contractable.has(r.typeID))) entries.push({ label: word("UI/Inventory/ItemActions/CreateContract", "Create Contract"), run: () => { askContractItems(owned.map((r) => ({ itemID: r.itemID, stationID: r.locationID! }))); dispatchEvent(new CustomEvent("evejs:open-create-contract")); } }, 10, 3);
           const repack = assembled.filter((r) => packages.has(r.typeID));
           if (repack.length && repack.length === owned.length) entries.push({ label: word("UI/Inventory/ItemActions/Repackage", "Repackage"), run: () => void act(() => flow.repackageAssets(repack.map(sel))) }, 17);
+          // OfferTrashIt (itemCheckers): not the active ship, IsTrashableType (is_trashable: not on list 298; not game time 943,
+          // currency 1875, services 1301 or an inception package), the pilot's own directly in the personal hangar -
+          // RAGEQUITGROUP before Reprocess; TrashInvItems: ConfirmTrashingSin / Plu, then TrashItems
+          const NOT_TRASHED_GROUPS = [943, 1875, 1301], INCEPTION = [43930, 43931, 43932, 43933, 46260];
+          if (owned.every((r) => trashable.has(r.typeID) && !NOT_TRASHED_GROUPS.includes(r.groupID ?? 0) && !INCEPTION.includes(r.typeID)))
+            entries.push({ label: word("UI/Inventory/ItemActions/TrashIt", "Trash It..."), run: () => void (async () => {
+              if (await flow.confirmTrashing(owned.map((r) => ({ typeID: r.typeID, quantity: r.singleton ? 1 : r.quantity })))) await act(() => flow.trashItems(owned.map((r) => r.itemID), { kind: "hangar" }));
+            })() }, 18);
         }
       }
     }
@@ -992,7 +1018,7 @@
         : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(5) === true;
       const reprocessable = $inventoryState.hangar.rows.filter((r) => ids.includes(r.itemID) && r.reprocessable && r.quantity > 0 && r.itemID !== $inventoryState.activeShipID);
       if (reprocessHere && reprocessable.length && reprocessable.length === items.length)
-        entries.push({ label: word("UI/Inventory/ItemActions/Reprocess", "Reprocess"), run: () => dispatchEvent(new CustomEvent("evejs:reprocess", { detail: { itemIDs: reprocessable.map((r) => r.itemID) } })) }, 18);
+        entries.push({ label: word("UI/Inventory/ItemActions/Reprocess", "Reprocess"), run: () => dispatchEvent(new CustomEvent("evejs:reprocess", { detail: { itemIDs: reprocessable.map((r) => r.itemID) } })) }, 18, 1);
     }
     const sorted: (ContextEntry | null)[] = [];
     ranked.map((r, n) => [r, n] as const).sort((a, b) => a[0][0] - b[0][0] || a[0][2] - b[0][2] || a[1] - b[1]).forEach(([[rank, entry]], n, all) => {
