@@ -1027,6 +1027,11 @@
         const formula = pilotRow.categoryID === 9 && [1888, 1889, 1890, 4097].includes(pilotRow.groupID ?? 0);
         entries.push({ label: formula ? word("UI/Industry/UseFormula", "Use Formula") : word("UI/Industry/UseBlueprint", "Use Blueprint"), run: () => { industryBlueprintTarget.ask(pilotRow.itemID); dispatchEvent(new CustomEvent("evejs:open-industry")); } }, 14, -1);
       }
+    }
+    // OfferReprocess for the hangars' items and the Ship hangar's ships not flown (read natively 14666: an unfitted hangar
+    // Rifter's menu ends Trash It..., Reprocess)
+    if (docked && (fromBay === "itemHangar" || fromBay === "shipHangar")) {
+      const here = $inventoryState.structureID ?? $inventoryState.stationID;
       const online = $stationState.online;
       const reprocessHere = online?.structureID ? structureHasCapability($stationState.structureServiceIDs ?? null, "reprocessing")
         : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(5) === true;
