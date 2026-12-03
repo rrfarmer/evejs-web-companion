@@ -49,7 +49,11 @@
   import { FILTER_FIELD, matchInventoryFilter, roundInventoryFilterPrice, type InventoryFilter, type InventoryFilterFacts } from "../bridge/inventoryFilters.ts";
   import { ITEM_FITTING_FILTER_FIELDS, loadInventoryFilterFacts, loadInventoryItemFittingFacts, TYPE_FILTER_FIELDS } from "../app/inventoryFilterFacts.ts";
   import { showInfo } from "./showInfo.ts";
-  import { showMarketDetails } from "./marketDetails.ts";
+  import { showMarketDetails, buyMarketType } from "./marketDetails.ts";
+  import { findInContracts } from "./contractsSearch.ts";
+  import { findInPersonalAssets } from "./assetsSearch.ts";
+  import { changeQuickbar } from "./marketQuickbar.ts";
+  import { addType } from "../bridge/marketQuickbar.ts";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
   import KeyActivationWindow from "./KeyActivationWindow.svelte";
   import { ABYSS_WINDOW_LABELS, offersActivateAbyssalKey, type FilamentPlace } from "../bridge/abyssalKeys.ts";
@@ -549,6 +553,8 @@
     /** OfferCreateContract (itemCheckers.py 283 to 299): contractable, not the active ship, the pilot's own, directly in the personal hangar - QuickContract, contracts.OpenCreateContract(items). */
     createContractItems?: readonly { readonly itemID: number; readonly stationID: number }[];
   } | null>(null);
+  // the item menu's TRADEGROUP after View Market Details (menusvc: BuyThisType, FindInContracts, FindPersonalAssets, AddTypeToMarketQuickbar)
+  const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar"];
   let panelEl = $state<HTMLElement | null>(null);
   // on the play page every menu is the client's ContextMenu: its entries in menuUtil.menuHierarchy group order (clientMenuOrder)
   const inPlayPage = $derived(!!panelEl?.closest(".fly-windows"));
@@ -787,7 +793,7 @@
   onMount(() => {
     flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
       "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL,
-      MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT]);
+      MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT, ...MARKET_MENU_WORDS]);
     void run(async () => {
       await flow.loadInventory();
       if (lobbyHangars) return;
@@ -2937,6 +2943,10 @@
         <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="50" data-menu-icon="market" onclick={() => contextAction(row => showMarketDetails(row.typeID))}>
           {plainText($words.templates[MARKET_DETAILS_LABEL] ?? "") || "View Market Details"}
         </button>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="52" onclick={() => contextAction(row => buyMarketType(row.typeID))}>{plainText($words.templates["UI/Inventory/ItemActions/BuyThisType"] ?? "") || "Buy This Type"}</button>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="54" onclick={() => contextAction(row => findInContracts(row.typeID))}>{plainText($words.templates["UI/Inventory/ItemActions/FindInContracts"] ?? "") || "Find in Contracts"}</button>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="55" onclick={() => contextAction(row => findInPersonalAssets(typeName(row.typeID)))}>{plainText($words.templates["UI/Inventory/ItemActions/FindPersonalAssets"] ?? "") || "Find in Personal Assets"}</button>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="56" onclick={() => contextAction(row => changeQuickbar((q) => addType(q, row.typeID)))}>{plainText($words.templates["UI/Inventory/ItemActions/AddTypeToMarketQuickbar"] ?? "") || "Add to Market Quickbar"}</button>
       {/if}
       {#if menu.contextAnchor && plexSource && menu.row.typeID === PLEX_TYPE_ID}
         <button type="button" class="stn-menu-item" disabled={busy}
