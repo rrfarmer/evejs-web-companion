@@ -41,6 +41,11 @@ test("Farmer's Plugin Host registers UOC and serves its data routes from a tempo
   const distribution = await read("/logistics");
   assert.equal(distribution.status, 200);
   assert.equal(distribution.body.ok, true);
+  const relocation = await host.checkRun("uoc", "fleet-relocation", {
+    kind: "station", id: 60003760, systemID: 30000142,
+  });
+  assert.equal(relocation.ok, true);
+  assert.deepEqual(relocation.policy, { riskClasses: [], restartSafe: true });
   await t.test("MCC retries in the same backend after its SQLite file becomes available", async () => {
     const child = uoc;
     assert.ok(child);
