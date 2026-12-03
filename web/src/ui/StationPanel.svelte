@@ -353,21 +353,21 @@
       if (saved === "details" || saved === "list") lobbyDisplay = saved;
     } catch {}
   }
-  const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? "details" : lobbyDisplay) : displayMode) : "details");
-  // the lobby ships' view: Cards (ShipItemCard, the client's lobby default) or Details (the page's ships table), kept apart
+  const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? (lobbyShipView === "cards" ? "details" : lobbyShipView) : lobbyDisplay) : displayMode) : "details");
+  // the lobby ships' view (StationShips' availableViewModes): Cards (ShipItemCard, the client's lobby default), Icons, Details, List, kept apart
   const lobbyShipViewKey = "evejs.ui.inventory.lobbyShipView";
-  let lobbyShipView = $state<"cards" | "details">("cards");
+  let lobbyShipView = $state<"cards" | "icons" | "details" | "list">("cards");
   if (typeof localStorage !== "undefined") {
-    try { if (localStorage.getItem(lobbyShipViewKey) === "details") lobbyShipView = "details"; } catch {}
+    try { const saved = localStorage.getItem(lobbyShipViewKey); if (saved === "icons" || saved === "details" || saved === "list") lobbyShipView = saved; } catch {}
   }
   // The lobby Items view's Details / List columns past Name and Quantity, as the client's item scroll shows them
   // (uix.GetItemData / _item_column_value_getter_by_column, shared with the assets windows: invItemColumns.ts) - Group,
   // Size, Slot, Volume, Est. Price (GetInvItemDefaultHiddenHeaders hide Category, Meta and Tech level)
   let lobbyFacts = $state.raw<ReadonlyMap<number, AssetTypeFacts>>(new Map());
-  const lobbyColumnsShown = $derived(lobbyHangars && view !== "ships" && groupDisplay !== "icons");
+  const lobbyColumnsShown = $derived(lobbyHangars && (view === "hangar" || (view === "ships" && lobbyShipView !== "cards")) && groupDisplay !== "icons");
   $effect(() => {
     if (!lobbyColumnsShown) return;
-    const typeIDs = [...new Set($inventory.hangar.rows.filter((row) => row.categoryID !== 6).map((row) => row.typeID))].filter((id) => !lobbyFacts.has(id));
+    const typeIDs = [...new Set($inventory.hangar.rows.map((row) => row.typeID))].filter((id) => !lobbyFacts.has(id));
     if (!typeIDs.length) return;
     void flow.assetTypeFacts(typeIDs).then((read) => { lobbyFacts = new Map([...lobbyFacts, ...read]); }).catch(() => {});
   });
@@ -398,7 +398,7 @@
   // bracketMgr's tables, for the ship cards' group icon (bracketSvc.GetBracketIcon)
   let bracketsReady = $state(false);
   void loadBrackets().then(() => { bracketsReady = true; });
-  function setLobbyShipView(mode: "cards" | "details"): void {
+  function setLobbyShipView(mode: "cards" | "icons" | "details" | "list"): void {
     lobbyShipView = mode;
     try { localStorage.setItem(lobbyShipViewKey, mode); } catch {}
   }
@@ -1255,6 +1255,12 @@
     }),
   );
 
+  // the lobby Ships view in Icons / Details / List: the StationShips container's items as the item scroll draws them
+  const lobbyShipsGroup = $derived(
+    makeGroup({ key: "lobbyShips", title: "Ships", place: { kind: "hangar" }, rows: $inventory.hangar.error ? null : ships, error: $inventory.hangar.error,
+      emptyText: $inventory.loaded ? "You have no ships here." : "Looking for your ships…" }),
+  );
+
   const corpGroup = $derived.by<Group | null>(() => {
     const division = selectedDivision;
     if (!division) {
@@ -1774,6 +1780,7 @@
   <li
     class="stn-row"
     class:picked
+    class:lobby-active-ship={lobbyHangars && row.itemID === $inventory.activeShipID}
     class:readonly={group.readOnly}
     tabindex={isDocked && !group.readOnly ? 0 : undefined}
     draggable={group.readOnly ? "false" : "true"}
@@ -1805,6 +1812,9 @@
         />
       {/if}
     </span>
+    <!-- the active ship's activeShipHighlite (item.py: bgSelected framed 6 in COLOR_ACTIVESHIP and a 1 px frame at 0.4), the ship's bracket at the icon's top right in Icons -->
+    {#if lobbyHangars && row.itemID === $inventory.activeShipID}<span class="lobby-active-hilite" aria-hidden="true"></span>{/if}
+    {#if lobbyHangars && groupDisplay === "icons" && row.categoryID === 6 && bracketsReady && bracketIcon({ typeID: row.typeID, groupID: row.groupID, categoryID: row.categoryID })}<img class="lobby-bracket" alt="" width="16" height="16" src={bracketIcon({ typeID: row.typeID, groupID: row.groupID, categoryID: row.categoryID })} />{/if}
     <span class="stn-cell-icon">
       <!-- item.py InvItem: LoadIconByTypeID(isCopy=node.isBlueprint and node.isCopy) - a blueprint framed as the client draws one -->
       {#if blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true)}<BlueprintIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} style={blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true) ?? "original"} />
@@ -1823,7 +1833,8 @@
     <!-- The number, always. An assembled thing is called one in the State
          column beside it (and in the narrow tier's meta line), so captioning
          this cell "assembled" too said it twice and left the quantity nowhere. -->
-    <span class="stn-cell-qty">{amount(row.quantity)}</span>
+    <!-- GetItemQty: nothing for a singleton (an assembled item) in the lobby's item scroll -->
+    <span class="stn-cell-qty">{lobbyHangars && row.singleton ? "" : amount(row.quantity)}</span>
     {#if lobbyColumnsShown}{#each lobbyExtraColumns as column (column.label)}<span class="lobby-col" class:right={column.right}>{column.text(lobbyInvItem(row))}</span>{/each}{/if}
     <span class="stn-cell-unit">{volumeCell(row.volume ?? null)}</span>
     <span class="stn-cell-vol">{volumeCell(totalVolume(row))}</span>
@@ -2211,8 +2222,8 @@
         {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]].filter(([mode]) => view === "ships" || mode !== "cards") as [mode, label, icon] (mode)}
           {@const on = mode === (view === "ships" ? lobbyShipView : lobbyDisplay)}
           <button type="button" class="lobby-view-btn" class:on title={label} aria-label={label} aria-pressed={on}
-            disabled={view === "ships" ? mode !== "cards" && mode !== "details" : mode === "cards"}
-            onclick={() => { if (view === "ships") setLobbyShipView(mode as "cards" | "details"); else if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
+            disabled={view !== "ships" && mode === "cards"}
+            onclick={() => { if (view === "ships") setLobbyShipView(mode as "cards" | "icons" | "details" | "list"); else if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
             <img alt="" src={`/client-res/ui/texture/eveicon/system_icons/${icon}_16px.png`} width="16" height="16" /></button>
         {/each}
       </div>
@@ -2349,6 +2360,8 @@
             </li>
           {/each}
         </ul>
+      {:else if lobbyHangars}
+        {@render group(lobbyShipsGroup)}
       {:else}
         <div class="stn-colhead stn-ship-colhead">
           <span></span>
@@ -2924,6 +2937,19 @@
     box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
   .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon > :global(*) { clip-path: inset(4px); }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row.picked { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
+  /* the lobby Ships view (StationShips) in Icons / Details / List: ShipItemIcon cells 80 across and 115 down (64 + 16, 103 + 12),
+     the ship's bracket 16 at the icon's top right (47, 1); the scroll's columns Name 96 (62 in List), Quantity 58, Group 90,
+     Size 38, Slot 36, Volume 112, Est. Price 133; the active ship's activeShipHighlite - bgSelected framed 6 and a 1 px frame
+     at 0.4 in COLOR_ACTIVESHIP (0, 0.6, 0), 5 / 3 outside the cell in Icons, the row 1 short of its bottom in Details / List */
+  .lobby-hangars .stn-group[data-bay-group="lobbyShips"] .stn-rows[data-display="icons"] { column-gap: 16px; row-gap: 12px; }
+  .lobby-hangars .stn-group[data-bay-group="lobbyShips"] .stn-colhead[data-display="details"] { grid-template-columns: 96px 58px 90px 38px 36px 112px 133px; }
+  .lobby-hangars .stn-group[data-bay-group="lobbyShips"] .stn-rows[data-display="details"] > .stn-row { grid-template-columns: 32px 59px 58px 90px 38px 36px 112px 133px; }
+  .lobby-hangars .stn-group[data-bay-group="lobbyShips"] :is(.stn-colhead, .stn-rows > .stn-row)[data-display="list"], .lobby-hangars .stn-group[data-bay-group="lobbyShips"] .stn-rows[data-display="list"] > .stn-row { grid-template-columns: 62px 58px 90px 38px 36px 112px 133px; }
+  .lobby-hangars .stn-rows > .stn-row.lobby-active-ship { position: relative; }
+  .lobby-active-hilite { position: absolute; inset: 0 0 1px 0; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(0, 153, 0, 0.4); }
+  .lobby-active-hilite::before { content: ""; position: absolute; inset: 0; background: rgb(0, 153, 0); -webkit-mask-box-image: url(/client-res/ui/texture/classes/invitem/bgselected.png) 6 fill / 6px; }
+  .lobby-hangars .stn-rows[data-display="icons"] .lobby-active-hilite { inset: -3px -5px; }
+  .lobby-bracket { position: absolute; left: 47px; top: 1px; z-index: 1; pointer-events: none; }
   /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
      (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
