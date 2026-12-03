@@ -430,7 +430,9 @@
     gap: 6px; padding: 6px 8px; border: 1px solid #444a48; background: #131819; color: #d7dad6;
     font: 12px/1.35 var(--font); white-space: nowrap; cursor: pointer; }
   .guest-settings-option input { margin: 0; }
-  .lobby-list { max-height: 240px; overflow-y: auto; padding: 6px 0; font: 12px/1.35 var(--font); }
+  /* lobbyWnd: each panel (GuestsPanel, AgentsPanel, the offices and hangars) TOALL in panelsCont with padding 0 / 8 / 0 / 0 - natively
+     the AgentsPanel's Scroll at 18, 422 under the tabs' foot at 414 (native-lobby-layout-14598) */
+  .lobby-list { max-height: 240px; overflow-y: auto; margin-top: 8px; padding: 0; font: 12px/1.35 var(--font); }
   .lobby-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 4px; border: 0; background: transparent;
     color: #d7dad6; text-align: left; font: inherit; min-height: 0; }
   .lobby-row.agent { cursor: pointer; min-height: 40px; }
