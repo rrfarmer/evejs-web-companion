@@ -539,6 +539,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // an item menu's Reprocess (the docked Inventory's): the reprocessing window with its items
+  $effect(() => {
+    const take = (e: Event) => { const ids = (e as CustomEvent<{ itemIDs?: number[] }>).detail?.itemIDs; if (ids?.length) reprocessSelection(ids); };
+    window.addEventListener("evejs:reprocess", take);
+    return () => window.removeEventListener("evejs:reprocess", take);
+  });
   // an item menu's Create Contract (the docked Inventory's): the contract window, its items asked for (askContractItems)
   $effect(() => {
     const show = () => open("createContract");

@@ -105,6 +105,8 @@
   // svelte-ignore state_referenced_locally
   const safetyDeliveries = flow.safetyDeliveries;
   // svelte-ignore state_referenced_locally
+  const flightState = store.flight;
+  // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -146,7 +148,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -974,6 +976,23 @@
           if (repack.length && repack.length === owned.length) entries.push({ label: word("UI/Inventory/ItemActions/Repackage", "Repackage"), run: () => void act(() => flow.repackageAssets(repack.map(sel))) }, 17);
         }
       }
+    }
+    if (docked && fromBay === "itemHangar") {
+      const here = $inventoryState.structureID ?? $inventoryState.stationID;
+      const pilotRow = $inventoryState.hangar.rows.find((r) => r.itemID === first.itemID) ?? null;
+      const flight = $flightState.status;
+      // OfferFitToActiveShip (StationPanel hardwareSource): a module, charge-free hardware (categories 7, 32, 66) in the hangar, docked
+      // in a ship that is not a capsule nor the structure - ACTIONSGROUP2 after Get Repair Quote (read natively, the lobby, 14633)
+      if (!multi && pilotRow && flight?.docked && flight.shipID && flight.shipIsCapsule !== true && flight.shipID !== flight.structureID && [7, 32, 66].includes(pilotRow.categoryID ?? 0))
+        entries.push({ label: word("UI/Inventory/ItemActions/FitToActiveShip", "Fit to Active Ship"), run: () => void act(() => flow.fitInventoryHardware(pilotRow, "hangar")) }, 2.5, 1);
+      // OfferReprocess: where the place reprocesses (the station's service 5, a structure's reprocessing) - RAGEQUITGROUP, the
+      // reprocessing window with the items (PlayApp reprocessSelection)
+      const online = $stationState.online;
+      const reprocessHere = online?.structureID ? structureHasCapability($stationState.structureServiceIDs ?? null, "reprocessing")
+        : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(5) === true;
+      const reprocessable = $inventoryState.hangar.rows.filter((r) => ids.includes(r.itemID) && r.reprocessable && r.quantity > 0 && r.itemID !== $inventoryState.activeShipID);
+      if (reprocessHere && reprocessable.length && reprocessable.length === items.length)
+        entries.push({ label: word("UI/Inventory/ItemActions/Reprocess", "Reprocess"), run: () => dispatchEvent(new CustomEvent("evejs:reprocess", { detail: { itemIDs: reprocessable.map((r) => r.itemID) } })) }, 18);
     }
     const sorted: (ContextEntry | null)[] = [];
     ranked.map((r, n) => [r, n] as const).sort((a, b) => a[0][0] - b[0][0] || a[0][2] - b[0][2] || a[1] - b[1]).forEach(([[rank, entry]], n, all) => {
