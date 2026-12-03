@@ -39,6 +39,8 @@
   import { inventoryWindowsOpen, markItemSeen, markPlaceSeen, unseenItems, type BadgePlace } from "../play/inventoryBadging.ts";
   import { shipHoldTarget } from "./shipHold.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { invItemColumns, INV_ITEM_COLUMN_WORDS, INV_ITEM_DEFAULT_HIDDEN, type InvItem } from "./invItemColumns.ts";
+  import type { AssetTypeFacts } from "../app/flow.ts";
   import BlueprintIcon from "./BlueprintIcon.svelte";
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import InventoryFilters from "./InventoryFilters.svelte";
@@ -207,7 +209,7 @@
   const SELL_ITEM_LABEL = "UI/Inventory/ItemActions/SellThisItem";
   const MOVE_TO_PLEX_VAULT = "UI/Inventory/ItemActions/RedeemCurrency";
   const SELL_ITEMS_LABEL = "UI/Inventory/ItemActions/MultiSell";
-  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items"]); });
+  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items", ...INV_ITEM_COLUMN_WORDS]); });
 
   // Stable store identity for this component's life; the slices are
   // Svelte-store-contract signals.
@@ -357,6 +359,25 @@
   let lobbyShipView = $state<"cards" | "details">("cards");
   if (typeof localStorage !== "undefined") {
     try { if (localStorage.getItem(lobbyShipViewKey) === "details") lobbyShipView = "details"; } catch {}
+  }
+  // The lobby Items view's Details / List columns past Name and Quantity, as the client's item scroll shows them
+  // (uix.GetItemData / _item_column_value_getter_by_column, shared with the assets windows: invItemColumns.ts) - Group,
+  // Size, Slot, Volume, Est. Price (GetInvItemDefaultHiddenHeaders hide Category, Meta and Tech level)
+  let lobbyFacts = $state.raw<ReadonlyMap<number, AssetTypeFacts>>(new Map());
+  const lobbyColumnsShown = $derived(lobbyHangars && view !== "ships" && groupDisplay !== "icons");
+  $effect(() => {
+    if (!lobbyColumnsShown) return;
+    const typeIDs = [...new Set($inventory.hangar.rows.filter((row) => row.categoryID !== 6).map((row) => row.typeID))].filter((id) => !lobbyFacts.has(id));
+    if (!typeIDs.length) return;
+    void flow.assetTypeFacts(typeIDs).then((read) => { lobbyFacts = new Map([...lobbyFacts, ...read]); }).catch(() => {});
+  });
+  const lobbyNameOf = (kind: NameKind, id: number) => resolvedName($names.resolved, kind, id, "");
+  const lobbyText = (label: string, args: Record<string, unknown> = {}) => formatTemplate($words.templates[label] ?? "", args as never, { nameOf: lobbyNameOf });
+  const lobbyExtraColumns = $derived(invItemColumns({ text: lobbyText, nameOf: lobbyNameOf, facts: () => lobbyFacts, templates: () => $words.templates })
+    .filter((column) => !INV_ITEM_DEFAULT_HIDDEN.includes(column.label) && column.label !== "UI/Common/Name" && column.label !== "UI/Common/Quantity"));
+  function lobbyInvItem(row: InventoryItemRow): InvItem {
+    // rec.stacksize: an assembled item's stack is 1 (estPrice = stacksize * average price)
+    return { itemID: row.itemID, typeID: row.typeID, stacksize: Math.max(1, row.quantity), singleton: row.blueprintCopy ? 2 : row.singleton ? 1 : 0 };
   }
   // ShipItemCard's traits: the hangar ships' info bubble elements' icons (TraitAttributeIcon), read once a type
   let shipTraits = $state.raw<Readonly<Record<number, readonly string[]>>>({});
@@ -687,7 +708,7 @@
     }
     // the lobby ship cards' group line (ShipItemCard: the ship's group name)
     // (the typeGroup name kind is keyed by the type: its group's name)
-    if (lobbyHangars) for (const typeID of new Set($inventory.hangar.rows.filter((row) => row.categoryID === 6).map((row) => row.typeID))) refs.push({ kind: "typeGroup", id: typeID });
+    if (lobbyHangars) for (const typeID of new Set($inventory.hangar.rows.map((row) => row.typeID))) refs.push({ kind: "typeGroup", id: typeID });
     if (refs.length > 0) {
       flow.requestNames(refs);
     }
@@ -1803,6 +1824,7 @@
          column beside it (and in the narrow tier's meta line), so captioning
          this cell "assembled" too said it twice and left the quantity nowhere. -->
     <span class="stn-cell-qty">{amount(row.quantity)}</span>
+    {#if lobbyColumnsShown}{#each lobbyExtraColumns as column (column.label)}<span class="lobby-col" class:right={column.right}>{column.text(lobbyInvItem(row))}</span>{/each}{/if}
     <span class="stn-cell-unit">{volumeCell(row.volume ?? null)}</span>
     <span class="stn-cell-vol">{volumeCell(totalVolume(row))}</span>
     <span class="stn-cell-state">{stateText(row)}</span>
@@ -1905,11 +1927,12 @@
         </span>
         <span class="stn-cell-icon"></span>
         <button type="button" class="stn-sort stn-cell-name" class:on={sort.key === "name"} onclick={() => sortBy("name")}>
-          Name {sortArrow("name")}
+          {#if lobbyColumnsShown}{plainText(lobbyText("UI/Common/Name")) || "Name"}{#if sort.key === "name"}<img class="lobby-caret" alt="" width="16" height="16" src={`/client-res/ui/texture/eveicon/system_icons/caret_${sort.dir === 1 ? "up" : "down"}_16px.png`} />{/if}{:else}Name {sortArrow("name")}{/if}
         </button>
         <button type="button" class="stn-sort stn-cell-qty" class:on={sort.key === "qty"} onclick={() => sortBy("qty")}>
-          Qty {sortArrow("qty")}
+          {#if lobbyColumnsShown}{plainText(lobbyText("UI/Common/Quantity")) || "Quantity"}{#if sort.key === "qty"}<img class="lobby-caret" alt="" width="16" height="16" src={`/client-res/ui/texture/eveicon/system_icons/caret_${sort.dir === 1 ? "up" : "down"}_16px.png`} />{/if}{:else}Qty {sortArrow("qty")}{/if}
         </button>
+        {#if lobbyColumnsShown}{#each lobbyExtraColumns as column (column.label)}<span class="lobby-col lobby-col-head">{plainText(lobbyText(column.label))}</span>{/each}{/if}
         <span class="stn-cell-unit">m³ / unit</span>
         <button type="button" class="stn-sort stn-cell-vol" class:on={sort.key === "vol"} onclick={() => sortBy("vol")}>
           Total m³ {sortArrow("vol")}
@@ -2890,15 +2913,24 @@
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
   .lobby-hangars .stn-colhead { height: 24px; margin-top: 8px; padding: 0; column-gap: 0; border: 0; background: none;
     font: 12px/16px var(--font); letter-spacing: normal; text-transform: none; color: rgba(255, 255, 255, 0.5); }
-  .lobby-hangars .stn-colhead[data-display="details"] { grid-template-columns: 182px 62px; }
-  .lobby-hangars .stn-colhead[data-display="list"] { grid-template-columns: 148px 62px; }
+  /* the ColumnHeaders' lefts as the client's (each header 4 wider than its pitch, its scaler over the next): Name 178 (144 in
+     List), Quantity 58, Group 160, Size 38, Slot 36, Volume 69, Est. Price 95; the scroll runs sideways past the window */
+  .lobby-hangars .stn-colhead[data-display="details"] { grid-template-columns: 178px 58px 160px 38px 36px 69px 95px; width: max-content; min-width: 100%; }
+  .lobby-hangars .stn-colhead[data-display="list"] { grid-template-columns: 144px 58px 160px 38px 36px 69px 95px; width: max-content; min-width: 100%; }
+  .lobby-hangars .stn-group:has(> .stn-colhead) { overflow-x: auto; }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) { width: max-content; min-width: 100%; }
+  .lobby-hangars .stn-colhead .stn-sort { position: relative; }
+  .lobby-caret { position: absolute; right: 0; top: 4px; opacity: 0.75; }
+  .lobby-col { padding: 0 8px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lobby-col.right { text-align: right; }
+  .lobby-hangars .stn-colhead .lobby-col-head { font: inherit; color: inherit; line-height: 24px; }
   .lobby-hangars .stn-colhead :is(.stn-cell-pick, .stn-cell-icon, .stn-cell-unit, .stn-cell-vol, .stn-cell-state, .stn-cell-move) { display: none; }
   .lobby-hangars .stn-colhead .stn-sort { height: 24px; padding: 0 8px; text-align: left; color: inherit; }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row { column-gap: 0; padding: 0; border: 0; }
-  .lobby-hangars .stn-rows[data-display="details"] > .stn-row { grid-template-columns: 32px 145px 62px; min-height: 42px; height: 42px; padding-left: 5px; }
+  .lobby-hangars .stn-rows[data-display="details"] > .stn-row { grid-template-columns: 32px 141px 58px 160px 38px 36px 69px 95px; min-height: 42px; height: 42px; padding-left: 5px; }
   .lobby-hangars .stn-rows[data-display="details"] .stn-cell-icon :global(.type-icon) { width: 32px; height: 32px; }
   .lobby-hangars .stn-rows[data-display="details"] .stn-cell-name { padding-left: 9px; }
-  .lobby-hangars .stn-rows[data-display="list"] > .stn-row { grid-template-columns: 148px 62px; min-height: 21px; height: 21px; align-items: start; padding-top: 2px; box-sizing: border-box; }
+  .lobby-hangars .stn-rows[data-display="list"] > .stn-row { grid-template-columns: 144px 58px 160px 38px 36px 69px 95px; min-height: 21px; height: 21px; align-items: start; padding-top: 2px; box-sizing: border-box; }
   .lobby-hangars .stn-rows[data-display="list"] .stn-cell-icon { display: none; }
   .lobby-hangars .stn-rows[data-display="list"] .stn-cell-name { padding-left: 12px; }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) .stn-name { font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
