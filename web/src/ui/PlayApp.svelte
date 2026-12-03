@@ -7363,10 +7363,14 @@
   .lobby-corvette { display: block; width: fit-content; min-width: min(148px, 100%); min-height: 32px; height: 32px; box-sizing: border-box; margin: 16px auto 0; }
   .lobby-services { display: flex; flex: none; justify-content: center; flex-wrap: wrap; gap: 4px; margin: 16px 24px 0; }
   .lobby-svc { display: grid; place-items: center; box-sizing: border-box; flex: 0 0 32px; width: 32px; height: 32px; min-height: 0;
-    padding: 0; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
-  .lobby-svc:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.2); }
-  .lobby-svc:disabled { opacity: 0.42; cursor: default; }
-  .lobby-svc img { width: 100%; height: 100%; }
+    padding: 0; background: none; border: 0; cursor: pointer; }
+  /* serviceBtn.StationServiceBtn, a ButtonIcon (iconSize 32: no hover background): the icon in TextColor.NORMAL (white 0.75),
+     HIGHLIGHT 0.9 under the mouse, DISABLED 0.3 when disabled */
+  .lobby-svc:hover { background: none; }
+  .lobby-svc:disabled { cursor: default; }
+  .lobby-svc img { width: 100%; height: 100%; opacity: 0.75; }
+  .lobby-svc:hover:enabled img { opacity: 0.9; }
+  .lobby-svc:disabled img { opacity: 0.3; }
   .char-card { padding: 0; text-align: left; color: inherit; font: inherit; }
   .char-card.created { border-color: var(--accent); }
   .roster-screen { box-sizing: border-box; padding: 76px 18px 28px; }
