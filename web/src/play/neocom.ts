@@ -1255,6 +1255,8 @@ export class Neocom {
     this.portrait.alt = "";
     this.portrait.style.visibility = "hidden";
     sheet.append(this.portrait, this.indicator("charactersheet"));
+    // its blink, new activity and indicator are its own (ButtonCharacterIcon on the char sheet root's node), not the EVE button's
+    this.buttons.set("charactersheet", sheet);
     sheet.addEventListener("click", () => { neocomTipOff(); open("charactersheet"); });
     sheet.addEventListener("mouseenter", () => neocomTipOn(sheet, "charactersheet"));
     sheet.addEventListener("mouseleave", neocomTipOff);

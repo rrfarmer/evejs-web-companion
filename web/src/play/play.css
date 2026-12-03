@@ -341,6 +341,11 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-portrait img { filter: brightness(0.69); transition: filter 0.3s linear; }
 .nc-btn.nc-portrait:hover img { filter: brightness(1.1); transition: filter 0.1s linear; }
 .nc-btn.nc-portrait:active img { filter: brightness(1.2); transition: filter 0.1s linear; }
+/* ButtonCharacterIcon.BlinkOnce: the picture's SOFTLIGHT effect 0 -> 1 and saturation 1 -> 0 (ANIM_WAVE over BLINK_INTERVAL 1 s), and
+   the blinkSprite - the portrait again, glow only, additive, in GetPrimaryColor (a blinking button: THEME_ALERT) - glow 0 -> 1.5
+   from 0.1 s: drawn greyed and lifted with an alert glow at the wave's top */
+.nc-btn.nc-portrait.nc-blink img { animation: nc-portrait-blink 1s ease-in-out; }
+@keyframes nc-portrait-blink { 0% { filter: brightness(0.69); } 50% { filter: grayscale(1) brightness(1.5) drop-shadow(0 0 4px rgba(243, 144, 88, 0.8)); } 100% { filter: brightness(0.69); } }
 .nc-fill { flex: 1; }
 .neocom .nc-buttons { flex: 0 1 auto; min-height: 0; overflow: hidden; }
 .neocom .nc-buttons > .nc-btn { flex: none; }
