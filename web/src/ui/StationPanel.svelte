@@ -554,6 +554,8 @@
     sellItems?: readonly PersonalAssetSelection[];
     /** OfferCreateContract (itemCheckers.py 283 to 299): contractable, not the active ship, the pilot's own, directly in the personal hangar - QuickContract, contracts.OpenCreateContract(items). */
     createContractItems?: readonly { readonly itemID: number; readonly stationID: number }[];
+    /** laid out but not shown until its late reads settle (the client shows a menu whole) */
+    building?: boolean;
   } | null>(null);
   // the item menu's TRADEGROUP after View Market Details (menusvc: BuyThisType, FindInContracts, FindPersonalAssets, AddTypeToMarketQuickbar)
   const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar",
@@ -1732,7 +1734,9 @@
     const x = (pointer ? event.clientX : anchor.left) - frame.left;
     const y = (pointer ? event.clientY : anchor.bottom) - frame.top;
     targetMenuOpen = false;
-    menu = { row, place, targets, x, y, contextAnchor, ship };
+    // the client builds the whole menu before it shows it (contextMenu.ShowMenu: GetMenu, then CreateMenuView): the menu is laid
+    // out hidden until its late reads below settle (at most 2 s), then shown and focused
+    menu = { row, place, targets, x, y, contextAnchor, ship, building: true };
     const opened = menu;
     const alignPopover = (focus: boolean) => {
       if (menu !== opened || !panelEl) return;
@@ -1742,11 +1746,12 @@
       opened.y = Math.max(4, Math.min(y, frame.height - popover.offsetHeight - 4));
       if (focus) popover.querySelector("button")?.focus();
     };
-    void tick().then(() => alignPopover(true));
+    void tick().then(() => alignPopover(false));
     const owned = saleOrRepackageSelection(row, place, ship);
     // MergeMenus keeps an entry only every item gives: Create Contract where each item's type is_contractable
+    let contractRead: Promise<unknown> = Promise.resolve();
     if (onCreateContract && owned.some(item => item.itemID === row.itemID)) {
-      void flow.contractableTypes(owned.map(item => item.typeID)).then(async contractable => {
+      contractRead = flow.contractableTypes(owned.map(item => item.typeID)).then(async contractable => {
         if (menu !== opened || !owned.every(item => contractable.has(item.typeID))) return;
         opened.createContractItems = owned.map(item => ({ itemID: item.itemID, stationID: item.locationID! }));
         await tick();
@@ -1757,13 +1762,13 @@
     const packageTypes = assembled.length
       ? flow.repackableAssetTypes([...new Set(assembled.map(item => item.typeID))]).catch(() => new Set<number>())
       : Promise.resolve(new Set<number>());
-    void packageTypes.then(async types => {
+    const repackageRead = packageTypes.then(async types => {
       if (menu !== opened || !row.singleton || !types.has(row.typeID) || !assembled.some(item => item.itemID === row.itemID)) return;
       opened.repackageItems = assembled.filter(item => types.has(item.typeID)).map(assetSelection);
       await tick();
       alignPopover(false);
     });
-    void flow.marketableInventoryTypes([row.typeID, ...owned.map(item => item.typeID)]).then(async types => {
+    const marketRead = flow.marketableInventoryTypes([row.typeID, ...owned.map(item => item.typeID)]).then(async types => {
       if (menu !== opened || !types.has(row.typeID)) return;
       opened.marketDetails = true;
       const packages = await packageTypes;
@@ -1773,6 +1778,12 @@
       await tick();
       alignPopover(false);
     }).catch(() => {});
+    void Promise.race([Promise.allSettled([contractRead, repackageRead, marketRead]), new Promise((done) => setTimeout(done, 2000))]).then(async () => {
+      if (menu !== opened) return;
+      opened.building = false;
+      await tick();
+      alignPopover(true);
+    });
   }
 
   function shipRowKeydown(event: KeyboardEvent, row: InventoryItemRow): void {
@@ -2822,7 +2833,7 @@
     {@const plexSource = isDocked ? plexDepositSource(menu.place, $inventory, flow) : null}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="stn-menu-shade" onclick={() => (menu = null)}></div>
-    <div class="stn-menu" use:clientMenuOrder={menu.ship === true || inPlayPage ? "ship" : lobbyHangars ? "container" : false} class:stn-context-menu={menu.contextAnchor !== undefined}
+    <div class="stn-menu" use:clientMenuOrder={menu.ship === true || inPlayPage ? "ship" : lobbyHangars ? "container" : false} style:visibility={menu.building ? "hidden" : null} class:stn-context-menu={menu.contextAnchor !== undefined}
       class:stn-ship-menu={menu.ship === true} style="left: {menu.x}px; top: {menu.y}px">
       <p class="stn-menu-head">{nameOf(menu.row)}</p>
       {#if menu.ship}
