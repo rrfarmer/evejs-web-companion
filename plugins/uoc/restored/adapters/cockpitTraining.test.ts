@@ -288,6 +288,30 @@ test("a hosted token observed in a page is not a page-owned Cockpit mutation cap
   assert.equal(f.saves, 0);
 });
 
+test("Cockpit Confirm rejects an edited first corporation plan goal before buying or queueing", async () => {
+  const f = fixture();
+  const planID = "AAAAAAAAAAAAAAAAAAAAAQ==";
+  const targets = [{ typeID: 10, toLevel: 1 }];
+  const sheet = { skills: [], queue: { entries: [], active: false, maxEntries: 50 } };
+  const setup = {
+    goalTypeID: 10, skillLevel: 1, skillAction: "purchase-and-queue", maxSpendISK: 130,
+    corporationID: 9, corporationPlanID: planID, reviewedCorporateCents: 0,
+    skillReviewKey: skillReviewKey(9, targets, sheet, 13000, targets),
+  };
+  await assert.rejects(() => cockpitTraining(f.session, "training", setup, async (path, options, body) => {
+    if (path !== "/api/public-gateway/request") return f.read(path, options);
+    assert.deepEqual(body, {
+      request: "eve_public.corporation.skill.plan.GetRequest",
+      payload: { skill_plan: { uuid: planID } },
+    });
+    return { statusCode: 200, payload: { skill_plan: {
+      name: "Edited plan", skill_requirements: [{ skill_type: { sequential: "10" }, level: 2 }],
+    } } };
+  }), { message: "The corporation skill plan changed; review again." });
+  assert.equal(f.purchases, 0);
+  assert.equal(f.saves, 0);
+});
+
 test("a lost book response stops the current pass and a fresh skill sheet permits queueing", async () => {
   const f = fixture();
   let writes = 0;

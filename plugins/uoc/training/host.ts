@@ -1075,8 +1075,12 @@ export const trainingInspectRun: BackendRun = {
       }
       const plans = corporationPlanInspection(run.setup);
       if (plans?.planID === null) {
-        const choices = await listCorporationPlans(json);
-        run.report({ status: "stopped", phase: "Corporation skill plans read", readout: { characterID: run.characterID, choices } });
+        const list = await listCorporationPlans(json);
+        run.report({
+          status: "stopped",
+          phase: "Corporation skill plans read",
+          readout: { characterID: run.characterID, ...list },
+        });
         return;
       }
       const [corporation, native, corporationPlan] = await Promise.all([
@@ -1203,9 +1207,9 @@ export const trainingInspectRun: BackendRun = {
         // Large sheets can still be inspected. The page reads its own prices in that case.
         for (const fit of choices) delete fit.bookPricesCents;
         if (Buffer.byteLength(JSON.stringify(readout)) > 16 * 1024)
-          throw Error(
-            "The native training sheet and fitting exceed the hosted inspection response budget.",
-          );
+          throw Error(corporationPlan
+            ? "The native skill sheet and corporation skill plan exceed the 16 KiB hosted inspection limit."
+            : "The native training sheet and fitting exceed the hosted inspection response budget.");
       }
       run.report({
         status: "stopped",

@@ -1,7 +1,12 @@
 import { nextLocalID } from "../app/localID.ts";
 import { trainingPlanTargets, trainingTargets } from "../../shared/trainingTargets.ts";
 import { readHullCatalogue, readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
-import { corporationPlanID, corporationPlanTargets, type CorporationPlan, type CorporationPlanChoice } from "../../training/corporationPlans.ts";
+import {
+  corporationPlanID,
+  corporationPlanTargets,
+  type CorporationPlan,
+  type CorporationPlanList,
+} from "../../training/corporationPlans.ts";
 import { isListValue, readKeyVal } from "../../shared/wire.ts";
 import {
   FITTING_TIERS,
@@ -1327,13 +1332,14 @@ export async function reviewIndependentTraining(
   return reviewSkillTargets(quote, input, options, catalogue);
 }
 
-export async function readTrainingCorporationPlans(characterID: number, options: ApiOptions): Promise<CorporationPlanChoice[]> {
+export async function readTrainingCorporationPlans(characterID: number, options: ApiOptions): Promise<CorporationPlanList> {
   const result = await trainingAdapterContext().runHosted(characterID, "training-inspect", { corporationPlans: true }, options),
-    raw = result.readout as { characterID?: unknown; choices?: CorporationPlanChoice[] } | null;
+    raw = result.readout as (CorporationPlanList & { characterID?: unknown }) | null;
   if (result.phase !== "Corporation skill plans read" || raw?.characterID !== characterID ||
-    !Array.isArray(raw.choices) || raw.choices.some(plan => !corporationPlanID(plan?.id) || typeof plan.name !== "string"))
+    !Array.isArray(raw.choices) || raw.choices.some(plan => !corporationPlanID(plan?.id) || typeof plan.name !== "string") ||
+    !Number.isSafeInteger(raw.unavailableCount) || raw.unavailableCount < 0)
     throw Error(result.why ?? "The corporation skill plans could not be verified.");
-  return raw.choices;
+  return { choices: raw.choices, unavailableCount: raw.unavailableCount };
 }
 
 export async function reviewCorporationTraining(
@@ -1353,12 +1359,21 @@ export async function reviewCorporationTraining(
   const first = plan.goals[0];
   const reviewed = await reviewSkillTargets(quote, { ...input, typeID: first?.typeID ?? 0, level: first?.level ?? 0 }, options,
     undefined, { id: planID, corporationID: inspection.corporationID });
-  const targetsByType = new Map(plan.goals.map(goal => [goal.typeID, goal.level]));
+  const skills = new Map(reviewed.requirements.map(skill => [skill.typeID, skill]));
+  const targetsByType = new Map<number, number>();
+  const goals = plan.goals.map(goal => {
+    const skill = skills.get(goal.typeID);
+    targetsByType.set(goal.typeID, Math.max(goal.level, targetsByType.get(goal.typeID) ?? 0));
+    return {
+      ...goal,
+      name: skill?.name ?? `Skill ${goal.typeID}`,
+      currentLevel: skill?.currentLevel ?? 0,
+      bookMissing: skill?.bookMissing ?? false,
+    };
+  });
   return {
     ...reviewed,
-    plan: { name: plan.name, goals: plan.goals.map(goal => ({ ...goal,
-      name: reviewed.requirements.find(skill => skill.typeID === goal.typeID)?.name ?? `Skill ${goal.typeID}`,
-    })) },
+    plan: { name: plan.name, goals: currentTrainingRequirements(goals, reviewed.sheet) },
     prerequisites: reviewed.requirements.filter(skill => (targetsByType.get(skill.typeID) ?? 0) < skill.level),
   };
 }
@@ -1403,7 +1418,12 @@ async function reviewSkillTargets(
     : trainingFundingEstimate(quote, policy, trainingWallet);
   const baseUrl = options.baseUrl ?? "";
   for (const [id, review] of skillReviews) {
-    if (review.characterID === characterID && review.token === options.token && review.baseUrl === baseUrl)
+    if (
+      review.characterID === characterID &&
+      review.token === options.token &&
+      review.baseUrl === baseUrl &&
+      Boolean(review.corporationPlan) === Boolean(corporationPlan)
+    )
       skillReviews.delete(id);
   }
   let reviewID: string | null = null;

@@ -117,9 +117,9 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
   const planRead = (route: string, body?: unknown) => read(route, options, body);
   const planInspection = kind === "training-inspect" ? corporationPlanInspection(setup) : null;
   if (planInspection?.planID === null) {
-    const choices = await listCorporationPlans(planRead);
+    const plans = await listCorporationPlans(planRead);
     current();
-    return finish("Corporation skill plans read", { characterID: id, choices });
+    return finish("Corporation skill plans read", { characterID: id, ...plans });
   }
   const [sheet, account] = await Promise.all([
     native(),

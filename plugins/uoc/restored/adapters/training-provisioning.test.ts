@@ -9,6 +9,8 @@ import {
   readTrainingFittingGoals,
   readTrainingHullGoals,
   runTrainingGoal,
+  readTrainingCorporationPlans,
+  reviewCorporationTraining,
   reviewIndependentTraining,
   confirmIndependentTraining,
   trainingOnboarding,
@@ -1010,6 +1012,89 @@ test("manual Review names the whole plan and Confirm buys and queues through one
   await assert.rejects(confirmIndependentTraining(plan.reviewID, options), /already dispatched/);
   assert.equal(calls.length, 2);
 });
+
+test("the corporation plan picker retains the choices and unavailable count from inspection", async () => {
+  const choices = [{ id: "AAAAAAAAAAAAAAAAAAAAAQ==", name: "Available plan" }];
+  installTrainingAdapter({
+    authenticatedJson: async () => assert.fail("unexpected request"),
+    runHosted: async (characterID, kind, setup) => {
+      assert.equal(kind, "training-inspect");
+      assert.deepEqual(setup, { corporationPlans: true });
+      return {
+        botID: "plans", phase: "Corporation skill plans read", status: "stopped", why: null,
+        readout: { characterID, choices, unavailableCount: 2 },
+      };
+    },
+  });
+  assert.deepEqual(await readTrainingCorporationPlans(3, { token: "own" }), { choices, unavailableCount: 2 });
+});
+
+for (const firstSurface of ["corporation plan", "pilot skills"] as const) {
+  test(`reviewing ${firstSurface} first preserves both panels and exact-level plan status`, async () => {
+    const options = { token: "own" };
+    const planID = "AAAAAAAAAAAAAAAAAAAAAQ==";
+    const skills = [10, 20, 30, 40, 50].map(typeID => ({ typeID, level: typeID === 10 ? 1 : 0 }));
+    const queue = { active: true, maxEntries: 50, entries: [{ typeID: 10, toLevel: 2 }, { typeID: 20, toLevel: 1 }] };
+    const planGoals = [
+      { typeID: 10, level: 1 }, { typeID: 10, level: 2 }, { typeID: 20, level: 1 },
+      { typeID: 30, level: 1 }, { typeID: 10, level: 3 },
+    ];
+    const confirmed: { corporationPlanID?: string }[] = [];
+    installTrainingAdapter({
+      authenticatedJson: async (path, _options, body) => {
+        const bySkill = (value: unknown) => Object.fromEntries(skills.map(skill => [skill.typeID, value]));
+        if (path.includes("type-prices"))
+          return { available: true, categoryID: bySkill(16), published: bySkill(true), basePrice: bySkill(100) };
+        if (path.includes("required-skills"))
+          return { available: true, required: { 10: {}, 20: {}, 30: { 40: 1 }, 40: {}, 50: {} } };
+        if (path === "/api/names")
+          return { names: Object.fromEntries((body as { items: { id: number }[] }).items
+            .map(({ id }) => [`type:${id}`, `Test skill ${id}`])) };
+        return assert.fail("unexpected request " + path);
+      },
+      runHosted: async (characterID, kind, setup) => {
+        const trained = skills.map(skill => [skill.typeID, skill.level]);
+        if (kind === "training-inspect") {
+          if ((setup as { corporationPlans?: boolean }).corporationPlans)
+            return {
+              botID: "plan", phase: "Training inspected", status: "stopped", why: null,
+              readout: { characterID, corporationID: 5, balanceISK: 10000, choices: [], skills, queue,
+                corporationPlan: { name: "Ordered plan", goals: planGoals } },
+            };
+          return {
+            botID: "pilot", phase: "Training skills read", status: "stopped", why: null,
+            readout: { characterID, corporationID: 5, balanceISK: 10000, trained, queue },
+          };
+        }
+        assert.equal(kind, "training");
+        confirmed.push(setup as { corporationPlanID?: string });
+        if (confirmed.length === 2)
+          return { botID: "stale", status: "error", phase: "Training failed", readout: null,
+            why: "The skill sheet, queue or quote changed; review again." };
+        return { botID: "apply", status: "stopped", phase: "Training queued", why: null,
+          readout: { characterID, queueVerified: true, queue, trained } };
+      },
+    });
+    const common = { characterID: 3, policy: "CHARACTER_WALLET_ONLY", trainingWallet: null } as const;
+    const corporation = () => reviewCorporationTraining({ ...common, planID }, options);
+    const pilot = () => reviewIndependentTraining({ ...common, typeID: 50, level: 1 }, options);
+    const planFirst = firstSurface === "corporation plan";
+    const first = await (planFirst ? corporation() : pilot());
+    const second = await (planFirst ? pilot() : corporation());
+    const plan = planFirst ? first as Awaited<ReturnType<typeof corporation>>
+      : second as Awaited<ReturnType<typeof corporation>>;
+    assert.deepEqual(plan.plan.goals.map(goal => [goal.typeID, goal.level, goal.reviewState]), [
+      [10, 1, "TRAINED"], [10, 2, "TRAINING"], [20, 1, "ALREADY_QUEUED"], [30, 1, "MISSING"], [10, 3, "MISSING"],
+    ]);
+    assert.deepEqual(plan.additions.map(entry => [entry.typeID, entry.toLevel]), [[40, 1], [30, 1], [10, 3]]);
+    assert.ok(first.reviewID && second.reviewID);
+    await confirmIndependentTraining(first.reviewID, options);
+    await assert.rejects(confirmIndependentTraining(second.reviewID, options),
+      { message: "The skill sheet, queue or quote changed; review again." });
+    assert.deepEqual(confirmed.map(confirmation => confirmation.corporationPlanID),
+      planFirst ? [planID, undefined] : [undefined, planID]);
+  });
+}
 
 test("manual Training reviews the full corporate payment or just the shortfall", async () => {
   const calls: { kind: string; setup: any }[] = [];

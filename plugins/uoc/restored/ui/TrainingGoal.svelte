@@ -43,6 +43,9 @@
   let corporationPlans = $state<Awaited<ReturnType<typeof readTrainingCorporationPlans>> | null>(null);
   let corporationPlanID = $state("");
   let planReview = $state<Awaited<ReturnType<typeof reviewCorporationTraining>> | null>(null);
+  const displayedPlanGoals = $derived(
+    planReview ? currentTrainingRequirements(planReview.plan.goals, latestSheet ?? planReview.sheet) : [],
+  );
   let pendingPlanFunding = $state("");
   const planFunding = $derived(JSON.stringify([fundingPolicy, trainingWallet?.corporationID, trainingWallet?.accountKey]));
   const planConfirmable = $derived(!!planReview?.reviewID && pendingPlanFunding === planFunding);
@@ -243,13 +246,19 @@
       <button type="button" disabled={busy} onclick={() => void corporationPlanAction("LIST")}>
         {corporationPlans ? "Refresh corporation skill plans" : "Open corporation skill plans"}
       </button>
-      {#if corporationPlans?.length}
+      {#if corporationPlans?.choices.length}
         <label>Corporation skill plan<select bind:value={corporationPlanID} disabled={busy} onchange={resetReview}>
           <option value="">Choose a plan</option>
-          {#each corporationPlans as plan (plan.id)}<option value={plan.id}>{plan.name}</option>{/each}
+          {#each corporationPlans.choices as plan (plan.id)}<option value={plan.id}>{plan.name}</option>{/each}
         </select></label>
-      {:else if corporationPlans}
+      {:else if corporationPlans && !corporationPlans.unavailableCount}
         <p>No corporation skill plans are available for this pilot.</p>
+      {/if}
+      {#if corporationPlans?.unavailableCount}
+        {@const count = corporationPlans.unavailableCount}
+        <p role="status">
+          {count} corporation skill {count === 1 ? "plan was" : "plans were"} skipped because the plan details could not be read.
+        </p>
       {/if}
       <button type="button" disabled={busy || !corporationPlanID} onclick={() => void corporationPlanAction("REVIEW")}>Review training</button>
       <button type="button" class="primary" disabled={busy || !planConfirmable} onclick={() => void corporationPlanAction("CONFIRM")}>Confirm training</button>
@@ -282,8 +291,17 @@
   {/if}
   {#if kind === "CORPORATION_PLAN" && planReview}
     <h4>{planReview.plan.name}</h4>
-    {#if planReview.plan.goals.length}
-      <ul>{#each planReview.plan.goals as goal (goal.typeID)}<li>{goal.name} · Level {goal.level}</li>{/each}</ul>
+    {#if displayedPlanGoals.length}
+      <ul>
+        {#each displayedPlanGoals as goal}
+          <li>{goal.name} · Level {goal.level}
+            {#if goal.reviewState === "TRAINED"} · trained
+            {:else if goal.reviewState === "TRAINING"} · training
+            {:else if goal.reviewState === "ALREADY_QUEUED"} · queued
+            {:else} · will train{/if}
+          </li>
+        {/each}
+      </ul>
       <TrainingReviewDetails reviewed={planReview} completeMessage="All requirements are trained or queued." />
     {:else}<p>This plan contains no skills.</p>{/if}
   {/if}

@@ -948,7 +948,7 @@ test("a definite hosted queue refusal retains the native reason and performs no 
   assert.match(f.reports[0].why, new RegExp(refusal));
   assert.doesNotMatch(f.reports[0].why, /not verified/);
 });
-test("inspection reads the current corporation row and fitting and quotes missing books without writes", async () => {
+test("inspection reads the current corporation row and fitting and quotes missing books without writes", async (t) => {
   const reports: any[] = [],
     writes: string[] = [],
     reads: string[] = [],
@@ -972,6 +972,11 @@ test("inspection reads the current corporation row and fitting and quotes missin
         endTimeMs: 1791550001000 + i * 1000,
       })),
     },
+  };
+  const planID = "AAAAAAAAAAAAAAAAAAAAAQ==";
+  const largePlan = {
+    name: "Large corporation plan",
+    goals: Array.from({ length: 128 }, (_, i) => ({ typeID: 100000 + i, level: 5 })),
   };
   assert.ok(Buffer.byteLength(JSON.stringify(sheet)) > 16 * 1024);
   const fit = {
@@ -1032,6 +1037,21 @@ test("inspection reads the current corporation row and fitting and quotes missin
       if (body.method === "GetCloneGrade") return ok({ result: 1 });
     }
     if (u.pathname === "/api/bridge/skills") return ok({ skills: sheet });
+    if (u.pathname === "/api/public-gateway/request") {
+      assert.deepEqual(body, {
+        request: "eve_public.corporation.skill.plan.GetRequest",
+        payload: { skill_plan: { uuid: planID } },
+      });
+      return ok({
+        statusCode: 200,
+        payload: { skill_plan: {
+          name: largePlan.name,
+          skill_requirements: largePlan.goals.map(goal => ({
+            skill_type: { sequential: String(goal.typeID) }, level: goal.level,
+          })),
+        } },
+      });
+    }
     if (u.pathname === "/api/client-data/type-prices")
       return u.searchParams.get("typeIDs") === "10"
         ? ok({ available: true, basePrice: { 10: 100 }, published: { 10: true } })
@@ -1065,6 +1085,7 @@ test("inspection reads the current corporation row and fitting and quotes missin
   await finish(reports);
   assert.equal(reports[0].phase, "Training inspected", reports[0].why);
   assert.deepEqual(reports[0].readout.choices, []);
+  const baseReadout = reports[0].readout;
   assert.equal(libraryReads, 0);
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([100, [[20, 27, 1]]]))
@@ -1128,6 +1149,18 @@ test("inspection reads the current corporation row and fitting and quotes missin
     },
     { total: 15, bridge: 8, corporation: 2, bookPrices: 1, bookAvailability: 1 },
   );
+  await t.test("a 128-goal plan that exceeds the hosted byte limit reports the corporation plan error", async (t) => {
+    const sheetBytes = Buffer.byteLength(JSON.stringify(baseReadout));
+    const planBytes = Buffer.byteLength(JSON.stringify({ ...baseReadout, corporationPlan: largePlan }));
+    assert.ok(sheetBytes < 16 * 1024 && planBytes > 16 * 1024);
+    t.diagnostic(`Hosted sheet ${sheetBytes} bytes, with corporation plan ${planBytes} bytes`);
+    reports.length = 0;
+    await trainingInspectRun.start({ ...run, setup: { corporationPlans: true, planID } });
+    await finish(reports);
+    assert.equal(reports[0].phase, "Inspection failed");
+    assert.equal(reports[0].why, "The native skill sheet and corporation skill plan exceed the 16 KiB hosted inspection limit.");
+    assert.deepEqual(writes, []);
+  });
 });
 
 test("native corporation records reject unknown classes, missing cells and duplicate fields", () => {
@@ -1315,11 +1348,19 @@ test("manual Confirm queues a known skill without reading or charging a wallet",
   assert.equal(f.calls.includes("GiveCashFromCorpAccount"), false);
 });
 
-test("a changed corporation plan is refused before funding, purchases or queue mutations", async () => {
+for (const [scenario, rows, expected] of [
+  ["the first goal changes", [[20, 1], [10, 1]], "The corporation skill plan changed; review again."],
+  ["a later goal changes", [[10, 1], [20, 2]], "The skill sheet, queue or quote changed; review again."],
+  ["the native queue changes after review", [[10, 1], [20, 1]], "The skill sheet, queue or quote changed; review again."],
+] as const) {
+test(`corporation plan Confirm refuses when ${scenario} before funding, purchases or queue mutations`, async () => {
   const sheet: Pick<TrainingSheet, "skills" | "queue"> = {
     skills: [{ typeID: 20, level: 0 }], queue: { entries: [], active: false, maxEntries: 50 },
   };
-  const f = fixture(false, true, undefined, sheet);
+  const currentSheet = scenario === "the native queue changes after review"
+    ? { ...sheet, queue: { ...sheet.queue, entries: [{ typeID: 20, toLevel: 1 }] } }
+    : sheet;
+  const f = fixture(false, true, undefined, currentSheet);
   const id = "AAAAAAAAAAAAAAAAAAAAAQ==";
   const targets = [{ typeID: 10, toLevel: 1 }, { typeID: 20, toLevel: 1 }];
   const run: PluginRunContext = {
@@ -1336,8 +1377,7 @@ test("a changed corporation plan is refused before funding, purchases or queue m
           request: "eve_public.corporation.skill.plan.GetRequest", payload: { skill_plan: { uuid: id } },
         });
         return Response.json({ statusCode: 200, payload: { skill_plan: { name: "Corporate plan",
-          skill_requirements: [{ skill_type: { sequential: "10" }, level: 1 },
-            { skill_type: { sequential: "20" }, level: 2 }],
+          skill_requirements: rows.map(([typeID, level]) => ({ skill_type: { sequential: String(typeID) }, level })),
         } } });
       }
       if (path === "/api/client-data/required-skills")
@@ -1352,9 +1392,11 @@ test("a changed corporation plan is refused before funding, purchases or queue m
   assert.equal((await worker.check(run.setup)).ok, true);
   await worker.start(run);
   await finish(f.reports);
-  assert.match(f.reports[0].why, /changed; review again/);
+  assert.equal(f.reports[0].status, "error");
+  assert.equal(f.reports[0].why, expected);
   assert.ok(!f.calls.some(name => ["GiveCashFromCorpAccount", "PurchaseSkills", "SaveNewQueue"].includes(name)));
 });
+}
 
 test("the held Apply compares the reviewed skill plan and returns the purchased sheet and verified queue", async () => {
   const f = fixture(),
