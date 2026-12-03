@@ -2918,6 +2918,12 @@
     box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
   .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon > :global(*) { clip-path: inset(4px); }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row:hover { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
+  /* selected (InvItem.Select): the underlay at 0.4 and, in Icons, the selection frame and the icon padded 4 as hovered; no left border */
+  .lobby-hangars .stn-rows .stn-row.picked { background: none; border-left-color: transparent; }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat, rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon > :global(*) { clip-path: inset(4px); }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row.picked { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
      (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
