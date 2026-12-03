@@ -89,6 +89,10 @@ export function rowsIn(
   if (place.kind === "deliveries") {
     return inventory.deliveries?.rows ?? [];
   }
+  if (place.kind === "hangarShip") {
+    const ship = inventory.openShip;
+    return ship?.itemID === place.shipID ? ship.bays.find((entry) => entry.key === (place.bay ?? "cargo"))?.items ?? [] : [];
+  }
   if (place.kind === "cargo") {
     return inventory.cargo.rows;
   }
@@ -132,6 +136,9 @@ export function placeName(
   }
   if (place.kind === "deliveries") {
     return "Deliveries hangar";
+  }
+  if (place.kind === "hangarShip") {
+    return "Ship cargo";
   }
   if (place.kind === "cargo") {
     return "Ship cargo";

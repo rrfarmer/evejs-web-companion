@@ -214,6 +214,8 @@ export function samePlace(a: InventoryPlace, b: InventoryPlace): boolean {
       return a.bay === (b as typeof a).bay;
     case "container":
       return a.itemID === (b as typeof a).itemID;
+    case "hangarShip":
+      return a.shipID === (b as typeof a).shipID && a.bay === (b as typeof a).bay;
     case "corp":
       return a.division === (b as typeof a).division;
   }

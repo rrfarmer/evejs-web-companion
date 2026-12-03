@@ -195,7 +195,7 @@ function pushContainer(): void {
 /** The rows of a place, as a mutable array in `world`. Null = not addressable. */
 function bucket(place: InventoryPlace): InventoryItemRow[] | null {
   if (place.kind === "hangar") return world.hangar;
-  if (place.kind === "deliveries") return null;
+  if (place.kind === "deliveries" || place.kind === "hangarShip") return null;
   if (place.kind === "cargo") return world.cargo;
   if (place.kind === "shipBay") {
     const bay = world.bays.find((b) => b.key === place.bay);

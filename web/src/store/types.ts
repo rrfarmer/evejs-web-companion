@@ -295,6 +295,8 @@ export type InventoryPlace =
   | { readonly kind: "hangar" }
   /** Docked in a structure: its Deliveries hangar (StructureDeliveriesHangar, flagDeliveries 173). */
   | { readonly kind: "deliveries" }
+  /** A ship in the hangar that is not the active one (invCtrl.ShipCargo(itemID) docked): its cargo, or a bay by key. */
+  | { readonly kind: "hangarShip"; readonly shipID: number; readonly bay?: string }
   | { readonly kind: "cargo" }
   | { readonly kind: "shipBay"; readonly bay: string }
   | { readonly kind: "container"; readonly itemID: number }

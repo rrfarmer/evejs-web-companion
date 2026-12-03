@@ -789,7 +789,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.slice(5)) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.slice(5)) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -1036,12 +1036,14 @@
     dragging = null;
     if (!d || d.from === key) return;
     // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
-    if (key.startsWith("hship:") || d.from.startsWith("hship:") || key === "safety" || d.from === "safety" || key.startsWith("wrap:")) return;
+    if (key === "safety" || d.from === "safety" || key.startsWith("wrap:")) return;
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
       await flow.loadInventory();
-      if (ship) await flow.openShipBays(ship.itemID);
+      // (a hangar ship's bays read for it - one ship's bays at a time - where the move is into or out of one)
+      const hangarShipID = [d.from, key].map((k) => (k.startsWith("hship:") ? Number(k.split(":")[1]) : 0)).find((n) => n > 0) ?? 0;
+      if (hangarShipID) await flow.openShipBays(hangarShipID); else if (ship) await flow.openShipBays(ship.itemID);
       // invControllers._AddItem: a single stack dropped with Shift asks how many (PromptUserForQuantity)
       const one = d.ids.length === 1 ? bays.find((b) => b.key === d.from)?.items?.find((i) => i.itemID === d.ids[0]) ?? null : null;
       let quantity: number | null = null;
@@ -1153,7 +1155,8 @@
               {@const last = i === hangarShips(b.items).length - 1}
               <!-- TreeDataShip one level in: its toggle (HasChildren) in the spacer, a click showing its cargo -->
               <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub hship" class:sel={current === `hship:${s.itemID}`} class:endgroup={last && !shipOpen} role="treeitem" aria-selected={current === `hship:${s.itemID}`} tabindex="-1" title={typeName(s.typeID)}
-                data-tree-node={`hship:${s.itemID}`} onclick={() => pickHangarShip(s.itemID)} onkeydown={() => {}}>
+                data-tree-node={`hship:${s.itemID}`} onclick={() => pickHangarShip(s.itemID)} onkeydown={() => {}}
+                class:drop={dropKey === `hship:${s.itemID}`} ondragover={dragOver(`hship:${s.itemID}`)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(`hship:${s.itemID}`, e)}>
                 <button type="button" class="exp" data-own-sound class:open={hangarShipOpen === s.itemID} aria-label="Expand" onclick={(e) => { e.stopPropagation(); toggleHangarShip(s.itemID); }}></button>
                 <span class="ticon"><img src={clientTexture("res:/ui/Texture/WindowIcons/ships.png")} alt=""></span>
                 <span class="tlabel">{hangarShipLabel(s.itemID, s.typeID)}</span>
@@ -1162,7 +1165,8 @@
                 {@const kids = hangarShipBays(s.itemID)}
                 {#each kids as k, j}
                   <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub2" class:sel={current === k.key} class:endgroup={j === kids.length - 1} role="treeitem" aria-selected={current === k.key} tabindex="-1" data-tree-node={k.key}
-                    onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = k.key; }} onkeydown={() => {}}>
+                    onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = k.key; }} onkeydown={() => {}}
+                    class:drop={dropKey === k.key} ondragover={dragOver(k.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(k.key, e)}>
                     <span class="ticon"><img src={clientTexture(BAY_ICON[k.key.split(":")[2] ?? ""] ?? "res:/UI/Texture/WindowIcons/cargo.png")} alt=""></span>
                     <span class="tlabel">{k.label}</span>
                   </div>

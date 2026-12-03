@@ -108,6 +108,7 @@ export const BAY_FLAGS: Readonly<Record<string, number>> = Object.freeze({
 export type MovePlace =
   | { readonly kind: "hangar" }
   | { readonly kind: "deliveries" }
+  | { readonly kind: "hangarShip"; readonly shipID: number; readonly bay?: string }
   | { readonly kind: "cargo" }
   | { readonly kind: "container"; readonly customsOffice?: boolean }
   | { readonly kind: "shipBay"; readonly bay: string }
@@ -151,6 +152,13 @@ export function moveFlagOf(place: MovePlace): number | null {
   if (place.kind === "hangar") return 4;
   // invControllers.StructureDeliveriesHangar.locationFlag: const.flagDeliveries, on the structure's own inventory
   if (place.kind === "deliveries") return 173;
+  // invCtrl.ShipCargo.locationFlag (flagCargo) on the hangar ship's own inventory, or a bay's flag
+  if (place.kind === "hangarShip") {
+    if (!place.bay) return 5;
+    const bayFlag = BAY_FLAGS[place.bay];
+    if (bayFlag === undefined) throw new Error("That bay is not one the page knows.");
+    return bayFlag;
+  }
   if (place.kind === "cargo") return 5;
   if (place.kind === "container") return place.customsOffice ? 4 : null;
   if (place.kind === "corp") return corpDivisionFlag(place.division);

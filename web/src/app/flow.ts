@@ -7113,6 +7113,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (session.dockedAt === null) throw new Error("The hangar is at hand only while docked.");
       return { inventory: THE_HANGAR, containerItemID: session.dockedAt, flag: 173 };
     }
+    if (place.kind === "hangarShip") return { inventory: place.shipID, containerItemID: place.shipID, flag: moveFlagOf(place) };
     if (place.kind === "container") {
       const inventory = store.get().inventory;
       const row = [...inventory.hangar.rows, ...inventory.cargo.rows, ...inventory.corp.divisions.flatMap((division) => division.rows ?? [])]
@@ -10133,6 +10134,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return inventory.hangar.rows;
       case "deliveries":
         return inventory.deliveries?.rows ?? null;
+      case "hangarShip": {
+        const ship = inventory.openShip;
+        if (!ship || ship.itemID !== place.shipID) return null;
+        return ship.bays.find((bay) => bay.key === (place.bay ?? "cargo"))?.items ?? null;
+      }
       case "cargo":
         return inventory.cargo.rows;
       case "container":
@@ -10170,6 +10176,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return { inventory: "hangar", liesIn: dockedAt };
     }
     if (place.kind === "container") return { inventory: place.itemID, liesIn: place.itemID };
+    // invCtrl.ShipCargo of a hangar ship: invCache.GetInventoryFromId(itemID), what it holds lying in it
+    if (place.kind === "hangarShip") return { inventory: place.shipID, liesIn: place.shipID };
     if (place.kind === "cargo" || place.kind === "shipBay") {
       // the ship the pilot is in: the inventory read's where it has one, else (in space, where the hangar read gives
       // none) the one the flight read has - session.shipid
@@ -42734,7 +42742,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         // Between the hangar, the ship's hold, its bays and a container, the client's own call
         // (bridge/inventoryWrites.ts), judged by the places' rows refreshed, the source's above all: a thing moved can
         // arrive under a new number. A bay is one the page knows the flag of (BAY_FLAGS).
-        const pilotsOwn = (place: InventoryPlace): boolean => place.kind === "hangar" || place.kind === "deliveries" || place.kind === "cargo" ||
+        const pilotsOwn = (place: InventoryPlace): boolean => place.kind === "hangar" || place.kind === "deliveries" || place.kind === "hangarShip" || place.kind === "cargo" ||
           place.kind === "container" || (place.kind === "shipBay" && Object.hasOwn(BAY_FLAGS, place.bay)) ||
           place.kind === "corp";
         if (pilotsOwn(from) && pilotsOwn(to)) {
