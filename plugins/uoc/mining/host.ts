@@ -13,6 +13,7 @@ import {
   lockTarget,
 } from "../../../web/src/plugin-api/flying.ts";
 import { decodeCivilianMiningSetup } from "./setup.ts";
+import { miningMissionTitle } from "./catalog.ts";
 import { decodeMiningObjective } from "./objective.ts";
 import { miningMissionFit, sameMission } from "./miningMission.ts";
 import {
@@ -40,7 +41,7 @@ import { activateDuringOriginalLock, targetGoneRefusal } from "./activation.ts";
 import { decodeModuleObservation } from "../shared/moduleObservation.ts";
 import { observeMiningCycle } from "../shared/miningCycle.ts";
 import { checkedInventory as checkedNativeInventory } from "../shared/nativeInventory.ts";
-import { miningAcceptedMission, miningIdentity, rolloverMiningState } from "./history.ts";
+import { miningAcceptedMission, miningBeforeAcceptance, miningIdentity, rolloverMiningState } from "./history.ts";
 import { CivilianMissionMismatch, sameAcceptedMission } from "../civilian/acceptedMission.ts";
 import { civilianProvenance, registerCivilianRecovery } from "../civilian/recovery.ts";
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -181,10 +182,11 @@ export function createNativeMiningRun(
         document.write(state);
       };
       const missionSettled = () =>
-        state.completed === true &&
-        state.pending === null &&
-        !state.legacy?.cycle &&
-        !state.legacy?.pending;
+        miningBeforeAcceptance(state) ||
+        (state.completed === true &&
+          state.pending === null &&
+          !state.legacy?.cycle &&
+          !state.legacy?.pending);
       let currentLocationID: number | undefined;
       const readout = () => ({
         completedCount: runCompleted,
@@ -417,7 +419,7 @@ export function createNativeMiningRun(
           await sleep(2000);
         }
       }
-      async function fit(family: "ore" | "ice") {
+      async function readMiningFit() {
         const raw = await loadFitting(options);
         if (raw.activeShipID !== state.shipID || Object.values(raw.errors).some((x) => x !== null))
           throw new Error("Native fitting is unreadable.");
@@ -428,14 +430,15 @@ export function createNativeMiningRun(
           [73, 77, 182, 183, 184, 1285, 1289, 1290],
           options,
         );
-        const selected = miningMissionFit(modules, facts)
-          .filter((m) => m.family === family)
-          .map((m) => {
-            const slot = slots.find((s) => s.module?.itemID === m.itemID),
-              flagID = slot ? slotFlagOf(slot.family, slot.index) : null;
-            if (!flagID) throw new Error("The mining module's fitted slot is unknown.");
-            return { ...m, flagID };
-          });
+        return miningMissionFit(modules, facts).map((m) => {
+          const slot = slots.find((s) => s.module?.itemID === m.itemID),
+            flagID = slot ? slotFlagOf(slot.family, slot.index) : null;
+          if (!flagID) throw new Error("The mining module's fitted slot is unknown.");
+          return { ...m, flagID };
+        });
+      }
+      async function fit(family: "ore" | "ice") {
+        const selected = (await readMiningFit()).filter((m) => m.family === family);
         if (!selected.length) throw new Error("No compatible online native mining module.");
         return selected;
       }
@@ -652,7 +655,7 @@ export function createNativeMiningRun(
           return { agent: await agentRecord(a.agentID), owned: null };
         }
         const referrals = await referralTargets(currentJournal, agentBriefing);
-        let reason = [...excluded.values()].at(-1);
+        let reason: string | undefined;
         for (let level = a.level; level >= (a.levelRule === "max" ? 1 : a.level); level--) {
           guard();
           await flow.findAgents({ kind: "mining", level, limit: 5000 });
@@ -701,7 +704,7 @@ export function createNativeMiningRun(
           }
         }
         throw new Error(
-          reason ??
+          [...excluded.values()].at(-1) ?? reason ??
             "No accessible Mining agent matches the selected levels, corporation and jump limit.",
         );
       }
@@ -812,9 +815,10 @@ export function createNativeMiningRun(
           const fresh = await objective(o.agentID);
           if (identity(fresh) !== identity(o))
             throw new Error("Accepted mission identity changed.");
+          const remainingToBank = o.content.quantity - (state.banked ?? 0);
           if (
-            q >= Math.max(0, o.content.quantity - (state.banked ?? 0)) ||
-            fresh.completionStatus === 1
+            fresh.completionStatus === 1 ||
+            (remainingToBank > 0 && q >= remainingToBank)
           )
             return;
           const h = [o.content.family === "ice" ? "ice" : "asteroid", "ore", "cargo"]
@@ -839,10 +843,13 @@ export function createNativeMiningRun(
               .map((r: any) => r.targetID),
           );
           p.rocks = p.rocks.filter((r) => !retired.has(r.itemID));
-          if (!p.rocks.length)
+          if (!p.rocks.length) {
+            // The site objective can settle on a later tick than the last yield.
+            if (remainingToBank <= 0) return;
             throw new Error(
               "No remaining native-confirmed mission resource is observable; this is not a completion claim.",
             );
+          }
           const ship = p.s.ship!;
           if (ship.geometryAvailable !== true || p.rocks.some((r) => r.geometryAvailable !== true))
             throw new Error("Native mining geometry is unavailable.");
@@ -1087,7 +1094,22 @@ export function createNativeMiningRun(
       }
       async function deliver(o: MiningObjective) {
         await bankCargo(o, true);
-        const latest = await objective(o.agentID);
+        let latest = await objective(o.agentID);
+        // Native completion checks extraction at this site separately from delivery.
+        if (
+          identity(latest) === identity(o) &&
+          latest.completionStatus === 0 &&
+          state.banked >= o.content.quantity
+        ) {
+          report(
+            "Entering mission",
+            "The ore is at the agent's station. Returning to finish mining at the mission site.",
+          );
+          await enter(o);
+          await mine(o);
+          await bankCargo(o, true);
+          latest = await objective(o.agentID);
+        }
         if (identity(latest) !== identity(o) || latest.completionStatus !== 1)
           throw new Error("Native mission objective is not complete.");
         report("Completing", "Submitting the verified Mining objective to the agent.");
@@ -1512,7 +1534,21 @@ export function createNativeMiningRun(
           }
           if (o.missionState !== 1 || o.content.contentID !== offer.missionID)
             throw Error("The requested Mining offer changed before review.");
-          await fit(o.content.family);
+          const fitted = await readMiningFit();
+          if (!fitted.length) throw new Error("No compatible online native mining module.");
+          if (!fitted.some((module) => module.family === o.content.family)) {
+            const label = missionLabel({
+              ...offer,
+              missionName: offer.missionName ?? miningMissionTitle(o.content.contentID) ?? undefined,
+            });
+            const reason = `${label} requires an online ${o.content.family} mining module ` +
+              `for resource type ${o.content.typeID}. This fit supports ${fitted[0]!.family}.`;
+            if (setup!.agent.mode === "manual") throw new Error(reason);
+            // The confirmed offer stays in the agent journal. Choose only another eligible agent.
+            excluded.set(agent.agentID, reason);
+            report("Finding an agent", `${reason} Checking another eligible agent.`);
+            continue;
+          }
           report("Accepting", "Accepting the checked Mining offer.");
           await press(agent.agentID, "accept", offer.missionKey);
           return state.mission as MiningObjective;

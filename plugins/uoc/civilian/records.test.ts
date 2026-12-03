@@ -12,6 +12,25 @@ test('docking and release do not settle an accepted mining cycle with no dispatc
  const result=civilianRecordEvidence({...checkpoint,parking:park},'mining');assert.equal(result.cycle,'UNKNOWN');assert.equal(result.pending,null);assert.equal(result.legacyCycle,true);assert.equal(result.missionSettled,false);assert.equal(result.objectiveState,0);assert.equal(result.banked,10000);assert.equal(result.quantity,1200);assert.match(result.reason,/No Activate replay/);assert.deepEqual(checkpoint,unchanged);
 });
 const row={worldID:'world-a',owner:'owner',characterID:3,botID:'original',kind:'mining' as const,status:'paused',phase:'Docked',pending:'mining-cycle',firstFailure:'cycle unresolved',resolved:false,updatedAt:1};
+test("pre-accept Mining failure restores as history only when there is no mission, cargo or pending write", () => {
+  const failure = "Ice Installation requires an online ice mining module.";
+  const untouched = {
+    version: 1, characterID: 3, completed: false, completedCount: 0,
+    mission: null, pending: null, legacy: null, lastFailure: failure,
+    civilian: { ...row, status: "stopped", pending: null, firstFailure: failure },
+  };
+  const evidence = civilianRecordEvidence(untouched, "mining");
+  assert.equal(evidence.recoveryRequired, false);
+  assert.equal(evidence.firstFailure, failure);
+  assert.equal(civilianOrphans([{ value: untouched, kind: "mining" }], "world-a", "owner")[0]?.resolved, true);
+  for (const custody of [
+    { pending: { kind: "accept" } },
+    { mission: checkpoint.objective },
+    { quantity: 20 },
+    { banked: 20 },
+  ]) assert.equal(civilianRecordEvidence({ ...untouched, ...custody }, "mining").recoveryRequired, true);
+});
+
 test('orphan restoration requires exact durable world/account/pilot provenance; anonymous and foreign records stay withheld',()=>{
  const value={version:1,characterID:3,completed:false,pending:{kind:'mining-cycle'},civilian:row};
  assert.equal(civilianOrphans([{value,kind:'mining'}],'world-a','OWNER').length,1);

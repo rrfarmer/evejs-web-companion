@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pluginDataDir } from "../../../web/src/plugin-api/backend.ts";
 import { validCivilianRow, type CivilianIndexRow } from "./index.ts";
-import { miningAcceptedMission, rolloverMiningState } from "../mining/history.ts";
+import { miningAcceptedMission, miningBeforeAcceptance, rolloverMiningState } from "../mining/history.ts";
 import { distributionAcceptedMission } from "../distribution/fence.ts";
 const Database = createRequire(import.meta.url)("better-sqlite3");
 
@@ -21,12 +21,13 @@ export function civilianRecordEvidence(value: any, kind: "mining" | "distributio
       rolloverMiningState(value, null, value.characterID, value.setupKey);
       completed = true;
     }
+    const beforeAcceptance = miningBeforeAcceptance(value);
     return {
       pending,
       legacyCycle: !!legacy?.cycle,
       cycle: cycle ? "UNKNOWN" : "NO_PENDING_CYCLE",
-      missionSettled: completed,
-      recoveryRequired: !completed,
+      missionSettled: completed || beforeAcceptance,
+      recoveryRequired: !completed && !beforeAcceptance,
       acceptedMission: miningAcceptedMission(value),
       agentID: value.agentID ?? legacy?.agentID ?? null,
       mission: objective?.content?.contentID ?? null,
@@ -40,7 +41,9 @@ export function civilianRecordEvidence(value: any, kind: "mining" | "distributio
           ? "The dispatched " + pending + " remains unresolved; no replay."
           : completed
             ? "Native completion receipt is retained."
-            : "The stored mission/cargo state is not proven complete.",
+            : beforeAcceptance
+              ? "The run ended before taking custody of a Mining mission or cargo."
+              : "The stored mission/cargo state is not proven complete.",
     };
   }
   const pending = value.pending?.intent?.kind ?? null,
