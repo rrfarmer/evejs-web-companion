@@ -688,6 +688,17 @@ export class Neocom {
    * photo.GetPortrait: the image server's picture, and GetPortraitDefaultIcon's silhouette (`fallback`) where it gives none - a
    * picture that fails to load falls back to it rather than showing broken.
    */
+  /**
+   * ButtonSkills._GetTexturePath with nothing training: pauseIcon.png where every training slot of the account is used by its
+   * other characters (skillqueue.IsAllCharacterTrainingSlotsUsed), warningIcon.png otherwise; the gauges the same.
+   */
+  setSkillsPaused(paused: boolean): void {
+    const icon = this.skills.querySelector<HTMLImageElement>("img.nc-sk-icon");
+    if (!icon) return;
+    const src = clientTexture(paused ? "res:/UI/Texture/classes/Skills/pauseIcon.png" : "res:/UI/Texture/classes/Skills/warningIcon.png");
+    if (icon.getAttribute("src") !== src) icon.src = src;
+    this.skills.dataset.paused = paused ? "1" : "";
+  }
   setPortrait(url: string | null, fallback: string | null = null): void {
     this.portrait.onerror = fallback && url !== fallback ? () => { this.portrait.onerror = null; this.portrait.src = fallback; } : null;
     if (url) this.portrait.src = url; else this.portrait.removeAttribute("src");

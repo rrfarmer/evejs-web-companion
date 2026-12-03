@@ -2339,6 +2339,8 @@
     let tracked: PersonalSkillPlanEntry | null = null;
     let describedType: number | null = null;
     let plansAt = 0;
+    let slotsAsking = false;
+    let slotsPaused = false;
     const paint = () => {
       const sk = s.store.skills.get();
       if (sk.queue === null && Date.now() - triedAt > 30000) { triedAt = Date.now(); void s.flow.loadSkills().catch(() => {}); }
@@ -2353,6 +2355,13 @@
         void s.flow.typeFacts([headType]).then((m) => { const d = m?.get(headType)?.descriptionID; if (d) s.flow.requestWords([`#${d}`]); }).catch(() => {});
       }
       const state = neocomSkillState(sk);
+      // ButtonSkills._GetTexturePath: with nothing training, the pause icon where every training slot of the account is used
+      // (skillqueue.IsAllCharacterTrainingSlotsUsed - flow keeps it as the service does); asked one at a time
+      if (state !== null && !state.training && !slotsAsking) {
+        slotsAsking = true;
+        void s.flow.allTrainingSlotsUsed().then((used) => { slotsPaused = used === true; }).catch(() => {}).finally(() => { slotsAsking = false; });
+      }
+      neocomInst?.setSkillsPaused(state !== null && !state.training && slotsPaused);
       const planRatio = tracked?.progress ? planProgressAt(tracked.progress, Date.now() + sk.clockOffsetMs).progress : null;
       neocomInst?.setSkills(state, planRatio);
       view?.setNeocomSkills(state, planRatio);

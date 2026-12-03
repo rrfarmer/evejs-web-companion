@@ -3862,6 +3862,8 @@ export interface AppFlow {
   readonly imageServer: ReadableSignal<string | null>;
   /** The image server's address read from the pilot's global config, once. */
   loadImageServer(): void;
+  /** skillQueueSvc.IsAllCharacterTrainingSlotsUsed for the pilot in the game (bridge/trainingSlots.ts, kept as the service keeps it); null where it cannot be told. */
+  allTrainingSlotsUsed(): Promise<boolean | null>;
   capturePortraits(characterIDs: readonly number[], received: (characterID: number, image: { readonly base64: string; readonly contentType: string }) => void, progress: (done: number, total: number) => void): Promise<void>;
   readCharacterPreviewAppearance(characterID: number): Promise<api.CharacterPreviewAppearance | null>;
   /** Player corporations' logos (eveIcon.CorpIcon's logoData) as read, by the corporation; null for one with none. */
@@ -44441,6 +44443,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpLogoLibrary: readonlySignal(corpLogoLibrarySignal),
     imageServer: readonlySignal(imageServerSignal),
     loadImageServer,
+    allTrainingSlotsUsed: () => { const online = store.station.get().online; return online ? trainingSlots.allUsed(online.characterID) : Promise.resolve(null); },
     directTrades,
     safetyDeliveries: readonlySignal(safetyDeliveriesSignal),
     startDirectTrade,
