@@ -1191,7 +1191,7 @@ import {
 } from "../nav/droneControlRange.ts";
 import { readScanFullState } from "../bridge/scanFullState.ts";
 import { ammoMenu, AMMO_MENU_ATTRIBUTES, ATTRIBUTE as AMMO_ATTRIBUTE, chargePortion, isChargeCompatibleWithLauncher, roomForReload, type AmmoMenuEntry } from "../bridge/ammoMenu.ts";
-import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
+import { applyFitting, CHARGEABLE_GROUP_IDS, destroyRig as destroyRigCall, stripFitting as stripFittingCall, fitModule as fitModuleCall, GROUPABLE_GROUP_IDS, linkWeapons as linkWeaponsCall, unfitModule as unfitModuleCall, unloadChargeToCargo as unloadChargeToCargoCall, unloadChargeToContainer as unloadChargeToContainerCall, unloadModuleToCargo as unloadModuleToCargoCall, unloadModuleToContainer as unloadModuleToContainerCall, THE_HANGAR, type FittingPlace, type ModuleDestination, type WeaponBanks } from "../bridge/fitModule.ts";
 import {
   CUSTOMS_OFFICE_GROUP_ID, customsOfficeForPlanet, exportToCustomsOffice, quoteCustomsTransfer, taxRateOf, transferAtCustomsOffice,
   type CustomsOfficeRead, type CustomsTransfer,
@@ -2838,6 +2838,8 @@ export interface AppFlow {
    * the panel confirms before calling it and the BFF confirms again.
    */
   destroyRig(itemID: number): Promise<void>;
+  /** menusvc.StripFitting: AskStripShip (yes / no), then the ship's own StripFitting; false where not asked yes. */
+  stripShipFitting(shipID: number): Promise<boolean>;
   /**
    * Load the Industry panel: the player's blueprints, their jobs, their used
    * job slots, and the facilities their region offers. Also fetches the static
@@ -43651,6 +43653,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       );
     },
 
+    async stripShipFitting(shipID) {
+      if (!(await askDialog("AskStripShip", null, "Are you sure you want to strip the fitting of this ship?", "yesno", { suppressAnswer: "yes" }))) return false;
+      await runInventoryAction(async () => {
+        await stripFittingCall(bridgeDo, shipID);
+        await refreshOpenPlaces();
+        return null;
+      });
+      return true;
+    },
     async destroyRig(itemID) {
       // The page's own call on the ship's own inventory (bridge/fitModule.ts: fittingSlotController.Unfit of a rig),
       // judged by the page's own read of the slots. Until 2026-10-14 the BFF's route made it.

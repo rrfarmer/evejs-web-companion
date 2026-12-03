@@ -340,6 +340,15 @@ export async function unloadChargeToContainer(
  * Held to a rig before the call, as the route held it: the slots are read, and a module in no rig slot is refused.
  * Answers whether the slots say it is gone. Fails as the call fails.
  */
+/**
+ * invCache.StripFitting (783 to 791): the ship's own inventory's StripFitting(), every fitted item moved to where the
+ * ship lies. Fails as the call fails (the server's refusals: out of a fitting service's reach, the cargo overflowing).
+ */
+export async function stripFitting(act: Ask, shipID: number): Promise<void> {
+  if (!Number.isSafeInteger(shipID) || shipID <= 0) throw new Error("Which ship is not known.");
+  await act("invbroker", "StripFitting", [], null, shipID);
+}
+
 export async function destroyRig(
   act: Ask,
   fitted: FittedNow,

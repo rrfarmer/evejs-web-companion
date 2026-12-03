@@ -1467,6 +1467,7 @@
       "invbroker.MultiMerge",
       "invbroker.SetLabel",
       "invbroker.StackAll",
+      "invbroker.StripFitting",
       "invbroker.TrashItems",
       "keeper.ActivateAccelerationGate",
       "loginCampaignManager.claim_reward",
