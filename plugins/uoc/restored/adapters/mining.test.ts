@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { installPageContext } from "../app/context.ts";
-import { createRestoredMiningHost, loadMiningOperations } from "./mining.ts";
+import { createRestoredMiningHost, loadMiningOperations, requestMiningPilotAction } from "./mining.ts";
 import { createFleetLaunchJournal } from "../../operations/miningLaunchJournal.ts";
 import type { SavedDefinition } from "../../operations/miningStore.ts";
 
@@ -247,6 +247,64 @@ for (const needsNativeBeltNames of [false, true])
       assert.deepEqual(released.sort(), ["Bearer roster-1", "Bearer roster-2"]);
     },
   );
+
+test("pilot actions acquire a new Bot Host run only for the selected offline pilot and account", async (t) => {
+  const member = { characterID: 1, accountName: "miner", role: "MINER", botID: "previous" };
+  const shiftEndsAt = Date.now() + 11 * 60_000;
+  const calls: string[] = [];
+  let disposition = "CURRENT", busyAccount = true;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input), "http://fixture");
+    const path = url.pathname;
+    calls.push(path);
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer pilot-owner");
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (path === "/api/plugins/uoc/mining-operations/fleet/pilots/1") {
+      assert.equal(body.botID, member.botID);
+      assert.equal(body.operationRunID, "shift");
+      return Response.json({
+        ok: true, disposition, kind: "mcc-miner", shiftEndsAt,
+        setup: { pilotRejoin: { previousBotID: member.botID, action: body.action } },
+      });
+    }
+    if (path === "/api/bots")
+      return Response.json({
+        ok: true, hostedRunPolicy: { maxRuntimeMinutes: 60 },
+        bots: busyAccount ? [{ characterID: 2, botID: "other-pilot", endedAt: null }] : [],
+      });
+    if (path === "/api/pilot-training/ownership") {
+      assert.equal(url.searchParams.get("characterID"), "1");
+      return Response.json({ ok: true, ownership: { characterID: 1, owner: "OFF", online: false } });
+    }
+    if (path === "/api/plugins/uoc/runs/mcc-miner/check")
+      return Response.json({
+        ok: true, setup: body.setup, name: "Miner",
+        policy: { restartSafe: true, riskClasses: ["inventory", "fleet", "combat", "financial"] },
+      });
+    assert.equal(path, "/api/bots/start");
+    assert.equal(body.characterID, 1);
+    assert.equal(body.run, "mcc-miner");
+    assert.equal(body.grant.maxRuntimeMinutes, 11);
+    assert.deepEqual(body.setup.pilotRejoin, { previousBotID: member.botID, action: "DOCK_WAIT" });
+    return Response.json({
+      ok: true, bot: { characterID: 1, botID: "new", kind: "plugin",
+        plugin: { pluginID: "uoc", run: "mcc-miner" } },
+    });
+  };
+  installPageContext({
+    fetch: fetcher,
+    readAccounts: () => [{ accountID: 1, username: "miner", options: { token: "pilot-owner", fetch: fetcher } }],
+  });
+  t.after(() => installPageContext({}));
+  await requestMiningPilotAction("fleet", "shift", member, "RETRY");
+  assert.equal(calls.length, 1);
+  disposition = "REHOST";
+  await assert.rejects(requestMiningPilotAction("fleet", "shift", member, "RETRY"), /account still has a current owner/);
+  assert.ok(!calls.includes("/api/bots/start"));
+  busyAccount = false;
+  await requestMiningPilotAction("fleet", "shift", member, "DOCK_WAIT");
+  assert.equal(calls.filter((path) => path === "/api/bots/start").length, 1);
+});
 
 test("operation read exposes only the actual authenticated host policy", async () => {
   const paths: string[] = [];

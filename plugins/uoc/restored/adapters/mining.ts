@@ -9,6 +9,7 @@ import type {
   MiningOperationLaunchPlan,
 } from "../app/api.ts";
 import type { StopFreightMode } from "../../miningFleet/operation.ts";
+import type { MiningPilotAction } from "../../miningFleet/runtime.ts";
 import { pilotDockedAtHome } from "./miningRecovery.ts";
 export {
   extendMiningOperation,
@@ -68,6 +69,57 @@ export async function requestMiningStop(
     live: result.live as boolean,
     finishAtHome: result.finishAtHome === true,
   };
+}
+export async function requestMiningPilotAction(
+  operationID: string,
+  operationRunID: string,
+  member: { characterID: number; accountName: string; role: string; botID: string },
+  action: MiningPilotAction,
+  signal?: AbortSignal,
+) {
+  const owned = { ...(await ownerOptions(member.accountName)), ...(signal ? { signal } : {}) };
+  const plan = await authenticatedJson(
+    `${prefix}/${encodeURIComponent(operationID)}/pilots/${member.characterID}`,
+    owned,
+    { operationRunID, botID: member.botID, action },
+  );
+  if (plan.disposition === "CURRENT") return;
+  const kind = "mcc-" + member.role.toLowerCase();
+  if (plan.disposition !== "REHOST" || plan.kind !== kind || !plan.setup)
+    throw Error("The current hosted pilot plan is unreadable.");
+  const [roster, status] = await Promise.all([
+    authenticatedJson<{ bots: HostedRow[]; hostedRunPolicy: { maxRuntimeMinutes: number } }>("/api/bots", owned),
+    authenticatedJson(`/api/pilot-training/ownership?characterID=${member.characterID}`, owned),
+  ]);
+  if (
+    !Array.isArray(roster.bots) ||
+    roster.bots.some((bot) => !bot.endedAt) ||
+    status.ownership?.characterID !== member.characterID ||
+    status.ownership.owner !== "OFF" ||
+    status.ownership.online !== false
+  )
+    throw Error("This pilot or account still has a current owner. Wait for the original session to release.");
+  const originalExpiry = Date.parse(roster.bots.find((bot) => bot.botID === member.botID)?.expiresAt ?? "");
+  const shiftEnd = Number.isSafeInteger(plan.shiftEndsAt) ? plan.shiftEndsAt : Infinity;
+  const deadline = Math.min(shiftEnd, Number.isFinite(originalExpiry) ? originalExpiry : Infinity);
+  const maximum = roster.hostedRunPolicy?.maxRuntimeMinutes;
+  const minutes = Math.min(Math.ceil((deadline - Date.now()) / 60_000), maximum);
+  if (!Number.isFinite(deadline) || !Number.isSafeInteger(minutes) || minutes <= 0)
+    throw Error("The remaining time on the original hosted shift is unavailable or has expired.");
+  const checked = await checkPluginRun("uoc", kind, plan.setup, owned);
+  const bot = await startPluginRun(
+    member.characterID,
+    "uoc",
+    kind,
+    checked.setup,
+    createPluginRunGrant(checked.policy, minutes),
+    owned,
+  );
+  if (
+    bot.characterID !== member.characterID || bot.botID === member.botID ||
+    bot.kind !== "plugin" || bot.plugin?.pluginID !== "uoc" || bot.plugin.run !== kind
+  )
+    throw Error("The new hosted owner is unverified. Refresh before requesting another start.");
 }
 function payload(value: unknown): MiningOperationsPayload {
   if (!value || typeof value !== "object" || Array.isArray(value))

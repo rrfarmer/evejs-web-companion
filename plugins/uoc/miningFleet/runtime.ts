@@ -156,6 +156,19 @@ const valid = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+function hostedSessionEnded(error: unknown): boolean {
+  const reason = error as { code?: unknown; status?: unknown; cause?: unknown } | null;
+  for (const candidate of [reason, reason?.cause as typeof reason]) {
+    if (
+      (candidate?.status === 404 &&
+        (candidate.code === "SESSION_NOT_FOUND" || candidate.code === "PLUGIN_RUN_NOT_FOUND")) ||
+      (candidate?.status === 409 && candidate.code === "PLUGIN_RUN_ENDED")
+    )
+      return true;
+  }
+  return false;
+}
+
 function hullValue(value: JsonValue | undefined): number | null {
   const wrapped = value as { type?: unknown; value?: JsonValue } | null | undefined;
   if (wrapped?.type === "real" || wrapped?.type === "long") value = wrapped.value;
@@ -410,6 +423,19 @@ export interface MiningCycle {
   release?(): Promise<void>;
   quote?(): Promise<MiningProofQuote>;
 }
+export type MiningPilotAction = "RETRY" | "DOCK_WAIT";
+type PilotRejoin = { previousBotID: string; action: MiningPilotAction };
+function pilotRejoinOf(value: unknown): PilotRejoin | null | undefined {
+  const action = (value as { pilotRejoin?: Partial<PilotRejoin> } | null)?.pilotRejoin;
+  if (action === undefined) return undefined;
+  return action &&
+    typeof action.previousBotID === "string" &&
+    action.previousBotID.length > 0 &&
+    action.previousBotID.length <= 160 &&
+    (action.action === "RETRY" || action.action === "DOCK_WAIT")
+    ? { previousBotID: action.previousBotID, action: action.action }
+    : null;
+}
 export interface FleetRuntimeDependencies {
   createCycle: (
     run: PluginRunContext,
@@ -425,6 +451,7 @@ export interface FleetRuntimeDependencies {
       reportDrones?: (phase: string, why: string) => void;
       travelAssist?: MiningTravelAssist;
       timing?: MccTiming;
+      retargetedBotID?: string;
     },
   ) => Promise<MiningCycle>;
   /** Reads/recalls drones and settles modules, then returns native-confirmed proof. */
@@ -787,6 +814,10 @@ type Entry = {
   defenderPreparation?: ReturnType<typeof prepareHeldDefender>;
   defender?: ReturnType<typeof createMiningDefender>;
   defenderSettled?: boolean;
+  lastFlight?: { flight: ReturnType<typeof decodeFlightStatus>; at: number };
+  ownerEnded?: true;
+  inventoryPending?: true;
+  dockWait?: "DOCKING" | "PARKED";
   run: PluginRunContext;
   session: PilotSession;
   member: Member;
@@ -982,6 +1013,7 @@ function makeGroup(
     phase: string,
     why: string,
     status: "running" | "paused" = "running",
+    resumeData?: JsonValue,
   ) => {
     if (!e.active) return;
     if (e.member.role === "COMMAND" && missingSupportReason) {
@@ -994,7 +1026,7 @@ function makeGroup(
       if (warning && !why.includes(warning)) why += " " + warning;
     }
     e.telemetry = { phase, reason: why, reportedAt: Date.now() };
-    e.run.report({ status, phase, why });
+    e.run.report({ status, phase, why, ...(resumeData !== undefined ? { resumeData } : {}) });
   };
   const post = async (e: Entry, url: string, body: unknown) => {
     const response = await e.run.fetch(new URL(url, e.run.baseUrl), {
@@ -2069,7 +2101,7 @@ function makeGroup(
             );
         })
         .catch((error) => {
-          if (!e.active || e.emergency || stopping) return;
+          if (!e.active || retireMissingSession(e, error) || e.emergency || stopping) return;
           if (requestEmergencyRetreat(e, error)) return;
           if (error instanceof FleetShipChanged) {
             e.fleetRead = null;
@@ -2182,11 +2214,11 @@ function makeGroup(
     document(
       `mining-fleet-compression:${JSON.stringify([setup.operationID, setup.operationRunID, botID, e.member.characterID, e.member.shipID])}`,
     );
-  async function initializeSearchMember(e: Entry) {
+  async function initializeSearchMember(e: Entry, previousBotID?: string) {
     const { member, session } = e;
     const current = () => {
       guard(e);
-      if (e.emergency) throw new FleetStopBeforeDispatch();
+      if (e.emergency && !e.dockWait) throw new FleetStopBeforeDispatch();
     };
     const effectiveRun = {
       ...e.run,
@@ -2220,6 +2252,7 @@ function makeGroup(
             compressionDocument: setup.oreLogistics?.remoteCompression
               ? compressionDocument(e)
               : undefined,
+            retargetedBotID: op.snapshot().relocationHistory?.length ? previousBotID : undefined,
             movementAdmission,
             movementArrived:
               member.role === "COMMAND"
@@ -2278,6 +2311,22 @@ function makeGroup(
     e.navigation = undefined;
     guard(e);
     await initializeSearchMember(e);
+  }
+
+  function resetTargetWorkers(e: Entry) {
+    e.flushed = false;
+    e.miningSettled = false;
+    e.defenderSettled = false;
+    e.defender = undefined;
+    e.commandSettled = false;
+    e.command = null;
+    e.commandGroup = undefined;
+    e.commandProof = undefined;
+    e.commandBaseline = null;
+    e.commandArrival = undefined;
+    e.navigation = undefined;
+    e.movementSuspended = false;
+    e.commandMineTurn = false;
   }
 
   function observeMemberLocality(e: Entry): Promise<LocalityRead> {
@@ -2485,19 +2534,21 @@ function makeGroup(
           ? pendingSelectionEvidence
           : { source: "explicit-reviewed-relocation", selected: targetKey(next) },
     });
+    const waiting = (e: Entry) => e.ownerEnded === true || !!e.dockWait;
     const moving =
-      oldBeltID && !restored
-        ? setup.members
-            .filter((m) => {
-              const e = entries.get(m.characterID);
-              return (
-                m.role !== "HAULER" &&
-                !!e &&
-                !e.emergency &&
-                (!e.startupManaged || e.leftStartupDock)
-              );
-            })
-            .map((m) => m.characterID)
+      (oldBeltID && !restored) || [...entries.values()].some(waiting)
+        ? setup.members.flatMap((m) => {
+            const e = entries.get(m.characterID);
+            if (
+              (oldBeltID && m.role === "HAULER") ||
+              (e && waiting(e)) ||
+              (oldBeltID &&
+                !restored &&
+                (!e || e.emergency || (e.startupManaged && !e.leftStartupDock)))
+            )
+              return [];
+            return [m.characterID];
+          })
         : undefined;
     if (
       !op.prepareRelocation(
@@ -2779,6 +2830,7 @@ function makeGroup(
           "paused",
         );
       } catch (error) {
+        if (!e.active || retireMissingSession(e, error)) return;
         let pending = anchorPending.has(e);
         try {
           pending = !!(travelDoc.read() as { pending?: unknown } | null)?.pending;
@@ -3360,6 +3412,13 @@ function makeGroup(
     flight: ReturnType<typeof decodeFlightStatus>,
     startedAt: number,
   ) {
+    if (
+      valid(flight.shipID) &&
+      valid(flight.solarSystemID) &&
+      flight.docked !== flight.inSpace &&
+      (!e.lastFlight || e.lastFlight.at <= startedAt)
+    )
+      e.lastFlight = { flight, at: startedAt };
     if (!valid(flight.shipID) || flight.shipIsCapsule === true) return;
     if (flight.shipID !== e.member.shipID || flight.docked) {
       e.lastShip = null;
@@ -3443,6 +3502,94 @@ function makeGroup(
     beginEmergency(e, "The original ship was lost. Parking the current capsule.");
     return true;
   }
+  function pilotFreightPending(e: Entry) {
+    const snapshot = op.snapshot(),
+      id = e.member.characterID;
+    return !!(
+      snapshot.jetcanIntents[String(id)]?.dispatched ||
+      hasHaulWork(snapshot, id, true) ||
+      e.selfUnload?.snapshot()?.pending ||
+      e.pendingUnload ||
+      (e.native as RawHaulerNative | null)?.hasUnfinishedOwnFreight?.() ||
+      (setup.oreLogistics?.remoteCompression &&
+        (compressionDocument(e).read() as { pending?: unknown } | null)?.pending)
+    );
+  }
+  function retirePilot(e: Entry, reconnect = false) {
+    const hadController = e.active || e.reconnecting;
+    e.active = false;
+    e.reconnecting = reconnect;
+    try {
+      if (!closed && entries.get(e.member.characterID) === e) {
+        const snapshot = op.snapshot(),
+          characterID = e.member.characterID;
+        if (
+          hadController && !reconnect && snapshot.state !== "STOPPED" &&
+          !snapshot.parked.includes(characterID) && !snapshot.stayed?.includes(characterID)
+        ) {
+          e.ownerEnded = true;
+          let units: number | undefined;
+          try {
+            if (pilotFreightPending(e)) e.inventoryPending = true;
+            const freight =
+              e.cycle?.getFreightStatus?.() ??
+              e.commandHauler?.getFreightStatus?.() ??
+              (e.native as RawHaulerNative | null)?.getFreightStatus?.();
+            units = freight?.holds.reduce(
+              (n, hold) => n + hold.rawQuantity + hold.compressedQuantity, 0,
+            );
+          } catch {
+            e.inventoryPending = true;
+          }
+          const last = e.lastFlight?.flight,
+            dock = last?.stationID ?? last?.structureID,
+            location = last?.docked && valid(dock)
+              ? "Last observed docked at " + dock + "."
+              : last?.inSpace
+                ? "Last observed in space in system " + last.solarSystemID + "."
+                : "Last location is unverified.";
+          e.telemetry = {
+            phase: stopping ? "Stop needs attention" : "Hosted session ended",
+            reason: [
+              "The pilot controller stopped before physical settlement.",
+              location,
+              parkingFreightNote(e) ||
+                (units !== undefined ? "Last observed ore aboard: " + units + " units." : "Current cargo is unverified."),
+              e.failed,
+            ].filter(Boolean).join(" "),
+            reportedAt: Date.now(),
+          };
+        }
+        anchorPending.delete(e);
+        const jetcan = snapshot.jetcanIntents[String(characterID)];
+        if (!reconnect && jetcan && !jetcan.dispatched)
+          op.cancelPreparedJetcan(characterID, jetcan.generation);
+        for (const [id, haul] of Object.entries(op.snapshot().haulClaims))
+          if (haul.characterID === e.member.characterID)
+            op.cancelUndispatchedHaul(e.member.characterID, Number(id), haul.generation);
+        if (!reconnect && e.ownerEnded && relocating && !stopping && e.member.role !== "COMMAND")
+          op.excludeUnavailableMemberFromRelocation(characterID);
+      }
+    } finally {
+      e.unregister();
+      if (e.lease) clearInterval(e.lease.timer);
+      e.lease = null;
+      e.session.flow.setLivePush(false);
+      if (!closed) persistTelemetry();
+    }
+  }
+  function retireMissingSession(e: Entry, error: unknown) {
+    if (!hostedSessionEnded(error)) return false;
+    if (e.active && !closed) {
+      retirePilot(e);
+      e.run.report({
+        status: "stopped",
+        phase: e.telemetry?.phase ?? "Hosted session ended",
+        why: e.telemetry?.reason ?? message(error),
+      });
+    }
+    return true;
+  }
   function beginEmergency(e: Entry, why: string) {
     e.emergency = true;
     e.failed = null;
@@ -3452,7 +3599,51 @@ function makeGroup(
         observation: { state: "RECOVERY", core: "unknown", reason: why, fresh: true },
         observedAt: Date.now(),
       };
-    report(e, "Emergency retreat", why, "paused");
+    report(
+      e,
+      e.dockWait ? "Docking to wait" : "Emergency retreat",
+      why,
+      "paused",
+      e.dockWait ? { mccDockAndWait: true } : undefined,
+    );
+  }
+  function dockAndWait(e: Entry, why: string) {
+    e.dockWait = "DOCKING";
+    beginEmergency(e, why);
+  }
+  function controlPilot(characterID: number, botID: string, action: MiningPilotAction) {
+    if (closed || stopping || relocating || op.snapshot().state !== "ACTIVE")
+      throw Error("The current operation is not accepting individual pilot actions.");
+    const e = entries.get(characterID);
+    if (!e || e.run.botID !== botID) throw Error("The current hosted pilot changed.");
+    if (!e.active && e.ownerEnded && !e.reconnecting)
+      return "REHOST" as const;
+    if (
+      !e.active || e.busy || (!e.failed && e.dockWait !== "PARKED") ||
+      (e.emergency && !e.dockWait)
+    )
+      throw Error("This pilot is not waiting for an individual action.");
+    guard(e);
+    if (action === "DOCK_WAIT") {
+      if (e.dockWait === "PARKED") throw Error("The pilot is already docked and waiting.");
+      dockAndWait(e, "Parking this pilot while the rest of the operation continues.");
+    } else {
+      if (e.dockWait) {
+        e.dockWait = undefined;
+        e.emergency = false;
+        e.escortGeneration = undefined;
+        if (e.targetSetup !== effectiveSetup) resetTargetWorkers(e);
+        if (e.lastFlight?.flight.solarSystemID !== setup.systemID && !pilotFreightPending(e))
+          e.anchorReady = false;
+      }
+      e.failed = null;
+      e.retryAt = 0;
+      e.stopRetries = 0;
+      e.observationFailures = 0;
+      report(e, "Retrying pilot", "Checking the current ship, assignment and outstanding work.", "paused", null);
+    }
+    persistTelemetry();
+    return "CURRENT" as const;
   }
   async function readHull(e: Entry) {
     guardHeld(e);
@@ -3488,7 +3679,25 @@ function makeGroup(
               beginEmergency(e, "The original ship was lost. Parking the current capsule.");
             return;
           }
-          if (ratio >= 0.95) return;
+          if (ratio >= 0.95) {
+            const failed = e.failed;
+            if (
+              !failed || e.busy || relocating || !e.telemetry ||
+              Date.now() - e.telemetry.reportedAt < 60_000 || pilotFreightPending(e)
+            )
+              return;
+            const flight = await readStopFlight(e);
+            if (
+              !stopping && !relocating && e.active && !e.busy && !e.emergency && e.failed === failed &&
+              flight.shipID === e.member.shipID && flight.inSpace && !flight.docked &&
+              flight.shipMode?.toUpperCase() === "STOP" &&
+              (!flight.transition || flight.transition.phase === "ready") &&
+              e.session.flow.flying.autopilotProgress?.()?.status !== "running" &&
+              !pilotFreightPending(e)
+            )
+              dockAndWait(e, "The pilot has stopped working. Parking the verified idle ship.");
+            return;
+          }
           e.hullRetreat = ratio < 0.6 ? "delivery" : "nearest";
           beginEmergency(
             e,
@@ -3500,7 +3709,8 @@ function makeGroup(
                 : "Withdrawing to the nearest dock for repair."),
           );
         })
-        .catch(() => {
+        .catch((error) => {
+          retireMissingSession(e, error);
           /* Unavailable hull data is no evidence of damage. Recheck on the next observation. */
         })
         .finally(() => {
@@ -3693,6 +3903,15 @@ function makeGroup(
     const shipID = e.member.shipID;
     if (capsule === null && before.shipID !== shipID)
       throw Error("Emergency retreat needs the held native ship or its current capsule.");
+    if (e.dockWait && before.inSpace && capsule === null) {
+      if (pilotFreightPending(e))
+        throw Error("The original inventory action needs reconciliation before this ship can leave.");
+      await e.travel?.settleForStop();
+      await e.cycle?.stop();
+      if (e.defender) await e.defender.stop(false);
+      await recallBeforeDeparture(e);
+      if (stopping) return;
+    }
     for (const [id, haul] of Object.entries(op.snapshot().haulClaims)) {
       if (
         haul.characterID !== e.member.characterID ||
@@ -3706,7 +3925,10 @@ function makeGroup(
       }
     }
     if (capsule !== null) return parkCapsule(e, capsule, true);
-    const current = () => guardHeld(e);
+    const current = () => {
+      guardHeld(e);
+      if (stopping && e.dockWait) throw new FleetStopBeforeDispatch();
+    };
     const progress = (phase: string, why: string) => report(e, phase, why);
     const claim = op.snapshot().claim;
     const useDeliveryDock = e.hullRetreat === "delivery";
@@ -3775,6 +3997,19 @@ function makeGroup(
       docked: true,
       observedAt: Date.now(),
     };
+    if (e.dockWait) {
+      if (stopping) return;
+      e.dockWait = "PARKED";
+      report(
+        e,
+        "Docked & waiting",
+        "Docking at " + proof.locationID + " verified. Retry pilot returns to the current operation.",
+        "paused",
+        { mccDockAndWait: true },
+      );
+      persistTelemetry();
+      return;
+    }
     if (!e.hullRetreat) return finishEmergencyDock(e, proof);
     report(
       e,
@@ -3886,7 +4121,7 @@ function makeGroup(
         e.observationFailures = 0;
       })
       .catch((error) => {
-        if (!e.active) return;
+        if (!e.active || retireMissingSession(e, error)) return;
         if (!stopping && requestEmergencyRetreat(e, error)) return;
         if (
           (stopping || relocating || e.emergency) &&
@@ -3911,10 +4146,10 @@ function makeGroup(
           return;
         }
         const queuedDefenderCall = e.member.role === "DEFENDER" && bridgeCallQueueTimeout(error);
-        const pendingSelfUnloadShutdown =
-          e.member.role === "MINER" && e.selfUnload &&
+        const pendingMiningShutdown =
+          (e.dockWait || (e.member.role === "MINER" && e.selfUnload)) &&
           (error as { code?: string } | null)?.code === "MCC_MODULE_SHUTDOWN_PENDING";
-        if (queuedDefenderCall || pendingSelfUnloadShutdown)
+        if (queuedDefenderCall || pendingMiningShutdown)
           error = new FleetObservationUnavailable(message(error), { cause: error });
         if (error instanceof FleetObservationUnavailable) {
           try {
@@ -4067,6 +4302,9 @@ function makeGroup(
           role: e.member.role,
           botID: e.run.botID,
           active: e.active,
+          ownerEnded: e.ownerEnded,
+          inventoryPending: e.inventoryPending,
+          pilotControl: e.ownerEnded ? "RELEASED" : e.failed ? "FAILED" : e.dockWait,
           phase: e.telemetry?.phase ?? null,
           reason: e.telemetry?.reason ?? e.failed,
           reportedAt: e.telemetry?.reportedAt ?? null,
@@ -4085,7 +4323,7 @@ function makeGroup(
         [...entries.values()].some((e) => e.member.role === "DEFENDER") &&
         [...entries.values()]
           .filter((e) => e.member.role === "DEFENDER")
-          .every((e) => !e.active || !!e.failed)
+          .every((e) => !e.active || !!e.failed || !!e.dockWait)
           ? "Defender coverage unavailable. Review each Defender's reason."
           : null),
     };
@@ -4178,12 +4416,16 @@ function makeGroup(
     }
     for (const e of entries.values())
       if (e.emergency) {
-        if (stopping && e.active && e.hullRetreat && !e.busy) {
+        if (stopping && e.active && (e.hullRetreat || e.dockWait) && !e.busy) {
+          if (e.dockWait) {
+            e.dockWait = undefined;
+            report(e, "Stopping", "Settling this pilot for the configured fleet Stop.", "paused", null);
+          }
           e.hullRetreat = undefined;
           e.emergency = false;
           e.failed = null;
           e.retryAt = 0;
-        } else launch(e, () => parkEmergency(e));
+        } else if (e.dockWait !== "PARKED") launch(e, () => parkEmergency(e));
       }
     const moving = (e: Entry) =>
       !relocating ||
@@ -5534,19 +5776,7 @@ function makeGroup(
         };
         for (const e of entries.values()) {
           if (!e.active || e.emergency) continue;
-          e.flushed = false;
-          e.miningSettled = false;
-          e.defenderSettled = false;
-          e.defender = undefined;
-          e.commandSettled = false;
-          e.command = null;
-          e.commandGroup = undefined;
-          e.commandProof = undefined;
-          e.commandBaseline = null;
-          e.commandArrival = undefined;
-          e.navigation = undefined;
-          e.movementSuspended = false;
-          e.commandMineTurn = false;
+          resetTargetWorkers(e);
           if (!e.startupManaged) await initializeSearchMember(e);
         }
         relocationProofs.clear();
@@ -5567,7 +5797,7 @@ function makeGroup(
         });
         persistTelemetry();
         for (const e of entries.values())
-          if (e.active && !e.failed)
+          if (e.active && !e.failed && !e.emergency)
             report(e, "Relocated", "The new native target claim is active.");
       }
     }
@@ -5676,6 +5906,7 @@ function makeGroup(
     prepareRelocation,
     requestRelocation,
     requestStop,
+    controlPilot,
     recordNeverStarted,
     async shutdown() {
       closeGroup();
@@ -5688,7 +5919,12 @@ function makeGroup(
     },
     retireGroup,
     retireStoppedGroup: () => stopping && retireGroup(),
-    async add(run: PluginRunContext, member: Member, resumedLaunch?: ResumedLaunch) {
+    async add(
+      run: PluginRunContext,
+      member: Member,
+      resumedLaunch?: ResumedLaunch,
+      rejoin?: MiningPilotAction,
+    ) {
       const prior = entries.get(member.characterID),
         state = op.snapshot();
       const previousBotID = resumedLaunch?.previousBotID,
@@ -5738,7 +5974,10 @@ function makeGroup(
         const [owner, expiry] = metadata.value;
         if (resumedLaunch && owner.toLowerCase() !== resumedLaunch.accountName.toLowerCase())
           throw Error("The resumed hosted account differs from the accepted fleet member.");
-        const generation = session.flow.flying.sessionGeneration();
+        const generation = session.flow.flying.sessionGeneration(),
+          waitingOnResume =
+            !rejoin && run.resumed &&
+            (run.resumeData as { mccDockAndWait?: unknown } | null)?.mccDockAndWait === true;
         const current = () => {
           if (!e || session.flow.flying.sessionGeneration() !== generation)
             throw Error("Pilot session generation changed.");
@@ -5827,7 +6066,7 @@ function makeGroup(
           e.hullRetreat = prior?.hullRetreat;
           e.repairDispatched = prior?.repairDispatched;
           e.emergency =
-            prior?.emergency ||
+            (!rejoin && !prior?.dockWait && prior?.emergency) ||
             (!stopping && (resumedCapsule || op.snapshot().parked.includes(member.characterID)));
           if (replacing || (!resumedCapsule && !e.emergency)) {
             guard(e);
@@ -5856,7 +6095,7 @@ function makeGroup(
           e.commandSettled = true;
           e.defenderSettled = true;
         } else if (!resumedCapsule && !e.emergency && (!setup.siteSearch || resolvedSite))
-          await initializeSearchMember(e);
+          await initializeSearchMember(e, rejoin || waitingOnResume ? previousBotID : undefined);
         if (
           (member.role === "MINER" ||
             (member.role === "COMMAND" && setup.supportPolicy?.selfMining)) &&
@@ -6014,7 +6253,10 @@ function makeGroup(
           if (member.role === "HAULER") e.native = native;
           else e.commandHauler = native;
         }
-        if (!run.resumed && (stopping || !["READY", "ACTIVE"].includes(op.snapshot().state)))
+        if (
+          (!run.resumed && (stopping || !["READY", "ACTIVE"].includes(op.snapshot().state))) ||
+          (rejoin && (stopping || relocating || op.snapshot().state !== "ACTIVE"))
+        )
           throw Error("Fleet generation changed during attachment.");
         if (prior) {
           if (anchorPending.delete(prior)) anchorPending.add(e);
@@ -6070,41 +6312,12 @@ function makeGroup(
               : "Checking this pilot's native route and fleet membership.",
           "paused",
         );
+        if (!stopping && !e.emergency && (rejoin === "DOCK_WAIT" || waitingOnResume))
+          dockAndWait(e, "Parking this pilot until Retry pilot is requested.");
         const entry = e;
         return {
           stop(reason?: "reconnect") {
-            if (reason === "reconnect") entry.reconnecting = true;
-            if (
-              reason !== "reconnect" &&
-              entry.active &&
-              op.snapshot().state !== "STOPPED" &&
-              !op.snapshot().parked.includes(member.characterID) &&
-              !op.snapshot().stayed?.includes(member.characterID)
-            ) {
-              const expired = stopping && Date.now() >= entry.expiry;
-              const reason = expired
-                ? "The hosted grant expired before the configured Stop was confirmed."
-                : "The hosted pilot ended before physical settlement.";
-              entry.telemetry = {
-                phase: stopping ? "Stop needs attention" : "Owner ended",
-                reason: [reason, entry.failed, parkingFreightNote(entry)].filter(Boolean).join(" "),
-                reportedAt: Date.now(),
-              };
-            }
-            entry.active = false;
-            // The retired loop cannot dispatch again, including when the host replaces it on reconnect.
-            try {
-              if (!closed && entries.get(member.characterID) === entry) {
-                for (const [id, haul] of Object.entries(op.snapshot().haulClaims))
-                  if (haul.characterID === member.characterID)
-                    op.cancelUndispatchedHaul(member.characterID, Number(id), haul.generation);
-              }
-            } finally {
-              entry.unregister();
-              if (entry.lease) clearInterval(entry.lease.timer);
-              session.flow.setLivePush(false);
-              if (!closed) persistTelemetry();
-            }
+            if (entry.active || entry.reconnecting) retirePilot(entry, reason === "reconnect");
           },
         };
       } catch (error) {
@@ -6326,13 +6539,56 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
   }
   // Bot Host resumes the saved grant and setup. A WC restart gives it a new
   // botID, while a plugin child reconnect can retain the current one.
+  function assertReleasedPilot(
+    operationID: string,
+    operationRunID: string,
+    characterID: number,
+    botID: string,
+  ) {
+    const snapshot = operationStore(operationID, operationRunID).read();
+    if (
+      snapshot?.state !== "ACTIVE" || snapshot.stopRequested || snapshot.relocation ||
+      !snapshot.members.some((m) => m.characterID === characterID) ||
+      snapshot.parked.includes(characterID) || snapshot.stayed?.includes(characterID)
+    )
+      throw Error("The original active operation is no longer available.");
+    const group = groups.get(operationID),
+      entry = group?.entries.get(characterID);
+    if (entry) {
+      if (entry.run.botID !== botID || entry.active || entry.reconnecting || !entry.ownerEnded)
+        throw Error("The original pilot controller has not ended.");
+      return;
+    }
+    const retained = readFleetTelemetry(
+      document(`mining-fleet-telemetry:${JSON.stringify([operationID, operationRunID])}`),
+      operationID,
+      operationRunID,
+    );
+    if (!retained?.members.some((m) => m.characterID === characterID && m.botID === botID && m.ownerEnded))
+      throw Error("The previous hosted pilot's release is unverified.");
+  }
+  function requestPilotAction(
+    operationID: string,
+    operationRunID: string,
+    characterID: number,
+    botID: string,
+    action: MiningPilotAction,
+  ) {
+    const group = groups.get(operationID);
+    if (group && group.op.snapshot().runID !== operationRunID)
+      throw Error("The active fleet generation changed.");
+    if (group?.entries.has(characterID))
+      return group.controlPilot(characterID, botID, action);
+    assertReleasedPilot(operationID, operationRunID, characterID, botID);
+    return "REHOST" as const;
+  }
   const run = (role: "MINER" | "HAULER" | "COMMAND" | "DEFENDER"): BackendRun => ({
     check(value) {
-      const setup = setupOf(value);
-      return setup
+      const setup = setupOf(value), pilotRejoin = pilotRejoinOf(value);
+      return setup && pilotRejoin !== null
         ? {
             ok: true,
-            setup: setup as any,
+            setup: { ...setup, ...(pilotRejoin ? { pilotRejoin } : {}) } as any,
             name: `Raw fleet ${role.toLowerCase()}`,
             policy: {
               riskClasses:
@@ -6350,9 +6606,14 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
     },
     async start(ctx) {
       const setup = setupOf(ctx.setup),
-        member = setup?.members.find((m) => m.characterID === ctx.characterID && m.role === role);
-      if (!setup || !member || ctx.held.characterID !== ctx.characterID)
+        member = setup?.members.find((m) => m.characterID === ctx.characterID && m.role === role),
+        pilotRejoin = pilotRejoinOf(ctx.setup);
+      if (!setup || !member || pilotRejoin === null || ctx.held.characterID !== ctx.characterID)
         throw Error("Fleet member custody or generation is invalid; reconciliation is required.");
+      const rejoin = !ctx.resumed ? pilotRejoin : undefined,
+        resumed = ctx.resumed || !!rejoin;
+      if (rejoin && !deps.launchJournal)
+        throw Error("The original hosted launch is unavailable.");
       let resumedLaunch: ResumedLaunch | undefined;
       if (deps.launchJournal) {
         const journal = deps.launchJournal(setup.operationID, setup.operationRunID);
@@ -6362,13 +6623,13 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
           );
         const ended = () =>
           Error("This fleet launch has ended or changed. Start from its saved configuration.");
-        if (!journal || !original || original.status === "PREPARED") throw ended();
+        if (!journal || !receipt || !original || original.status === "PREPARED") throw ended();
         if (
           setup.startupPreparation !== undefined &&
           receipt?.setupHash !== createHash("sha256").update(JSON.stringify(setup)).digest("hex")
         )
           throw ended();
-        if (ctx.resumed) {
+        if (resumed) {
           const index = document(`mining-fleet-index:${setup.operationID}`).read() as {
             runID?: string;
             signature?: string;
@@ -6380,6 +6641,15 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
             !original.botID
           )
             throw ended();
+          if (rejoin) {
+            if (
+              rejoin.previousBotID !== original.botID ||
+              ctx.botID === original.botID ||
+              (receipt.shiftEndsAt !== undefined && receipt.shiftEndsAt <= Date.now())
+            )
+              throw ended();
+            assertReleasedPilot(setup.operationID, setup.operationRunID, member.characterID, original.botID);
+          }
           resumedLaunch = {
             journal,
             previousBotID: original.botID,
@@ -6387,6 +6657,9 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
           };
         }
       }
+      const heldRun = pilotRejoin
+        ? { ...ctx, setup: setup as unknown as PluginRunContext["setup"], resumed }
+        : ctx;
       if (ctx.resumed && !groups.has(setup.operationID)) {
         const retained = operationStore(setup.operationID, setup.operationRunID).read();
         const canResumeStop =
@@ -6407,13 +6680,13 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
             throw Error(
               "The original fleet state requires reconciliation before resuming this hosted pilot.",
             );
-          return finish.resumeHeld(ctx, {
+          return finish.resumeHeld(heldRun, {
             operationID: setup.operationID,
             operationRunID: setup.operationRunID,
           });
         }
       }
-      return getOrCreate(setup, ctx.resumed).add(ctx, member, resumedLaunch);
+      return getOrCreate(setup, resumed).add(heldRun, member, resumedLaunch, rejoin?.action);
     },
   });
   function requestOperationStop(
@@ -6496,6 +6769,7 @@ export function createMiningFleetRuntime(deps: FleetRuntimeDependencies) {
       operationStore(operationID, runID).readDelivery(containerID),
     completedFleetResult,
     getOrCreate,
+    requestPilotAction,
     requestOperationStop,
     launchRefused(operationID: string, runID: string, characterID: number) {
       const group = groups.get(operationID);

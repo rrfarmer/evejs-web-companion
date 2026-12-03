@@ -172,6 +172,7 @@ export interface MiningOperationRuntime {
     readonly parkingState?: string | null;
     readonly dockedForUnload?: boolean;
     readonly canCheckUnload?: boolean;
+    readonly pilotControl?: "FAILED" | "RELEASED" | "DOCKING" | "PARKED";
     readonly pendingUnloadUnits?: number;
     readonly parkingSince?: number | null;
     readonly botID: string | null;

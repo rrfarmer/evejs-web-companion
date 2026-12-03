@@ -80,13 +80,19 @@ test("nearest uses actual same-system coordinates; graph uses directed gate edge
   assert.equal(distances.get(3), 2);
   assert.equal(routeDistances(3, { systems: { "3": "c" }, edges: [] }).has(1), false);
 });
-test("one bounded parking route returns only after observing exact docking", async () => {
+for (const mode of ["same catalogue", "added station", "unknown positions", "unknown ship position", "structure without position"])
+test(`parking uses current docks and checks exact docking with ${mode}`, async () => {
   const data = JSON.parse(
     fs.readFileSync(new URL("./npc-stations-3396210.json", import.meta.url), "utf8"),
   ) as { stations: number[][] };
-  const stations = data.stations.filter((row) => row[1] === 30002780),
-    chosen = stations[0]!,
-    target = chosen[0]!;
+  const systemID = mode === "same catalogue" ? 30002780 : 30002960;
+  const stations = data.stations.filter((row) => row[1] === systemID);
+  const chosen = stations[0]!;
+  const structure = mode === "structure without position";
+  const currentIDs = mode === "same catalogue" ? stations.map((row) => row[0])
+    : mode === "unknown positions" ? [60015266] : structure ? [] : [60015057, 60015266];
+  const target = structure ? 1030000000001 : mode === "unknown positions" ? 60015266 : chosen[0]!;
+  const kind = structure ? "structure" : "station";
   let routed = false,
     sent: number | null = null;
   const run = {
@@ -100,8 +106,9 @@ test("one bounded parking route returns only after observing exact docking", asy
             inSpace: !routed,
             docked: routed,
             shipID: 99,
-            solarSystemID: 30002780,
-            stationID: routed ? target : null,
+            solarSystemID: systemID,
+            stationID: routed && !structure ? target : null,
+            structureID: routed && structure ? target : null,
           },
         });
       if (p === "/api/bridge/space/snapshot")
@@ -109,14 +116,17 @@ test("one bounded parking route returns only after observing exact docking", asy
           ok: true,
           space: {
             inSpace: true,
-            solarSystemID: 30002780,
+            solarSystemID: systemID,
             shipID: 99,
             entities: [],
-            ship: { itemID: 99, radius: 1, position: { x: chosen[2], y: chosen[3], z: chosen[4] } },
+            ship: mode === "unknown ship position" ? null
+              : { itemID: 99, radius: 1, position: { x: chosen[2], y: chosen[3], z: chosen[4] } },
           },
         });
-      if (p === "/api/map/system-stations/30002780")
-        return Response.json({ ok: true, stations: stations.map((s) => ({ stationID: s[0] })) });
+      if (p === `/api/map/system-stations/${systemID}`)
+        return Response.json({ ok: true, stations: currentIDs.map((stationID) => ({ stationID })) });
+      if (p === `/api/dockable-structures/${target}` && structure)
+        return Response.json({ ok: true, location: { id: target, solarSystemID: systemID } });
       if (p === `/api/map/station/${target}`)
         return Response.json({ ok: true, station: { stationID: target } });
       if (p === `/api/map/resolve/${target}`)
@@ -124,7 +134,7 @@ test("one bounded parking route returns only after observing exact docking", asy
           ok: true,
           kind: "station",
           stationID: target,
-          solarSystemID: 30002780,
+          solarSystemID: systemID,
         });
       throw Error(`unexpected ${p}`);
     },
@@ -132,7 +142,10 @@ test("one bounded parking route returns only after observing exact docking", asy
   const session = {
     flow: {
       flying: {
-        bridgeAsk: async () => ({ type: "dict", entries: [] }),
+        bridgeAsk: async (_service: string, method: string) => {
+          if (method === "GetStructureMapData") return { type: "objectex2", list: [] };
+          return { type: "dict", entries: structure ? [entry(target, systemID)] : [] };
+        },
         autopilotProgress: () => null,
         abortAutopilot: () => {},
         dockStep: async () => assert.fail("already docked"),
@@ -151,7 +164,7 @@ test("one bounded parking route returns only after observing exact docking", asy
     () => {},
   );
   assert.equal(sent, target);
-  assert.deepEqual(result, { destinationID: target, kind: "station", systemID: 30002780 });
+  assert.deepEqual(result, { destinationID: target, kind, systemID });
 });
 
 test("already docked is accepted only with a settled, identifiable location", async () => {

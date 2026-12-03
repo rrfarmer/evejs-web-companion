@@ -44,6 +44,7 @@ const miningRouteNames = [
   "POST /mining-operations",
   "POST /mining-operations/observe",
   "POST /mining-operations/:operationID/stop",
+  "POST /mining-operations/:operationID/pilots/:characterID",
   "GET /mining-operations/:operationID/recovery",
   "POST /mining-operations/:operationID/recovery/dispatch",
   "POST /mining-operations/:operationID/recovery/accept",

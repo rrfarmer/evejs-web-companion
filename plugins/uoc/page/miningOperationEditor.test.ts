@@ -159,6 +159,25 @@ test("MCC explains carry-in ore before Start and offers Check and release only f
   assert.doesNotMatch(pending.html, /already aboard at Start/);
 });
 
+test("MCC shows per-pilot controls for failed, released and waiting members", async () => {
+  const active = await openEditor(definition, `editing = false;
+    const run = payload.operations[0].runtime;
+    run.state = "ACTIVE"; run.operationRunID = "shift";
+    run.members = [
+      {...scenario.definition.members[0], botID: "one", hosted: true, pilotControl: "FAILED"},
+      {...scenario.definition.members[1], botID: "two", hosted: true, pilotControl: "PARKED"},
+      {...scenario.definition.members[2], botID: "three", hosted: false, pilotControl: "RELEASED"},
+      {...scenario.definition.members[3], botID: "four", hosted: true},
+    ];`);
+  assert.equal((active.html.match(/>Retry pilot<\/button>/g) ?? []).length, 3);
+  assert.equal((active.html.match(/>Dock &amp; wait<\/button>/g) ?? []).length, 2);
+  const stopping = await openEditor(definition, `editing = false;
+    const run = payload.operations[0].runtime;
+    run.state = "STOPPING"; run.operationRunID = "shift"; run.stopFreight = "RETURN_HOME";
+    run.members = [{...scenario.definition.members[0], botID: "one", hosted: true, pilotControl: "FAILED"}];`);
+  assert.doesNotMatch(stopping.html, />Retry pilot<\/button>|>Dock &amp; wait<\/button>/);
+});
+
 test("New Operation starts in Basics and saves a new fleet with a linked destination", async () => {
   const blank = await openEditor(null, "");
   assert.match(blank.html, /New operation/);
