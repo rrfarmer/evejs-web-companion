@@ -509,6 +509,38 @@ function createClientBuiltData({
     return infoBubbleTypeElementsRead;
   }
 
+  // The info bubble elements' icons, once (INFO_BUBBLES, its infoBubbleElements: cfg.infoBubbleElements, each element's 'icon' -
+  // an eveicon name, as TraitAttributeIcon draws it): {elementID: icon}; null where they cannot be read.
+  let infoBubbleElementIconsRead = null;
+  function infoBubbleElementIcons() {
+    if (!available()) return Promise.resolve(null);
+    if (!infoBubbleElementIconsRead) {
+      infoBubbleElementIconsRead = Promise.resolve().then(() => {
+        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const relative = index.get(INFO_BUBBLES);
+        if (!relative) throw new Error(`The client's index has no ${INFO_BUBBLES}.`);
+        const { DatabaseSync } = require("node:sqlite");
+        const database = new DatabaseSync(path.join(clientRoot, "ResFiles", relative), { readOnly: true });
+        try {
+          const row = database.prepare("SELECT value FROM cache WHERE key = ?").get("infoBubbleElements");
+          const elements = row ? JSON.parse(String(row.value)) : null;
+          if (!elements || typeof elements !== "object") throw new Error("The client's info bubbles have no elements.");
+          const out = {};
+          for (const [key, value] of Object.entries(elements)) {
+            if (Number(key) > 0 && value && typeof value === "object" && typeof value.icon === "string") out[key] = value.icon;
+          }
+          return out;
+        } finally {
+          database.close();
+        }
+      }).catch((error) => {
+        onError(error);
+        return null;
+      });
+    }
+    return infoBubbleElementIconsRead;
+  }
+
   // The alpha clone's skills, once (CLONE_GRADES): {raceID: {skillTypeID: level}}, or null where they cannot be read.
   let cloneGradesRead = null;
   function cloneGrades() {
@@ -682,6 +714,7 @@ function createClientBuiltData({
     infoBubbleGroups,
     infoBubbleTypeBonuses,
     infoBubbleTypeElements,
+    infoBubbleElementIcons,
     cloneGrades,
     fighterAbilitiesByType,
     async lookup(name, key) {

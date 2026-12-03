@@ -4264,8 +4264,11 @@ export async function getChargeGroupModules(groupID: number, options: ApiOptions
 export async function getInfoBubbleElements(
   typeIDs: readonly number[],
   options: ApiOptions = {},
-): Promise<{ readonly available: boolean; readonly types: Readonly<Record<number, readonly number[] | null>> }> {
+): Promise<{ readonly available: boolean; readonly types: Readonly<Record<number, readonly number[] | null>>; readonly icons: Readonly<Record<number, string>> }> {
   const data = await getJson(`/api/client-data/info-bubble-elements?typeIDs=${typeIDs.join(",")}`, options);
+  const icons: Record<number, string> = {};
+  const iconRecord = typeof data.icons === "object" && data.icons !== null && !Array.isArray(data.icons) ? (data.icons as Record<string, JsonValue>) : {};
+  for (const [key, value] of Object.entries(iconRecord)) if (Number(key) > 0 && typeof value === "string") icons[Number(key)] = value;
   const types: Record<number, readonly number[] | null> = {};
   const record = typeof data.types === "object" && data.types !== null && !Array.isArray(data.types) ? (data.types as Record<string, JsonValue>) : {};
   for (const [key, value] of Object.entries(record)) {
@@ -4273,7 +4276,7 @@ export async function getInfoBubbleElements(
     if (!Number.isSafeInteger(typeID) || typeID <= 0) continue;
     types[typeID] = Array.isArray(value) ? value.filter((id): id is number => typeof id === "number" && Number.isFinite(id)) : null;
   }
-  return { available: data.available === true, types };
+  return { available: data.available === true, types, icons };
 }
 
 export async function getFighterAbilities(

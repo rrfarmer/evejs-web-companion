@@ -3864,6 +3864,8 @@ export interface AppFlow {
   loadImageServer(): void;
   /** skillQueueSvc.IsAllCharacterTrainingSlotsUsed for the pilot in the game (bridge/trainingSlots.ts, kept as the service keeps it); null where it cannot be told. */
   allTrainingSlotsUsed(): Promise<boolean | null>;
+  /** ShipItemCard's traits: each ship type's info bubble elements (cfg.infoBubbleTypeElements) as their icons' eveicon names, in order. */
+  shipTraitIcons(typeIDs: readonly number[]): Promise<Readonly<Record<number, readonly string[]>>>;
   capturePortraits(characterIDs: readonly number[], received: (characterID: number, image: { readonly base64: string; readonly contentType: string }) => void, progress: (done: number, total: number) => void): Promise<void>;
   readCharacterPreviewAppearance(characterID: number): Promise<api.CharacterPreviewAppearance | null>;
   /** Player corporations' logos (eveIcon.CorpIcon's logoData) as read, by the corporation; null for one with none. */
@@ -11721,6 +11723,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const warningListsKept = new Map<number, ReadonlySet<number>>();
   let pythonEffectAttributesRead = false;
   const bubbleElementsKept = new Map<number, readonly number[] | null>();
+  const traitIconsKept = new Map<number, readonly string[]>();
   const groupTypesKept = new Map<number, readonly number[]>();
   const requiredSkillsKept: Record<number, readonly (readonly [number, number])[]> = {};
   const requiredSkillsAsked = new Set<number>();
@@ -44443,6 +44446,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpLogoLibrary: readonlySignal(corpLogoLibrarySignal),
     imageServer: readonlySignal(imageServerSignal),
     loadImageServer,
+    shipTraitIcons: async (typeIDs) => {
+      const wanted = [...new Set(typeIDs)].filter((id) => !traitIconsKept.has(id));
+      for (let at = 0; at < wanted.length; at += 50) {
+        const answer = await api.getInfoBubbleElements(wanted.slice(at, at + 50), callOptions);
+        for (const id of wanted.slice(at, at + 50)) traitIconsKept.set(id, (answer.types[id] ?? []).map((element) => answer.icons[element]).filter((icon): icon is string => typeof icon === "string"));
+      }
+      return Object.fromEntries(typeIDs.map((id) => [id, traitIconsKept.get(id) ?? []]));
+    },
     allTrainingSlotsUsed: () => { const online = store.station.get().online; return online ? trainingSlots.allUsed(online.characterID) : Promise.resolve(null); },
     directTrades,
     safetyDeliveries: readonlySignal(safetyDeliveriesSignal),

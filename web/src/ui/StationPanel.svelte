@@ -357,6 +357,14 @@
   if (typeof localStorage !== "undefined") {
     try { if (localStorage.getItem(lobbyShipViewKey) === "details") lobbyShipView = "details"; } catch {}
   }
+  // ShipItemCard's traits: the hangar ships' info bubble elements' icons (TraitAttributeIcon), read once a type
+  let shipTraits = $state.raw<Readonly<Record<number, readonly string[]>>>({});
+  $effect(() => {
+    if (!lobbyHangars) return;
+    const typeIDs = [...new Set($inventory.hangar.rows.filter((row) => row.categoryID === 6).map((row) => row.typeID))].filter((id) => !(id in shipTraits));
+    if (!typeIDs.length) return;
+    void flow.shipTraitIcons(typeIDs).then((read) => { shipTraits = { ...shipTraits, ...read }; }).catch(() => {});
+  });
   // bracketMgr's tables, for the ship cards' group icon (bracketSvc.GetBracketIcon)
   let bracketsReady = $state(false);
   void loadBrackets().then(() => { bracketsReady = true; });
@@ -2296,7 +2304,8 @@
                 <span class="lsc-name">{nameOf(ship)}</span>
                 <span class="lsc-type">{typeName(ship.typeID)}</span>
               </span>
-              <span class="lsc-bottom">{#if flying}<span class="lsc-active">Active</span>{/if}</span>
+              <!-- the bottom row: the traits (TraitAttributeIcon 16, 24 apart, 8 in, at SECONDARY) and Active at the right -->
+              <span class="lsc-bottom"><span class="lsc-traits">{#each shipTraits[ship.typeID] ?? [] as icon, index (index)}<img alt="" src={`/client-res/ui/texture/eveicon/category_icons/${icon}_16px.png`} width="16" height="16" />{/each}</span>{#if flying}<span class="lsc-active">Active</span>{/if}</span>
             </li>
           {/each}
         </ul>
@@ -2866,6 +2875,8 @@
   .lsc-type { font: 12px/16px var(--font); color: rgba(255, 255, 255, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lsc-bottom { grid-row: 2; grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; margin: 0 2px 2px;
     background: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05)); }
+  .lsc-traits { flex: 1; display: flex; gap: 8px; padding-left: 8px; min-width: 0; overflow: hidden; }
+  .lsc-traits img { flex: none; opacity: 0.5; }
   .lsc-active { padding: 0 12px; font: 14px/18px var(--font); color: rgb(141, 193, 105); }
   .lobby-view-btns { grid-row: 2; grid-column: 1; display: flex; }
   .lobby-view-btn { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }

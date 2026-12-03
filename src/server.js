@@ -16953,7 +16953,11 @@ app.get("/api/client-data/info-bubble-elements", requireAuth, async (req, res, n
     const table = typeof clientBuiltData.infoBubbleTypeElements === "function" ? await clientBuiltData.infoBubbleTypeElements() : null;
     const types = {};
     for (const typeID of asked.slice(0, 50)) types[typeID] = table ? table[String(typeID)] ?? null : null;
-    res.json({ ok: true, available: table !== null, types });
+    // each asked type's elements' icons (cfg.infoBubbleElements[id].icon), for TraitAttributeIcon
+    const iconTable = typeof clientBuiltData.infoBubbleElementIcons === "function" ? await clientBuiltData.infoBubbleElementIcons() : null;
+    const icons = {};
+    if (iconTable) for (const list of Object.values(types)) for (const id of list ?? []) if (iconTable[String(id)]) icons[id] = iconTable[String(id)];
+    res.json({ ok: true, available: table !== null, types, icons });
   } catch (error) {
     next(error);
   }
