@@ -149,6 +149,8 @@
     drone: "res:/UI/Texture/WindowIcons/dronebay.png", fighter: "res:/UI/Texture/WindowIcons/dronebay.png", fuel: "res:/UI/Texture/WindowIcons/fuelbay.png",
     ore: "res:/UI/Texture/WindowIcons/orehold.png", asteroid: "res:/UI/Texture/WindowIcons/orehold.png", ice: "res:/UI/Texture/WindowIcons/icehold.png",
     gas: "res:/UI/Texture/WindowIcons/gashold.png",
+    // (read natively on a Naglfar's tree entries, 14641: the Ship Maintenance Bay settings.png, the Fleet Hangar fleet.png)
+    shipMaintenance: "res:/ui/Texture/WindowIcons/settings.png", fleet: "res:/ui/Texture/WindowIcons/fleet.png",
   };
 
   onMount(() => {
@@ -216,6 +218,14 @@
       out.push({ key: "itemHangar", label: word("UI/Inventory/ItemHangar", "Item hangar"), items: map(hangar.filter((r) => r.categoryID !== 6)), capacity: null, used: null });
       out.push({ key: "shipHangar", label: word("UI/Inventory/ShipHangar", "Ship hangar"), items: map(hangar.filter((r) => r.categoryID === 6 && r.itemID !== inv.activeShipID)), capacity: null, used: null });
       // TreeDataStationCorp (an office here: GetCorpOfficeAtLocation): a StationCorpHangar per division, named by GetDivisionNames
+      // TreeDataShip of a hangar ship (invCtrl.ShipCargo(itemID)): the ship read by openShipBays (store.inventory.openShip) -
+      // its cargo as hship:<id>, its other bays as hship:<id>:<bay>
+      const os = inv.openShip;
+      if (os && os.itemID !== inv.activeShipID && os.loaded) for (const sb of os.bays) {
+        if (sb.present !== true) continue;
+        const def = SHIP_HOLDS.find((h) => h.bayKey === sb.key);
+        out.push({ key: sb.key === "cargo" ? `hship:${os.itemID}` : `hship:${os.itemID}:${sb.key}`, label: def ? word(def.label, sb.label) : sb.label, items: sb.items ? map(sb.items) : null, capacity: sb.capacity?.capacity ?? null, used: sb.capacity?.used ?? null });
+      }
       if (inv.corp.available) for (const d of inv.corp.divisions) out.push({ key: `corp:${d.division}`, label: divisionLabel(d.division, d.name), items: map(d.rows), capacity: null, used: null });
       return out;
     }
@@ -239,8 +249,23 @@
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
-  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("corp:") && !b.key.startsWith("temp:")));
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
+  /** The hangar ship whose entry is expanded (its bays read by openShipBays: one ship at a time, store.inventory.openShip). */
+  let hangarShipOpen = $state<number | null>(null);
+  // in TreeDataShip.GetChildren's order (TREE_ORDER)
+  const hangarShipBays = (id: number) => bays.filter((b) => b.key.startsWith(`hship:${id}:`)).sort((a, b) => treeRank(a.key.split(":")[2] ?? "") - treeRank(b.key.split(":")[2] ?? ""));
+  /** A hangar ship's entry chosen: its cargo shown (ShowInvContainer on its ShipCargo), its bays read first. */
+  function pickHangarShip(id: number): void {
+    void playUiEvent("msg_ListEntryClick_play");
+    current = `hship:${id}`;
+    if ($inventoryState.openShip?.itemID !== id) void flow.openShipBays(id).catch(() => {});
+  }
+  function toggleHangarShip(id: number): void {
+    hangarShipOpen = hangarShipOpen === id ? null : id;
+    void playUiEvent(hangarShipOpen === id ? "ui_expand_play" : "ui_collapse_play");
+    if (hangarShipOpen === id && $inventoryState.openShip?.itemID !== id) void flow.openShipBays(id).catch(() => {});
+  }
   // (an unkeyed each: a keyed one kept the Ship hangar bay it was first drawn with - no ships while the cold inventory read
   // came in, h9469)
   const stationRoots = $derived(["shipHangar", "itemHangar"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
@@ -313,7 +338,7 @@
     const refs: NameRef[] = [];
     if (ship?.typeID) refs.push({ kind: "type", id: ship.typeID });
     // docked, the ships' own names (TreeDataShip.GetLabel: cfg.evelocations) - the active one and the hangar's
-    if (docked) { if (ship) refs.push({ kind: "evelocation", id: ship.itemID }); for (const b of bays) if (b.key === "shipHangar") for (const i of b.items ?? []) if (i.singleton) refs.push({ kind: "evelocation", id: i.itemID }); }
+    if (docked) { if (ship?.itemID) refs.push({ kind: "evelocation", id: ship.itemID }); for (const b of bays) if (b.key === "shipHangar") for (const i of b.items ?? []) if (i.singleton) refs.push({ kind: "evelocation", id: i.itemID }); }
     for (const t of temps) if (t.typeID) refs.push({ kind: "type", id: t.typeID });
     for (const b of bays) for (const i of b.items ?? []) { refs.push({ kind: "type", id: i.typeID }); refs.push({ kind: "typeGroup", id: i.typeID }); refs.push({ kind: "typeCategory", id: i.typeID }); }
     if (refs.length) flow.requestNames(refs);
@@ -891,7 +916,7 @@
       // (no line between: the drawn client menu runs Select All, Invert Selection, Sort By, Stack All straight on, g335)
       out.push({ label: word("UI/Common/SortBy", "Sort By"), icon: "res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png", sub });
     }
-    if (bay && !(current === "container" || current.startsWith("temp:"))) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
+    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:"))) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
     return out;
   }
   /** _get_view_mode_menu: each mode with its icon. */
@@ -974,6 +999,7 @@
     const d = dragging;
     dragging = null;
     if (!d || d.from === key) return;
+    if (key.startsWith("hship:") || d.from.startsWith("hship:")) return;
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1064,10 +1090,29 @@
           </div>
           {#if b.key === "shipHangar" && shipsOpen}
             {#each hangarShips(b.items) as s, i (s.itemID)}
-              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={i === hangarShips(b.items).length - 1} role="treeitem" aria-selected="false" tabindex="-1" title={typeName(s.typeID)}>
+              {@const shipOpen = hangarShipOpen === s.itemID && $inventoryState.openShip?.itemID === s.itemID && $inventoryState.openShip.loaded}
+              {@const last = i === hangarShips(b.items).length - 1}
+              <!-- TreeDataShip one level in: its toggle (HasChildren) in the spacer, a click showing its cargo -->
+              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub hship" class:sel={current === `hship:${s.itemID}`} class:endgroup={last && !shipOpen} role="treeitem" aria-selected={current === `hship:${s.itemID}`} tabindex="-1" title={typeName(s.typeID)}
+                data-tree-node={`hship:${s.itemID}`} onclick={() => pickHangarShip(s.itemID)} onkeydown={() => {}}>
+                <button type="button" class="exp" data-own-sound class:open={hangarShipOpen === s.itemID} aria-label="Expand" onclick={(e) => { e.stopPropagation(); toggleHangarShip(s.itemID); }}></button>
                 <span class="ticon"><img src={clientTexture("res:/ui/Texture/WindowIcons/ships.png")} alt=""></span>
                 <span class="tlabel">{hangarShipLabel(s.itemID, s.typeID)}</span>
               </div>
+              {#if shipOpen}
+                {@const kids = hangarShipBays(s.itemID)}
+                {#each kids as k, j}
+                  <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub2" class:sel={current === k.key} class:endgroup={j === kids.length - 1} role="treeitem" aria-selected={current === k.key} tabindex="-1" data-tree-node={k.key}
+                    onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = k.key; }} onkeydown={() => {}}>
+                    <span class="ticon"><img src={clientTexture(BAY_ICON[k.key.split(":")[2] ?? ""] ?? "res:/UI/Texture/WindowIcons/cargo.png")} alt=""></span>
+                    <span class="tlabel">{k.label}</span>
+                  </div>
+                {:else}
+                  <div class="node sub2 nobays endgroup" role="treeitem" aria-selected="false" tabindex="-1">
+                    <span class="tlabel">{word("UI/Inventory/NoAdditionalBays", "No additional bays")}</span>
+                  </div>
+                {/each}
+              {/if}
             {/each}
           {/if}
         {/each}
@@ -1243,6 +1288,9 @@
   .node.sel { color: rgba(255, 255, 255, 0.9); }
   .node > * { position: relative; }
   .node.sub { padding-left: 32px; }
+  /* a level-1 entry with children: its spacer (1 + 1) * 8 + 16 = 32, the toggle at its right; level 2 spacer 40 */
+  .node.sub.hship { padding-left: 8px; }
+  .node.sub2 { padding-left: 40px; }
   /* a root entry with no toggle: its spacer (1 + 0) * 8 + 16 = 24 wide; NoAdditionalBays' <color=gray> label */
   .exp-space { flex: none; width: 24px; }
   .node.nobays .tlabel { color: rgb(128, 128, 128); }
