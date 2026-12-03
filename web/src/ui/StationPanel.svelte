@@ -3209,9 +3209,11 @@
   .lobby-hangars :global(.inventory-filters) { display: none; }
   .lobby-hangars .stn-picker { display: none; }
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
-  /* (as the lobby lists: the scroll's rows 244 wide whether it scrolls or not, its gutter hung 8 past the right edge) */
-  .lobby-hangars { overflow: visible; }
-  .lobby-hangars :global(.stn-content) { margin-right: -8px; scrollbar-gutter: stable; }
+  /* the Hangars Ships list's scroll as natively (docked-lobby-scroll-rows.py, 14667: the scroll 10..262 of the 280 wide window,
+     its clipper 18..246 - 228 wide -, its 8 wide Scrollbar at 254): the rows 228 wide, 8 clear of the bar in the window */
+  .lobby-hangars :global(.stn-content) { padding-right: 8px; scrollbar-gutter: stable; }
+  /* (each 228 wide Row holds a 235 wide ShipItemCard, cut at the clipper's right edge) */
+  .lobby-hangars .lobby-ship-cards { overflow-x: clip; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
   /* made by clientMenuOrder, so outside the component's scoping */
   :global(.stn-menu-sep-auto) { flex: none; height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
