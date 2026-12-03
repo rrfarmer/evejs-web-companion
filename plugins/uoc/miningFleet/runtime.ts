@@ -65,6 +65,7 @@ import {
   recallFleetDrones,
 } from "./droneRecall.ts";
 import type { FleetSettlementOptions } from "./settle.ts";
+import type { ModuleShutdowns } from "./moduleShutdown.ts";
 import { parkNearest, parkWithPolicy } from "../shared/parking.ts";
 import {
   createTargetBoard,
@@ -401,6 +402,8 @@ export type CommandSupportView = {
 };
 export interface MiningCycle {
   droneIDs?(): readonly number[];
+  /** Outstanding native shutdowns shared with physical settlement. */
+  readonly moduleShutdowns?: ModuleShutdowns;
   getFreightStatus?(): FreightStatus | null;
   tick: RawMinerNative["mineCycle"];
   stop(): Promise<void>;
@@ -2089,16 +2092,29 @@ function makeGroup(
     !relocating &&
     (stopParkingSetup(setup, op.snapshot().stopFreight).parking?.mode !== "STAY_IN_PLACE" ||
       deadlineStop);
+  const usesMiningWarp = (e: Entry) =>
+    e.member.role === "MINER" && setup.haulMode === "SELF_UNLOAD" && !setup.site && !setup.siteSearch;
   const settleMember = async (e: Entry, current = () => guard(e)) => {
     if (e.preparationPending) await prepareMemberEquipment(e, current, true);
     await e.travel?.settleForStop();
     current();
     const beltRelocation =
       relocating && !stopping && !e.emergency ? op.snapshot().relocation : null;
+    const parking = stopping ? parkingForStop(e)?.parking : undefined;
+    const dockForStop = async () => {
+      const progress = (phase: string, why: string) => report(e, phase, why);
+      if (parking && parking.mode !== "STAY_IN_PLACE")
+        await parkAtOperationHome(e.run, e.session, parking, progress, current);
+      else
+        await (deps.park ?? parkNearest)(e.run, e.session, progress, current);
+    };
     return deps.settle(e.run, e.session, current, {
       expectedDrones: [
         ...new Set([...(e.cycle?.droneIDs?.() ?? []), ...(e.defender?.droneIDs?.() ?? [])]),
       ],
+      attemptedShutdowns: e.selfUnload && e.member.role === "MINER" ? e.cycle?.moduleShutdowns : undefined,
+      dockBeforeModuleSettlement: usesMiningWarp(e) && stopping && !relocating &&
+        parking?.mode !== "STAY_IN_PLACE" ? dockForStop : undefined,
       beltRecovery: beltRelocation?.oldBeltID
         ? {
             characterID: e.member.characterID,
@@ -2116,22 +2132,7 @@ function makeGroup(
       },
       parkAfterRecallFailure: dockAfterDroneTimeout()
         ? async () => {
-            const parking = parkingForStop(e)?.parking;
-            if (parking && parking.mode !== "STAY_IN_PLACE")
-              await parkAtOperationHome(
-                e.run,
-                e.session,
-                parking,
-                (phase, why) => report(e, phase, why),
-                current,
-              );
-            else
-              await (deps.park ?? parkNearest)(
-                e.run,
-                e.session,
-                (phase, why) => report(e, phase, why),
-                current,
-              );
+            await dockForStop();
             e.dockedForDroneStop = true;
           }
         : undefined,
@@ -3910,7 +3911,10 @@ function makeGroup(
           return;
         }
         const queuedDefenderCall = e.member.role === "DEFENDER" && bridgeCallQueueTimeout(error);
-        if (queuedDefenderCall)
+        const pendingSelfUnloadShutdown =
+          e.member.role === "MINER" && e.selfUnload &&
+          (error as { code?: string } | null)?.code === "MCC_MODULE_SHUTDOWN_PENDING";
+        if (queuedDefenderCall || pendingSelfUnloadShutdown)
           error = new FleetObservationUnavailable(message(error), { cause: error });
         if (error instanceof FleetObservationUnavailable) {
           try {
@@ -3920,6 +3924,8 @@ function makeGroup(
             error = ownerError;
           }
           if (error instanceof FleetObservationUnavailable) {
+            if (!stopping && e.selfUnload && e.member.role === "COMMAND")
+              e.commandMineTurn = true;
             const failures = Math.min((e.observationFailures ?? 0) + 1, 5);
             const seconds = Math.min(30, 3 * 2 ** (failures - 1));
             e.observationFailures = failures;
@@ -5861,6 +5867,7 @@ function makeGroup(
             operationID: setup.operationID,
             runID: setup.operationRunID,
             shipID: member.shipID,
+            refreshCargoAtDock: usesMiningWarp(e),
             allowCompressed: setup.oreLogistics?.remoteCompression === true,
             resourceFamily:
               setup.site?.target.kind === "ICE" || setup.siteSearch?.family === "ICE"
@@ -5875,6 +5882,11 @@ function makeGroup(
               if (!memberEntry.cycle) throw Error("Mining cycle is unavailable for settlement.");
               await memberEntry.cycle.stop();
               current();
+              if (usesMiningWarp(memberEntry)) {
+                await memberEntry.travel?.settleForStop();
+                await recallBeforeDeparture(memberEntry);
+                return;
+              }
               const proof = await settleMember(memberEntry, current);
               if (
                 proof.modulesInactive !== true ||

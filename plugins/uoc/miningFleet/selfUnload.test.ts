@@ -12,7 +12,7 @@ function memory() {
     },
   };
 }
-function fixture() {
+function fixture(dockedQuantity?: number) {
   const store = memory(),
     calls: string[] = [],
     item = { itemID: 20, typeID: 30, quantity: 8 };
@@ -31,8 +31,11 @@ function fixture() {
       calls.push("settle");
     },
     readRaw: async () => structuredClone(rows),
-    travel: async () => {
+    refreshCargoAtDock: dockedQuantity !== undefined,
+    travel: async (movement) => {
       calls.push("travel");
+      if (dockedQuantity !== undefined && !movement.arrivedAt)
+        rows = [{ ...item, itemID: 21, quantity: dockedQuantity }];
     },
     deposit: async (source, ordinal) => {
       calls.push(`deposit:${ordinal}`);
@@ -155,6 +158,24 @@ test("final partial hold is deposited and an empty hold needs no movement", asyn
   assert.equal((await x.driver.trip()).deposited, true);
   assert.equal((await x.driver.trip()).deposited, false);
   assert.equal(x.calls.filter((c) => c === "travel").length, 1);
+});
+
+test("self-unload counts ore mined during alignment once, using the observed docked stack", async () => {
+  const x = fixture(12);
+  x.lose();
+  await assert.rejects(x.driver.trip(), /post-deposit acknowledgement lost/);
+  assert.deepEqual(x.driver.snapshot().pending?.items, [{ itemID: 21, typeID: 30, quantity: 12 }]);
+  assert.equal((await x.driver.trip()).deposited, true);
+  assert.deepEqual(x.driver.snapshot().totals.unitsByType, { "30": 12 });
+  assert.deepEqual(x.calls, ["settle", "travel", "deposit:1", "settle", "travel", "deposit:1"]);
+});
+
+test("a docked read that omits observed cargo cannot confirm self-unload", async () => {
+  const x = fixture(3);
+  await assert.rejects(x.driver.trip(), /verify the original cargo/);
+  assert.deepEqual(x.driver.snapshot().pending?.items, [{ itemID: 20, typeID: 30, quantity: 8 }]);
+  assert.deepEqual(x.driver.snapshot().totals.unitsByType, {});
+  assert.deepEqual(x.calls, ["settle", "travel"]);
 });
 
 test("a failed durable trip intent prevents travel and deposit", async () => {
