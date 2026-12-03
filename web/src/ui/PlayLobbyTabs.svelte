@@ -377,7 +377,11 @@
     {:else}
       {#if $station?.offices?.freeOffices != null}
         {@const numOffices = $station.offices.freeOffices}
-        <div class="lobby-section" data-office-header>{plainText(formatTemplate(word(availableOfficesLabel), { numOffices }, { nameOf: name })) || `${numOffices} offices free`}</div>
+        {@const officeHeader = plainText(formatTemplate(word(availableOfficesLabel), { numOffices }, { nameOf: name })) || `${numOffices} offices free`}
+        {@const officeCount = String(numOffices)}
+        {@const countAt = officeHeader.lastIndexOf(officeCount)}
+        <!-- UI/Station/Lobby/OfficesAvailable: the count in <b> (natively Offices Available: <b>23</b>) -->
+        <div class="lobby-section" data-office-header>{#if countAt >= 0}{officeHeader.slice(0, countAt)}<b>{officeCount}</b>{officeHeader.slice(countAt + officeCount.length)}{:else}{officeHeader}{/if}</div>
       {/if}
       {#each officeRows as office (office.id)}
         {@const logo = officeLogo(office.id)}
@@ -441,11 +445,19 @@
   .lobby-row.agent { cursor: pointer; min-height: 40px; }
   /* listentry Header: 32 high, its label (EveLabelMedium 14) 8 in and centred - natively Offices Available at 26, 429 in an 18, 422 header
      244 x 32 (native-lobby-offices-14602) */
-  .lobby-section { display: flex; align-items: center; box-sizing: border-box; height: 32px; padding: 0 8px; font: 14px/18px var(--font); background: rgba(255, 255, 255, 0.06); }
+  .lobby-section { display: flex; align-items: center; box-sizing: border-box; height: 32px; padding: 0 8px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); background: rgba(255, 255, 255, 0.05); white-space: pre; }
   /* OfficeEntry: 90 high, its mainCont 84 high 6 down - the logo (CorpIcon 64) centred in an 84 square, the name (TextHeader) in a 133 x 40
      box 6 after it and 4 down, Show Info (InfoIcon 16) 5 in from the right and 5 down; natively entry 18, 454, the logo 28, 470, the name
      108, 473, Show Info 241, 465 */
-  .office-row { display: flex; align-items: flex-start; box-sizing: border-box; padding-top: 6px; min-height: 90px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+  .office-row { position: relative; isolation: isolate; display: flex; align-items: flex-start; box-sizing: border-box; padding-top: 6px; min-height: 90px; }
+  /* CorpColorBannerWithLogo behind the mainCont (corner size small): banner_bg_small.png (16 px corners) in the primary's lightest, the
+     thick stripe (banner_stripe_thick_small.png, 78 square, the card's right) in the primary - with no corp colours set, white 0.2 and
+     white 1.0 (natively the frame 244 x 84 at 18, 460, the stripe at 184, 466 - native-lobby-offices-14603) */
+  .office-row::before { content: ""; position: absolute; inset: 6px 0 0 0; height: 84px; z-index: -1; opacity: 0.2; pointer-events: none;
+    border: 16px solid transparent; box-sizing: border-box; border-image: url(/client-res/ui/texture/classes/corp/colors/banner_bg_small.png) 16 fill / 16px; }
+  .office-row::after { content: ""; position: absolute; right: 0; top: 12px; width: 78px; height: 78px; z-index: -1; pointer-events: none;
+    background: url(/client-res/ui/texture/classes/corp/colors/banner_stripe_thick_small.png) center / 78px 78px no-repeat; }
+  .office-name { color: rgba(255, 255, 255, 0.75); }
   .office-logo { flex: none; width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; }
   .office-main { flex: 1; min-width: 0; display: grid; align-content: start; padding: 4px 0 4px 6px; }
   .office-name { display: block; line-height: 40px; height: 40px; font-size: 18px; }

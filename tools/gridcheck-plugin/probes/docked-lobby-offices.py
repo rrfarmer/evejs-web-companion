@@ -1,6 +1,6 @@
 """The docked Station Services window's Offices panel (dockedUI/lobbyWnd.LobbyWnd, the offices panel) as the client draws it: the
 Offices tab selected (_tabs.SelectByID - it saves settings.user.ui stationsLobbyTabs: the saved tab is read first and selected
-again at the end), then every displayed child with a size under the tabs (y past 414; depth, class, name, place relative to
+again at the end), then every displayed child with a size under the tabs (with its colour and opacity where it has them) (y past 414; depth, class, name, place relative to
 the window, text, texture or hint), to depth 18, the first 160. Nothing else is changed."""
 import blue
 
@@ -46,6 +46,9 @@ def measure():
             row.append('x:' + text(tex)[-50:])
         if hint and not str(hint).startswith('error'):
             row.append('h:' + text(hint)[:40])
+        rgba = safe(lambda: [round(x, 3) for x in o.GetRGBA()]) if hasattr(o, 'GetRGBA') else None
+        if isinstance(rgba, list):
+            row.append('c:' + str(rgba) + ' o:' + str(safe(lambda: round(o.opacity, 3))))
         if isinstance(rel, list) and rel[2] > 0 and rel[3] > 0 and rel[1] >= 414:
             rows.append(row)
         for c in (getattr(o, 'children', None) or []):
