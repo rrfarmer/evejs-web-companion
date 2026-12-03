@@ -71,6 +71,9 @@
   import { findInContracts } from "./contractsSearch.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
+  import { insuranceTarget } from "./insuranceTarget.ts";
+  import { isRepairableItem, stationOffersRepair } from "../bridge/repairShop.ts";
+  import { structureHasCapability } from "../nav/dockableLocation.ts";
   import { changeQuickbar } from "./marketQuickbar.ts";
   import { addType } from "../bridge/marketQuickbar.ts";
   import { compressItemsInSpace } from "./compressInSpace.ts";
@@ -141,7 +144,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -916,6 +919,26 @@
     // ballpark's slim items (an Orca's pilot moves their own drones) - CHANGESGROUP; FitDrone
     if (fromBay !== "drone" && items.every((i) => i.categoryID === 18) && maintenanceNearby()) {
       entries.push({ label: word(MENU.moveToDroneBay, "Move to Drone Bay"), run: () => void act(() => flow.transferItems(ids, placeOf(fromBay), placeOf("drone"), null)) }, 11);
+    }
+    // docked, a ship in the Ship hangar: menusvc's entries the page has actions for, in its groups (read natively, 14660:
+    // Board Ship ACTIONSGROUP | Show Info | Get Repair Quote, Insure ACTIONSGROUP2 | View Contents, Open Cargohold CONTAINERS |
+    // the trade group | Change Name CHANGESGROUP | Compare ...)
+    if (!multi && docked && fromBay === "shipHangar") {
+      const row = $inventoryState.hangar.rows.find((r) => r.itemID === first.itemID) ?? null;
+      const here = $inventoryState.structureID ?? $inventoryState.stationID;
+      const own = !!row && row.ownerID === $stationState.online?.characterID && row.locationID === here && row.flagID === 4;
+      const sel = { itemID: first.itemID, typeID: first.typeID, stationID: here ?? 0, categoryID: 6 };
+      const online = $stationState.online;
+      const repairHere = online?.structureID ? structureHasCapability($stationState.structureServiceIDs ?? null, "repair")
+        : $stationState.station?.stationID === here && stationOffersRepair($stationState.station.security, $stationState.station.serviceIDs);
+      const insureHere = online?.structureID ? $stationState.structureServiceIDs?.includes(9) === true
+        : $stationState.station?.stationID === here && $stationState.station?.serviceIDs?.includes(21) === true;
+      if (first.singleton) entries.push({ label: word("UI/Inflight/BoardShip", "Board Ship"), run: () => void act(() => flow.boardShip(first.itemID)) }, 1);
+      if (own && repairHere && row && isRepairableItem(row)) entries.push({ label: word("UI/Inventory/ItemActions/GetRepairQuote", "Get Repair Quote"), run: () => void flow.openAssetRepair([sel]).catch(() => {}) }, 2.5);
+      if (own && insureHere && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Insurance/InsuranceWindow/Commands/Insure", "Insure"), run: () => { insuranceTarget.ask(first.itemID); dispatchEvent(new CustomEvent("evejs:open-insurance")); } }, 2.5);
+      if (own && first.singleton && first.groupID !== 29) entries.push({ label: word("UI/Inventory/ItemActions/ViewContents", "View Contents"), run: () => void flow.openAssetContainerContents(sel).catch(() => {}) }, 3);
+      if (first.singleton) entries.push({ label: word("UI/Commands/OpenCargoHold", "Open Cargohold"), run: () => pickHangarShip(first.itemID) }, 3);
+      if (own && first.singleton) entries.push({ label: word("UI/Commands/ChangeName", "Change Name"), run: () => void flow.renameShip(first.itemID).catch(() => {}) }, 11);
     }
     if (!multi) {
       entries.push({ label: word(MENU.info, "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID: first.typeID, itemID: first.itemID }) }, 2);
