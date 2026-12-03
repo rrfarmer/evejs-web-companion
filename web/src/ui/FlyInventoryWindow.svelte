@@ -49,6 +49,7 @@
   import { fmtDist, surfaceDistanceMeters } from "../space/overview.ts";
   import { bracketIcon } from "../play/brackets.ts";
   import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
+  import { divisionLabel } from "../bridge/inventoryShip.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -136,7 +137,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -151,7 +152,7 @@
   };
 
   onMount(() => {
-    if (docked) { void flow.loadInventory().catch(() => {}); return; }
+    if (docked) { void flow.loadInventory().catch(() => {}); void flow.loadCorpHangar().catch(() => {}); return; }
     void flow.loadMiningHolds().catch(() => {});
     if (!$drones.loaded) void flow.loadDrones().catch(() => {});
   });
@@ -214,6 +215,8 @@
       if (ship) out.push({ key: "cargo", label: "", items: map(inv.cargo.rows), capacity: inv.cargo.capacity?.capacity ?? null, used: inv.cargo.capacity?.used ?? null });
       out.push({ key: "itemHangar", label: word("UI/Inventory/ItemHangar", "Item hangar"), items: map(hangar.filter((r) => r.categoryID !== 6)), capacity: null, used: null });
       out.push({ key: "shipHangar", label: word("UI/Inventory/ShipHangar", "Ship hangar"), items: map(hangar.filter((r) => r.categoryID === 6 && r.itemID !== inv.activeShipID)), capacity: null, used: null });
+      // TreeDataStationCorp (an office here: GetCorpOfficeAtLocation): a StationCorpHangar per division, named by GetDivisionNames
+      if (inv.corp.available) for (const d of inv.corp.divisions) out.push({ key: `corp:${d.division}`, label: divisionLabel(d.division, d.name), items: map(d.rows), capacity: null, used: null });
       return out;
     }
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
@@ -236,8 +239,19 @@
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
-  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("temp:")));
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("corp:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
+  // (an unkeyed each: a keyed one kept the Ship hangar bay it was first drawn with - no ships while the cold inventory read
+  // came in, h9469)
+  const stationRoots = $derived(["shipHangar", "itemHangar"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
+  /** TreeDataShipHangar.GetChildren: the singleton ships (not the active one), SortData - by the label lowercased. */
+  const hangarShips = (items: Bay["items"]) => (items ?? []).filter((x) => x.singleton).map((x) => ({ ...x, key: hangarShipLabel(x.itemID, x.typeID).toLowerCase() }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // TreeDataStationCorp forceCollapsed: the entry starts collapsed
+  let corpOpen = $state(false);
+  const corpBays = $derived(bays.filter((b) => b.key.startsWith("corp:")));
+  /** TreeDataPlexVault: the vault shown (PlayApp's inventoryVaultRequested). */
+  const openVault = () => { void playUiEvent("msg_ListEntryClick_play"); dispatchEvent(new CustomEvent("evejs:open-plex-vault")); };
   /** TreeDataShip.GetLabel: ShipNameAndType - the ship's own name (else its type's) and its type. */
   const hangarShipLabel = (itemID: number, typeID: number) => { const own = $names.resolved[nameKey("evelocation", itemID)]; return `${typeof own === "string" && own !== "" ? own : typeName(typeID)} (${typeName(typeID)})`; };
   let volumes = $state<Record<string, number>>({});
@@ -298,6 +312,8 @@
   $effect(() => {
     const refs: NameRef[] = [];
     if (ship?.typeID) refs.push({ kind: "type", id: ship.typeID });
+    // docked, the ships' own names (TreeDataShip.GetLabel: cfg.evelocations) - the active one and the hangar's
+    if (docked) { if (ship) refs.push({ kind: "evelocation", id: ship.itemID }); for (const b of bays) if (b.key === "shipHangar") for (const i of b.items ?? []) if (i.singleton) refs.push({ kind: "evelocation", id: i.itemID }); }
     for (const t of temps) if (t.typeID) refs.push({ kind: "type", id: t.typeID });
     for (const b of bays) for (const i of b.items ?? []) { refs.push({ kind: "type", id: i.typeID }); refs.push({ kind: "typeGroup", id: i.typeID }); refs.push({ kind: "typeCategory", id: i.typeID }); }
     if (refs.length) flow.requestNames(refs);
@@ -712,7 +728,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -935,14 +951,14 @@
   /** _stack_all: invCont.StackAll of the bay shown. */
   function stackAll(): void {
     if (!bay) return;
-    void act(() => flow.stackContainer(bay.key === "itemHangar" || bay.key === "shipHangar" ? "hangar" : bay.key === "cargo" ? "cargo" : { kind: "shipBay", bay: bay.key }));
+    void act(() => flow.stackContainer(bay.key.startsWith("corp:") ? { kind: "corp", division: Number(bay.key.slice(5)) } : bay.key === "itemHangar" || bay.key === "shipHangar" ? "hangar" : bay.key === "cargo" ? "cargo" : { kind: "shipBay", bay: bay.key }));
   }
   /** CompressInSpaceController.CompressItems (ui/compressInSpace.ts). */
   const compressInSpace = (items: readonly { itemID: number }[]) => compressItemsInSpace(store, flow, items, (l, own) => word(l, own));
   /** What a move changes read again: the ship's holds, the drone bay, and an opened container (either window shows it). */
   async function refreshPlaces(): Promise<void> {
     const open = store.inventory.get().container;
-    if (docked) { await flow.loadInventory().catch(() => {}); return; }
+    if (docked) { await Promise.all([flow.loadInventory().catch(() => {}), flow.loadCorpHangar().catch(() => {})]); return; }
     await Promise.all([flow.loadMiningHolds().catch(() => {}), flow.loadDrones().catch(() => {}),
       open ? flow.openContainer(open.itemID).catch(() => {}) : Promise.resolve()]);
   }
@@ -1007,8 +1023,8 @@
           {#if $unseenCargo.length}<span class="ntag" aria-hidden="true"></span>{/if}
         </div>
         {#if treeOpen}
-          {#each shipBays as b (b.key)}
-            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
+          {#each shipBays as b, i (b.key)}
+            <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={docked && i === shipBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
               onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); if (e.shiftKey) openBayInNewWindow(b.key, b.label); else current = b.key; }}
               ondblclick={() => { if (invAlwaysSeparate.get()) openBayInNewWindow(b.key, b.label); }} onkeydown={() => {}} oncontextmenu={(e) => (b.key === "fleet" || b.key === "shipMaintenance" ? cargoNodeMenu(e) : bayNodeMenu(e, b.key, b.label))}
               ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
@@ -1027,7 +1043,7 @@
           {/each}
           {#if docked && shipBays.length === 0}
             <!-- TreeDataShip.GetChildren: no bays and no containers - a TreeData labelled NoAdditionalBays (<color=gray>), level 1, no icon -->
-            <div class="node sub nobays" role="treeitem" aria-selected="false" tabindex="-1">
+            <div class="node sub nobays endgroup" role="treeitem" aria-selected="false" tabindex="-1">
               <span class="tlabel">{word("UI/Inventory/NoAdditionalBays", "No additional bays")}</span>
             </div>
           {/if}
@@ -1036,25 +1052,51 @@
       {#if docked}
         <!-- the station roots after the active ship (read natively at Jita 4-4): Ship hangar (StationShips, shiphangar.png) with its
              ships one level in (TreeDataShip: <name> (<type>), ships.png), then Item hangar (StationItems, itemHangar.png) -->
-        {#each ["shipHangar", "itemHangar"].map((k) => bays.find((x) => x.key === k)).filter((x) => !!x) as b (b.key)}
+        {#each stationRoots as b}
           <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
             onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}
             ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
-            {#if b.key === "shipHangar" && (b.items?.length ?? 0) > 0}
+            {#if b.key === "shipHangar" && hangarShips(b.items).length > 0}
               <button type="button" class="exp" data-own-sound class:open={shipsOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); shipsOpen = !shipsOpen; void playUiEvent(shipsOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
             {:else}<span class="exp-space"></span>{/if}
             <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
             <span class="tlabel">{b.label}</span>
           </div>
           {#if b.key === "shipHangar" && shipsOpen}
-            {#each b.items ?? [] as s (s.itemID)}
-              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" role="treeitem" aria-selected="false" tabindex="-1" title={typeName(s.typeID)}>
+            {#each hangarShips(b.items) as s, i (s.itemID)}
+              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={i === hangarShips(b.items).length - 1} role="treeitem" aria-selected="false" tabindex="-1" title={typeName(s.typeID)}>
                 <span class="ticon"><img src={clientTexture("res:/ui/Texture/WindowIcons/ships.png")} alt=""></span>
                 <span class="tlabel">{hangarShipLabel(s.itemID, s.typeID)}</span>
               </div>
             {/each}
           {/if}
         {/each}
+        {#if $inventoryState.corp.available}
+          <!-- TreeDataStationCorp: Corporation hangars (corpHangar.png), a folder - its click shows or hides the divisions
+               (StationCorpHangar, corporation.png) one level in -->
+          <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" role="treeitem" aria-selected="false" aria-expanded={corpOpen} tabindex="-1" data-tree-node="corp"
+            onclick={() => { corpOpen = !corpOpen; void playUiEvent(corpOpen ? "ui_expand_play" : "ui_collapse_play"); }} onkeydown={() => {}}>
+            <button type="button" class="exp" data-own-sound class:open={corpOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); corpOpen = !corpOpen; void playUiEvent(corpOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
+            <span class="ticon"><img src={clientTexture("res:/ui/Texture/WindowIcons/corpHangar.png")} alt=""></span>
+            <span class="tlabel">{word("UI/Inventory/CorporationHangars", "Corporation hangars")}</span>
+          </div>
+          {#if corpOpen}
+            {#each corpBays as b, i}
+              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={i === corpBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
+                onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}
+                ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
+                <span class="ticon"><img src={clientTexture("res:/UI/Texture/WindowIcons/corporation.png")} alt=""></span>
+                <span class="tlabel">{b.label}</span>
+              </div>
+            {/each}
+          {/if}
+        {/if}
+        <!-- TreeDataPlexVault, the last root (plex_32_gradient_yellow) -->
+        <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" role="treeitem" aria-selected="false" tabindex="-1" data-tree-node="plexVault" onclick={openVault} onkeydown={() => {}}>
+          <span class="exp-space"></span>
+          <span class="ticon"><img src={clientTexture("res:/UI/Texture/Plex/plex_32_gradient_yellow.png")} alt=""></span>
+          <span class="tlabel">{word("UI/PlexVault/PlexVault", "PLEX Vault")}</span>
+        </div>
       {/if}
       {#each temps as t (t.id)}
         <!-- TreeViewEntry of a removable TreeDataInv: the 73_16_210 remove sprite at the spacer's end (hint Close), the
@@ -1204,9 +1246,10 @@
   /* a root entry with no toggle: its spacer (1 + 0) * 8 + 16 = 24 wide; NoAdditionalBays' <color=gray> label */
   .exp-space { flex: none; width: 24px; }
   .node.nobays .tlabel { color: rgb(128, 128, 128); }
-  /* each station root 8 below the entry before it (natively: the ship's last child ends at 114, Ship hangar at 122; the last
-     hangar ship at 818, Item hangar at 826) */
-  .node.root { margin-top: 8px; }
+  /* an expanded entry's children end 8 above the next entry (natively: the ship's last child ends at 114, Ship hangar at 122;
+     the last hangar ship at 818, Item hangar at 826; Item hangar to Corporation hangars and Corporation deliveries to PLEX
+     Vault no gap) */
+  .node.endgroup { margin-bottom: 8px; }
   /* a temporary location (read through gridcheck on a can in ActiveShipCargo): a root entry 8 below the one before, the
      remove sprite 16 x 16 at 24, the icon at 44, the label at 70, its distance <color=#66FFFFFF> */
   .node.temp { margin-top: 8px; padding-left: 24px; }

@@ -539,6 +539,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // the docked Inventory tree's PLEX Vault entry (TreeDataPlexVault): the Inventory window shows the vault
+  $effect(() => {
+    const show = () => { open("inventory"); inventoryVaultRequested = true; };
+    window.addEventListener("evejs:open-plex-vault", show);
+    return () => window.removeEventListener("evejs:open-plex-vault", show);
+  });
   // the Pilot submenu's Place Bounty: openFunctions.OpenBountyOffice(charID), the owner's corporation and alliance kept
   type BountyTarget = { ownerID: number; corporationID: number | null; allianceID: number | null };
   let bountyOffice = $state.raw<{ target: BountyTarget | null } | null>(null);
