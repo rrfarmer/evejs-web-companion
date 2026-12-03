@@ -210,7 +210,7 @@
   const SELL_ITEM_LABEL = "UI/Inventory/ItemActions/SellThisItem";
   const MOVE_TO_PLEX_VAULT = "UI/Inventory/ItemActions/RedeemCurrency";
   const SELL_ITEMS_LABEL = "UI/Inventory/ItemActions/MultiSell";
-  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items", ...INV_ITEM_COLUMN_WORDS]); });
+  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items", "UI/Common/Search", "UI/Inventory/Clear", ...INV_ITEM_COLUMN_WORDS]); });
 
   // Stable store identity for this component's life; the slices are
   // Svelte-store-contract signals.
@@ -1180,9 +1180,17 @@
     return g.rows.length === 1 ? "1 stack" : `${g.rows.length} stacks`;
   }
 
+  function lobbyQuickMatch(row: InventoryItemRow, name: string): boolean {
+    const input = query.toLowerCase();
+    if (input === "" || String(row.itemID) === input) return true;
+    return name.toLowerCase().includes(input) || typeName(row.typeID).toLowerCase().includes(input);
+  }
+
   function shownByFilters(row: InventoryItemRow): boolean {
     const name = nameOf(row);
-    if (!matchesFilter(name, query)) return false;
+    // the lobby's InvContQuickFilter (container.py QuickFilter): the text as typed, lowered - the itemID exactly, or in the
+    // item's name or its type's name
+    if (lobbyHangars ? !lobbyQuickMatch(row, name) : !matchesFilter(name, query)) return false;
     const price = filterPrices?.get(row.typeID);
     const facts = { ...filterTypeFacts.get(row.typeID),
       ...(filterPrices === null ? {} : { [FILTER_FIELD.price]: price == null ? null : roundInventoryFilterPrice(price) }) };
@@ -2247,8 +2255,10 @@
       </div>
     {/if}
     {#if view !== "plexVault"}<label class="stn-filter">
-      <span class="stn-filter-glyph" aria-hidden="true">⌕</span>
-      <input type="search" placeholder="Filter…" aria-label="Filter this location by name" bind:value={query} />
+      {#if !lobbyHangars}<span class="stn-filter-glyph" aria-hidden="true">⌕</span>{/if}
+      <input type="search" placeholder={lobbyHangars ? plainText($words.templates["UI/Common/Search"] ?? "") || "Search" : "Filter…"} aria-label="Filter this location by name" bind:value={query} />
+      <!-- SingleLineEditText.ShowClearButton (UI/Inventory/Clear): 73_16_210 at 0.75, shown while there is text -->
+      {#if lobbyHangars && query !== ""}<button type="button" class="lobby-filter-clear" title={plainText($words.templates["UI/Inventory/Clear"] ?? "") || "Clear"} onclick={() => { query = ""; }}><img alt="" src="/client-res/ui/texture/icons/73_16_210.png" width="16" height="16" /></button>{/if}
     </label>{/if}
   </div>
 
@@ -2926,7 +2936,15 @@
     font: 14px/18px var(--font); box-shadow: none; transition: color 0.3s; }
   .lobby-hangars .stn-tab:hover { color: rgba(255, 255, 255, 0.9); background: none; transition: color 0.1s; }
   .lobby-hangars .stn-tab.on { color: rgba(255, 255, 255, 0.9); background: none; box-shadow: inset 0 -1px 0 rgb(176, 176, 176); }
-  .lobby-hangars .stn-filter { grid-row: 2; grid-column: 1 / -1; justify-self: end; box-sizing: border-box; width: 100px; height: 24px; min-width: 0; padding: 0 4px; }
+  /* InvContQuickFilter: a SingleLineEditText 100 x 24 on its InputUnderlay (a 1 px frame in white 0.05 over black 0.1), the text
+     8 in (EveLabelMedium, white 0.75; the Search hint 0.5), the clear button 16 at 5 from the right */
+  .lobby-hangars .stn-filter { grid-row: 2; grid-column: 1 / -1; justify-self: end; box-sizing: border-box; width: 100px; height: 24px; min-width: 0; padding: 0 4px 0 7px; gap: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.05); background: rgba(0, 0, 0, 0.1); }
+  .lobby-hangars .stn-filter input { font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); padding: 0; height: 18px; }
+  .lobby-hangars .stn-filter input::placeholder { color: rgba(255, 255, 255, 0.5); opacity: 1; }
+  .lobby-hangars .stn-filter input::-webkit-search-cancel-button { display: none; }
+  .lobby-filter-clear { flex: none; display: grid; place-items: center; width: 16px; height: 16px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+  .lobby-filter-clear img { opacity: 0.75; }
   /* InvContViewBtns: four ButtonIcons 24 x 24 side by side, their icons 16 in white 0.75 (natively at 18 / 42 / 66 / 90, 454) */
   .lobby-ship-cards { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
   /* the lobby's InventoryContainer has no group head over its list */
