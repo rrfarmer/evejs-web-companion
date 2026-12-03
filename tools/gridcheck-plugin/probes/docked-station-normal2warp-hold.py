@@ -1,7 +1,7 @@
 """How long the docked hull's shipStandard holds normal2warp outside an Upwell dock flight: in a station hangar the
 active ship model's shipStandard controller has IsWarping set to 1 by the model's SetControllerVariable, as the client sets its controller variables (client-side only - a controller variable on the
-hangar's model; nothing is asked of the server), its machines' states and variables sampled each 0.25 s for 20 s, then
-IsWarping set back to 0 and sampled 20 s more (warp2normal). normal2warp leaves when IsAnimationPlaying of its layer
+hangar's model; nothing is asked of the server), its machines' states and variables sampled each 0.25 s for 2 s, then
+IsWarping set back to 0 and sampled 36 s more (to see when normal2warp leaves and warp2normal's length; 14593: with IsWarping held 20 s it had not left in 40 s). normal2warp leaves when IsAnimationPlaying of its layer
 falls (Tr2ControllerExpression), so its hold is that layer's GetAnimationRemainingTime for a Normal2Warp control
 played on an empty layer. The variable is put back to what it was at the end."""
 import blue
@@ -63,13 +63,13 @@ def measure():
     t0 = blue.os.GetWallclockTime()
     try:
         model.SetControllerVariable('IsWarping', 1.0)
-        for _ in xrange(72):
+        for _ in xrange(8):
             samples.append(dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, **read(c)))
             blue.synchro.SleepWallclock(250)
         model.SetControllerVariable('IsWarping', 0.0)
         out['offAt'] = (blue.os.GetWallclockTime() - t0) / 10000
-        for _ in xrange(72):
-            samples.append(dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, **read(c)))
+        for _ in xrange(144):
+            samples.append(dict(ms=(blue.os.GetWallclockTime() - t0) / 10000, enabled=safe(lambda: bool(model.animationUpdater.animationEnabled)), **read(c)))
             blue.synchro.SleepWallclock(250)
     finally:
         safe(lambda: model.SetControllerVariable('IsWarping', float(was)))
@@ -79,7 +79,7 @@ def measure():
     for s in samples:
         key = tuple(s['state'])
         if key != last:
-            changes.append(dict(ms=s['ms'], state=s['state'], IsWarping=s['vars'].get('IsWarping')))
+            changes.append(dict(ms=s['ms'], state=s['state'], IsWarping=s['vars'].get('IsWarping'), enabled=s.get('enabled')))
             last = key
     out['changes'] = changes
     out['after'] = read(c)
