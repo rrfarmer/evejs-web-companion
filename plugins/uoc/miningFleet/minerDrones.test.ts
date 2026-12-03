@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import {decodeSpaceSnapshot} from "../../../web/src/plugin-api/flying.ts";
 import {createMinerDroneFlight} from "./minerDrones.ts";
 
-function pendingFlight(maxActive=1,controlRange:number|null=10_000){
- type Drone={itemID:number;typeID:number;activity:string|null;targetID:number|null;ownerID?:number;controllerID?:number|null};
+function pendingFlight(maxActive=1,controlRange:number|null=10_000,bandwidth=5*maxActive){
+ type Drone={itemID:number;typeID:number;activity:string|null;targetID:number|null;ownerID?:number;controllerID?:number|null;offGrid?:boolean};
  const bay=new Map([[7,{itemID:7,typeID:101,quantity:1}]]),out=new Map<number,Drone>([[8,{itemID:8,typeID:102,activity:"idle",targetID:null}]]);
  const calls:string[]=[];let heldMethod:string|null=null,failedMethod:string|null=null,release=()=>{},entered=()=>{},bayReads=0;
  const sentAt=new Map<string,number>();
+ const reconnectRequests:number[][]=[];
+ const declinedReconnects=new Set<number>();
  let rangeReads=0,snapshotReads=0,invalidations=0,limitReads=0,allowSnapshot=false,refuseRange=false;
- let stateValid=true,combatTypeKnown=true,deferRecall=false;
+  let stateValid=true,combatTypeKnown=true,deferRecall=false,rockPresent=true;
  const returnDrone=(id:number)=>{const d=out.get(id)!;out.delete(id);bay.set(id,{itemID:id,typeID:d.typeID,quantity:1});};
  let secondHostileM:number|undefined;
  let nativeGrid:{hostile:boolean|number;sampledAtMs:number}|undefined;
@@ -17,8 +19,8 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000){
  let gate=Promise.resolve();
   const space=(hostile:boolean|number,sampledAtMs=Date.now()):Parameters<typeof decodeSpaceSnapshot>[0]=>({stateValid,inSpace:true,shipID:11,solarSystemID:300,sampledAtMs,
   ship:{itemID:11,characterID:1,mode:"STOP",position:{x:0,y:0,z:0},radius:1},entities:[
-   {itemID:77,typeID:30,categoryID:25,kind:"asteroid",position:{x:100,y:0,z:0},radius:1},
-   ...[...out.values()].map(d=>({...d,kind:"drone",ownerID:d.ownerID??1,
+    ...(rockPresent?[{itemID:77,typeID:30,categoryID:25,kind:"asteroid",position:{x:100,y:0,z:0},radius:1}]:[]),
+    ...[...out.values()].filter(d=>!d.offGrid).map(d=>({...d,kind:"drone",ownerID:d.ownerID??1,
      controllerID:d.controllerID!==null?d.controllerID??11:null,
      droneActivity:d.activity,targetEntityID:d.targetID,
     position:{x:0,y:0,z:0},radius:1})),
@@ -37,7 +39,7 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000){
     return {type:"list",items:[...bay.values()].map(d=>({...d,ownerID:1,locationID:11,flagID:87,categoryID:18}))};}
      assert.equal(method,"QueryAllAttributesForItem");limitReads++;
      if(heldMethod===method){entered();await gate;}
-     return {type:"dict",entries:[[352,maxActive],[1271,5*maxActive]]};
+      return {type:"dict",entries:[[352,maxActive],[1271,bandwidth]]};
   },
   bridgeDo:async(_service:string,method:string,args:any[])=>{
     if(method==="InvalidateLocationCache"){invalidations++;return null;}calls.push(method);sentAt.set(method,performance.now());
@@ -49,7 +51,19 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000){
     ]}]])};
    }
    if(method==="LaunchDrones")for(const [id]of args[0]){const d=bay.get(id)!;bay.delete(id);out.set(id,{...d,activity:"idle",targetID:null});}
-    assert.notEqual(method,"CmdReconnectToDrones","MCC must not claim loose drones by owner");
+    if(method==="CmdReconnectToDrones"){
+     assert.equal(_service,"entity");
+     reconnectRequests.push(args[0]);
+     for(const id of args[0]){
+      const d=out.get(id)!;
+      assert.equal(d.controllerID,null);
+      assert.ok(!d.offGrid&&(d.ownerID??1)===1);
+      if(!declinedReconnects.has(id)){
+       d.controllerID=11;
+       d.activity="idle";
+      }
+     }
+    }
    if(method==="CmdReturnBay"&&!deferRecall)for(const id of args[0])returnDrone(id);
    if(method==="CmdEngage"||method==="CmdMineRepeatedly")for(const id of args[0]){const d=out.get(id)!;d.targetID=args[1];d.activity=method==="CmdEngage"?"fighting":"mining";}
    if(heldMethod===method){entered();await gate;}
@@ -64,12 +78,13 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000){
   return Response.json({ok:true,space:space(nativeGrid?.hostile??false,nativeGrid?.sampledAtMs)});
  }};
  const flight=createMinerDroneFlight(run,session,11,()=>{},()=>{},()=>{});
-  return {calls,sentAt,bay,out,reads:()=>bayReads,rangeReads:()=>rangeReads,snapshotReads:()=>snapshotReads,
+   return {calls,sentAt,bay,out,reconnectRequests,declinedReconnects,reads:()=>bayReads,rangeReads:()=>rangeReads,snapshotReads:()=>snapshotReads,
    invalidations:()=>invalidations,limitReads:()=>limitReads,flight,
    observeMiningGrid(hostile:boolean|number){latest={space:decodeSpaceSnapshot(space(hostile)),observedAt:performance.now()};},
    setNativeGrid(hostile:boolean|number,sampledAtMs:number){allowSnapshot=true;nativeGrid={hostile,sampledAtMs};},
    setControlRange(meters:number|null){controlRange=meters;},
    setSceneValid(value:boolean){stateValid=value;},
+    depleteRock(){rockPresent=false;},
    deferRecall(){deferRecall=true;},
    returnDrone,
    showCombatType(value:boolean){combatTypeKnown=value;},
@@ -101,14 +116,93 @@ test("a resumed Miner uses the current hull's flight and ignores drones from for
  assert.equal(x.snapshotReads(),0);
 });
 
-test("old loose drones do not occupy slots of the current hull's flight",async()=>{
+test("loose drones outside the current grid do not occupy slots of the current hull's flight",async()=>{
  const x=pendingFlight();
  x.out.clear();
- for(let id=8;id<19;id++)x.out.set(id,{itemID:id,typeID:101,controllerID:null,activity:null,targetID:null});
+ for(let id=8;id<19;id++)x.out.set(id,{itemID:id,typeID:101,controllerID:null,activity:null,targetID:null,offGrid:true});
  await x.tick(false);
  assert.deepEqual(x.calls,["LaunchDrones","CmdMineRepeatedly"]);
  assert.deepEqual(x.flight.launchedIDs,[7]);
  assert.equal(x.out.get(8)?.controllerID,null);
+});
+
+test("a resumed Miner reconnects its nearby mining flight and orders only confirmed controllers", async () => {
+  const x = pendingFlight(8);
+  x.bay.clear();
+  x.out.clear();
+  const flight = Array.from({ length: 8 }, (_, i) => 20 + i);
+  for (const itemID of flight)
+    x.out.set(itemID, { itemID, typeID: 101, controllerID: null, activity: null, targetID: null });
+  x.out.set(30, {
+    itemID: 30, typeID: 101, ownerID: 2, controllerID: null, activity: null, targetID: null,
+  });
+  x.out.set(31, { itemID: 31, typeID: 101, controllerID: 12, activity: null, targetID: null });
+  x.out.set(32, {
+    itemID: 32, typeID: 101, controllerID: null, activity: null, targetID: null, offGrid: true,
+  });
+  x.setNativeGrid(false, Date.now() + 1000);
+
+  await x.tick(false);
+
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones", "CmdMineRepeatedly"]);
+  assert.deepEqual(x.reconnectRequests, [flight]);
+  assert.ok(
+    flight.every((id) => x.out.get(id)?.controllerID === 11 && x.out.get(id)?.targetID === 77),
+  );
+  assert.deepEqual(x.flight.launchedIDs, flight);
+  assert.equal(x.snapshotReads(), 1);
+  await x.tick(false);
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones", "CmdMineRepeatedly"]);
+});
+
+test("reconnect respects live bandwidth and leaves a silently skipped drone without an order", async () => {
+  const x = pendingFlight(8, 10_000, 15);
+  x.bay.clear();
+  x.out.set(8, { itemID: 8, typeID: 101, controllerID: 11, activity: "mining", targetID: 77 });
+  for (const itemID of [20, 21, 22])
+    x.out.set(itemID, { itemID, typeID: 101, controllerID: null, activity: null, targetID: null });
+  x.declinedReconnects.add(21);
+  x.setNativeGrid(false, Date.now() + 1000);
+
+  await x.tick(false);
+
+  assert.deepEqual(x.reconnectRequests, [[20, 21]]);
+  assert.equal(x.out.get(20)?.targetID, 77);
+  assert.equal(x.out.get(21)?.targetID, null);
+  assert.equal(x.out.get(22)?.controllerID, null);
+});
+
+test("reconnecting a mining drone does not send it to a rock depleted during the request", async () => {
+  const x = pendingFlight();
+  x.bay.clear();
+  x.out.set(8, { itemID: 8, typeID: 101, controllerID: null, activity: null, targetID: null });
+  x.setNativeGrid(false, Date.now() + 1000);
+  const reconnect = x.hold("CmdReconnectToDrones");
+  const work = x.tick(false);
+  await reconnect.started;
+  x.depleteRock();
+  reconnect.release();
+  await work;
+
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones"]);
+  assert.equal(x.out.get(8)?.controllerID, 11);
+  assert.equal(x.out.get(8)?.targetID, null);
+});
+
+test("reconnecting a mining drone waits for a hostile-free grid before issuing a mining order", async () => {
+  const x = pendingFlight();
+  x.bay.clear();
+  x.out.set(8, { itemID: 8, typeID: 101, controllerID: null, activity: null, targetID: null });
+  const reconnect = x.hold("CmdReconnectToDrones");
+  const work = x.tick(false);
+  await reconnect.started;
+  x.setNativeGrid(20_000, Date.now() + 1000);
+  reconnect.release();
+  await work;
+
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones"]);
+  assert.equal(x.out.get(8)?.controllerID, 11);
+  assert.equal(x.out.get(8)?.targetID, null);
 });
 
 test("a resumed Miner launches from its bay only after a readable grid confirms an empty flight",async()=>{
