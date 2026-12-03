@@ -139,6 +139,14 @@ test("salvager: once the bookmark has left the folder, the next site is picked",
   assert.equal(t.nextMem["site"], FAR_SITE);
 });
 
+test("salvager: a site whose bookmark is gone, with none left in the folder, sends it home instead of failing", () => {
+  for (const stage of ["travel", "warp", "site"]) {
+    const t = salvager(step, obs({ bookmarks: [sites[2]!] }), { ...ready, site: NEAR_SITE, stage }, NB);
+    assert.deepEqual(t.action, { kind: "startRoute", stationID: HOME });
+    assert.equal(t.nextMem["site"], null);
+  }
+});
+
 test("salvager: a hold with no room after looting goes home to unload, keeping the site", () => {
   const looting = { ...ready, site: NEAR_SITE, stage: "site" };
   const full = obs({ holds: [{ key: "cargo", present: true, capacity: { capacity: 100, used: 100 } }] as never });

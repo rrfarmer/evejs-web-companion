@@ -5405,7 +5405,10 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
 
   // 3. In space and going home: to unload, or because there is no site left.
   const freeM3 = holdsFreeM3(obs.holds ?? null);
-  const site = num(mem, "site");
+  // The site in hand counts only while its bookmark is still in the folder: one deleted, expired or filed by another
+  // pilot meanwhile leaves the salvager with no site, and an empty folder then sends it home.
+  const held = num(mem, "site");
+  const site = held !== null && sites.some((bm) => bm.bookmarkID === held) ? held : null;
   if (returning || (site === null && sites.length === 0)) {
     const recall = recallBeforeLeaving(obs, mem, SALVAGER_PHASE, null);
     if (recall !== null) return recall;
