@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { insuranceTarget } from "./insuranceTarget.ts";
   import { INSURANCE_PACKAGES, insuranceTerms, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { nameKey, resolvedName } from "../store/names.ts";
@@ -55,6 +56,15 @@
     tier = "Basic";
     action = "buy";
   }
+  // an item menu's Insure (insuranceTarget): its ship's Insure started once the ships are read
+  const insureRequests = insuranceTarget.requests;
+  $effect(() => {
+    const wanted = $insureRequests;
+    // (not while the first read is busy: startInsure would return at once, the request taken)
+    if (busy || wanted === null || !ships.some((ship) => Number(ship.itemID) === Number(wanted))) return;
+    insuranceTarget.take();
+    void startInsure(ships.find((ship) => Number(ship.itemID) === Number(wanted)));
+  });
   async function askCancel(ship: StationInsuranceShip): Promise<void> {
     if (busy || !ship.contract) return;
     pick(ship.itemID);

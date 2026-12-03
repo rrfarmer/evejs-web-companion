@@ -539,6 +539,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // an item menu's Insure (InsuranceSvc.Insure): the insurance window, which starts the Insure the request names
+  $effect(() => {
+    const show = () => open("insurance");
+    window.addEventListener("evejs:open-insurance", show);
+    return () => window.removeEventListener("evejs:open-insurance", show);
+  });
   // the docked Inventory tree's PLEX Vault entry (TreeDataPlexVault): the Inventory window shows the vault
   $effect(() => {
     const show = () => { open("inventory"); inventoryVaultRequested = true; };

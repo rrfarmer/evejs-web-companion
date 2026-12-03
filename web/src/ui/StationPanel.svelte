@@ -56,6 +56,7 @@
   import { addType } from "../bridge/marketQuickbar.ts";
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
+  import { insuranceTarget } from "./insuranceTarget.ts";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
   import KeyActivationWindow from "./KeyActivationWindow.svelte";
   import { ABYSS_WINDOW_LABELS, offersActivateAbyssalKey, type FilamentPlace } from "../bridge/abyssalKeys.ts";
@@ -234,6 +235,11 @@
   const space = store.space;
   // svelte-ignore state_referenced_locally
   const words = store.words;
+  // the session's canInsure: the station's insurance service (21) or the structure's (9), as PlayApp's insuranceAvailable
+  const insuranceOffered = $derived($station?.online?.structureID
+    ? $station.structureServiceIDs?.includes(9) === true
+    : ($station?.online?.stationID != null && $station.station?.stationID === $station.online.stationID &&
+      $station.station.serviceIDs?.includes(21) === true));
   const repairQuoteLabel = $derived(plainText($words.templates[REPAIR_QUOTE_LABEL] ?? "") || "Get Repair Quote");
   const repackageLabel = $derived(plainText($words.templates[REPACKAGE_LABEL] ?? "") || "Repackage");
   // svelte-ignore state_referenced_locally
@@ -559,7 +565,7 @@
   } | null>(null);
   // the item menu's TRADEGROUP after View Market Details (menusvc: BuyThisType, FindInContracts, FindPersonalAssets, AddTypeToMarketQuickbar)
   const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar",
-    "UI/Compare/CompareButton", "UI/Fitting/FittingWindow/SimulateShipFitting"];
+    "UI/Compare/CompareButton", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/ItemActions/ViewContents", "UI/Insurance/InsuranceWindow/Commands/Insure"];
   let panelEl = $state<HTMLElement | null>(null);
   // on the play page every menu is the client's ContextMenu: its entries in menuUtil.menuHierarchy group order (clientMenuOrder)
   const inPlayPage = $derived(!!panelEl?.closest(".fly-windows"));
@@ -2852,6 +2858,18 @@
         {#if active && ship.singleton}
           <button type="button" class="stn-menu-item" data-menu-group="10" data-menu-order="10"
             onclick={() => contextAction(() => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("evejs:open-fitting")); }).catch(() => {}))}>{plainText($words.templates["UI/Fitting/FittingWindow/SimulateShipFitting"] ?? "") || "Simulate Fit"}</button>
+        {/if}
+        <!-- OfferViewContents: the pilot's own assembled ship (no capsule) directly in the personal hangar - View Contents
+             (CONTAINERS): invItemFunctions.GetContainerContents, the ContainerContentWindow (the page's ContainerContents) -->
+        {#if ship.singleton && ship.groupID !== 29 && ship.flagID === 4 && ship.ownerID === $station?.online?.characterID}
+          <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="40" data-menu-order="40"
+            onclick={() => contextAction((row) => void run(() => flow.openAssetContainerContents(assetSelection(row))))}>{plainText($words.templates["UI/Inventory/ItemActions/ViewContents"] ?? "") || "View Contents"}</button>
+        {/if}
+        <!-- OfferInsureItem: a singleton ship, docked where it is, the station's insurance service, the pilot's own, insurable (not a
+             capsule) - Insure: InsuranceSvc.Insure (InsAskAcceptTerms, then the terms), here the insurance window asked for it -->
+        {#if ship.singleton && ship.groupID !== 29 && insuranceOffered && ship.ownerID === $station?.online?.characterID && ship.locationID === ($inventory.structureID ?? $inventory.stationID)}
+          <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="30" data-menu-order="30.5"
+            onclick={() => contextAction((row) => { insuranceTarget.ask(row.itemID); dispatchEvent(new CustomEvent("evejs:open-insurance")); })}>{plainText($words.templates["UI/Insurance/InsuranceWindow/Commands/Insure"] ?? "") || "Insure"}</button>
         {/if}
         {#if ship.singleton && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
