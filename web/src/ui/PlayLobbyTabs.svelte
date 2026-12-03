@@ -301,17 +301,28 @@
       ? fmt("UI/Agency/LocationAndNumJumps", { location: solarSystemID, secStatus, jumps: fmt("UI/Common/NumJumps", { numJumps: jumps }) })
       : fmt("UI/Agency/Location", { location: solarSystemID, secStatus });
   }
-  // UI/Agents/AgentNameAndLevel (GetAgentNameAndLevel) of the agent's name and level
-  const agentNameAndLevel = (agentID: number, level: number | null) => {
-    const t = $words?.templates?.["UI/Agents/AgentNameAndLevel"];
-    if (typeof t !== "string" || !t || level === null) return name("agent", agentID);
-    return plainText(formatTemplate(t, { charid: agentID, level } as never, { nameOf: () => name("agent", agentID) }));
+  // agentDialogueUtil.GetAgentNameAndLevel: UI/Agents/AgentEntryNameAndLevel (ownerID, level) - the name, then the level in
+  // <color=0xFF808080> (read natively, 14656) - kept as runs, each with its colour
+  const COLOR_TAG = new RegExp("<color=0x([0-9a-fA-F]{2})([0-9a-fA-F]{6})>(.*?)</color>", "g");
+  const agentNameAndLevel = (agentID: number, level: number | null): { text: string; color: string | null }[] => {
+    const t = $words?.templates?.["UI/Agents/AgentEntryNameAndLevel"];
+    if (typeof t !== "string" || !t || level === null) return [{ text: name("agent", agentID), color: null }];
+    const formatted = formatTemplate(t, { ownerID: agentID, level } as never, { nameOf: () => name("agent", agentID) });
+    const runs: { text: string; color: string | null }[] = [];
+    let at = 0;
+    for (const m of formatted.matchAll(COLOR_TAG)) {
+      if (m.index! > at) runs.push({ text: plainText(formatted.slice(at, m.index)), color: null });
+      runs.push({ text: plainText(m[3]!), color: `#${m[2]}${m[1]}` });
+      at = m.index! + m[0].length;
+    }
+    if (at < formatted.length) runs.push({ text: plainText(formatted.slice(at)), color: null });
+    return runs;
   };
   $effect(() => {
     if (tab !== "agents" || !agentSections) return;
     const ids = [...agentSections.interest, ...agentSections.available, ...agentSections.unavailable];
     const divs = ids.map((id) => $agents?.agentRecords?.[id]?.divisionNameID ?? null).filter((n): n is number => !!n);
-    session.flow.requestWords(["UI/Agents/AgentNameAndLevel", "UI/Agency/LocationAndNumJumps", "UI/Agency/Location", "UI/Common/NumJumps", "UI/Chat/StartConversationAgent", ...new Set(divs.map((n) => `#${n}`))]);
+    session.flow.requestWords(["UI/Agents/AgentEntryNameAndLevel", "UI/Agency/LocationAndNumJumps", "UI/Agency/Location", "UI/Common/NumJumps", "UI/Chat/StartConversationAgent", ...new Set(divs.map((n) => `#${n}`))]);
     const systems = ids.map((id) => $agents?.agentRecords?.[id]?.solarSystemID ?? null).filter((n): n is number => !!n);
     session.flow.requestSystemSecurity(systems);
     session.flow.requestNames(systems.map((id) => ({ kind: "system" as NameKind, id })));
@@ -401,7 +412,7 @@
             <button class="lobby-row agent agent-entry" data-agent-row={agentID} ondblclick={() => talk(agentID)} onclick={() => talk(agentID)}>
               <span class="agent-pic"><OwnerPicture name={name("agent", agentID)} urls={pic ? [pic, agentPortraitFallback] : [agentPortraitFallback]} /></span>
               <span class="agent-text">
-                <span class="agent-name">{agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null)}</span>
+                <span class="agent-name">{#each agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null) as run, r (r)}<span style:color={run.color}>{run.text}</span>{/each}</span>
                 <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
                 {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
                 <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
@@ -531,17 +542,17 @@
   .office-logo :global(.corp-logo) { width: 64px; height: 64px; }
   .office-row .office-info img { display: block; width: 16px; height: 16px; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
-  .lobby-row.agent-entry { justify-content: flex-start; gap: 0; height: 40px; min-height: 40px; padding: 0; box-sizing: border-box; text-align: left; }
+  .lobby-row.agent-entry { justify-content: flex-start; gap: 0; height: 51px; min-height: 51px; padding: 0; box-sizing: border-box; text-align: left; }
   .lobby-row.agent-entry { position: relative; }
   .agent-entry .agent-chat { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background-color: rgba(255, 255, 255, 0.75);
     -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
   .agent-entry:hover .agent-chat { background-color: rgba(255, 255, 255, 0.9); }
   .agent-entry .agent-chat.unavailable { background-color: #ff454b; }
-  .agent-entry .agent-pic { flex: none; width: 50px; height: 40px; margin-left: 1px; overflow: hidden; }
-  .agent-entry .agent-pic :global(img) { width: 50px; height: 40px; object-fit: cover; }
+  .agent-entry .agent-pic { flex: none; width: 50px; height: 51px; margin-left: 1px; overflow: hidden; }
+  .agent-entry .agent-pic :global(img) { width: 50px; height: 51px; object-fit: cover; }
   .agent-entry .agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
   /* (each line 14 high at its own top - 0, 14, 28 - the text container clipping what passes the row: clipChildren) */
-  .agent-entry .agent-name, .agent-entry .agent-line { flex: none; font-size: 14px; line-height: 14px; height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
+  .agent-entry .agent-name, .agent-entry .agent-line { flex: none; font-size: 14px; line-height: 18px; height: 14px; overflow: visible; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
