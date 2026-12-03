@@ -162,6 +162,9 @@ const TABLES = Object.freeze({
   // evetypes.GetNameID: every installed type, including type0, has this field.
   typeNameIDs: Object.freeze({ loader: "typesLoader", resource: "res:/staticdata/types.fsdbinary", attribute: "typeNameID" }),
   typeFactions: Object.freeze({ loader: "typesLoader", resource: "res:/staticdata/types.fsdbinary", attribute: "factionID" }),
+  // each faction's flat logo (characterdata.factions get_faction_logo_flat: factions.fsdbinary's flatLogo, an eveicon), as
+  // ShipItemCard draws the hull's faction behind the card
+  factionFlatLogos: Object.freeze({ loader: "factionsLoader", resource: "res:/staticdata/factions.fsdbinary", attribute: "flatLogo" }),
   typeMetaGroups: Object.freeze({ loader: "typesLoader", resource: "res:/staticdata/types.fsdbinary", attribute: "metaGroupID" }),
   raceNameIDs: Object.freeze({ loader: "racesLoader", resource: "res:/staticdata/races.fsdbinary", attribute: "nameID" }),
   // The bloodlines (characterdata/bloodlines.py): each one's name and description messages, its race and its

@@ -3866,6 +3866,8 @@ export interface AppFlow {
   allTrainingSlotsUsed(): Promise<boolean | null>;
   /** ShipItemCard's traits: each ship type's info bubble elements (cfg.infoBubbleTypeElements) as their icons' eveicon names, in order. */
   shipTraitIcons(typeIDs: readonly number[]): Promise<Readonly<Record<number, readonly string[]>>>;
+  /** ShipItemCard's faction logo: each type's faction's flat logo (an eveicon name in faction_logos), or null. */
+  typeFactionLogos(typeIDs: readonly number[]): Promise<Readonly<Record<number, string | null>>>;
   capturePortraits(characterIDs: readonly number[], received: (characterID: number, image: { readonly base64: string; readonly contentType: string }) => void, progress: (done: number, total: number) => void): Promise<void>;
   readCharacterPreviewAppearance(characterID: number): Promise<api.CharacterPreviewAppearance | null>;
   /** Player corporations' logos (eveIcon.CorpIcon's logoData) as read, by the corporation; null for one with none. */
@@ -11724,6 +11726,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let pythonEffectAttributesRead = false;
   const bubbleElementsKept = new Map<number, readonly number[] | null>();
   const traitIconsKept = new Map<number, readonly string[]>();
+  const factionLogosKept = new Map<number, string | null>();
   const groupTypesKept = new Map<number, readonly number[]>();
   const requiredSkillsKept: Record<number, readonly (readonly [number, number])[]> = {};
   const requiredSkillsAsked = new Set<number>();
@@ -44446,6 +44449,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corpLogoLibrary: readonlySignal(corpLogoLibrarySignal),
     imageServer: readonlySignal(imageServerSignal),
     loadImageServer,
+    typeFactionLogos: async (typeIDs) => {
+      const wanted = [...new Set(typeIDs)].filter((id) => !factionLogosKept.has(id));
+      for (let at = 0; at < wanted.length; at += 50) {
+        const answer = await api.getTypeFactionLogos(wanted.slice(at, at + 50), callOptions);
+        if (!answer.available) continue;
+        for (const id of wanted.slice(at, at + 50)) factionLogosKept.set(id, answer.types[id] ?? null);
+      }
+      return Object.fromEntries(typeIDs.map((id) => [id, factionLogosKept.get(id) ?? null]));
+    },
     shipTraitIcons: async (typeIDs) => {
       const wanted = [...new Set(typeIDs)].filter((id) => !traitIconsKept.has(id));
       for (let at = 0; at < wanted.length; at += 50) {

@@ -16943,6 +16943,27 @@ app.get("/api/client-data/charge-group-modules/:groupID", requireAuth, async (re
   }
 });
 
+// Each asked type's faction's flat logo (get_faction_logo_flat(evetypes.GetFactionID(typeID)): the types table's factionID,
+// the factions table's flatLogo - an eveicon name), up to 50 types; null for a type with none. ShipItemCard draws it.
+app.get("/api/client-data/type-faction-logos", requireAuth, async (req, res, next) => {
+  try {
+    const asked = [];
+    for (const part of String((req.query && req.query.typeIDs) || "").split(",")) {
+      const typeID = Number(part);
+      if (Number.isSafeInteger(typeID) && typeID > 0 && !asked.includes(typeID)) asked.push(typeID);
+    }
+    const [factions, logos] = await Promise.all([clientBuiltData.table("typeFactions"), clientBuiltData.table("factionFlatLogos")]);
+    const types = {};
+    for (const typeID of asked.slice(0, 50)) {
+      const factionID = factions ? factions[String(typeID)] : null;
+      const logo = factionID && logos ? logos[String(factionID)] : null;
+      types[typeID] = typeof logo === "string" && /^[a-z0-9_]+$/.test(logo) ? logo : null;
+    }
+    res.json({ ok: true, available: Boolean(factions && logos), types });
+  } catch (error) {
+    next(error);
+  }
+});
 app.get("/api/client-data/info-bubble-elements", requireAuth, async (req, res, next) => {
   try {
     const asked = [];

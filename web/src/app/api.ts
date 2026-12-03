@@ -4279,6 +4279,17 @@ export async function getInfoBubbleElements(
   return { available: data.available === true, types, icons };
 }
 
+export async function getTypeFactionLogos(
+  typeIDs: readonly number[],
+  options: ApiOptions = {},
+): Promise<{ readonly available: boolean; readonly types: Readonly<Record<number, string | null>> }> {
+  const data = await getJson(`/api/client-data/type-faction-logos?typeIDs=${typeIDs.join(",")}`, options);
+  const types: Record<number, string | null> = {};
+  const record = typeof data.types === "object" && data.types !== null && !Array.isArray(data.types) ? (data.types as Record<string, JsonValue>) : {};
+  for (const [key, value] of Object.entries(record)) if (Number(key) > 0) types[Number(key)] = typeof value === "string" ? value : null;
+  return { available: data.available === true, types };
+}
+
 export async function getFighterAbilities(
   typeIDs: readonly number[],
   options: ApiOptions = {},
