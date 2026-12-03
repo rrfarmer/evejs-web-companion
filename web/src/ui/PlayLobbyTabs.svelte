@@ -289,6 +289,26 @@
     void session.flow.lobbyAgentSections(id).then((read) => { if (stationID === id) agentSections = read; }).catch(() => {});
   });
   const agentPortraitFallback = clientTexture(portraitDefaultPath(64));
+  // AgentEntry.UpdateMissionStateText: the journal's active mission with the agent (journal.GetActiveMissionForAgent), its
+  // GetMissionStateTextColored - agentConst.MISSIONSTATELABELS (allocated and offered: StateOffered, accepted: StateAccepted,
+  // failed: StateFailed) in COLOR_OFFERED #e19722 or COLOR_ACCEPTED #6f9e39 (GetMissionStateText's expired branches compare the
+  // expiry itself with nought: never taken) - read for the agents tab once
+  const MISSION_STATE_WORDS = ["UI/Journal/JournalWindow/Agents/StateOffered", "UI/Journal/JournalWindow/Agents/StateAccepted", "UI/Journal/JournalWindow/Agents/StateFailed"];
+  let lobbyJournalAsked = false;
+  $effect(() => {
+    if (tab !== "agents") return;
+    session.flow.requestWords(MISSION_STATE_WORDS);
+    if (!lobbyJournalAsked && $agents?.journal == null) { lobbyJournalAsked = true; void session.flow.loadJournal().catch(() => {}); }
+  });
+  function missionStateOf(agentID: number): { readonly text: string; readonly color: string } | null {
+    const journal = $agents?.journal;
+    const mission = [...(journal?.active ?? []), ...(journal?.offered ?? [])].find((m) => m.agentID === agentID) ?? null;
+    const state = mission?.missionState ?? null;
+    if (state === 0 || state === 1) return { text: plainText(word(MISSION_STATE_WORDS[0]!)) || "Offered", color: "#e19722" };
+    if (state === 2) return { text: plainText(word(MISSION_STATE_WORDS[1]!)) || "Accepted", color: "#6f9e39" };
+    if (state === 3) return { text: plainText(word(MISSION_STATE_WORDS[2]!)) || "Failed", color: "#6f9e39" };
+    return null;
+  }
   /** eveformat solar_system_with_security_and_jumps: UI/Agency/LocationAndNumJumps (UI/Common/NumJumps) where the jumps are known, else UI/Agency/Location. */
   function agentLocationText(solarSystemID: number | null): string {
     if (!solarSystemID) return "";
@@ -416,6 +436,8 @@
                 <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
                 {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
                 <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
+                <!-- the missionLabel: TOPRIGHT in the text container (6 in from the row's right, 4 down) -->
+                {#if missionStateOf(agentID)}{@const ms = missionStateOf(agentID)!}<span class="agent-mission" data-agent-mission style:color={ms.color}>{ms.text}</span>{/if}
               </span>
               <!-- AgentConversationIcon: a 24 ButtonIcon (eveicon.chat_bubble) at the row's bottom right, DANGER_RED where the agent is
                    not available to the pilot; its hint UI/Chat/StartConversationAgent; a click opens the conversation -->
@@ -553,7 +575,8 @@
   .agent-entry .agent-chat.unavailable { background-color: #ff454b; }
   .agent-entry .agent-pic { flex: none; width: 50px; height: 51px; margin-left: 1px; overflow: hidden; }
   .agent-entry .agent-pic :global(img) { width: 50px; height: 51px; object-fit: cover; }
-  .agent-entry .agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
+  .agent-entry .agent-text { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
+  .agent-entry .agent-mission { position: absolute; top: 4px; right: 6px; font-size: 14px; line-height: 18px; height: 14px; white-space: nowrap; }
   /* (each line 14 high at its own top - 0, 14, 28 - the text container clipping what passes the row: clipChildren) */
   .agent-entry .agent-name, .agent-entry .agent-line { flex: none; font-size: 14px; line-height: 18px; height: 14px; overflow: visible; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
