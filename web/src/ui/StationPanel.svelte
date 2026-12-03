@@ -422,6 +422,8 @@
     let observer: MutationObserver | null = null;
     const arrange = () => {
       if (!on) return;
+      // moving the focused entry drops its focus (and with it the panel's Escape): give it back after
+      const focused = node.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
       observer?.disconnect();
       for (const sep of node.querySelectorAll(":scope > .stn-menu-sep-auto")) sep.remove();
       const items = [...node.querySelectorAll<HTMLElement>(":scope > .stn-menu-item")];
@@ -437,6 +439,7 @@
         group = item.dataset.menuGroup;
         node.append(item);
       }
+      focused?.focus();
       observer?.observe(node, { childList: true });
     };
     observer = new MutationObserver(arrange);
@@ -2814,7 +2817,7 @@
       {#if menu.ship}
         {@const ship = menu.row}
         {@const active = ship.itemID === $inventory.activeShipID}
-        <button type="button" class="stn-menu-item"  data-menu-group="20" data-menu-order="20" onclick={() => contextAction(showShipInfo)}>Show Info</button>
+        <button type="button" class="stn-menu-item"  data-menu-group="20" data-menu-order="20" data-menu-icon="info" onclick={() => contextAction(showShipInfo)}>Show Info</button>
         {#if !ship.singleton && !isModularShipGroup(ship.groupID)}
           <button type="button" class="stn-menu-item" disabled={busy}
              data-menu-group="70" data-menu-order="69" onclick={() => contextAction(row => void run(() => flow.assembleShip(row.itemID, false)))}>Assemble Ship</button>
@@ -2825,7 +2828,7 @@
         {/if}
         {#if ship.singleton && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
-             data-menu-group="40" data-menu-order="41" onclick={() => contextAction(openInBays)}>{plainText($words.templates["UI/Commands/OpenCargoHold"] ?? "") || "Open Cargohold"}</button>
+             data-menu-group="40" data-menu-order="41" data-menu-icon="inventory" onclick={() => contextAction(openInBays)}>{plainText($words.templates["UI/Commands/OpenCargoHold"] ?? "") || "Open Cargohold"}</button>
         {/if}
         {#if active && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
@@ -2844,7 +2847,7 @@
           {@const reprocessIDs = reprocessingSelection(menu.row, menu.place)}
           {@const place = menu.place}
           <button type="button" class="stn-menu-item"
-            onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
+            data-menu-icon="info" onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
           {#if place.kind === "corp" && !menu.row.singleton && menu.row.quantity > 1 &&
             menu.row.ownerID === $station.online?.corporationID &&
             (!isPicked(menu.row, place) || selection.length === 1) &&
@@ -2927,7 +2930,7 @@
           }}>{repackageLabel}</button>
       {/if}
       {#if menu.marketDetails}
-        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="50" onclick={() => contextAction(row => showMarketDetails(row.typeID))}>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="50" data-menu-icon="market" onclick={() => contextAction(row => showMarketDetails(row.typeID))}>
           {plainText($words.templates[MARKET_DETAILS_LABEL] ?? "") || "View Market Details"}
         </button>
       {/if}
@@ -3151,7 +3154,20 @@
   .lobby-hangars .stn-picker { display: none; }
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
-  .stn-menu-sep-auto { height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
+  /* made by clientMenuOrder, so outside the component's scoping */
+  :global(.stn-menu-sep-auto) { flex: none; height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
+  /* the lobby's ContextMenu as the client's: no header, 8 in on its MenuUnderlay (a 1 px white 0.1 frame over the blurred scene,
+     (0.024, 0.039, 0.047)); MenuEntryView rows 22 high, the TextBody 14 px white 0.75 28 in, the icon 16 at 4, 3 (a group icon -
+     Show Info's info on its circle in THEME_ACCENT 0.75 - or the entry's eveicon at 0.75); the Lines white 0.1, 6 above and below */
+  .lobby-hangars .stn-menu { padding: 8px; min-width: 196px; background: rgb(6, 10, 12); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: none; }
+  .lobby-hangars .stn-menu-head { display: none; }
+  .lobby-hangars .stn-menu-item { position: relative; flex: none; box-sizing: border-box; min-height: 0; height: 22px; padding: 2px 8px 2px 28px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
+  .lobby-hangars .stn-menu :global(.stn-menu-sep-auto) { margin: 6px 0; }
+  .lobby-hangars .stn-menu-item[data-menu-icon]::before { content: ""; position: absolute; left: 4px; top: 3px; width: 16px; height: 16px; opacity: 0.75; background: center / 16px 16px no-repeat; }
+  .lobby-hangars .stn-menu-item[data-menu-icon="inventory"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/inventory_16px.png); }
+  .lobby-hangars .stn-menu-item[data-menu-icon="market"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/market_details_16px.png); }
+  .lobby-hangars .stn-menu-item[data-menu-icon="info"]::before { opacity: 1; background: url(/client-res/ui/texture/classes/menu/icons/info.png) center / 16px 16px no-repeat,
+    color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 75%, transparent); -webkit-mask: url(/client-res/ui/texture/classes/menu/icons/circlebg.png) center / 16px 16px no-repeat; }
   .lobby-sort-by::after { content: "\25B8"; float: right; opacity: 0.5; }
   .lobby-sort-option { padding-left: 24px; }
   .lobby-sort-option.on { color: var(--theme-accent, rgb(88, 167, 191)); }
