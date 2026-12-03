@@ -49,6 +49,7 @@ export function createCorporationWealth(deps: {
 }) {
   const now = deps.now ?? Date.now;
   const kept = new Map<number, { readonly balance: number; readonly at: number }>();
+  const reading = new Map<number, { readonly corporationID: number; readonly work: Promise<number> }>();
   let generation = 0;
 
   async function fresh(scope: CorporationWealthScope, key: number | null): Promise<number> {
@@ -65,21 +66,34 @@ export function createCorporationWealth(deps: {
     }
   }
 
-  async function cached(scope: CorporationWealthScope, key: number): Promise<number> {
+  function cached(scope: CorporationWealthScope, key: number): Promise<number> {
     scope.current();
+    const pending = reading.get(key);
+    if (pending?.corporationID === scope.corporationID) return pending.work;
     const held = kept.get(key);
     // Original compiled method uses > MIN, not >=, and timestamps after the read.
-    if (held !== undefined && now() - held.at <= KEPT_MS) return held.balance;
-    const readingGeneration = generation, balance = await fresh(scope, key);
-    scope.current();
-    if (generation === readingGeneration) kept.set(key, { balance, at: now() });
-    return balance;
+    if (held !== undefined && now() - held.at <= KEPT_MS) return Promise.resolve(held.balance);
+    const readingGeneration = generation;
+    const work = fresh(scope, key).then(balance => {
+      scope.current();
+      if (generation === readingGeneration && reading.get(key)?.work === work)
+        kept.set(key, { balance, at: now() });
+      return balance;
+    });
+    reading.set(key, { corporationID: scope.corporationID, work });
+    const clear = () => { if (reading.get(key)?.work === work) reading.delete(key); };
+    void work.then(clear, clear);
+    return work;
   }
 
   return {
     /** Fresh None/explicit-key read, independent of the one-minute notice cache. */
     fresh(key: number | null = null): Promise<number> { return fresh(deps.capture(), key); },
-    cached(key: number): Promise<number> { return cached(deps.capture(), key); },
+    async cached(key: number): Promise<number> {
+      const scope = deps.capture(), balance = await cached(scope, key);
+      scope.current();
+      return balance;
+    },
     async accountChanged(accountName: unknown, ownerID: unknown, value: JsonValue, whose: {
       readonly corporationID: number | null;
       readonly corpRole: string | null | undefined;
@@ -90,12 +104,15 @@ export function createCorporationWealth(deps: {
       if (index < 0 || !canReceiveCorporationWealth(whose.corpRole, 1000 + index)) return;
       const scope = deps.capture(), eventGeneration = generation, key = 1000 + index;
       if (scope.corporationID !== whose.corporationID) return;
-      const balance = balanceNumber(value), previous = await cached(scope, key);
+      const balance = balanceNumber(value), baseline = await cached(scope, key);
       scope.current();
       if (eventGeneration !== generation) return;
+      // Notices sharing the read resume in arrival order. Each uses the last
+      // applied notice, with the native reply supplying the initial balance.
+      const previous = kept.get(key)?.balance ?? baseline;
       kept.set(key, { balance, at: now() });
       deps.changed({ corporationID: scope.corporationID, balance, accountKey: key, difference: balance - previous });
     },
-    forget(): void { generation++; kept.clear(); },
+    forget(): void { generation++; kept.clear(); reading.clear(); },
   };
 }
