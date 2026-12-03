@@ -197,6 +197,8 @@ export type FeedEvent =
       readonly activeShipID: number | null;
       readonly hangar: InventoryContainerState;
       readonly cargo: InventoryContainerState;
+      /** Docked in a structure: its Deliveries hangar; null in a station. */
+      readonly deliveries?: InventoryContainerState | null;
     }
   // A mutation (move/stack/board) failed; null clears the error after success.
   | { readonly type: "inventory/action-error"; readonly message: string | null; readonly said?: boolean }

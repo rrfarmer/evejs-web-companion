@@ -2638,6 +2638,8 @@ app.post("/api/bridge/release", requireAuth, async (req, res, next) => {
 
 const ITEM_FLAG_HANGAR = 4;
 const ITEM_FLAG_CARGO_HOLD = 5;
+/** inventorycommon.const flagDeliveries: a structure's Deliveries hangar. */
+const ITEM_FLAG_DELIVERIES = 173;
 /** dogma's `capacity`: a ship's cargo hold, as godma has it. */
 const ATTRIBUTE_CAPACITY = 38;
 // A placeholder groupStation bind tuple for ship.MachoBindObject; EveJS's ship
@@ -3123,9 +3125,12 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
       ]);
     }
 
+    // docked in a structure, its Deliveries hangar too (invControllers.StructureDeliveriesHangar: the structure's own
+    // inventory at flagDeliveries 173, listed as the client lists it; no capacity, invControllers.py 1825 to 1845)
+    const [deliveriesList] = held.structureID ? await Promise.allSettled([listOf(hangarSpec, ITEM_FLAG_DELIVERIES)]) : [null];
     // A lost live session can't be recovered by any read; surface it so the
     // page returns to character select.
-    for (const settled of [hangarList, hangarCap, cargoList, cargoCap]) {
+    for (const settled of [hangarList, hangarCap, cargoList, cargoCap, ...(deliveriesList ? [deliveriesList] : [])]) {
       if (settled.status === "rejected" && settled.reason && settled.reason.code === "SESSION_NOT_FOUND") {
         next(settled.reason);
         return;
@@ -3155,6 +3160,7 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
         capacity: settledValue(cargoCap),
         error: settledCode(cargoList) || settledCode(cargoCap),
       },
+      ...(deliveriesList ? { deliveries: { list: settledValue(deliveriesList), capacity: null, error: settledCode(deliveriesList) } } : {}),
       // Per-type VOLUME (m³) for every type in the hangar/cargo, from static
       // reference data — the SAME read the assets route does, no bridge call and
       // no new allowlist pair — and a packaged stack's own, the client's
@@ -3164,6 +3170,7 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
       volumes: {
         ...readTypeVolumes(settledValue(hangarList), packagedForVolumes),
         ...readTypeVolumes(settledValue(cargoList), packagedForVolumes),
+        ...(deliveriesList ? readTypeVolumes(settledValue(deliveriesList), packagedForVolumes) : {}),
       },
       reprocessableTypeIDs: [...new Set(
         [settledValue(hangarList), settledValue(cargoList)].flatMap(decodeInventoryRows)

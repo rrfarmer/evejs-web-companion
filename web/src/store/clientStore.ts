@@ -1321,6 +1321,7 @@ export function createClientStore(): ClientStore {
           activeShipID: event.activeShipID,
           hangar: event.hangar,
           cargo: event.cargo,
+          deliveries: event.deliveries ?? null,
           loaded: true,
           selection: previous.selection.filter((itemID) => visible.has(itemID)),
           /**

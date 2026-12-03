@@ -628,6 +628,8 @@ export interface RawInventoryPanel {
   readonly activeShipID: number | null;
   readonly hangar: RawContainer;
   readonly cargo: RawContainer & { readonly shipID: number | null };
+  /** Docked in a structure: its Deliveries hangar (flagDeliveries); absent in a station. */
+  readonly deliveries: RawContainer | null;
   /** Per-type m³ from static data (typeID → volume); a type it does not know is absent. */
   readonly volumes: Readonly<Record<string, number>>;
   readonly reprocessableTypeIDs: readonly number[];
@@ -671,6 +673,7 @@ export async function loadInventory(
     activeShipID: asNumberOrNull(data.activeShipID),
     hangar: readRawContainer(data.hangar),
     cargo: { ...readRawContainer(data.cargo), shipID: asNumberOrNull(cargo.shipID) },
+    deliveries: data.deliveries && typeof data.deliveries === "object" ? readRawContainer(data.deliveries) : null,
     volumes,
     reprocessableTypeIDs: Array.isArray(data.reprocessableTypeIDs)
       ? data.reprocessableTypeIDs.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))

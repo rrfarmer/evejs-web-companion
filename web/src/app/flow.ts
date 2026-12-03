@@ -9943,6 +9943,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       activeShipID: panel.activeShipID,
       hangar: decodeContainer(panel.hangar.list, panel.hangar.capacity, panel.hangar.error, panel.volumes, reprocessableTypes),
       cargo: decodeContainer(panel.cargo.list, panel.cargo.capacity, panel.cargo.error, panel.volumes, reprocessableTypes),
+      deliveries: panel.deliveries ? decodeContainer(panel.deliveries.list, panel.deliveries.capacity, panel.deliveries.error, panel.volumes, reprocessableTypes) : null,
     });
     await loadSafetyDeliveries();
     if (cacheGeneration === safetyCacheGeneration) rememberSafetyParents([...store.inventory.get().hangar.rows, ...store.inventory.get().cargo.rows]);

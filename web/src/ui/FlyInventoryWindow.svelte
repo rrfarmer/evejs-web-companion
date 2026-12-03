@@ -96,6 +96,8 @@
   // svelte-ignore state_referenced_locally
   const space = store.space;
   // svelte-ignore state_referenced_locally
+  const stationState = store.station;
+  // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -137,7 +139,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -217,6 +219,10 @@
       if (ship) out.push({ key: "cargo", label: "", items: map(inv.cargo.rows), capacity: inv.cargo.capacity?.capacity ?? null, used: inv.cargo.capacity?.used ?? null });
       out.push({ key: "itemHangar", label: word("UI/Inventory/ItemHangar", "Item hangar"), items: map(hangar.filter((r) => r.categoryID !== 6)), capacity: null, used: null });
       out.push({ key: "shipHangar", label: word("UI/Inventory/ShipHangar", "Ship hangar"), items: map(hangar.filter((r) => r.categoryID === 6 && r.itemID !== inv.activeShipID)), capacity: null, used: null });
+      // inventorysvc.GetInvLocationTreeData in a structure: after the item hangar a TreeDataItemHangar of
+      // STRUCTURE_DELIVERIES_HANGAR (StructureDeliveriesHangar: DeliveriesHangar, personalDeliveries.png) - IsItemHere: the
+      // pilot's own (ownerID == session.charid)
+      if (inv.structureID && inv.deliveries) out.push({ key: "deliveries", label: word("UI/Inventory/DeliveriesHangar", "Deliveries"), items: map(inv.deliveries.rows.filter((r) => r.ownerID === undefined || r.ownerID === $stationState.online?.characterID)), capacity: null, used: null });
       // TreeDataStationCorp (an office here: GetCorpOfficeAtLocation): a StationCorpHangar per division, named by GetDivisionNames
       // TreeDataShip of a hangar ship (invCtrl.ShipCargo(itemID)): the ship read by openShipBays (store.inventory.openShip) -
       // its cargo as hship:<id>, its other bays as hship:<id>:<bay>
@@ -249,7 +255,7 @@
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
-  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
   /** The hangar ship whose entry is expanded (its bays read by openShipBays: one ship at a time, store.inventory.openShip). */
   let hangarShipOpen = $state<number | null>(null);
@@ -268,7 +274,7 @@
   }
   // (an unkeyed each: a keyed one kept the Ship hangar bay it was first drawn with - no ships while the cold inventory read
   // came in, h9469)
-  const stationRoots = $derived(["shipHangar", "itemHangar"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
+  const stationRoots = $derived(["shipHangar", "itemHangar", "deliveries"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
   /** TreeDataShipHangar.GetChildren: the singleton ships (not the active one), SortData - by the label lowercased. */
   const hangarShips = (items: Bay["items"]) => (items ?? []).filter((x) => x.singleton).map((x) => ({ ...x, key: hangarShipLabel(x.itemID, x.typeID).toLowerCase() }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -916,7 +922,7 @@
       // (no line between: the drawn client menu runs Select All, Invert Selection, Sort By, Stack All straight on, g335)
       out.push({ label: word("UI/Common/SortBy", "Sort By"), icon: "res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png", sub });
     }
-    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:"))) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
+    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:") || current === "deliveries")) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
     return out;
   }
   /** _get_view_mode_menu: each mode with its icon. */
@@ -999,7 +1005,7 @@
     const d = dragging;
     dragging = null;
     if (!d || d.from === key) return;
-    if (key.startsWith("hship:") || d.from.startsWith("hship:")) return;
+    if (key.startsWith("hship:") || d.from.startsWith("hship:") || key === "deliveries" || d.from === "deliveries") return;
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1085,7 +1091,7 @@
             {#if b.key === "shipHangar" && hangarShips(b.items).length > 0}
               <button type="button" class="exp" data-own-sound class:open={shipsOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); shipsOpen = !shipsOpen; void playUiEvent(shipsOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
             {:else}<span class="exp-space"></span>{/if}
-            <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
+            <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : b.key === "deliveries" ? "res:/ui/Texture/WindowIcons/personalDeliveries.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
             <span class="tlabel">{b.label}</span>
           </div>
           {#if b.key === "shipHangar" && shipsOpen}

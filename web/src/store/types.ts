@@ -205,6 +205,8 @@ export interface InventoryState {
   readonly activeShipID: number | null;
   readonly hangar: InventoryContainerState;
   readonly cargo: InventoryContainerState;
+  /** Docked in a structure: its Deliveries hangar (StructureDeliveriesHangar, flagDeliveries); null in a station. */
+  readonly deliveries?: InventoryContainerState | null;
   /** True once a panel load has populated the slice. */
   readonly loaded: boolean;
   /** Non-null when the last mutation (move/stack/board) failed. */
