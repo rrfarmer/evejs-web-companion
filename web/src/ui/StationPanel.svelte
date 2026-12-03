@@ -339,7 +339,21 @@
       if (saved === "icons" || saved === "list") displayMode = saved;
     } catch {}
   }
-  const groupDisplay = $derived(!lobbyHangars && isDocked ? displayMode : "details");
+  // the lobby's InvContViewBtns (Cards, Icons, Details, List): its own kept mode for the item hangar; the page has no card view and its
+  // ships table one layout, so Cards is off and the ships view stays in details
+  const lobbyDisplayKey = "evejs.ui.inventory.lobbyView";
+  let lobbyDisplay = $state<"icons" | "details" | "list">("details");
+  if (typeof localStorage !== "undefined") {
+    try {
+      const saved = localStorage.getItem(lobbyDisplayKey);
+      if (saved === "icons" || saved === "list") lobbyDisplay = saved;
+    } catch {}
+  }
+  const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? "details" : lobbyDisplay) : displayMode) : "details");
+  function setLobbyDisplay(mode: "icons" | "details" | "list"): void {
+    lobbyDisplay = mode;
+    try { localStorage.setItem(lobbyDisplayKey, mode); } catch {}
+  }
   $effect(() => {
     if (!lobbyHangars && isDocked) {
       try { localStorage.setItem(displayKey, displayMode); } catch {}
@@ -2134,6 +2148,17 @@
         <option value="list">List</option>
       </select>
     {/if}
+    {#if lobbyHangars}
+      <div class="lobby-view-btns" role="group" aria-label="Change Inventory View">
+        {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]] as [mode, label, icon] (mode)}
+          {@const on = mode === (view === "ships" ? "details" : lobbyDisplay)}
+          <button type="button" class="lobby-view-btn" class:on title={label} aria-label={label} aria-pressed={on}
+            disabled={mode === "cards" || (view === "ships" && mode !== "details")}
+            onclick={() => { if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
+            <img alt="" src={`/client-res/ui/texture/eveicon/system_icons/${icon}_16px.png`} width="16" height="16" /></button>
+        {/each}
+      </div>
+    {/if}
     {#if view !== "plexVault"}<label class="stn-filter">
       <span class="stn-filter-glyph" aria-hidden="true">⌕</span>
       <input type="search" placeholder="Filter…" aria-label="Filter this location by name" bind:value={query} />
@@ -2779,6 +2804,14 @@
   .lobby-hangars .stn-tab:hover { color: rgba(255, 255, 255, 0.9); background: none; transition: color 0.1s; }
   .lobby-hangars .stn-tab.on { color: rgba(255, 255, 255, 0.9); background: none; box-shadow: inset 0 -1px 0 rgb(176, 176, 176); }
   .lobby-hangars .stn-filter { grid-row: 2; grid-column: 1 / -1; justify-self: end; box-sizing: border-box; width: 100px; height: 24px; min-width: 0; padding: 0 4px; }
+  /* InvContViewBtns: four ButtonIcons 24 x 24 side by side, their icons 16 in white 0.75 (natively at 18 / 42 / 66 / 90, 454) */
+  .lobby-view-btns { grid-row: 2; grid-column: 1; display: flex; }
+  .lobby-view-btn { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+  .lobby-view-btn img { opacity: 0.75; }
+  .lobby-view-btn:hover:enabled { background: rgba(255, 255, 255, 0.08); }
+  .lobby-view-btn:hover:enabled img, .lobby-view-btn.on img { opacity: 1; }
+  .lobby-view-btn:disabled { cursor: default; }
+  .lobby-view-btn:disabled:not(.on) img { opacity: 0.3; }
   /* the lobby's inventory has no saved-filter section (the inventory window's tree has them) */
   .lobby-hangars :global(.inventory-filters) { display: none; }
   .lobby-hangars .stn-picker { display: none; }
