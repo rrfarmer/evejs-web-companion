@@ -567,6 +567,20 @@
   const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar",
     "UI/Compare/CompareButton", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/ItemActions/ViewContents", "UI/Insurance/InsuranceWindow/Commands/Insure"];
   let panelEl = $state<HTMLElement | null>(null);
+  // whether the content scrolls (the lobby's Hangars lists narrow their rows 16 then, as the client's clipper beside its Scrollbar)
+  let contentEl = $state<HTMLDivElement | null>(null);
+  let contentScrolls = $state(false);
+  $effect(() => {
+    const el = contentEl;
+    if (!el) return;
+    const check = () => { contentScrolls = el.scrollHeight > el.clientHeight + 0.5; };
+    const resized = new ResizeObserver(check);
+    resized.observe(el);
+    const changed = new MutationObserver(check);
+    changed.observe(el, { childList: true, subtree: true });
+    check();
+    return () => { resized.disconnect(); changed.disconnect(); };
+  });
   // on the play page every menu is the client's ContextMenu: its entries in menuUtil.menuHierarchy group order (clientMenuOrder)
   const inPlayPage = $derived(!!panelEl?.closest(".fly-windows"));
 
@@ -2377,7 +2391,7 @@
   {/if}
 
   <!-- ============================================================= content -->
-  <div class="stn-content" onscroll={() => (menu = null)}>
+  <div class="stn-content" class:scrolls={contentScrolls} bind:this={contentEl} onscroll={() => (menu = null)}>
     {#if view === "plexVault"}
       <section class="stn-view" id="{panelID}-view-plexVault" role="tabpanel" aria-labelledby="{panelID}-tab-plexVault"
         ondragover={overPlexVault} ondrop={dropInPlexVault}>
@@ -3209,9 +3223,9 @@
   .lobby-hangars :global(.inventory-filters) { display: none; }
   .lobby-hangars .stn-picker { display: none; }
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
-  /* the Hangars Ships list's scroll as natively (docked-lobby-scroll-rows.py, 14667: the scroll 10..262 of the 280 wide window,
-     its clipper 18..246 - 228 wide -, its 8 wide Scrollbar at 254): the rows 228 wide, 8 clear of the bar in the window */
-  .lobby-hangars :global(.stn-content) { padding-right: 8px; scrollbar-gutter: stable; }
+  /* the Hangars lists' scroll as natively (docked-lobby-scroll-rows.py 14667, docked-lobby-items-scroll.py 14670): not scrolling
+     the clipper 18..262, the rows 244 wide, no bar; scrolling the clipper 18..246 - 228 wide -, 8 clear, the 8 wide Scrollbar at 254 */
+  .lobby-hangars .stn-content.scrolls { padding-right: 8px; }
   /* (each 228 wide Row holds a 235 wide ShipItemCard, cut at the clipper's right edge) */
   .lobby-hangars .lobby-ship-cards { overflow-x: clip; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
