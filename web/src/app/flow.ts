@@ -1579,6 +1579,8 @@ export interface PersonalAssetSelection {
   readonly itemID: number;
   readonly typeID: number;
   readonly stationID: number;
+  /** The type's category where the opener knows it: ContainerContentWindow.LoadContent captions a ship's contents from it at once. */
+  readonly categoryID?: number | null;
 }
 
 type DroppedSkinLicense = Pick<InventoryItemRow, "itemID" | "typeID"> & { readonly stationID?: number };
@@ -13283,7 +13285,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (pilotID == null) return;
     const current = callOptions.captureRequestGuard!();
     const n = ++dialogsSaidCount;
-    const view: AssetContainerContents = { ...item, pilotID, n, isShip: false, rows: null, error: null };
+    const view: AssetContainerContents = { ...item, pilotID, n, isShip: item.categoryID === 6, rows: null, error: null };
     assetContainerContentsSignal.set(view);
     const pending = (): boolean => {
       current();

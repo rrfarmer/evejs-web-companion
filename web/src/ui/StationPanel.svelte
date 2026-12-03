@@ -2863,7 +2863,7 @@
              (CONTAINERS): invItemFunctions.GetContainerContents, the ContainerContentWindow (the page's ContainerContents) -->
         {#if ship.singleton && ship.groupID !== 29 && ship.flagID === 4 && ship.ownerID === $station?.online?.characterID}
           <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="40" data-menu-order="40"
-            onclick={() => contextAction((row) => void run(() => flow.openAssetContainerContents(assetSelection(row))))}>{plainText($words.templates["UI/Inventory/ItemActions/ViewContents"] ?? "") || "View Contents"}</button>
+            onclick={() => contextAction((row) => void run(() => flow.openAssetContainerContents({ ...assetSelection(row), categoryID: row.categoryID })))}>{plainText($words.templates["UI/Inventory/ItemActions/ViewContents"] ?? "") || "View Contents"}</button>
         {/if}
         <!-- OfferInsureItem: a singleton ship, docked where it is, the station's insurance service, the pilot's own, insurable (not a
              capsule) - Insure: InsuranceSvc.Insure (InsAskAcceptTerms, then the terms), here the insurance window asked for it -->
