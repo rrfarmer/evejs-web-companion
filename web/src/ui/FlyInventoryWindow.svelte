@@ -48,7 +48,7 @@
   import { tempInvLocations, treeShownContainer, removeTempInvLocation } from "./invTemp.ts";
   import { fmtDist, surfaceDistanceMeters } from "../space/overview.ts";
   import { bracketIcon } from "../play/brackets.ts";
-  import { resolvedName, type NameRef } from "../store/names.ts";
+  import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -83,7 +83,9 @@
    */
   // bayMode: a ship bay in an inventory window of its own (TreeDataInv.OpenNewWindow on a bay: the window captioned with
   // the bay's name, its tree collapsed), the bay's key
-  let { store, flow, containerMode = false, bayMode = null }: { store: ClientStore; flow: AppFlow; containerMode?: boolean; bayMode?: string | null } = $props();
+  // docked: the Neocom's Inventory in a station (InventoryPrimary: the tree's active ship with its cargo, the Item hangar and
+  // the Ship hangar - TreeDataStationItems / TreeDataStationShips - from the station inventory read, store.inventory)
+  let { store, flow, containerMode = false, bayMode = null, docked = false }: { store: ClientStore; flow: AppFlow; containerMode?: boolean; bayMode?: string | null; docked?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   const inventoryState = store.inventory;
   // svelte-ignore state_referenced_locally
@@ -134,7 +136,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -149,11 +151,21 @@
   };
 
   onMount(() => {
+    if (docked) { void flow.loadInventory().catch(() => {}); return; }
     void flow.loadMiningHolds().catch(() => {});
     if (!$drones.loaded) void flow.loadDrones().catch(() => {});
   });
 
-  const ship = $derived($space.snapshot?.ship ?? null);
+  // docked, the active ship is the hangar's row of the inventory's activeShipID (its own name where it has one)
+  const dockedShip = $derived.by(() => {
+    if (!docked) return null;
+    const id = $inventoryState.activeShipID;
+    const row = id ? $inventoryState.hangar.rows.find((r) => r.itemID === id) : null;
+    if (!id || !row) return null;
+    const own = $names.resolved[nameKey("evelocation", id)];
+    return { itemID: id, typeID: row.typeID, name: typeof own === "string" && own !== "" ? own : null };
+  });
+  const ship = $derived(docked ? dockedShip : ($space.snapshot?.ship ?? null));
   // TreeViewEntryAccessConfig (the fleet hangar's and the ship maintenance bay's tree entries): fleet and corp access toggles
   // after the label (3 right of it, 16 high): fleetAccess 14 in 14, corpAccess 12 in 14 padded 1 left; idle white 0.75,
   // hovered 0.9, on COLOR_SELECTED (0.1, 1.0, 0.1); shipConfigSvc's flags, ConfigureShip on a click with msg_DiodeClick_play /
@@ -193,6 +205,17 @@
         capacity: c.capacity?.capacity ?? null, used: c.capacity?.used ?? null });
       return out;
     }
+    if (docked) {
+      // invCtrl.ShipCargo of the active ship, StationItems (the hangar's items) and StationShips (its ships but the active one)
+      const map = (rows: readonly { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID: number | null; blueprintCopy?: true }[]) =>
+        rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true }));
+      const inv = $inventoryState;
+      const hangar = inv.hangar.rows;
+      if (ship) out.push({ key: "cargo", label: "", items: map(inv.cargo.rows), capacity: inv.cargo.capacity?.capacity ?? null, used: inv.cargo.capacity?.used ?? null });
+      out.push({ key: "itemHangar", label: word("UI/Inventory/ItemHangar", "Item hangar"), items: map(hangar.filter((r) => r.categoryID !== 6)), capacity: null, used: null });
+      out.push({ key: "shipHangar", label: word("UI/Inventory/ShipHangar", "Ship hangar"), items: map(hangar.filter((r) => r.categoryID === 6 && r.itemID !== inv.activeShipID)), capacity: null, used: null });
+      return out;
+    }
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
     const tc = $inventoryState.container;
     if (current.startsWith("temp:") && tc && `temp:${tc.itemID}` === current)
@@ -212,6 +235,11 @@
     }
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
+  /** The active ship node's children: its bays (not the station roots, not a temporary location). */
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && !b.key.startsWith("temp:")));
+  let shipsOpen = $state(true);
+  /** TreeDataShip.GetLabel: ShipNameAndType - the ship's own name (else its type's) and its type. */
+  const hangarShipLabel = (itemID: number, typeID: number) => { const own = $names.resolved[nameKey("evelocation", itemID)]; return `${typeof own === "string" && own !== "" ? own : typeName(typeID)} (${typeName(typeID)})`; };
   let volumes = $state<Record<string, number>>({});
   /** TreeDataInv.GetHint: UI/Inventory/ShortcutBrackets of the node's command's shortcut, nothing where it has none. */
   const shortcutHint = (cmd: string): string => { const k = shortcutOf(cmd); return k ? word("UI/Inventory/ShortcutBrackets", `[${k}]`, { shortcut: k }) : ""; };
@@ -684,7 +712,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -786,12 +814,12 @@
     // OfferCompressInSpace: a compressible type directly in the active ship in space (DirectlyCompressInSpace)
     // (items in a can or a wreck are not in the ship: no Compress, and no Jettison - IsJettisonable's jettisonableFlags,
     // read through gridcheck on Tritanium in a jetcan: Show Info | market | Compare)
-    const inShip = !(fromBay === "container" || fromBay.startsWith("temp:"));
+    const inShip = !docked && !(fromBay === "container" || fromBay.startsWith("temp:"));
     // itemCheckers.IsJettisonable: a hold among inventorycommon.const.jettisonableFlags (cargo, the mining, mineral,
     // ammo, planetary, asteroid, gas, ice, colony resources and expedition holds - not fuel, fleet, maintenance or the
     // ship holds), and no ship
     const bayFlag = fromBay === "cargo" ? CARGO_HOLD.flag : SHIP_HOLDS.find((h) => h.bayKey === fromBay)?.flag ?? null;
-    const jettisonable = bayFlag !== null && JETTISONABLE_FLAGS.has(bayFlag) && items.every((i) => i.categoryID !== 6);
+    const jettisonable = !docked && bayFlag !== null && JETTISONABLE_FLAGS.has(bayFlag) && items.every((i) => i.categoryID !== 6);
     if (inShip && one && compressible.has(one.typeID)) entries.push({ label: word(MENU.compress, "Compress"), run: () => void compressInSpace(items) }, 14);
     // OfferCompareButton: IsComparible (inventorycommon.const.compareCategories) with dogma attributes to show
     if (items.every((i) => i.categoryID !== null && COMPARE_CATEGORIES.includes(i.categoryID))) entries.push({ label: count(word(MENU.compare, "Compare"), items.length), run: () => typeCompareTarget.ask(items.map((i) => ({ typeID: i.typeID, itemID: i.itemID }))) }, 14);
@@ -907,13 +935,14 @@
   /** _stack_all: invCont.StackAll of the bay shown. */
   function stackAll(): void {
     if (!bay) return;
-    void act(() => flow.stackContainer(bay.key === "cargo" ? "cargo" : { kind: "shipBay", bay: bay.key }));
+    void act(() => flow.stackContainer(bay.key === "itemHangar" || bay.key === "shipHangar" ? "hangar" : bay.key === "cargo" ? "cargo" : { kind: "shipBay", bay: bay.key }));
   }
   /** CompressInSpaceController.CompressItems (ui/compressInSpace.ts). */
   const compressInSpace = (items: readonly { itemID: number }[]) => compressItemsInSpace(store, flow, items, (l, own) => word(l, own));
   /** What a move changes read again: the ship's holds, the drone bay, and an opened container (either window shows it). */
   async function refreshPlaces(): Promise<void> {
     const open = store.inventory.get().container;
+    if (docked) { await flow.loadInventory().catch(() => {}); return; }
     await Promise.all([flow.loadMiningHolds().catch(() => {}), flow.loadDrones().catch(() => {}),
       open ? flow.openContainer(open.itemID).catch(() => {}) : Promise.resolve()]);
   }
@@ -978,7 +1007,7 @@
           {#if $unseenCargo.length}<span class="ntag" aria-hidden="true"></span>{/if}
         </div>
         {#if treeOpen}
-          {#each bays.filter((b) => b.key !== "cargo" && !b.key.startsWith("temp:")) as b (b.key)}
+          {#each shipBays as b (b.key)}
             <div title={b.key === "drone" ? shortcutHint("OpenDroneBayOfActiveShip").trim() || undefined : undefined} onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1"
               onclick={(e) => { void playUiEvent("msg_ListEntryClick_play"); if (e.shiftKey) openBayInNewWindow(b.key, b.label); else current = b.key; }}
               ondblclick={() => { if (invAlwaysSeparate.get()) openBayInNewWindow(b.key, b.label); }} onkeydown={() => {}} oncontextmenu={(e) => (b.key === "fleet" || b.key === "shipMaintenance" ? cargoNodeMenu(e) : bayNodeMenu(e, b.key, b.label))}
@@ -996,7 +1025,36 @@
               {/if}
             </div>
           {/each}
+          {#if docked && shipBays.length === 0}
+            <!-- TreeDataShip.GetChildren: no bays and no containers - a TreeData labelled NoAdditionalBays (<color=gray>), level 1, no icon -->
+            <div class="node sub nobays" role="treeitem" aria-selected="false" tabindex="-1">
+              <span class="tlabel">{word("UI/Inventory/NoAdditionalBays", "No additional bays")}</span>
+            </div>
+          {/if}
         {/if}
+      {/if}
+      {#if docked}
+        <!-- the station roots after the active ship (read natively at Jita 4-4): Ship hangar (StationShips, shiphangar.png) with its
+             ships one level in (TreeDataShip: <name> (<type>), ships.png), then Item hangar (StationItems, itemHangar.png) -->
+        {#each ["shipHangar", "itemHangar"].map((k) => bays.find((x) => x.key === k)).filter((x) => !!x) as b (b.key)}
+          <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
+            onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}
+            ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
+            {#if b.key === "shipHangar" && (b.items?.length ?? 0) > 0}
+              <button type="button" class="exp" data-own-sound class:open={shipsOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); shipsOpen = !shipsOpen; void playUiEvent(shipsOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
+            {:else}<span class="exp-space"></span>{/if}
+            <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
+            <span class="tlabel">{b.label}</span>
+          </div>
+          {#if b.key === "shipHangar" && shipsOpen}
+            {#each b.items ?? [] as s (s.itemID)}
+              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" role="treeitem" aria-selected="false" tabindex="-1" title={typeName(s.typeID)}>
+                <span class="ticon"><img src={clientTexture("res:/ui/Texture/WindowIcons/ships.png")} alt=""></span>
+                <span class="tlabel">{hangarShipLabel(s.itemID, s.typeID)}</span>
+              </div>
+            {/each}
+          {/if}
+        {/each}
       {/if}
       {#each temps as t (t.id)}
         <!-- TreeViewEntry of a removable TreeDataInv: the 73_16_210 remove sprite at the spacer's end (hint Close), the
@@ -1143,6 +1201,12 @@
   .node.sel { color: rgba(255, 255, 255, 0.9); }
   .node > * { position: relative; }
   .node.sub { padding-left: 32px; }
+  /* a root entry with no toggle: its spacer (1 + 0) * 8 + 16 = 24 wide; NoAdditionalBays' <color=gray> label */
+  .exp-space { flex: none; width: 24px; }
+  .node.nobays .tlabel { color: rgb(128, 128, 128); }
+  /* each station root 8 below the entry before it (natively: the ship's last child ends at 114, Ship hangar at 122; the last
+     hangar ship at 818, Item hangar at 826) */
+  .node.root { margin-top: 8px; }
   /* a temporary location (read through gridcheck on a can in ActiveShipCargo): a root entry 8 below the one before, the
      remove sprite 16 x 16 at 24, the icon at 44, the label at 70, its distance <color=#66FFFFFF> */
   .node.temp { margin-top: 8px; padding-left: 24px; }

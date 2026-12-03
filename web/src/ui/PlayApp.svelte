@@ -5881,16 +5881,17 @@
               onSetupsOverview={() => open("fleetSetupList")}
               onWatchlist={() => open("watchlist")} onComposition={() => open("fleetComposition")} />{/if}
             {#if win.id === "drones"}<DronesWindowActions store={session.store} flow={session.flow} />{/if}
-            {#if win.id === "inventory" && !docked}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if win.id === "inventory" && !inventoryVaultRequested}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "miningScan"}<MiningScanWindowActions store={session.store} flow={session.flow} />{/if}
           {/snippet}
           <!-- (the drones window in the client's layout: FlyDronesWindow; the workspace keeps DronesPanel) -->
           {#if win.id === "drones"}
             <FlyDronesWindow store={session.store} flow={session.flow} {spaceSelected} onSelect={(id) => view?.selectObjectiveTarget(id)} onLock={(id) => void session?.flow.lockTarget(id).catch(() => {})} />
-          {:else if win.id === "inventory" && !docked && !inventoryVaultRequested}
-            <!-- in space, the active ship's inventory in the client's layout (ActiveShipCargo) -->
-            <FlyInventoryWindow store={session.store} flow={session.flow} />
+          {:else if win.id === "inventory" && !inventoryVaultRequested}
+            <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's
+                 tree with the station's hangars -->
+            {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
           {:else}
             <PanelHost store={session.store} flow={session.flow} tab={win.id} chatUnread={win.id === "chat" ? chatUnread : undefined} onIndustryBrowserCollapse={win.id === "industry" ? industryBrowserCollapse : undefined}
               onFleetBroadcast={sendFleetBarBroadcast} {fleetRosterFlat}
