@@ -139,12 +139,34 @@ test("salvager: once the bookmark has left the folder, the next site is picked",
   assert.equal(t.nextMem["site"], FAR_SITE);
 });
 
-test("salvager: a site whose bookmark is gone, with none left in the folder, sends it home instead of failing", () => {
-  for (const stage of ["travel", "warp", "site"]) {
+test("salvager: a site whose bookmark is gone before it gets there, with none left in the folder, sends it home instead of failing", () => {
+  for (const stage of ["travel", "warp"]) {
     const t = salvager(step, obs({ bookmarks: [sites[2]!] }), { ...ready, site: NEAR_SITE, stage }, NB);
     assert.deepEqual(t.action, { kind: "startRoute", stationID: HOME });
     assert.equal(t.nextMem["site"], null);
   }
+});
+
+test("salvager: a bookmark gone while it works the grid leaves the work going; the finished site is not filed", () => {
+  // Seen live 2026-12-03: another salvager deleted the site's bookmark on finishing its own wrecks, and the bot,
+  // halfway through, stopped and went home, leaving the cans that salvaging loot-holding wrecks had made.
+  const can = { itemID: 4902, kind: "container", ownerID: 90000001, corporationID: null, position: { x: 1_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 } };
+  const grid = (entities: unknown[]) => obs({
+    bookmarks: [sites[2]!], myCharacterID: 90000001, salvageModuleIDs: [602], tractorModuleIDs: [], maxLockedTargets: 10,
+    maxTargetRangeM: 30_000, lockedTargetIDs: [], snapshot: { ship: SHIP, entities } as never,
+  });
+  const onSite: MacroMemory = { ...ready, site: NEAR_SITE, stage: "site", work: { looted: [] } };
+  const t = salvager(step, grid([can]), onSite, NB);
+  assert.deepEqual(t.action, { kind: "lootWreck", wreckID: 4902 });
+  assert.equal(t.nextMem["site"], NEAR_SITE);
+  // Grid empty: nothing to file, the site let go; the empty folder then sends it home.
+  const done = salvager(step, grid([]), onSite, NB);
+  assert.equal(done.action.kind, "wait");
+  assert.equal(done.nextMem["site"], null);
+  assert.deepEqual(salvager(step, grid([]), done.nextMem, NB).action, { kind: "startRoute", stationID: HOME });
+  // Another site still in the folder: it goes on to that one.
+  const next = salvager(step, obs({ bookmarks: [sites[0]!, sites[2]!] }), done.nextMem, NB);
+  assert.deepEqual(next.action, { kind: "startSystemRoute", systemID: ELSEWHERE });
 });
 
 test("salvager: a hold with no room after looting goes home to unload, keeping the site", () => {
