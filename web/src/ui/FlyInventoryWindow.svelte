@@ -1446,6 +1446,9 @@
      wide with the sidebar, 338 without) */
   .gauge { position: relative; flex: 1; min-width: 0; height: 24px; margin: 0 0 0 8px; background: rgba(0, 0, 0, 0.4); }
   .gauge.strip { flex: none; height: 5px; margin: 0 0 8px; }
+  /* compact: the right pane 8 after the tree (_ExpandTree: invCont / topRightCont2 padLeft 8 in compact, 16 else; read natively,
+     14649: invCont and the gauge at 170 by the tree's 10 + 160) */
+  .inv.compact .tree { margin-right: 8px; }
   .gauge.strip::after { display: none; }
   /* the sidebar hidden (_CollapseTree): the action container padLeft -4, rightCont and invCont padLeft 0, bottomRightCont 0 */
   .inv.nosidebar .top .tool:first-child { margin-left: -4px; }

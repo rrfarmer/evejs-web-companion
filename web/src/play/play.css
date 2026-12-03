@@ -1254,6 +1254,12 @@ body.evejs-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibi
 /* the inventory's big window header (ActiveShipCargo: the header 48 high, its caption a Label of 18 px) */
 .fly-windows .win[data-win="inventory"] > .win-bar { height: 48px; box-sizing: border-box; }
 .fly-windows .win[data-win="inventory"] > .win-bar .win-title { font-size: 18px; }
+/* the inventory compact (invCompact, the window's compact): the header as the logger's compact - 32 high, a 12 px caption, no icon
+   - and the content padded 8 a side and below (read natively, 14649: sr.main 580 x 406 at 10, 34) */
+.fly-windows .win[data-win="inventory"]:has(> .win-body .inv.compact) > .win-bar { height: 32px; padding-right: 4px; }
+.fly-windows .win[data-win="inventory"]:has(> .win-body .inv.compact) > .win-bar .win-title { font-size: 12px; }
+.fly-windows .win[data-win="inventory"]:has(> .win-body .inv.compact) > .win-bar .win-icon { display: none; }
+.fly-windows .win[data-win="inventory"]:has(> .win-body .inv.compact) > .win-body { padding: 0 8px 8px; }
 /* the probe scanner's and the inventory's content padding as the drones window's (gridcheck: ProbeScannerWindow content 364 wide
    at 18, 34; ActiveShipCargo content_padding (16, 0, 16, 16)) */
 .fly-windows .win[data-win="scanner"]:not(:has(.ps-compact, .compact)) > .win-body, .fly-windows .win[data-win="inventory"]:not(:has(.compact)) > .win-body { padding: 0 16px 16px; }
