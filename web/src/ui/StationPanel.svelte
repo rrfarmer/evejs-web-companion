@@ -350,6 +350,16 @@
     } catch {}
   }
   const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? "details" : lobbyDisplay) : displayMode) : "details");
+  // the lobby ships' view: Cards (ShipItemCard, the client's lobby default) or Details (the page's ships table), kept apart
+  const lobbyShipViewKey = "evejs.ui.inventory.lobbyShipView";
+  let lobbyShipView = $state<"cards" | "details">("cards");
+  if (typeof localStorage !== "undefined") {
+    try { if (localStorage.getItem(lobbyShipViewKey) === "details") lobbyShipView = "details"; } catch {}
+  }
+  function setLobbyShipView(mode: "cards" | "details"): void {
+    lobbyShipView = mode;
+    try { localStorage.setItem(lobbyShipViewKey, mode); } catch {}
+  }
   function setLobbyDisplay(mode: "icons" | "details" | "list"): void {
     lobbyDisplay = mode;
     try { localStorage.setItem(lobbyDisplayKey, mode); } catch {}
@@ -2151,10 +2161,10 @@
     {#if lobbyHangars}
       <div class="lobby-view-btns" role="group" aria-label="Change Inventory View">
         {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]] as [mode, label, icon] (mode)}
-          {@const on = mode === (view === "ships" ? "details" : lobbyDisplay)}
+          {@const on = mode === (view === "ships" ? lobbyShipView : lobbyDisplay)}
           <button type="button" class="lobby-view-btn" class:on title={label} aria-label={label} aria-pressed={on}
-            disabled={mode === "cards" || (view === "ships" && mode !== "details")}
-            onclick={() => { if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
+            disabled={view === "ships" ? mode !== "cards" && mode !== "details" : mode === "cards"}
+            onclick={() => { if (view === "ships") setLobbyShipView(mode as "cards" | "details"); else if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
             <img alt="" src={`/client-res/ui/texture/eveicon/system_icons/${icon}_16px.png`} width="16" height="16" /></button>
         {/each}
       </div>
@@ -2257,6 +2267,31 @@
         <p class="stn-note">{$inventory.loaded ? "You have no ships here." : "Looking for your ships…"}</p>
       {:else if shownShips.length === 0}
         <p class="stn-note">No ships match the active filters.</p>
+      {:else if lobbyHangars && lobbyShipView === "cards"}
+        <!-- itemShip.ShipItemCard (Cards): a 235 x 106 card, its MainContainer 3 in - the hull's icon 64 (iconWrapper, 2 in), the content 6 after it
+             (the group line 16 high, the name - TextBody bold, HIGHLIGHT - and the type - TextDetail, SECONDARY), the bottom row 30 high (2 in) on
+             background_cut_bottom_left_right at white 0.05 with Active (TextBody, SUCCESS) at its right; card_fill (cornerSize 9) in THEME_ACCENT 0.2
+             and card_indicator (9) in SUCCESS for the active ship; 6 between cards (natively the Rifter's card at 18, 486, its icon at 23, 491, its
+             name at 95, 516, Active at 201, 563 - native-lobby-hangars-14604) -->
+        <ul class="lobby-ship-cards">
+          {#each [...shownShips].sort((a, b) => Number(b.itemID === $inventory.activeShipID) - Number(a.itemID === $inventory.activeShipID)) as ship (ship.itemID)}
+            {@const flying = ship.itemID === $inventory.activeShipID}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
+            <li class="lobby-ship-card" class:flying class:picked={openShip?.itemID === ship.itemID} tabindex="0" aria-label={nameOf(ship)}
+              draggable="true" ondragstart={event => startDrag(event, ship, { kind: "hangar" })}
+              oncontextmenu={event => openRowContextMenu(event, ship, { kind: "hangar" }, [], true)}
+              onkeydown={event => shipRowKeydown(event, ship)}
+              ondblclick={() => activateShipRow(ship)}>
+              <span class="lsc-icon"><TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" /></span>
+              <span class="lsc-content">
+                <span class="lsc-group"></span>
+                <span class="lsc-name">{nameOf(ship)}</span>
+                <span class="lsc-type">{typeName(ship.typeID)}</span>
+              </span>
+              <span class="lsc-bottom">{#if flying}<span class="lsc-active">Active</span>{/if}</span>
+            </li>
+          {/each}
+        </ul>
       {:else}
         <div class="stn-colhead stn-ship-colhead">
           <span></span>
@@ -2805,6 +2840,23 @@
   .lobby-hangars .stn-tab.on { color: rgba(255, 255, 255, 0.9); background: none; box-shadow: inset 0 -1px 0 rgb(176, 176, 176); }
   .lobby-hangars .stn-filter { grid-row: 2; grid-column: 1 / -1; justify-self: end; box-sizing: border-box; width: 100px; height: 24px; min-width: 0; padding: 0 4px; }
   /* InvContViewBtns: four ButtonIcons 24 x 24 side by side, their icons 16 in white 0.75 (natively at 18 / 42 / 66 / 90, 454) */
+  .lobby-ship-cards { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  /* the lobby's InventoryContainer has no group head over its list */
+  .lobby-hangars .stn-view .stn-group-head { display: none; }
+  .lobby-ship-card { position: relative; box-sizing: border-box; width: 235px; max-width: 100%; height: 106px; padding: 3px; display: grid;
+    grid-template-columns: 68px 1fr; grid-template-rows: 1fr 32px; cursor: default; outline: none; }
+  .lobby-ship-card::before, .lobby-ship-card::after { content: ""; position: absolute; inset: 3px; pointer-events: none; }
+  .lobby-ship-card::before { background: color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 20%, transparent); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_fill.png) 9 fill / 9px; }
+  .lobby-ship-card.flying::after { background: rgb(141, 193, 105); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_indicator.png) 9 fill / 9px; }
+  .lsc-icon { grid-row: 1; grid-column: 1; padding: 2px; }
+  .lsc-icon :global(.type-icon) { width: 64px; height: 64px; }
+  .lsc-content { grid-row: 1; grid-column: 2; display: flex; flex-direction: column; min-width: 0; padding: 6px 6px 0; }
+  .lsc-group { height: 16px; flex: none; margin-bottom: 5px; }
+  .lsc-name { font: 700 14px/18px var(--font); color: rgba(255, 255, 255, 0.9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lsc-type { font: 12px/16px var(--font); color: rgba(255, 255, 255, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lsc-bottom { grid-row: 2; grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; margin: 0 2px 2px;
+    background: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05)); }
+  .lsc-active { padding: 0 12px; font: 14px/18px var(--font); color: rgb(141, 193, 105); }
   .lobby-view-btns { grid-row: 2; grid-column: 1; display: flex; }
   .lobby-view-btn { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
   .lobby-view-btn img { opacity: 0.75; }
