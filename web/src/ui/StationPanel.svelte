@@ -3076,7 +3076,8 @@
   /* the lobby's InventoryContainer has no group head over its list */
   .lobby-hangars .stn-view .stn-group-head { display: none; }
   /* the lobby Items view in Icons: InvItem 64 wide, its icon 64 and the name under it (Label, maxLines 2, 2 in, -3 each side, white 0.75) */
-  .lobby-hangars .stn-rows[data-display="icons"] { grid-template-columns: repeat(auto-fill, 64px); gap: 0; padding: 0; margin-top: 8px; }
+  /* the icons view (container.py): InvItem.GetEntryColMargin 16 between columns, VIEW_MODE_ROW_PADDING[VIEWMODE_ICONS] 12 between rows */
+  .lobby-hangars .stn-rows[data-display="icons"] { grid-template-columns: repeat(auto-fill, 64px); column-gap: 16px; row-gap: 12px; padding: 0; margin-top: 8px; }
   .lobby-hangars .stn-rows[data-display="icons"] > .stn-row { display: flex; flex-direction: column; align-items: center; width: 64px; height: 103px; padding: 0; gap: 0; border: 0; overflow: visible; }
   .lobby-hangars .stn-rows[data-display="icons"] :global(.type-icon) { width: 64px; height: 64px; }
   .lobby-hangars .stn-rows[data-display="icons"] .stn-cell-name { width: 70px; margin-top: 2px; text-align: center; }
