@@ -684,7 +684,12 @@ export class Neocom {
     el.dataset.plan = tracked ? "tracked" : "";
     if (plan && !this.gaugeAnimating.has("plan")) plan.style.strokeDasharray = tracked ? `${Math.max(0, Math.min(1, planRatio as number)) * 2 * Math.PI * 18} 1000` : "";
   }
-  setPortrait(url: string | null): void {
+  /**
+   * photo.GetPortrait: the image server's picture, and GetPortraitDefaultIcon's silhouette (`fallback`) where it gives none - a
+   * picture that fails to load falls back to it rather than showing broken.
+   */
+  setPortrait(url: string | null, fallback: string | null = null): void {
+    this.portrait.onerror = fallback && url !== fallback ? () => { this.portrait.onerror = null; this.portrait.src = fallback; } : null;
     if (url) this.portrait.src = url; else this.portrait.removeAttribute("src");
     this.portrait.style.visibility = url ? "" : "hidden";
   }

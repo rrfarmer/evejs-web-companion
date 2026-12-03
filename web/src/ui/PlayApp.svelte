@@ -2314,10 +2314,17 @@
   $effect(() => {
     const s = session, nc = neocomInst;
     if (!s || !nc) return;
-    return s.store.character.subscribe((c) => {
-      const id = c.selectedCharacterID;
-      nc.setPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 64) ?? clientTexture(portraitDefaultPath(64)) : null);
-    });
+    // photo.GetPortrait asks the image server the login named (GetImageServerURL): asked for here, and the portrait drawn
+    // again as it comes - until then (or where none is named) the default silhouette
+    s.flow.loadImageServer();
+    const paint = () => {
+      const id = s.store.character.get().selectedCharacterID;
+      const silhouette = clientTexture(portraitDefaultPath(64));
+      nc.setPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 64) ?? silhouette : null, silhouette);
+    };
+    const stopCharacter = s.store.character.subscribe(paint);
+    const stopServer = s.flow.imageServer.subscribe(paint);
+    return () => { stopCharacter(); stopServer(); };
   });
 
   // the skills button: the skill queue's head, its gauges again each second (ButtonSkills.UpdateThread)
