@@ -2481,25 +2481,46 @@ test("return-home settlement retries a refused move and verifies the stable dock
 
 for (const projectActiveModules of [true, false])
   test(
-    "self-unload waits for exact module shutdown with " +
+    "in-place self-unload requests both laser shutdowns in the first pass with " +
       (projectActiveModules ? "a projected active list" : "native ItemGetInfo fallback"),
-    async () => {
-      const x = await repeatingBelt(1, { haulMode: "SELF_UNLOAD", projectActiveModules });
+    async (t) => {
+      const x = await repeatingBelt(2, { haulMode: "SELF_UNLOAD", projectActiveModules });
       const attempts = x.cycle.moduleShutdowns!;
+      const flying = x.session.flow.flying;
+      const requestShutdown = flying.switchModuleOff;
+      let finishWatching!: () => void;
+      const watching = new Promise<void>((resolve) => { finishWatching = resolve; });
+      t.mock.method(flying, "switchModuleOff", async (id: number) => {
+        await requestShutdown(id);
+        await watching;
+      });
       const settle = () =>
         settleFleetMember(x.context, x.session as any, () => {}, { attemptedShutdowns: attempts });
       x.active.set(55, 777);
+      x.active.set(56, 778);
       x.scene(false);
       await assert.rejects(settle(), FleetObservationUnavailable);
-      assert.deepEqual(x.writes, []);
+      assert.equal(x.writes.length, 0);
       x.scene(true);
-      for (let replay = 0; replay < 2; replay++)
-        await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
-      assert.deepEqual(x.writes, [{ method: "Deactivate", args: [55] }]);
+      const pending = assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepEqual(
+          x.writes.filter((write) => write.method === "Deactivate").map((write) => write.args[0]).sort(),
+          [55, 56],
+        );
+        assert.equal(x.active.size, 2);
+      } finally {
+        finishWatching();
+        await pending;
+      }
+      x.active.delete(55);
+      await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
+      assert.equal(x.writes.length, 2);
       x.completeLaserCycles();
       assert.equal((await settle()).modulesInactive, true);
       assert.equal(attempts.size, 0);
-      assert.equal(x.writes.length, 1);
+      assert.equal(x.writes.length, 2);
     },
   );
 
@@ -2529,20 +2550,12 @@ test("settlement retries a definite Deactivate refusal after a fresh exact read 
   assert.equal(x.writes.length, 3);
 });
 
-test("a self-mining Command pilot waits for its support effect without deactivating it from mining settlement", async () => {
+test("saved self-mining COMMAND remains on the original strict settlement path", async () => {
   const x = await repeatingBelt(2, { role: "COMMAND", haulMode: "SELF_UNLOAD" });
-  const settle = () => settleFleetMember({
-    ...x.context,
-    setup: { ...x.context.setup, command: { bursts: [{ moduleID: 56 }] } },
-  }, x.session as any, () => {}, { attemptedShutdowns: x.cycle.moduleShutdowns });
-  x.active.set(55, 777);
+  const settle = () => settleFleetMember(x.context, x.session as any, () => {}, {});
   x.lingeringEffects.add(56);
-  await assert.rejects(settle(), { code: "MCC_MODULE_SHUTDOWN_PENDING" });
-  assert.deepEqual(x.writes, [{ method: "Deactivate", args: [55] }]);
-  x.active.clear();
-  await assert.rejects(settle(), /A fitted module remains active. Module 56/);
-  assert.equal(x.cycle.moduleShutdowns!.has(56), false);
-  assert.equal(x.writes.length, 1);
+  await assert.rejects(settle(), /Native module shutdown is unknown; settlement is required/);
+  assert.deepEqual(x.writes, []);
   x.lingeringEffects.clear();
   assert.equal((await settle()).modulesInactive, true);
 });

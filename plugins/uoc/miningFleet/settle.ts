@@ -45,7 +45,7 @@ export async function nativeQuiescence(
   member: Member,
   current: () => void,
   attemptedShutdowns?: ModuleShutdowns,
-  scope?: { systemID: number; managedModules?: ReadonlySet<number> },
+  systemID?: number,
 ) {
   const options = { ...session.flow.requestOptions(), baseUrl: run.baseUrl, fetch: run.fetch };
   const bounded = (run.setup as unknown as FleetSetup)?.haulMode === "SELF_UNLOAD" &&
@@ -79,9 +79,8 @@ export async function nativeQuiescence(
     modules = slots.flatMap((s) => (s.module ? [s.module.itemID] : []));
   if (ids.length !== modules.length || ids.some((id) => !modules.includes(id)))
     throw Error("Fitted module projection is incomplete.");
-  const checked: InactiveProof["modules"] = [];
-  for (const slot of slots) {
-    if (!slot.module) continue;
+  const checkModule = async (slot: (typeof slots)[number]) => {
+    if (!slot.module) return null;
     const flagID = slotFlagOf(slot.family, slot.index);
     if (!flagID) throw Error("Fitted module flag is unavailable.");
     const { itemID: moduleID, typeID } = slot.module,
@@ -98,9 +97,8 @@ export async function nativeQuiescence(
       refusal = "";
     if (attemptedShutdowns && !active.length) attemptedShutdowns.delete(moduleID);
     if (attemptedShutdowns && active.length) {
-      const managed = scope?.managedModules?.has(moduleID);
       const attempt = attemptedShutdowns.get(moduleID);
-      if (!managed && (active.length === 1 || attempt)) {
+      if (active.length === 1 || attempt) {
         const duration = Math.max(0, ...active.map((effect) => effect.durationMs));
         checkModuleShutdown(attemptedShutdowns, moduleID, Date.now());
         const canSend = active.length === 1;
@@ -114,7 +112,7 @@ export async function nativeQuiescence(
             !flight.inSpace ||
             flight.docked ||
             flight.shipID === null ||
-            (scope && flight.solarSystemID !== scope.systemID) ||
+            (systemID !== undefined && flight.solarSystemID !== systemID) ||
             (flight.transition && flight.transition.phase !== "ready")
           )
             throw new FleetObservationUnavailable("The original ship's flight changed before module shutdown.");
@@ -141,7 +139,22 @@ export async function nativeQuiescence(
         ),
         { code: attemptedShutdowns?.has(moduleID) ? "MCC_MODULE_SHUTDOWN_PENDING" : undefined },
       );
-    checked.push({ moduleID, typeID, flagID });
+    return { moduleID, typeID, flagID };
+  };
+  const checked: InactiveProof["modules"] = [];
+  if (bounded && attemptedShutdowns) {
+    // switchModuleOff watches a deferred effect until its cycle ends.
+    // Let each fitted module receive its own shutdown during that same interval.
+    const observations = await Promise.allSettled(slots.map(checkModule));
+    for (const observation of observations) {
+      if (observation.status === "rejected") throw observation.reason;
+      if (observation.value) checked.push(observation.value);
+    }
+  } else {
+    for (const slot of slots) {
+      const observation = await checkModule(slot);
+      if (observation) checked.push(observation);
+    }
   }
   return {
     source: "native-fitted-modules" as const,
@@ -314,20 +327,7 @@ export async function settleFleetMember(
         member,
         current,
         attemptedShutdowns,
-        attemptedShutdowns && space.solarSystemID !== null
-          ? {
-              systemID: space.solarSystemID,
-              managedModules: member.role === "COMMAND"
-                ? new Set([
-                    setup.command?.moduleID,
-                    setup.command?.core?.moduleID,
-                    setup.command?.compressor?.moduleID,
-                    setup.command?.tractor?.moduleID,
-                    ...(setup.command?.bursts?.map(({ moduleID }) => moduleID) ?? []),
-                  ].filter(positive))
-                : undefined,
-            }
-          : undefined,
+        attemptedShutdowns ? (space.solarSystemID ?? undefined) : undefined,
       ).catch(fleetReadFailed);
     else if (active.length)
       throw Error("Native module shutdown is unknown; settlement is required.");
