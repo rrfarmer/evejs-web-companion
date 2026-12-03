@@ -122,6 +122,7 @@ function fixture({
   shipStorage,
   supplies,
   existing = false,
+  alreadyFitted = false,
   resources = {
     state: "SIMULATED",
     characterID: 7,
@@ -153,10 +154,12 @@ function fixture({
   shipStorage?: ShipStorageFixture;
   supplies?: SupplyFixture;
   existing?: boolean;
+  alreadyFitted?: boolean;
   resources?: ResourceQualification;
 } = {}) {
   let stocked = false,
-    loaded = 0;
+    loaded = 0,
+    unrelatedStock = false;
   const makePhysical = (applied = false, ship = 9, stockID = 1000) => {
     const r = physical(applied, ship, stockID);
     if (rigs) {
@@ -208,6 +211,10 @@ function fixture({
       };
       r.source.rows = r.source.rows.map((x) => ({ ...x, ownerID: 7, locationID: 600, flagID: 4 }));
     }
+    if (unrelatedStock) {
+      r.source.rows.push({ ...r.source.rows[0]!, itemID: 9999, typeID: 999, quantity: 75 });
+      r.reviewHash = "fresh-stock-hash";
+    }
     if (existing)
       Object.assign(r.plan, {
         requirements: [
@@ -240,12 +247,12 @@ function fixture({
     }
     return { ...r, fittingService: fittingService ?? undefined };
   };
-  let applied = false,
+  let applied = alreadyFitted,
     moved = false,
-    ship = 9,
+    ship = alreadyFitted ? 55 : 9,
     stockID = 1000,
     newModuleID = 200,
-    selectedPlan = reviewedPlanFingerprint(makePhysical());
+    selectedPlan = reviewedPlanFingerprint(makePhysical(applied, ship, stockID));
   const reports: any[] = [],
     writes: string[] = [],
     fittingReads: string[] = [],
@@ -619,7 +626,7 @@ function fixture({
       }
     } else if (u.pathname === "/api/bridge/provisioning/provision-ship") {
       writes.push(u.pathname);
-      assert.deepEqual(body, { reviewID: "review", reviewHash: "hash", confirm: true });
+      assert.deepEqual(body, { reviewID: "review", reviewHash: unrelatedStock ? "fresh-stock-hash" : "hash", confirm: true });
       if (lost) throw Error("response lost");
       if (ambiguous)
         return Response.json({
@@ -635,7 +642,7 @@ function fixture({
         operationID: "review",
         state: "COMPLETE",
         result: { equipment: "VERIFIED" },
-        manifest: { targetHullID: 55, originalShipID: 9 },
+        manifest: { targetHullID: 55, originalShipID: ship },
       };
     } else if (u.pathname === "/api/bridge/inventory/transfer") {
       assert.equal(applied, true);
@@ -702,6 +709,7 @@ function fixture({
     selectPlan: (v: string) => (selectedPlan = v),
     changeShip: () => (ship = 10),
     changeStock: () => (stockID = 1001),
+    addUnrelatedStock: () => (unrelatedStock = true),
     changeModule: () => (newModuleID = 203),
   };
 }
@@ -963,6 +971,67 @@ test("unrelated corporate inventory does not invalidate a reviewed fit", () => {
     updated = physical();
   updated.source.rows.push({ ...updated.source.rows[0]!, itemID: 1001, typeID: 999 });
   assert.equal(reviewedPlanFingerprint(initial), reviewedPlanFingerprint(updated));
+});
+
+test("unrelated personal stock preserves the reviewed fit and Apply uses the fresh Core hash", async () => {
+  const f = fixture({ personal: true });
+  const inspected = await f.execute("inspect");
+  assert.equal(inspected.readout.canApply, true);
+  f.selectPlan(inspected.readout.reviewedPlanFingerprint);
+  f.addUnrelatedStock();
+  const applied = await f.execute("apply");
+  assert.equal(applied.phase, "Provisioning verified", applied.why);
+  assert.deepEqual(f.writes, ["/api/bridge/provisioning/provision-ship"]);
+});
+
+test("changed personal hull or packaged module stock remains part of its selected fitting review", async () => {
+  const carrier = fixture({ personal: true });
+  const inspected = await carrier.execute("inspect");
+  carrier.selectPlan(inspected.readout.reviewedPlanFingerprint);
+  carrier.changeStock();
+  const failed = await carrier.execute("apply");
+  assert.match(failed.why, /ReviewChanged/);
+  assert.deepEqual(carrier.writes, []);
+
+  const base = physical();
+  Object.assign(base.source.pin, {
+    descriptor: { kind: "hangar" }, ownerID: 7, locationID: 600, office: null,
+  });
+  Object.assign(base.plan, { requirements: [{ typeID: 20, flag: 27, kind: "FITTED", quantity: 1 }] });
+  const module = { ...base.source.rows[0]!, itemID: 1100, typeID: 20, ownerID: 7, locationID: 600 };
+  base.source.rows.push(module);
+  const initial = reviewedPlanFingerprint(base);
+  module.singleton = true;
+  assert.notEqual(reviewedPlanFingerprint(base), initial);
+});
+
+test("already fitted equipment uses native resources at Inspect and Apply despite an overbudget simulation", async () => {
+  const f = fixture({ alreadyFitted: true, resources: {
+    state: "SIMULATED", characterID: 7, shipTypeID: 100, source: "PILOT_BRAIN_CLIENT_SIMULATION",
+    cpu: { used: 101, total: 100 }, powergrid: { used: 51, total: 50 }, fits: false,
+  } });
+  const inspected = await f.execute("inspect");
+  assert.equal(inspected.readout.plan.mode, "ALREADY_SATISFIED");
+  assert.equal(inspected.readout.resources.fits, false);
+  assert.equal(inspected.readout.nativeResources.fits, true);
+  assert.equal(inspected.readout.canApply, true);
+  f.selectPlan(inspected.readout.reviewedPlanFingerprint);
+  const applied = await f.execute("apply");
+  assert.equal(applied.phase, "Provisioning verified", applied.why);
+  assert.equal(applied.readout.shipID, 55);
+  assert.deepEqual(f.writes, ["/api/bridge/provisioning/provision-ship"]);
+});
+
+test("an already fitted ship with offline modules fails the same resource check at Inspect and Apply", async () => {
+  const f = fixture({ alreadyFitted: true, offline: true });
+  const inspected = await f.execute("inspect");
+  assert.equal(inspected.readout.resources.fits, true);
+  assert.equal(inspected.readout.nativeResources.allModulesOnline, false);
+  assert.equal(inspected.readout.canApply, false);
+  f.selectPlan(inspected.readout.reviewedPlanFingerprint);
+  const applied = await f.execute("apply");
+  assert.match(applied.why, /Actual CPU\/PG and online fitted modules are not verified/);
+  assert.deepEqual(f.writes, []);
 });
 
 for (const [label, cpu, powergrid] of [
