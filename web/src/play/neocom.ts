@@ -1284,6 +1284,9 @@ export class Neocom {
     warn.alt = "";
     warn.src = clientTexture("res:/UI/Texture/classes/Skills/warningIcon.png");
     skills.append(svg, warn, this.indicator("skills"));
+    // ButtonSkills is a BaseNeocomButton on the skills root's node: its blink (the base BlinkOnce - the warning / pause icon's glow and
+    // blinkSprite; ShouldBlinkIcon is never called), new-activity fill and indicator its own, not the EVE button's
+    this.buttons.set("skills", skills);
     this.setSkills(null);
     skills.addEventListener("click", () => { neocomTipOff(); open("skills"); });
     // ButtonSkillsTooltipPanel (LoadStandardSpacingOld, cells 8 apart): AddLabelShortcut(Skills, OpenSkillsWindow), then
