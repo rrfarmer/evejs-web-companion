@@ -19,6 +19,7 @@
   import CorporationApply from "./CorporationApply.svelte";
   import type { MembershipApplicationStart } from "../app/flow.ts";
   import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+  import { shownSecurity } from "../bridge/systemSecurity.ts";
   import StationOfficeActions from "./StationOfficeActions.svelte";
   import StationPanel from "./StationPanel.svelte";
 
@@ -190,7 +191,10 @@
     clearTimeout(filterTimer);
     guestContext.close();
   });
-  const stationID = $derived($station?.online?.stationID ?? null);
+  const lobbyFlight = $derived(session.store.flight);
+  // the session's station (session.stationid): the flight read's where it has one (it follows a move - a GM /tr into a structure
+  // left $station.online, and the read's stationID, at the station before - a structure's ID means no station), else the pilot as it came online
+  const stationID = $derived($lobbyFlight.status ? ($lobbyFlight.status.docked && !$lobbyFlight.status.structureID ? $lobbyFlight.status.stationID ?? null : null) : ($station?.online?.stationID ?? null));
   const officeContext = $derived.by(() => {
     const online = $station?.online;
     const dock = online?.stationID ?? online?.structureID;
@@ -281,9 +285,22 @@
     void $agents?.journal;
     const id = stationID;
     session.flow.requestWords(AGENT_SECTION_WORDS);
-    void session.flow.lobbyAgentSections(id).then((read) => { agentSections = read; }).catch(() => {});
+    // (a read that comes after the pilot left that station is not shown)
+    void session.flow.lobbyAgentSections(id).then((read) => { if (stationID === id) agentSections = read; }).catch(() => {});
   });
   const agentPortraitFallback = clientTexture(portraitDefaultPath(64));
+  /** eveformat solar_system_with_security_and_jumps: UI/Agency/LocationAndNumJumps (UI/Common/NumJumps) where the jumps are known, else UI/Agency/Location. */
+  function agentLocationText(solarSystemID: number | null): string {
+    if (!solarSystemID) return "";
+    const here = $lobbyFlight.status?.solarSystemID ?? null;
+    const sec = session.flow.systemSecurity(solarSystemID);
+    const secStatus = sec === null ? "" : shownSecurity(sec).toFixed(1);
+    const jumps = here ? $names.autopilotJumps[`${here}:${solarSystemID}`] : undefined;
+    const fmt = (label: string, values: Record<string, unknown>) => { const t = $words?.templates?.[label]; return typeof t === "string" && t ? plainText(formatTemplate(t, values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") })) : ""; };
+    return typeof jumps === "number"
+      ? fmt("UI/Agency/LocationAndNumJumps", { location: solarSystemID, secStatus, jumps: fmt("UI/Common/NumJumps", { numJumps: jumps }) })
+      : fmt("UI/Agency/Location", { location: solarSystemID, secStatus });
+  }
   // UI/Agents/AgentNameAndLevel (GetAgentNameAndLevel) of the agent's name and level
   const agentNameAndLevel = (agentID: number, level: number | null) => {
     const t = $words?.templates?.["UI/Agents/AgentNameAndLevel"];
@@ -294,7 +311,12 @@
     if (tab !== "agents" || !agentSections) return;
     const ids = [...agentSections.interest, ...agentSections.available, ...agentSections.unavailable];
     const divs = ids.map((id) => $agents?.agentRecords?.[id]?.divisionNameID ?? null).filter((n): n is number => !!n);
-    session.flow.requestWords(["UI/Agents/AgentNameAndLevel", ...new Set(divs.map((n) => `#${n}`))]);
+    session.flow.requestWords(["UI/Agents/AgentNameAndLevel", "UI/Agency/LocationAndNumJumps", "UI/Agency/Location", "UI/Common/NumJumps", "UI/Chat/StartConversationAgent", ...new Set(divs.map((n) => `#${n}`))]);
+    const systems = ids.map((id) => $agents?.agentRecords?.[id]?.solarSystemID ?? null).filter((n): n is number => !!n);
+    session.flow.requestSystemSecurity(systems);
+    session.flow.requestNames(systems.map((id) => ({ kind: "system" as NameKind, id })));
+    const here = $lobbyFlight.status?.solarSystemID ?? null;
+    if (here) session.flow.requestAutopilotJumps(here, systems);
     for (const id of agentSections.interest) if (!$agents?.agentRecords?.[id]) session.flow.requestAgentRecord(id);
   });
   const byName = (ids: readonly number[]) => [...ids].sort((a, b) => name("agent", a).localeCompare(name("agent", b)));
@@ -380,8 +402,14 @@
               <span class="agent-pic"><OwnerPicture name={name("agent", agentID)} urls={pic ? [pic, agentPortraitFallback] : [agentPortraitFallback]} /></span>
               <span class="agent-text">
                 <span class="agent-name">{agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null)}</span>
+                <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
+                {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
                 <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
               </span>
+              <!-- AgentConversationIcon: a 24 ButtonIcon (eveicon.chat_bubble) at the row's bottom right, DANGER_RED where the agent is
+                   not available to the pilot; its hint UI/Chat/StartConversationAgent; a click opens the conversation -->
+              <span class="agent-chat" class:unavailable={agentSections.unavailable.includes(agentID)} title={plainText(word("UI/Chat/StartConversationAgent")) || undefined}
+                style:--icon={`url(${clientTexture("res:/UI/Texture/eveicon/system_icons/chat_bubble_16px.png")})`}></span>
             </button>
           {/each}
         {/if}
@@ -504,10 +532,16 @@
   .office-row .office-info img { display: block; width: 16px; height: 16px; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
   .lobby-row.agent-entry { justify-content: flex-start; gap: 0; height: 40px; min-height: 40px; padding: 0; box-sizing: border-box; text-align: left; }
+  .lobby-row.agent-entry { position: relative; }
+  .agent-entry .agent-chat { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background-color: rgba(255, 255, 255, 0.75);
+    -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
+  .agent-entry:hover .agent-chat { background-color: rgba(255, 255, 255, 0.9); }
+  .agent-entry .agent-chat.unavailable { background-color: #ff454b; }
   .agent-entry .agent-pic { flex: none; width: 50px; height: 40px; margin-left: 1px; overflow: hidden; }
   .agent-entry .agent-pic :global(img) { width: 50px; height: 40px; object-fit: cover; }
   .agent-entry .agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
-  .agent-entry .agent-name, .agent-entry .agent-line { font-size: 14px; line-height: 14px; height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
+  /* (each line 14 high at its own top - 0, 14, 28 - the text container clipping what passes the row: clipChildren) */
+  .agent-entry .agent-name, .agent-entry .agent-line { flex: none; font-size: 14px; line-height: 14px; height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
