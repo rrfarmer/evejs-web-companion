@@ -269,6 +269,14 @@
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
   const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && b.key !== "safety" && !b.key.startsWith("wrap:") && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
+  // docked, until the station inventory's first read (store.inventory.loaded) the tree and the container are loading
+  const dockedLoading = $derived(docked && !$inventoryState.loaded);
+  let wheelDue = $state(false);
+  $effect(() => {
+    if (!dockedLoading) { wheelDue = false; return; }
+    const t = setTimeout(() => { wheelDue = true; }, 500);
+    return () => clearTimeout(t);
+  });
   // TreeDataAssetSafety: not force collapsed; its children the wraps (TreeDataInv ASSET_SAFETY_CONTAINER, named by GetWrapNames),
   // SortData by the label lowercased
   let safetyOpen = $state(true);
@@ -305,7 +313,7 @@
   /** TreeDataPlexVault: the vault shown (PlayApp's inventoryVaultRequested). */
   const openVault = () => { void playUiEvent("msg_ListEntryClick_play"); dispatchEvent(new CustomEvent("evejs:open-plex-vault")); };
   /** TreeDataShip.GetLabel: ShipNameAndType - the ship's own name (else its type's) and its type. */
-  const hangarShipLabel = (itemID: number, typeID: number) => { const own = $names.resolved[nameKey("evelocation", itemID)]; return `${typeof own === "string" && own !== "" ? own : typeName(typeID)} (${typeName(typeID)})`; };
+  const hangarShipLabel = (itemID: number, typeID: number) => { if (!typeName(typeID)) return ""; const own = $names.resolved[nameKey("evelocation", itemID)]; return `${typeof own === "string" && own !== "" ? own : typeName(typeID)} (${typeName(typeID)})`; };
   let volumes = $state<Record<string, number>>({});
   /** TreeDataInv.GetHint: UI/Inventory/ShortcutBrackets of the node's command's shortcut, nothing where it has none. */
   const shortcutHint = (cmd: string): string => { const k = shortcutOf(cmd); return k ? word("UI/Inventory/ShortcutBrackets", `[${k}]`, { shortcut: k }) : ""; };
@@ -715,7 +723,8 @@
   // UI/Inventory/ContainerQuantityAndCapacity formats by the value's Python type (read through gridcheck): an int with no
   // decimals, a float with one - an empty container's used volume is the int 0 (no items summed), so it reads 0/625.0 m3
   const fill = $derived(bay && bay.capacity ? Math.min(1, (bay.used ?? 0) / bay.capacity) : 0);
-  const shipLabel = $derived(ship ? `${ship.name ?? typeName(ship.typeID)} (${typeName(ship.typeID)})` : "");
+  // (empty until the type's name is known - never "()")
+  const shipLabel = $derived(ship && typeName(ship.typeID) ? `${ship.name ?? typeName(ship.typeID)} (${typeName(ship.typeID)})` : "");
 
   /** The items selected (the scroll's selection: a click alone, Ctrl toggling, Shift the run from the last clicked). */
   let selected = $state<number[]>([]);
@@ -1067,6 +1076,11 @@
   {#if !containerMode && !bayMode && $sidebarSig}
   <div class="tree" bind:this={treeEl}>
     <div class="nodes">
+      <!-- InventoryPrimary._RefreshTree builds the whole tree at once: nothing drawn while the station inventory is read, the
+           tree pane's LoadingWheel (64, its looped video) centred after 500 ms (_ShowTreeLoadingWheel) -->
+      {#if dockedLoading}
+        {#if wheelDue}<video class="load-wheel" src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video>{/if}
+      {:else}
       {#if ship}
         <!-- invWindow.OnTreeViewDblClick: an entry with a container opens in a window of its own with Always open in separate
              window on (always_open_secondary_inventory_setting), else its children are shown or hidden -->
@@ -1203,6 +1217,7 @@
           <span class="tlabel">{t.name}{#if t.dist}{" "}<span class="tdist">{t.dist}</span>{/if}</span>
         </div>
       {/each}
+      {/if}
     </div>
     <!-- InvFilters' header (a double-click expands or collapses it), FilterEntry rows under it while expanded -->
     <div class="fbox" class:open={filtersOpen} style:height={filtersOpen ? `${clampFilters(filtersHeight)}px` : undefined}>
@@ -1221,6 +1236,8 @@
   </div>
   {/if}
   <div class="right">
+    <!-- _ShowInvContLoadingWheel: the right pane's LoadingWheel centred after 500 ms until the container is shown -->
+    {#if dockedLoading && wheelDue}<video class="load-wheel" src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video>{/if}
     <!-- _top_action_container: gone in compact mode (_get_top_action_container_display), the search in the header -->
     {#if !$compactSig}
     <div class="top">
@@ -1318,7 +1335,9 @@
   /* the tree entries TextCustom at TextColor.NORMAL 0.75, the selected one HIGHLIGHT 0.9 (read through gridcheck) */
   .inv { display: flex; height: 100%; min-height: 0; font-size: 14px; color: rgba(255, 255, 255, 0.75); user-select: none; }
   /* the tree column 152 wide (gridcheck: mainCont 18..170), its dragArea's 1 px line at its right, the right side's buttons from 12 past it (182) */
-  .tree { width: 152px; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
+  /* eveLoadingWheel.LoadingWheel: 64 x 64, uiconst.CENTER in its parent, BlendMode.ADD */
+  .load-wheel { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; transform: translate(-50%, -50%); mix-blend-mode: plus-lighter; pointer-events: none; }
+  .tree { position: relative; width: 152px; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
   /* invWindow's tree (read through gridcheck): a ScrollContainer padLeft -8 with 16 on top; each TreeViewEntry 24 high, its
      spacer (1 + level) * LEFTPUSH 8 + 16 wide with the 16 px toggle at its right (the Neocom arrowDown in it, padded 4 4 5 5,
      LED grey, turned a quarter while collapsed), the icon height - 2 = 22, the TextBody label 4 after it */
@@ -1409,7 +1428,7 @@
   .filters .caret::before { content: ""; position: absolute; left: 9px; top: 9px; width: 7px; height: 7px; background: rgba(255, 255, 255, 0.5);
     mask: url(/client-res/ui/texture/classes/neocom/arrowdown.png) center / 7px 7px no-repeat; -webkit-mask: url(/client-res/ui/texture/classes/neocom/arrowdown.png) center / 7px 7px no-repeat; transform: rotate(180deg); }
   .filters .caret.open::before { transform: none; }
-  .right { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .right { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .top { display: flex; align-items: center; gap: 0; height: 24px; margin-bottom: 16px; }
   /* ButtonIcon: its icon TextColor.NORMAL (0.75), HIGHLIGHT (0.9) hovered (read through gridcheck on Stack All, View mode, Sort By) */
   .tool { padding: 0; border: 0; background-color: transparent; cursor: pointer; width: 24px; height: 24px; flex: none; background: center / 16px 16px no-repeat; opacity: 0.75; }

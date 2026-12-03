@@ -20533,6 +20533,16 @@ app.get(/^\/client-res\/(dx9\/texture\/ui\/resdistpattern1\.dds|texture\/project
   });
 });
 
+// eveLoadingWheel.LoadingWheel's videos (res:/Video/loading/loading_16 / _32 / _64.webm, by its width), looped.
+app.get(/^\/client-res\/(video\/loading\/loading_(?:16|32|64)\.webm)$/, (req, res) => {
+  const file = clientTextures.fileFor(`res:/${req.params[0]}`);
+  if (!file) { res.status(404).end(); return; }
+  res.set("Cache-Control", "public, max-age=2592000, immutable");
+  res.type("webm").sendFile(file, (error) => {
+    if (error && !res.headersSent) res.status(404).end();
+  });
+});
+
 // The client's own UI typeface (carbonui.fontconst.EVEFONTFAMILY: EVE Sans Neue regular, condensed and expanded, each in
 // its italic and bold), for the page to draw its windows in the client's letters.
 app.get(/^\/client-res\/(ui\/fonts\/evesansneue-[a-z]+\.otf)$/, (req, res) => {
