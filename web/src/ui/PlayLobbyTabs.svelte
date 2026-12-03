@@ -295,8 +295,11 @@
 
 <div class="lobby-tabs" role="tablist">
   <button role="tab" data-ui-pointer={LOBBY_POINTERS.guests} class:on={tab === "guests"} aria-selected={tab === "guests"} title={plainText(word(TAB_HINTS.guests)) || undefined} onclick={() => choose("guests")}>Guests [{guests.length}]</button>
+  <span class="lobby-tab-gap" aria-hidden="true"></span>
   <button role="tab" data-ui-pointer={LOBBY_POINTERS.agents} class:on={tab === "agents"} aria-selected={tab === "agents"} title={plainText(word(TAB_HINTS.agents)) || undefined} onclick={() => choose("agents")}>Agents</button>
+  <span class="lobby-tab-gap" aria-hidden="true"></span>
   <button role="tab" data-ui-pointer={LOBBY_POINTERS.offices} class:on={tab === "offices"} aria-selected={tab === "offices"} title={plainText(word(TAB_HINTS.offices)) || undefined} onclick={() => choose("offices")}>Offices</button>
+  <span class="lobby-tab-gap" aria-hidden="true"></span>
   <button role="tab" data-ui-pointer={LOBBY_POINTERS.hangars} class:on={tab === "hangars"} aria-selected={tab === "hangars"} title={[plainText(word(HANGARS_HINT_TITLE)), plainText(word(TAB_HINTS.hangars))].filter(Boolean).join("\n") || undefined} onclick={() => choose("hangars")}>{word("UI/Station/Lobby/Hangars") || "Hangars"}</button>
 </div>
 {#if tab === "hangars"}
@@ -401,10 +404,15 @@
 {/if}
 
 <style>
-  .lobby-tabs { display: flex; gap: 2px; margin-top: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-  .lobby-tabs button { min-height: 0; padding: 4px 6px; background: transparent; border: 1px solid transparent; border-bottom: none;
-    color: #9a9e99; font: 12px/1.3 var(--font); cursor: pointer; }
-  .lobby-tabs button.on { color: #f0f1ee; background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12); box-shadow: inset 0 -2px 0 #d2d5d0; }
+  /* lobbyWnd._AddPanelToggleBtnCont: a TabGroup (padTop 16, 32 high) - each Tab its label's width (EveLabelMedium 14, TextColor.SECONDARY,
+     HIGHLIGHT selected or under the mouse), tabSpacing 24 compressed to minTabSpacing 12 where they do not fit (natively 16 at 244), a
+     DividerLine (white 0.1) along the foot and the SelectionIndicatorLine (THEME_ACCENT, 1 high) under the selected tab - native-lobby-layout-14598 */
+  .lobby-tabs { display: flex; align-items: stretch; height: 32px; margin-top: 16px; flex: none; box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1); }
+  .lobby-tab-gap { flex: 0 1 24px; min-width: 12px; }
+  .lobby-tabs button { flex: none; min-height: 0; height: 32px; padding: 0; background: transparent; border: none; white-space: nowrap;
+    color: rgba(255, 255, 255, 0.5); font: 14px/18px var(--font); cursor: pointer; transition: color 0.3s; }
+  .lobby-tabs button:hover { color: rgba(255, 255, 255, 0.9); transition: color 0.1s; }
+  .lobby-tabs button.on { color: rgba(255, 255, 255, 0.9); box-shadow: inset 0 -1px 0 var(--theme-accent, rgb(88, 167, 191)); }
   .lobby-guest-tools { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .lobby-guest-filter { position: relative; width: 100px; }
   .lobby-guest-filter input { box-sizing: border-box; width: 100%; height: 24px; padding: 2px 22px; border: 1px solid #444a48;
