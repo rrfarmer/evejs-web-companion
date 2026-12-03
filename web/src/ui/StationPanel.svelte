@@ -54,6 +54,8 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { changeQuickbar } from "./marketQuickbar.ts";
   import { addType } from "../bridge/marketQuickbar.ts";
+  import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
+  import { typeCompareTarget } from "./typeCompare.ts";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
   import KeyActivationWindow from "./KeyActivationWindow.svelte";
   import { ABYSS_WINDOW_LABELS, offersActivateAbyssalKey, type FilamentPlace } from "../bridge/abyssalKeys.ts";
@@ -554,7 +556,8 @@
     createContractItems?: readonly { readonly itemID: number; readonly stationID: number }[];
   } | null>(null);
   // the item menu's TRADEGROUP after View Market Details (menusvc: BuyThisType, FindInContracts, FindPersonalAssets, AddTypeToMarketQuickbar)
-  const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar"];
+  const MARKET_MENU_WORDS = ["UI/Inventory/ItemActions/BuyThisType", "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets", "UI/Inventory/ItemActions/AddTypeToMarketQuickbar",
+    "UI/Compare/CompareButton", "UI/Fitting/FittingWindow/SimulateShipFitting"];
   let panelEl = $state<HTMLElement | null>(null);
   // on the play page every menu is the client's ContextMenu: its entries in menuUtil.menuHierarchy group order (clientMenuOrder)
   const inPlayPage = $derived(!!panelEl?.closest(".fly-windows"));
@@ -2834,6 +2837,11 @@
           <button type="button" class="stn-menu-item" disabled={busy}
              data-menu-group="10" data-menu-order="11" onclick={() => contextAction(activateShipRow)}>Board Ship</button>
         {/if}
+        <!-- OfferSimulateShipFitting: Simulate Fit (ACTIONSGROUP) - the page simulates the active ship (flow.simulateShip) and opens the fitting window -->
+        {#if active && ship.singleton}
+          <button type="button" class="stn-menu-item" data-menu-group="10" data-menu-order="10"
+            onclick={() => contextAction(() => void flow.simulateShip().then(() => { dispatchEvent(new CustomEvent("evejs:open-fitting")); }).catch(() => {}))}>{plainText($words.templates["UI/Fitting/FittingWindow/SimulateShipFitting"] ?? "") || "Simulate Fit"}</button>
+        {/if}
         {#if ship.singleton && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
              data-menu-group="40" data-menu-order="41" data-menu-icon="inventory" onclick={() => contextAction(openInBays)}>{plainText($words.templates["UI/Commands/OpenCargoHold"] ?? "") || "Open Cargohold"}</button>
@@ -2947,6 +2955,10 @@
         <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="54" onclick={() => contextAction(row => findInContracts(row.typeID))}>{plainText($words.templates["UI/Inventory/ItemActions/FindInContracts"] ?? "") || "Find in Contracts"}</button>
         <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="55" onclick={() => contextAction(row => findInPersonalAssets(typeName(row.typeID)))}>{plainText($words.templates["UI/Inventory/ItemActions/FindPersonalAssets"] ?? "") || "Find in Personal Assets"}</button>
         <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="56" onclick={() => contextAction(row => changeQuickbar((q) => addType(q, row.typeID)))}>{plainText($words.templates["UI/Inventory/ItemActions/AddTypeToMarketQuickbar"] ?? "") || "Add to Market Quickbar"}</button>
+      {/if}
+      <!-- Compare (UI/Compare/CompareButton, no menu group: after the ship group) for a type the compare tool takes -->
+      {#if menu.contextAnchor && menu.row.categoryID !== null && menu.row.categoryID !== undefined && COMPARE_CATEGORIES.includes(menu.row.categoryID)}
+        <button type="button" class="stn-menu-item" data-menu-group="none" data-menu-order="65.5" onclick={() => contextAction(row => typeCompareTarget.ask([{ typeID: row.typeID, itemID: row.itemID }]))}>{plainText($words.templates["UI/Compare/CompareButton"] ?? "") || "Compare"}</button>
       {/if}
       {#if menu.contextAnchor && plexSource && menu.row.typeID === PLEX_TYPE_ID}
         <button type="button" class="stn-menu-item" disabled={busy}
