@@ -3,6 +3,7 @@ import type { Session, ApiOptions } from "../../../../web/src/plugin-api/index.t
 import type { QueueItem } from "../training/types.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
 import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
+import { corporationPlanID, corporationPlanInspection, corporationPlanTargets, listCorporationPlans, readCorporationPlan } from "../../training/corporationPlans.ts";
 import {
   cents,
   fields,
@@ -113,6 +114,13 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
         : {}),
     });
   }
+  const planRead = (route: string, body?: unknown) => read(route, options, body);
+  const planInspection = kind === "training-inspect" ? corporationPlanInspection(setup) : null;
+  if (planInspection?.planID === null) {
+    const plans = await listCorporationPlans(planRead);
+    current();
+    return finish("Corporation skill plans read", { characterID: id, ...plans });
+  }
   const [sheet, account] = await Promise.all([
     native(),
     read("/api/pilot-training/characters", options),
@@ -188,11 +196,13 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     }
   }
   if (kind === "training-inspect") {
-    const review = await readTrainingReviewInputs(
-      (service, method, args = []) => session.flow.flying.bridgeAsk(service, method, args),
-      id,
-      pilot.corporationID,
-    );
+    const [review, corporationPlan] = await Promise.all([
+      readTrainingReviewInputs(
+        (service, method, args = []) => session.flow.flying.bridgeAsk(service, method, args),
+        id, pilot.corporationID,
+      ),
+      planInspection?.planID ? readCorporationPlan(planRead, planInspection.planID) : null,
+    ]);
     current();
     return finish("Training inspected", {
       ...sheet,
@@ -200,6 +210,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       corporationID: pilot.corporationID,
       ...review,
       choices,
+      ...(corporationPlan ? { corporationPlan } : {}),
     });
   }
   const fit = setup.fittingID
@@ -229,8 +240,16 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     )
   )
     throw Error("Review the exact skill and funding before confirming training.");
-  const required: { typeID: number; toLevel: number }[] =
-    fit?.prerequisites ?? (await targets([setup.goalTypeID]));
+  const planID = setup.corporationPlanID;
+  if (planID !== undefined && (!combined || !corporationPlanID(planID) || setup.corporationID !== pilot.corporationID))
+    throw Error("The reviewed corporation plan no longer belongs to the selected pilot.");
+  const plan = planID ? await readCorporationPlan(planRead, planID) : null;
+  if (plan && (plan.goals[0]?.typeID !== setup.goalTypeID || plan.goals[0]?.level !== setup.skillLevel))
+    throw Error("The corporation skill plan changed; review again.");
+  const required: { typeID: number; toLevel: number }[] = plan
+    ? await corporationPlanTargets(planRead, plan)
+    : fit?.prerequisites ?? (await targets([setup.goalTypeID]));
+  current();
   if (setup.skillGoals?.length) {
     if (
       !Array.isArray(setup.skillGoals) ||
@@ -258,7 +277,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
           required.push({ typeID: g.typeID, toLevel: level });
     }
   }
-  if (setup.skillLevel)
+  if (!plan && setup.skillLevel)
     for (let n = 1; n <= setup.skillLevel; n++)
       required.push({ typeID: setup.goalTypeID, toLevel: n });
   const total = await quote(required);

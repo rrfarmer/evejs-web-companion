@@ -1,5 +1,6 @@
 import { trainingTargets, trainingPlanTargets } from "../shared/trainingTargets.ts";
 import { readRequiredSkills, readTypePrices } from "../shared/pilotTypeData.ts";
+import { corporationPlanID, corporationPlanInspection, corporationPlanTargets, listCorporationPlans, readCorporationPlan } from "./corporationPlans.ts";
 export { trainingTargets } from "../shared/trainingTargets.ts";
 import { randomUUID } from "node:crypto";
 import { fittingItems, fittingRow } from "../shared/savedFitting.ts";
@@ -49,6 +50,7 @@ type Setup = {
   skillLevel?: number;
   skillAction?: "purchase-only" | "queue-only" | "purchase-and-queue";
   skillReviewKey?: string;
+  corporationPlanID?: string;
   reviewedCorporateCents?: number;
   skillGoals?: { typeID: number; level: number }[];
 };
@@ -92,6 +94,7 @@ export function trainingSetup(input: unknown): Setup | null {
           "skillLevel",
           "skillAction",
           "skillReviewKey",
+          "corporationPlanID",
           "reviewedCorporateCents",
           "skillGoals",
         ].includes(k),
@@ -148,6 +151,10 @@ export function trainingSetup(input: unknown): Setup | null {
   )
     return null;
   const fitting = input.fittingID !== undefined || input.fingerprint !== undefined;
+  if (input.corporationPlanID !== undefined && (
+    !corporationPlanID(input.corporationPlanID) || !positive(input.corporationID) ||
+    input.skillAction !== "purchase-and-queue" || fitting || input.skillGoals !== undefined
+  )) return null;
   if ((usesCorporation || fitting) && !positive(input.corporationID)) return null;
   if (
     fitting &&
@@ -180,6 +187,7 @@ export function trainingSetup(input: unknown): Setup | null {
     ...(input.corporateFunding === true ? { corporateFunding: true } : {}),
     ...(input.fundingPolicy === undefined ? {} : { fundingPolicy: input.fundingPolicy }),
     ...(positive(input.corporationID) ? { corporationID: input.corporationID } : {}),
+    ...(input.corporationPlanID === undefined ? {} : { corporationPlanID: input.corporationPlanID }),
     ...(fitting ? { fittingID: input.fittingID, fingerprint: input.fingerprint } : {}),
     ...(independent
       ? {
@@ -654,7 +662,14 @@ export function createTrainingRun(
       const verifyFit = async () => {
         if (setup.fittingID) await readFit();
       };
-      const work = async () => {
+      const readTargets = async () => {
+        if (setup.corporationPlanID) {
+          const plan = await readCorporationPlan(fetchJSON, setup.corporationPlanID);
+          const first = plan.goals[0];
+          if (first?.typeID !== setup.goalTypeID || first.level !== setup.skillLevel)
+            throw Error("The corporation skill plan changed; review again.");
+          return corporationPlanTargets(fetchJSON, plan);
+        }
         const fit = setup.fittingID ? await readFit() : [setup.goalTypeID];
         if (fit.length > 50)
           throw Error("The selected fitting exceeds the supported review size.");
@@ -695,6 +710,10 @@ export function createTrainingRun(
         if (setup.skillAction)
           for (let n = 1; n <= setup.skillLevel!; n++)
             targets.push({ typeID: setup.goalTypeID, toLevel: n });
+        return targets;
+      };
+      const work = async () => {
+        const targets = await readTargets();
         let sheet = await readSheet();
         const known = new Map(sheet.skills.map((s) => [s.typeID, s.level]));
         const missing = [
@@ -739,6 +758,7 @@ export function createTrainingRun(
           );
           if (
             !positive(corporationID) ||
+            (setup.corporationPlanID && corporationID !== setup.corporationID) ||
             skillReviewKey(corporationID, targets, sheet, total, reviewedAdditions) !==
               setup.skillReviewKey
           )
@@ -989,10 +1009,11 @@ export const trainingInspectRun: BackendRun = {
         ? trainingSetup({ ...input, maxSpendISK: 0 })
         : null;
     const sheetOnly = skillSheetInspection(input);
-    return exact || sheetOnly || (object(input) && Object.keys(input).length === 0)
+    const plans = corporationPlanInspection(input);
+    return exact || sheetOnly || plans || (object(input) && Object.keys(input).length === 0)
       ? {
           ok: true,
-          setup: exact || sheetOnly ? (input as JsonValue) : {},
+          setup: exact || sheetOnly || plans ? (input as JsonValue) : {},
           name: "Inspect training",
           policy: { riskClasses: [], restartSafe: false },
         }
@@ -1052,9 +1073,20 @@ export const trainingInspectRun: BackendRun = {
         });
         return;
       }
-      const [corporation, native] = await Promise.all([
+      const plans = corporationPlanInspection(run.setup);
+      if (plans?.planID === null) {
+        const list = await listCorporationPlans(json);
+        run.report({
+          status: "stopped",
+          phase: "Corporation skill plans read",
+          readout: { characterID: run.characterID, ...list },
+        });
+        return;
+      }
+      const [corporation, native, corporationPlan] = await Promise.all([
         ask("corpRegistry", "GetCorporation"),
         json("/api/bridge/skills"),
+        plans?.planID ? readCorporationPlan(json, plans.planID) : null,
       ]);
       const corp = fields(corporation);
       const corporationID = Number(scalar(corp.corporationID));
@@ -1169,14 +1201,15 @@ export const trainingInspectRun: BackendRun = {
         ...review,
         ...compactTrainingInspection(sheet),
         choices,
+        ...(corporationPlan ? { corporationPlan } : {}),
       };
       if (Buffer.byteLength(JSON.stringify(readout)) > 16 * 1024) {
         // Large sheets can still be inspected. The page reads its own prices in that case.
         for (const fit of choices) delete fit.bookPricesCents;
         if (Buffer.byteLength(JSON.stringify(readout)) > 16 * 1024)
-          throw Error(
-            "The native training sheet and fitting exceed the hosted inspection response budget.",
-          );
+          throw Error(corporationPlan
+            ? "The native skill sheet and corporation skill plan exceed the 16 KiB hosted inspection limit."
+            : "The native training sheet and fitting exceed the hosted inspection response budget.");
       }
       run.report({
         status: "stopped",

@@ -1,6 +1,12 @@
 import { nextLocalID } from "../app/localID.ts";
 import { trainingPlanTargets, trainingTargets } from "../../shared/trainingTargets.ts";
 import { readHullCatalogue, readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
+import {
+  corporationPlanID,
+  corporationPlanTargets,
+  type CorporationPlan,
+  type CorporationPlanList,
+} from "../../training/corporationPlans.ts";
 import { isListValue, readKeyVal } from "../../shared/wire.ts";
 import {
   FITTING_TIERS,
@@ -149,6 +155,7 @@ const skillReviews = new Map<
     characterID: number;
     typeID: number;
     level: number;
+    corporationPlan?: { id: string; corporationID: number };
     token: string;
     baseUrl: string;
     identity: string;
@@ -424,6 +431,7 @@ async function inspect(id: number, options: ApiOptions, selection: JsonValue = {
     characterID: id,
     corporationID: r.corporationID,
     choices: r.choices,
+    corporationPlan: raw.corporationPlan as CorporationPlan | undefined,
     skills: r.skills,
     queue: r.queue,
     balanceISK: r.balanceISK,
@@ -1321,6 +1329,63 @@ export async function reviewIndependentTraining(
   )
     throw Error("Choose an exact pilot, skill, level and funding policy.");
   const quote = await hullQuote(characterID, typeID, options, { level, policy });
+  return reviewSkillTargets(quote, input, options, catalogue);
+}
+
+export async function readTrainingCorporationPlans(characterID: number, options: ApiOptions): Promise<CorporationPlanList> {
+  const result = await trainingAdapterContext().runHosted(characterID, "training-inspect", { corporationPlans: true }, options),
+    raw = result.readout as (CorporationPlanList & { characterID?: unknown }) | null;
+  if (result.phase !== "Corporation skill plans read" || raw?.characterID !== characterID ||
+    !Array.isArray(raw.choices) || raw.choices.some(plan => !corporationPlanID(plan?.id) || typeof plan.name !== "string") ||
+    !Number.isSafeInteger(raw.unavailableCount) || raw.unavailableCount < 0)
+    throw Error(result.why ?? "The corporation skill plans could not be verified.");
+  return { choices: raw.choices, unavailableCount: raw.unavailableCount };
+}
+
+export async function reviewCorporationTraining(
+  input: { characterID: number; planID: string; policy: FundingPolicy; trainingWallet: TrainingWallet | null },
+  options: ApiOptions,
+) {
+  const { characterID, planID, policy } = input;
+  if (!positive(characterID) || !corporationPlanID(planID) || !isTrainingFundingPolicy(policy))
+    throw Error("Choose an exact corporation skill plan, pilot and funding policy.");
+  const inspection = await inspect(characterID, options, { corporationPlans: true, planID });
+  const plan: CorporationPlan | undefined = inspection.corporationPlan;
+  if (!plan || !Array.isArray(plan.goals) || typeof plan.name !== "string")
+    throw Error("The selected corporation plan could not be verified.");
+  const api = trainingAdapterContext().authenticatedJson;
+  const targets = await corporationPlanTargets(path => api(path, options), plan);
+  const quote = await quoteTrainingTargets(targets, inspection, options, true);
+  const first = plan.goals[0];
+  const reviewed = await reviewSkillTargets(quote, { ...input, typeID: first?.typeID ?? 0, level: first?.level ?? 0 }, options,
+    undefined, { id: planID, corporationID: inspection.corporationID });
+  const skills = new Map(reviewed.requirements.map(skill => [skill.typeID, skill]));
+  const targetsByType = new Map<number, number>();
+  const goals = plan.goals.map(goal => {
+    const skill = skills.get(goal.typeID);
+    targetsByType.set(goal.typeID, Math.max(goal.level, targetsByType.get(goal.typeID) ?? 0));
+    return {
+      ...goal,
+      name: skill?.name ?? `Skill ${goal.typeID}`,
+      currentLevel: skill?.currentLevel ?? 0,
+      bookMissing: skill?.bookMissing ?? false,
+    };
+  });
+  return {
+    ...reviewed,
+    plan: { name: plan.name, goals: currentTrainingRequirements(goals, reviewed.sheet) },
+    prerequisites: reviewed.requirements.filter(skill => (targetsByType.get(skill.typeID) ?? 0) < skill.level),
+  };
+}
+
+async function reviewSkillTargets(
+  quote: Awaited<ReturnType<typeof hullQuote>>,
+  input: { characterID: number; typeID: number; level: number; policy: FundingPolicy; trainingWallet: TrainingWallet | null },
+  options: ApiOptions,
+  catalogue?: readonly CatalogueSkill[],
+  corporationPlan?: { id: string; corporationID: number },
+) {
+  const { characterID, typeID, level, policy, trainingWallet } = input;
   const additions = trainingQueueAdditions(quote, quote.targets);
   const names = await readTrainingSkillNames(
     [...quote.requirements, ...quote.queue.entries],
@@ -1353,7 +1418,12 @@ export async function reviewIndependentTraining(
     : trainingFundingEstimate(quote, policy, trainingWallet);
   const baseUrl = options.baseUrl ?? "";
   for (const [id, review] of skillReviews) {
-    if (review.characterID === characterID && review.token === options.token && review.baseUrl === baseUrl)
+    if (
+      review.characterID === characterID &&
+      review.token === options.token &&
+      review.baseUrl === baseUrl &&
+      Boolean(review.corporationPlan) === Boolean(corporationPlan)
+    )
       skillReviews.delete(id);
   }
   let reviewID: string | null = null;
@@ -1369,6 +1439,7 @@ export async function reviewIndependentTraining(
       characterID,
       typeID,
       level,
+      corporationPlan,
       token: options.token,
       baseUrl,
       identity: skillReviewKey(
@@ -1384,6 +1455,7 @@ export async function reviewIndependentTraining(
   return {
     reviewID,
     target: { typeID, level, name: nameOf(typeID) },
+    requirements,
     prerequisites: requirements.filter((skill) => skill.typeID !== typeID),
     books,
     totalISK: quote.unpriced.length ? undefined : String(quote.totalISK),
@@ -1410,6 +1482,9 @@ export async function confirmIndependentTraining(id: string, options: ApiOptions
       skillReviewKey: review.identity,
       reviewedCorporateCents: review.reviewedCorporateCents,
       ...review.funding,
+      ...(review.corporationPlan ? {
+        corporationPlanID: review.corporationPlan.id, corporationID: review.corporationPlan.corporationID,
+      } : {}),
     },
     options,
   );

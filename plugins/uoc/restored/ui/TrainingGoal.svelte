@@ -1,11 +1,15 @@
 <script lang="ts">
   import ShipMastery from "./ShipMastery.svelte";
   import TrainingEstimate from "./TrainingEstimate.svelte";
+  import TrainingReviewDetails from "./TrainingReviewDetails.svelte";
   import { formatTrainingISK } from "../training/estimate.ts";
   import { FITTING_TIERS, type PlanDepth } from "../training/planner.ts";
   import {
     readTrainingHullGoals,
     readTrainingFittingGoals,
+    readTrainingCorporationPlans,
+    reviewCorporationTraining,
+    confirmIndependentTraining,
     runTrainingGoal,
     type ApiOptions,
   } from "../adapters/training.ts";
@@ -35,7 +39,16 @@
     busy = $state(false);
   let hullSearch = $state<Awaited<ReturnType<typeof readTrainingHullGoals>> | null>(null);
   const goals = $derived(hullSearch?.goals ?? []);
-  let kind = $state<"FITTING" | "HULL">("FITTING");
+  let kind = $state<"FITTING" | "HULL" | "CORPORATION_PLAN">("FITTING");
+  let corporationPlans = $state<Awaited<ReturnType<typeof readTrainingCorporationPlans>> | null>(null);
+  let corporationPlanID = $state("");
+  let planReview = $state<Awaited<ReturnType<typeof reviewCorporationTraining>> | null>(null);
+  const displayedPlanGoals = $derived(
+    planReview ? currentTrainingRequirements(planReview.plan.goals, latestSheet ?? planReview.sheet) : [],
+  );
+  let pendingPlanFunding = $state("");
+  const planFunding = $derived(JSON.stringify([fundingPolicy, trainingWallet?.corporationID, trainingWallet?.accountKey]));
+  const planConfirmable = $derived(!!planReview?.reviewID && pendingPlanFunding === planFunding);
   let planDepth = $state<PlanDepth>("FAST");
   let excludedOptionalTypeIDs = $state<number[]>([]);
   let library = $state<Awaited<ReturnType<typeof readTrainingFittingGoals>> | null>(null);
@@ -95,7 +108,37 @@
   function resetReview() {
     result = null;
     excludedOptionalTypeIDs = [];
+    planReview = null;
     message = "";
+  }
+  async function corporationPlanAction(mode: "LIST" | "REVIEW" | "CONFIRM") {
+    if (busy) return;
+    busy = true;
+    message = "";
+    try {
+      if (mode === "LIST") {
+        corporationPlanID = "";
+        planReview = null;
+        corporationPlans = null;
+        corporationPlans = await readTrainingCorporationPlans(characterID, options);
+      } else if (mode === "REVIEW") {
+        planReview = null;
+        const funding = planFunding;
+        planReview = await reviewCorporationTraining({ characterID, planID: corporationPlanID,
+          policy: fundingPolicy, trainingWallet }, options);
+        pendingPlanFunding = funding;
+        queueChanged(planReview.sheet);
+      } else if (planConfirmable && planReview?.reviewID) {
+        const id = planReview.reviewID;
+        planReview = null;
+        queueChanged(await confirmIndependentTraining(id, options));
+        message = "The native training queue was verified.";
+      }
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    } finally {
+      busy = false;
+    }
   }
   function toggleSkill(typeID: number, checked: boolean) {
     excludedOptionalTypeIDs = checked
@@ -182,6 +225,7 @@
   <div class="choices">
     <label>Train for<select bind:value={kind} disabled={busy} onchange={resetReview}>
       <option value="FITTING">Saved corporate fitting</option><option value="HULL">Hull only</option>
+      <option value="CORPORATION_PLAN">Corporation skill plan</option>
     </select></label>
     {#if kind==="FITTING"}
       <button type="button" disabled={busy} onclick={()=>void loadLibrary()}>{library?"Refresh fitting library":"Open corporation fitting library"}</button>
@@ -198,6 +242,26 @@
         </select></label>
         {#if selectedFit?.issue}<p role="status">{selectedFit.name}: {selectedFit.issue}</p>{/if}
       {/if}
+    {:else if kind === "CORPORATION_PLAN"}
+      <button type="button" disabled={busy} onclick={() => void corporationPlanAction("LIST")}>
+        {corporationPlans ? "Refresh corporation skill plans" : "Open corporation skill plans"}
+      </button>
+      {#if corporationPlans?.choices.length}
+        <label>Corporation skill plan<select bind:value={corporationPlanID} disabled={busy} onchange={resetReview}>
+          <option value="">Choose a plan</option>
+          {#each corporationPlans.choices as plan (plan.id)}<option value={plan.id}>{plan.name}</option>{/each}
+        </select></label>
+      {:else if corporationPlans && !corporationPlans.unavailableCount}
+        <p>No corporation skill plans are available for this pilot.</p>
+      {/if}
+      {#if corporationPlans?.unavailableCount}
+        {@const count = corporationPlans.unavailableCount}
+        <p role="status">
+          {count} corporation skill {count === 1 ? "plan was" : "plans were"} skipped because the plan details could not be read.
+        </p>
+      {/if}
+      <button type="button" disabled={busy || !corporationPlanID} onclick={() => void corporationPlanAction("REVIEW")}>Review training</button>
+      <button type="button" class="primary" disabled={busy || !planConfirmable} onclick={() => void corporationPlanAction("CONFIRM")}>Confirm training</button>
     {:else}
     <label>Find a ship <input type="search" bind:value={query} disabled={busy}
       oninput={clearHullSearch} /></label>
@@ -212,16 +276,34 @@
     {#if kind==='FITTING'}<label>Fitting plan depth<select bind:value={planDepth} disabled={busy} onchange={resetReview}>
       {#each FITTING_TIERS as tier}<option value={tier}>{tier}</option>{/each}
     </select></label><p>FAST covers mandatory fitting skills. BALANCED adds early support, VETERAN develops professional skills, and ELITE adds advanced goals for the chosen fitting.</p>{/if}
+    {#if kind !== "CORPORATION_PLAN"}
     <button type="button" disabled={busy || (kind==="FITTING"?!selectedFit:!selected)} onclick={() => void execute("PREVIEW")}>Show skills and cost</button>
     <button type="button" class="primary" disabled={busy || result?.phase!=='PREVIEW' || !!result.blockers?.length || (kind==="FITTING"?!selectedFit:!selected)} onclick={() => void execute("START")}>
       Start training
     </button>
+    {/if}
   </div>
   {#if kind === "HULL" && hullSearch?.unavailableTypeIDs.length}
     {@const count = hullSearch.unavailableTypeIDs.length}
     <p role="status">
       Ship search results are incomplete. Metadata is unavailable for {count} market {count === 1 ? "match" : "matches"}.
     </p>
+  {/if}
+  {#if kind === "CORPORATION_PLAN" && planReview}
+    <h4>{planReview.plan.name}</h4>
+    {#if displayedPlanGoals.length}
+      <ul>
+        {#each displayedPlanGoals as goal}
+          <li>{goal.name} · Level {goal.level}
+            {#if goal.reviewState === "TRAINED"} · trained
+            {:else if goal.reviewState === "TRAINING"} · training
+            {:else if goal.reviewState === "ALREADY_QUEUED"} · queued
+            {:else} · will train{/if}
+          </li>
+        {/each}
+      </ul>
+      <TrainingReviewDetails reviewed={planReview} completeMessage="All requirements are trained or queued." />
+    {:else}<p>This plan contains no skills.</p>{/if}
   {/if}
   {#if kind === "FITTING" && library?.unavailableFittingIDs.length}
     <p role="status">
@@ -272,7 +354,7 @@
   {/if}
   {#if message}<p role="status">{message}</p>{/if}
 </section>
-{#if (kind==='FITTING'?selectedFit?.shipTypeID:selected)}
+{#if kind !== 'CORPORATION_PLAN' && (kind==='FITTING'?selectedFit?.shipTypeID:selected)}
  {#key kind==='FITTING'?selectedFit?.shipTypeID:selected}
   <ShipMastery {characterID} {options} {fundingPolicy} {trainingWallet} {latestSheet} {queueChanged} shipTypeID={kind==='FITTING'?selectedFit!.shipTypeID:selected}/>
  {/key}
