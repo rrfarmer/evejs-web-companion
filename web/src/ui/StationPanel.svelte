@@ -120,6 +120,7 @@
   import { resolvedName, nameKey, type NameKind, type NameRef } from "../store/names.ts";
   import { formatIsk } from "./isk.ts";
   import { structureHasCapability } from "../nav/dockableLocation.ts";
+  import { bracketIcon, loadBrackets } from "../play/brackets.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, PersonalAssetSelection } from "../app/flow.ts";
   import type {
@@ -356,6 +357,9 @@
   if (typeof localStorage !== "undefined") {
     try { if (localStorage.getItem(lobbyShipViewKey) === "details") lobbyShipView = "details"; } catch {}
   }
+  // bracketMgr's tables, for the ship cards' group icon (bracketSvc.GetBracketIcon)
+  let bracketsReady = $state(false);
+  void loadBrackets().then(() => { bracketsReady = true; });
   function setLobbyShipView(mode: "cards" | "details"): void {
     lobbyShipView = mode;
     try { localStorage.setItem(lobbyShipViewKey, mode); } catch {}
@@ -664,6 +668,9 @@
     for (const corporationID of $station.offices?.corporationIDs ?? []) {
       refs.push({ kind: "corporation", id: corporationID });
     }
+    // the lobby ship cards' group line (ShipItemCard: the ship's group name)
+    // (the typeGroup name kind is keyed by the type: its group's name)
+    if (lobbyHangars) for (const typeID of new Set($inventory.hangar.rows.filter((row) => row.categoryID === 6).map((row) => row.typeID))) refs.push({ kind: "typeGroup", id: typeID });
     if (refs.length > 0) {
       flow.requestNames(refs);
     }
@@ -2284,7 +2291,8 @@
               ondblclick={() => activateShipRow(ship)}>
               <span class="lsc-icon"><TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" /></span>
               <span class="lsc-content">
-                <span class="lsc-group"></span>
+                <!-- groupCont: the group's bracket icon (GetBracketIcon, TextColor.NORMAL) and its name 20 in (TextDetail, SECONDARY) -->
+                <span class="lsc-group">{#if bracketsReady && bracketIcon({ typeID: ship.typeID, groupID: ship.groupID, categoryID: ship.categoryID })}<img alt="" src={bracketIcon({ typeID: ship.typeID, groupID: ship.groupID, categoryID: ship.categoryID })} width="16" height="16" />{/if}<span>{resolvedName($names.resolved, "typeGroup", ship.typeID, "")}</span></span>
                 <span class="lsc-name">{nameOf(ship)}</span>
                 <span class="lsc-type">{typeName(ship.typeID)}</span>
               </span>
@@ -2851,7 +2859,9 @@
   .lsc-icon { grid-row: 1; grid-column: 1; padding: 2px; }
   .lsc-icon :global(.type-icon) { width: 64px; height: 64px; }
   .lsc-content { grid-row: 1; grid-column: 2; display: flex; flex-direction: column; min-width: 0; padding: 6px 6px 0; }
-  .lsc-group { height: 16px; flex: none; margin-bottom: 5px; }
+  .lsc-group { position: relative; height: 16px; flex: none; margin-bottom: 5px; display: block; }
+  .lsc-group img { position: absolute; left: 0; top: 0; opacity: 0.75; }
+  .lsc-group span { position: absolute; left: 20px; top: 0; font: 12px/16px var(--font); color: rgba(255, 255, 255, 0.5); white-space: nowrap; }
   .lsc-name { font: 700 14px/18px var(--font); color: rgba(255, 255, 255, 0.9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lsc-type { font: 12px/16px var(--font); color: rgba(255, 255, 255, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lsc-bottom { grid-row: 2; grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; margin: 0 2px 2px;
