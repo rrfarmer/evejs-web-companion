@@ -1891,7 +1891,7 @@
     </div>
 
     {#if !g.collapsed}
-      {#if groupDisplay !== "icons"}<div class="stn-colhead">
+      {#if groupDisplay !== "icons"}<div class="stn-colhead" data-display={groupDisplay}>
         <span class="stn-cell-pick">
           {#if !g.readOnly && g.shown.length > 0}
             <input
@@ -2885,6 +2885,25 @@
   .lobby-hangars .stn-rows[data-display="icons"] .stn-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden;
     font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
   .lobby-hangars .stn-rows[data-display="icons"] :is(.stn-cell-move, .stn-cell-pick) { display: none; }
+  /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
+     (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
+     EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
+  .lobby-hangars .stn-colhead { height: 24px; margin-top: 8px; padding: 0; column-gap: 0; border: 0; background: none;
+    font: 12px/16px var(--font); letter-spacing: normal; text-transform: none; color: rgba(255, 255, 255, 0.5); }
+  .lobby-hangars .stn-colhead[data-display="details"] { grid-template-columns: 182px 62px; }
+  .lobby-hangars .stn-colhead[data-display="list"] { grid-template-columns: 148px 62px; }
+  .lobby-hangars .stn-colhead :is(.stn-cell-pick, .stn-cell-icon, .stn-cell-unit, .stn-cell-vol, .stn-cell-state, .stn-cell-move) { display: none; }
+  .lobby-hangars .stn-colhead .stn-sort { height: 24px; padding: 0 8px; text-align: left; color: inherit; }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row { column-gap: 0; padding: 0; border: 0; }
+  .lobby-hangars .stn-rows[data-display="details"] > .stn-row { grid-template-columns: 32px 145px 62px; min-height: 42px; height: 42px; padding-left: 5px; }
+  .lobby-hangars .stn-rows[data-display="details"] .stn-cell-icon :global(.type-icon) { width: 32px; height: 32px; }
+  .lobby-hangars .stn-rows[data-display="details"] .stn-cell-name { padding-left: 9px; }
+  .lobby-hangars .stn-rows[data-display="list"] > .stn-row { grid-template-columns: 148px 62px; min-height: 21px; height: 21px; align-items: start; padding-top: 2px; box-sizing: border-box; }
+  .lobby-hangars .stn-rows[data-display="list"] .stn-cell-icon { display: none; }
+  .lobby-hangars .stn-rows[data-display="list"] .stn-cell-name { padding-left: 12px; }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) .stn-name { font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) :is(.stn-meta, .stn-cell-pick, .stn-cell-unit, .stn-cell-vol, .stn-cell-state, .stn-cell-move) { display: none; }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) .stn-cell-qty { padding-right: 8px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); text-align: right; }
   .lobby-ship-card { position: relative; box-sizing: border-box; width: 235px; max-width: 100%; height: 106px; padding: 3px; display: grid;
     grid-template-columns: 68px 1fr; grid-template-rows: 1fr 32px; cursor: default; outline: none; }
   .lobby-ship-card::before, .lobby-ship-card::after { content: ""; position: absolute; inset: 3px; pointer-events: none; }
