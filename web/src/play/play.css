@@ -335,7 +335,12 @@ button { font: inherit; color: inherit; }
 .nc-btn.nc-portrait img { width: var(--nc-w); height: var(--nc-w); opacity: 1; }
 .nc-btn:hover img { filter: brightness(1.4); transition: filter 0.1s linear; }
 .nc-btn:active img { filter: brightness(1.6); transition: filter 0.1s linear; }
-.nc-btn.nc-portrait img, .nc-btn.nc-portrait:hover img, .nc-btn.nc-portrait:active img { filter: none; }
+/* ButtonCharacterIcon: charPic fills the button (TOALL, no padding, normal blend) in COLOR_IDLE SILVER_GREY (0.69) - natively
+   rgba (0.69, 0.69, 0.69, 1) at glow 0 (native-neocom-badges-14578); under the mouse white with glow 0.1 over TIME_ENTRY 0.1 s,
+   back over TIME_EXIT 0.3 s; pressed glow 0.2 (its own _AnimMouse*, not the 0.4 / 0.6 of the other buttons) */
+.nc-btn.nc-portrait img { filter: brightness(0.69); transition: filter 0.3s linear; }
+.nc-btn.nc-portrait:hover img { filter: brightness(1.1); transition: filter 0.1s linear; }
+.nc-btn.nc-portrait:active img { filter: brightness(1.2); transition: filter 0.1s linear; }
 .nc-fill { flex: 1; }
 .neocom .nc-buttons { flex: 0 1 auto; min-height: 0; overflow: hidden; }
 .neocom .nc-buttons > .nc-btn { flex: none; }
