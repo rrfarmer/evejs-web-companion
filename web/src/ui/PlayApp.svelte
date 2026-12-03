@@ -5736,8 +5736,24 @@
               {/if}
             </div>
           {/if}
-          <div class="station-name">{moonRefinery?.name ?? $station?.station?.stationName ?? "Station"}</div>
-          <div class="station-sub">{$station?.station?.solarSystemName ?? ""}{#if typeof $station?.station?.security === "number"}<span class="lobby-sec"> {$station.station.security.toFixed(1)}</span>{/if}</div>
+          <!-- LobbyWnd: the owner's logo (corpLogoParent), then the service buttons (serviceButtons, idx 2: a centred FlowContainer, padding
+               24 / 16 / 24 / 0), then the StationButtonGrid (padTop 16), the corvette (padTop 16) and the tabs; no station name or
+               system line (natively at Jita 4-4: the logo at 76, 50, the grid at 42, 194, Undock at 18, 278, 244 x 40, the corvette at
+               66, 334, the tabs at 382 - native-lobby-layout-14598) -->
+          <div class="lobby-services" data-ui-pointer={LOBBY_POINTERS.services}>
+            {#each lobbyServices as svc (svc.label)}
+              <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : svc.restricted ? "restricted" : "available"}
+                aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)}
+                onmouseenter={(event) => lobbyServiceTip(event.currentTarget, svc)} onmouseleave={hideLabelShortcutTooltip}
+                onclick={() => { hideLabelShortcutTooltip(); selectLobbyService(svc); }}>
+                <img alt="" src={clientTexture(`res:/UI/Texture/WindowIcons/${svc.icon}.png`)} />
+              </button>
+            {/each}
+          </div>
+          {#if controllingStructure}
+            <div class="station-name">{moonRefinery?.name ?? $station?.station?.stationName ?? "Station"}</div>
+            <div class="station-sub">{$station?.station?.solarSystemName ?? ""}{#if typeof $station?.station?.security === "number"}<span class="lobby-sec"> {$station.station.security.toFixed(1)}</span>{/if}</div>
+            {/if}
           {#if controllingStructure}
             <div class="refinery-controls">
               {#if moonRefinery}<button class="academy-service" disabled={structureControlPending} onclick={() => open("moonMining")}>Moon Mining</button>{/if}
@@ -5771,16 +5787,6 @@
             </button>
           {/if}
           {#if error}<div class="error lobby-error">{error}</div>{/if}
-          <div class="lobby-services" data-ui-pointer={LOBBY_POINTERS.services}>
-            {#each lobbyServices as svc (svc.label)}
-              <button type="button" class="lobby-svc" data-service-state={svc.unavailable ? "unavailable" : svc.restricted ? "restricted" : "available"}
-                aria-label={svc.label} disabled={svc.disabled} data-ui-pointer={stationPointerName(svc.icon)}
-                onmouseenter={(event) => lobbyServiceTip(event.currentTarget, svc)} onmouseleave={hideLabelShortcutTooltip}
-                onclick={() => { hideLabelShortcutTooltip(); selectLobbyService(svc); }}>
-                <img alt="" src={clientTexture(`res:/UI/Texture/WindowIcons/${svc.icon}.png`)} />
-              </button>
-            {/each}
-          </div>
           <PlayLobbyTabs {session} onOpenAgents={() => open("agents")} onOpenInventory={() => open("inventory")}
             guestMenu={(guests) => lobbyGuestMenu(session, guests)}
             onReprocess={reprocessingAvailable ? reprocessSelection : undefined} />
@@ -7336,9 +7342,11 @@
   .metenox-controls { position: absolute; top: 160px; right: 16px; z-index: 5; }
   .refinery-controls { display: flex; gap: 8px; flex-wrap: wrap; }
   .lobby-body { padding: 10px 12px 14px; }
+  /* LobbyWnd's content main: 16 in from the window's 2 px frame, under the 48 header (natively Undock 18 in, 244 wide) */
+  .station-lobby-body { padding: 8px 7px 14px; }
   .station-lobby-body { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   .lobby-body .station-name { position: static; font-size: 18px; color: #f0f1ee; line-height: 1.25; }
-  .lobby-owner { display: grid; justify-items: center; margin-bottom: 8px; }
+  .lobby-owner { display: grid; justify-items: center; margin-bottom: 0; }
   .lobby-structure-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
   .lobby-structure-buttons > button { flex: 1 1 calc(50% - 4px); min-width: max-content; margin: 0; }
   .lobby-owner-logo { width: 128px; height: 128px; }
@@ -7346,14 +7354,14 @@
   .lobby-owner-name { margin-top: 8px; font-size: 18px; color: #f0f1ee; text-align: center; }
   .lobby-body .station-sub { position: static; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
   .lobby-sec { color: #5fd38c; }
-  .lobby-body .undock { position: static; display: block; width: 100%; margin: 12px 0 10px; }
+  .lobby-body .undock { position: static; display: block; width: 100%; height: 40px; box-sizing: border-box; margin: 16px 0 0; }
   .lobby-error { position: static; margin: 0 0 8px; }
   .academy-service { width: 100%; margin-bottom: 10px; padding: 7px; border: 1px solid #6b939e;
     border-radius: 0 0 8px 8px; background: #13282f; color: #d5eef2; cursor: pointer; }
   .academy-service:hover:enabled { background: #26434b; }
   .academy-service:disabled { opacity: 0.5; cursor: default; }
-  .lobby-corvette { display: block; width: fit-content; min-width: min(148px, 100%); min-height: 32px; margin-inline: auto; }
-  .lobby-services { display: flex; flex: none; justify-content: center; flex-wrap: wrap; gap: 4px; margin-inline: 16px; }
+  .lobby-corvette { display: block; width: fit-content; min-width: min(148px, 100%); min-height: 32px; height: 32px; box-sizing: border-box; margin: 16px auto 0; }
+  .lobby-services { display: flex; flex: none; justify-content: center; flex-wrap: wrap; gap: 4px; margin: 16px 24px 0; }
   .lobby-svc { display: grid; place-items: center; box-sizing: border-box; flex: 0 0 32px; width: 32px; height: 32px; min-height: 0;
     padding: 0; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
   .lobby-svc:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.2); }

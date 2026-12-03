@@ -1,6 +1,6 @@
 """The docked Station Services window (dockedUI/lobbyWnd.LobbyWnd) as the client draws it: its rect, and in drawing order
-each displayed label (text, font size, colour) and each button / ButtonIcon (name, hint, enabled) with its place relative
-to the window, to depth 14, the first 120. Read only: the window is the one the station already shows."""
+every displayed child with a size (depth, class, name, place relative to the window, and its text, texture or hint
+where it has one), to depth 16, the first 220. Read only: the window is the one the station already shows."""
 import blue
 
 def safe(fn):
@@ -28,18 +28,25 @@ def measure():
     wl, wt, ww, wh = wnd.GetAbsolute()
     rows = []
     def walk(o, d=0):
-        if d > 14 or len(rows) >= 120:
+        if d > 16 or len(rows) >= 220:
             return
         if not getattr(o, 'display', True):
             return
         n = type(o).__name__
-        t = getattr(o, 'text', None)
         r = safe(lambda: o.GetAbsolute())
         rel = [r[0] - wl, r[1] - wt, r[2], r[3]] if isinstance(r, tuple) else r
+        t = getattr(o, 'text', None)
+        tex = safe(lambda: o.texturePath) if hasattr(o, 'texturePath') else None
+        hint = safe(lambda: o.hint) if hasattr(o, 'hint') else None
+        row = [d, n, text(getattr(o, 'name', ''))[:30], rel]
         if isinstance(t, basestring) and t.strip():
-            rows.append(['label', n, text(t), safe(lambda: o.fontsize), safe(lambda: [round(x, 3) for x in o.GetRGBA()]), rel])
-        elif 'Button' in n:
-            rows.append(['button', n, text(getattr(o, 'name', '')), text(safe(lambda: o.hint)), safe(lambda: bool(o.enabled)) if hasattr(o, 'enabled') else None, rel])
+            row.append('t:' + text(t)[:50])
+        if tex and not str(tex).startswith('error'):
+            row.append('x:' + text(tex)[-50:])
+        if hint and not str(hint).startswith('error'):
+            row.append('h:' + text(hint)[:40])
+        if isinstance(rel, list) and rel[2] > 0 and rel[3] > 0:
+            rows.append(row)
         for c in (getattr(o, 'children', None) or []):
             walk(c, d + 1)
     walk(wnd)
