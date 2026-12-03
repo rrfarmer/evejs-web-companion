@@ -2908,6 +2908,16 @@
   .lobby-hangars .stn-rows[data-display="icons"] .stn-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden;
     font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
   .lobby-hangars .stn-rows[data-display="icons"] :is(.stn-cell-move, .stn-cell-pick) { display: none; }
+  /* InvItem's icon on a white 0.05 Fill (Icons 64, Details 32); hovered (ShowHilite) a ListEntryUnderlay in THEME_FOCUSDARK at 0.2,
+     1 short of the bottom - under the icon in Icons, the whole row in Details / List - and in Icons the ItemSelectionFrame
+     (FRAME_BORDER2_CORNER0 in THEME_FOCUS) with the icon's frame padded 4 (the icon clipped to 56) */
+  .lobby-hangars .stn-rows:is([data-display="icons"], [data-display="details"]) .stn-cell-icon { position: relative; background: rgba(255, 255, 255, 0.05); }
+  .lobby-hangars .stn-rows[data-display="icons"] .stn-cell-icon { width: 64px; height: 64px; }
+  .lobby-hangars .stn-rows .stn-row:hover { background: none; }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat, rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon > :global(*) { clip-path: inset(4px); }
+  .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row:hover { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
      (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
