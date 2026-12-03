@@ -2319,8 +2319,9 @@
     s.flow.loadImageServer();
     const paint = () => {
       const id = s.store.character.get().selectedCharacterID;
-      const silhouette = clientTexture(portraitDefaultPath(64));
-      nc.setPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 64) ?? silhouette : null, silhouette);
+      // ButtonCharacterIcon.UpdateIcon: photo.GetPortrait(session.charid, 256)
+      const silhouette = clientTexture(portraitDefaultPath(256));
+      nc.setPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 256) ?? silhouette : null, silhouette);
     };
     const stopCharacter = s.store.character.subscribe(paint);
     const stopServer = s.flow.imageServer.subscribe(paint);
@@ -5422,8 +5423,17 @@
     host.appendChild(v.root);
     view = v;
     v.neocomWalletTip(readWalletTip);
-    // the Neocom's character sheet button: the pilot's portrait (photo.GetPortrait at 64)
-    const stopNeocomPortrait = s.store.character.subscribe((ch) => { const id = ch.selectedCharacterID; v.setNeocomPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 64) ?? clientTexture(portraitDefaultPath(64)) : null); });
+    // the Neocom's character sheet button: the pilot's portrait (ButtonCharacterIcon.UpdateIcon: photo.GetPortrait at 256), the
+    // image server asked for and the portrait drawn again as it comes; the silhouette where a picture fails to load
+    s.flow.loadImageServer();
+    const paintNeocomPortrait = () => {
+      const id = s.store.character.get().selectedCharacterID;
+      const silhouette = clientTexture(portraitDefaultPath(256));
+      v.setNeocomPortrait(id ? portraitUrl(s.flow.imageServer.get(), id, 256) ?? silhouette : null, silhouette);
+    };
+    const stopPortraitCharacter = s.store.character.subscribe(paintNeocomPortrait);
+    const stopPortraitServer = s.flow.imageServer.subscribe(paintNeocomPortrait);
+    const stopNeocomPortrait = () => { stopPortraitCharacter(); stopPortraitServer(); };
     // the drone groups follow launched stacks (droneGroupsController.OnItemLaunch)
     watchLaunches(s.flow);
     // the combat notification's moving-mode example text (UI/Accessories/Log/ExampleText)

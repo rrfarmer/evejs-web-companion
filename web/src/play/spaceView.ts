@@ -1149,7 +1149,7 @@ export class SpaceView {
   /** The Neocom's character sheet button portrait (ButtonCharacterIcon). */
   setHyperNetAvailable(available: boolean): void { this.neocom?.setHyperNetAvailable(available); }
 
-  setNeocomPortrait(url: string | null): void { this.neocom?.setPortrait(url); }
+  setNeocomPortrait(url: string | null, fallback: string | null = null): void { this.neocom?.setPortrait(url, fallback); }
   /** The Neocom's skills button gauges (ButtonSkills). */
   setNeocomSkills(state: NeocomSkillState, planRatio: number | null = null): void { this.neocom?.setSkills(state, planRatio); }
   /** The Neocom buttons' window indicators (ButtonIndicator). */
