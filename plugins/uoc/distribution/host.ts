@@ -662,7 +662,7 @@ export function createDistributionHost(
               fence.refuse((await client.evidence()).proof);
               return refusal;
             }
-            if (continuation && intent.kind === "complete") {
+            if (intent.kind === "complete") {
               const journal = await client.journal().catch(() => null);
               if (
                 journal?.completed?.some(
@@ -1100,6 +1100,14 @@ export function createDistributionHost(
         });
         return true;
       }
+      function reconcileMission(proof: DistributionEvidence) {
+        const receipt = fence.reconcile(proof, continuation);
+        if (receipt) {
+          actionSequence = Math.max(actionSequence, receipt.invocationID);
+          completedCount++;
+        }
+        return receipt;
+      }
       async function reconcileResumedMission() {
         const row = continuation ? ledger.inspect(1, run.characterID) : resumed;
         if (!row || row.done || (!row.mission && !row.pending)) return;
@@ -1129,17 +1137,14 @@ export function createDistributionHost(
           row.acceptedAt &&
           bound?.missionState === 2 &&
           bound.missionKey === row.mission?.missionKey;
-        const receipt = fence.reconcile(
+        const receipt = reconcileMission(
           checkAcceptance
             ? { ...proof, acceptedAt: (await client.briefing(bound.agentID)).acceptedAt }
             : proof,
-          continuation,
         );
         if (receipt) {
-          actionSequence = Math.max(actionSequence, receipt.invocationID);
           options.bindAccepted(run.botID, receipt.agentID, receipt.missionKey);
-          completedCount++;
-          options.confirmed(receipt, null, "Mission left the journal after Complete was sent.");
+          options.confirmed(receipt, null, "Native completion confirmed for the original Delivery mission.");
         }
       }
       async function work() {
@@ -1243,14 +1248,19 @@ export function createDistributionHost(
           const row = ledger.inspect(1, run.characterID);
           if (!row || row.runID !== run.botID)
             throw Error("The exact Distribution owner journal is unavailable.");
-          const intent = row.pending?.intent,
-            { proof } = await client.evidence(
-              intent && (intent.kind === "load" || intent.kind === "unload")
-                ? intent.typeID
-                : undefined,
-            );
+          const intent = row.pending?.intent;
+          const checkingCompletion = intent?.kind === "complete";
+          const proof = checkingCompletion || row.completion
+            ? journalEvidence(await client.journal())
+            : (await client.evidence(
+                intent?.kind === "load" || intent?.kind === "unload" ? intent.typeID : undefined,
+              )).proof;
           let reconciled = false;
-          if (row.pending?.acknowledged) {
+          if (checkingCompletion) {
+            const receipt = reconcileMission(proof);
+            if (receipt) options.restoreCompleted(receipt, null);
+            reconciled = true;
+          } else if (row.pending?.acknowledged) {
             fence.settle(proof);
             reconciled = true;
           }

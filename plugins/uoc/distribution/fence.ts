@@ -135,6 +135,23 @@ function forAgent(journal: DistributionEvidence["journal"], agentID: number) {
     offered: journal.offered.filter((row) => row.agentID === agentID),
   };
 }
+const unconfirmedComplete =
+  "Delivery Complete was already sent, but its result is unconfirmed. It will not be sent again.";
+
+function completionState(
+  mission: { agentID: number; missionKey: string },
+  journal: DistributionEvidence["journal"],
+  acknowledged = false,
+): "completed" | "accepted" | "unconfirmed" {
+  const same = (entry: typeof mission) =>
+    entry.agentID === mission.agentID && entry.missionKey === mission.missionKey;
+  if (acknowledged || journal.completed?.some(same)) {
+    // Completing a chain part can write a different offer at this same agent.
+    return journal.active.some(same) || journal.offered.some(same) ? "unconfirmed" : "completed";
+  }
+  const { active, offered } = forAgent(journal, mission.agentID);
+  return active.length === 1 && same(active[0]!) && offered.length === 0 ? "accepted" : "unconfirmed";
+}
 
 export function distributionAcceptedMission(row: DistributionFenceRow | null) {
   // Older runs also marked manually inherited journal entries as accepted.
@@ -158,12 +175,9 @@ export function distributionAcceptedMission(row: DistributionFenceRow | null) {
 function matches(i: DistributionIntent, e: DistributionEvidence): boolean {
   if (!e || !e.journal || !Array.isArray(e.journal.active) || !Array.isArray(e.journal.offered))
     return false;
-  const { active, offered } = forAgent(e.journal, i.agentID);
-  if (i.kind === "decline" || i.kind === "quit") return active.length === 0 && offered.length === 0;
   if (i.kind === "complete")
     return (
-      active.length === 0 &&
-      offered.length === 0 &&
+      completionState(i, e.journal, true) === "completed" &&
       e.completed?.completed === true &&
       e.completed.agentID === i.agentID &&
       e.completed.missionKey === i.missionKey &&
@@ -173,6 +187,8 @@ function matches(i: DistributionIntent, e: DistributionEvidence): boolean {
       e.completed.stepPath === i.stepPath &&
       e.completed.actionID === i.actionID
     );
+  const { active, offered } = forAgent(e.journal, i.agentID);
+  if (i.kind === "decline" || i.kind === "quit") return active.length === 0 && offered.length === 0;
   const rows = [...active, ...offered];
   if (rows.length !== 1 || !rows[0]?.missionKey) return false;
   if (i.kind === "request") return offered.length === 1;
@@ -272,25 +288,18 @@ function verifyContinuation(
   const { active, offered } = forAgent(evidence.journal, mission.agentID);
   const exact =
     active.length === 1 && active[0]?.missionKey === mission.key && offered.length === 0;
-  const completed =
-    !exact &&
-    evidence.journal.completed?.some(
-      (entry) => entry.agentID === mission.agentID && entry.missionKey === mission.key,
-    );
   const intent = row.pending?.intent;
   if (intent?.kind === "complete") {
-    if (completed || (row.pending?.acknowledged && active.length === 0 && offered.length === 0))
+    if (completionState(intent, evidence.journal, row.pending?.acknowledged) === "completed")
       return {
         ...row,
         done: true,
         pending: null,
         completion: completionReceipt({ ...intent, runnerID: runID }),
       };
-    throw Error(
-      "Delivery Complete was already sent, but its result is unconfirmed. It will not be sent again.",
-    );
+    throw Error(unconfirmedComplete);
   }
-  if (completed)
+  if (completionState({ agentID: mission.agentID, missionKey: mission.key }, evidence.journal) === "completed")
     throw new CivilianMissionCompleted(
       "The native journal confirms this Delivery mission was already completed.",
     );
@@ -463,13 +472,12 @@ export function createDistributionFence({
           ? row.civilian.worldID === civilian?.worldID && row.civilian.owner === civilian.owner
           : !civilian;
         const intent = sameWorldAccount ? row.pending?.intent : null;
-        // The new held run uses the ordinary native loop. The only historical
-        // action that can affect its count is a sent Complete absent from the journal.
+        const status = intent?.kind === "complete"
+          ? completionState(intent, journal, row.pending?.acknowledged)
+          : null;
+        if (status === "unconfirmed") throw Error(unconfirmedComplete);
         const completion =
-          intent?.kind === "complete" &&
-          ![...journal.active, ...journal.offered].some(
-            (entry) => entry.agentID === intent.agentID && entry.missionKey === intent.missionKey,
-          )
+          intent?.kind === "complete" && status === "completed"
             ? completionReceipt({ ...intent, runnerID: runID })
             : undefined;
         const mission = sameWorldAccount && retainMission ? row.mission : null;
@@ -491,7 +499,7 @@ export function createDistributionFence({
             civilian,
             done: !!completion,
             mutated: accepted || offered,
-            mission: accepted || offered ? mission : null,
+            mission: completion ? row.mission : accepted || offered ? mission : null,
             pending: null,
             ...(accepted ? { accepted: true as const, acceptedAt: row.acceptedAt } : {}),
             ...(completion ? { completion } : {}),
@@ -757,6 +765,17 @@ export function createDistributionFence({
           if (verified !== r) put(key, verified);
           return verified.completion ?? null;
         }
+        if (intent?.kind === "complete") {
+          const status = completionState(intent, e.journal, r.pending?.acknowledged);
+          if (status === "unconfirmed") throw Error(unconfirmedComplete);
+          if (status === "accepted") {
+            put(key, { ...r, pending: null });
+            return null;
+          }
+          const receipt = completionReceipt(intent);
+          settle(r, intent, { ...e, completed: receipt });
+          return receipt;
+        }
         if (intent?.kind === "accept" && (!r.pending?.acknowledged || !r.acceptedAt))
           throw Error("The previous Accept has no confirmed reply. Review this mission manually.");
         if (
@@ -767,7 +786,7 @@ export function createDistributionFence({
           throw Error(
             "The previous Request has no confirmed reply. Review the outstanding offer manually.",
           );
-        if (intent && intent.kind !== "complete" && matches(intent, e)) {
+        if (intent && matches(intent, e)) {
           settle(r, intent, e);
           return null;
         }
@@ -786,15 +805,12 @@ export function createDistributionFence({
           mission &&
           (unowned || ![...e.journal.active, ...e.journal.offered].some(matchesMission))
         ) {
-          // On hosted restart, disappearance after a sent Complete counts as a finished pass.
-          const completion = intent?.kind === "complete" ? completionReceipt(intent) : undefined;
           put(key, {
             ...r,
             done: r.mission !== null,
             pending: null,
-            ...(completion ? { completion } : {}),
           });
-          return completion ?? null;
+          return null;
         }
         if (intent) {
           if (intent.kind !== "request" && !matchesBefore(intent, e))

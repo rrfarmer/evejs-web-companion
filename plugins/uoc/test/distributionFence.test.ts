@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {createDistributionFence} from "../distribution/fence.ts";
+import {completionReceipt, createDistributionFence} from "../distribution/fence.ts";
 test("confirmed Courier missions retain completion and reward while dropping obsolete unload deltas",()=>{
  const completion={kind:"missionCompletion",runID:"old",invocationID:1,stepPath:"complete",agentID:10,missionKey:"mission",actionID:1,completed:true};
  const reward={confirmedIsk:"123.00"};
@@ -88,6 +88,51 @@ test("the new held Courier observes the current journal without inheriting the o
  assert.throws(()=>old.read(),/stale/);
  assert.equal((data as any).history[0].row.pending.intent.kind,"request");
  assert.throws(()=>next.dispatch({kind:"request",agentID:9},{...empty,journal:offered}),/no replay/);
+});
+
+test("Courier reconciles the original Complete independently of the next offer", () => {
+  const mission = { agentID: 99, missionKey: '[99,13491,56983,"123"]' };
+  const followup = { agentID: 99, missionKey: '[99,13492,56984,"456"]' };
+  const intent = {
+    ...mission, kind: "complete" as const, runnerID: "held", invocationID: 8,
+    stepPath: "complete", actionID: 382,
+  };
+  const owner = { accountID: 1, characterID: 2, runID: "held", current: () => true };
+  const after = {
+    journal: { active: [], offered: [followup] },
+    shipID: null, stationID: null, typeID: null, cargoQuantity: null, hangarQuantity: null,
+  };
+  const open = (acknowledged: boolean) => {
+    let data: unknown = { version: 1, history: [], records: { "1:2": {
+      accountID: 1, characterID: 2, runID: "held", done: false, mutated: true,
+      mission, accepted: true, acceptedAt: "1234", pending: { intent, acknowledged },
+    } } };
+    const ledger = createDistributionFence({ storage: { read: () => data, write: next => { data = next; } } });
+    return { ledger, held: ledger.open({ ...owner, resumed: true }) };
+  };
+
+  const normal = open(true);
+  const receipt = completionReceipt(intent);
+  normal.held.settle({ ...after, completed: receipt });
+  assert.deepEqual(normal.ledger.inspect(1, 2)?.completion, receipt);
+  assert.equal(normal.ledger.inspect(1, 2)?.pending, null);
+
+  const resumed = open(true);
+  assert.deepEqual(resumed.held.reconcile(after), receipt);
+  const rehosted = open(true);
+  rehosted.ledger.continueMission({ ...owner, runID: "next", journal: after.journal });
+  assert.deepEqual(rehosted.ledger.inspect(1, 2)?.completion, { ...receipt, runID: "next" });
+
+  const lost = open(false);
+  assert.throws(() => lost.held.reconcile(after), /unconfirmed/);
+  assert.throws(() => lost.ledger.continueMission({ ...owner, runID: "next", journal: after.journal }), /unconfirmed/);
+  assert.deepEqual(lost.held.read().pending, { intent, acknowledged: false });
+  const journal = { ...after.journal, completed: [mission] };
+  assert.deepEqual(lost.held.reconcile({ ...after, journal }), receipt);
+
+  const unchanged = open(true);
+  assert.throws(() => unchanged.held.reconcile({ ...after, journal: { ...journal, active: [mission] } }), /unconfirmed/);
+  assert.deepEqual(unchanged.held.read().pending, { intent, acknowledged: true });
 });
 
 test("malformed persisted handoff history is rejected",()=>{
