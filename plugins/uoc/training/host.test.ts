@@ -900,6 +900,33 @@ test("lost purchase response is verified from fresh skills without replay", asyn
   assert.equal(f.reports[0].phase, "Training queued");
   assert.equal(f.calls.filter((x) => x === "PurchaseSkills").length, 1);
 });
+
+for (const key of ["NotEnoughMoney", "SkillPurchaseDisabled"]) {
+  test(`hosted PurchaseSkills returns ${key} without readback or replay`, async () => {
+    const f = fixture();
+    let attempts = 0;
+    let readsAtPurchase = 0;
+    await f.worker().start({
+      ...f.run,
+      fetch: async (url, init) => {
+        if (init?.body && JSON.parse(String(init.body)).method === "PurchaseSkills") {
+          attempts++;
+          readsAtPurchase = f.calls.length;
+          return Response.json({
+            ok: false, error: "CALL_REFUSED", message: "Purchase refused", refusal: { key, values: null },
+          }, { status: 409 });
+        }
+        return f.run.fetch(url, init);
+      },
+    });
+    await finish(f.reports);
+    assert.equal(f.reports[0].why, key);
+    assert.equal(attempts, 1);
+    assert.equal(f.calls.length, readsAtPurchase);
+    assert.equal(f.calls.includes("SaveNewQueue"), false);
+  });
+}
+
 test("lost queue save reply and read failures verify the original submission without replay", async () => {
   const f = fixture(),
     original = f.run.fetch;
@@ -1397,6 +1424,69 @@ test(`corporation plan Confirm refuses when ${scenario} before funding, purchase
   assert.ok(!f.calls.some(name => ["GiveCashFromCorpAccount", "PurchaseSkills", "SaveNewQueue"].includes(name)));
 });
 }
+
+test("corporation plan keeps its order through natural queue progress before Confirm, before Save and after Save", async () => {
+  const first = { typeID: 10, toLevel: 1 },
+    second = { typeID: 30, toLevel: 1 },
+    third = { typeID: 30, toLevel: 2 };
+  const additions = [
+    { typeID: 20, toLevel: 1 }, { typeID: 10, toLevel: 2 }, { typeID: 10, toLevel: 3 },
+  ];
+  const state = (levels: number[], entries: TrainingSheet["queue"]["entries"]) => ({
+    skills: [10, 20, 30].map((typeID, i) => ({ typeID, level: levels[i]! })),
+    queue: { active: true, maxEntries: 50, entries },
+  });
+  const review = state([0, 0, 0], [first, second, third]);
+  const reads = [
+    state([1, 0, 0], [second, third]),
+    state([1, 0, 1], [third]),
+    state([1, 0, 2], additions),
+  ];
+  const f = fixture();
+  const submissions: any[] = [];
+  const id = "AAAAAAAAAAAAAAAAAAAAAQ==";
+  await f.worker().start({
+    ...f.run,
+    setup: {
+      goalTypeID: 10, skillLevel: 1, skillAction: "purchase-and-queue", maxSpendISK: 0,
+      corporationID: 98, corporationPlanID: id, reviewedCorporateCents: 0,
+      skillReviewKey: skillReviewKey(98, [first, ...additions], review, 0, additions),
+    },
+    fetch: async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/api/bridge/skills") {
+        const fresh = reads.shift();
+        assert.ok(fresh, "one successful final readback is sufficient");
+        return Response.json({ skills: { characterID: 7, ...fresh } });
+      }
+      if (pathname === "/api/public-gateway/request")
+        return Response.json({ statusCode: 200, payload: { skill_plan: { name: "Ordered plan",
+          skill_requirements: [[10, 1], [20, 1], [10, 3]].map(([typeID, level]) => ({
+            skill_type: { sequential: String(typeID) }, level,
+          })),
+        } } });
+      if (pathname === "/api/client-data/type-prices")
+        return Response.json({ available: true, categoryID: { 10: 16, 20: 16 }, published: { 10: true, 20: true } });
+      if (pathname === "/api/client-data/required-skills")
+        return Response.json({ available: true, required: { 10: {}, 20: {} } });
+      const call = init?.body && JSON.parse(String(init.body));
+      if (call?.method === "SaveNewQueue") {
+        submissions.push(call);
+        return Response.json({ result: null });
+      }
+      return f.run.fetch(input, init);
+    },
+  });
+  await finish(f.reports);
+  assert.equal(f.reports[0].phase, "Training queued", f.reports[0].why);
+  const verified = trainingSheetFromProof(f.reports[0].readout, 7)?.queue.entries;
+  assert.deepEqual(verified?.map(({ typeID, toLevel }) => ({ typeID, toLevel })), additions);
+  assert.equal(submissions.length, 1);
+  assert.deepEqual(submissions[0].args[0].entries, [[0, [30, 2]], [1, [20, 1]], [2, [10, 2]], [3, [10, 3]]]);
+  assert.deepEqual(submissions[0].kwargs, { activate: true });
+  assert.deepEqual(reads, []);
+  assert.deepEqual(f.calls, ["GetCorporation"]);
+});
 
 test("the held Apply compares the reviewed skill plan and returns the purchased sheet and verified queue", async () => {
   const f = fixture(),

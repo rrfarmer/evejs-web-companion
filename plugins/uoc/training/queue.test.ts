@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clearNativeQueue, currentTrainingRequirements, queueIdentity, skillReviewKey,
-  trainingQueueAdditions, trainingQueueProof, trainingSheetFromProof,
+  trainingQueueAdditions, trainingQueueMatches, trainingQueueProof, trainingSheetFromProof,
 } from "./queue.ts";
 
 const active = { characterID: 7, skills: [{ typeID: 10, level: 1 }],
@@ -20,6 +20,19 @@ test("a confirmed completed row does not change a review or mask a gap among pen
   const gap = { ...stale, queue: { ...stale.queue, entries: [{ typeID: 10, toLevel: 3 }] } };
   assert.throws(() => trainingQueueAdditions(gap, targets), /Existing queue order/);
   assert.deepEqual(trainingQueueAdditions(gap, targets, false), []);
+});
+
+test("queue readback accepts learned rows and checks the remaining positions and activation", () => {
+  const first = { typeID: 10, toLevel: 1 },
+    second = { typeID: 20, toLevel: 1 },
+    third = { typeID: 10, toLevel: 2 };
+  const expected = [first, second, third];
+  const after = { ...active, queue: { ...active.queue, entries: [second, third] } };
+  assert.equal(trainingQueueMatches(expected, after, true), true);
+  assert.equal(trainingQueueMatches(expected, { ...after, skills: [{ typeID: 10, level: 0 }] }, true), false);
+  assert.equal(trainingQueueMatches(expected, { ...after, queue: { ...after.queue, entries: [third, second] } }, true), false);
+  assert.equal(trainingQueueMatches(expected, { ...after, queue: { ...after.queue, active: false } }, true), false);
+  assert.equal(trainingQueueMatches(expected, { ...cleared, skills: [{ typeID: 10, level: 2 }, { typeID: 20, level: 1 }] }, true), true);
 });
 
 test("a lost clear response uses native readback without a second save", async () => {
