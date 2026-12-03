@@ -171,6 +171,7 @@ function createGodmaInventoryRows({ rowFields, registeredLocations = () => [], n
           itemsByLocation.get(locationID)?.add(itemID);
         }
       }
+      if (launching && result.refresh && scalar(fields.categoryID) === 18) result.refresh.droneLaunch = true;
     } else if (registered.has(locationID)) {
       if (rows.has(itemID) && change.has(4) &&
           !(fittingFlag(flagID) || flagID === 7 || flagID === 61 || flagID === 88)) {
