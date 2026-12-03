@@ -98,6 +98,8 @@
   // svelte-ignore state_referenced_locally
   const stationState = store.station;
   // svelte-ignore state_referenced_locally
+  const safetyDeliveries = flow.safetyDeliveries;
+  // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -139,7 +141,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -222,6 +224,16 @@
       // inventorysvc.GetInvLocationTreeData in a structure: after the item hangar a TreeDataItemHangar of
       // STRUCTURE_DELIVERIES_HANGAR (StructureDeliveriesHangar: DeliveriesHangar, personalDeliveries.png) - IsItemHere: the
       // pilot's own (ownerID == session.charid)
+      // inventorysvc: TreeDataAssetSafety after the item hangar where the hangar holds a wrap at flagAssetSafety (the page's
+      // safety read, AssetSafetyDeliveries.IsItemHere); hasCapacity False. A wrap shown (AssetSafetyContainer, a
+      // StationContainer) is the opened container
+      const here = inv.structureID ?? inv.stationID;
+      const safe = $safetyDeliveries;
+      if (safe && !safe.error && safe.wraps.length && safe.locationID === here && safe.characterID === $stationState.online?.characterID) {
+        out.push({ key: "safety", label: word("UI/Inventory/AssetSafety/AssetSafetyDeliveries", "Asset Safety Deliveries"), items: map(safe.wraps.map((w) => w.row)), capacity: null, used: null });
+        const oc = inv.container;
+        if (oc && safe.wraps.some((w) => w.row.itemID === oc.itemID)) out.push({ key: `wrap:${oc.itemID}`, label: "", items: map(oc.rows), capacity: oc.capacity?.capacity ?? null, used: oc.capacity?.used ?? null });
+      }
       if (inv.structureID && inv.deliveries) out.push({ key: "deliveries", label: word("UI/Inventory/DeliveriesHangar", "Deliveries"), items: map(inv.deliveries.rows.filter((r) => r.ownerID === undefined || r.ownerID === $stationState.online?.characterID)), capacity: null, used: null });
       // TreeDataStationCorp (an office here: GetCorpOfficeAtLocation): a StationCorpHangar per division, named by GetDivisionNames
       // TreeDataShip of a hangar ship (invCtrl.ShipCargo(itemID)): the ship read by openShipBays (store.inventory.openShip) -
@@ -255,8 +267,17 @@
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
-  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && b.key !== "safety" && !b.key.startsWith("wrap:") && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
+  // TreeDataAssetSafety: not force collapsed; its children the wraps (TreeDataInv ASSET_SAFETY_CONTAINER, named by GetWrapNames),
+  // SortData by the label lowercased
+  let safetyOpen = $state(true);
+  const safetyWraps = $derived(($safetyDeliveries?.wraps ?? []).map((w) => ({ id: w.row.itemID, typeID: w.row.typeID, name: w.name, key: w.name.toLowerCase() })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)));
+  function pickWrap(id: number): void {
+    void playUiEvent("msg_ListEntryClick_play");
+    current = `wrap:${id}`;
+    if ($inventoryState.container?.itemID !== id) void flow.openContainer(id).catch(() => {});
+  }
   /** The hangar ship whose entry is expanded (its bays read by openShipBays: one ship at a time, store.inventory.openShip). */
   let hangarShipOpen = $state<number | null>(null);
   // in TreeDataShip.GetChildren's order (TREE_ORDER)
@@ -274,7 +295,7 @@
   }
   // (an unkeyed each: a keyed one kept the Ship hangar bay it was first drawn with - no ships while the cold inventory read
   // came in, h9469)
-  const stationRoots = $derived(["shipHangar", "itemHangar", "deliveries"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
+  const stationRoots = $derived(["shipHangar", "itemHangar", "deliveries", "safety"].map((k) => bays.find((x) => x.key === k)).filter((x): x is Bay => !!x));
   /** TreeDataShipHangar.GetChildren: the singleton ships (not the active one), SortData - by the label lowercased. */
   const hangarShips = (items: Bay["items"]) => (items ?? []).filter((x) => x.singleton).map((x) => ({ ...x, key: hangarShipLabel(x.itemID, x.typeID).toLowerCase() }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -759,7 +780,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.slice(5)) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -922,7 +943,7 @@
       // (no line between: the drawn client menu runs Select All, Invert Selection, Sort By, Stack All straight on, g335)
       out.push({ label: word("UI/Common/SortBy", "Sort By"), icon: "res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png", sub });
     }
-    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:") || current === "deliveries")) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
+    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:") || current === "deliveries" || current === "safety" || current.startsWith("wrap:"))) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
     return out;
   }
   /** _get_view_mode_menu: each mode with its icon. */
@@ -1005,7 +1026,8 @@
     const d = dragging;
     dragging = null;
     if (!d || d.from === key) return;
-    if (key.startsWith("hship:") || d.from.startsWith("hship:")) return;
+    // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
+    if (key.startsWith("hship:") || d.from.startsWith("hship:") || key === "safety" || d.from === "safety" || key.startsWith("wrap:")) return;
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1031,7 +1053,7 @@
   // a controller without capacity (hasCapacity False: StationItems, StationShips, the Deliveries hangar) - ContainerCapacity of
   // its items' volumes summed (GetItemVolume), no fill; with one ContainerQuantityAndCapacity, a used of 0 written 0 where the
   // read gave an int (the active ship's, godma) and 0.0 where a float (a hangar ship's GetCapacity)
-  const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries"]);
+  const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries", "safety"]);
   const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key)
     ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1((bay.items ?? []).reduce((n, i) => n + (i.volume ?? volumes[String(i.typeID)] ?? 0) * i.quantity, 0))} m³`
     : `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 && !bay.key.startsWith("hship:") ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³`);
@@ -1094,12 +1116,23 @@
           <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
             onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}
             ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
-            {#if b.key === "shipHangar" && hangarShips(b.items).length > 0}
+            {#if b.key === "safety"}
+              <button type="button" class="exp" data-own-sound class:open={safetyOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); safetyOpen = !safetyOpen; void playUiEvent(safetyOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
+            {:else if b.key === "shipHangar" && hangarShips(b.items).length > 0}
               <button type="button" class="exp" data-own-sound class:open={shipsOpen} aria-label="Expand" onclick={(e) => { e.stopPropagation(); shipsOpen = !shipsOpen; void playUiEvent(shipsOpen ? "ui_expand_play" : "ui_collapse_play"); }}></button>
             {:else}<span class="exp-space"></span>{/if}
-            <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : b.key === "deliveries" ? "res:/ui/Texture/WindowIcons/personalDeliveries.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
+            <span class="ticon"><img src={clientTexture(b.key === "shipHangar" ? "res:/ui/Texture/WindowIcons/shiphangar.png" : b.key === "deliveries" || b.key === "safety" ? "res:/ui/Texture/WindowIcons/personalDeliveries.png" : "res:/ui/Texture/WindowIcons/itemHangar.png")} alt=""></span>
             <span class="tlabel">{b.label}</span>
           </div>
+          {#if b.key === "safety" && safetyOpen}
+            {#each safetyWraps as w, i (w.id)}
+              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:sel={current === `wrap:${w.id}`} class:endgroup={i === safetyWraps.length - 1} role="treeitem" aria-selected={current === `wrap:${w.id}`} tabindex="-1"
+                data-tree-node={`wrap:${w.id}`} onclick={() => pickWrap(w.id)} onkeydown={() => {}}>
+                <span class="ticon"><TypeIcon typeID={w.typeID} name={w.name} size="sm" /></span>
+                <span class="tlabel">{w.name}</span>
+              </div>
+            {/each}
+          {/if}
           {#if b.key === "shipHangar" && shipsOpen}
             {#each hangarShips(b.items) as s, i (s.itemID)}
               {@const shipOpen = hangarShipOpen === s.itemID && $inventoryState.openShip?.itemID === s.itemID && $inventoryState.openShip.loaded}
