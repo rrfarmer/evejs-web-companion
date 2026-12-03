@@ -2752,6 +2752,8 @@ export interface AppFlow {
   setModuleOnline(itemID: number, online: boolean): Promise<void>;
   /** Simulate Fitting of the active ship (ghostFittingSvc.ToggleGhostFitting, LoadCurrentShip): its simulation shown. */
   simulateShip(): Promise<void>;
+  /** tryFit.GhostFitShip of a ship not flown: its contents (FittingDictForRemoteShip) simulated on its hull. */
+  simulateHangarShip(shipID: number, shipTypeID: number): Promise<void>;
   /** Leave the simulation (asked first where it was changed): the ship's own figures shown again; false where not left. */
   exitSimulation(): Promise<boolean>;
   /** A module of a type fitted in the simulation, in the slot named or, with none, the first it fits; why not, else null. */
@@ -43446,6 +43448,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }));
     },
 
+    async simulateHangarShip(shipID, shipTypeID) {
+      // FittingDictForRemoteShip: the ship's contents (GetContainerContents) through CreateFittingData, ammo in the modules
+      // put in the cargo, then each fighter in a tube with its tube's flag (GetFittingDictFromItems)
+      const items = await listShip(bridgeAsk, shipID).catch(() => []);
+      const facts = await fittingTypeFacts([...new Set(items.map((item) => item.typeID))]);
+      const fitData = createFittingData(items, (typeID) => facts.get(typeID) ?? { groupID: null, categoryID: null, lists: new Set<number>() })
+        .map(([typeID, flagID, quantity]) => ({ typeID, flagID, quantity }));
+      for (const item of items) if (item.flagID !== null && item.flagID >= 159 && item.flagID <= 163) fitData.push({ typeID: item.typeID, flagID: item.flagID, quantity: item.quantity });
+      await simulateFitting({ shipTypeID, fitData, name: null });
+    },
     simulateShip() {
       return simulateShip();
     },

@@ -551,6 +551,12 @@
     window.addEventListener("evejs:open-create-contract", show);
     return () => window.removeEventListener("evejs:open-create-contract", show);
   });
+  // an item menu's Use Blueprint (ShowInIndustryWindow): the industry window, which shows the blueprint the request names
+  $effect(() => {
+    const show = () => open("industry");
+    window.addEventListener("evejs:open-industry", show);
+    return () => window.removeEventListener("evejs:open-industry", show);
+  });
   // an item menu's Insure (InsuranceSvc.Insure): the insurance window, which starts the Insure the request names
   $effect(() => {
     const show = () => open("insurance");

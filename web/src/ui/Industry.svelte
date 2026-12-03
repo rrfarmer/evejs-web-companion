@@ -16,6 +16,7 @@
   import { noticeBoard } from "./notices.ts";
   import LabelText from "./LabelText.svelte";
   import { installTarget } from "../app/industryInstallTarget.ts";
+  import { industryBlueprintTarget } from "./industryBlueprintTarget.ts";
   import { INDUSTRY_ACTIVITY_POINTERS, INDUSTRY_LOCATION_POINTERS, INDUSTRY_TAB_POINTERS } from "../play/uiPointer.ts";
   import {
     ACTIVITY_LABELS,
@@ -1008,6 +1009,20 @@
     cancellingJobID = null;
     void run(() => flow.cancelIndustryJob(jobID));
   }
+
+  // an item menu's Use Blueprint (industryBlueprintTarget: Industry.OpenOrShowBlueprint): that blueprint in the view, as
+  // the list's own Use Blueprint, once the blueprints and its recipe are read
+  const blueprintRequests = industryBlueprintTarget.requests;
+  $effect(() => {
+    const wanted = $blueprintRequests;
+    if (wanted === null || !$industry.loaded) return;
+    const blueprint = $industry.blueprints.find((row) => row.itemID === wanted);
+    if (blueprint && !(blueprint.typeID in $industry.definitions)) return;
+    untrack(() => {
+      industryBlueprintTarget.take();
+      if (blueprint) chooseBlueprint(blueprint);
+    });
+  });
 
   // R109 slice 5 — the Industry Manager's "Set up in Industry". It only fills
   // in step one of the flow above (the blueprint, the work, the runs); choosing
