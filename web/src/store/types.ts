@@ -293,6 +293,8 @@ export interface OpenShipState {
  */
 export type InventoryPlace =
   | { readonly kind: "hangar" }
+  /** Docked in a structure: its Deliveries hangar (StructureDeliveriesHangar, flagDeliveries 173). */
+  | { readonly kind: "deliveries" }
   | { readonly kind: "cargo" }
   | { readonly kind: "shipBay"; readonly bay: string }
   | { readonly kind: "container"; readonly itemID: number }

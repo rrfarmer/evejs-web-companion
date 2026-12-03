@@ -143,6 +143,7 @@ function isPlace(value: unknown): value is InventoryPlace {
   const kind = (value as { kind?: unknown }).kind;
   switch (kind) {
     case "hangar":
+    case "deliveries":
     case "cargo":
       return true;
     case "shipBay":
@@ -206,6 +207,7 @@ export function samePlace(a: InventoryPlace, b: InventoryPlace): boolean {
   }
   switch (a.kind) {
     case "hangar":
+    case "deliveries":
     case "cargo":
       return true;
     case "shipBay":

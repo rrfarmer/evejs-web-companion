@@ -86,6 +86,9 @@ export function rowsIn(
   if (place.kind === "hangar") {
     return inventory.hangar.rows;
   }
+  if (place.kind === "deliveries") {
+    return inventory.deliveries?.rows ?? [];
+  }
   if (place.kind === "cargo") {
     return inventory.cargo.rows;
   }
@@ -126,6 +129,9 @@ export function placeName(
   }
   if (place.kind === "hangar") {
     return HANGAR_NAME;
+  }
+  if (place.kind === "deliveries") {
+    return "Deliveries hangar";
   }
   if (place.kind === "cargo") {
     return "Ship cargo";

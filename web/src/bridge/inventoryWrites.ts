@@ -107,6 +107,7 @@ export const BAY_FLAGS: Readonly<Record<string, number>> = Object.freeze({
 /** The places the pilot's own move is made between. */
 export type MovePlace =
   | { readonly kind: "hangar" }
+  | { readonly kind: "deliveries" }
   | { readonly kind: "cargo" }
   | { readonly kind: "container"; readonly customsOffice?: boolean }
   | { readonly kind: "shipBay"; readonly bay: string }
@@ -148,6 +149,8 @@ export async function officeAt(ask: Ask, dockedAt: number): Promise<number | nul
 /** The flag a place's window adds with: flagHangar, flagCargo, a bay's own, a division's own, and none for a container. */
 export function moveFlagOf(place: MovePlace): number | null {
   if (place.kind === "hangar") return 4;
+  // invControllers.StructureDeliveriesHangar.locationFlag: const.flagDeliveries, on the structure's own inventory
+  if (place.kind === "deliveries") return 173;
   if (place.kind === "cargo") return 5;
   if (place.kind === "container") return place.customsOffice ? 4 : null;
   if (place.kind === "corp") return corpDivisionFlag(place.division);
