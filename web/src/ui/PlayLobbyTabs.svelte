@@ -484,7 +484,8 @@
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
   .guest-row:not(.compact) .who { font: 16px/21px var(--font); }
-  .guest-row:hover { background: rgba(255, 255, 255, 0.07); }
+  /* userentry.User hovered: its ListEntryUnderlay (selectionHighlight) in THEME_FOCUSDARK at 0.2, 1 short of the row's bottom */
+  .lobby-list button.guest-row:hover:not(:disabled) { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   .guest-row[aria-pressed="true"] { background: rgba(124, 194, 220, 0.23); }
   .guest-row.compact { height: 18px; padding: 0 4px 0 16px; }
   .guest-row .dim { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
