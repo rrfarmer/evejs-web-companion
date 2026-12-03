@@ -550,6 +550,8 @@
     createContractItems?: readonly { readonly itemID: number; readonly stationID: number }[];
   } | null>(null);
   let panelEl = $state<HTMLElement | null>(null);
+  // on the play page every menu is the client's ContextMenu: its entries in menuUtil.menuHierarchy group order (clientMenuOrder)
+  const inPlayPage = $derived(!!panelEl?.closest(".fly-windows"));
 
   /** Escape closes whichever popover is open, before anything else reads it. */
   function onKeydown(event: KeyboardEvent): void {
@@ -2811,7 +2813,7 @@
     {@const plexSource = isDocked ? plexDepositSource(menu.place, $inventory, flow) : null}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="stn-menu-shade" onclick={() => (menu = null)}></div>
-    <div class="stn-menu" use:clientMenuOrder={menu.ship === true ? "ship" : lobbyHangars ? "container" : false} class:stn-context-menu={menu.contextAnchor !== undefined}
+    <div class="stn-menu" use:clientMenuOrder={menu.ship === true || inPlayPage ? "ship" : lobbyHangars ? "container" : false} class:stn-context-menu={menu.contextAnchor !== undefined}
       class:stn-ship-menu={menu.ship === true} style="left: {menu.x}px; top: {menu.y}px">
       <p class="stn-menu-head">{nameOf(menu.row)}</p>
       {#if menu.ship}
@@ -2847,12 +2849,12 @@
           {@const reprocessIDs = reprocessingSelection(menu.row, menu.place)}
           {@const place = menu.place}
           <button type="button" class="stn-menu-item"
-            data-menu-icon="info" onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
+            data-menu-group="20" data-menu-order="20" data-menu-icon="info" onclick={() => contextAction(row => showInfo({ kind: "type", typeID: row.typeID, itemID: row.itemID }))}>Show Info</button>
           {#if place.kind === "corp" && !menu.row.singleton && menu.row.quantity > 1 &&
             menu.row.ownerID === $station.online?.corporationID &&
             (!isPicked(menu.row, place) || selection.length === 1) &&
             $inventory.corp.divisions.some(division => division.division === place.division && division.canTake)}
-            <button type="button" class="stn-menu-item" disabled={busy}
+            <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="none" data-menu-order="65"
               onclick={() => {
                 const source = place;
                 contextAction(row => void run(() => flow.splitInventoryStack(row.itemID, source)));
@@ -2861,18 +2863,18 @@
             </button>
           {/if}
           {#if isOpenableContainer(menu.row)}
-            <button type="button" class="stn-menu-item" disabled={busy}
+            <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="none" data-menu-order="65.1"
               onclick={() => contextAction(openInventoryContainer)}>Open Container</button>
           {/if}
           {#if hardwareSource(menu.row, menu.place)}
-            <button type="button" class="stn-menu-item" disabled={busy}
+            <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="30" data-menu-order="31"
               onclick={() => {
                 const place = menu!.place;
                 contextAction(row => fitHardware(row, place));
               }}>Fit to Active Ship</button>
           {/if}
           {#if reprocessIDs.includes(menu.row.itemID)}
-            <button type="button" class="stn-menu-item" disabled={busy}
+            <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="80" data-menu-order="81"
               onclick={() => {
                 const itemIDs = reprocessIDs;
                 contextAction(() => onReprocess?.(itemIDs));
@@ -2880,12 +2882,12 @@
           {/if}
         {/if}
         {#if activatable(menu.row, menu.place)}
-          <button type="button" class="stn-menu-item" onclick={() => openKeyWindow(menu!.row)}>
+          <button type="button" class="stn-menu-item" data-menu-group="none" data-menu-order="65.2" onclick={() => openKeyWindow(menu!.row)}>
             {activateWords(menu.row)}
           </button>
         {/if}
         {#if !menu.readOnly && offersResculptCertificate(menu.row, menu.place)}
-          <button type="button" class="stn-menu-item" disabled={busy}
+          <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="none" data-menu-order="65.3"
             onclick={() => contextAction(row => void run(() => flow.activateResculptCertificate(row.itemID)))}>
             {plainText($words.templates[RESCULPT_CERTIFICATE_LABEL] ?? "") || "Activate Resculpt Certificate"}
           </button>
@@ -2894,6 +2896,7 @@
           <button
             type="button"
             class="stn-menu-item"
+            data-menu-group="30" data-menu-order="32"
             disabled={busy}
             onclick={() => {
               const { row, place } = menu!;
@@ -2908,6 +2911,7 @@
           <button
             type="button"
             class="stn-menu-item"
+            data-menu-group="none" data-menu-order="65.4"
             disabled={busy}
             onclick={() => askMoveOne(menu!.row, menu!.place, target)}
           >
