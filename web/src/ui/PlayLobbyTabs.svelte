@@ -275,11 +275,27 @@
   let agentSections = $state.raw<{ interest: readonly number[]; available: readonly number[]; unavailable: readonly number[] } | null>(null);
   const AGENT_SECTION_WORDS = ["UI/Station/Lobby/AgentsOfInterest", "UI/Station/Lobby/AvailableToYou", "UI/Station/Lobby/NotAvailableToYou"];
   $effect(() => {
-    if (tab !== "agents" || stationID === null) return;
+    // (docked at no station - a structure - there are no station agents: the last station's sections are not kept)
+    if (stationID === null) { agentSections = null; return; }
+    if (tab !== "agents") return;
     void $agents?.journal;
     const id = stationID;
     session.flow.requestWords(AGENT_SECTION_WORDS);
     void session.flow.lobbyAgentSections(id).then((read) => { agentSections = read; }).catch(() => {});
+  });
+  const agentPortraitFallback = clientTexture(portraitDefaultPath(64));
+  // UI/Agents/AgentNameAndLevel (GetAgentNameAndLevel) of the agent's name and level
+  const agentNameAndLevel = (agentID: number, level: number | null) => {
+    const t = $words?.templates?.["UI/Agents/AgentNameAndLevel"];
+    if (typeof t !== "string" || !t || level === null) return name("agent", agentID);
+    return plainText(formatTemplate(t, { charid: agentID, level } as never, { nameOf: () => name("agent", agentID) }));
+  };
+  $effect(() => {
+    if (tab !== "agents" || !agentSections) return;
+    const ids = [...agentSections.interest, ...agentSections.available, ...agentSections.unavailable];
+    const divs = ids.map((id) => $agents?.agentRecords?.[id]?.divisionNameID ?? null).filter((n): n is number => !!n);
+    session.flow.requestWords(["UI/Agents/AgentNameAndLevel", ...new Set(divs.map((n) => `#${n}`))]);
+    for (const id of agentSections.interest) if (!$agents?.agentRecords?.[id]) session.flow.requestAgentRecord(id);
   });
   const byName = (ids: readonly number[]) => [...ids].sort((a, b) => name("agent", a).localeCompare(name("agent", b)));
   const rowOf = (agentID: number) => ($agents?.agents ?? []).find((a) => a.agentID === agentID) ?? null;
@@ -356,9 +372,16 @@
           <div class="lobby-section" data-agent-section={own}>{word(label) || own}</div>
           {#each byName(ids) as agentID (agentID)}
             {@const a = rowOf(agentID)}
-            <button class="lobby-row agent" data-agent-row={agentID} ondblclick={() => talk(agentID)} onclick={() => talk(agentID)}>
-              <span class="who">{name("agent", agentID)}</span>
-              <span class="dim">{a?.level ? `Level ${a.level}` : ""}{a && word(a.missionTypeLabel) ? ` · ${word(a.missionTypeLabel)}` : ""}</span>
+            {@const rec = $agents?.agentRecords?.[agentID] ?? null}
+            {@const pic = portraitUrl($imageServer, agentID, 64)}
+            <!-- userentry.AgentEntry (40 high): the portrait in a 50 wide container at 1, the text 6 after it and 4 down - the
+                 name line AgentNameAndLevel, 14 below it the agent's division (get_division_name: levelName is never set) -->
+            <button class="lobby-row agent agent-entry" data-agent-row={agentID} ondblclick={() => talk(agentID)} onclick={() => talk(agentID)}>
+              <span class="agent-pic"><OwnerPicture name={name("agent", agentID)} urls={pic ? [pic, agentPortraitFallback] : [agentPortraitFallback]} /></span>
+              <span class="agent-text">
+                <span class="agent-name">{agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null)}</span>
+                <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
+              </span>
             </button>
           {/each}
         {/if}
@@ -480,6 +503,11 @@
   .office-logo :global(.corp-logo) { width: 64px; height: 64px; }
   .office-row .office-info img { display: block; width: 16px; height: 16px; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
+  .lobby-row.agent-entry { justify-content: flex-start; gap: 0; height: 40px; min-height: 40px; padding: 0; box-sizing: border-box; text-align: left; }
+  .agent-entry .agent-pic { flex: none; width: 50px; height: 40px; margin-left: 1px; overflow: hidden; }
+  .agent-entry .agent-pic :global(img) { width: 50px; height: 40px; object-fit: cover; }
+  .agent-entry .agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
+  .agent-entry .agent-name, .agent-entry .agent-line { font-size: 14px; line-height: 14px; height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
