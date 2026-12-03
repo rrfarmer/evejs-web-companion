@@ -1072,7 +1072,7 @@
   {@const tl = techLevelIcon(metaGroups[typeID])}
   {#if tl}<img class="techlvl" alt="" title={tl.hint} src={clientTexture(tl.path)} />{/if}
 {/snippet}
-<div class="inv" class:container={containerMode} class:compact={$compactSig} bind:this={invRoot}>
+<div class="inv" class:container={containerMode} class:compact={$compactSig} class:nosidebar={containerMode || !!bayMode || !$sidebarSig} bind:this={invRoot}>
   {#if !containerMode && !bayMode && $sidebarSig}
   <div class="tree" bind:this={treeEl}>
     <div class="nodes">
@@ -1264,6 +1264,13 @@
         {/if}
       </span>
     </div>
+    {:else}
+    <!-- compact: topRightCont2 5 high (padBottom 8) holding only the capacity gauge, its label hidden (read natively, 14649:
+         420 x 5 at the items' left) -->
+    <div class="gauge strip" title={capacityText || undefined}>
+      <span class="gfill" use:morphFill={{ width: fill }}></span>
+      <span class="gfill add" class:over={addOver} use:morphFill={{ width: addFill, left: fill }}></span>
+    </div>
     {/if}
     <div class="items" role="list" tabindex="-1" onclick={(e) => { selected = []; (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); e.stopPropagation(); selected = shown.map((i) => i.itemID); } else if (!e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { if (viewMode !== "icons") { e.preventDefault(); e.stopPropagation(); browseItems(e.key === "ArrowUp", e.shiftKey, e.currentTarget as HTMLElement); } } else if (!e.ctrlKey && !e.altKey && (e.key === "Home" || e.key === "End")) { e.preventDefault(); e.stopPropagation(); scrollListHomeEnd(e.currentTarget.firstElementChild as HTMLElement ?? e.currentTarget, e.key === "End"); } }} oncontextmenu={(e) => { e.preventDefault(); menu.open(e.clientX, e.clientY, containerMenu()); }}
       ondragover={areaDragOver} ondragleave={areaDragLeave}
@@ -1435,7 +1442,14 @@
   .tool:hover { opacity: 0.9; }
   /* the top row's dividerParent (gridcheck, 600 wide window): InvContCapacityGauge 170 wide at 262, the dragArea 8 (its
      DividerLine at 3), the quick filter the rest (142, to the content's right) */
-  .gauge { position: relative; flex: none; width: 170px; min-width: 0; height: 24px; margin: 0 0 0 8px; background: rgba(0, 0, 0, 0.4); }
+  /* dividerParent: the gauge fills what the actions and the search (searchDividerCont, 150 with its handle) leave (natively 170
+     wide with the sidebar, 338 without) */
+  .gauge { position: relative; flex: 1; min-width: 0; height: 24px; margin: 0 0 0 8px; background: rgba(0, 0, 0, 0.4); }
+  .gauge.strip { flex: none; height: 5px; margin: 0 0 8px; }
+  .gauge.strip::after { display: none; }
+  /* the sidebar hidden (_CollapseTree): the action container padLeft -4, rightCont and invCont padLeft 0, bottomRightCont 0 */
+  .inv.nosidebar .top .tool:first-child { margin-left: -4px; }
+  .inv.nosidebar .items, .inv.nosidebar .foot { padding-left: 0; }
   .gauge::after { content: ""; position: absolute; right: -4px; top: 0; width: 1px; height: 24px; background: rgba(255, 255, 255, 0.1); }
   /* its fills (gridcheck): the bg black 0.4, the gauge THEME_FOCUSDARK at 0.6 (Photon 48, 86, 101), the label EveLabelSmall
      white 0.75 at 8, 1 below the middle */
@@ -1446,7 +1460,7 @@
   .gfill.add { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 60%, transparent); }
   .gfill.add.over { background: rgb(243, 144, 88); }
   .gtext { position: absolute; left: 8px; top: 1px; line-height: 24px; font-size: 12px; font-family: var(--font-small); color: rgba(255, 255, 255, 0.75); white-space: nowrap; }
-  .search-box { position: relative; flex: 1; min-width: 0; margin-left: 8px; display: flex; }
+  .search-box { position: relative; flex: none; width: 142px; min-width: 0; margin-left: 8px; display: flex; }
   /* the live client (gridcheck g253): in the 142 x 24 edit at 121, 4 (5 from its right), opacity 1 */
   .sclear { position: absolute; right: 5px; top: 50%; width: 16px; height: 16px; min-height: 0; max-height: 16px; box-sizing: border-box; margin-top: -8px; padding: 0; border: 0; background: center / 16px 16px no-repeat; cursor: pointer; }
   .search { width: auto; flex: 1; min-width: 0; margin-left: 0; height: 24px; box-sizing: border-box; border: 0; background: rgba(0, 0, 0, 0.3); color: #fff; padding: 0 6px; font-size: 14px; }
