@@ -195,7 +195,7 @@
   }
   const typeName = (typeID: number | null) => resolvedName($names.resolved, "type", typeID, "");
   /** The ship's bays the hull has: its cargo (the ship node itself), then the others, the drone bay where it has one. */
-  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean }[] | null; capacity: number | null; used: number | null }
+  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean; volume?: number | null }[] | null; capacity: number | null; used: number | null }
   // treeData.TreeDataShip.GetChildren: the ship's bays in this order (the drone bay first, then the holds as its checks run)
   const TREE_ORDER = ["drone", "fighter", "shipMaintenance", "fleet", "fuel", "ore", "asteroid", "ice", "gas", "mineral", "salvage", "ship", "smallShip",
     "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse", "booster", "subsystem", "mobileDepot", "colony", "expedition"];
@@ -212,8 +212,8 @@
     }
     if (docked) {
       // invCtrl.ShipCargo of the active ship, StationItems (the hangar's items) and StationShips (its ships but the active one)
-      const map = (rows: readonly { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID: number | null; blueprintCopy?: true }[]) =>
-        rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true }));
+      const map = (rows: readonly { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID: number | null; blueprintCopy?: true; volume?: number | null }[]) =>
+        rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true, volume: i.volume ?? null }));
       const inv = $inventoryState;
       const hangar = inv.hangar.rows;
       if (ship) out.push({ key: "cargo", label: "", items: map(inv.cargo.rows), capacity: inv.cargo.capacity?.capacity ?? null, used: inv.cargo.capacity?.used ?? null });
@@ -1028,7 +1028,13 @@
     await refreshPlaces();
   }
   /** InvContCapacityGauge.capacityText: the used volume (with what is being dragged in) over the capacity. */
-  const capacityText = $derived(bay ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³` : "");
+  // a controller without capacity (hasCapacity False: StationItems, StationShips, the Deliveries hangar) - ContainerCapacity of
+  // its items' volumes summed (GetItemVolume), no fill; with one ContainerQuantityAndCapacity, a used of 0 written 0 where the
+  // read gave an int (the active ship's, godma) and 0.0 where a float (a hangar ship's GetCapacity)
+  const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries"]);
+  const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key)
+    ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1((bay.items ?? []).reduce((n, i) => n + (i.volume ?? volumes[String(i.typeID)] ?? 0) * i.quantity, 0))} m³`
+    : `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 && !bay.key.startsWith("hship:") ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³`);
 </script>
 
 {#snippet techBadge(typeID: number)}
