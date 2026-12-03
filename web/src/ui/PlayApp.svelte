@@ -7355,6 +7355,26 @@
   .lobby-body .station-sub { position: static; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
   .lobby-sec { color: #5fd38c; }
   .lobby-body .undock { position: static; display: block; width: 100%; height: 40px; box-sizing: border-box; margin: 16px 0 0; }
+  /* carbonui Buttons (button.py ButtonUnderlay: frame_cut_bottom_left_right / background_cut_bottom_left_right, cornerSize 9; the
+     label EveLabelMedium 14 in white 0.75): Undock primary - the frame THEME_FOCUS 1.0 over the background THEME_FOCUSDARK 0.6, its
+     glow frame (THEME_FOCUS) 0 -> 0.6 hovered; Board my Corvette normal - the frame THEME_FOCUSDARK 0.6 and no background, hovered
+     the frame THEME_FOCUS, the glow 0.6 and the background THEME_FOCUSDARK 0.6 */
+  .lobby-body .undock, .lobby-body button.lobby-corvette.academy-service { position: relative; top: auto; right: auto; isolation: isolate; padding: 0 16px; background: none; border: 0; border-radius: 0; box-shadow: none;
+    font: 14px/18px var(--font); letter-spacing: normal; text-transform: none; color: rgba(255, 255, 255, 0.75); }
+  .lobby-body .undock::before, .lobby-body .undock::after, .lobby-body .lobby-corvette::before, .lobby-body .lobby-corvette::after {
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity 0.2s, background-color 0.2s, filter 0.2s; }
+  .lobby-body .undock::before, .lobby-body .lobby-corvette::before { background: var(--theme-focus-dark, #305665); opacity: 0.6;
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/background_cut_bottom_left_right.png) 9 fill / 9px; }
+  .lobby-body .undock::after, .lobby-body .lobby-corvette::after { background: var(--theme-accent, rgb(88, 167, 191));
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/frame_cut_bottom_left_right.png) 9 fill / 9px; }
+  .lobby-body .lobby-corvette::before { opacity: 0; }
+  .lobby-body .lobby-corvette::after { background: var(--theme-focus-dark, #305665); opacity: 0.6; }
+  .lobby-body .lobby-corvette:hover:enabled::before { opacity: 0.6; }
+  .lobby-body .lobby-corvette:hover:enabled::after { background: var(--theme-accent, rgb(88, 167, 191)); opacity: 1; }
+  .lobby-body :is(.undock, button.lobby-corvette.academy-service):hover:enabled { background: none; }
+  /* the glow frame (GLOW output) at 0.6 hovered, drawn as a soft accent glow round the frame */
+  .lobby-body :is(.undock, .lobby-corvette):hover:enabled::after { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 60%, transparent)); }
+  .lobby-body :is(.undock, .lobby-corvette):disabled { opacity: 0.5; }
   .lobby-error { position: static; margin: 0 0 8px; }
   .academy-service { width: 100%; margin-bottom: 10px; padding: 7px; border: 1px solid #6b939e;
     border-radius: 0 0 8px 8px; background: #13282f; color: #d5eef2; cursor: pointer; }
