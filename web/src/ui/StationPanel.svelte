@@ -3163,6 +3163,13 @@
   .lobby-hangars .stn-menu-head { display: none; }
   .lobby-hangars .stn-menu-item { position: relative; flex: none; box-sizing: border-box; min-height: 0; height: 22px; padding: 2px 8px 2px 28px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
   .lobby-hangars .stn-menu :global(.stn-menu-sep-auto) { margin: 6px 0; }
+  /* MenuEntryView hovered: its MenuEntryUnderlay (THEME_FOCUSDARK, OPACITY_HOVER 0.2, padded 1 left and top, padBottom 1) and the
+     label and icon in TextColor.HIGHLIGHT (white 0.9); disabled: the label (0.5, 0.5, 0.5) and the icon at 0.5 */
+  .lobby-hangars .stn-menu-item:hover:not(:disabled) { color: rgba(255, 255, 255, 0.9);
+    background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) 1px 1px / calc(100% - 1px) calc(100% - 2px) no-repeat; }
+  .lobby-hangars .stn-menu-item:hover:not(:disabled)[data-menu-icon]:not([data-menu-icon="info"])::before { opacity: 0.9; }
+  .lobby-hangars .stn-menu-item:disabled { color: rgb(128, 128, 128); }
+  .lobby-hangars .stn-menu-item:disabled[data-menu-icon]::before { opacity: 0.5; }
   .lobby-hangars .stn-menu-item[data-menu-icon]::before { content: ""; position: absolute; left: 4px; top: 3px; width: 16px; height: 16px; opacity: 0.75; background: center / 16px 16px no-repeat; }
   .lobby-hangars .stn-menu-item[data-menu-icon="inventory"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/inventory_16px.png); }
   .lobby-hangars .stn-menu-item[data-menu-icon="market"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/market_details_16px.png); }
