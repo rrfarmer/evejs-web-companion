@@ -2305,9 +2305,14 @@
               oncontextmenu={event => openRowContextMenu(event, ship, { kind: "hangar" }, [], true)}
               onkeydown={event => shipRowKeydown(event, ship)}
               ondblclick={() => activateShipRow(ship)}>
+              <!-- background_frame (card_fill 9 in THEME_FOCUS, 0.2 idle, 0.3 hovered) over the card_mask_frame (::before) -->
+              <span class="lsc-fill"></span>
               <!-- the faction logo (factionIcon 96, white 0.05, centred in a 90 x 75 Transform 45 from the right) -->
               {#if shipFactionLogos[ship.typeID]}<img class="lsc-faction" alt="" src={`/client-res/ui/texture/eveicon/faction_logos/${shipFactionLogos[ship.typeID]}_64px.png`} />{/if}
-              <span class="lsc-icon"><TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" /></span>
+              <!-- hoverBg (bgWhite in black 0.5) and hoverIcon (32 at 0.75: the fitting window icon for the active ship, board for another) over the hull -->
+              <span class="lsc-icon"><TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" /><button type="button" class="lsc-hover" aria-label={nameOf(ship)} tabindex="-1" onclick={() => activateShipRow(ship)}><img alt="" width="32" height="32" src={flying ? "/client-res/ui/texture/windowicons/fitting.png" : "/client-res/ui/texture/eveicon/control_icons/board_32px.png"} /></button></span>
+              <!-- CardSelectionFrame: card_outline (9) in THEME_FOCUS, shown hovered or selected -->
+              <span class="lsc-outline"></span>
               <span class="lsc-content">
                 <!-- groupCont: the group's bracket icon (GetBracketIcon, TextColor.NORMAL) and its name 20 in (TextDetail, SECONDARY) -->
                 <span class="lsc-group">{#if bracketsReady && bracketIcon({ typeID: ship.typeID, groupID: ship.groupID, categoryID: ship.categoryID })}<img alt="" src={bracketIcon({ typeID: ship.typeID, groupID: ship.groupID, categoryID: ship.categoryID })} width="16" height="16" />{/if}<span>{resolvedName($names.resolved, "typeGroup", ship.typeID, "")}</span><img class="lsc-fitting" class:fitted={flying && $fitting.slots.some((slot) => slot.module !== null)} alt="" src="/client-res/ui/texture/eveicon/system_icons/fitting_16px.png" width="16" height="16" /></span>
@@ -2873,9 +2878,22 @@
   .lobby-ship-card { position: relative; box-sizing: border-box; width: 235px; max-width: 100%; height: 106px; padding: 3px; display: grid;
     grid-template-columns: 68px 1fr; grid-template-rows: 1fr 32px; cursor: default; outline: none; }
   .lobby-ship-card::before, .lobby-ship-card::after { content: ""; position: absolute; inset: 3px; pointer-events: none; }
-  .lobby-ship-card::before { background: color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 20%, transparent); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_fill.png) 9 fill / 9px; }
-  .lobby-ship-card.flying::after { background: rgb(141, 193, 105); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_indicator.png) 9 fill / 9px; }
-  .lsc-faction { position: absolute; left: 116px; top: 5px; width: 97px; height: 97px; opacity: 0.05; pointer-events: none; }
+  .lobby-ship-card::before { background: rgba(0, 0, 0, 0.9); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_fill.png) 16 fill / 16px; }
+  .lsc-fill { position: absolute; inset: 3px; pointer-events: none; background: var(--theme-accent, rgb(88, 167, 191)); opacity: 0.2; transition: opacity 0.25s;
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_fill.png) 9 fill / 9px; }
+  .lobby-ship-card:hover .lsc-fill { opacity: 0.3; }
+  .lsc-outline { position: absolute; inset: 0; pointer-events: none; background: var(--theme-accent, rgb(88, 167, 191)); opacity: 0; transition: opacity 0.1s;
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_outline.png) 9 fill / 9px; }
+  .lobby-ship-card:hover .lsc-outline, .lobby-ship-card.picked .lsc-outline { opacity: 1; }
+  .lobby-ship-card::after { background: var(--theme-accent, rgb(88, 167, 191)); opacity: 0; transition: opacity 0.1s; -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_indicator.png) 9 fill / 9px; }
+  .lobby-ship-card:hover::after { opacity: 1; }
+  .lobby-ship-card.flying::after { opacity: 1; background: rgb(141, 193, 105); -webkit-mask-box-image: url(/client-res/ui/texture/classes/hangar/card_indicator.png) 9 fill / 9px; }
+  .lsc-faction { position: absolute; left: 116px; top: 5px; width: 97px; height: 97px; opacity: 0.05; pointer-events: none; transition: transform 0.25s, opacity 0.25s; }
+  .lobby-ship-card:hover .lsc-faction { transform: scale(1.1237); opacity: 0.025; }
+  .lsc-hover { position: absolute; left: 2px; top: 2px; width: 64px; height: 64px; min-height: 0; padding: 0; border: 0; display: grid; place-items: center; cursor: pointer;
+    background: rgba(0, 0, 0, 0.5); -webkit-mask: url(/client-res/ui/texture/classes/shiptree/groups/bgwhite.png) center / 100% 100%; opacity: 0; transition: opacity 0.25s; }
+  .lsc-hover img { opacity: 0.75; }
+  .lobby-ship-card:hover .lsc-hover { opacity: 1; }
   .lsc-icon { position: relative; grid-row: 1; grid-column: 1; padding: 2px; }
   .lsc-icon :global(.type-icon) { width: 64px; height: 64px; }
   .lsc-content { position: relative; grid-row: 1; grid-column: 2; display: flex; flex-direction: column; min-width: 0; padding: 6px 6px 0; }
