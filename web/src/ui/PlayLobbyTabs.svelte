@@ -289,6 +289,20 @@
     void session.flow.lobbyAgentSections(id).then((read) => { if (stationID === id) agentSections = read; }).catch(() => {});
   });
   const agentPortraitFallback = clientTexture(portraitDefaultPath(64));
+  // whether the list scrolls (its rows narrowed 16 then, as the client's clipper with its Scrollbar beside)
+  let lobbyListEl = $state<HTMLDivElement | null>(null);
+  let lobbyListScrolls = $state(false);
+  $effect(() => {
+    const el = lobbyListEl;
+    if (!el) return;
+    const check = () => { lobbyListScrolls = el.scrollHeight > el.clientHeight + 0.5; };
+    const resized = new ResizeObserver(check);
+    resized.observe(el);
+    const changed = new MutationObserver(check);
+    changed.observe(el, { childList: true, subtree: true });
+    check();
+    return () => { resized.disconnect(); changed.disconnect(); };
+  });
   // AgentEntry.UpdateMissionStateText: the journal's active mission with the agent (journal.GetActiveMissionForAgent), its
   // GetMissionStateTextColored - agentConst.MISSIONSTATELABELS (allocated and offered: StateOffered, accepted: StateAccepted,
   // failed: StateFailed) in COLOR_OFFERED #e19722 or COLOR_ACCEPTED #6f9e39 (GetMissionStateText's expired branches compare the
@@ -403,7 +417,7 @@
     </div>
   </div>
 {/if}
-<div class="lobby-list">
+<div class="lobby-list" class:scrolls={lobbyListScrolls} bind:this={lobbyListEl}>
   {#if tab === "guests"}
     {#each guestRows as g (g.characterID)}
       {@const portrait = compactGuests ? null : portraitUrl($imageServer, g.characterID, 32)}
@@ -524,9 +538,11 @@
   /* lobbyWnd: each panel (GuestsPanel, AgentsPanel, the offices and hangars) TOALL in panelsCont with padding 0 / 8 / 0 / 0 - natively
      the AgentsPanel's Scroll at 18, 422 under the tabs' foot at 414 (native-lobby-layout-14598) */
   .lobby-list { max-height: 240px; overflow-y: auto; margin-top: 8px; padding: 0; font: 12px/1.35 var(--font); }
-  /* the client's rows keep the scroll's width while it scrolls (the lobby Ships list natively: rows 244 wide, the Scrollbar 8 over
-     their right edge, 14617): the list's scrollbar gutter kept and hung 8 past its right edge, so its rows are 244 either way */
-  .lobby-list { margin-right: -8px; scrollbar-gutter: stable; }
+  /* the lobby's scrolls as natively (docked-lobby-agents-scroll.py, 14669, the Agents list at 60003754): not scrolling the scroll
+     and its clipper 18..262, the rows 244 wide, no bar; scrolling the clipper 18..246 - the rows 228 wide -, 8 clear, the 8 wide
+     Scrollbar at 254 */
+  .lobby-list { scrollbar-gutter: auto; }
+  .lobby-list.scrolls { padding-right: 8px; }
   .lobby-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 4px; border: 0; background: transparent;
     color: #d7dad6; text-align: left; font: inherit; min-height: 0; }
   .lobby-row.agent { cursor: pointer; min-height: 40px; }
