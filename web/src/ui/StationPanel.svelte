@@ -3156,24 +3156,24 @@
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
   /* made by clientMenuOrder, so outside the component's scoping */
   :global(.stn-menu-sep-auto) { flex: none; height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
-  /* the lobby's ContextMenu as the client's: no header, 8 in on its MenuUnderlay (a 1 px white 0.1 frame over the blurred scene,
+  /* the play page's StationPanel menus (the lobby's and the Inventory window's) as the client's ContextMenu: no header, 8 in on its MenuUnderlay (a 1 px white 0.1 frame over the blurred scene,
      (0.024, 0.039, 0.047)); MenuEntryView rows 22 high, the TextBody 14 px white 0.75 28 in, the icon 16 at 4, 3 (a group icon -
      Show Info's info on its circle in THEME_ACCENT 0.75 - or the entry's eveicon at 0.75); the Lines white 0.1, 6 above and below */
-  .lobby-hangars .stn-menu { padding: 8px; min-width: 196px; background: rgb(6, 10, 12); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: none; }
-  .lobby-hangars .stn-menu-head { display: none; }
-  .lobby-hangars .stn-menu-item { position: relative; flex: none; box-sizing: border-box; min-height: 0; height: 22px; padding: 2px 8px 2px 28px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
-  .lobby-hangars .stn-menu :global(.stn-menu-sep-auto) { margin: 6px 0; }
+  :global(.fly-windows) .stn-menu { padding: 8px; min-width: 196px; background: rgb(6, 10, 12); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: none; }
+  :global(.fly-windows) .stn-menu-head { display: none; }
+  :global(.fly-windows) .stn-menu-item { position: relative; flex: none; box-sizing: border-box; min-height: 0; height: 22px; padding: 2px 8px 2px 28px; font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
+  :global(.fly-windows) .stn-menu :global(.stn-menu-sep-auto) { margin: 6px 0; }
   /* MenuEntryView hovered: its MenuEntryUnderlay (THEME_FOCUSDARK, OPACITY_HOVER 0.2, padded 1 left and top, padBottom 1) and the
      label and icon in TextColor.HIGHLIGHT (white 0.9); disabled: the label (0.5, 0.5, 0.5) and the icon at 0.5 */
-  .lobby-hangars .stn-menu-item:hover:not(:disabled) { color: rgba(255, 255, 255, 0.9);
+  :global(.fly-windows) .stn-menu-item:hover:not(:disabled) { color: rgba(255, 255, 255, 0.9);
     background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) 1px 1px / calc(100% - 1px) calc(100% - 2px) no-repeat; }
-  .lobby-hangars .stn-menu-item:hover:not(:disabled)[data-menu-icon]:not([data-menu-icon="info"])::before { opacity: 0.9; }
-  .lobby-hangars .stn-menu-item:disabled { color: rgb(128, 128, 128); }
-  .lobby-hangars .stn-menu-item:disabled[data-menu-icon]::before { opacity: 0.5; }
-  .lobby-hangars .stn-menu-item[data-menu-icon]::before { content: ""; position: absolute; left: 4px; top: 3px; width: 16px; height: 16px; opacity: 0.75; background: center / 16px 16px no-repeat; }
-  .lobby-hangars .stn-menu-item[data-menu-icon="inventory"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/inventory_16px.png); }
-  .lobby-hangars .stn-menu-item[data-menu-icon="market"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/market_details_16px.png); }
-  .lobby-hangars .stn-menu-item[data-menu-icon="info"]::before { opacity: 1; background: url(/client-res/ui/texture/classes/menu/icons/info.png) center / 16px 16px no-repeat,
+  :global(.fly-windows) .stn-menu-item:hover:not(:disabled)[data-menu-icon]:not([data-menu-icon="info"])::before { opacity: 0.9; }
+  :global(.fly-windows) .stn-menu-item:disabled { color: rgb(128, 128, 128); }
+  :global(.fly-windows) .stn-menu-item:disabled[data-menu-icon]::before { opacity: 0.5; }
+  :global(.fly-windows) .stn-menu-item[data-menu-icon]::before { content: ""; position: absolute; left: 4px; top: 3px; width: 16px; height: 16px; opacity: 0.75; background: center / 16px 16px no-repeat; }
+  :global(.fly-windows) .stn-menu-item[data-menu-icon="inventory"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/inventory_16px.png); }
+  :global(.fly-windows) .stn-menu-item[data-menu-icon="market"]::before { background-image: url(/client-res/ui/texture/eveicon/system_icons/market_details_16px.png); }
+  :global(.fly-windows) .stn-menu-item[data-menu-icon="info"]::before { opacity: 1; background: url(/client-res/ui/texture/classes/menu/icons/info.png) center / 16px 16px no-repeat,
     color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 75%, transparent); -webkit-mask: url(/client-res/ui/texture/classes/menu/icons/circlebg.png) center / 16px 16px no-repeat; }
   .lobby-sort-by::after { content: "\25B8"; float: right; opacity: 0.5; }
   .lobby-sort-option { padding-left: 24px; }
