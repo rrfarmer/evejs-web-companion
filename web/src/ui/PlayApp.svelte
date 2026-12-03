@@ -2361,7 +2361,9 @@
         slotsAsking = true;
         void s.flow.allTrainingSlotsUsed().then((used) => { slotsPaused = used === true; }).catch(() => {}).finally(() => { slotsAsking = false; });
       }
-      neocomInst?.setSkillsPaused(state !== null && !state.training && slotsPaused);
+      const paused = state !== null && !state.training && slotsPaused;
+      neocomInst?.setSkillsPaused(paused);
+      view?.setNeocomSkillsPaused(paused);
       const planRatio = tracked?.progress ? planProgressAt(tracked.progress, Date.now() + sk.clockOffsetMs).progress : null;
       neocomInst?.setSkills(state, planRatio);
       view?.setNeocomSkills(state, planRatio);

@@ -1152,6 +1152,7 @@ export class SpaceView {
   setNeocomPortrait(url: string | null, fallback: string | null = null): void { this.neocom?.setPortrait(url, fallback); }
   /** The Neocom's skills button gauges (ButtonSkills). */
   setNeocomSkills(state: NeocomSkillState, planRatio: number | null = null): void { this.neocom?.setSkills(state, planRatio); }
+  setNeocomSkillsPaused(paused: boolean): void { this.neocom?.setSkillsPaused(paused); }
   /** The Neocom buttons' window indicators (ButtonIndicator). */
   setNeocomStates(states: ReadonlyMap<string, "open" | "active">): void { this.neocom?.setWindowStates(states); }
   /** neocomSvc.Blink: a Neocom button blinks (its window wants looking at), with an optional hint. */
