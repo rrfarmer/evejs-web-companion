@@ -19,9 +19,11 @@ import {
   type Stack,
   type Stock,
   type Unshipped,
+  type Volumes,
 } from "./model.ts";
 
 export type Document = { read(): unknown; write(v: unknown): void };
+export const sourceRecheckMs = 20_000;
 export type Leg = "pickup" | "delivery";
 export type TransferProof = {
   sourceID: number;
@@ -81,13 +83,31 @@ type SourceCheck = {
 type Driver = {
   botID: string;
   shipID: number | null;
+  locationID?: number | null;
   snapshot: Snapshot;
   inventory?: { corporationID: number; office: Office };
-  pickup?: { operationID: string; lines: readonly Load[] };
+  pickup?: { operationID: string; executionID: string; lines?: readonly Load[] };
+  holds?: Map<string, { at: number; bay: Bay | undefined; unreadable: boolean }>;
   sourceCheck?: SourceCheck;
 };
-type StockObservation = { at: number; quantities: Record<number, number> };
-type World = { state: State; drivers: Map<number, Driver>; stock: Map<string, StockObservation> };
+type HoldObservation = {
+  at: number;
+  keys: readonly string[];
+  volumes: readonly Bay[];
+  unreadable: readonly string[];
+};
+type StockObservation = {
+  at: number;
+  quantities: Record<number, number>;
+  items: readonly Stock[] | null;
+  volumes: Volumes;
+};
+type World = {
+  state: State;
+  drivers: Map<number, Driver>;
+  stock: Map<string, StockObservation>;
+  restoredSources: Set<string>;
+};
 const waiting: Snapshot = {
   shipTypeID: null,
   corporationID: null,
@@ -236,11 +256,19 @@ export function createDistributionStore(
   function load(world: string) {
     let value = worlds.get(world);
     if (!value) {
-      const state = document(world).read() as State | null;
+      const state =
+        (document(world).read() as State | null) ?? importPrevious(previous?.(world).read());
       value = {
-        state: state ?? importPrevious(previous?.(world).read()),
+        state,
         drivers: new Map(),
         stock: new Map(),
+        restoredSources: new Set(
+          state.operations.flatMap(({ config, execution }) =>
+            config.mode === "COLLECTION" && execution?.state === "RUNNING" && positive(config.corporationID)
+              ? [at(config.corporationID, config.source)]
+              : [],
+          ),
+        ),
       };
       worlds.set(world, value);
     }
@@ -290,36 +318,68 @@ export function createDistributionStore(
   }
   function publish(world: string, id: number, shipID: number | null, snapshot: Snapshot) {
     const driver = load(world).drivers.get(id)!;
-    if (driver.shipID !== shipID) delete driver.sourceCheck;
-    driver.shipID = shipID;
+    if (driver.shipID !== shipID) observeCarrier(world, id, shipID, null);
     driver.snapshot = snapshot;
   }
 
+  function observeCarrier(world: string, id: number, shipID: number | null, locationID: number | null) {
+    const driver = load(world).drivers.get(id)!;
+    if (driver.shipID !== shipID) {
+      delete driver.sourceCheck;
+      delete driver.holds;
+      delete driver.pickup;
+    }
+    driver.shipID = shipID;
+    driver.locationID = locationID;
+  }
+  function observeHolds(world: string, id: number, observation: HoldObservation) {
+    const driver = load(world).drivers.get(id)!;
+    const holds = driver.holds ??= new Map();
+    for (const key of observation.keys)
+      holds.set(key, {
+        at: observation.at,
+        bay: observation.volumes.find((bay) => bay.key === key),
+        unreadable: observation.unreadable.includes(key),
+      });
+  }
+  const officeBusy = (world: string, id: number, corporationID: number, office: Office) =>
+    [...load(world).drivers].some(
+      ([key, driver]) =>
+        key !== id &&
+        driver.inventory?.corporationID === corporationID &&
+        sameOffice(driver.inventory.office, office),
+    );
   function enterOffice(world: string, id: number, corporationID: number, office: Office) {
-    const drivers = load(world).drivers;
-    // Two transfers of the same stock can make the game's before/after totals ambiguous.
     // Only the worker currently reading and moving items at this division occupies it.
-    if (
-      [...drivers].some(
-        ([key, driver]) =>
-          key !== id &&
-          driver.inventory?.corporationID === corporationID &&
-          sameOffice(driver.inventory.office, office),
-      )
-    )
-      return false;
-    drivers.get(id)!.inventory = { corporationID, office };
+    if (officeBusy(world, id, corporationID, office)) return false;
+    load(world).drivers.get(id)!.inventory = { corporationID, office };
     return true;
   }
   const leaveOffice = (world: string, id: number) => {
     delete load(world).drivers.get(id)!.inventory;
   };
-  const plan = (world: string, id: number, operationID: string, lines: readonly Load[]) => {
+  // Omitted lines mean this carrier is checking the source or its own capacity.
+  const plan = (world: string, id: number, op: Operation | null, lines?: readonly Load[]) => {
     const driver = load(world).drivers.get(id)!;
-    if (lines.length) driver.pickup = { operationID, lines };
+    if (op?.execution && (!lines || lines.length) && isRunning(world, op))
+      driver.pickup = { operationID: op.id, executionID: op.execution.id, lines };
     else delete driver.pickup;
   };
-  function coverage(world: string, op: Operation) {
+  const pickupPlan = (world: string, id: number) => load(world).drivers.get(id)?.pickup;
+  function sourcePlans(world: string, id: number, op: Operation) {
+    return [...load(world).drivers].flatMap(([key, driver]) => {
+      const pickup = driver.pickup;
+      if (key === id || !pickup) return [];
+      const other = operation(world, pickup.operationID);
+      return other?.execution?.id === pickup.executionID &&
+        isRunning(world, other) &&
+        other.config.corporationID === op.config.corporationID &&
+        sameOffice(other.config.source, op.config.source)
+        ? [pickup]
+        : [];
+    });
+  }
+  function coverage(world: string, op: Operation, characterID?: number) {
     const entry = load(world);
     const matches = (id: string) => {
       if (op.config.mode !== "SUPPLY") return id === op.id;
@@ -335,9 +395,14 @@ export function createDistributionStore(
       .flatMap((row) =>
         row.pending?.leg === "pickup" ? [...row.cargo, row.pending.line] : row.cargo,
       );
-    const planned = [...entry.drivers.values()].flatMap((driver) =>
-      driver.pickup && matches(driver.pickup.operationID) ? driver.pickup.lines : [],
-    );
+    const planned = [...entry.drivers].flatMap(([id, driver]) => {
+      const pickup = driver.pickup;
+      if (id === characterID || !pickup?.lines || !matches(pickup.operationID)) return [];
+      const other = operation(world, pickup.operationID);
+      return other?.execution?.id === pickup.executionID && isRunning(world, other)
+        ? pickup.lines
+        : [];
+    });
     return counts([...loaded, ...planned]);
   }
   function unresolvedSourceItems(world: string, op: Operation) {
@@ -353,16 +418,41 @@ export function createDistributionStore(
     });
     return new Set(reserved);
   }
+  function availableSource(world: string, id: number, op: Operation, items: readonly Stock[]) {
+    const reserved = new Map<number, number>();
+    for (const pickup of sourcePlans(world, id, op))
+      for (const line of pickup.lines ?? [])
+        reserved.set(line.itemID, (reserved.get(line.itemID) ?? 0) + line.quantity);
+    const unresolved = unresolvedSourceItems(world, op);
+    return items.flatMap((item) => {
+      if (unresolved.has(item.itemID)) return [];
+      const quantity = item.quantity - (reserved.get(item.itemID) ?? 0);
+      return quantity > 0 ? [quantity === item.quantity ? item : { ...item, quantity }] : [];
+    });
+  }
   const observeStock = (
     world: string,
     corporationID: number,
     office: Office,
-    items: readonly Freight[],
+    items: readonly Stock[],
     observedAt: number,
-  ) =>
-    load(world).stock.set(at(corporationID, office), { at: observedAt, quantities: counts(items) });
+    volumes?: Volumes,
+  ) => {
+    const observed = load(world).stock;
+    const key = at(corporationID, office);
+    observed.set(key, {
+      at: observedAt,
+      quantities: counts(items),
+      items,
+      volumes: volumes ?? observed.get(key)?.volumes ?? {},
+    });
+  };
   const stock = (world: string, corporationID: number, office: Office) =>
     load(world).stock.get(at(corporationID, office));
+  function takeRestoredSourceRead(world: string, corporationID: number, office: Office) {
+    const entry = load(world), key = at(corporationID, office);
+    return entry.restoredSources.delete(key) && !entry.stock.has(key);
+  }
 
   function eligibleCarriers(entry: World, corporationID: number | null) {
     return entry.state.roster.filter((row) => {
@@ -371,6 +461,40 @@ export function createDistributionStore(
       return corporation === undefined || corporation === corporationID;
     });
   }
+  function idlePeers(world: string, id: number, op: Operation) {
+    const entry = load(world);
+    return eligibleCarriers(entry, op.config.corporationID).flatMap(({ characterID }) => {
+      const driver = entry.drivers.get(characterID);
+      return characterID !== id &&
+        driver?.shipID &&
+        !driver.pickup &&
+        !driver.inventory &&
+        driver.snapshot.phase === "Idle" &&
+        !trip(world, characterID)
+        ? [driver]
+        : [];
+    });
+  }
+  function matchingHolds(holds: Driver["holds"], keys: readonly string[], now: number) {
+    if (!holds) return undefined;
+    const volumes: Bay[] = [], unreadable: string[] = [];
+    for (const key of keys) {
+      const observed = holds.get(key);
+      if (!observed || now - observed.at >= sourceRecheckMs) return undefined;
+      if (observed.bay) volumes.push(observed.bay);
+      if (observed.unreadable) unreadable.push(key);
+    }
+    return { volumes, unreadable };
+  }
+  const observedHolds = (world: string, id: number, keys: readonly string[], now: number) =>
+    matchingHolds(load(world).drivers.get(id)?.holds, keys, now);
+  const peerHolds = (world: string, id: number, op: Operation, keys: readonly string[], now: number) =>
+    idlePeers(world, id, op).flatMap((driver) => {
+      const holds = matchingHolds(driver.holds, keys, now);
+      return holds ? [holds] : [];
+    });
+  const peerAtSource = (world: string, id: number, op: Operation) =>
+    idlePeers(world, id, op).some((driver) => driver.locationID === op.config.source.destinationID);
   function peerSpecializedBays(world: string, characterID: number, op: Operation): Bay[] {
     const entry = load(world);
     return eligibleCarriers(entry, op.config.corporationID).flatMap((row) => {
@@ -536,9 +660,15 @@ export function createDistributionStore(
     });
   }
   type Observation = { quantity: number; itemID: number };
-  function settle(world: string, id: number, observed: Observation | null) {
+  function settle(
+    world: string,
+    id: number,
+    observed: Observation | null,
+    { invalidateStock = false } = {},
+  ) {
     let delta:
-      { corporationID: number; office: Office; typeID: number; quantity: number } | undefined;
+      | { corporationID: number; office: Office; typeID: number; itemID: number; quantity: number }
+      | undefined;
     update(world, (state) => {
       const row = state.trips.find((item) => item.characterID === id),
         pending = row?.pending;
@@ -580,6 +710,7 @@ export function createDistributionStore(
           corporationID: op.config.corporationID,
           office: leg === "pickup" ? op.config.source : op.config.destination,
           typeID: line.typeID,
+          itemID: line.itemID,
           quantity: leg === "pickup" ? -quantity : quantity,
         };
       }
@@ -592,12 +723,31 @@ export function createDistributionStore(
       finish(state, op);
     });
     if (delta) {
-      const previous = load(world).stock.get(at(delta.corporationID, delta.office));
-      if (previous)
+      const stock = load(world).stock, key = at(delta.corporationID, delta.office);
+      if (invalidateStock) {
+        stock.delete(key);
+        return;
+      }
+      const previous = stock.get(key);
+      if (previous) {
         previous.quantities[delta.typeID] = Math.max(
           0,
           (previous.quantities[delta.typeID] ?? 0) + delta.quantity,
         );
+        if (delta.quantity > 0) previous.items = null; // The resulting destination stack ID is unknown.
+        else if (previous.items) {
+          const { itemID, typeID, quantity } = delta;
+          const item = previous.items.find((row) => row.itemID === itemID && row.typeID === typeID);
+          if (!item || item.quantity < -quantity) previous.items = null;
+          else {
+            const remainder = item.quantity + quantity;
+            previous.items = previous.items.flatMap((row) => {
+              if (row !== item) return [row];
+              return remainder ? [{ ...row, quantity: remainder }] : [];
+            });
+          }
+        }
+      }
     }
   }
   const confirmPickup = (world: string, id: number, quantity: number) =>
@@ -755,13 +905,22 @@ export function createDistributionStore(
     attach,
     release,
     publish,
+    observeCarrier,
+    observeHolds,
+    observedHolds,
+    peerHolds,
+    peerAtSource,
+    officeBusy,
     enterOffice,
     leaveOffice,
     plan,
+    pickupPlan,
+    sourcePlans,
     coverage,
-    unresolvedSourceItems,
+    availableSource,
     observeStock,
     stock,
+    takeRestoredSourceRead,
     peerSpecializedBays,
     reviewSource,
     recordAboard,

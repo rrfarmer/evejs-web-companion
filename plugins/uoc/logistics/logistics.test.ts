@@ -17,6 +17,7 @@ const config: Config = { name: "Ship ore", mode: "MANUAL", corporationID: 99, so
 const allItems: Config = { ...config, allItems: true, items: [] };
 const minerals: Stock = { itemID: 61, typeID: 34, quantity: 3, categoryID: 4, groupID: 18, singleton: false };
 const modules: Stock = { itemID: 70, typeID: 2048, quantity: 2, categoryID: 7, groupID: 60, singleton: false };
+const blueprint: Stock = { itemID: 77, typeID: 936, quantity: 1, categoryID: 9, groupID: 105, singleton: true };
 const volumes = { [ore.typeID]: { packaged: 1, assembled: 1 } };
 const world = "test-world";
 const roleAccount = { accountID: 2, username: "operator" };
@@ -33,15 +34,21 @@ function fixture() {
   const document = () => ({ read: () => structuredClone(persisted), write: (value: unknown) => { persisted = structuredClone(value); } });
   let store = createDistributionStore(document);
   const stock = new Map([[600, [{ ...ore }]], [700, [] as Stock[]], [800, [{ ...ore, itemID: 51 }]]]);
+  const divisionStock = new Map<number, Map<number, Stock[]>>();
+  const stockAt = ({ destinationID, division }: Office) =>
+    divisionStock.get(destinationID)?.get(division) ?? stock.get(destinationID)!;
   const holds = new Map<number, Record<string, Stock[]>>();
   const location = new Map<number, number>();
   const moves: Move[] = [], routes: number[] = [];
+  const sourceReads: number[] = [], bayReads: number[] = [], remoteReads: number[] = [];
   let remoteAllowed = true, loadCapacity = 20;
   const cargoCapacity = new Map<number, number>(), sizes: Volumes = { ...volumes };
   const oreCapacity = new Map<number, number>(), shipTypes = new Map<number, number>();
   const specialCapacity = new Map<number, Record<string, number>>();
   let onMove: (move: Move, physical: () => Result) => Promise<Result> = async (_move, physical) => physical();
   let onRead: (dock: Office, id: number) => Promise<void> = async () => {};
+  let onTravel: (dock: Office, id: number) => Promise<void> = async () => {};
+  let onBayRead: () => void = () => {};
 
   function request(key: keyof typeof store.routes, body?: unknown, id?: string, account = roleAccount) {
     const result = store.routes[key]({ worldID: world, account, body, params: id ? { id } : {} } as unknown as BackendRequest) as BackendResponse;
@@ -70,20 +77,24 @@ function fixture() {
       async flight() { return { f: { solarSystemID: 300 }, locationID: location.get(id), shipID,
         shipTypeID: shipTypes.get(id) ?? 648, corporationID: 99 }; },
       async bays(_ship: number, keys: string[]) {
+        onBayRead();
+        bayReads.push(id);
         const capacities: Record<string, number> = { ore: oreCapacity.get(id) ?? loadCapacity, cargo: cargoCapacity.get(id) ?? 0, ...specialCapacity.get(id) };
         const bays = keys.filter(key => (capacities[key] ?? 0) > 0);
         return { volumes: bays.map(key => ({ key, capacity: capacities[key],
           used: cargo[key]!.reduce((count, row) => count + row.quantity * (sizes[row.typeID]?.[row.singleton ? "assembled" : "packaged"] ?? 0), 0) })),
           rows: Object.fromEntries(bays.map(key => [key, structuredClone(cargo[key])])), unreadable: [] };
       },
-      async local(dock: Office) {
+      async local(dock: Office, _corporationID: number, _shipID: number, take: boolean) {
         assert.equal(location.get(id), dock.destinationID, "physically docked at the requested endpoint");
+        if (take) sourceReads.push(dock.destinationID);
         await onRead(dock, id);
-        return structuredClone(stock.get(dock.destinationID)!);
+        return structuredClone(stockAt(dock));
       },
       async remote(dock: Office) {
+        remoteReads.push(dock.destinationID);
         if (!remoteAllowed) throw Error("Access to remote corporation assets was denied");
-        return structuredClone(stock.get(dock.destinationID)!);
+        return structuredClone(stockAt(dock));
       },
       async volumes() { return sizes; },
       async move(move: Move) {
@@ -92,7 +103,7 @@ function fixture() {
         assert.equal(move.shipID, shipID);
         const bay = cargo[move.line.bay]!;
         return onMove(move, () => {
-          const station = stock.get(move.office.destinationID)!;
+          const station = stockAt(move.office);
           const [from, to] = move.leg === "pickup" ? [station, bay] : [bay, station];
           const index = from.findIndex(row => row.itemID === move.source.itemID);
           assert.ok(index >= 0);
@@ -110,11 +121,17 @@ function fixture() {
     } as unknown as DistributionNative;
     return createDistributionWorker({ store, world, characterID: id, io, current: () => {}, now: () => clock, report: () => {},
       travel: async (dock, expectedShip, guard) => {
-        guard(); assert.equal(expectedShip, shipID); routes.push(dock.destinationID); location.set(id, dock.destinationID);
+        guard();
+        assert.equal(expectedShip, shipID);
+        routes.push(dock.destinationID);
+        await onTravel(dock, id);
+        guard();
+        location.set(id, dock.destinationID);
       } });
   }
 
-  return { add, request, save, start, stop, worker, view, stock, holds, moves, routes, location,
+  return { add, request, save, start, stop, worker, view, stock, stockAt, holds, moves, routes, location,
+    sourceReads, bayReads, remoteReads,
     remoteAllowed(value: boolean) { remoteAllowed = value; },
     capacity(value: number) { loadCapacity = value; },
     cargoCapacity(id: number, value: number) { cargoCapacity.set(id, value); },
@@ -125,7 +142,17 @@ function fixture() {
     },
     shipType(id: number, typeID: number) { shipTypes.set(id, typeID); },
     size(typeID: number, packaged: number, assembled = packaged) { sizes[typeID] = { packaged, assembled }; },
+    putDivisionStock(office: Office, rows: Stock[]) {
+      const divisions = divisionStock.get(office.destinationID) ?? new Map<number, Stock[]>();
+      divisions.set(office.division, rows);
+      divisionStock.set(office.destinationID, divisions);
+    },
     onMove(hook: typeof onMove) { onMove = hook; }, onRead(hook: typeof onRead) { onRead = hook; },
+    onTravel(hook: typeof onTravel) { onTravel = hook; },
+    onBayRead(hook: typeof onBayRead) { onBayRead = hook; },
+    observeSource(office: Office) {
+      store.observeStock(world, 99, office, structuredClone(stockAt(office)), clock, sizes);
+    },
     advance(ms: number) { clock += ms; }, restart() { store = createDistributionStore(document); },
     persisted: () => persisted,
   };
@@ -310,6 +337,504 @@ test("an empty All Items Manual finishes while Collection waits and hauls new ar
   await worker.step();
   assert.equal(collection.view().operations[0]!.execution?.delivered[ore.typeID], 7);
   assert.equal(collection.view().operations[0]!.execution?.state, "RUNNING");
+});
+
+for (const observed of [false, true]) {
+  test(`Collection sends one of six haulers for two blueprints at a ${observed ? "known" : "previously unchecked"} source`, async () => {
+    const f = fixture();
+    const ids = [1, 2, 3, 4, 5, 6];
+    for (const id of ids) {
+      f.add(id);
+      f.cargoCapacity(id, 20);
+    }
+    f.size(blueprint.typeID, 0.01);
+    f.stock.set(A.destinationID, [{ ...blueprint }, { ...blueprint, itemID: 78 }]);
+    if (observed) f.observeSource(A);
+    const op = f.save({ ...allItems, mode: "COLLECTION" });
+    f.start(op.id);
+    const workers = ids.map(f.worker);
+    const leaving = signal(), proceed = signal();
+    f.onTravel(async (office, id) => {
+      if (id !== 1 || office.destinationID !== A.destinationID) return;
+      leaving.resolve();
+      await proceed.promise;
+    });
+
+    const collecting = workers[0]!.step();
+    await Promise.race([
+      leaving.promise,
+      collecting.then(() => assert.fail(f.view().roster[0]?.hosted?.detail ?? "No departure")),
+    ]);
+    try {
+      await Promise.all(workers.slice(1).map((worker) => worker.step()));
+      assert.deepEqual(f.routes, [A.destinationID]);
+      assert.deepEqual(f.bayReads, observed ? [1] : []);
+      assert.deepEqual(f.sourceReads, []);
+      assert.ok(f.view().roster.slice(1).every((row) => row.hosted?.operationID === null));
+    } finally {
+      proceed.resolve();
+      await collecting;
+    }
+    assert.equal(f.view().operations[0]!.execution?.delivered[blueprint.typeID], 2);
+    assert.deepEqual(f.sourceReads, [A.destinationID]);
+    assert.deepEqual(f.remoteReads, []);
+  });
+}
+
+for (const selected of [false, true]) {
+  test(`Collection reserves three partial loads for ${selected ? "selected freight" : "All Items"} before any hauler lands`, async () => {
+    const f = fixture();
+    const ids = [1, 2, 3, 4, 5, 6];
+    f.capacity(0);
+    for (const id of ids) {
+      f.add(id);
+      f.specialBay(id, "asteroid", 8);
+      f.specialBay(id, "fleet", 2);
+    }
+    const stock = [{ ...ore, quantity: 30 }];
+    // This type has no volume in the route's observation because it is not selected.
+    if (selected) stock.push({ ...minerals });
+    f.stock.set(A.destinationID, stock);
+    f.observeSource(A);
+    const op = f.save({
+      ...(selected ? config : allItems),
+      mode: "COLLECTION",
+      items: selected ? [{ typeID: ore.typeID, name: "Veldspar", quantity: 0 }] : [],
+    });
+    f.start(op.id);
+    const workers = ids.map(f.worker);
+    const leaving = ids.slice(0, 3).map(() => signal()), proceed = signal();
+    f.onTravel(async (office, id) => {
+      const entry = leaving[id - 1];
+      if (!entry || office.destinationID !== A.destinationID) return;
+      entry.resolve();
+      await proceed.promise;
+    });
+    const trips: Promise<void>[] = [];
+    try {
+      for (const [i, event] of leaving.entries()) {
+        const carrying = workers[i]!.step();
+        trips.push(carrying);
+        await Promise.race([
+          event.promise,
+          carrying.then(() => assert.fail("one of the three loads was not assigned")),
+        ]);
+      }
+      await Promise.all(workers.slice(3).map((worker) => worker.step()));
+      assert.deepEqual(f.routes, [A.destinationID, A.destinationID, A.destinationID]);
+      assert.deepEqual(f.sourceReads, []);
+      assert.deepEqual(f.bayReads, [1, 2, 3]);
+    } finally {
+      proceed.resolve();
+      await Promise.all(trips);
+    }
+    for (const worker of workers) await worker.step();
+    assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 30);
+    assert.equal(f.view().operations[0]!.execution?.trips, 3);
+    const pickups = f.moves.filter(({ leg }) => leg === "pickup");
+    assert.deepEqual(pickups.map(({ line }) => [line.bay, line.quantity]), [
+      ["asteroid", 8], ["fleet", 2], ["asteroid", 8], ["fleet", 2], ["asteroid", 8], ["fleet", 2],
+    ]);
+    assert.deepEqual(f.stock.get(A.destinationID), selected ? [minerals] : []);
+    assert.equal(f.routes.filter((dock) => dock === A.destinationID).length, 3);
+    assert.deepEqual(f.remoteReads, []);
+  });
+}
+
+test("one docked Collection hauler rechecks an empty division and picks up new stock", async () => {
+  const f = fixture();
+  const ids = [1, 2, 3, 4, 5, 6];
+  ids.forEach(f.add);
+  f.stock.set(A.destinationID, []);
+  const op = f.save({ ...allItems, mode: "COLLECTION" });
+  f.start(op.id);
+  const workers = ids.map(f.worker);
+  await Promise.all(workers.map((worker) => worker.step()));
+  f.advance(19_999);
+  await Promise.all(workers.map((worker) => worker.step()));
+  assert.deepEqual(f.routes, [A.destinationID]);
+  assert.deepEqual(f.sourceReads, [A.destinationID]);
+  assert.deepEqual(f.bayReads, [1]);
+
+  f.stock.set(A.destinationID, [{ ...ore, quantity: 6 }]);
+  f.advance(1);
+  await Promise.all(workers.slice(1).map((worker) => worker.step()));
+  await workers[0]!.step();
+  assert.deepEqual(f.routes, [A.destinationID, B.destinationID]);
+  assert.deepEqual(f.sourceReads, [A.destinationID, A.destinationID]);
+  assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 6);
+  assert.deepEqual(f.remoteReads, []);
+});
+
+test("Collection selects both active routes from the same six general haulers", async () => {
+  const f = fixture();
+  const ids = [1, 2, 3, 4, 5, 6];
+  f.capacity(0);
+  for (const id of ids) {
+    f.add(id);
+    f.cargoCapacity(id, 20);
+  }
+  f.size(blueprint.typeID, 0.01);
+  f.stock.set(A.destinationID, [{ ...blueprint }, { ...blueprint, itemID: 78 }]);
+  f.stock.set(C.destinationID, [{ ...ore, itemID: 51, quantity: 3 }]);
+  f.observeSource(A);
+  f.observeSource(C);
+  const first = f.save({ ...allItems, mode: "COLLECTION" });
+  const second = f.save({ ...allItems, mode: "COLLECTION", source: C });
+  f.start(first.id);
+  f.start(second.id);
+  const workers = ids.map(f.worker);
+  const departures = [signal(), signal()], proceed = signal();
+  f.onTravel(async (office, id) => {
+    if (office.destinationID === B.destinationID || id > 2) return;
+    departures[id - 1]!.resolve();
+    await proceed.promise;
+  });
+  const trips: Promise<void>[] = [];
+  try {
+    for (const [i, event] of departures.entries()) {
+      const carrying = workers[i]!.step();
+      trips.push(carrying);
+      await Promise.race([
+        event.promise,
+        carrying.then(() => assert.fail(f.view().roster[i]?.hosted?.detail ?? "No departure")),
+      ]);
+    }
+    await Promise.all(workers.slice(2).map((worker) => worker.step()));
+    assert.deepEqual(f.routes, [A.destinationID, C.destinationID]);
+    assert.deepEqual(f.view().roster.map((row) => row.hosted?.operationID), [
+      first.id, second.id, null, null, null, null,
+    ]);
+  } finally {
+    proceed.resolve();
+    await Promise.all(trips);
+  }
+  for (const worker of workers) await worker.step();
+  assert.equal(f.view().operations[0]!.execution?.delivered[blueprint.typeID], 2);
+  assert.equal(f.view().operations[1]!.execution?.delivered[ore.typeID], 3);
+  assert.deepEqual(f.remoteReads, []);
+});
+
+for (const { oreFirst, restored, scenario } of [
+  { oreFirst: true, restored: false, scenario: "ore first" },
+  { oreFirst: false, restored: false, scenario: "ordinary freight first" },
+  { oreFirst: true, restored: true, scenario: "a restart and a long first approach to the source" },
+]) {
+  test(`Collection assigns the mixed fleet by hold before departure with ${scenario}`, async () => {
+    const f = fixture();
+    const ids = [1, 2, 3, 4, 5, 6];
+    f.capacity(0);
+    for (const id of ids) f.add(id);
+    for (const id of [1, 2, 3]) {
+      f.shipType(id, 2000000103);
+      f.oreCapacity(id, 189_000);
+      f.cargoCapacity(id, 1_100);
+    }
+    f.shipType(4, 1944);
+    f.cargoCapacity(4, 24_726);
+    f.shipType(5, 1944);
+    f.cargoCapacity(5, 26_876.3);
+    f.shipType(6, 19744);
+    f.cargoCapacity(6, 10_007.1);
+
+    const oreUnits = 6_071_834;
+    const hull: Stock = { itemID: 78, typeID: 597, quantity: 2, categoryID: 6, groupID: 25, singleton: false };
+    f.size(ore.typeID, 0.1);
+    f.size(hull.typeID, 2_500, 28_600);
+    f.size(blueprint.typeID, 0.01);
+    f.stock.set(A.destinationID, [{ ...ore, quantity: oreUnits }]);
+    f.stock.set(C.destinationID, [hull, { ...blueprint }]);
+    if (!restored) {
+      f.observeSource(A);
+      f.observeSource(C);
+    }
+    const collection = { ...allItems, mode: "COLLECTION" as const };
+    const bySource = new Map(
+      (oreFirst ? [A, C] : [C, A]).map((source) => [source, f.save({ ...collection, source })]),
+    );
+    const oreRoute = bySource.get(A)!;
+    const ordinaryRoute = bySource.get(C)!;
+    for (const op of bySource.values()) f.start(op.id);
+    if (restored) f.restart();
+    const workers = ids.map(f.worker);
+    const departures = ids.map(() => signal()), proceed = signal();
+    f.onTravel(async (office, id) => {
+      if (office.destinationID === B.destinationID) return;
+      departures[id - 1]!.resolve();
+      await proceed.promise;
+    });
+    const trips: Promise<void>[] = [];
+    try {
+      for (const [i, event] of departures.entries()) {
+        const carrying = workers[i]!.step();
+        trips.push(carrying);
+        await Promise.race([event.promise, carrying.then(() => assert.fail("Expected a departure"))]);
+        if (restored && i === 0) f.advance(61_000);
+      }
+      const oreDock = A.destinationID, ordinaryDock = C.destinationID;
+      assert.deepEqual([...f.routes], [oreDock, oreDock, oreDock, ordinaryDock, oreDock, oreDock]);
+      assert.deepEqual(f.view().roster.map((row) => row.hosted?.operationID), [
+        oreRoute.id, oreRoute.id, oreRoute.id, ordinaryRoute.id, oreRoute.id, oreRoute.id,
+      ]);
+      assert.deepEqual(f.bayReads, ids);
+      assert.deepEqual(f.moves, []);
+    } finally {
+      proceed.resolve();
+      await Promise.all(trips);
+    }
+    for (const worker of workers) await worker.step();
+    const pickups = (id: number) => f.moves.filter((move) => move.leg === "pickup" && move.shipID === 1000 + id);
+    for (const id of [1, 2, 3]) {
+      assert.deepEqual(pickups(id).map(({ line }) => [line.typeID, line.bay, line.quantity]), [
+        [ore.typeID, "ore", 1_890_000], [ore.typeID, "cargo", 11_000],
+      ]);
+    }
+    assert.deepEqual(pickups(4).map(({ line }) => [line.typeID, line.quantity]), [
+      [hull.typeID, 2], [blueprint.typeID, 1],
+    ]);
+    assert.deepEqual([5, 6].map((id) => pickups(id).map(({ line }) => [line.typeID, line.quantity])), [
+      [[ore.typeID, 268_763]], [[ore.typeID, 100_071]],
+    ]);
+    const executions = new Map(f.view().operations.map((op) => [op.id, op.execution!]));
+    assert.deepEqual(executions.get(oreRoute.id)?.delivered, { [ore.typeID]: oreUnits });
+    assert.deepEqual(executions.get(ordinaryRoute.id)?.delivered, { [hull.typeID]: 2, [blueprint.typeID]: 1 });
+    assert.deepEqual(f.stock.get(A.destinationID), []);
+    assert.deepEqual(f.stock.get(C.destinationID), []);
+    assert.deepEqual(f.remoteReads, restored ? [A.destinationID, C.destinationID] : []);
+  });
+}
+
+test("Collection preserves loaded trips and prioritizes each hold across two divisions after restart and a stock change", async () => {
+  const f = fixture(), ids = [1, 2, 3, 4, 5, 6];
+  const d1 = { ...A, division: 1 }, d7 = A;
+  f.capacity(0);
+  for (const id of ids) f.add(id);
+  for (const id of [1, 2, 3]) {
+    f.shipType(id, 2000000103);
+    f.oreCapacity(id, 189_000);
+    f.cargoCapacity(id, 1_100);
+  }
+  for (const id of [4, 5, 6]) {
+    f.shipType(id, id === 6 ? 19744 : 1944);
+    f.cargoCapacity(id, id === 6 ? 10_007.1 : 26_876.3);
+  }
+  const hull: Stock = { itemID: 78, typeID: 597, quantity: 36, categoryID: 6, groupID: 25, singleton: false };
+  const oreUnits = 49_208_615, externalUse = 40_000;
+  f.size(ore.typeID, 0.1);
+  f.size(hull.typeID, 2_500, 28_600);
+  f.size(modules.typeID, 10);
+  f.size(blueprint.typeID, 0.01);
+  f.putDivisionStock(d1, [{ ...ore, quantity: oreUnits }]);
+  f.putDivisionStock(d7, [hull, { ...modules, quantity: 12 }, { ...blueprint }]);
+  const collection = { ...allItems, mode: "COLLECTION" as const };
+  const ordinaryRoute = f.save({ ...collection, name: "D7", source: d7 });
+  const oreRoute = f.save({ ...collection, name: "D1", source: d1 });
+  const opByCarrier = [oreRoute.id, oreRoute.id, oreRoute.id, ordinaryRoute.id, ordinaryRoute.id, ordinaryRoute.id];
+  for (const op of [ordinaryRoute, oreRoute]) f.start(op.id);
+  f.observeSource(d1);
+  f.observeSource(d7);
+  f.onTravel(async (office) => {
+    if (office.destinationID === B.destinationID) throw Error("Test pause before delivery");
+  });
+  await f.worker(1).step();
+  await f.worker(6).step();
+  const loaded = f.view().roster.flatMap(({ characterID, trip }) => trip ? [[characterID, trip.operationID]] : []);
+  assert.deepEqual(loaded, [[1, oreRoute.id], [6, ordinaryRoute.id]]);
+
+  f.restart();
+  f.remoteAllowed(false);
+  // A docked carrier was able to read D7, and the D1 scout is still in transit.
+  f.observeSource(d7);
+  const workers = ids.map(f.worker), scoutLeft = signal(), scoutArrived = signal();
+  const beforeRestore = f.moves.length;
+  f.onTravel(async (office, id) => {
+    if (id === 2 && office.destinationID === A.destinationID) {
+      scoutLeft.resolve();
+      await scoutArrived.promise;
+    }
+  });
+  let refused = false;
+  f.onMove(async (move, physical) => {
+    if (move.shipID !== 1002 || move.leg !== "pickup" || refused) return physical();
+    assert.equal(move.office.division, 1);
+    assert.equal(move.source.quantity, f.stockAt(d1)[0]!.quantity);
+    f.stockAt(d1)[0]!.quantity -= externalUse;
+    refused = true;
+    return { kind: "refused", reason: "HAUL_SOURCE_CHANGED", sourceChanged: true };
+  });
+  const scout = workers[1]!.step();
+  try {
+    await Promise.race([scoutLeft.promise, scout.then(() => assert.fail("Expected one scout for D1"))]);
+    await workers[2]!.step();
+    assert.equal(f.view().roster[2]?.hosted?.operationID, null, "Tithe waits for the unknown ore source");
+    assert.deepEqual(f.moves.filter((move) => move.shipID === 1003), []);
+    for (const id of [1, 6, 4, 5]) await workers[id - 1]!.step();
+  } finally {
+    scoutArrived.resolve();
+    await scout;
+  }
+  assert.ok(refused);
+  assert.equal(f.view().roster[1]?.trip, null);
+  assert.equal(f.view().roster[1]?.hosted?.phase, "Idle");
+  assert.equal(f.view().roster[1]?.hosted?.operationID, null);
+  assert.equal(f.moves.filter((move) => move.shipID === 1002).length, 1);
+  assert.deepEqual(f.holds.get(2), { ore: [], cargo: [] });
+
+  const updatedStock = f.stockAt(d1)[0]!.quantity;
+  await workers[2]!.step();
+  f.advance(20_000);
+  await workers[1]!.step();
+  const pickups = f.moves.filter((move) => move.leg === "pickup");
+  const restoredMoves = f.moves.slice(beforeRestore).filter((move) => [1001, 1006].includes(move.shipID));
+  assert.equal(restoredMoves.length, beforeRestore);
+  assert.ok(restoredMoves.every((move) => move.leg === "delivery"));
+  for (const [index, id] of ids.entries()) {
+    const own = pickups.filter((move) => move.shipID === 1000 + id);
+    assert.ok(own.length, "Each carrier receives suitable freight");
+    const operation = opByCarrier[index] === oreRoute.id ? d1 : d7;
+    assert.ok(own.every((move) => move.office.division === operation.division));
+    if (operation === d1) assert.ok(own.some((move) => move.line.bay === "ore"));
+    else assert.ok(own.every((move) => move.line.typeID !== ore.typeID));
+  }
+  assert.equal(pickups.find((move) => move.shipID === 1003)?.source.quantity, updatedStock);
+  assert.equal(f.view().operations.find((op) => op.id === oreRoute.id)?.execution?.delivered[ore.typeID], 3 * 1_901_000);
+  assert.equal(f.stockAt(d1)[0]?.quantity, oreUnits - externalUse - 3 * 1_901_000);
+  assert.equal(f.view().operations.find((op) => op.id === ordinaryRoute.id)?.execution?.trips, 3);
+  assert.ok(f.view().roster.every((row) => row.trip === null));
+});
+
+test("an empty scout rechecks the other Collection route before loading secondary freight", async () => {
+  const f = fixture(), d1 = { ...A, division: 1 };
+  f.add(1);
+  f.oreCapacity(1, 40);
+  f.cargoCapacity(1, 20);
+  f.size(modules.typeID, 1);
+  f.putDivisionStock(A, [{ ...modules }]);
+  f.putDivisionStock(d1, [{ ...ore }]);
+  const collection = { ...allItems, mode: "COLLECTION" as const };
+  const ordinaryRoute = f.save(collection), oreRoute = f.save({ ...collection, source: d1 });
+  f.start(ordinaryRoute.id);
+  f.start(oreRoute.id);
+  f.onTravel(async (office) => {
+    if (office.destinationID === A.destinationID) f.observeSource(d1);
+  });
+  const worker = f.worker(1);
+  await worker.step();
+  assert.equal(f.moves.length, 0);
+  await worker.step();
+  assert.equal(f.moves[0]?.office.division, 1);
+  assert.equal(f.moves[0]?.line.bay, "ore");
+  assert.deepEqual(f.stockAt(A), [modules]);
+});
+
+test("restored Collection sends one scout when its source cannot be read remotely", async () => {
+  const f = fixture();
+  f.add(1);
+  f.add(2);
+  f.remoteAllowed(false);
+  const op = f.save({ ...allItems, mode: "COLLECTION" });
+  f.start(op.id);
+  f.restart();
+  const one = f.worker(1), two = f.worker(2);
+  const leaving = signal(), proceed = signal();
+  f.onTravel(async (office, id) => {
+    if (id === 1 && office.destinationID === A.destinationID) {
+      leaving.resolve();
+      await proceed.promise;
+    }
+  });
+  const trip = one.step();
+  try {
+    await Promise.race([leaving.promise, trip.then(() => assert.fail("Expected a scout"))]);
+    f.advance(61_000);
+    await two.step();
+    assert.deepEqual([...f.routes], [A.destinationID]);
+    assert.deepEqual(f.remoteReads, [A.destinationID]);
+    assert.deepEqual(f.sourceReads, []);
+  } finally {
+    proceed.resolve();
+    await trip;
+  }
+  await two.step();
+  assert.equal(f.view().operations[0]?.execution?.delivered[ore.typeID], 25);
+  assert.deepEqual(f.remoteReads, [A.destinationID]);
+});
+
+test("a known partial Collection load waits before departure until max wait", async () => {
+  const f = fixture();
+  f.add(1);
+  f.stock.set(A.destinationID, [{ ...ore, quantity: 4 }]);
+  f.observeSource(A);
+  const op = f.save({ ...allItems, mode: "COLLECTION", fillPercent: 80, waitMinutes: 0.25 });
+  f.start(op.id);
+  const worker = f.worker(1);
+  await worker.step();
+  f.advance(14_999);
+  await worker.step();
+  assert.deepEqual(f.routes, []);
+  assert.deepEqual(f.sourceReads, []);
+  assert.deepEqual(f.bayReads, [1]);
+  f.advance(1);
+  await worker.step();
+  assert.deepEqual(f.routes, [A.destinationID, B.destinationID]);
+  assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 4);
+});
+
+test("Collection leaves a load for the idle hauler with a verified fit for the whole batch", async () => {
+  const f = fixture();
+  f.add(1);
+  f.add(2);
+  f.capacity(0);
+  f.cargoCapacity(1, 2);
+  f.cargoCapacity(2, 10);
+  const small = f.worker(1), large = f.worker(2);
+  f.stock.set(C.destinationID, [{ ...ore, itemID: 51, quantity: 1 }]);
+  const warm = f.save({ ...allItems, source: C });
+  f.start(warm.id);
+  await large.step();
+  assert.equal(f.view().operations[0]!.execution?.state, "COMPLETED");
+  f.routes.length = 0;
+
+  f.stock.set(A.destinationID, [{ ...ore, quantity: 5 }]);
+  f.observeSource(A);
+  f.start(f.save({ ...allItems, mode: "COLLECTION" }).id);
+  await small.step();
+  assert.deepEqual(f.routes, []);
+  await large.step();
+  assert.deepEqual(f.routes, [A.destinationID, B.destinationID]);
+  assert.equal(f.view().operations[1]!.execution?.delivered[ore.typeID], 5);
+});
+
+test("two Collection routes cannot reserve the same stock from a shared source", async () => {
+  const f = fixture();
+  f.add(1);
+  f.add(2);
+  f.stock.set(A.destinationID, [{ ...ore, quantity: 8 }]);
+  f.observeSource(A);
+  const first = f.save({ ...allItems, mode: "COLLECTION" });
+  const second = f.save({ ...allItems, mode: "COLLECTION", destination: C });
+  f.start(first.id);
+  f.start(second.id);
+  const one = f.worker(1), two = f.worker(2);
+  const leaving = signal(), proceed = signal();
+  f.onTravel(async (office, id) => {
+    if (id === 1 && office.destinationID === A.destinationID) {
+      leaving.resolve();
+      await proceed.promise;
+    }
+  });
+  const trip = one.step();
+  try {
+    await Promise.race([leaving.promise, trip.then(() => assert.fail("No first departure"))]);
+    await two.step();
+    assert.deepEqual(f.routes, [A.destinationID]);
+    assert.equal(f.view().roster[1]?.hosted?.operationID, null);
+  } finally {
+    proceed.resolve();
+    await trip;
+  }
+  assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 8);
+  assert.equal(f.view().operations[1]!.execution?.trips, 0);
 });
 
 test("All Items waits for both haulers' freight after the source has emptied", async () => {
@@ -586,7 +1111,55 @@ test("Stop during pickup drains confirmed freight and prevents further pickup", 
   assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 10);
 });
 
-test("an unknown response is reconciled exactly once, including after the hosted worker reconnects", async () => {
+test("a confirmed pickup with interrupted readback can be settled away from the source after restart", async () => {
+  const f = fixture();
+  f.add(1);
+  const op = f.save();
+  f.start(op.id);
+  f.onMove(async (move, apply) => {
+    const result = apply();
+    if (move.leg === "pickup") f.onBayRead(() => { throw Error("Hold temporarily unavailable"); });
+    return result;
+  });
+  await f.worker(1).step();
+  assert.match(f.view().roster[0]!.trip!.issue!, /Hold temporarily unavailable/);
+  assert.deepEqual(f.moves.map(move => move.leg), ["pickup"]);
+  const cargo = f.holds.get(1)!.ore!;
+  assert.equal(cargo[0]?.quantity, 15);
+  const loadedItemID = cargo[0]!.itemID;
+  assert.notEqual(loadedItemID, ore.itemID, "splitting the source stack changes the item ID");
+
+  f.location.set(1, C.destinationID);
+  f.restart();
+  f.onBayRead(() => {});
+  f.onRead(async dock => assert.equal(dock.destinationID, B.destinationID));
+  const resumed = f.worker(1);
+  cargo.push({ ...cargo[0]!, itemID: 999, quantity: 1 });
+  await resumed.step();
+  assert.match(f.view().roster[0]!.trip!.issue!, /new stack.*could not be identified/);
+  assert.deepEqual(f.moves.map(move => move.leg), ["pickup"]);
+  assert.deepEqual(f.routes, [A.destinationID]);
+
+  cargo.pop();
+  f.advance(16_000);
+  f.onTravel(async dock => {
+    assert.equal(dock.destinationID, B.destinationID);
+    const current = f.view();
+    assert.equal(current.roster[0]?.trip?.checking, null);
+    assert.equal(current.roster[0]?.trip?.cargo[0]?.quantity, 15);
+    assert.deepEqual(current.operations[0]?.execution?.delivered, {});
+  });
+  await resumed.step();
+  assert.deepEqual(f.routes, [A.destinationID, B.destinationID]);
+  assert.deepEqual(f.moves.map(move => move.leg), ["pickup", "delivery"]);
+  assert.equal(f.moves[1]?.source.itemID, loadedItemID);
+  assert.equal(f.stock.get(A.destinationID)![0]?.quantity, 10);
+  assert.equal(f.stock.get(B.destinationID)![0]?.quantity, 15);
+  assert.equal(f.view().operations[0]!.execution?.delivered[ore.typeID], 15);
+  assert.equal(f.view().operations[0]!.execution?.trips, 1);
+});
+
+test("an unknown response still needs source evidence after the hosted worker reconnects", async () => {
   const f = fixture();
   f.add(1);
   const op = f.save(); f.start(op.id);
@@ -602,8 +1175,13 @@ test("an unknown response is reconciled exactly once, including after the hosted
   assert.equal(f.view().roster[0]!.trip?.checking?.quantity, 15);
   f.restart();
   disconnected = false;
+  f.location.set(1, C.destinationID);
   const resumed = f.worker(1);
   await resumed.step();
+  assert.equal(f.moves.length, 1);
+  assert.match(f.view().roster[0]!.trip!.issue!, /can only be checked at Source Station/);
+  f.location.set(1, A.destinationID);
+  f.advance(16_000);
   await resumed.step();
   assert.deepEqual(f.moves.map(move => move.leg), ["pickup", "delivery"]);
   assert.equal(f.stock.get(B.destinationID)![0]?.quantity, 15);
@@ -745,6 +1323,9 @@ test("the native path uses MCC division authority and quotes the exact source, s
   const calls: string[] = [];
   let rolesAtHQ = (1048576 + 8192) * 64;
   let activeShipID = 1001, fleetCapacity = 0, moveBay = "ore";
+  let moveError: string | null = null, wholeItemArrived = true;
+  const blueprintCopy = { ...blueprint, itemID: 79 };
+  const bank: Stock[] = [ore], cargo: Stock[] = [modules];
   const session = {
     store: { station: { get: () => ({ online: { characterID: 1, corporationID: 99 } }) } },
     flow: { flying: {
@@ -754,8 +1335,21 @@ test("the native path uses MCC division authority and quotes the exact source, s
         if (method === "GetMember") return { type: "packedrow", fields: { corporationID: 99, characterID: 1,
           roles: 0, titleMask: 0, rolesAtHQ, baseID: null } };
         if (method === "GetMyCorporationsOffices") return { list: [{ fields: { stationID: 600, officeID: 601 } }] };
+        if (method === "GetAssetInventoryForLocation") {
+          assert.deepEqual(args, [99, 600, "offices"]);
+          const fields = { ...ore, locationID: 601, flagID: 121, ownerID: 99, singleton: 0 };
+          return {
+            type: "object", name: "objectCaching.CachedMethodCallResult",
+            args: [null, { type: "substream", value: { type: "objectex1", list: [
+              { type: "packedrow", fields },
+              { type: "packedrow", fields: { ...fields, itemID: 51, flagID: 115 } },
+            ] } }],
+          };
+        }
         assert.equal(method, "List"); assert.deepEqual(args, []); assert.deepEqual(keywords, { flag: 121 }); assert.equal(id, 601);
-        return { type: "list", items: [{ type: "packedrow", fields: { ...ore, locationID: 601, flagID: 121, ownerID: 99 } }] };
+        return { type: "list", items: bank.map((row) => ({ type: "packedrow", fields: {
+          ...row, locationID: 601, flagID: 121, ownerID: 99,
+        } })) };
       },
       bridgeDo: async (service: string, method: string) => { calls.push(service + "." + method); },
     } },
@@ -769,17 +1363,27 @@ test("the native path uses MCC division authority and quotes the exact source, s
       return Response.json({ ok: true, error: null, stationIDs: [600], divisions: Array.from({ length: 7 }, (_, i) => ({ division: i + 1, name: null })) });
     if (pathname === "/api/bridge/ship/1001/bays") return Response.json({ok:true, shipID:1001, activeShipID, bays:[
       {key:"fleet",present:fleetCapacity>0,capacity:{capacity:fleetCapacity,used:0},items:fleetCapacity>0?[]:null,error:null},
-      {key:"cargo",present:true,capacity:{capacity:5,used:5},items:[modules],error:null},
+      {key:"cargo",present:true,capacity:{capacity:5,used:5},items:cargo,error:null},
     ]});
     assert.equal(pathname, "/api/bridge/inventory/transfer");
     const payload = JSON.parse(String(init?.body));
     assert.equal(payload.expectedScope, undefined, "WC only accepts expectedScope in space");
+    if (payload.itemIDs[0] === blueprint.itemID || payload.itemIDs[0] === blueprintCopy.itemID) {
+      assert.equal(payload.haulContract, undefined);
+      assert.equal(payload.qty, undefined);
+      const office = { kind: "corp", division: 7 }, ship = { kind: "cargo" };
+      assert.deepEqual([payload.from, payload.to], payload.itemIDs[0] === blueprint.itemID
+        ? [office, ship] : [ship, office]);
+      return Response.json({ ok: true, applied: true, moved: wholeItemArrived ? payload.itemIDs : [] });
+    }
     assert.deepEqual(payload.haulContract, { stationID: 600, locationKind: "station", corporationID: 99, division: 7, typeID: ore.typeID, sourceQuantity: 25 });
     assert.deepEqual(payload.from, { kind: "corp", division: 7 });
     assert.deepEqual(payload.to, { kind: "shipBay", bay: moveBay });
+    if (moveError) return Response.json({ ok: false, error: moveError }, { status: 409 });
     return Response.json({ ok: true, applied: true, transferStatus: "SUCCESS", moved: [] });
   };
   const io = createDistributionNative({ characterID: 1, baseUrl: "http://fixture", fetch: fetcher } as unknown as PluginRunContext, session, () => {});
+  assert.deepEqual(await io.remote(A, 99), [ore]);
   assert.deepEqual(await io.local(A, 99, 1001, true), [ore]);
   assert.ok(calls.includes("invbroker.List"));
   assert.ok(calls.every(call => !call.includes("divisionAccess")));
@@ -797,6 +1401,26 @@ test("the native path uses MCC division authority and quotes the exact source, s
   await assert.rejects(io.bays(1001,["fleet","cargo"]),/current holds/);
   assert.equal((await io.move(move)).kind, "refused");
   assert.equal(calls.filter(call => call === "/api/bridge/inventory/transfer").length, 2);
+
+  activeShipID = 1001;
+  moveBay = "ore";
+  moveError = "HAUL_SOURCE_CHANGED";
+  assert.deepEqual(await io.move(move), { kind: "refused", reason: moveError, sourceChanged: true });
+  moveError = "HAUL_TRANSFER_UNCONFIRMED";
+  assert.equal((await io.move(move)).kind, "unknown");
+
+  rolesAtHQ = (1048576 + 8192) * 64;
+  bank.push({ ...blueprint, quantity: -1 });
+  cargo.push({ ...blueprintCopy, quantity: -2, singleton: false });
+  assert.deepEqual(await io.local(A, 99, 1001, true), [ore, blueprint]);
+  assert.deepEqual((await io.bays(1001, ["cargo"])).rows.cargo, [modules, blueprintCopy]);
+  const pickup = { ...move, source: blueprint, line: { ...blueprint, bay: "cargo" } };
+  assert.deepEqual(await io.move(pickup), { kind: "confirmed", quantity: 1, keptID: true });
+  assert.deepEqual(await io.move({
+    ...move, leg: "delivery", source: blueprintCopy, line: { ...blueprintCopy, bay: "cargo" },
+  }), { kind: "confirmed", quantity: 1, keptID: true });
+  wholeItemArrived = false;
+  assert.equal((await io.move(pickup)).kind, "unknown");
 });
 
 test("legacy data stays intact while saved routes and unsettled cargo enter the compact document", () => {
