@@ -461,8 +461,21 @@
   .office-logo { flex: none; width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; }
   .office-main { flex: 1; min-width: 0; display: grid; align-content: start; padding: 4px 0 4px 6px; }
   .office-name { display: block; line-height: 40px; height: 40px; font-size: 18px; }
-  .office-apply { justify-self: start; min-width: 80px; margin-top: -12px; padding: 3px 8px; color: inherit; font: inherit; cursor: pointer;
-    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.20); }
+  /* OfficeEntry.MakeButtonsFromNode: a ButtonGroup (density NORMAL) of one carbonui Button, NORMAL variant, 80 wide at least, in
+     a container padded 6 left and -12 top - button.py ButtonUnderlay: the frame (frame_cut_bottom_left_right, 9) in THEME_FOCUSDARK
+     0.6 and no background; hovered the frame THEME_FOCUS, the glow 0.6 and the background (background_cut_bottom_left_right)
+     THEME_FOCUSDARK 0.6; the label EveLabelMedium 14 in white 0.75 */
+  .office-apply { position: relative; isolation: isolate; justify-self: start; box-sizing: border-box; min-width: 80px; height: 32px; min-height: 0; margin: -12px 0 0 6px;
+    padding: 0 16px; background: none; border: 0; border-radius: 0; color: rgba(255, 255, 255, 0.75); font: 14px/18px var(--font); cursor: pointer; }
+  .office-apply::before, .office-apply::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity 0.2s, background-color 0.2s, filter 0.2s; }
+  .office-apply::before { background: var(--theme-focus-dark, #305665); opacity: 0;
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/background_cut_bottom_left_right.png) 9 fill / 9px; }
+  .office-apply::after { background: var(--theme-focus-dark, #305665); opacity: 0.6;
+    -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/frame_cut_bottom_left_right.png) 9 fill / 9px; }
+  .office-apply:hover:enabled { background: none; }
+  .office-apply:hover:enabled::before { opacity: 0.6; }
+  .office-apply:hover:enabled::after { background: var(--theme-accent, rgb(88, 167, 191)); opacity: 1;
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 60%, transparent)); }
   .office-row .office-info { flex: none; width: 16px; height: 16px; min-height: 0; margin: 5px 5px 0 0; padding: 0; }
   .office-logo :global(.corp-logo) { width: 64px; height: 64px; }
   .office-row .office-info img { display: block; width: 16px; height: 16px; }
