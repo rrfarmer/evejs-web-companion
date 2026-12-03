@@ -65,7 +65,8 @@ export type FleetRow = Carrier & {
     issue: string | null;
   } | null;
 };
-export type DistributionView = { ok: true; roster: FleetRow[]; operations: Operation[] };
+export type OperationView = Operation & { canDelete: boolean };
+export type DistributionView = { ok: true; roster: FleetRow[]; operations: OperationView[] };
 
 // Older documents may also carry a client-supplied Carrier.account.
 type State = {
@@ -226,6 +227,16 @@ function finish(state: State, operation: Operation) {
     )
       run.state = "COMPLETED";
   }
+}
+
+function canDeleteOperation(entry: World, op: Operation) {
+  return (
+    !active(op) &&
+    !entry.state.trips.some((trip) => trip.operationID === op.id) &&
+    ![...entry.drivers.values()].some(
+      (driver) => driver.pickup?.operationID === op.id || driver.snapshot.operationID === op.id,
+    )
+  );
 }
 
 export function createDistributionStore(
@@ -618,7 +629,10 @@ export function createDistributionStore(
     const entry = load(world);
     return {
       ok: true,
-      operations: entry.state.operations,
+      operations: entry.state.operations.map((op) => ({
+        ...op,
+        canDelete: canDeleteOperation(entry, op),
+      })),
       roster: roster(world).map(({ account: _legacyAccount, verifiedAccount, ...carrier }) => {
         const row = trip(world, carrier.characterID);
         return {
@@ -742,6 +756,17 @@ export function createDistributionStore(
         finish(state, op);
       }),
     ),
+    "POST /logistics/:id/delete": route((req, world) => {
+      const entry = load(world);
+      const index = entry.state.operations.findIndex((op) => op.id === req.params.id);
+      const op = entry.state.operations[index];
+      if (!op) throw Error("This saved operation is no longer available.");
+      if (!canDeleteOperation(entry, op))
+        throw Error("Stop this operation and wait for its haulers to finish before deleting it.");
+      update(world, (state) => {
+        state.operations.splice(index, 1);
+      });
+    }),
   } satisfies Record<string, BackendRoute>;
 
   return {

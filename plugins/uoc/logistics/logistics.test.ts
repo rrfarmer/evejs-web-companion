@@ -171,6 +171,77 @@ test("a legacy account hint cannot block the verified owner or be overwritten by
   assert.equal(again.view(world).roster.length, 1);
 });
 
+test("deleting a stopped operation persists only its removal while another hauler delivers", async () => {
+  const f = fixture();
+  f.add(1);
+  const stopped = f.save({ ...config, name: "Unused delivery" });
+  const active = f.save({ ...config, name: "Keep delivering" });
+  f.start(stopped.id);
+  f.stop(stopped.id);
+  f.start(active.id);
+  const loaded = signal(), proceed = signal();
+  f.onMove(async (move, apply) => {
+    if (move.leg === "delivery") {
+      loaded.resolve();
+      await proceed.promise;
+    }
+    return apply();
+  });
+  const delivery = f.worker(1).step();
+  try {
+    await Promise.race([loaded.promise, delivery.then(() => assert.fail("Expected loaded freight"))]);
+    const before = f.view(), cargo = structuredClone(f.holds.get(1));
+    assert.equal(before.operations[0]?.canDelete, true);
+    assert.equal(before.operations[1]?.canDelete, false);
+    assert.equal(f.request("POST /logistics/:id/delete", {}, active.id).ok, false);
+    const result = f.request("POST /logistics/:id/delete", {}, stopped.id);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.operations, [before.operations[1]]);
+    assert.deepEqual(result.roster, before.roster);
+    assert.deepEqual(f.holds.get(1), cargo);
+  } finally {
+    proceed.resolve();
+    await delivery;
+  }
+  f.restart();
+  assert.deepEqual(f.view().operations.map((op) => op.id), [active.id]);
+  assert.equal(f.view().operations[0]?.execution?.delivered[ore.typeID], 15);
+  assert.equal(f.view().roster[0]?.characterID, 1);
+});
+
+test("a stopped Collection operation cannot be deleted while its carrier is still assigned", async () => {
+  const f = fixture();
+  f.add(1);
+  const op = f.save({ ...allItems, mode: "COLLECTION" });
+  f.start(op.id);
+  const atSource = signal(), proceed = signal();
+  f.onRead(async (office) => {
+    if (office.destinationID !== A.destinationID) return;
+    atSource.resolve();
+    await proceed.promise;
+  });
+  const trip = f.worker(1).step();
+  try {
+    await Promise.race([atSource.promise, trip.then(() => assert.fail("Expected a source read"))]);
+    f.stop(op.id);
+    const before = f.view();
+    assert.equal(before.operations[0]?.execution?.state, "STOPPED");
+    assert.equal(before.roster[0]?.trip, null);
+    assert.equal(before.roster[0]?.hosted?.operationID, op.id);
+    assert.equal(before.operations[0]?.canDelete, false);
+    assert.equal(f.request("POST /logistics/:id/delete", {}, op.id).ok, false);
+    assert.deepEqual(f.view(), before);
+  } finally {
+    proceed.resolve();
+    await trip;
+  }
+  assert.equal(f.view().operations[0]?.canDelete, true);
+  assert.equal(f.request("POST /logistics/:id/delete", {}, op.id).ok, true);
+  assert.deepEqual(f.view().operations, []);
+  assert.equal(f.view().roster[0]?.hosted?.phase, "Idle");
+  assert.deepEqual(f.moves, []);
+});
+
 test("Manual hauls only the requested ore and counts the trip after confirmed unloading", async () => {
   const f = fixture();
   f.add(1);
@@ -576,6 +647,8 @@ test("Stop during pickup drains confirmed freight and prevents further pickup", 
     if (move.leg === "pickup") {
       f.stop(op.id);
       assert.equal(f.view().operations[0]!.execution?.state, "STOPPING");
+      assert.equal(f.view().operations[0]?.canDelete, false);
+      assert.equal(f.request("POST /logistics/:id/delete", {}, op.id).ok, false);
     }
     return apply();
   });
