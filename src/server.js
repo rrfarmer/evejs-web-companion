@@ -1558,7 +1558,13 @@ app.post("/api/bridge/call", requireAuth, async (req, res, next) => {
   }
   // (An inventory is a thing's own, said by the thing's number, or the hangar of where the pilot is docked, said
   // by its word: invCache.GetInventoryFromId(itemID) and invCache.GetInventory(const.containerHangar).)
-  if (objectKind === "inventory" && !((Number.isSafeInteger(body.of) && body.of > 0) || body.of === "hangar")) {
+  // ("corpDeliveries" and "capsuleerDeliveries": invCache.GetInventory(const.containerCorpMarket or
+  // containerCapsuleerDeliveries, session.corpid), the docked inventory's Corp Deliveries and Capsuleer Deliveries; read only)
+  if (objectKind === "inventory" && (body.of === "corpDeliveries" || body.of === "capsuleerDeliveries") && body.method !== "List") {
+    res.status(400).json({ ok: false, error: "INVALID_INVENTORY", message: "The corporation's deliveries are only listed." });
+    return;
+  }
+  if (objectKind === "inventory" && !((Number.isSafeInteger(body.of) && body.of > 0) || body.of === "hangar" || body.of === "corpDeliveries" || body.of === "capsuleerDeliveries")) {
     res.status(400).json({ ok: false, error: "INVALID_INVENTORY", message: "An inventory is a thing's own, said by its number, or \"hangar\"." });
     return;
   }
@@ -2738,6 +2744,15 @@ async function inventoryCall(held, webSessionID, of, method, args, kwargs) {
   if (of === "hangar") {
     await assertDockedInventoryAccess(held, webSessionID);
     spec = hangarBindSpec(held);
+  } else if (of === "corpDeliveries" || of === "capsuleerDeliveries") {
+    // StationCorpDeliveries / CapsuleerDeliveries._GetInvCacheContainer: invCache.GetInventory(containerCorpMarket 10012 or
+    // containerCapsuleerDeliveries 10015, session.corpid) - docked in a structure the structure's own inventory, as its
+    // hangar (invCache.GetInventory, 506 to 510: containerStructure keyed (structureid, None)); in a station the station's
+    // manager's GetInventory(container, corpid)
+    await assertDockedInventoryAccess(held, webSessionID);
+    const container = of === "corpDeliveries" ? 10012 : 10015;
+    spec = held.structureID ? hangarBindSpec(held)
+      : { key: `${of}:${inventoryLocationID(held)}`, service: "invbroker", method: "GetInventory", args: [container, Number(held.corporationID)], kwargs: null };
   } else if (Number(of) === Number(held.activeShipID)) {
     spec = cargoBindSpec(held, held.activeShipID);
   } else if (method === "EnterPassword" && held.boundHandles.has(`container:${Number(of)}`)) {

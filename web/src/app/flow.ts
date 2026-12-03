@@ -3003,6 +3003,8 @@ export interface AppFlow {
   contractableTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
   /** inventoryrestrictions is_trashable: the types not on TYPE_LIST_NON_TRASHABLE_ITEMS (298). */
   trashableTypes(typeIDs: readonly number[]): Promise<ReadonlySet<number>>;
+  /** StationCorpDeliveries / CapsuleerDeliveries: the corporation's deliveries where the pilot is docked (List(flagCorpDeliveries 62 or flagCapsuleerDeliveries 187)). */
+  corpDeliveryRows(which: "corp" | "capsuleer"): Promise<readonly InventoryItemRow[]>;
   /** A ship type's holds (GetHoldsInType: each hold whose attribute the type has above nought), by holdName. */
   shipTypeHoldNames(typeID: number): Promise<ReadonlySet<string>>;
   answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void>;
@@ -43899,6 +43901,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     repackageAssets,
     repackableAssetTypes,
     marketableInventoryTypes,
+    async corpDeliveryRows(which) {
+      const answer = await bridgeAsk("invbroker", "List", [], { flag: which === "corp" ? 62 : 187 }, which === "corp" ? "corpDeliveries" : "capsuleerDeliveries");
+      return decodeInventoryRows(answer);
+    },
     async trashableTypes(typeIDs) {
       const lists: Record<number, readonly number[] | null> = {};
       const types = [...new Set(typeIDs)];

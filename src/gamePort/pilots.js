@@ -6245,6 +6245,13 @@ function createGamePortPilots({
       // hangar in space (invCache.GetInventory binds it with {'stationid': self.__stationID}, invCache.py 505 to 528).
       const asked = positive(args[0]);
       const structureID = attribute(entry, "structureid");
+      // invCache.GetInventory(containerCorpMarket 10012 or containerCapsuleerDeliveries 10015, session.corpid) docked in a
+      // station: the station's manager's GetInventory(container, corpid), checked against the station (invCache.py 511 to
+      // 515); no container key of the native invCache's (its keys are the hangar's, the structure's and an item's)
+      if ((asked === 10012 || asked === 10015) && structureID === null && attribute(entry, "stationid") !== null) {
+        const corpPolicy = await entry.dogma.captureInventorySessionCheck(["stationid"]);
+        return checkedInventoryReceipt(entry, await inventoryCall(entry, "station", "GetInventory", [asked, positive(args[1])]), corpPolicy, null);
+      }
       if (asked === null || asked !== (structureID ?? attribute(entry, "stationid"))) {
         throw fail("CALL_REFUSED", "The pilot is not docked there.");
       }

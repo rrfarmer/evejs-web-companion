@@ -107,6 +107,21 @@
   const safetyDeliveries = flow.safetyDeliveries;
   // svelte-ignore state_referenced_locally
   const flightState = store.flight;
+  // the corporation's deliveries where the pilot is docked, read where the roles show them (HasCorpDeliveryRoles,
+  // HasCorpProjectManagerRoles - session.corprole)
+  let corpDeliveries = $state.raw<{ here: number; corp: readonly import("../store/types.ts").InventoryItemRow[] | null; capsuleer: readonly import("../store/types.ts").InventoryItemRow[] | null } | null>(null);
+  $effect(() => {
+    const here = docked ? ($inventoryState.structureID ?? $inventoryState.stationID) : null;
+    const role = BigInt($stationState.online?.corpRole ?? "0");
+    const deliveryRoles = 256n | 4503599627370496n | 18014398509481984n, managerRoles = 1n | 1152921504606846976n;
+    const wantCorp = (role & deliveryRoles) > 0n, wantCapsuleer = (role & managerRoles) > 0n;
+    if (here == null || (!wantCorp && !wantCapsuleer)) { corpDeliveries = null; return; }
+    void $inventoryState.hangar.rows;
+    void Promise.all([
+      wantCorp ? flow.corpDeliveryRows("corp").catch(() => null) : Promise.resolve(null),
+      wantCapsuleer ? flow.corpDeliveryRows("capsuleer").catch(() => null) : Promise.resolve(null),
+    ]).then(([corp, capsuleer]) => { corpDeliveries = { here, corp: wantCorp ? corp ?? [] : null, capsuleer: wantCapsuleer ? capsuleer ?? [] : null }; });
+  });
   // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
@@ -149,7 +164,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/CorpDeliveries", "UI/Corporations/DeliverItem/CapsuleerDeliveries", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -253,6 +268,14 @@
         out.push({ key: sb.key === "cargo" ? `hship:${os.itemID}` : `hship:${os.itemID}:${sb.key}`, label: def ? word(def.label, sb.label) : sb.label, items: sb.items ? map(sb.items) : null, capacity: sb.capacity?.capacity ?? null, used: sb.capacity?.used ?? null });
       }
       if (inv.corp.available) for (const d of inv.corp.divisions) out.push({ key: `corp:${d.division}`, label: divisionLabel(d.division, d.name), items: map(d.rows), capacity: null, used: null });
+      // inventorysvc: after the corporation's hangars a TreeDataInv of StationCorpDeliveries where HasCorpDeliveryRoles
+      // (Accountant, Junior Accountant or Trader) and of CorporationItemDeliveries (CapsuleerDeliveries) where
+      // HasCorpProjectManagerRoles (Director or Project Manager); IsItemHere: the corporation's, here
+      const cd = corpDeliveries;
+      if (cd && cd.here === here) {
+        if (cd.corp) out.push({ key: "corpDeliveries", label: word("UI/Inventory/CorpDeliveries", "Corp Deliveries"), items: map(cd.corp.filter((r) => r.locationID === undefined || r.locationID === here)), capacity: null, used: null });
+        if (cd.capsuleer) out.push({ key: "capsuleerDeliveries", label: word("UI/Corporations/DeliverItem/CapsuleerDeliveries", "Capsuleer Deliveries"), items: map(cd.capsuleer.filter((r) => r.locationID === undefined || r.locationID === here)), capacity: null, used: null });
+      }
       return out;
     }
     // a temporary location selected in the tree: the opened container's items (store.inventory.container)
@@ -275,7 +298,7 @@
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
   /** The active ship node's children: its bays (not the station roots, not a temporary location). */
-  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && b.key !== "safety" && !b.key.startsWith("wrap:") && !b.key.startsWith("corp:") && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
+  const shipBays = $derived(bays.filter((b) => b.key !== "cargo" && b.key !== "itemHangar" && b.key !== "shipHangar" && b.key !== "deliveries" && b.key !== "safety" && !b.key.startsWith("wrap:") && !b.key.startsWith("corp:") && b.key !== "corpDeliveries" && b.key !== "capsuleerDeliveries" && !b.key.startsWith("hship:") && !b.key.startsWith("temp:")));
   let shipsOpen = $state(true);
   // docked, until the station inventory's first read (store.inventory.loaded) the tree and the container are loading
   const dockedLoading = $derived(docked && !$inventoryState.loaded);
@@ -1068,7 +1091,7 @@
       // (no line between: the drawn client menu runs Select All, Invert Selection, Sort By, Stack All straight on, g335)
       out.push({ label: word("UI/Common/SortBy", "Sort By"), icon: "res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png", sub });
     }
-    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:") || current === "deliveries" || current === "safety" || current.startsWith("wrap:"))) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
+    if (bay && !(current === "container" || current.startsWith("temp:") || current.startsWith("hship:") || current === "deliveries" || current === "safety" || current.startsWith("wrap:") || current === "corpDeliveries" || current === "capsuleerDeliveries")) out.push({ label: word("UI/Inventory/StackAll", "Stack All"), icon: "res:/UI/Texture/eveicon/system_icons/stack_16px.png", run: stackAll });
     return out;
   }
   /** _get_view_mode_menu: each mode with its icon. */
@@ -1152,7 +1175,8 @@
     dragging = null;
     if (!d || d.from === key) return;
     // (AssetSafetyDeliveries.acceptsDrops False; a wrap takes nothing in - invControllers._AddItem refuses an add to it)
-    if (key === "safety" || d.from === "safety" || key.startsWith("wrap:")) return;
+    // (the corporation's deliveries take no drops: acceptsDrops False, oneWay)
+    if (key === "safety" || d.from === "safety" || key.startsWith("wrap:") || key === "corpDeliveries" || key === "capsuleerDeliveries") return;
     moveError = "";
     try {
       // the moves judge by the inventory's own rows (the cargo's and the open ship's bays), read first
@@ -1180,7 +1204,7 @@
   // a controller without capacity (hasCapacity False: StationItems, StationShips, the Deliveries hangar) - ContainerCapacity of
   // its items' volumes summed (GetItemVolume), no fill; with one ContainerQuantityAndCapacity, a used of 0 written 0 where the
   // read gave an int (the active ship's, godma) and 0.0 where a float (a hangar ship's GetCapacity)
-  const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries", "safety"]);
+  const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries", "safety", "corpDeliveries", "capsuleerDeliveries"]);
   const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key)
     ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1((bay.items ?? []).reduce((n, i) => n + (i.volume ?? volumes[String(i.typeID)] ?? 0) * i.quantity, 0))} m³`
     : `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 && !bay.key.startsWith("hship:") ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³`);
@@ -1315,6 +1339,15 @@
             {/each}
           {/if}
         {/if}
+        <!-- TreeDataInv of StationCorpDeliveries (corpdeliveries.png) and CorporationItemDeliveries (goalDeliveries.png) -->
+        {#each bays.filter((x) => x.key === "corpDeliveries" || x.key === "capsuleerDeliveries") as b (b.key)}
+          <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" class:sel={current === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
+            onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}>
+            <span class="exp-space"></span>
+            <span class="ticon"><img src={clientTexture(b.key === "corpDeliveries" ? "res:/UI/Texture/WindowIcons/corpdeliveries.png" : "res:/UI/Texture/WindowIcons/goalDeliveries.png")} alt=""></span>
+            <span class="tlabel">{b.label}</span>
+          </div>
+        {/each}
         <!-- TreeDataPlexVault, the last root (plex_32_gradient_yellow) -->
         <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node root" role="treeitem" aria-selected="false" tabindex="-1" data-tree-node="plexVault" onclick={openVault} onkeydown={() => {}}>
           <span class="exp-space"></span>
