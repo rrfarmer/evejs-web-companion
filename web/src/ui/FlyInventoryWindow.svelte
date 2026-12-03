@@ -1081,7 +1081,7 @@
       <!-- InventoryPrimary._RefreshTree builds the whole tree at once: nothing drawn while the station inventory is read, the
            tree pane's LoadingWheel (64, its looped video) centred after 500 ms (_ShowTreeLoadingWheel) -->
       {#if dockedLoading}
-        {#if wheelDue}<video class="load-wheel" src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video>{/if}
+        {#if wheelDue}<span class="load-wheel"><video src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video><span class="tint"></span></span>{/if}
       {:else}
       {#if ship}
         <!-- invWindow.OnTreeViewDblClick: an entry with a container opens in a window of its own with Always open in separate
@@ -1241,7 +1241,7 @@
   {/if}
   <div class="right">
     <!-- _ShowInvContLoadingWheel: the right pane's LoadingWheel centred after 500 ms until the container is shown -->
-    {#if dockedLoading && wheelDue}<video class="load-wheel" src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video>{/if}
+    {#if dockedLoading && wheelDue}<span class="load-wheel"><video src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video><span class="tint"></span></span>{/if}
     <!-- _top_action_container: gone in compact mode (_get_top_action_container_display), the search in the header -->
     {#if !$compactSig}
     <div class="top">
@@ -1347,7 +1347,10 @@
   .inv { display: flex; height: 100%; min-height: 0; font-size: 14px; color: rgba(255, 255, 255, 0.75); user-select: none; }
   /* the tree column 152 wide (gridcheck: mainCont 18..170), its dragArea's 1 px line at its right, the right side's buttons from 12 past it (182) */
   /* eveLoadingWheel.LoadingWheel: 64 x 64, uiconst.CENTER in its parent, BlendMode.ADD */
-  .load-wheel { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; transform: translate(-50%, -50%); mix-blend-mode: plus-lighter; pointer-events: none; }
+  /* (default_colorType COLORTYPE_UIHILIGHT, the theme's focus colour, multiplies the video - SpriteEffect.COPY - before it is added) */
+  .load-wheel { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; transform: translate(-50%, -50%); mix-blend-mode: plus-lighter; isolation: isolate; pointer-events: none; }
+  .load-wheel video { display: block; width: 64px; height: 64px; }
+  .load-wheel .tint { position: absolute; inset: 0; background: var(--theme-focus, #58a7bf); mix-blend-mode: multiply; }
   .tree { position: relative; width: 152px; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
   /* invWindow's tree (read through gridcheck): a ScrollContainer padLeft -8 with 16 on top; each TreeViewEntry 24 high, its
      spacer (1 + level) * LEFTPUSH 8 + 16 wide with the 16 px toggle at its right (the Neocom arrowDown in it, padded 4 4 5 5,

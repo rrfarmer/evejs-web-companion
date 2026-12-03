@@ -79,7 +79,8 @@
   .inv-actions { position: relative; display: flex; align-items: center; gap: 6px; }
   .inv-actions > .log-menu { left: auto; right: 0; }
   /* InvContQuickFilter in the header (compact): 120 wide, 24 high (read natively, 14649) */
-  .inv-head-search { width: 120px; height: 24px; box-sizing: border-box; background: rgba(0, 0, 0, 0.3); color: #fff;
+  /* (its right edge 2 nearer the window controls than the actions' gap: natively 398 - 518, 14649) */
+  .inv-head-search { width: 120px; height: 24px; margin-right: -2px; box-sizing: border-box; background: rgba(0, 0, 0, 0.3); color: #fff;
     border: 1px solid rgba(255, 255, 255, 0.15); font: inherit; font-size: 12px; padding: 0 4px; }
   /* the client's menu Line: white 0.1, 1 high, 6 above and below (the .log-menu .sep rule; g379) */
   .sep { border: 0; }
