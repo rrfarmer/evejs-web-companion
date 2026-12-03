@@ -343,11 +343,12 @@
   // the lobby's InvContViewBtns (Cards, Icons, Details, List): its own kept mode for the item hangar; the page has no card view and its
   // ships table one layout, so Cards is off and the ships view stays in details
   const lobbyDisplayKey = "evejs.ui.inventory.lobbyView";
-  let lobbyDisplay = $state<"icons" | "details" | "list">("details");
+  // the lobby's Items view opens in Icons (natively: StationItems' InvItem rows of 64 x 103)
+  let lobbyDisplay = $state<"icons" | "details" | "list">("icons");
   if (typeof localStorage !== "undefined") {
     try {
       const saved = localStorage.getItem(lobbyDisplayKey);
-      if (saved === "icons" || saved === "list") lobbyDisplay = saved;
+      if (saved === "details" || saved === "list") lobbyDisplay = saved;
     } catch {}
   }
   const groupDisplay = $derived(isDocked ? (lobbyHangars ? (view === "ships" ? "details" : lobbyDisplay) : displayMode) : "details");
@@ -2183,7 +2184,8 @@
     {/if}
     {#if lobbyHangars}
       <div class="lobby-view-btns" role="group" aria-label="Change Inventory View">
-        {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]] as [mode, label, icon] (mode)}
+        <!-- InvContViewBtns: Cards only where the container has cards (the ships); the items have Icons, Details, List -->
+        {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]].filter(([mode]) => view === "ships" || mode !== "cards") as [mode, label, icon] (mode)}
           {@const on = mode === (view === "ships" ? lobbyShipView : lobbyDisplay)}
           <button type="button" class="lobby-view-btn" class:on title={label} aria-label={label} aria-pressed={on}
             disabled={view === "ships" ? mode !== "cards" && mode !== "details" : mode === "cards"}
@@ -2875,6 +2877,14 @@
   .lobby-ship-cards { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
   /* the lobby's InventoryContainer has no group head over its list */
   .lobby-hangars .stn-view .stn-group-head { display: none; }
+  /* the lobby Items view in Icons: InvItem 64 wide, its icon 64 and the name under it (Label, maxLines 2, 2 in, -3 each side, white 0.75) */
+  .lobby-hangars .stn-rows[data-display="icons"] { grid-template-columns: repeat(auto-fill, 64px); gap: 0; padding: 0; margin-top: 8px; }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row { display: flex; flex-direction: column; align-items: center; width: 64px; height: 103px; padding: 0; gap: 0; border: 0; overflow: visible; }
+  .lobby-hangars .stn-rows[data-display="icons"] :global(.type-icon) { width: 64px; height: 64px; }
+  .lobby-hangars .stn-rows[data-display="icons"] .stn-cell-name { width: 70px; margin-top: 2px; text-align: center; }
+  .lobby-hangars .stn-rows[data-display="icons"] .stn-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden;
+    font: 14px/18px var(--font); color: rgba(255, 255, 255, 0.75); }
+  .lobby-hangars .stn-rows[data-display="icons"] :is(.stn-cell-move, .stn-cell-pick) { display: none; }
   .lobby-ship-card { position: relative; box-sizing: border-box; width: 235px; max-width: 100%; height: 106px; padding: 3px; display: grid;
     grid-template-columns: 68px 1fr; grid-template-rows: 1fr 32px; cursor: default; outline: none; }
   .lobby-ship-card::before, .lobby-ship-card::after { content: ""; position: absolute; inset: 3px; pointer-events: none; }
