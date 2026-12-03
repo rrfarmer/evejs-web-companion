@@ -410,6 +410,30 @@
   // bracketMgr's tables, for the ship cards' group icon (bracketSvc.GetBracketIcon)
   let bracketsReady = $state(false);
   void loadBrackets().then(() => { bracketsReady = true; });
+  // A ship's context menu in the client's order: the entries by their menu group (menuUtil.GetMenuGroup - fitting 11, info 7,
+  // repair 19, open 3, market 2, the ship 4, compare, repackage / strip 5, reprocess 13) with a separator between groups
+  // (natively docked-lobby-card-menu.py, evidence/native-lobby-card-menu-14623.json); every entry carries its place.
+  function clientMenuOrder(node: HTMLElement, enabled: boolean) {
+    let on = enabled;
+    let observer: MutationObserver | null = null;
+    const arrange = () => {
+      if (!on) return;
+      observer?.disconnect();
+      for (const sep of node.querySelectorAll(":scope > .stn-menu-sep-auto")) sep.remove();
+      const items = [...node.querySelectorAll<HTMLElement>(":scope > .stn-menu-item")];
+      const placed = items.filter((item) => item.dataset.menuOrder !== undefined).sort((a, b) => Number(a.dataset.menuOrder) - Number(b.dataset.menuOrder));
+      let group: string | undefined;
+      for (const item of [...placed, ...items.filter((item) => item.dataset.menuOrder === undefined)]) {
+        if (group !== undefined && item.dataset.menuGroup !== group) { const sep = document.createElement("div"); sep.className = "stn-menu-sep-auto"; sep.setAttribute("role", "separator"); node.append(sep); }
+        group = item.dataset.menuGroup;
+        node.append(item);
+      }
+      observer?.observe(node, { childList: true });
+    };
+    observer = new MutationObserver(arrange);
+    arrange();
+    return { update(next: boolean) { on = next; arrange(); }, destroy() { observer?.disconnect(); } };
+  }
   let lobbyViewClicked = $state.raw<ReadonlySet<string>>(new Set());
   function setLobbyShipView(mode: "cards" | "icons" | "details" | "list"): void {
     lobbyShipView = mode;
@@ -2743,36 +2767,36 @@
     {@const plexSource = isDocked ? plexDepositSource(menu.place, $inventory, flow) : null}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="stn-menu-shade" onclick={() => (menu = null)}></div>
-    <div class="stn-menu" class:stn-context-menu={menu.contextAnchor !== undefined}
+    <div class="stn-menu" use:clientMenuOrder={menu.ship === true} class:stn-context-menu={menu.contextAnchor !== undefined}
       class:stn-ship-menu={menu.ship === true} style="left: {menu.x}px; top: {menu.y}px">
       <p class="stn-menu-head">{nameOf(menu.row)}</p>
       {#if menu.ship}
         {@const ship = menu.row}
         {@const active = ship.itemID === $inventory.activeShipID}
-        <button type="button" class="stn-menu-item" onclick={() => contextAction(showShipInfo)}>Show Info</button>
+        <button type="button" class="stn-menu-item"  data-menu-group="20" data-menu-order="20" onclick={() => contextAction(showShipInfo)}>Show Info</button>
         {#if !ship.singleton && !isModularShipGroup(ship.groupID)}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(row => void run(() => flow.assembleShip(row.itemID, false)))}>Assemble Ship</button>
+             data-menu-group="70" data-menu-order="69" onclick={() => contextAction(row => void run(() => flow.assembleShip(row.itemID, false)))}>Assemble Ship</button>
         {/if}
         {#if (!ship.singleton && !isModularShipGroup(ship.groupID)) || isBoardableShip(ship, $inventory.activeShipID)}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(activateShipRow)}>Board Ship</button>
+             data-menu-group="10" data-menu-order="11" onclick={() => contextAction(activateShipRow)}>Board Ship</button>
         {/if}
         {#if ship.singleton && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(openInBays)}>Open Cargo</button>
+             data-menu-group="40" data-menu-order="41" onclick={() => contextAction(openInBays)}>{plainText($words.templates["UI/Commands/OpenCargoHold"] ?? "") || "Open Cargohold"}</button>
         {/if}
         {#if active && ship.groupID !== 29}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(() => void run(() => flow.leaveShip()))}>Leave Ship</button>
+             data-menu-group="60" data-menu-order="60" onclick={() => contextAction(() => void run(() => flow.leaveShip()))}>Leave Ship</button>
         {/if}
         {#if ship.singleton}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(row => void run(() => flow.renameShip(row.itemID)))}>Change Name</button>
+             data-menu-group="60" data-menu-order="61" onclick={() => contextAction(row => void run(() => flow.renameShip(row.itemID)))}>Change Name</button>
         {/if}
         {#if reprocessingSelection(ship, menu.place).includes(ship.itemID)}
           <button type="button" class="stn-menu-item" disabled={busy}
-            onclick={() => contextAction(row => onReprocess?.([row.itemID]))}>Reprocess</button>
+             data-menu-group="80" data-menu-order="81" onclick={() => contextAction(row => onReprocess?.([row.itemID]))}>Reprocess</button>
         {/if}
       {:else}
         {#if menu.contextAnchor}
@@ -2848,21 +2872,21 @@
         {/each}
       {/if}
       {#if menu.contextAnchor && repairItems.some(item => item.itemID === menu?.row.itemID)}
-        <button type="button" class="stn-menu-item" disabled={busy}
+        <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="30" data-menu-order="30"
           onclick={() => {
             const items = repairItems;
             contextAction(() => void run(() => flow.openAssetRepair(items)));
           }}>{repairQuoteLabel}</button>
       {/if}
       {#if menu.repackageItems?.length}
-        <button type="button" class="stn-menu-item" disabled={busy}
+        <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="70" data-menu-order="70"
           onclick={() => {
             const items = menu?.repackageItems;
             if (items) contextAction(() => void run(() => flow.repackageAssets(items)));
           }}>{repackageLabel}</button>
       {/if}
       {#if menu.marketDetails}
-        <button type="button" class="stn-menu-item" onclick={() => contextAction(row => showMarketDetails(row.typeID))}>
+        <button type="button" class="stn-menu-item" data-menu-group="50" data-menu-order="50" onclick={() => contextAction(row => showMarketDetails(row.typeID))}>
           {plainText($words.templates[MARKET_DETAILS_LABEL] ?? "") || "View Market Details"}
         </button>
       {/if}
@@ -2876,14 +2900,14 @@
         </button>
       {/if}
       {#if menu.createContractItems?.length}
-        <button type="button" class="stn-menu-item" data-stn-create-contract disabled={busy}
+        <button type="button" class="stn-menu-item" data-stn-create-contract disabled={busy} data-menu-group="50" data-menu-order="53"
           onclick={() => {
             const items = menu?.createContractItems;
             if (items) contextAction(() => onCreateContract?.(items));
           }}>{plainText($words.templates["UI/Inventory/ItemActions/CreateContract"] ?? "") || "Create Contract"}</button>
       {/if}
       {#if menu.sellItems?.length}
-        <button type="button" class="stn-menu-item" disabled={busy}
+        <button type="button" class="stn-menu-item" disabled={busy} data-menu-group="50" data-menu-order="51"
           onclick={() => {
             const items = menu?.sellItems;
             if (items) contextAction(() => void run(() => flow.openAssetSale(items)));
@@ -3065,4 +3089,5 @@
   .lobby-hangars .stn-picker { display: none; }
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
+  .stn-menu-sep-auto { height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
 </style>
