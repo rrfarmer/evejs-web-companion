@@ -72,6 +72,8 @@
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { typeCompareTarget } from "./typeCompare.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
+  import { askContractItems } from "./contractCopy.ts";
+  import { canRepackageAssetType } from "../bridge/assetRepackage.ts";
   import { isRepairableItem, stationOffersRepair } from "../bridge/repairShop.ts";
   import { structureHasCapability } from "../nav/dockableLocation.ts";
   import { changeQuickbar } from "./marketQuickbar.ts";
@@ -144,7 +146,7 @@
   /** invCont.GetViewModeName / GetViewModeIcon. */
   const VIEW_MODES = [["icons", "UI/Inventory/Icons", "Icons", "grid_view"], ["details", "UI/Inventory/Details", "Details", "details_view"], ["list", "UI/Inventory/List", "List", "list_view"]] as const;
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
-    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
+    "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
@@ -866,7 +868,7 @@
    */
   const menu = new ContextMenu();
   $effect(() => () => menu.close());
-  function itemMenu(id: number, e: MouseEvent): void {
+  async function itemMenu(id: number, e: MouseEvent): Promise<void> {
     e.preventDefault();
     e.stopPropagation();
     if (!selected.includes(id)) { selected = [id]; lastClicked = id; }
@@ -877,8 +879,8 @@
     const fromBay = current;
     // each entry's menuUtil group's place in menuHierarchy (ACTIONSGROUP 1, SHOWINFOGROUP 2, TRADEGROUP 10, none 14,
     // DESTRUCTIVEGROUP 17): _SortMenuEntries orders by it, stable, and a line goes between groups
-    const ranked: [number, ContextEntry][] = [];
-    const entries = { push: (e: ContextEntry, rank: number) => ranked.push([rank, e]) };
+    const ranked: [number, ContextEntry, number][] = [];
+    const entries = { push: (e: ContextEntry, rank: number, order = 0) => ranked.push([rank, e, order]) };
     // menusvc._InvItemMenu per item, MergeMenus over a selection (read through gridcheck on two bay drones): with more than one
     // item (isMultiSelection) no Show Info, Find in Contracts / Personal Assets or Quickbar, Buy All for Buy This Type
     // (BuyMultipleTypes: one of each type), and the merged list entries' MenuEntryData.GetText " (<quantity>)" - the
@@ -890,7 +892,7 @@
     entries.push({ label: word(MENU.market, "View Market Details"), path: MENU.market, run: () => showMarketDetails(first.typeID) }, 10);
     entries.push(multi
       ? { label: count(word(MENU.buyAll, "Buy All"), items.length), run: () => void flow.openMultiBuy(new Map(types.map((t) => [t, 1]))) }
-      : { label: word(MENU.buy, "Buy This Type"), run: () => buyMarketType(first.typeID) }, 10);
+      : { label: word(MENU.buy, "Buy This Type"), run: () => buyMarketType(first.typeID) }, 10, 2);
     // OfferCompressInSpace: a compressible type directly in the active ship in space (DirectlyCompressInSpace)
     // (items in a can or a wreck are not in the ship: no Compress, and no Jettison - IsJettisonable's jettisonableFlags,
     // read through gridcheck on Tritanium in a jetcan: Show Info | market | Compare)
@@ -942,12 +944,39 @@
     }
     if (!multi) {
       entries.push({ label: word(MENU.info, "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID: first.typeID, itemID: first.itemID }) }, 2);
-      entries.push({ label: word(MENU.contracts, "Find in Contracts"), run: () => findInContracts(first.typeID) }, 10);
-      entries.push({ label: word(MENU.assets, "Find Personal Assets"), run: () => findInPersonalAssets(typeName(first.typeID)) }, 10);
-      entries.push({ label: word(MENU.quickbar, "Add to Market Quickbar"), run: () => { changeQuickbar((q) => addType(q, first.typeID)); } }, 10);
+      entries.push({ label: word(MENU.contracts, "Find in Contracts"), run: () => findInContracts(first.typeID) }, 10, 4);
+      entries.push({ label: word(MENU.assets, "Find Personal Assets"), run: () => findInPersonalAssets(typeName(first.typeID)) }, 10, 5);
+      entries.push({ label: word(MENU.quickbar, "Add to Market Quickbar"), run: () => { changeQuickbar((q) => addType(q, first.typeID)); } }, 10, 6);
+    }
+    if (docked && (fromBay === "itemHangar" || fromBay === "shipHangar")) {
+      const here = $inventoryState.structureID ?? $inventoryState.stationID;
+      const pilot = $stationState.online?.characterID;
+      const active = $inventoryState.activeShipID;
+      // the pilot's own here in the hangar (StationPanel saleOrRepackageSelection)
+      const owned = $inventoryState.hangar.rows.filter((r) => ids.includes(r.itemID) && r.itemID !== active && r.ownerID === pilot && r.locationID === here && r.flagID === 4 && r.quantity > 0);
+      const sel = (r: (typeof owned)[number]) => ({ itemID: r.itemID, typeID: r.typeID, stationID: r.locationID!, categoryID: r.categoryID });
+      if (owned.length === items.length && here) {
+        const assembled = owned.filter((r) => r.singleton && canRepackageAssetType(r.typeID, r.categoryID, r.groupID, false));
+        const packageTypes = assembled.length ? flow.repackableAssetTypes([...new Set(assembled.map((r) => r.typeID))]).catch(() => new Set<number>()) : Promise.resolve(new Set<number>());
+        const reads = Promise.all([
+          flow.contractableTypes(owned.map((r) => r.typeID)).catch(() => new Set<number>()),
+          packageTypes,
+          flow.marketableInventoryTypes(owned.map((r) => r.typeID)).catch(() => new Set<number>()),
+        ]);
+        // contextMenu.ShowMenu builds the whole menu first: its reads settle, at most 2 s
+        const read = await Promise.race([reads, new Promise<null>((done) => setTimeout(() => done(null), 2000))]);
+        if (read) {
+          const [contractable, packages, marketable] = read;
+          const sellable = owned.filter((r) => marketable.has(r.typeID) && (!r.singleton || packages.has(r.typeID)));
+          if (sellable.length === owned.length) entries.push({ label: multi ? word("UI/Inventory/ItemActions/MultiSell", "Sell Items") : word("UI/Inventory/ItemActions/SellThisItem", "Sell This Item"), run: () => void flow.openAssetSale(sellable.map(sel)).catch(() => {}) }, 10, 1);
+          if (owned.every((r) => contractable.has(r.typeID))) entries.push({ label: word("UI/Inventory/ItemActions/CreateContract", "Create Contract"), run: () => { askContractItems(owned.map((r) => ({ itemID: r.itemID, stationID: r.locationID! }))); dispatchEvent(new CustomEvent("evejs:open-create-contract")); } }, 10, 3);
+          const repack = assembled.filter((r) => packages.has(r.typeID));
+          if (repack.length && repack.length === owned.length) entries.push({ label: word("UI/Inventory/ItemActions/Repackage", "Repackage"), run: () => void act(() => flow.repackageAssets(repack.map(sel))) }, 17);
+        }
+      }
     }
     const sorted: (ContextEntry | null)[] = [];
-    ranked.map((r, n) => [r, n] as const).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).forEach(([[rank, entry]], n, all) => {
+    ranked.map((r, n) => [r, n] as const).sort((a, b) => a[0][0] - b[0][0] || a[0][2] - b[0][2] || a[1] - b[1]).forEach(([[rank, entry]], n, all) => {
       if (n > 0 && all[n - 1]![0][0] !== rank) sorted.push(null);
       sorted.push(entry);
     });

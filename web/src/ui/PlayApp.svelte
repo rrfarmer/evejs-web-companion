@@ -539,6 +539,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // an item menu's Create Contract (the docked Inventory's): the contract window, its items asked for (askContractItems)
+  $effect(() => {
+    const show = () => open("createContract");
+    window.addEventListener("evejs:open-create-contract", show);
+    return () => window.removeEventListener("evejs:open-create-contract", show);
+  });
   // an item menu's Insure (InsuranceSvc.Insure): the insurance window, which starts the Insure the request names
   $effect(() => {
     const show = () => open("insurance");
