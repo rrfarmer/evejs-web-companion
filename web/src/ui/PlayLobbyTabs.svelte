@@ -391,7 +391,7 @@
                 {plainText(word(applied ? OFFICE_VIEW_APPLICATION : OFFICE_APPLY)) || (applied ? "View Application" : "Apply to Join")}</button>
             {/if}</span>
           <button type="button" class="office-info" title={plainText(word(officeInfoLabel)) || "Show Info"}
-            aria-label={`Show Info for ${office.name}`} onclick={() => showInfo({ kind: "corporation", corporationID: office.id })}>ⓘ</button>
+            aria-label={`Show Info for ${office.name}`} onclick={() => showInfo({ kind: "corporation", corporationID: office.id })}><img alt="" src={clientTexture("res:/ui/Texture/Icons/38_16_208.png")} width="16" height="16" /></button>
         </div>
       {:else}<div class="dim">{$station?.offices ? "No corporation has an office here." : "Reading the offices…"}</div>{/each}
     {/if}
@@ -414,9 +414,11 @@
   .lobby-tabs button.on { color: rgba(255, 255, 255, 0.9); box-shadow: inset 0 -1px 0 var(--theme-accent, rgb(88, 167, 191)); }
   .lobby-guest-tools { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
   .lobby-guest-filter { position: relative; width: 100px; }
-  .lobby-guest-filter input { box-sizing: border-box; width: 100%; height: 24px; padding: 2px 22px; border: 1px solid #444a48;
-    background: #131819 url(/client-res/ui/texture/eveicon/system_icons/search_16px.png) 3px center / 16px no-repeat;
-    color: #d7dad6; font: 12px/1.35 var(--font); }
+  /* quickFilter.QuickFilterEdit: eveicon.search (16) 8 in, the hint (UI/Common/Search) 32 in, EveLabelMedium 14 - natively the icon at 26, 426
+     and the hint at 50, 425 in a 100 x 24 field at 18, 422 (native-lobby-guests-14601) */
+  .lobby-guest-filter input { box-sizing: border-box; width: 100%; height: 24px; padding: 2px 22px 2px 32px; border: 1px solid #444a48;
+    background: #131819 url(/client-res/ui/texture/eveicon/system_icons/search_16px.png) 8px center / 16px no-repeat;
+    color: #d7dad6; font: 14px/18px var(--font); }
   .lobby-guest-filter input::-webkit-search-cancel-button { appearance: none; }
   .clear-guest-filter { position: absolute; inset: 0 0 0 auto; width: 22px; padding: 0;
     border: 0; background: transparent; color: #b8bfba; cursor: pointer; }
@@ -437,14 +439,21 @@
   .lobby-row { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 4px; border: 0; background: transparent;
     color: #d7dad6; text-align: left; font: inherit; min-height: 0; }
   .lobby-row.agent { cursor: pointer; min-height: 40px; }
-  .lobby-section { padding: 4px 6px; font-weight: 600; background: rgba(255, 255, 255, 0.06); }
-  .office-row { display: flex; align-items: flex-start; padding-top: 6px; min-height: 70px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
-  .office-logo { flex: none; width: 84px; height: 64px; display: flex; align-items: center; justify-content: center; }
+  /* listentry Header: 32 high, its label (EveLabelMedium 14) 8 in and centred - natively Offices Available at 26, 429 in an 18, 422 header
+     244 x 32 (native-lobby-offices-14602) */
+  .lobby-section { display: flex; align-items: center; box-sizing: border-box; height: 32px; padding: 0 8px; font: 14px/18px var(--font); background: rgba(255, 255, 255, 0.06); }
+  /* OfficeEntry: 90 high, its mainCont 84 high 6 down - the logo (CorpIcon 64) centred in an 84 square, the name (TextHeader) in a 133 x 40
+     box 6 after it and 4 down, Show Info (InfoIcon 16) 5 in from the right and 5 down; natively entry 18, 454, the logo 28, 470, the name
+     108, 473, Show Info 241, 465 */
+  .office-row { display: flex; align-items: flex-start; box-sizing: border-box; padding-top: 6px; min-height: 90px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+  .office-logo { flex: none; width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; }
   .office-main { flex: 1; min-width: 0; display: grid; align-content: start; padding: 4px 0 4px 6px; }
-  .office-name { display: block; line-height: 40px; height: 40px; font-size: 15px; }
-  .office-apply { justify-self: start; min-width: 80px; margin-top: -6px; padding: 3px 8px; color: inherit; font: inherit; cursor: pointer;
+  .office-name { display: block; line-height: 40px; height: 40px; font-size: 18px; }
+  .office-apply { justify-self: start; min-width: 80px; margin-top: -12px; padding: 3px 8px; color: inherit; font: inherit; cursor: pointer;
     background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.20); }
-  .office-row .office-info { flex: none; width: 16px; margin: 5px 0 0 5px; padding: 0; }
+  .office-row .office-info { flex: none; width: 16px; height: 16px; min-height: 0; margin: 5px 5px 0 0; padding: 0; }
+  .office-logo :global(.corp-logo) { width: 64px; height: 64px; }
+  .office-row .office-info img { display: block; width: 16px; height: 16px; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
