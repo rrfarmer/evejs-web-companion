@@ -410,6 +410,7 @@
   // bracketMgr's tables, for the ship cards' group icon (bracketSvc.GetBracketIcon)
   let bracketsReady = $state(false);
   void loadBrackets().then(() => { bracketsReady = true; });
+  let lobbyViewClicked = $state.raw<ReadonlySet<string>>(new Set());
   function setLobbyShipView(mode: "cards" | "icons" | "details" | "list"): void {
     lobbyShipView = mode;
     try { localStorage.setItem(lobbyShipViewKey, mode); } catch {}
@@ -2236,11 +2237,12 @@
       <div class="lobby-view-btns" role="group" aria-label="Change Inventory View">
         <!-- InvContViewBtns: Cards only where the container has cards (the ships); the items have Icons, Details, List -->
         {#each [["cards", "Cards", "card_view"], ["icons", "Icons", "grid_view"], ["details", "Details", "details_view"], ["list", "List", "list_view"]].filter(([mode]) => view === "ships" || mode !== "cards") as [mode, label, icon] (mode)}
-          {@const on = mode === (view === "ships" ? lobbyShipView : lobbyDisplay)}
+          <!-- InvContViewBtns.UpdateButtons runs from a click (_SetViewMode), so a button shows selected only once one was clicked here -->
+          {@const on = lobbyViewClicked.has(view) && mode === (view === "ships" ? lobbyShipView : lobbyDisplay)}
           <button type="button" class="lobby-view-btn" class:on title={label} aria-label={label} aria-pressed={on}
             disabled={view !== "ships" && mode === "cards"}
-            onclick={() => { if (view === "ships") setLobbyShipView(mode as "cards" | "icons" | "details" | "list"); else if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
-            <img alt="" src={`/client-res/ui/texture/eveicon/system_icons/${icon}_16px.png`} width="16" height="16" /></button>
+            onclick={() => { lobbyViewClicked = new Set([...lobbyViewClicked, view]); if (view === "ships") setLobbyShipView(mode as "cards" | "icons" | "details" | "list"); else if (mode !== "cards") setLobbyDisplay(mode as "icons" | "details" | "list"); }}>
+            <span class="lobby-view-icon" style:--icon={`url(/client-res/ui/texture/eveicon/system_icons/${icon}_16px.png)`}></span></button>
         {/each}
       </div>
     {/if}
@@ -3033,11 +3035,13 @@
   .lsc-active { padding: 0 12px; font: 14px/18px var(--font); color: rgb(141, 193, 105); }
   .lobby-view-btns { grid-row: 2; grid-column: 1; display: flex; }
   .lobby-view-btn { display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
-  .lobby-view-btn img { opacity: 0.75; }
-  .lobby-view-btn:hover:enabled { background: rgba(255, 255, 255, 0.08); }
-  .lobby-view-btn:hover:enabled img, .lobby-view-btn.on img { opacity: 1; }
+  /* ButtonIcon (iconSize 16 not under noBgSize 1: no hover background): the icon NORMAL white 0.75, HIGHLIGHT 0.9 under the
+     mouse, THEME_ACCENT selected, DISABLED 0.3 */
+  .lobby-view-icon { width: 16px; height: 16px; background: rgba(255, 255, 255, 0.75); -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
+  .lobby-view-btn.on .lobby-view-icon { background: var(--theme-accent, rgb(88, 167, 191)); }
+  .lobby-view-btn:hover:enabled .lobby-view-icon { background: rgba(255, 255, 255, 0.9); }
   .lobby-view-btn:disabled { cursor: default; }
-  .lobby-view-btn:disabled:not(.on) img { opacity: 0.3; }
+  .lobby-view-btn:disabled .lobby-view-icon { background: rgba(255, 255, 255, 0.3); }
   /* the lobby's inventory has no saved-filter section (the inventory window's tree has them) */
   .lobby-hangars :global(.inventory-filters) { display: none; }
   .lobby-hangars .stn-picker { display: none; }
