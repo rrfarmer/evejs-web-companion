@@ -210,7 +210,7 @@
   const SELL_ITEM_LABEL = "UI/Inventory/ItemActions/SellThisItem";
   const MOVE_TO_PLEX_VAULT = "UI/Inventory/ItemActions/RedeemCurrency";
   const SELL_ITEMS_LABEL = "UI/Inventory/ItemActions/MultiSell";
-  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items", "UI/Common/Search", "UI/Inventory/Clear", ...INV_ITEM_COLUMN_WORDS]); });
+  $effect(() => { if (lobbyHangars) flow.requestWords(["UI/Station/Ships", "UI/Station/Items", "UI/Common/Search", "UI/Inventory/Clear", ...LOBBY_CONTAINER_MENU_WORDS, ...INV_ITEM_COLUMN_WORDS]); });
 
   // Stable store identity for this component's life; the slices are
   // Svelte-store-contract signals.
@@ -345,6 +345,9 @@
   }
   // the lobby's InvContViewBtns (Cards, Icons, Details, List): its own kept mode for the item hangar; the page has no card view and its
   // ships table one layout, so Cards is off and the ships view stays in details
+  const LOBBY_CONTAINER_MENU_WORDS = ["UI/Common/SelectAll", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/StackAll", "UI/Common/Name", "UI/Inventory/NameReversed",
+    "UI/Inventory/ItemQuantity", "UI/Inventory/QuantityReversed", "UI/Common/Type", "UI/Inventory/TypeReversed", "UI/Inventory/EstPrice", "UI/Inventory/EstPriceReversed"];
+  const lobbyWord = (label: string, fallback: string) => plainText($words.templates[label] ?? "") || fallback;
   const lobbyDisplayKey = "evejs.ui.inventory.lobbyView";
   // the lobby's Items view opens in Icons (natively: StationItems' InvItem rows of 64 x 103)
   let lobbyDisplay = $state<"icons" | "details" | "list">("icons");
@@ -413,7 +416,8 @@
   // A ship's context menu in the client's order: the entries by their menu group (menuUtil.GetMenuGroup - fitting 11, info 7,
   // repair 19, open 3, market 2, the ship 4, compare, repackage / strip 5, reprocess 13) with a separator between groups
   // (natively docked-lobby-card-menu.py, evidence/native-lobby-card-menu-14623.json); every entry carries its place.
-  function clientMenuOrder(node: HTMLElement, enabled: boolean) {
+  // ("container": an item's menu keeps its own entries as they are and only the container's - 90 and on - go to its end)
+  function clientMenuOrder(node: HTMLElement, enabled: "ship" | "container" | false) {
     let on = enabled;
     let observer: MutationObserver | null = null;
     const arrange = () => {
@@ -423,7 +427,12 @@
       const items = [...node.querySelectorAll<HTMLElement>(":scope > .stn-menu-item")];
       const placed = items.filter((item) => item.dataset.menuOrder !== undefined).sort((a, b) => Number(a.dataset.menuOrder) - Number(b.dataset.menuOrder));
       let group: string | undefined;
-      for (const item of [...placed, ...items.filter((item) => item.dataset.menuOrder === undefined)]) {
+      // the container's own entries (90 and on) close the menu, after any entry that has no place of its own
+      const tail = placed.filter((item) => Number(item.dataset.menuOrder) >= 90);
+      const head = on === "ship" ? [...placed.filter((item) => Number(item.dataset.menuOrder) < 90), ...items.filter((item) => item.dataset.menuOrder === undefined)]
+        : items.filter((item) => !tail.includes(item));
+      if (on === "container") { for (const item of head) node.append(item); group = head.length ? "head" : undefined; }
+      for (const item of on === "ship" ? [...head, ...tail] : tail) {
         if (group !== undefined && item.dataset.menuGroup !== group) { const sep = document.createElement("div"); sep.className = "stn-menu-sep-auto"; sep.setAttribute("role", "separator"); node.append(sep); }
         group = item.dataset.menuGroup;
         node.append(item);
@@ -432,7 +441,7 @@
     };
     observer = new MutationObserver(arrange);
     arrange();
-    return { update(next: boolean) { on = next; arrange(); }, destroy() { observer?.disconnect(); } };
+    return { update(next: "ship" | "container" | false) { on = next; arrange(); }, destroy() { observer?.disconnect(); } };
   }
   let lobbyViewClicked = $state.raw<ReadonlySet<string>>(new Set());
   function setLobbyShipView(mode: "cards" | "icons" | "details" | "list"): void {
@@ -1228,7 +1237,39 @@
   }
 
   function present(rows: readonly InventoryItemRow[]): readonly InventoryItemRow[] {
-    return sortInventoryRows(rows.filter(shownByFilters), sort, nameOf);
+    return lobbyHangars && lobbySort ? lobbySortRows(rows.filter(shownByFilters)) : sortInventoryRows(rows.filter(shownByFilters), sort, nameOf);
+  }
+
+  // The lobby container menu's Sort By (container.py GetContainerMenu / SortIconsBy: name, qty, type, estPrice, each with its
+  // reverse) - kept for the panel's lobby views once chosen
+  type LobbySortKey = "name" | "qty" | "type" | "estPrice";
+  let lobbySort = $state<{ key: LobbySortKey; reversed: boolean } | null>(null);
+  let lobbySortOpen = $state(false);
+  function lobbySortRows(rows: readonly InventoryItemRow[]): readonly InventoryItemRow[] {
+    const order = lobbySort;
+    if (!order) return rows;
+    const price = (row: InventoryItemRow) => (lobbyFacts.get(row.typeID)?.averagePrice ?? 0) * Math.max(1, row.quantity);
+    const value = (row: InventoryItemRow): string | number => order.key === "name" ? nameOf(row).toLowerCase() : order.key === "qty" ? (row.singleton ? 0 : row.quantity)
+      : order.key === "type" ? typeName(row.typeID).toLowerCase() : price(row);
+    const sorted = [...rows].sort((a, b) => { const x = value(a), y = value(b); return typeof x === "string" ? x.localeCompare(y as string) : (x as number) - (y as number); });
+    return order.reversed ? sorted.reverse() : sorted;
+  }
+  function lobbyMenuGroup(): Group | null {
+    return view === "hangar" ? hangarGroup : view === "ships" && lobbyShipView !== "cards" ? lobbyShipsGroup : null;
+  }
+  // container.py SelectAll / InvertSelection: the scroll's every entry selected, or each entry's selection flipped
+  function lobbySelectAll(group: Group): void {
+    clearPending();
+    flow.clearSelection();
+    selectionPlace = group.place;
+    for (const row of group.shown) flow.toggleSelection(row.itemID);
+  }
+  function lobbyInvertSelection(group: Group): void {
+    const was = new Set(samePlace(selectionPlace, group.place) ? selection : []);
+    clearPending();
+    flow.clearSelection();
+    selectionPlace = group.place;
+    for (const row of group.shown) if (!was.has(row.itemID)) flow.toggleSelection(row.itemID);
   }
 
   function makeGroup(over: Partial<Group> & Pick<Group, "key" | "title" | "place" | "rows">): Group {
@@ -2385,7 +2426,7 @@
              and card_indicator (9) in SUCCESS for the active ship; 6 between cards (natively the Rifter's card at 18, 486, its icon at 23, 491, its
              name at 95, 516, Active at 201, 563 - native-lobby-hangars-14604) -->
         <ul class="lobby-ship-cards">
-          {#each [...shownShips].sort((a, b) => Number(b.itemID === $inventory.activeShipID) - Number(a.itemID === $inventory.activeShipID)) as ship (ship.itemID)}
+          {#each [...lobbySortRows(shownShips)].sort((a, b) => Number(b.itemID === $inventory.activeShipID) - Number(a.itemID === $inventory.activeShipID)) as ship (ship.itemID)}
             {@const flying = ship.itemID === $inventory.activeShipID}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
             <li class="lobby-ship-card" class:flying class:picked={openShip?.itemID === ship.itemID} tabindex="0" aria-label={nameOf(ship)}
@@ -2767,7 +2808,7 @@
     {@const plexSource = isDocked ? plexDepositSource(menu.place, $inventory, flow) : null}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="stn-menu-shade" onclick={() => (menu = null)}></div>
-    <div class="stn-menu" use:clientMenuOrder={menu.ship === true} class:stn-context-menu={menu.contextAnchor !== undefined}
+    <div class="stn-menu" use:clientMenuOrder={menu.ship === true ? "ship" : lobbyHangars ? "container" : false} class:stn-context-menu={menu.contextAnchor !== undefined}
       class:stn-ship-menu={menu.ship === true} style="left: {menu.x}px; top: {menu.y}px">
       <p class="stn-menu-head">{nameOf(menu.row)}</p>
       {#if menu.ship}
@@ -2916,6 +2957,27 @@
             ? plainText($words.templates[SELL_ITEM_LABEL] ?? "") || "Sell This Item"
             : plainText($words.templates[SELL_ITEMS_LABEL] ?? "") || "Sell Items"}
         </button>
+      {/if}
+      <!-- GetContainerMenu at the menu's end: Select All, Invert Selection | Sort By (outside the scroll views: Icons, Cards) | Stack All -->
+      {#if lobbyHangars && menu.contextAnchor}
+        {@const containerGroup = lobbyMenuGroup()}
+        {#if containerGroup}
+          <button type="button" class="stn-menu-item" data-menu-group="90" data-menu-order="90" onclick={() => contextAction(() => lobbySelectAll(containerGroup))}>{lobbyWord("UI/Common/SelectAll", "Select All")}</button>
+          <button type="button" class="stn-menu-item" data-menu-group="90" data-menu-order="91" onclick={() => contextAction(() => lobbyInvertSelection(containerGroup))}>{lobbyWord("UI/Inventory/InvertSelection", "Invert Selection")}</button>
+        {/if}
+        {#if groupDisplay === "icons" || (view === "ships" && lobbyShipView === "cards")}
+          <button type="button" class="stn-menu-item lobby-sort-by" data-menu-group="92" data-menu-order="92" aria-expanded={lobbySortOpen} onclick={() => { lobbySortOpen = !lobbySortOpen; }}>{lobbyWord("UI/Common/SortBy", "Sort By")}</button>
+          {#if lobbySortOpen}
+            {#each [["name", false, "UI/Common/Name", "Name"], ["name", true, "UI/Inventory/NameReversed", "Name (Reversed)"], ["qty", false, "UI/Inventory/ItemQuantity", "Quantity"], ["qty", true, "UI/Inventory/QuantityReversed", "Quantity (Reversed)"],
+              ["type", false, "UI/Common/Type", "Type"], ["type", true, "UI/Inventory/TypeReversed", "Type (Reversed)"], ["estPrice", false, "UI/Inventory/EstPrice", "Est. Price"], ["estPrice", true, "UI/Inventory/EstPriceReversed", "Est. Price (Reversed)"]] as [key, reversed, label, fallback], index (index)}
+              <button type="button" class="stn-menu-item lobby-sort-option" class:on={lobbySort?.key === key && lobbySort.reversed === reversed} data-menu-group={`92${key}`} data-menu-order={93 + index * 0.1}
+                onclick={() => { lobbySort = { key: key as LobbySortKey, reversed: reversed as boolean }; lobbySortOpen = false; contextAction(() => {}); }}>{lobbyWord(label as string, fallback as string)}</button>
+            {/each}
+          {/if}
+        {/if}
+        {#if (view === "hangar" || view === "ships") && hangarGroup.stackKey}
+          <button type="button" class="stn-menu-item" data-menu-group="94" data-menu-order="94" disabled={busy} onclick={() => contextAction(() => void run(() => flow.stackContainer(hangarGroup.stackKey!)))}>{lobbyWord("UI/Inventory/StackAll", "Stack All")}</button>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -3090,4 +3152,7 @@
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
   .stn-menu-sep-auto { height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.1); }
+  .lobby-sort-by::after { content: "\25B8"; float: right; opacity: 0.5; }
+  .lobby-sort-option { padding-left: 24px; }
+  .lobby-sort-option.on { color: var(--theme-accent, rgb(88, 167, 191)); }
 </style>
