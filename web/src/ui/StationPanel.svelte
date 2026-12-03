@@ -39,6 +39,7 @@
   import { inventoryWindowsOpen, markItemSeen, markPlaceSeen, unseenItems, type BadgePlace } from "../play/inventoryBadging.ts";
   import { shipHoldTarget } from "./shipHold.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { CLONE_GRADE_ALPHA } from "../bridge/cloneGrade.ts";
   import { invItemColumns, INV_ITEM_COLUMN_WORDS, INV_ITEM_DEFAULT_HIDDEN, type InvItem } from "./invItemColumns.ts";
   import type { AssetTypeFacts } from "../app/flow.ts";
   import BlueprintIcon from "./BlueprintIcon.svelte";
@@ -379,6 +380,17 @@
     // rec.stacksize: an assembled item's stack is 1 (estPrice = stacksize * average price)
     return { itemID: row.itemID, typeID: row.typeID, stacksize: Math.max(1, row.quantity), singleton: row.blueprintCopy ? 2 : row.singleton ? 1 : 0 };
   }
+  // InvItem's OmegaCloneOverlayIcon: for a pilot not in Omega (IsRestricted), on a type restricted for an alpha clone
+  // (is_restricted_for_alpha) - read once a type for the lobby's hangar rows
+  let lobbyOmega = $state.raw<ReadonlyMap<number, boolean>>(new Map());
+  $effect(() => {
+    if (!lobbyHangars || $station.cloneGrade !== CLONE_GRADE_ALPHA) return;
+    for (const typeID of new Set($inventory.hangar.rows.map((row) => row.typeID))) {
+      if (lobbyOmega.has(typeID)) continue;
+      lobbyOmega = new Map([...lobbyOmega, [typeID, false]]);
+      void flow.typeRestrictedForAlpha(typeID).then((restricted) => { if (restricted) lobbyOmega = new Map([...lobbyOmega, [typeID, true]]); }).catch(() => {});
+    }
+  });
   // ShipItemCard's traits: the hangar ships' info bubble elements' icons (TraitAttributeIcon), read once a type
   let shipTraits = $state.raw<Readonly<Record<number, readonly string[]>>>({});
   $effect(() => {
@@ -1256,10 +1268,13 @@
   );
 
   // the lobby Ships view in Icons / Details / List: the StationShips container's items as the item scroll draws them
-  const lobbyShipsGroup = $derived(
-    makeGroup({ key: "lobbyShips", title: "Ships", place: { kind: "hangar" }, rows: $inventory.hangar.error ? null : ships, error: $inventory.hangar.error,
-      emptyText: $inventory.loaded ? "You have no ships here." : "Looking for your ships…" }),
-  );
+  // StationShips._SortActiveShip: whatever the sort, the active ship first
+  const lobbyShipsGroup = $derived.by<Group>(() => {
+    const g = makeGroup({ key: "lobbyShips", title: "Ships", place: { kind: "hangar" }, rows: $inventory.hangar.error ? null : ships, error: $inventory.hangar.error,
+      emptyText: $inventory.loaded ? "You have no ships here." : "Looking for your ships…" });
+    const active = g.shown.find((row) => row.itemID === $inventory.activeShipID);
+    return active ? { ...g, shown: [active, ...g.shown.filter((row) => row !== active)] } : g;
+  });
 
   const corpGroup = $derived.by<Group | null>(() => {
     const division = selectedDivision;
@@ -1819,6 +1834,7 @@
       <!-- item.py InvItem: LoadIconByTypeID(isCopy=node.isBlueprint and node.isCopy) - a blueprint framed as the client draws one -->
       {#if blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true)}<BlueprintIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} style={blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true) ?? "original"} />
       {:else}<TypeIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} />{/if}
+      {#if lobbyHangars && $station.cloneGrade === CLONE_GRADE_ALPHA && lobbyOmega.get(row.typeID) === true}<span class="lobby-omega" aria-hidden="true"></span>{/if}
       <!-- InvItem.AddTag: an unseen item's newItemTagLine, 2 px over the top of its icon (important colour) -->
       {#if $unseenItems.some((u) => u.itemID === row.itemID)}<span class="stn-new-line" aria-hidden="true"></span>{/if}
     </span>
@@ -2950,6 +2966,8 @@
   .lobby-active-hilite::before { content: ""; position: absolute; inset: 0; background: rgb(0, 153, 0); -webkit-mask-box-image: url(/client-res/ui/texture/classes/invitem/bgselected.png) 6 fill / 6px; }
   .lobby-hangars .stn-rows[data-display="icons"] .lobby-active-hilite { inset: -3px -5px; }
   .lobby-bracket { position: absolute; left: 47px; top: 1px; z-index: 1; pointer-events: none; }
+  /* OmegaCloneOverlayIcon's Frame (Omega_Overlay_1_64, corner 6) over the icon at OPACITY_FRAME_IDLE 0.7 */
+  .lobby-omega { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0.7; border: 6px solid transparent; border-image: url(/client-res/ui/texture/classes/clonegrade/omega_overlay_1_64.png) 6 fill / 6px; }
   /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
      (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
