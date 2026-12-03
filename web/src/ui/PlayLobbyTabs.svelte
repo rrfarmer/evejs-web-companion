@@ -347,7 +347,6 @@
           <OwnerPicture name={g.pilot} urls={portrait ? [portrait, guestPortraitFallback] : [guestPortraitFallback]} />
         {/if}
         <span class="who">{g.pilot || "…"}</span>
-        {#if !compactGuests}<span class="dim">{name("corporation", g.corporationID)}</span>{/if}
       </button>
     {:else}<div class="dim">{guestFilter ? "No matching guests." : "No guests."}</div>{/each}
   {:else if tab === "agents"}
@@ -426,6 +425,8 @@
     border: 0; background: transparent; cursor: pointer; }
   .guest-settings-toggle:hover, .guest-settings-toggle[aria-expanded="true"] { background: rgba(255, 255, 255, 0.09); }
   .guest-settings-toggle img { width: 16px; height: 16px; }
+  /* GuestsPanel: the member list settings a 16 MenuButtonIcon at the bar's right (natively 246, 426) */
+  .lobby-guest-settings .guest-settings-toggle { width: 16px; height: 16px; }
   .guest-settings-option { position: absolute; z-index: 2; top: 100%; right: 0; display: flex; align-items: center;
     gap: 6px; padding: 6px 8px; border: 1px solid #444a48; background: #131819; color: #d7dad6;
     font: 12px/1.35 var(--font); white-space: nowrap; cursor: pointer; }
@@ -445,7 +446,10 @@
     background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.20); }
   .office-row .office-info { flex: none; width: 16px; margin: 5px 0 0 5px; padding: 0; }
   .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
-  .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; }
+  /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
+     row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
+  .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
+  .guest-row:not(.compact) .who { font: 16px/21px var(--font); }
   .guest-row:hover { background: rgba(255, 255, 255, 0.07); }
   .guest-row[aria-pressed="true"] { background: rgba(124, 194, 220, 0.23); }
   .guest-row.compact { height: 18px; padding: 0 4px 0 16px; }
