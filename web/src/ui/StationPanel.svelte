@@ -2768,10 +2768,19 @@
   .stn-rows[data-display="icons"] :is(.stn-cell-unit, .stn-cell-vol, .stn-cell-state, .stn-meta) { display: none; }
   .stn-rows[data-display="list"] > .stn-row { min-height: 30px; }
   .stn-rows[data-display="list"] .stn-cell-icon :global(.type-icon) { width: 18px; height: 18px; }
-  .lobby-hangars .stn-tabs { display: flex; }
-  .lobby-hangars .stn-locations { padding: 4px; }
-  .lobby-hangars .stn-tab { height: 28px; padding: 0 6px; }
-  .lobby-hangars .stn-filter { height: 28px; min-width: 0; padding: 0 4px; }
+  /* lobbyWnd InventoryPanel: Ships / Items as a TabGroup - label-wide tabs (EveLabelMedium 14, white 0.5, 0.9 selected or hovered), 24 apart,
+     32 high, a DividerLine (white 0.1) under the tabs only and a SILVER_GREY (0.69) SelectionIndicatorLine under the selected one; the
+     InventoryContainer's InvContQuickFilter (100 x 24) at the right 8 under it. Natively the labels at 421 (Ships 18, Items 73), the
+     lines at 445, the filter at 162, 454 (native-lobby-hangars-14604) */
+  .lobby-hangars .stn-locations { display: grid; grid-template-columns: max-content 1fr; row-gap: 8px; padding: 0; background: none; border: 0; }
+  .lobby-hangars .stn-tabs { display: flex; gap: 24px; height: 32px; box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1); }
+  .lobby-hangars .stn-tab { height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: rgba(255, 255, 255, 0.5);
+    font: 14px/18px var(--font); box-shadow: none; transition: color 0.3s; }
+  .lobby-hangars .stn-tab:hover { color: rgba(255, 255, 255, 0.9); background: none; transition: color 0.1s; }
+  .lobby-hangars .stn-tab.on { color: rgba(255, 255, 255, 0.9); background: none; box-shadow: inset 0 -1px 0 rgb(176, 176, 176); }
+  .lobby-hangars .stn-filter { grid-row: 2; grid-column: 1 / -1; justify-self: end; box-sizing: border-box; width: 100px; height: 24px; min-width: 0; padding: 0 4px; }
+  /* the lobby's inventory has no saved-filter section (the inventory window's tree has them) */
+  .lobby-hangars :global(.inventory-filters) { display: none; }
   .lobby-hangars .stn-picker { display: none; }
   .lobby-hangars { flex: 1; height: auto; min-height: 160px; }
   .stn-context-menu { max-height: calc(100% - 8px); overflow-y: auto; }
