@@ -29,6 +29,7 @@
 
 import type { CharacterSummary, SpaceEntity } from "../store/types.ts";
 import { hideCategoryByID, type HideCategoryID } from "./hideCategory.ts";
+import { isEmpireSentry } from "./overview.ts";
 
 /** The three answers "whose is that" has. */
 export type Stance = "friendly" | "neutral" | "hostile";
@@ -78,7 +79,9 @@ export function stanceContextFrom(
  */
 export function stanceOf(entity: SpaceEntity, context: StanceContext | null): Stance {
   if (entity.isNpc) {
-    return entity.npcEntityType === "concord" ? "neutral" : "hostile";
+    // An empire station's or gate's own sentry gun is nobody's enemy either:
+    // see `isEmpireSentry`.
+    return entity.npcEntityType === "concord" || isEmpireSentry(entity) ? "neutral" : "hostile";
   }
   if (context !== null) {
     if (entity.characterID === context.characterID) {

@@ -546,10 +546,38 @@ export function overviewFilterIDs(snapshot: SpaceSnapshot | null): {
  * wrong about in the loud direction.
  */
 export function isHostile(entity: SpaceEntity): boolean {
-  if (!entity.isNpc || entity.isSelf) {
+  if (!entity.isNpc || entity.isSelf || isEmpireSentry(entity)) {
     return false;
   }
   return entity.npcEntityType !== "concord";
+}
+
+/**
+ * The sentry gun types the runtime anchors at empire stations and stargates
+ * (the Amarr, Caldari, Gallente, Minmatar and Concord guns), by type id.
+ *
+ * Kept in step with the runtime's own list, `EMPIRE_SENTRY_TYPE_IDS` in
+ * space/npc/npcSentryPolicy.js, which is what makes a scenery gun an empire
+ * sentry there.
+ */
+const EMPIRE_SENTRY_TYPE_IDS: ReadonlySet<number> = new Set([1194, 3739, 3740, 3741, 3742, 3743]);
+
+/**
+ * Is this row the sentry gun guarding an empire station or stargate?
+ *
+ * ⚠ IT IS AN NPC, AND IT IS NOT A HOSTILE. The runtime builds these guns as
+ * native NPCs with `npcEntityType: "npc"`, the same answer a belt rat gives,
+ * so without this test `isHostile` called the gun outside every empire
+ * station a pirate: a companion undocking there put its drones out on it.
+ * The retail client never counts one as a target: `is_hostile_npc_target`
+ * (npcs/client/entitystandings.py) needs a positive hostile response
+ * threshold, and these guns carry -11, so they shoot only criminals and
+ * suspects. Retail even asks for a confirmation before you attack one.
+ *
+ * The row carries no response threshold, so the gun is known by its type.
+ */
+export function isEmpireSentry(entity: Pick<SpaceEntity, "isNpc" | "typeID">): boolean {
+  return entity.isNpc && entity.typeID !== null && EMPIRE_SENTRY_TYPE_IDS.has(entity.typeID);
 }
 
 /**

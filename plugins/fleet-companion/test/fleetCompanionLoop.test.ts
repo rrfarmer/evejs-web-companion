@@ -33,6 +33,7 @@ import {
   type FleetCompanionRequest,
 } from "../lib/fleetCompanionLoop.ts";
 import type { ChatMessage, SpaceSnapshot } from "../../../web/src/store/types.ts";
+import { isHostile } from "../../../web/src/space/overview.ts";
 import type { CombatUtilities, CombatUtility } from "../../../web/src/nav/combatUtilities.ts";
 import type { BotLogDraft } from "../../../web/src/nav/botLog.ts";
 import { FLEET_BROADCAST_TTL_MS, type FleetBroadcast } from "../../../web/src/bridge/fleetBroadcasts.ts";
@@ -11191,6 +11192,44 @@ test("free fire never picks a player ship", () => {
     inFreeFire(),
   );
   assert.notEqual(decision.action.kind, "lock");
+});
+
+// ⚠ NEVER SHOOT AN EMPIRE STATION'S OR GATE'S OWN SENTRY GUN. The runtime
+// builds it as an NPC of kind "npc", like a rat, and a companion undocking at
+// a station put its drones out on it (seen on Gridcheck 2026-12-04, Amamake).
+// `hostileOnGrid` is computed here from `isHostile`, the filter companionFlow's
+// `hostileRows` applies.
+const FF_EMPIRE_SENTRY = 70000006;
+const TYPE_MINMATAR_SENTRY = 3743;
+
+function sentryObs(grid: SpaceSnapshot, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return freeFireObs({
+    snapshot: grid,
+    hostileOnGrid: grid.entities.some(isHostile),
+    combatDroneBayItemIDs: [DRONE_BAY_STACK],
+    combatDroneIDs: [],
+    ...overrides,
+  });
+}
+
+test("a station's own sentry gun alone on grid is no fight: no drones, no lock", () => {
+  const grid = freeFireGrid([{ itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 }]);
+  const observation = sentryObs(grid);
+  assert.equal(observation.hostileOnGrid, false);
+  for (const memory of [freshLadderMemory(), inFreeFire()]) {
+    const decision = decideCompanionAction(WITH_DRONES, observation, memory);
+    assert.notEqual(decision.action.kind, "launchDrones");
+    assert.notEqual(decision.action.kind, "lock");
+  }
+});
+
+test("free fire passes over a station's sentry gun to the rat behind it", () => {
+  const grid = freeFireGrid([
+    { itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 },
+    { itemID: FF_FRIGATE, typeID: TYPE_FRIGATE, distanceM: 30_000 },
+  ]);
+  const decision = decideCompanionAction(REQUEST, sentryObs(grid, { combatDroneBayItemIDs: [] }), inFreeFire());
+  assert.deepEqual(decision.action, { kind: "lock", targetID: FF_FRIGATE });
 });
 
 test("free fire skips what this hull cannot lock and what it gave up on", () => {

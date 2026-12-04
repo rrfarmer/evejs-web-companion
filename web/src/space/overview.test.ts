@@ -18,6 +18,7 @@ import {
   healthIsDropping,
   hostileLabel,
   hostileRows,
+  isEmpireSentry,
   isHostile,
   isMyDrone,
   newlyArrivedHostiles,
@@ -307,6 +308,29 @@ test("police are an NPC that is NOT a threat; a drifter is", () => {
   assert.equal(hostileLabel(concord), "Police");
   assert.equal(isHostile(drifter), true);
   assert.equal(hostileLabel(drifter), "Drifter");
+});
+
+test("an empire station's or gate's own sentry gun is an NPC and not a threat", () => {
+  // The runtime builds these guns as native NPCs of kind "npc", the same answer
+  // a belt rat gives. Retail never counts one as a hostile target: its hostile
+  // response threshold is -11, and it shoots only criminals and suspects.
+  for (const typeID of [1194, 3739, 3740, 3741, 3742, 3743]) {
+    const gun = entity({ itemID: 8, kind: "sentryGun", typeID, isNpc: true, npcEntityType: "npc" });
+    assert.equal(isEmpireSentry(gun), true, String(typeID));
+    assert.equal(isHostile(gun), false, String(typeID));
+  }
+  const gun = entity({ itemID: 8, kind: "sentryGun", typeID: 3743, isNpc: true, npcEntityType: "npc" });
+  const rat = shipRow({ itemID: 9, typeID: 501, isNpc: true, npcEntityType: "npc" });
+  assert.deepEqual(hostileRows(snapshotOf([gun, rat]), ORIGIN).map((row) => row.itemID), [9]);
+});
+
+test("a sentry gun of any other type is still a hostile NPC", () => {
+  // A pirate site's sentry shoots on sight; only the empire's guns are exempt.
+  const siteGun = entity({ itemID: 10, kind: "sentryGun", typeID: 18028, isNpc: true, npcEntityType: "npc" });
+  assert.equal(isEmpireSentry(siteGun), false);
+  assert.equal(isHostile(siteGun), true);
+  // And an empire gun's type id on a row the runtime says is not an NPC is not one.
+  assert.equal(isEmpireSentry(entity({ itemID: 11, typeID: 3743, isNpc: false })), false);
 });
 
 test("an NPC of an unreadable kind is treated as hostile — loud, not silent", () => {
