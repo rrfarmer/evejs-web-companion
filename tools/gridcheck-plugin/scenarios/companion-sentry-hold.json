@@ -39,9 +39,9 @@
   ],
   "until": { "any": ["BOT what=end"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
-    { "match": "BOT what=issue phase~Following says~range=1000", "note": "formation 1 km off the boss" },
     { "match": "BOT what=issue says~launchDrones", "note": "drones went out on the battleship" },
     { "match": "BOT what=issue says~stopShip phase~Holding", "note": "the ship stopped for the fight" },
+    { "match": "no BOT what=issue phase~Following", "note": "and never moved back into formation while its drones were out" },
     { "match": "no DESTROYED self", "note": "the ship lived" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
