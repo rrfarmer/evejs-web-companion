@@ -105,7 +105,10 @@ export function createNativeCourier(
     return result;
   }
   async function dialogue(agentID: number, action: number | null = null) {
-    const result = conversation(await ask("agentMgr", "DoAction", [action], agentID));
+    // Opening the conversation changes nothing, so it may be asked again; a chosen
+    // action is a write and is sent exactly once.
+    const call = () => ask("agentMgr", "DoAction", [action], agentID);
+    const result = conversation(await (action === null ? read(call) : call()));
     if (!result) throw new Error("Agent conversation is unreadable.");
     return result;
   }
