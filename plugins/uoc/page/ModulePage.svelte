@@ -9,6 +9,7 @@
   import CenterStatus from "../restored/ui/CenterStatus.svelte";
   import GoblinFactory from "../restored/ui/GoblinFactory.svelte";
   import DistributionCenter from "../restored/ui/DistributionCenter.svelte";
+  import FleetRelocation from "../restored/ui/FleetRelocation.svelte";
   import ProvisioningCenter from "../restored/ui/ProvisioningCenter.svelte";
   import {
     installPageContext,
@@ -118,6 +119,8 @@
       <GoblinFactory onTraineeChange={renewObservation} />
     {:else if activePage === "distribution"}
       <DistributionCenter {operatorAccount} />
+    {:else if activePage === "fleet-relocation"}
+      <FleetRelocation {operatorAccount} {accountPass} />
     {:else}
       <ProvisioningCenter />
     {/if}

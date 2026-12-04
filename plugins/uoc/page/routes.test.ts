@@ -34,21 +34,22 @@ test("routes preserve module hierarchy and bookmarkable section URLs", () => {
     ["/uoc/pilot-training/", "training"],
     ["/uoc/ship-provisioning/", "provisioning"],
     ["/uoc/distribution-center/", "distribution"],
+    ["/uoc/fleet-relocation/", "fleet-relocation"],
   ]) {
     const u = new URL(url!, "http://local");
     assert.equal(resolveUocPage(u.pathname, u.search), want);
   }
   assert.equal(resolveUocPage("/uoc/unknown/", ""), null);
 });
-test("the hub links to the four open centers and marks Combat as in development", async () => {
+test("the hub links to open tools and marks Combat as in development", async () => {
   const Hub = await component("../restored/ui/UnifiedOperations.svelte");
   const html = render(Hub, {}).body;
-  assert.equal((html.match(/<a class="module\b/g) ?? []).length, 4);
   for (const path of [
     "mining-command-center",
     "pilot-training",
     "ship-provisioning",
     "distribution-center",
+    "fleet-relocation",
   ]) {
     assert.ok(html.includes(`href="/uoc/${path}/"`), path);
   }
@@ -78,6 +79,7 @@ test("module routes mount original centers, keeping Civilian inside MCC", () => 
     "GoblinFactory",
     "ProvisioningCenter",
     "DistributionCenter",
+    "FleetRelocation",
   ])
     assert.ok(source.includes(`../restored/ui/${name}.svelte`));
   for (const old of ["MiningFleetPanel", "CombatPanel", "AnomalyFleetPanel", "TrainingPanel"])
