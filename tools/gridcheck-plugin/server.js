@@ -219,6 +219,34 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     return { statusCode: 200, body: { ok: true, shipID, layers: transition.data.afterLayers } };
   }
 
+  // The ship's capacitor left at a fraction of its whole, as /heal me capac=1 restores it
+  // (shipHealth.js): set on the entity, stored, and told to the pilot at the scene's own time.
+  function shipCapacitor({ body }) {
+    const characterID = positive(body && body.characterID);
+    if (!characterID) return refused("A positive characterID is required.");
+    const fraction = Number(body.fraction);
+    if (!(fraction >= 0 && fraction <= 1)) return refused("fraction: a number from 0 to 1.");
+    const session = sessionOf(characterID);
+    if (!session) return refused(`not online: ${characterID}`);
+    const runtime = serverRequire("space/runtime");
+    const shipID = positive(session._space && session._space.shipID);
+    const scene = shipID ? runtime.getSceneForSession(session) : null;
+    const entity = scene ? scene.getEntityByID(shipID) : null;
+    if (!entity || entity.kind !== "ship") return refused("That pilot is not in a ship in space.");
+    const cap = serverRequire("space/runtime/entityCapacitor");
+    const previousRatio = cap.getEntityCapacitorRatio(entity);
+    const previousAmount = cap.getEntityCapacitorAmount(entity);
+    cap.setEntityCapacitorRatio(entity, fraction);
+    if (!cap.persistEntityCapacitorRatio(entity)) {
+      cap.setEntityCapacitorRatio(entity, previousRatio);
+      return refused("The capacitor could not be stored.");
+    }
+    serverRequire("space/runtime/attributeChangeNotification").notifyCapacitorChangeToSession(
+      session, entity, scene.getCurrentSimTimeMs(), previousAmount,
+    );
+    return { statusCode: 200, body: { ok: true, shipID, ratio: cap.getEntityCapacitorRatio(entity) } };
+  }
+
   // A fitting saved to the pilot's corporation library, through corpFittingMgr.SaveFitting on the
   // pilot's own session, so the server's rules about who may save one still apply. Types go by name,
 // or by type ID where a name is not unique (the server knows three types named Bestower).
@@ -404,6 +432,7 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
       "POST /companion/colony/stock": stock,
       "POST /companion/fleet/form": formFleet,
       "POST /companion/ship/health": shipHealth,
+      "POST /companion/ship/capacitor": shipCapacitor,
       "POST /companion/fitting/corp": corpFitting,
       "POST /companion/corp/office": corpOffice,
       "POST /companion/corp/stock": corpStock,

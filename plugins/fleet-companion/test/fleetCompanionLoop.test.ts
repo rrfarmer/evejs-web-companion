@@ -13966,3 +13966,131 @@ test("a lost drone is not asked for while the ship is warping", () => {
   );
   assert.notEqual(decision.action.kind, "reconnectDrones");
 });
+
+// --- remote reps: asking for them, and stopping them -------------------------
+//
+// A buddy-tanked pair: the hurt one asks ("Need armor" on its own ship), the
+// other answers, and the answer stops once the ship is whole, gone, or the
+// repairer's own capacitor is low.
+
+const OWN_ARMOR_REPAIRER = 11200010;
+
+/** This ship (id 1) and a fleet-mate's ship ALLY at 5 km, with the readings given. */
+function repGrid(
+  ally: { readonly armorRatio?: number | null; readonly shieldRatio?: number | null } | null,
+  activeModuleIDs: readonly number[] = [],
+): SpaceSnapshot {
+  const entities: unknown[] = [
+    { itemID: 1, kind: "ship", isSelf: true, characterID: COMPANION, position: { x: 0, y: 0, z: 0 }, radius: 0, mode: null },
+  ];
+  if (ally !== null) {
+    entities.push({
+      itemID: ALLY, kind: "ship", isSelf: false, characterID: HUMAN, position: { x: 5_000, y: 0, z: 0 }, radius: 0,
+      mode: null, armorRatio: ally.armorRatio ?? null, shieldRatio: ally.shieldRatio ?? null, hullRatio: 1,
+    });
+  }
+  return {
+    inSpace: true,
+    ship: { position: { x: 0, y: 0, z: 0 }, radius: 0, mode: null, activeModuleIDs },
+    entities,
+  } as unknown as SpaceSnapshot;
+}
+
+const REPPER: FleetCompanionRequest = { ...REQUEST, remoteArmorModuleIDs: [ARMOR_MODULE] };
+
+/** Memory of this ladder having aimed the armour repairer at ALLY. */
+function repairing(): CompanionLadderMemory {
+  return { ...freshLadderMemory(), lastHealTargetID: ALLY, lastHealModuleIDs: [ARMOR_MODULE] };
+}
+
+test("remote reps: a running repairer stops once its ship is whole again", () => {
+  const decision = decideCompanionAction(REPPER, obs({
+    snapshot: repGrid({ armorRatio: 1 }, [ARMOR_MODULE]), lockedTargetIDs: [ALLY], capacitorRatio: 0.8,
+  }), repairing());
+  assert.deepEqual(decision.action, { kind: "deactivate", moduleID: ARMOR_MODULE });
+  assert.deepEqual(decision.memory.lastHealModuleIDs, []);
+  assert.match(decision.why, /whole again/);
+});
+
+test("remote reps: a call for a ship already whole starts nothing, and one hurt again does", () => {
+  const call = { lockedTargetIDs: [ALLY], capacitorRatio: 0.8, fleetBroadcast: fleetBroadcast("HealArmor", ALLY) };
+  const whole = decideCompanionAction(REPPER, obs({ ...call, snapshot: repGrid({ armorRatio: 0.97 }) }));
+  assert.notDeepEqual(whole.action, { kind: "activate", moduleID: ARMOR_MODULE, targetID: ALLY });
+  const hurt = decideCompanionAction(REPPER, obs({ ...call, snapshot: repGrid({ armorRatio: 0.6 }) }));
+  assert.deepEqual(hurt.action, { kind: "activate", moduleID: ARMOR_MODULE, targetID: ALLY });
+});
+
+test("remote reps: low capacitor stops them, and they wait for it to come back before starting", () => {
+  const low = decideCompanionAction(REPPER, obs({
+    snapshot: repGrid({ armorRatio: 0.5 }, [ARMOR_MODULE]), lockedTargetIDs: [ALLY], capacitorRatio: 0.3,
+  }), repairing());
+  assert.deepEqual(low.action, { kind: "deactivate", moduleID: ARMOR_MODULE });
+  assert.match(low.why, /own tank/);
+  const call = { lockedTargetIDs: [ALLY], fleetBroadcast: fleetBroadcast("HealArmor", ALLY), snapshot: repGrid({ armorRatio: 0.5 }) };
+  const recovering = decideCompanionAction(REPPER, obs({ ...call, capacitorRatio: 0.4 }));
+  assert.notEqual(recovering.action.kind, "activate", "just over the floor is not enough to start again");
+  const back = decideCompanionAction(REPPER, obs({ ...call, capacitorRatio: 0.5 }));
+  assert.deepEqual(back.action, { kind: "activate", moduleID: ARMOR_MODULE, targetID: ALLY });
+});
+
+test("remote reps: a recipient gone from the grid switches the repairer off", () => {
+  const decision = decideCompanionAction(REPPER, obs({
+    snapshot: repGrid(null, [ARMOR_MODULE]), lockedTargetIDs: [], capacitorRatio: 0.8,
+  }), repairing());
+  assert.deepEqual(decision.action, { kind: "deactivate", moduleID: ARMOR_MODULE });
+});
+
+test("remote reps: a repairer still needed keeps running", () => {
+  const decision = decideCompanionAction(REPPER, obs({
+    snapshot: repGrid({ armorRatio: 0.7 }, [ARMOR_MODULE]), lockedTargetIDs: [ALLY], capacitorRatio: 0.8,
+  }), repairing());
+  assert.notEqual(decision.action.kind, "deactivate");
+});
+
+test("remote reps: this pilot's own call for reps is not answered by itself", () => {
+  const decision = decideCompanionAction(REPPER, obs({
+    snapshot: repGrid({ armorRatio: 1 }), lockedTargetIDs: [], capacitorRatio: 0.8,
+    armorRatio: 0.9, fleetBroadcast: fleetBroadcast("HealArmor", 1),
+  }));
+  assert.notDeepEqual(decision.action, { kind: "lock", targetID: 1 });
+  assert.notEqual(decision.action.kind, "activate");
+});
+
+// The asking half. The ship's own repairer is already cycling, so tank-up has
+// nothing new to start and the ask is what the tick decides.
+const TANKER: FleetCompanionRequest = { ...REQUEST, armorRepairerModuleIDs: [OWN_ARMOR_REPAIRER] };
+
+function hurtObs(overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return obs({
+    snapshot: repGrid({ armorRatio: 1 }, [OWN_ARMOR_REPAIRER]),
+    shieldRatio: 0, armorRatio: 0.5, hullRatio: 1, capacitorRatio: 0.8, lockedTargetIDs: [],
+    ...overrides,
+  });
+}
+
+test("asking for reps: armour below the hurt line asks the fleet, on this ship, and again only after a while", () => {
+  const T = 1_000_000;
+  const first = decideCompanionAction(TANKER, hurtObs(), freshLadderMemory(), T);
+  assert.deepEqual(first.action, { kind: "broadcastNeedReps", layer: "armor", shipID: 1 });
+  assert.equal(first.memory.repsAskedAtMs, T);
+  const soon = decideCompanionAction(TANKER, hurtObs(), first.memory, T + 5_000);
+  assert.notEqual(soon.action.kind, "broadcastNeedReps");
+  const later = decideCompanionAction(TANKER, hurtObs(), first.memory, T + 20_000);
+  assert.equal(later.action.kind, "broadcastNeedReps");
+});
+
+test("asking for reps: not while whole enough, not alone on grid, and never over a warp call", () => {
+  const T = 1_000_000;
+  const healthy = decideCompanionAction(TANKER, hurtObs({ armorRatio: 0.8 }), freshLadderMemory(), T);
+  assert.notEqual(healthy.action.kind, "broadcastNeedReps");
+  const lonely = decideCompanionAction(TANKER, hurtObs({ snapshot: repGrid(null, [OWN_ARMOR_REPAIRER]) }), freshLadderMemory(), T);
+  assert.notEqual(lonely.action.kind, "broadcastNeedReps");
+  const warping = decideCompanionAction(TANKER, hurtObs({ fleetBroadcast: fleetBroadcast("WarpTo", ALLY) }), freshLadderMemory(), T);
+  assert.notEqual(warping.action.kind, "broadcastNeedReps");
+});
+
+test("asking for reps: a shield-boosted ship asks for shield", () => {
+  const request: FleetCompanionRequest = { ...REQUEST, shieldBoosterModuleIDs: [OWN_ARMOR_REPAIRER] };
+  const decision = decideCompanionAction(request, hurtObs({ shieldRatio: 0.4, armorRatio: 1 }), freshLadderMemory(), 1_000_000);
+  assert.deepEqual(decision.action, { kind: "broadcastNeedReps", layer: "shield", shipID: 1 });
+});
