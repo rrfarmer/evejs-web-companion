@@ -2613,6 +2613,86 @@ test("Courier bounds repeated Gateway read errors and reports the final failure"
     await handle.stop();
   }
 });
+test("Courier waits out a dock that is still settling before opening the agent conversation", async () => {
+  const f = fixture(),
+    baseFetch = f.run.fetch;
+  let refusals = 0;
+  f.run.fetch = async (input: unknown, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (
+      new URL(String(input)).pathname === "/api/bridge/call" &&
+      body?.method === "DoAction" &&
+      body.args[0] === null &&
+      refusals < 2
+    ) {
+      refusals++;
+      return Response.json(
+        {
+          ok: false,
+          error: "SESSION_CHANGE_IN_PROGRESS",
+          message: "The dock transition is not ready for another command.",
+        },
+        { status: 409 },
+      );
+    }
+    return baseFetch(input, init);
+  };
+  const handle = await f.backend.start(f.run);
+  try {
+    for (let n = 0; n < 1000 && !f.reports.some((r) => ["stopped", "paused"].includes(r.status)); n++)
+      await new Promise((r) => setTimeout(r, 5));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.equal(refusals, 2);
+    assert.equal(f.reports.at(-1).readout.completedCount, 1);
+    assert.equal(f.events.filter((x) => x === "request").length, 1);
+  } finally {
+    await handle.stop();
+  }
+});
+test("a Courier paused between missions holds nothing and Recovery says so", async () => {
+  const f = fixture(),
+    baseFetch = f.run.fetch,
+    row = {
+      worldID: "synthetic-distribution",
+      owner: "tester",
+      characterID: 2,
+      botID: "bot",
+      kind: "distribution" as const,
+      status: "paused",
+      phase: "Paused",
+      pending: null,
+      firstFailure: "EveJS gateway is unreachable.",
+      resolved: false,
+      updatedAt: 1,
+    };
+  let failing = true;
+  f.run.fetch = async (input: unknown, init?: RequestInit) => {
+    const method = init?.body ? JSON.parse(String(init.body)).method : null;
+    if (failing && method === "GetMyJournalDetails")
+      return Response.json(
+        { ok: false, error: "EVE_GATEWAY_UNREACHABLE", message: "EveJS gateway is unreachable." },
+        { status: 502 },
+      );
+    return baseFetch(input, init);
+  };
+  bindCivilianScope(f.run, () => row);
+  const handle = await f.backend.start(f.run);
+  try {
+    await until(() => f.reports.some((r) => r.status === "paused"));
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(f.events, []);
+    assert.equal(f.reports.at(-1).readout.missionSettled, true);
+    assert.equal(f.reports.at(-1).readout.recoveryRequired, false);
+    failing = false;
+    const checked: any = await inspectCivilianOwner(row);
+    assert.equal(checked.missionSettled, true);
+    assert.equal(checked.journalStatus, "EMPTY");
+    assert.equal(checked.reason, "This run holds no mission and no cargo; nothing needs reconciling.");
+    assert.deepEqual(f.events, []);
+  } finally {
+    await handle.stop();
+  }
+});
 test("Courier reports lost authorization immediately without retrying the read", async () => {
   const f = fixture(),
     baseFetch = f.run.fetch;
