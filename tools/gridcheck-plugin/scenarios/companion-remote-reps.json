@@ -1,5 +1,5 @@
 {
-  "description": "A buddy-tanked pair of companions repairs each other without a human calling for it, and stops once the hurt one is whole. Both follow their boss out; one's armour is set to half, so it asks the fleet for armour reps on its own ship and the other answers with its remote repairer; then its armour is set full again, and the remote repairer is switched off.",
+  "description": "A buddy-tanked pair of companions repairs each other without a human calling for it, and stops once the hurt one is whole. Both follow their boss out; one's armour is set to half, so it asks the fleet for armour reps on its own ship and the other answers with its remote repairer. The repairer is then switched off three ways in turn: the hurt ship whole again; the repairing ship's capacitor down to 20%; and the hurt ship jumping off the grid.",
   "recipe": "companion-reps",
   "watch": { "pilot": "e2erepa" },
   "setup": [
@@ -30,12 +30,24 @@
     "undock",
     { "waitFor": "GRID", "timeout": 120, "note": "the companions followed their boss out" },
     { "wait": 15, "note": "both settle into formation, a few km from each other" },
-    { "shipHealth": { "armor": 0.5 }, "user": "e2erepa", "note": "under the 75% line where a companion asks for reps" },
-    { "wait": 20, "note": "the ask, the lock on the hurt ship, and a few cycles of its remote repairer" },
+    { "shipHealth": { "armor": 0.5 }, "user": "e2erepa", "note": "under the 75% line where a companion asks for reps; the sudden drop may send it to dock and back first" },
+    { "wait": 30, "note": "the ask, the lock on the hurt ship, and a few cycles of its remote repairer" },
     { "webShot": "repairing" },
     { "shipHealth": { "armor": 1 }, "user": "e2erepa", "note": "whole again: the remote repairer has nothing left to do" },
-    { "wait": 12 },
+    { "wait": 10 },
     { "webShot": "whole again" },
+    { "shipHealth": { "armor": 0.5 }, "user": "e2erepa", "note": "hurt again, for the capacitor check" },
+    { "wait": 30 },
+    { "shipHealth": { "armor": 0.5 }, "user": "e2erepa", "note": "kept hurt: its own repairer and the reps have been at it" },
+    { "shipCapacitor": 0.2, "user": "e2erepb", "note": "under the 35% remote-rep floor: the rest is for its own tank" },
+    { "wait": 8 },
+    { "webShot": "capacitor low" },
+    { "shipCapacitor": 1, "user": "e2erepb", "note": "full again, so the reps start again" },
+    { "shipHealth": { "armor": 0.5 }, "user": "e2erepa" },
+    { "wait": 15 },
+    { "pilotSlash": "/tr me offset=0,0,2000000000", "user": "e2erepa", "note": "the hurt ship jumps off the grid" },
+    { "wait": 10 },
+    { "webShot": "recipient gone" },
     { "webClick": { "role": "button", "name": "Stop all" } },
     { "botWait": "e2erepa", "timeout": 60 },
     { "botWait": "e2erepb", "timeout": 60 }
@@ -44,7 +56,9 @@
   "expect": [
     { "match": "BOT what=issue says~broadcastNeedReps", "note": "the hurt companion asked for reps" },
     { "match": "BOT what=issue phase~Obeying says~activate", "note": "the other answered with its remote repairer" },
-    { "match": "BOT what=issue phase~Remote says~deactivate", "note": "and switched it off once the ship was whole" },
+    { "match": "BOT what=issue phase~Remote says~deactivate why~whole", "note": "switched off once the ship was whole" },
+    { "match": "BOT what=issue phase~Remote says~deactivate why~Capacitor", "note": "switched off with its own capacitor low" },
+    { "match": "BOT what=issue phase~Remote says~deactivate why~longer", "note": "switched off once the ship left the grid" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
 }
