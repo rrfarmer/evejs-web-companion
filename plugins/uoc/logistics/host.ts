@@ -1,5 +1,6 @@
 import type { BackendRun, PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import { createPilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
+import { generalFreightBays } from "../shared/freightHolds.ts";
 import { parkWithPolicy } from "../shared/parking.ts";
 import { heldServiceScope } from "../shared/serviceScope.ts";
 import { closingToDockOrGate, createHaulerModules } from "./haulerModules.ts";
@@ -14,11 +15,13 @@ import {
   minimumFill,
   needs,
   positive,
+  type Config,
   type FreightBlock,
   type Load,
   type Office,
   type Operation,
   type Stack,
+  type Stock,
 } from "./model.ts";
 import {
   addedToBay,
@@ -27,7 +30,13 @@ import {
   proofBefore,
   type DistributionNative,
 } from "./native.ts";
-import type { DistributionStore, Pending, Phase, Trip } from "./store.ts";
+import {
+  sourceRecheckMs,
+  type DistributionStore,
+  type Pending,
+  type Phase,
+  type Trip,
+} from "./store.ts";
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const subtract = <T extends Stack>(rows: readonly T[], itemID: number, quantity: number) =>
@@ -93,6 +102,194 @@ export function createDistributionWorker(ctx: WorkerContext) {
     if (!rows) throw Error("The required hold in the assigned ship could not be read.");
     return rows;
   }
+  async function readHolds(shipID: number, keys: readonly string[]) {
+    const holds = await io.bays(shipID, keys);
+    store.observeHolds(world, characterID, { ...holds, keys, at: now() });
+    return holds;
+  }
+  function enoughFreight(config: Config, key: string, fill: number) {
+    const clock = now(), since = waitingSince.get(key) ?? clock;
+    waitingSince.set(key, since);
+    if (fill + 1e-7 >= minimumFill(config, since, clock)) return true;
+    retryAt.set(key, Math.min(clock + 10_000, since + config.waitMinutes * 60_000));
+    return false;
+  }
+
+  const collectionNeeds = (op: Operation, items: readonly Stock[]) =>
+    needs(op.config, store.availableSource(world, characterID, op, items), {}, {});
+
+  function collectionFreight(op: Operation, corp: number) {
+    const observed = store.stock(world, corp, op.config.source);
+    if (!observed?.items || (!observed.items.length && now() - observed.at >= sourceRecheckMs))
+      return;
+    const wanted = collectionNeeds(op, observed.items);
+    if (wanted.every(({ stock }) => Object.hasOwn(observed.volumes, stock.typeID)))
+      return { wanted, volumes: observed.volumes };
+  }
+
+  async function refreshRestoredSources(ops: readonly Operation[], corp: number) {
+    for (const op of ops) {
+      const { source, mode } = op.config;
+      if (
+        mode !== "COLLECTION" ||
+        lastFlight?.locationID === source.destinationID ||
+        store.peerAtSource(world, characterID, op) ||
+        store.officeBusy(world, characterID, corp, source) ||
+        store.sourcePlans(world, characterID, op).length ||
+        !store.isRunning(world, op) ||
+        !store.takeRestoredSourceRead(world, corp, source)
+      )
+        continue;
+      running(op);
+      store.plan(world, characterID, op);
+      try {
+        const items = await io.remote(source, corp);
+        const selected = collectionNeeds(op, items).map(({ stock }) => stock);
+        const volumes = await io.volumes(selected);
+        running(op);
+        store.observeStock(world, corp, source, items, now(), volumes);
+      } catch (error) {
+        if (error instanceof StoppedPickup || ctx.shutdown?.aborted) throw error;
+        // Without verified remote stock the existing scout can check the division at the dock.
+      } finally {
+        store.plan(world, characterID, null);
+      }
+    }
+  }
+
+  async function preferCollectionRoutes(ops: Operation[], shipID: number, corp: number) {
+    const routes = ops.filter((op) => op.config.mode === "COLLECTION");
+    if (routes.length < 2) return ops;
+    const freight = routes.map((op) => collectionFreight(op, corp));
+    const stock = freight.flatMap((load) => load?.wanted.map(({ stock }) => stock) ?? []);
+    if (!stock.length) return ops;
+    const keys = freightBays(stock, freight.some((load) => !load));
+    const specialized = (key: string) => !generalFreightBays.some((bay) => bay === key);
+    if (!keys.some(specialized)) return ops;
+    let holds = store.observedHolds(world, characterID, keys, now());
+    if (!holds) {
+      try {
+        holds = await readHolds(shipID, keys);
+      } catch {
+        return ops.filter((op) => op.config.mode !== "COLLECTION" || !collectionFreight(op, corp));
+      }
+    }
+    const preferred = holds.volumes.some((bay) => specialized(bay.key)) ? 2 : 1;
+    // Stock and peer reservations can change while reading the carrier's holds.
+    const primary = new Set<string>(), unchecked = new Set<string>();
+    for (const op of routes) {
+      const load = collectionFreight(op, corp);
+      if (
+        !load ||
+        freightBays(load.wanted.map(({ stock }) => stock)).some((key) => !keys.includes(key))
+      ) {
+        unchecked.add(op.id);
+        continue;
+      }
+      if (loadFor(load.wanted, holds.volumes, load.volumes, holds.unreadable).preference === preferred)
+        primary.add(op.id);
+    }
+    // A scout can check an unknown source before a carrier accepts secondary freight.
+    const selected = primary.size ? primary : unchecked;
+    return selected.size
+      ? ops.filter((op) => op.config.mode !== "COLLECTION" || selected.has(op.id))
+      : ops;
+  }
+
+  async function planCollection(op: Operation, shipID: number, corp: number) {
+    const { source } = op.config;
+    const key = op.execution!.id;
+    const planned = store.sourcePlans(world, characterID, op);
+    if (planned.some((plan) => !plan.lines)) return false;
+    const observed = store.stock(world, corp, source);
+    const atSource = lastFlight?.locationID === source.destinationID;
+    const recheck = atSource && waitingSince.has(key) ? 10_000 : sourceRecheckMs;
+    const stale = !observed || now() - observed.at >= recheck;
+    let reserved = false;
+    const reserve = (lines?: readonly Load[]) => {
+      running(op);
+      store.plan(world, characterID, op, lines);
+      reserved = true;
+      return true;
+    };
+    const canCheckSource = () =>
+      !store.sourcePlans(world, characterID, op).length &&
+      !store.officeBusy(world, characterID, corp, source);
+    const scout = () =>
+      canCheckSource() &&
+      (atSource || !store.peerAtSource(world, characterID, op)) &&
+      reserve();
+    if (!observed?.items || (stale && atSource && canCheckSource())) return scout();
+
+    const initial = collectionNeeds(op, observed.items);
+    if (!initial.length) {
+      if (!observed.items.length) waitingSince.delete(key);
+      return stale && scout();
+    }
+    if (initial.some(({ stock }) => !Object.hasOwn(observed.volumes, stock.typeID)))
+      return scout();
+    const keys = freightBays(initial.map(({ stock }) => stock));
+    try {
+      if (!store.observedHolds(world, characterID, keys, now())) {
+        // Reserve this planning pass before the effective-bay read. Other pilots can use another route.
+        running(op);
+        store.plan(world, characterID, op);
+        await readHolds(shipID, keys);
+      }
+      running(op);
+      const fresh = store.stock(world, corp, source);
+      if (!fresh?.items) return false;
+      const clock = now(), needsRefresh = clock - fresh.at >= recheck;
+      const wanted = collectionNeeds(op, fresh.items);
+      if (!wanted.length) return false;
+      if (wanted.some(({ stock }) => !Object.hasOwn(fresh.volumes, stock.typeID))) return scout();
+      const required = freightBays(wanted.map(({ stock }) => stock));
+      const holds = store.observedHolds(world, characterID, required, clock);
+      if (!holds) return false;
+      const peers = op.config.allItems ? store.peerSpecializedBays(world, characterID, op) : [];
+      const { lines, fill, blocked } = loadFor(
+        wanted,
+        holds.volumes,
+        fresh.volumes,
+        holds.unreadable,
+        peers,
+      );
+      if (!lines.length) {
+        if (op.config.allItems && blocked.length) {
+          const unshipped = store.reviewSource(world, characterID, op, fresh.items, blocked, holds.volumes);
+          if (unshipped.length) {
+            operationID = op.id;
+            show("Attention", unshipped[0]!.reason);
+          }
+        }
+        return needsRefresh && scout();
+      }
+      const shippable = wanted.filter(
+        ({ stock }) =>
+          !(stock.categoryID === 6 && stock.singleton) && freightVolume(stock, fresh.volumes) != null,
+      );
+      const units = shippable.reduce((sum, row) => sum + row.available, 0);
+      if (
+        lines.reduce((sum, line) => sum + line.quantity, 0) < units &&
+        store.peerHolds(world, characterID, op, required, clock).some((peer) => {
+          const load = loadFor(shippable, peer.volumes, fresh.volumes, peer.unreadable);
+          return (
+            load.lines.reduce((sum, line) => sum + line.quantity, 0) === units &&
+            load.fill + 1e-7 >= minimumFill(op.config, waitingSince.get(key) ?? clock, clock)
+          );
+        })
+      )
+        return false;
+      if (!enoughFreight(op.config, key, fill)) return needsRefresh && scout();
+      // Limit overlapping trips by the last verified quantities. Pickup reads the actual stock at the dock.
+      return reserve(lines);
+    } catch (error) {
+      retryAt.set(key, now() + sourceRecheckMs);
+      throw error;
+    } finally {
+      if (!reserved) store.plan(world, characterID, null);
+    }
+  }
 
   async function observeDestination(op: Operation, shipID: number, corp: number) {
     const office = op.config.destination;
@@ -120,25 +317,25 @@ export function createDistributionWorker(ctx: WorkerContext) {
     );
   }
 
+  async function readConfirmedPickup(shipID: number, { line, proof }: Pending, quantity: number) {
+    const cargo = bayRows(await io.bays(shipID, [line.bay]), line.bay);
+    const observed = addedToBay(proof, cargo, line, quantity);
+    if (!observed)
+      throw Error("Pickup succeeded, but the new stack in the ship's hold could not be identified.");
+    return { cargo, observed };
+  }
+
   async function reconcile(op: Operation, shipID: number, corp: number, pending: Pending) {
     const pickup = pending.leg === "pickup",
       office = pickup ? op.config.source : op.config.destination;
     const [stock, holds] = await Promise.all([
       io.local(office, corp, shipID, false),
-      io.bays(shipID, [pending.line.bay]),
+      readHolds(shipID, [pending.line.bay]),
     ]);
     const cargo = bayRows(holds, pending.line.bay);
-    const qty =
-      pending.proof.sourceStack -
-      ((pickup ? stock : cargo).find((row) => row.itemID === pending.line.itemID)?.quantity ?? 0);
-    const owned = pickup
-      ? addedToBay(pending.proof, cargo, pending.line, pending.quantity ?? qty)
-      : null;
-    const observed = !pickup
-      ? observedDelivery(pending, cargo, stock)
-      : pending.quantity
-        ? owned
-        : observedTransfer(pending.proof, stock, cargo, pending.line);
+    const observed = pickup
+      ? observedTransfer(pending.proof, stock, cargo, pending.line)
+      : observedDelivery(pending, cargo, stock);
     if (!observed)
       throw Error(
         "The " +
@@ -157,7 +354,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
     if (config.mode === "SUPPLY") {
       if (!(await observeDestination(op, shipID, corp))) {
         show("Idle", "Waiting to read the destination division.");
-        return;
+        return true;
       }
       const target = store.stock(world, corp, config.destination)!.quantities,
         reserved = store.coverage(world, op);
@@ -167,16 +364,19 @@ export function createDistributionWorker(ctx: WorkerContext) {
         )
       ) {
         show("Idle", "Destination stock is at target or already on its way.");
-        return;
+        return true;
       }
     }
 
-    show("To source", "Travelling to " + dockName(office) + ".");
-    await travel(office, shipID, () => running(op));
+    if (config.mode !== "COLLECTION" || lastFlight?.locationID !== office.destinationID) {
+      show("To source", "Travelling to " + dockName(office) + ".");
+      await travel(office, shipID, () => running(op));
+    }
     const loaded = await inDivision(corp, office, async () => {
       running(op);
       show("Loading", "Checking available freight and hold space.");
       let stock = await io.local(office, corp, shipID, true);
+      store.observeCarrier(world, characterID, shipID, office.destinationID);
       store.observeStock(world, corp, office, stock, now());
       const selected = config.allItems
         ? stock
@@ -186,11 +386,11 @@ export function createDistributionWorker(ctx: WorkerContext) {
         config.allItems ||
         config.items.some((item) => !selected.some((row) => row.typeID === item.typeID));
       const [holds, volumes] = await Promise.all([
-        io.bays(shipID, freightBays(selected, otherResources)),
+        readHolds(shipID, freightBays(selected, otherResources)),
         io.volumes(selected),
       ]);
       running(op);
-      const excluded = store.unresolvedSourceItems(world, op);
+      store.observeStock(world, corp, office, stock, now(), volumes);
       const arrived = store.operation(world, op.id)?.execution?.delivered ?? {};
       const destination =
         config.mode === "SUPPLY"
@@ -206,7 +406,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
             : [];
         }),
       );
-      const reserved = store.coverage(world, op);
+      const reserved = store.coverage(world, op, characterID);
       const onboard = needs(config, resources, destination, reserved, false).map(
         ({ stock, available }) => ({
           itemID: stock.itemID,
@@ -220,7 +420,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
       for (const row of onboard) reserved[row.typeID] = (reserved[row.typeID] ?? 0) + row.quantity;
       const wanted = needs(
         config,
-        selected.filter((row) => !excluded.has(row.itemID)),
+        store.availableSource(world, characterID, op, selected),
         destination,
         reserved,
       );
@@ -232,6 +432,20 @@ export function createDistributionWorker(ctx: WorkerContext) {
           : "Waiting for selected stock at the source.";
         show("Idle", selected.length ? "No freight is due for pickup." : detail);
         return false;
+      }
+      if (
+        config.mode === "COLLECTION" &&
+        !onboard.length &&
+        !store.pickupPlan(world, characterID)?.lines
+      ) {
+        const routes = store.running(world).filter((op) => op.config.corporationID === corp);
+        const preferred = await preferCollectionRoutes(routes, shipID, corp);
+        running(op);
+        if (!preferred.some((candidate) => candidate.id === op.id)) {
+          operationID = null;
+          show("Idle", "Checking other Collection sources for suitable freight.");
+          return false;
+        }
       }
       const alternatives = config.allItems ? store.peerSpecializedBays(world, characterID, op) : [];
       const { lines, fill, blocked } = loadFor(
@@ -254,11 +468,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
         else show("Idle", "No freight fits this hauler's available holds right now.");
         return false;
       }
-      const clock = now(),
-        since = waitingSince.get(key) ?? clock;
-      waitingSince.set(key, since);
-      if (fill + 1e-7 < minimumFill(config, since, clock)) {
-        retryAt.set(key, Math.min(clock + 10_000, since + config.waitMinutes * 60_000));
+      if (!enoughFreight(config, key, fill)) {
         show("Idle", "Waiting for a fuller load or the configured departure time.");
         return false;
       }
@@ -266,13 +476,13 @@ export function createDistributionWorker(ctx: WorkerContext) {
       if (onboard.length) store.recordAboard(world, characterID, shipID, op, onboard);
       if (config.allItems)
         store.reviewSource(world, characterID, op, stock, blocked, holds.volumes);
-      store.plan(world, characterID, op.id, lines);
+      store.plan(world, characterID, op, lines);
       const refusedBays = new Map<number, Set<string>>();
       try {
         for (const [index, line] of lines.entries()) {
           running(op);
           if (refusedBays.get(line.itemID)?.has(line.bay)) {
-            store.plan(world, characterID, op.id, lines.slice(index + 1));
+            store.plan(world, characterID, op, lines.slice(index + 1));
             continue;
           }
           const source = stock.find(
@@ -285,7 +495,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
             proof: proofBefore(source, stock, bayRows(holds, line.bay)),
           };
           if (!store.begin(world, characterID, shipID, op, pending)) throw new StoppedPickup();
-          store.plan(world, characterID, op.id, lines.slice(index + 1));
+          store.plan(world, characterID, op, lines.slice(index + 1));
           const result = await io.move({
             leg: "pickup",
             office,
@@ -296,6 +506,18 @@ export function createDistributionWorker(ctx: WorkerContext) {
           });
           if (result.kind === "refused") {
             store.settle(world, characterID, null);
+            if (result.sourceChanged) {
+              // This refusal is returned before Add. Publish the actual remainder
+              // before another carrier claims this source, and deliver any cargo already aboard.
+              store.plan(world, characterID, op);
+              const remaining = await io.local(office, corp, shipID, false);
+              store.observeStock(world, corp, office, remaining, now());
+              if (!store.trip(world, characterID)?.cargo.length) {
+                operationID = null;
+                show("Idle", "Source stock changed. Ready to plan a new pickup.");
+              }
+              return false;
+            }
             if (config.allItems && result.unchanged) {
               const refused = refusedBays.get(line.itemID) ?? new Set<string>();
               refused.add(line.bay);
@@ -316,7 +538,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
               lines.push(
                 ...loadFor([{ stock: source, available: line.quantity }], spare, volumes).lines,
               );
-              store.plan(world, characterID, op.id, lines.slice(index + 1));
+              store.plan(world, characterID, op, lines.slice(index + 1));
               continue;
             }
             // Deliver any freight we already loaded on this trip.
@@ -326,12 +548,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
           let quantity: number;
           if (result.kind === "confirmed") {
             store.confirmPickup(world, characterID, result.quantity);
-            const cargo = bayRows(await io.bays(shipID, [line.bay]), line.bay);
-            const observed = addedToBay(pending.proof, cargo, line, result.quantity);
-            if (!observed)
-              throw Error(
-                "Pickup succeeded, but the new stack in the ship's hold could not be identified.",
-              );
+            const { cargo, observed } = await readConfirmedPickup(shipID, pending, result.quantity);
             store.settle(world, characterID, observed);
             holds.rows[line.bay] = cargo;
             stock = subtract(stock, source.itemID, observed.quantity);
@@ -349,7 +566,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
           if (quantity !== line.quantity) break;
         }
       } finally {
-        store.plan(world, characterID, op.id, []);
+        store.plan(world, characterID, null);
       }
       if (config.allItems) {
         for (const row of stock) {
@@ -396,6 +613,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
       return true;
     });
     if (loaded === undefined) show("Idle", "Another hauler is using the source division.");
+    return loaded !== undefined;
   }
 
   async function deliver(op: Operation, trip: Trip, corp: number) {
@@ -407,8 +625,9 @@ export function createDistributionWorker(ctx: WorkerContext) {
       show("Unloading", "Checking the destination division.");
       const [target, holds] = await Promise.all([
         io.local(office, corp, shipID, false),
-        io.bays(shipID, [...new Set(trip.cargo.map((row) => row.bay))]),
+        readHolds(shipID, [...new Set(trip.cargo.map((row) => row.bay))]),
       ]);
+      store.observeCarrier(world, characterID, shipID, office.destinationID);
       const received = counts(target);
       store.observeStock(world, corp, office, target, now());
       let refusedFreight = false;
@@ -444,6 +663,9 @@ export function createDistributionWorker(ctx: WorkerContext) {
         if (result.kind === "confirmed" && (!line.singleton || result.keptID)) {
           store.settle(world, characterID, { itemID: line.itemID, quantity: result.quantity });
           holds.rows[line.bay] = subtract(cargo, source.itemID, result.quantity);
+          const bay = holds.volumes.find((bay) => bay.key === line.bay);
+          if (bay && line.unitVolumeM3 !== undefined)
+            bay.used = Math.max(0, bay.used - result.quantity * line.unitVolumeM3);
           received[line.typeID] = (received[line.typeID] ?? 0) + result.quantity;
           if (result.quantity !== line.quantity) break;
         } else {
@@ -473,6 +695,7 @@ export function createDistributionWorker(ctx: WorkerContext) {
       if (saved || ops.length || !lastFlight || now() >= flightAt) {
         lastFlight = await io.flight();
         flightAt = now() + 15_000;
+        store.observeCarrier(world, characterID, lastFlight.shipID, lastFlight.locationID ?? null);
       }
       const { shipID, corporationID } = lastFlight;
       const eligible = ops.filter((op) => op.config.corporationID === corporationID);
@@ -480,15 +703,39 @@ export function createDistributionWorker(ctx: WorkerContext) {
       for (const key of retryAt.keys()) if (!keys.has(key)) retryAt.delete(key);
       for (const key of waitingSince.keys()) if (!keys.has(key)) waitingSince.delete(key);
       const start = eligible.findIndex((op) => op.id === lastOperation) + 1;
-      const candidate = [...eligible.slice(start), ...eligible.slice(0, start)].find(
-        (op) => now() >= (retryAt.get(op.execution!.id) ?? 0),
-      );
-      const op = saved ? store.operation(world, saved.operationID) : candidate;
+      let op = saved ? store.operation(world, saved.operationID) : undefined;
+      if (!saved) {
+        const planned = store.pickupPlan(world, characterID);
+        if (planned) {
+          op = eligible.find(
+            (candidate) =>
+              candidate.id === planned.operationID && candidate.execution?.id === planned.executionID,
+          );
+          if (!op) store.plan(world, characterID, null);
+        }
+        if (!op) {
+          const order = [...eligible.slice(start), ...eligible.slice(0, start)];
+          if (order.some((candidate) => candidate.config.mode === "COLLECTION"))
+            await refreshRestoredSources(order, corporationID);
+          for (const candidate of await preferCollectionRoutes(order, shipID, corporationID)) {
+            if (now() < (retryAt.get(candidate.execution!.id) ?? 0)) continue;
+            if (
+              candidate.config.mode === "COLLECTION" &&
+              !(await planCollection(candidate, shipID, corporationID))
+            )
+              continue;
+            op = candidate;
+            break;
+          }
+        }
+      }
       if (!op) {
         if (saved) throw Error("The operation for the freight on board is unavailable.");
-        if (!eligible.length || (!attention && !operationID)) {
+        if (!attention || !eligible.some((candidate) => candidate.id === operationID)) {
           operationID = null;
-          show("Idle");
+          show("Idle", waitingSince.size
+            ? "Waiting for a fuller load or the configured departure time."
+            : eligible.length ? "Waiting for available freight." : null);
         }
         return;
       }
@@ -499,26 +746,36 @@ export function createDistributionWorker(ctx: WorkerContext) {
         );
 
       if (saved?.pending) {
-        const pending = saved.pending,
-          office = pending.leg === "pickup" ? op.config.source : op.config.destination;
-        if (lastFlight.locationID !== office.destinationID)
-          throw Error("The previous transfer can only be checked at " + dockName(office) + ".");
-        if (
-          !(await inDivision(corporationID, office, () =>
-            reconcile(op, shipID, corporationID, pending),
-          ))
-        )
-          return;
+        const pending = saved.pending;
+        if (pending.leg === "pickup" && pending.quantity !== undefined) {
+          const { observed } = await readConfirmedPickup(shipID, pending, pending.quantity);
+          // A later source observation may already reflect this pickup.
+          store.settle(world, characterID, observed, { invalidateStock: true });
+        } else {
+          const office = pending.leg === "pickup" ? op.config.source : op.config.destination;
+          if (lastFlight.locationID !== office.destinationID)
+            throw Error("The previous transfer can only be checked at " + dockName(office) + ".");
+          if (
+            !(await inDivision(corporationID, office, () =>
+              reconcile(op, shipID, corporationID, pending),
+            ))
+          )
+            return;
+        }
       } else if (!saved) {
         lastOperation = op.id;
+        let keepPlan = false;
         try {
-          await pickup(op, shipID, corporationID).catch((error) => {
-            if (!(error instanceof StoppedPickup)) throw error;
-          });
+          const checked = await pickup(op, shipID, corporationID);
+          // Keep the reservation while another hauler is loading at the source.
+          keepPlan = !checked && op.config.mode === "COLLECTION";
+        } catch (error) {
+          if (!(error instanceof StoppedPickup)) throw error;
         } finally {
+          if (!keepPlan) store.plan(world, characterID, null);
           const key = op.execution!.id;
-          if (!store.trip(world, characterID) && (retryAt.get(key) ?? 0) <= now())
-            retryAt.set(key, now() + 20_000);
+          if (!keepPlan && !store.trip(world, characterID) && (retryAt.get(key) ?? 0) <= now())
+            retryAt.set(key, now() + sourceRecheckMs);
         }
       }
       const loaded = store.trip(world, characterID);
@@ -528,7 +785,8 @@ export function createDistributionWorker(ctx: WorkerContext) {
         show("Idle");
       }
     } catch (error) {
-      if (ctx.shutdown?.aborted) return;
+      store.plan(world, characterID, null);
+      if (ctx.shutdown?.aborted || error instanceof StoppedPickup) return;
       const detail = reason(error);
       store.reportIssue(world, characterID, detail);
       if (store.trip(world, characterID)) retryTripAt = now() + 15_000;

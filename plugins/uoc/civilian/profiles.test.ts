@@ -36,6 +36,23 @@ test("saved profiles survive reopening, edit one pilot in place and leave missio
  assert.equal(documents.get("runs"),history);
 });
 
+test("a Delivery profile keeps its storyline offer choice and passes it to the run", async () => {
+ const documents = new Map<string,unknown>();
+ const routes = createCivilianProfileRoutes(world => ({
+  doc:{read:()=>structuredClone(documents.get(world)??null),write:value=>documents.set(world,structuredClone(value))},
+  close(){},
+ }));
+ const request = (body:unknown) => ({account:{accountID:1,username:"operator"},path:"",method:"POST",params:{},query:{},worldID:"a",body});
+ const saved = await routes["POST /civilian/profiles"]!(request({...profile,storylineOffers:"reject"}));
+ assert.equal((saved.body as any).profiles[0].storylineOffers,"reject");
+ assert.equal((civilianSetup((saved.body as any).profiles[0]) as any).storylineOffers,"reject");
+ assert.equal((civilianSetup(profile) as any).storylineOffers,undefined);
+ const mining = await routes["POST /civilian/profiles"]!(request({...profile,mode:"mining",storylineOffers:"ignore"}));
+ assert.equal((mining.body as any).profiles[0].storylineOffers,undefined);
+ const refused = await routes["POST /civilian/profiles"]!(request({...profile,storylineOffers:"accept"}));
+ assert.equal(refused.status,409);
+});
+
 test("profile validation rejects unsupported mission settings before writing", async () => {
  let writes = 0;
  const routes = createCivilianProfileRoutes(()=>({doc:{read:()=>null,write:()=>{writes++;}},close(){}}));

@@ -926,6 +926,22 @@ export function createNativeHauler(
         throw Error("Freight is not verified raw ore or ice for the claimed target.");
     }
   };
+  function relocatedSourceProof(manifest: Manifest, held: readonly NativeInventoryRow[]) {
+    const byID = new Map(held.map((row) => [row.itemID, row]));
+    const items = [];
+    for (const { itemID } of manifest.items) {
+      const row = byID.get(itemID);
+      if (!row) return null;
+      const { typeID, quantity, ownerID, locationID, flagID } = row;
+      items.push({ itemID, typeID, quantity, ownerID, locationID, flagID });
+    }
+    const proof: RelocatedSourceProof = {
+      kind: "relocated-manifest-items",
+      items,
+      observedAt: Date.now(),
+    };
+    return provesHaulSource(manifest, run.characterID, shipID, proof, proof.observedAt) ? proof : null;
+  }
   async function recovery(
     manifest: Manifest,
     generation: number,
@@ -958,7 +974,6 @@ export function createNativeHauler(
     if (pending && pending.kind !== "pickup")
       throw Error("Unresolved freight mutation; no replay.");
     await verifyRaw(manifest);
-    const rawFacts = await facts(manifest.items.map((i) => i.typeID));
     const events = j.snapshot().events,
       pickups = events.filter((e) => e.kind === "pickup"),
       deliveries = events.filter((e) => e.kind === "delivery");
@@ -1016,33 +1031,8 @@ export function createNativeHauler(
       }
     }
     if (!relocatedBefore && !deliveries.length) {
-      const initial = await cargo(),
-        byId = new Map(initial.map((x) => [x.itemID, x]));
-      const items = manifest.items.map((item) => {
-        const row = byId.get(item.itemID);
-        if (
-          !row ||
-          row.ownerID !== run.characterID ||
-          row.locationID !== shipID ||
-          row.typeID !== item.typeID ||
-          row.quantity !== item.quantity ||
-          !acceptsMinedFreight(row.flagID, rawFacts[item.typeID]?.resourceFamily)
-        )
-          throw Error("Exact full manifest items are not proven in the hauler hold.");
-        return {
-          itemID: row.itemID,
-          typeID: row.typeID,
-          quantity: row.quantity,
-          ownerID: row.ownerID,
-          locationID: row.locationID,
-          flagID: row.flagID,
-        };
-      });
-      const proof: RelocatedSourceProof = {
-        kind: "relocated-manifest-items",
-        items,
-        observedAt: Date.now(),
-      };
+      const proof = relocatedSourceProof(manifest, await cargo());
+      if (!proof) throw Error("Exact full manifest items are not proven in the hauler hold.");
       if (pending) j.reconcilePickup(proof);
       else j.recordRelocation(proof);
     }
@@ -1059,14 +1049,10 @@ export function createNativeHauler(
         !provesHaulSource(manifest, run.characterID, shipID, sourceProof, Date.now()))
     )
       throw Error("Only part of the manifest has been delivered. Its original trip remains open.");
-    const remaining =
-      relocated?.items.filter(
-        (item) => !deliveryBatches.some((b) => b.item.itemID === item.itemID),
-      ) ?? [];
-    if (remaining.length) {
+    if (relocated && progress.aboard.length) {
       const tripID = await destination(destinationID, lastTripID),
         io = await depositIO(manifest.category, destinationID);
-      for (const item of remaining)
+      for (const item of progress.aboard)
         deliveryBatches.push({ ...(await io.deposit(item, taggedDeposit(j, tripID))), tripID });
     }
     const first = deliveryBatches[0],
@@ -1509,13 +1495,31 @@ export function createNativeHauler(
     j: Journal,
     destinationID: number,
     batchPeers?: () => readonly Journal[],
+    held?: readonly NativeInventoryRow[],
   ) {
-    const pending = j.snapshot().pending;
+    const { pending, events } = j.snapshot();
     if (!pending) return null;
     const progress = tripProgress(manifest, j);
     if (pending.kind === "pickup") {
       const before = pending.before as PickupBefore;
       checkSource(manifest, before.sourceBefore, progress.remaining);
+      // The original whole stacks in this hold prove pickup even after leaving the grid.
+      if (
+        pending.acknowledged &&
+        !events.length &&
+        before.scene &&
+        before.containerID === manifest.containerID &&
+        before.shipID === shipID &&
+        !pickupRemainder(before.sourceBefore, before).length &&
+        !before.shipBefore.some((row) => manifest.items.some((item) => item.itemID === row.itemID))
+      ) {
+        const proof = relocatedSourceProof(manifest, held ?? await readAfterTimeout(cargo));
+        if (proof) {
+          guard();
+          j.reconcilePickup(proof);
+          return pending.kind;
+        }
+      }
       const batch = await observePickup(manifest, before, pending.acknowledged);
       guard();
       j.reconcile("pickup", { batch, shipAfter: batch.shipAfter });
@@ -1883,7 +1887,7 @@ export function createNativeHauler(
         claimGeneration: work.generation,
         shipID,
         destinationID,
-        sourceProof: { kind: "native-batches", batches: p.sourceBatches },
+        sourceProof: p.relocated ?? { kind: "native-batches", batches: p.sourceBatches },
         deliveryBatches: p.deliveryBatches,
         destinationBefore: first.destinationBefore,
         destinationAfter: last.destinationAfter,
@@ -1930,14 +1934,21 @@ export function createNativeHauler(
       if (pending?.kind === "delivery")
         for (const itemID of (pending.before as DepositBefore).requestedIDs ?? [])
           interruptedStackIDs.add(itemID);
-      const reconciled = await reconcileTransfer(m, j, destinationID, () => jobs.map((job) => job.j));
-      const progress = open(job);
+      const reconciled = await reconcileTransfer(
+        m,
+        j,
+        destinationID,
+        () => jobs.map((job) => job.j),
+        cargoChanged ? undefined : (initial ?? undefined),
+      );
+      const progress = open(job),
+        pickupVerified = !!progress.relocated || progress.sourceBatches.length > 0;
       if (progress.lastTripID && !progress.aboard.length) settledVisit = progress.lastTripID;
-      if (!job.sourceClosed && !progress.remaining.length && progress.sourceBatches.length) {
+      if (!job.sourceClosed && !progress.remaining.length && pickupVerified) {
         closeSource(job);
         await releasePickup(m);
       } else if (reconciled === "pickup") await releasePickup(m);
-      if (job.sourceClosed && !progress.sourceBatches.length)
+      if (job.sourceClosed && !pickupVerified)
         throw Error("Closed pickup has no verified transfer in its original journal.");
     }
     freightCurrent();

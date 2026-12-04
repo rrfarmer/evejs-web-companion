@@ -1,0 +1,12 @@
+{
+  "description": "One courier pilot with every skill in a Badger, docked at station 60000259 in system 30001401, where level 1 Distribution agent 3008417 (Caldari State) sits; a level 1 Caldari storyline agent is in the same system. e2ecourobs holds the server session and flies nothing.",
+  "steps": [
+    "fresh",
+    { "login": { "user": "e2ecourobs", "name": "Courier Observer" } },
+    { "slash": "/tr me 60000259" },
+    { "login": { "user": "e2ecourier", "name": "Courier Pilot" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60000259" },
+    { "loadout": { "ship": "Badger", "modules": [] } }
+  ]
+}

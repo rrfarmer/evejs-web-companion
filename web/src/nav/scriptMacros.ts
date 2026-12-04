@@ -5405,7 +5405,14 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
 
   // 3. In space and going home: to unload, or because there is no site left.
   const freeM3 = holdsFreeM3(obs.holds ?? null);
-  const site = num(mem, "site");
+  // On its way to a site, the site in hand counts only while its bookmark is still in the folder: one deleted, expired
+  // or filed by another pilot meanwhile leaves the salvager with no site, and an empty folder then sends it home.
+  // Once it works the grid, the grid says when the site is finished, not the folder: a bookmark gone from under it
+  // (seen live 2026-12-03: another salvager deleted it on finishing its own wrecks) leaves the cans that salvaging
+  // made, so the work goes on and only the filing is skipped.
+  const held = num(mem, "site");
+  const onGrid = mem["stage"] === "site" || mem["stage"] === "drones";
+  const site = held !== null && (onGrid || sites.some((bm) => bm.bookmarkID === held)) ? held : null;
   if (returning || (site === null && sites.length === 0)) {
     const recall = recallBeforeLeaving(obs, mem, SALVAGER_PHASE, null);
     if (recall !== null) return recall;
@@ -5420,8 +5427,9 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
   // the salvager off a site it is working), else the OLDEST bookmark in the folder. Oldest by the bookmark's own
   // age where the server says it, by its number (made in order) where it does not.
   const here = obs.flightStatus?.solarSystemID ?? null;
+  // Undefined only on grid, when the site's bookmark has gone from the folder meanwhile.
   let target = site === null ? undefined : sites.find((bm) => bm.bookmarkID === site);
-  if (target === undefined) {
+  if (site === null) {
     const age = (bm: { readonly ageMs?: number | null }) => bm.ageMs ?? null;
     const ordered = [...sites].sort((a, b) => {
       const ageA = age(a);
@@ -5433,9 +5441,10 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
     mem = { ...mem, site: target.bookmarkID, stage: "travel", warp: null, work: null, salvage: null };
   }
   const stage = (mem["stage"] as string | undefined) ?? "travel";
-  const spot: Arg = { kind: "bookmark", bookmarkID: target.bookmarkID, name: null };
+  const spot: Arg | null = target === undefined ? null : { kind: "bookmark", bookmarkID: target.bookmarkID, name: null };
 
-  if (stage === "travel") {
+  // Off grid (travel, warp) the site always has its bookmark: see `site` above.
+  if (stage === "travel" && target !== undefined) {
     if (target.solarSystemID !== null && here !== target.solarSystemID) {
       const recall = recallBeforeLeaving(obs, mem, SALVAGER_PHASE, null);
       if (recall !== null) return recall;
@@ -5444,7 +5453,7 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
     }
     mem = { ...mem, stage: "warp", warp: null };
   }
-  if (mem["stage"] === "warp" && !flag(sub("warp"), "issued")) {
+  if (mem["stage"] === "warp" && target !== undefined && !flag(sub("warp"), "issued")) {
     // Already at the site, as after a restart on it (seen live 2026-10-16: the warp refused as too close, over and
     // over): straight to work, as a pilot would not warp to where they sit.
     const ship = obs.snapshot?.ship?.position ?? null;
@@ -5454,7 +5463,7 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
       mem = { ...mem, stage: "site", warp: null, work: null };
     }
   }
-  if (mem["stage"] === "warp") {
+  if (mem["stage"] === "warp" && target !== undefined && spot !== null) {
     if (!flag(sub("warp"), "issued") && !isOpen(target)) {
       return tick(WAIT, "At the site's system; the bookmark opens to this pilot in a moment (the server holds a new shared bookmark for two minutes).",
         "Waiting for the bookmark", ACTING, false, mem);
@@ -5488,7 +5497,11 @@ const salvageBookmarkedSites: MacroDecider = (step, obs, mem, board) => {
     if (salvage.outcome.kind !== "done") return through(salvage, "salvage");
     mem = { ...mem, stage: "file", salvage: null };
   }
-  // 5. The site is finished: file its bookmark.
+  // 5. The site is finished: file its bookmark, unless it has gone from the folder while the grid was worked.
+  if (target === undefined) {
+    return tick(WAIT, "The site is finished; its bookmark had already gone from the folder, so there is nothing to file.", SALVAGER_PHASE, ACTING, false,
+      { ...mem, site: null, stage: null, warp: null, work: null, salvage: null });
+  }
   return tick({ kind: "moveBookmarks", fromFolderID: fromID, toFolderID: doneID, bookmarkIDs: [target.bookmarkID] }, "The site is finished; filing its bookmark.", SALVAGER_PHASE, ACTING, false,
     { ...mem, filing: target.bookmarkID, fileWaits: 0, fileTries: 1 });
 };

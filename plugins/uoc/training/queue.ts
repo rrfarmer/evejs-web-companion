@@ -28,13 +28,40 @@ export function queueIdentity(queue: TrainingQueue): ClearQueue["clearQueue"] {
   return { active: queue.active, entries: queue.entries.map((e) => [e.typeID, e.toLevel]) };
 }
 
+type TrainingState = Pick<TrainingSheet, "skills" | "queue">;
+
+const learnedLevels = (sheet: TrainingState) => new Map(sheet.skills.map((s) => [s.typeID, s.level]));
+
+function levelsStillNeeded<T extends QueueItem>(entries: readonly T[], learned: ReadonlyMap<number, number>) {
+  return entries.filter((entry) => entry.toLevel > (learned.get(entry.typeID) ?? 0));
+}
+
 /** A completed level can appear briefly in both the skill sheet and the native queue. */
-export function pendingTrainingQueue(sheet: Pick<TrainingSheet, "skills" | "queue">): TrainingQueue {
-  const learned = new Map(sheet.skills.map((skill) => [skill.typeID, skill.level]));
-  const entries = sheet.queue.entries.filter((entry) => entry.toLevel > (learned.get(entry.typeID) ?? 0));
+export function pendingTrainingQueue(sheet: TrainingState): TrainingQueue {
+  const entries = levelsStillNeeded(sheet.queue.entries, learnedLevels(sheet));
   return entries.length === sheet.queue.entries.length
     ? sheet.queue
     : { ...sheet.queue, entries, active: sheet.queue.active && entries.length > 0 };
+}
+
+/** Use the same current skill levels for both queues and compare the remaining order. */
+export function trainingQueueMatches(expected: readonly QueueItem[], sheet: TrainingState, active?: boolean) {
+  const remaining = levelsStillNeeded(expected, learnedLevels(sheet));
+  const actual = pendingTrainingQueue(sheet);
+  return (active === undefined || actual.active === (active && remaining.length > 0)) &&
+    remaining.length === actual.entries.length && remaining.every(({ typeID, toLevel }, i) =>
+      actual.entries[i]?.typeID === typeID && actual.entries[i]?.toLevel === toLevel);
+}
+
+export function trainingQueueUnchanged(before: TrainingState, after: TrainingState) {
+  const expected = pendingTrainingQueue(before).entries;
+  const learned = learnedLevels(before);
+  return trainingQueueMatches(expected, after) && before.skills.length === after.skills.length &&
+    after.skills.every(({ typeID, level }) => {
+      const previous = learned.get(typeID);
+      return previous === level || (previous !== undefined && level > previous &&
+        expected.some((entry) => entry.typeID === typeID && entry.toLevel === level));
+    });
 }
 
 export function trainingQueueAdditions(
@@ -115,6 +142,36 @@ export function skillReviewKey(
   ]);
 }
 
+/** A held Review can advance only through levels that were already in its queue. */
+export function matchesSkillReview(reviewed: string, ...args: Parameters<typeof skillReviewKey>) {
+  const current = skillReviewKey(...args);
+  if (reviewed === current) return true;
+  const [, , sheet] = args;
+  try {
+    const saved = JSON.parse(reviewed);
+    if (!Array.isArray(saved) || !Array.isArray(saved[1])) return false;
+    const queue = saved[2] as ClearQueue["clearQueue"];
+    if (typeof queue?.active !== "boolean" || !Array.isArray(queue.entries) || !queue.entries.every(entry))
+      return false;
+    const learned = learnedLevels(sheet);
+    const remaining = queue.entries.filter(([typeID, level]) => level > (learned.get(typeID) ?? 0));
+    const requirements = saved[1].map(([typeID, target, previous]) => {
+      const level = learned.get(typeID);
+      const advanced = Number.isInteger(previous) && level !== undefined && level > previous &&
+        queue.entries.some(([queuedType, queuedLevel]) => queuedType === typeID && queuedLevel === level);
+      return [typeID, target, advanced ? level : previous];
+    });
+    const actual = JSON.parse(current);
+    // Single-action reviews may include rows already completed in the current skill sheet.
+    actual[2] = queueIdentity(pendingTrainingQueue(sheet));
+    saved[1] = requirements;
+    saved[2] = { active: queue.active && remaining.length > 0, entries: remaining };
+    return JSON.stringify(saved) === JSON.stringify(actual);
+  } catch {
+    return false;
+  }
+}
+
 /** Save the native empty queue once. A lost response only permits readback. */
 export async function clearNativeQueue(
   expected: ClearQueue["clearQueue"],
@@ -123,7 +180,8 @@ export async function clearNativeQueue(
 ): Promise<TrainingSheet> {
   const before = await read();
   if (!before.queue.entries.length && !before.queue.active) return before;
-  if (JSON.stringify(queueIdentity(before.queue)) !== JSON.stringify(expected))
+  const entries = expected.entries.map(([typeID, toLevel]) => ({ typeID, toLevel }));
+  if (!trainingQueueMatches(entries, before, expected.active))
     throw Error("The native queue changed. Refresh it before clearing.");
   let after: TrainingSheet;
   try {

@@ -13,7 +13,7 @@
     type Config,
     type Operation,
   } from "../../logistics/model.ts";
-  import type { DistributionView, FleetRow } from "../../logistics/store.ts";
+  import type { DistributionView, FleetRow, OperationView } from "../../logistics/store.ts";
   import {
     findAccessibleStructures,
     findHangarPilot,
@@ -362,6 +362,14 @@
     });
   }
 
+  function removeOperation(op: OperationView) {
+    if (busy || !op.canDelete || !window.confirm(`Delete “${op.config.name}”?`)) return;
+    void task(async () => {
+      await sync("/" + encodeURIComponent(op.id) + "/delete", {});
+      if (selectedID === op.id) selectedID = null;
+    });
+  }
+
   async function searchDocks(query: string, corporationID: number | null) {
     const stationSearch = findMapLocations(query, "station", options());
     const representative = view?.roster.find(
@@ -474,6 +482,7 @@
         await sync("/" + op.id + "/stop", { executionID: op.execution?.id });
       });
     }}
+    onDelete={removeOperation}
     onAdd={() => {
       adding = !adding;
     }}

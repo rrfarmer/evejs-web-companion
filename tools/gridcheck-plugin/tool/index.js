@@ -450,6 +450,28 @@ const STEPS = {
       return done(io, `${reply.chunks.length} chunk(s) in ${reply.systemID}: ${reply.chunks.map((c) => `${c.itemID} ${c.before}->${c.after}`).join(", ")}`);
     },
   },
+  storylineCounter: {
+    keys: () => ["user"],
+    parse: (raw, ctx) => {
+      const value = raw.storylineCounter;
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        ctx.problem("storylineCounter", '{ "factionID": <id>, "level": 1..5, "completed": <count> }');
+        return { counter: {}, user: raw.user };
+      }
+      for (const key of Object.keys(value)) if (!["factionID", "level", "completed"].includes(key)) ctx.problem(`storylineCounter.${key}`, "unknown key; storylineCounter takes factionID, level and completed");
+      if (!(Number.isSafeInteger(value.factionID) && value.factionID > 0)) ctx.problem("storylineCounter.factionID", "the agents' faction ID");
+      if (!(Number.isSafeInteger(value.level) && value.level >= 1 && value.level <= 5)) ctx.problem("storylineCounter.level", "an agent level from 1 to 5");
+      if (!(Number.isSafeInteger(value.completed) && value.completed >= 0)) ctx.problem("storylineCounter.completed", "missions already counted, 0 or more; 15 is one short of an offer");
+      if (raw.user !== undefined && (typeof raw.user !== "string" || !raw.user)) ctx.problem("user", "the account of the pilot; default the held character");
+      return { counter: value, user: raw.user };
+    },
+    describe: (step) => `${step.user || "the held character"} at ${step.counter.completed} level ${step.counter.level} missions toward a storyline offer`,
+    async run(step, io) {
+      const characterID = await colony.characterOf(io, step.user);
+      const reply = await io.bridge("POST", "/companion/storyline/counter", { characterID, ...step.counter });
+      return done(io, `counter ${reply.key}: ${reply.before} -> ${reply.completed}`);
+    },
+  },
   pluginSignal: {
     keys: () => ["signal"],
     parse: (raw, ctx) => ({ backend: textField(raw, "pluginSignal", ctx, "the plugin's id"), signal: raw.signal === undefined ? "SIGKILL" : String(raw.signal) }),
