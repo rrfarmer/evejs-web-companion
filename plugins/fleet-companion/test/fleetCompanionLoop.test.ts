@@ -14012,18 +14012,18 @@ test("flight sentry: the fight stops the ship once, and the formation goes out a
   const second = decideCompanionAction(REQUEST, sentriesOutObs(), first.memory);
   assert.notEqual(second.action.kind, "stopShip", "one stop per fight");
   assert.equal(second.memory.sentryHoldStopped, true);
-  const over = decideCompanionAction(REQUEST, sentryObs({ hostileOnGrid: false }), second.memory);
-  assert.equal(over.memory.sentryHoldStopped, false, "drones home and grid clear: the next fight gets its own stop");
+  const over = decideCompanionAction(REQUEST, sentryObs(), second.memory);
+  assert.equal(over.memory.sentryHoldStopped, false, "drones home: the next fight gets its own stop");
 });
 
-test("flight sentry: any drones out, or only a hostile on grid, hold the ship too", () => {
+test("flight sentry: any drones out hold the ship, a hostile on grid alone does not", () => {
   const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
   const lightsOut = decideCompanionAction(REQUEST, sizingObs({
     snapshot: sizingGrid(SZ_HEAVY_OUT), myDroneIDs: SZ_HEAVY_OUT, combatDroneIDs: SZ_HEAVY_OUT,
   }), sentryMode);
   assert.deepEqual(lightsOut.action, { kind: "stopShip" }, "whichever drones they are");
   const noDrones = decideCompanionAction(REQUEST, sizingObs({ combatDroneBayItemIDs: [], droneBayItemIDs: [], combatDroneStacks: [] }), sentryMode);
-  assert.deepEqual(noDrones.action, { kind: "stopShip" }, "a hostile on grid is a fight on");
+  assert.notDeepEqual(noDrones.action, { kind: "stopShip" }, "an empire sentry gun reads as hostile too");
 });
 
 test("flight sentry: formation is kept at 1 km, unless a follow range was said", () => {
@@ -14038,4 +14038,15 @@ test("flight sentry: formation is kept at 1 km, unless a follow range was said",
 test("flight sentry: follow mode never stops the ship for drones", () => {
   const decision = decideCompanionAction(REQUEST, sentriesOutObs(), { ...freshLadderMemory(), flightMode: "follow" });
   assert.notEqual(decision.action.kind, "stopShip");
+});
+
+test("flight sentry: a hostile on this grid does not keep the pilot from rejoining a commander elsewhere", () => {
+  // Seen on Gridcheck: an empire station's sentry gun reads as hostile, and a
+  // hold on it kept a companion at the undock instead of warping to its boss.
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const decision = decideCompanionAction(REQUEST, sizingObs({
+    fleetTargetTags: null, combatDroneBayItemIDs: [], droneBayItemIDs: [], combatDroneStacks: [],
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+  }), sentryMode);
+  assert.deepEqual(decision.action, { kind: "warpToFleetMember", characterID: HUMAN }, decision.why);
 });

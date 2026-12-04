@@ -3639,14 +3639,10 @@ function decideCompanionStep(
   // even the standing-order readout -- see `decideFollow`'s header for why a
   // rung that moves the ship for ever belongs at the very bottom, and for what
   // being beneath the readout costs.
-  if (sentryHolding) {
-    return waiting(
-      "Holding position",
-      "Sentry mode: this ship stays where it is until the fight is over and its drones are back aboard.",
-      lowerMemory,
-    );
-  }
-  const following = decideFollow(obs, lowerMemory);
+  // `flight sentry` holds the formation off while the fight is on. Not the
+  // rejoin below: a commander on another grid is a warp, which calls the
+  // drones home first, and a pilot held here would never reach the fleet.
+  const following = sentryHolding ? null : decideFollow(obs, lowerMemory);
   if (following !== null) {
     return following;
   }
@@ -3661,6 +3657,13 @@ function decideCompanionStep(
   const rejoinIsReadout = rejoining !== null && rejoining.action.kind === "wait" && rejoining.phase === "Standing by";
   if (rejoining !== null && !rejoinIsReadout) {
     return rejoining;
+  }
+  if (sentryHolding) {
+    return waiting(
+      "Holding position",
+      "Sentry mode: this ship stays where it is until the fight is over and its drones are back aboard.",
+      rejoining?.memory ?? lowerMemory,
+    );
   }
   // ⚠ THE DRY-GUNS READOUT COMES LAST, BENEATH EVEN THE FOLLOW, THOUGH ITS RUNG
   // SITS HIGH. It is a sentence and never a call, so anything above it here
@@ -8777,10 +8780,9 @@ function decidePropulsion(
 // heavies and smaller drones take their place.
 //
 // "sentry" keeps formation close, `SENTRY_FORMATION_RANGE_M` off the commander,
-// and once the fight is on -- any of its drones out, whichever kind, or a
-// hostile on grid -- the ship stays where it is (operator, 2026-12-04): no
-// formation, no salvage or loot approach, until the drones are home and the grid
-// is clear. Leaving the grid already calls every drone home first (the
+// and once any of its drones are out, whichever kind, the ship stays where it
+// is (operator, 2026-12-04): no
+// formation, no salvage or loot approach, until the drones are home. Leaving the grid already calls every drone home first (the
 // fleet-order and rejoin rungs), and with the ship where it launched them that
 // recall takes them aboard.
 
@@ -8835,12 +8837,15 @@ function stacksForFlightMode(
 export const SENTRY_FORMATION_RANGE_M = 1_000;
 
 /**
- * Whether `flight sentry` is holding the ship still this tick: the fight is on,
- * meaning any of this pilot's drones are out or a hostile is on grid.
+ * Whether `flight sentry` is holding the ship still this tick: any of this
+ * pilot's drones are out.
+ *
+ * ⚠ DRONES OUT, NOT A HOSTILE ON GRID. `hostileOnGrid` also counts an empire
+ * station's or gate's own sentry guns (seen on Gridcheck, 2026-12-04), and a
+ * hold on that would freeze a sentry-mode pilot at every such undock.
  */
 function holdingInSentryMode(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
-  return flightModeOf(obs, memory) === "sentry" &&
-    ((obs.myDroneIDs ?? []).length > 0 || obs.hostileOnGrid === true);
+  return flightModeOf(obs, memory) === "sentry" && (obs.myDroneIDs ?? []).length > 0;
 }
 
 /**
