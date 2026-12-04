@@ -47,7 +47,8 @@ export interface LatchTrace {
 }
 
 export interface CombatTrace {
-  readonly mode: "follow" | "auto";
+  /** The mode said, or null when nobody has said one (see `flightModeOf`). */
+  readonly mode: "follow" | "auto" | "sentry" | null;
   readonly outcome: CombatOutcome;
   readonly targetID: number | null;
   /** Surface distance to the engaged target, metres. */

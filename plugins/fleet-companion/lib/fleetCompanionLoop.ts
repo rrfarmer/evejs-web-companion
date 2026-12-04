@@ -1604,9 +1604,12 @@ const DOCKABLE_KINDS: ReadonlySet<string> = new Set(["station", "structure"]);
  * The window's readout shows them, so one kept is not a mode nobody can see, and the commander
  * can say otherwise as ever. The caller only hands back what is recent (keptStandingOrders).
  */
+/** How a companion flies while it fights: see `CompanionLadderMemory.flightMode`. */
+export type CompanionFlightMode = "follow" | "auto" | "sentry";
+
 export interface CompanionStandingOrders {
   readonly targetMode: "called" | "all";
-  readonly flightMode: "follow" | "auto";
+  readonly flightMode: CompanionFlightMode | null;
   readonly followRangeM: number;
   readonly propsHeld: boolean | null;
 }
@@ -2337,8 +2340,18 @@ export interface CompanionLadderMemory {
    *
    * ⚠ IT LATCHES LIKE `targetMode`, AND A `stop` DOES NOT CLEAR IT, for the same
    * reason: a mode is not an order. See `withStandingChatOrders`.
+   *
+   * ⚠ `null` IS "NOBODY HAS SAID". The mode then follows the ship: "sentry" with
+   * sentry drones aboard or out, "follow" otherwise (`flightModeOf`). Read the
+   * mode through that, never off this field, wherever sentries matter.
    */
-  readonly flightMode: "follow" | "auto";
+  readonly flightMode: CompanionFlightMode | null;
+  /**
+   * `flight sentry`'s one stop per deployment: true once the ship has been told
+   * to stop for the sentries now out, false again when none are out. See
+   * `decideSentryHold`.
+   */
+  readonly sentryHoldStopped: boolean;
   /**
    * Rung 8's record of the fight: its standing order, the closing budget and
    * leash on the engaged target, and whether formation is owed. See
@@ -2573,8 +2586,10 @@ export function freshLadderMemory(): CompanionLadderMemory {
     propsStoppingID: null,
     propsBaseSpeed: null,
     targetMode: "called",
-    // ⚠ "follow", NOT "auto": the commander leads until somebody says otherwise.
-    flightMode: "follow",
+    // ⚠ NOT "auto": the commander leads until somebody says otherwise. `null`
+    // lets the ship's drone bay pick between "follow" and "sentry".
+    flightMode: null,
+    sentryHoldStopped: false,
     combatPosition: FRESH_COMBAT_POSITION,
     weaponReach: null,
     reloadAttempts: {},
@@ -3172,6 +3187,11 @@ function decideCompanionStep(
   // fight, and the rate the flee starts on (`fleeCalledFor`) needs readings
   // from those ticks too. Taking it twice in one tick is a no-op.
   memory = withTankSample(request, obs, memory, nowMs);
+  // Every tick, whichever rung decides: sentries home again means the next
+  // deployment gets its own stop, even when the drone rung relaunches at once.
+  if (memory.sentryHoldStopped && !holdingForSentries(obs, memory)) {
+    memory = { ...memory, sentryHoldStopped: false };
+  }
 
   const supervisors = supervisorsInFleet(obs);
   if (supervisors === null) {
@@ -3285,6 +3305,7 @@ function decideCompanionStep(
     propsBaseSpeed: memory.propsBaseSpeed ?? null,
     targetMode: memory.targetMode,
     flightMode: memory.flightMode,
+    sentryHoldStopped: memory.sentryHoldStopped,
     // The positioning record is carried like the follow latch beside it: a human
     // arriving moves nothing, so whatever orbit was standing is still standing.
     combatPosition: memory.combatPosition,
@@ -3423,7 +3444,16 @@ function decideCompanionStep(
   // waits for the fleet to go quiet is not a stop. It stays below the flee and
   // the tank for the same reason the trip below it does: a pilot that is dying
   // leaves first and stops afterwards.
-  const stopping = decideStopShip(drones.memory);
+  // `flight sentry`: the tick after the sentries go out, ahead of the fight's
+  // own lock and fire, so a formation order still standing server-side does not
+  // carry the ship off them meanwhile. The orders that leave the grid sit
+  // beneath and call every drone home first; one stop costs them a tick.
+  const sentryHold = decideSentryHold(obs, drones.memory);
+  if (sentryHold.decision !== null) {
+    return sentryHold.decision;
+  }
+
+  const stopping = decideStopShip(sentryHold.memory);
   if (stopping !== null) {
     return stopping;
   }
@@ -3432,7 +3462,7 @@ function decideCompanionStep(
   // that outranks the fleet's own calls. See `decideDestinationTrip`'s header
   // for the operator's sentence this implements and for the exact reading of it.
   // Threaded like rung 3 because arriving issues nothing.
-  const travelling = decideDestinationTrip(obs, drones.memory);
+  const travelling = decideDestinationTrip(obs, sentryHold.memory);
   if (travelling.decision !== null) {
     return travelling.decision;
   }
@@ -3538,6 +3568,10 @@ function decideCompanionStep(
   }
   obeying = positioned.decision ?? obeying;
 
+  // Salvage, loot and formation are self-moves: none may carry the ship off
+  // its sentries (`flight sentry`, `decideSentryHold`).
+  const sentryHolding = holdingForSentries(obs, lowerMemory);
+
   // Rung 8a: the combat utility modules (companionUtilities.ts). Webs and
   // painters on the engaged target, the self-buffs while a fight is on, each off
   // again when its job ends -- one call, no movement, so below the positioning
@@ -3586,12 +3620,12 @@ function decideCompanionStep(
   }
 
   const salvaging = decideSalvaging(request, obs, lowerMemory, nowMs);
-  if (salvaging !== null && !(obeying?.holdsNavigation === true && changesShipMovement(salvaging.action))) {
+  if (salvaging !== null && !((obeying?.holdsNavigation === true || sentryHolding) && changesShipMovement(salvaging.action))) {
     return salvaging;
   }
 
   const looting = decideLooting(obs, lowerMemory, nowMs);
-  if (looting !== null && !(obeying?.holdsNavigation === true && changesShipMovement(looting.action))) {
+  if (looting !== null && !((obeying?.holdsNavigation === true || sentryHolding) && changesShipMovement(looting.action))) {
     return looting;
   }
 
@@ -3605,6 +3639,13 @@ function decideCompanionStep(
   // even the standing-order readout -- see `decideFollow`'s header for why a
   // rung that moves the ship for ever belongs at the very bottom, and for what
   // being beneath the readout costs.
+  if (sentryHolding) {
+    return waiting(
+      "Holding for the sentries",
+      "Sentry drones are out, so this ship stays where it put them until they are back aboard.",
+      lowerMemory,
+    );
+  }
   const following = decideFollow(obs, lowerMemory);
   if (following !== null) {
     return following;
@@ -8726,6 +8767,98 @@ function decidePropulsion(
  * One call, on the tick the word is heard, is cheap and is what the operator
  * asked for; guessing it was unnecessary is how a `stop` silently does nothing.
  */
+// ─── `flight sentry` ─────────────────────────────────────────────────────────
+//
+// A sentry drone never moves (maxVelocity 1e-5, droneSizing.ts): it shoots from
+// where it was put, and it only comes back aboard while the ship is within
+// scoop range of it. So a ship that moves with sentries out walks away from its
+// own guns and then cannot take them home. In "follow" the commander leads and
+// in "auto" the pilot flies itself, so neither may launch sentries at all; the
+// heavies and smaller drones take their place. "sentry" flies as "follow" until
+// sentries are out, then stays where it put them: no formation, no salvage or
+// loot approach, until they are home. Leaving the grid already calls every
+// drone home first (the fleet-order and rejoin rungs), and with the ship where
+// it launched them that recall takes them aboard.
+
+/** Whether this drone type is a sentry, or null when its facts were not read. */
+function isSentryType(obs: FleetCompanionObservation, typeID: number | null): boolean | null {
+  if (typeID === null) return null;
+  const facts = obs.droneFactsByTypeID?.get(typeID);
+  return facts === undefined ? null : facts.stationary;
+}
+
+/** Whether any of this pilot's drones in space is a sentry. */
+export function sentriesOut(obs: FleetCompanionObservation): boolean {
+  const ids = obs.myDroneIDs ?? [];
+  if (ids.length === 0) return false;
+  const entities = obs.snapshot?.entities ?? [];
+  return ids.some((id) => isSentryType(obs, entityOnGrid(id, entities)?.typeID ?? null) === true);
+}
+
+/** Whether the bay holds sentries, or any are out. */
+function sentriesAboard(obs: FleetCompanionObservation): boolean {
+  return sentriesOut(obs) ||
+    (obs.combatDroneStacks ?? []).some((stack) => isSentryType(obs, stack.typeID) === true);
+}
+
+/** The flight mode in force: the one said, or what the drone bay makes the default. */
+export function flightModeOf(
+  obs: FleetCompanionObservation,
+  memory: Pick<CompanionLadderMemory, "flightMode">,
+): CompanionFlightMode {
+  return memory.flightMode ?? (sentriesAboard(obs) ? "sentry" : "follow");
+}
+
+/**
+ * The bay stacks the launch may draw on in this flight mode: everything in
+ * "sentry", everything but sentries otherwise. A stack whose type was not read
+ * is kept, as the battleship rule keeps it (`stacksAllowedBy`).
+ */
+function stacksForFlightMode(
+  stacks: readonly BayStack[] | null,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): readonly BayStack[] | null {
+  if (stacks === null || flightModeOf(obs, memory) === "sentry") return stacks;
+  return stacks.filter((stack) => isSentryType(obs, stack.typeID) !== true);
+}
+
+/** Whether `flight sentry` is holding the ship still this tick. */
+function holdingForSentries(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  return flightModeOf(obs, memory) === "sentry" && sentriesOut(obs);
+}
+
+/**
+ * `flight sentry`'s hold: one stop for each deployment, so a formation or
+ * approach order still standing server-side does not carry the ship away from
+ * the sentries it just put out. The formation memory is dropped with it, so the
+ * formation order goes out afresh once the sentries are home. Unchanged memory
+ * and no decision when there is nothing to hold for.
+ */
+function decideSentryHold(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
+  if (!holdingForSentries(obs, memory) || memory.sentryHoldStopped) {
+    return { decision: null, memory };
+  }
+  return {
+    decision: {
+      action: { kind: "stopShip" },
+      phase: "Holding for the sentries",
+      why: "Sentry drones are out. Stopping here so they stay in reach and can be taken back aboard.",
+      memory: {
+        ...memory,
+        sentryHoldStopped: true,
+        followAnchorID: null,
+        followRangeIssuedM: null,
+        followOrder: null,
+      },
+    },
+    memory,
+  };
+}
+
 function decideStopShip(memory: CompanionLadderMemory): CompanionDecision | null {
   if (memory.stopHeardAtMs === null || memory.stopShipIssued) {
     return null;
@@ -10696,8 +10829,9 @@ function roleLaunch(
   const measurement = snapshot === null ? null : measureSpace(snapshot);
   const targets = sizingTargetEntities(request, obs, memory);
   const rule = bigDroneRuleFor(obs, targets);
+  const combatStacks = stacksForFlightMode(obs.combatDroneStacks ?? null, obs, memory);
   const plan = sizedLaunch(
-    obs.combatDroneStacks ?? null,
+    combatStacks,
     facts,
     obs.droneLimits ?? null,
     targets.map((entity) => sizingTargetFacts(entity, obs, measurement)),
@@ -10707,7 +10841,7 @@ function roleLaunch(
     // Not sized: the whole bay, as before, minus what the battleship rule
     // keeps in. Only stacks whose type is known can be told apart; with
     // nothing allowed left, nothing goes out.
-    const stacks = obs.combatDroneStacks ?? null;
+    const stacks = combatStacks;
     if (stacks === null || rule === "allowed") {
       return whole;
     }
@@ -10772,7 +10906,7 @@ function decideDroneSizeSwitch(
   const measurement = measureSpace(snapshot);
   const verdict = sizeSwitchVerdict({
     flightTypeIDs: flightIDs.map((id) => entityOnGrid(id, snapshot.entities)?.typeID ?? null),
-    bay: obs.combatDroneStacks ?? null,
+    bay: stacksForFlightMode(obs.combatDroneStacks ?? null, obs, memory),
     facts: obs.droneFactsByTypeID ?? new Map(),
     limits: obs.droneLimits ?? null,
     target: sizingTargetFacts(target, obs, measurement),
@@ -11281,7 +11415,7 @@ function decideDrones(
       // around them.
       return nothing;
     }
-    const bay = droneBayFor(obs, role);
+    const bay = droneBayFor(obs, role, memory);
     if (bay === null || bay.length === 0) {
       // `null` is "did not look" and `[]` is "none of that kind aboard".
       // Neither launches, and neither is an error: a pilot without the drones
@@ -11588,7 +11722,7 @@ function wantedDroneRole(
   memory: CompanionLadderMemory,
 ): CompanionDroneRole | null {
   const hasDrones = (role: CompanionDroneRole): boolean =>
-    (droneBayFor(obs, role)?.length ?? 0) > 0 || droneIDsOutFor(obs, role).length > 0;
+    (droneBayFor(obs, role, memory)?.length ?? 0) > 0 || droneIDsOutFor(obs, role).length > 0;
 
   if (healCallTargetID(obs) !== null && hasDrones("logistic")) {
     return "logistic";
@@ -11606,14 +11740,25 @@ function wantedDroneRole(
   return null;
 }
 
-/** The bay stacks of one role. `null` is "the bay was not read", never "empty". */
+/**
+ * The bay stacks of one role. `null` is "the bay was not read", never "empty".
+ * Given the ladder's memory, the combat bay leaves out sentries outside
+ * `flight sentry` (`stacksForFlightMode`).
+ */
 function droneBayFor(
   obs: FleetCompanionObservation,
   role: CompanionDroneRole,
+  memory?: CompanionLadderMemory,
 ): readonly number[] | null {
   switch (role) {
-    case "combat":
-      return obs.combatDroneBayItemIDs ?? null;
+    case "combat": {
+      const ids = obs.combatDroneBayItemIDs ?? null;
+      if (ids === null || memory === undefined || flightModeOf(obs, memory) === "sentry") return ids;
+      const sentryIDs = new Set((obs.combatDroneStacks ?? [])
+        .filter((stack) => isSentryType(obs, stack.typeID) === true)
+        .map((stack) => stack.itemID));
+      return ids.filter((itemID) => !sentryIDs.has(itemID));
+    }
     case "logistic":
       return obs.logisticDroneBayItemIDs ?? null;
     case "salvage":
@@ -12745,11 +12890,13 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           // re-hear is free fire nobody can see, and the safe mode is the one
           // a pilot may hold without anybody having asked for it.
           targetMode: "called",
-          // ⚠ "follow" FOR THE REASON `followRangeM` RESETS: the `flight auto`
+          // ⚠ UNSAID FOR THE REASON `followRangeM` RESETS: the `flight auto`
           // that set it is long out of the chat window and cannot be re-heard, so
           // carrying it would be a pilot breaking formation on an order nobody
           // can see. And no positioning order survives the process that sent it.
-          flightMode: "follow",
+          // Unsaid is "follow", or "sentry" for a ship with sentries aboard.
+          flightMode: null,
+          sentryHoldStopped: false,
           combatPosition: FRESH_COMBAT_POSITION,
           weaponReach: null,
           // A resumed run has loaded nothing either. Starting the budget empty
