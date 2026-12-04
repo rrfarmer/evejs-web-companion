@@ -47,7 +47,8 @@ export interface LatchTrace {
 }
 
 export interface CombatTrace {
-  readonly mode: "follow" | "auto";
+  /** The mode said, or null when nobody has said one (see `flightModeOf`). */
+  readonly mode: "follow" | "auto" | "sentry" | null;
   readonly outcome: CombatOutcome;
   readonly targetID: number | null;
   /** Surface distance to the engaged target, metres. */
@@ -268,6 +269,18 @@ export interface DronesTrace {
   readonly rows: readonly DroneRowTrace[];
   /** Launches the rotation is waiting to see land: a spare from a stack, or the drone itself. */
   readonly launching: readonly { readonly hurtID: number; readonly via: "same" | "spare"; readonly stackID: number }[];
+  /**
+   * A combat launch the battleship rule kept in: only heavies or sentries were
+   * aboard and the rule did not let them out. `unknownClass` counts the targets
+   * whose ship class had not resolved yet, which the rule reads as smaller.
+   */
+  readonly launchHeld?: {
+    readonly rule: string;
+    readonly targets: number;
+    readonly unknownClass: number;
+    /** The targets' types, nearest first as the grid lists them. */
+    readonly typeIDs: readonly (number | null)[];
+  };
 }
 
 export interface CompanionTrace {
@@ -327,7 +340,7 @@ export function coarseTraceKey(trace: CompanionTrace | null | undefined): string
   if (d !== undefined) {
     const tenth = (ratio: number | null): string => ratio === null ? "-" : String(Math.floor(ratio * 10));
     parts.push(`d:${d.rotation}|` + d.rows.map((row) => `${row.id}=${row.state[0]}${tenth(row.shield)}a${row.attackers.length}`).join(",") +
-      `|l${d.launching.length}`);
+      `|l${d.launching.length}` + (d.launchHeld === undefined ? "" : `|h:${d.launchHeld.rule}/${d.launchHeld.unknownClass}`));
   }
   return parts.join(";");
 }

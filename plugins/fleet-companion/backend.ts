@@ -53,7 +53,8 @@ export function keptStandingOrders(resumeData: JsonValue, nowMs: number): Compan
   const age = nowMs - kept.ordersKeptAtMs;
   if (age < 0 || age > STANDING_ORDERS_KEPT_MS) return null;
   const { targetMode, flightMode, followRangeM, propsHeld } = orders;
-  if ((targetMode !== "called" && targetMode !== "all") || (flightMode !== "follow" && flightMode !== "auto")) return null;
+  if (targetMode !== "called" && targetMode !== "all") return null;
+  if (flightMode !== null && flightMode !== "follow" && flightMode !== "auto" && flightMode !== "sentry") return null;
   if (typeof followRangeM !== "number" || !Number.isFinite(followRangeM) || followRangeM < 0) return null;
   if (propsHeld !== null && typeof propsHeld !== "boolean") return null;
   return { targetMode, flightMode, followRangeM, propsHeld };

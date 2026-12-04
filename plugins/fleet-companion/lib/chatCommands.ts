@@ -328,11 +328,11 @@ export type ChatCommand =
    */
   | { readonly kind: "targets"; readonly mode: "called" | "all" }
   /**
-   * `flight follow` / `flight auto` -- the companion's flight mode. A standing
-   * toggle like `targets`, not an order, and `stop` does not reset it. See the
-   * table entry's section comment.
+   * `flight follow` / `flight auto` / `flight sentry` -- the companion's flight
+   * mode. A standing toggle like `targets`, not an order, and `stop` does not
+   * reset it. See the table entry's section comment.
    */
-  | { readonly kind: "flight"; readonly mode: "follow" | "auto" }
+  | { readonly kind: "flight"; readonly mode: "follow" | "auto" | "sentry" }
   /**
    * `status [pilots]` -- each named pilot (every pilot when none is named) says
    * in chat how much ammunition and how many drones it has left. A question, not
@@ -630,6 +630,9 @@ const VALUE_COMMAND_VERBS: ReadonlyArray<{
   //     companion holds station on them.
   //   • `auto` -- the companion flies itself into weapon range of its target
   //     while it fights.
+  //   • `sentry` -- as `follow` until sentry drones are out, then the ship holds
+  //     still where it put them and calls them home before it moves again. The
+  //     default for a pilot with sentries aboard when nobody has said a mode.
   //
   // It is a standing mode like `targets`, not a one-off order, for the same
   // reason: it is a preference about how the companion flies, in force until
@@ -646,11 +649,11 @@ const VALUE_COMMAND_VERBS: ReadonlyArray<{
     // ⚠ BOTH WORDS ARE MANDATORY AND NOTHING MAY FOLLOW THEM, exactly as for
     // `targets`: no default half of a mode, and trailing chatter is a sentence.
     read: (remainder) => {
-      const said = /^\s*(follow|auto)\s*$/i.exec(remainder);
-      const word = said?.[1];
-      return word === undefined
-        ? null
-        : { kind: "flight", mode: word.toLowerCase() === "auto" ? "auto" : "follow" };
+      const said = /^\s*(follow|auto|sentry)\s*$/i.exec(remainder);
+      const word = said?.[1]?.toLowerCase();
+      return word === "follow" || word === "auto" || word === "sentry"
+        ? { kind: "flight", mode: word }
+        : null;
     },
   },
   // ─── `status` and `repair`: VERBS ADDRESSED TO PILOTS ─────────────────────
