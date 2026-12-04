@@ -21,6 +21,7 @@ import {
 import { readFleetDronePanel } from "./droneRecall.ts";
 import { isMiningDefenderTarget } from "./defender.ts";
 import { timed, type MccTiming } from "./timing.ts";
+import { readDictPairs } from "../shared/wire.ts";
 import { checkedInventory } from "./nativeInventory.ts";
 import { fleetReadFailed, FleetObservationUnavailable } from "./stopSignal.ts";
 
@@ -36,6 +37,7 @@ const distance = (a: Geometry, b: Geometry) =>
 const escortLimitM = 120_000;
 const sceneFreshMs = 1500;
 const maxDroneReconnectBatch = 25; // The stock Reconnect to Lost Drones command's limit.
+const droneReconnectRetryMs = 30_000;
 const bayFingerprint = (bay: DroneBay, types?: ReadonlySet<number>) =>
   JSON.stringify(
     bay
@@ -98,6 +100,7 @@ export function createMinerDroneFlight(
   type TargetRefusal = { retryAt: number } | { distanceM: number; controlRangeM: number };
   const launched = new Set<number>(),
     unavailableTargets = new Map<number, TargetRefusal>();
+  const reconnectAfter = new Map<number, number>();
   let rangeRefusalSample: { sampledAtMs: number | null; observedAt: number } | null = null;
   const combatShields = new Map<number, { ratio: number; recalls: number }>();
   let droneRangeSample: { meters: number; expires: number } | null = null;
@@ -190,6 +193,14 @@ export function createMinerDroneFlight(
         ? [{ itemID: d.itemID, typeID: d.typeID, quantity: 1 }]
         : [],
     );
+  const reconnectCandidates = (scene: Scene) => {
+    const loose = looseDrones(scene);
+    if (!reconnectAfter.size) return loose;
+    const now = Date.now();
+    for (const [id, after] of reconnectAfter)
+      if (after <= now || !loose.some((drone) => drone.itemID === id)) reconnectAfter.delete(id);
+    return loose.filter((drone) => !reconnectAfter.has(drone.itemID));
+  };
   const launchKey = (fighting: boolean, drones: ReturnType<typeof sceneDrones>) =>
     JSON.stringify([
       fighting,
@@ -642,7 +653,7 @@ export function createMinerDroneFlight(
       (activeDroneCap === null || controlled.length < activeDroneCap) &&
       !launchDeferred(launchKey(false, controlled)) &&
       !localHostiles(scene).length
-        ? looseDrones(scene)
+        ? reconnectCandidates(scene)
         : [];
     const known = session.store.names.get().resolved;
     const missing = [
@@ -880,10 +891,10 @@ export function createMinerDroneFlight(
     const canReconnect =
       availableToReconnect.length > 0 && live?.maxActiveDrones != null && live.droneBandwidth != null;
     const flightOccupants = (view: Scene) =>
-      canReconnect
+      !fighting
         ? view.entities.filter((d) => d.kind === "drone" && d.controllerID === shipID)
         : sceneDrones(view);
-    const occupants = canReconnect ? flightOccupants(scene) : controlled;
+    const occupants = !fighting ? flightOccupants(scene) : controlled;
     if (occupants.length >= maxActive || occupants.some((d) => d.typeID === null)) {
       deferLaunch();
       return rotateDamagedDrone();
@@ -942,16 +953,26 @@ export function createMinerDroneFlight(
         .filter((d) => looseNow.some((row) => row.itemID === d.itemID && row.typeID === d.typeID))
         .map((d) => d.itemID);
       if (!ids.length) return status();
-      deferLaunch();
       try {
-        await timed(
+        const reply = await timed(
           timing,
           "miner-drone-reconnect-rpc",
           () => f.bridgeDo("entity", "CmdReconnectToDrones", [ids]),
           { droneCount: ids.length },
         );
+        if (readDictPairs(reply).some(([key]) => key === "CustomNotify")) {
+          launchLimitsSample = undefined;
+          activeDroneCap = null;
+        }
       } catch (error) {
-        if (!definitelyRefused(error)) throw error;
+        if (!definitelyRefused(error)) {
+          deferLaunch();
+          throw error;
+        }
+      } finally {
+        // A drone that remains loose waits before another reconnect. The bay can fill the gap.
+        const after = Date.now() + droneReconnectRetryMs;
+        for (const id of ids) reconnectAfter.set(id, after);
       }
       // Reconnect can silently skip individual IDs. Only a new scene can authorize a mining order.
       await refreshIfStale(true);

@@ -10,6 +10,7 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000,bandwidth=5*m
  const sentAt=new Map<string,number>();
  const reconnectRequests:number[][]=[];
  const declinedReconnects=new Set<number>();
+ let reconnectNotice: string | null = null;
  let rangeReads=0,snapshotReads=0,invalidations=0,limitReads=0,allowSnapshot=false,refuseRange=false;
   let stateValid=true,combatTypeKnown=true,deferRecall=false,rockPresent=true;
  const returnDrone=(id:number)=>{const d=out.get(id)!;out.delete(id);bay.set(id,{itemID:id,typeID:d.typeID,quantity:1});};
@@ -54,6 +55,11 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000,bandwidth=5*m
     if(method==="CmdReconnectToDrones"){
      assert.equal(_service,"entity");
      reconnectRequests.push(args[0]);
+     if (reconnectNotice !== null) {
+       return { type: "dict", entries: [
+         ["CustomNotify", { type: "dict", entries: [["notify", reconnectNotice]] }],
+       ] };
+     }
      for(const id of args[0]){
       const d=out.get(id)!;
       assert.equal(d.controllerID,null);
@@ -80,6 +86,7 @@ function pendingFlight(maxActive=1,controlRange:number|null=10_000,bandwidth=5*m
  const flight=createMinerDroneFlight(run,session,11,()=>{},()=>{},()=>{});
    return {calls,sentAt,bay,out,reconnectRequests,declinedReconnects,reads:()=>bayReads,rangeReads:()=>rangeReads,snapshotReads:()=>snapshotReads,
    invalidations:()=>invalidations,limitReads:()=>limitReads,flight,
+   refuseReconnectWith(message: string) { reconnectNotice = message; },
    observeMiningGrid(hostile:boolean|number){latest={space:decodeSpaceSnapshot(space(hostile)),observedAt:performance.now()};},
    setNativeGrid(hostile:boolean|number,sampledAtMs:number){allowSnapshot=true;nativeGrid={hostile,sampledAtMs};},
    setControlRange(meters:number|null){controlRange=meters;},
@@ -171,6 +178,102 @@ test("reconnect respects live bandwidth and leaves a silently skipped drone with
   assert.equal(x.out.get(21)?.targetID, null);
   assert.equal(x.out.get(22)?.controllerID, null);
 });
+
+test("a silently skipped Mining Drone leaves the bay launch eligible on the next pass", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const x = pendingFlight();
+  x.out.set(8, { itemID: 8, typeID: 101, controllerID: null, activity: null, targetID: null });
+  x.declinedReconnects.add(8);
+  x.setNativeGrid(false, Date.now() + 1000);
+  await x.tick(false);
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones"]);
+  assert.deepEqual(x.reconnectRequests, [[8]]);
+  assert.equal(x.snapshotReads(), 1);
+
+  await x.tick(false);
+  assert.deepEqual(x.calls, ["CmdReconnectToDrones", "LaunchDrones", "CmdMineRepeatedly"]);
+  assert.equal(x.out.get(7)?.targetID, 77);
+  t.mock.timers.tick(6000);
+  await x.tick(false);
+  assert.equal(x.reconnectRequests.length, 1);
+  assert.equal(x.snapshotReads(), 1);
+  assert.equal(x.out.get(8)?.controllerID, null);
+});
+
+for (const message of [
+  "Maximum active drones already in space.",
+  "Not enough drone bandwidth to reconnect to those drones.",
+]) {
+  test(`reconnect CustomNotify allows bay launch after refreshing capacity: ${message}`, async () => {
+    const x = pendingFlight();
+    x.out.set(8, { itemID: 8, typeID: 101, controllerID: null, activity: null, targetID: null });
+    x.refuseReconnectWith(message);
+    x.setNativeGrid(false, Date.now() + 1000);
+    await x.tick(false);
+    assert.deepEqual(x.calls, ["CmdReconnectToDrones"]);
+    assert.equal(x.limitReads(), 1);
+    await x.tick(false);
+    assert.equal(x.limitReads(), 2);
+    assert.deepEqual(x.calls, ["CmdReconnectToDrones", "LaunchDrones", "CmdMineRepeatedly"]);
+    assert.equal(x.out.get(8)?.controllerID, null);
+    assert.equal(x.out.get(7)?.targetID, 77);
+    assert.equal(x.snapshotReads(), 1);
+  });
+}
+
+for (const [slots, bandwidth, constraint] of [[3, 40, "slots"], [8, 15, "bandwidth"]] as const) {
+  test(`a partial reconnect tops up from the bay within remaining ${constraint}`, async () => {
+    const x = pendingFlight(slots, 10_000, bandwidth);
+    x.bay.set(9, { itemID: 9, typeID: 101, quantity: 1 });
+    x.out.set(8, { itemID: 8, typeID: 101, controllerID: 11, activity: "mining", targetID: 77 });
+    for (const itemID of [20, 21])
+      x.out.set(itemID, { itemID, typeID: 101, controllerID: null, activity: null, targetID: null });
+    x.declinedReconnects.add(21);
+    x.setNativeGrid(false, Date.now() + 1000);
+    await x.tick(false);
+    assert.deepEqual(x.reconnectRequests, [[20, 21]]);
+    assert.equal(x.out.get(20)?.targetID, 77);
+    assert.equal(x.out.get(21)?.controllerID, null);
+
+    await x.tick(false);
+    assert.deepEqual(x.calls, ["CmdReconnectToDrones", "CmdMineRepeatedly", "LaunchDrones", "CmdMineRepeatedly"]);
+    assert.equal(x.bay.size, 1);
+    assert.equal(x.out.get(7)?.targetID, 77);
+    assert.equal(x.snapshotReads(), 1);
+  });
+}
+
+for (const change of ["the drone returns to the grid", "the retry window expires"] as const) {
+  test(`a deferred Mining Drone can reconnect after ${change}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const x = pendingFlight();
+    x.bay.clear();
+    const drone = { itemID: 8, typeID: 101, controllerID: null, activity: null, targetID: null, offGrid: false };
+    x.out.set(8, drone);
+    x.declinedReconnects.add(8);
+    x.setNativeGrid(false, Date.now() + 1000);
+    await x.tick(false);
+    t.mock.timers.tick(6000);
+    x.setNativeGrid(false, Date.now() + 1000);
+    await x.tick(false);
+    assert.deepEqual(x.reconnectRequests, [[8]]);
+    assert.equal(x.snapshotReads(), 1);
+
+    if (change === "the drone returns to the grid") {
+      drone.offGrid = true;
+      await x.tick(false);
+      drone.offGrid = false;
+    } else {
+      t.mock.timers.tick(30_000);
+    }
+    x.declinedReconnects.delete(8);
+    x.setNativeGrid(false, Date.now() + 1000);
+    await x.tick(false);
+    assert.deepEqual(x.reconnectRequests, [[8], [8]]);
+    assert.equal(x.out.get(8)?.targetID, 77);
+    assert.equal(x.snapshotReads(), 2);
+  });
+}
 
 test("reconnecting a mining drone does not send it to a rock depleted during the request", async () => {
   const x = pendingFlight();
