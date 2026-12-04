@@ -3759,6 +3759,95 @@ test("a stalled delivery resumes after WC restart from its current dock and hold
   assert.equal(Object.keys(h.state().haulClaims).length, 0);
 });
 
+for (const [resume, restart, interruptReceipt] of [
+  ["on another grid after repair", false, false],
+  ["after a WC restart at the repair dock", true, false],
+  ["after a WC restart following verified unload", false, true],
+] as const) {
+  test(`Hauler resumes a confirmed pickup ${resume}`, async () => {
+    const sim = simulator(3, 13),
+      rows = [
+        { ...ore, quantity: 4 },
+        { ...ore, itemID: 21, typeID: 32, quantity: 5 },
+      ];
+    sim.setSource(structuredClone(rows));
+    sim.setCapacities(100, 10);
+    sim.setRemovedReadFails();
+    sim.setPostPickupJump();
+    const h = batchedHaul(sim, rows, 1);
+
+    await assert.rejects(h.haul(), /left the transfer grid/);
+    assert.deepEqual(sim.getSource(), []);
+    assert.deepEqual(
+      sim.getHeld(),
+      rows.map((row) => ({ ...row, ownerID: 3, locationID: 13, flagID: 134 })),
+    );
+    assert.equal(h.totals()?.deliveredUnits, 0);
+    assert.deepEqual(sim.getCorp(), []);
+
+    sim.setDocked();
+    if (restart) h.restart();
+    else sim.setInSpace();
+    if (interruptReceipt) {
+      h.op().markDelivered = () => false;
+      await assert.rejects(h.haul(), /Freight delivery evidence could not be recorded/);
+      assert.deepEqual(sim.getHeld(), []);
+      h.restart();
+    }
+    assert.equal(await h.haul(), "delivered");
+    assert.deepEqual(
+      sim.calls
+        .filter((c: any) => c.method === "MultiAdd" || c.method === "Add")
+        .map((c: any) => [c.method, c.of]),
+      [
+        ["MultiAdd", 13],
+        ["MultiAdd", 700],
+      ],
+    );
+    assert.deepEqual(sim.getHeld(), []);
+    assert.deepEqual(
+      sim.getCorp().map((row) => [row.typeID, row.quantity]),
+      rows.map((row) => [row.typeID, row.quantity]),
+    );
+    assert.equal(h.receipts()[0]?.sourceProof?.kind, "relocated-manifest-items");
+    assert.equal(h.totals()?.deliveredUnits, 9);
+    h.restart();
+    assert.equal(h.totals()?.deliveredUnits, 9);
+  });
+}
+
+for (const lostReply of [false, true]) {
+  test(`A distant pickup remains pending with ${lostReply ? "a lost reply" : "a different Item ID"}`, async () => {
+    const sim = simulator(3, 13),
+      rows = [
+        { ...ore, quantity: 4 },
+        { ...ore, itemID: 21, typeID: 32, quantity: 5 },
+      ];
+    sim.setSource(structuredClone(rows));
+    sim.setCapacities(100, 10);
+    sim.setRemovedReadFails();
+    sim.setPostPickupJump();
+    if (lostReply) sim.setPickupLost();
+    const h = batchedHaul(sim, rows, 1);
+
+    await assert.rejects(
+      h.haul(),
+      lostReply ? /pickup acknowledgement lost/ : /left the transfer grid/,
+    );
+    if (!lostReply)
+      sim.setHeld(
+        sim.getHeld().map((row: typeof ore) =>
+          row.itemID === ore.itemID ? { ...row, itemID: 50 } : row,
+        ),
+      );
+    h.restart();
+    await assert.rejects(h.haul(), /left the transfer grid/);
+    assert.equal(sim.calls.filter((c: any) => c.of === 13 && c.method === "MultiAdd").length, 1);
+    assert.deepEqual(sim.getCorp(), []);
+    assert.equal(h.totals()?.deliveredUnits, 0);
+  });
+}
+
 test("a transient route origin failure keeps the cause and resumes with the ore already aboard", async () => {
   const sim = simulator(3, 13),
     rows = [{ ...ore, quantity: 10 }];
