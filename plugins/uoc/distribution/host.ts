@@ -107,6 +107,7 @@ export function createDistributionHost(
         parking = false,
         inMutation = false,
         actionSequence = 0;
+      const ignoredStorylineOffers = new Set<string>();
       let completedCount = 0,
         workEnded = false,
         continuationUnavailable = false;
@@ -574,6 +575,88 @@ export function createDistributionHost(
           },
         });
       }
+      async function declineStorylineOffer(row: JournalRow) {
+        await declineOffer(
+          row,
+          {
+            session,
+            journal: client.journal,
+            record: client.agentRecord,
+            dialogue: client.dialogue,
+            guard,
+            briefing: async (id) => {
+              const r = await client.agentBriefing(id);
+              if (r.errors?.briefing) throw Error(r.errors.briefing);
+              return r.briefing;
+            },
+            // Not this run's mission, so the courier ledger stays out of it. A lost reply is
+            // settled by the journal read that follows: the offer is either gone or still there.
+            async dispatch(write) {
+              guard();
+              inMutation = true;
+              try {
+                await write();
+              } finally {
+                inMutation = false;
+              }
+            },
+          },
+          { storyline: true },
+        );
+      }
+      // The server issues a storyline offer from its own agent when a mission is completed.
+      // It is settled here, between missions, never while a courier mission is held.
+      // Returns true when the journal changed and the caller should read it again.
+      async function settleStorylineOffers(journal: MissionJournal) {
+        for (const row of journal.offered.filter((r) => r.important === true)) {
+          const choice = options.storylineOffers?.() ?? "pause",
+            label = missionLabel(row);
+          if (choice === "ignore") {
+            if (!ignoredStorylineOffers.has(row.missionKey)) {
+              ignoredStorylineOffers.add(row.missionKey);
+              phase("Checking mission", `${label}: storyline offer left in the journal.`);
+            }
+            continue;
+          }
+          if (choice === "pause") {
+            // Wait here rather than end the run: it carries on once the offer leaves the
+            // offered list (accepted or declined in game) or the choice is changed. Stop still
+            // works, because guard() throws once a stop is requested.
+            phase(
+              "Needs attention",
+              `${label} is a storyline offer. The run is waiting: accept or decline it in game, or set storyline offers to Reject or Ignore.`,
+            );
+            const stillPause = () => (options.storylineOffers?.() ?? "pause") === "pause";
+            while (stillPause()) {
+              for (let second = 0; second < 10 && stillPause(); second++) {
+                guard();
+                await wait(1000);
+              }
+              guard();
+              const now = await client.journal();
+              if (!now.offered.some((r) => r.missionKey === row.missionKey)) break;
+            }
+            return true;
+          }
+          phase("Declining storyline offer", `${label}: declining the storyline offer.`);
+          try {
+            await declineStorylineOffer(row);
+          } catch (error) {
+            throw Error(
+              `${label}: the storyline offer could not be declined, so the run paused. ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          }
+          const after = await client.journal();
+          if ([...after.active, ...after.offered].some((r) => r.missionKey === row.missionKey))
+            throw Error(
+              `${label}: the storyline offer is still in the journal after Decline, so the run paused.`,
+            );
+          note("storyline-declined", { agentID: row.agentID });
+          return true;
+        }
+        return false;
+      }
       async function press(
         agentID: number,
         kind: "request" | "accept" | "complete",
@@ -856,6 +939,7 @@ export function createDistributionHost(
               ? (flight.stationID ?? flight.structureID ?? flight.systemID)
               : flight.systemID) ?? undefined,
         });
+        if (!boundMission && !continuation && (await settleStorylineOffers(journal))) return false;
         let initial: JournalRow | null = null,
           agent: Awaited<ReturnType<typeof client.record>> | null = null;
         if (boundMission) {

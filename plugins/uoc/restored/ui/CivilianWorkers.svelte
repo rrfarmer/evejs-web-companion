@@ -4,6 +4,7 @@
     checkMiningMissionRecovery,
     continueCivilianMission,
     listCivilianHosted,
+    setStorylineOffers,
     stopServerBot,
     type MiningMissionRecovery,
     type ServerBot,
@@ -12,6 +13,7 @@
   import { civilianMissionName, currentCivilianWorker } from "../app/civilianSession.ts";
   import { ownerOptions } from "../app/context.ts";
   import type { CivilianProfile } from "../../civilian/profile.ts";
+  import type { StorylineOfferChoice } from "../../distribution/storylineOffers.ts";
   import CenterStatus from "./CenterStatus.svelte";
 
   let {
@@ -170,6 +172,19 @@
     <p class="muted">Mission destination · {display.destination.name}</p>
   {/if}
   {#if bot.civilianStatus === "Needs attention" && bot.why}<p class="muted">{bot.why}</p>{/if}
+  {#if !history && bot.storylineOffers}
+    <label class="row">Storyline offers
+      <select value={bot.storylineOffers} disabled={busy || parentBusy}
+        onchange={(event) => {
+          const choice = event.currentTarget.value as StorylineOfferChoice;
+          void action(async () => setStorylineOffers(bot.botID, choice, await ownerOptions(worker.account)));
+        }}>
+        <option value="pause">Pause the run</option>
+        <option value="reject">Reject the offer</option>
+        <option value="ignore">Ignore the offer</option>
+      </select>
+    </label>
+  {/if}
   <details class="run-details">
     <summary>Run details</summary>
     <p>{bot.scriptName} · {worker.account}</p>

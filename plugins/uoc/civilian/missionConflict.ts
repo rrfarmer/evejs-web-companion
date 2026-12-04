@@ -76,13 +76,22 @@ export async function declineOffer(
     guard: () => void;
     dispatch: (write: () => Promise<void>) => Promise<void>;
   },
+  // A storyline offer comes from a storyline agent, is always important, and has no decline timer.
+  { storyline = false }: { storyline?: boolean } = {},
 ) {
   const { agentID } = row,
     label = missionLabel(row);
   if (row.missionState !== 1) throw new DeclineUnavailable(busyAgentMessage(row));
   const agent = await deps.record(agentID);
-  if (agent?.agentID !== agentID || agent.agentTypeID !== 2 || row.important !== false)
-    throw new DeclineUnavailable(`${label}: automatic decline is limited to ordinary offers.`);
+  if (
+    agent?.agentID !== agentID ||
+    (storyline ? row.important !== true : agent.agentTypeID !== 2 || row.important !== false)
+  )
+    throw new DeclineUnavailable(
+      storyline
+        ? `${label}: this is not a storyline offer.`
+        : `${label}: automatic decline is limited to ordinary offers.`,
+    );
   const briefing = await deps.briefing(agentID);
   const ticks = unwrapLong(readDictPairs(briefing).find(([key]) => key === "Decline Time")?.[1]);
   if (ticks === null)
