@@ -58,6 +58,9 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 /** The settling barrier plus the ten-second session cooldown can approach a minute. */
 const SESSION_SETTLE_WAITS = 60,
   SESSION_SETTLE_WAIT_MS = 1000;
+/** A Complete outlasting the 30 s request deadline gets 90 s more to settle. */
+const COMPLETE_SETTLE_WAITS = 90,
+  COMPLETE_SETTLE_WAIT_MS = 1000;
 /** Between missions: no request was made, nothing was offered, accepted or loaded. */
 function untouched(row: { mutated: boolean; mission: unknown; pending: unknown; accepted?: boolean }) {
   return !row.mutated && row.mission === null && row.pending === null && !row.accepted;
@@ -781,9 +784,11 @@ export function createDistributionHost(
               return refusal;
             }
             if (intent.kind === "complete") {
-              const journal = await client.journal().catch(() => null);
-              if (journal && completionState(intent, journal) === "completed")
-                return fence.reconcile(journalEvidence(journal), continuation);
+              const journal = await completedJournal(
+                intent,
+                (error as { name?: unknown } | null)?.name === "TimeoutError",
+              );
+              if (journal) return fence.reconcile(journalEvidence(journal), continuation);
             }
             throw error;
           }
@@ -814,6 +819,24 @@ export function createDistributionHost(
           await settle();
         } finally {
           inMutation = false;
+        }
+      }
+      /**
+       * The journal after a Complete that failed. When the request deadline passed,
+       * the server may still be paying the reward (a stalled wallet payout has held
+       * Complete for 40 s), so the mission stays accepted until it ends: keep reading.
+       */
+      async function completedJournal(
+        mission: { agentID: number; missionKey: string },
+        deadlinePassed: boolean,
+      ) {
+        for (let waits = 0; ; waits++) {
+          const journal = await client.journal().catch(() => null);
+          const state = journal ? completionState(mission, journal) : null;
+          if (state === "completed") return journal;
+          if (!deadlinePassed || state === "unconfirmed" || waits >= COMPLETE_SETTLE_WAITS) return null;
+          guardHeld();
+          await wait(COMPLETE_SETTLE_WAIT_MS);
         }
       }
       async function move(
