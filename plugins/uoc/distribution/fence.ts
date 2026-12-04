@@ -56,7 +56,6 @@ export interface DistributionEvidence {
   readonly journal: {
     readonly active: readonly { readonly agentID: number; readonly missionKey: string }[];
     readonly offered: readonly { readonly agentID: number; readonly missionKey: string }[];
-    readonly completed?: readonly { readonly agentID: number; readonly missionKey: string }[];
   };
   readonly shipID: number | null;
   readonly stationID: number | null;
@@ -135,22 +134,24 @@ function forAgent(journal: DistributionEvidence["journal"], agentID: number) {
     offered: journal.offered.filter((row) => row.agentID === agentID),
   };
 }
-const unconfirmedComplete =
-  "Delivery Complete was already sent, but its result is unconfirmed. It will not be sent again.";
+export class DistributionCompletionUnconfirmed extends Error {
+  constructor() {
+    super("Delivery Complete was already sent, but its result is unconfirmed. It will not be sent again.");
+  }
+}
 
-function completionState(
+export function completionState(
   mission: { agentID: number; missionKey: string },
   journal: DistributionEvidence["journal"],
   acknowledged = false,
 ): "completed" | "accepted" | "unconfirmed" {
-  const same = (entry: typeof mission) =>
-    entry.agentID === mission.agentID && entry.missionKey === mission.missionKey;
-  if (acknowledged || journal.completed?.some(same)) {
-    // Completing a chain part can write a different offer at this same agent.
-    return journal.active.some(same) || journal.offered.some(same) ? "unconfirmed" : "completed";
-  }
   const { active, offered } = forAgent(journal, mission.agentID);
-  return active.length === 1 && same(active[0]!) && offered.length === 0 ? "accepted" : "unconfirmed";
+  const same = (entry: typeof mission) => entry.missionKey === mission.missionKey;
+  if (active.length === 1 && same(active[0]!) && offered.length === 0) return "accepted";
+  // EveJS removes completed missions from this journal and can offer the next part immediately.
+  if (!active.some(same) && !offered.some(same) && (acknowledged || active.length === 0))
+    return "completed";
+  return "unconfirmed";
 }
 
 export function distributionAcceptedMission(row: DistributionFenceRow | null) {
@@ -290,19 +291,17 @@ function verifyContinuation(
     active.length === 1 && active[0]?.missionKey === mission.key && offered.length === 0;
   const intent = row.pending?.intent;
   if (intent?.kind === "complete") {
-    if (completionState(intent, evidence.journal, row.pending?.acknowledged) === "completed")
+    const status = completionState(intent, evidence.journal, row.pending?.acknowledged);
+    if (status === "completed")
       return {
         ...row,
         done: true,
         pending: null,
         completion: completionReceipt({ ...intent, runnerID: runID }),
       };
-    throw Error(unconfirmedComplete);
+    if (status === "accepted") return { ...row, pending: null };
+    throw new DistributionCompletionUnconfirmed();
   }
-  if (completionState({ agentID: mission.agentID, missionKey: mission.key }, evidence.journal) === "completed")
-    throw new CivilianMissionCompleted(
-      "The native journal confirms this Delivery mission was already completed.",
-    );
   if (!exact)
     throw new CivilianMissionMismatch(
       "The saved Delivery mission is no longer accepted by this agent. It may have completed or expired.",
@@ -475,7 +474,7 @@ export function createDistributionFence({
         const status = intent?.kind === "complete"
           ? completionState(intent, journal, row.pending?.acknowledged)
           : null;
-        if (status === "unconfirmed") throw Error(unconfirmedComplete);
+        if (status === "unconfirmed") throw new DistributionCompletionUnconfirmed();
         const completion =
           intent?.kind === "complete" && status === "completed"
             ? completionReceipt({ ...intent, runnerID: runID })
@@ -767,7 +766,7 @@ export function createDistributionFence({
         }
         if (intent?.kind === "complete") {
           const status = completionState(intent, e.journal, r.pending?.acknowledged);
-          if (status === "unconfirmed") throw Error(unconfirmedComplete);
+          if (status === "unconfirmed") throw new DistributionCompletionUnconfirmed();
           if (status === "accepted") {
             put(key, { ...r, pending: null });
             return null;

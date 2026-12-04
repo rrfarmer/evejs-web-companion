@@ -8,8 +8,10 @@ import { uocStore } from "../backendStores.ts";
 import { createPilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import {
   completionReceipt,
+  completionState,
   createDistributionFence,
   distributionAcceptedMission,
+  DistributionCompletionUnconfirmed,
 } from "./fence.ts";
 import { createCivilianDistributionRun, type DistributionHost } from "./backend.ts";
 import { decodeDistributionSetup } from "./plan.ts";
@@ -664,11 +666,7 @@ export function createDistributionHost(
             }
             if (intent.kind === "complete") {
               const journal = await client.journal().catch(() => null);
-              if (
-                journal?.completed?.some(
-                  (row) => row.agentID === agentID && row.missionKey === missionKey,
-                )
-              )
+              if (journal && completionState(intent, journal) === "completed")
                 return fence.reconcile(journalEvidence(journal), continuation);
             }
             throw error;
@@ -1250,17 +1248,27 @@ export function createDistributionHost(
             throw Error("The exact Distribution owner journal is unavailable.");
           const intent = row.pending?.intent;
           const checkingCompletion = intent?.kind === "complete";
+          let reason: string | undefined;
           const proof = checkingCompletion || row.completion
-            ? journalEvidence(await client.journal())
+            ? await client.journal().then(journalEvidence).catch((error: unknown) => {
+                if (!checkingCompletion) throw error;
+                reason = "Delivery Complete is unconfirmed. The native mission journal could not be read.";
+                return null;
+              })
             : (await client.evidence(
                 intent?.kind === "load" || intent?.kind === "unload" ? intent.typeID : undefined,
               )).proof;
           let reconciled = false;
-          if (checkingCompletion) {
-            const receipt = reconcileMission(proof);
-            if (receipt) options.restoreCompleted(receipt, null);
-            reconciled = true;
-          } else if (row.pending?.acknowledged) {
+          if (checkingCompletion && proof) {
+            try {
+              const receipt = reconcileMission(proof);
+              if (receipt) options.restoreCompleted(receipt, null);
+              reconciled = true;
+            } catch (error) {
+              if (!(error instanceof DistributionCompletionUnconfirmed)) throw error;
+              reason = error.message;
+            }
+          } else if (proof && row.pending?.acknowledged) {
             fence.settle(proof);
             reconciled = true;
           }
@@ -1283,15 +1291,16 @@ export function createDistributionHost(
                   kind: f.stationID ? "station" : "structure",
                 }
               : null,
-            journalStatus:
-              proof.journal.active.length + proof.journal.offered.length ? "NONEMPTY" : "EMPTY",
-            activeMissions: proof.journal.active.length,
-            offeredMissions: proof.journal.offered.length,
-            reason: after.pending
+            journalStatus: !proof
+              ? "UNREADABLE"
+              : proof.journal.active.length + proof.journal.offered.length ? "NONEMPTY" : "EMPTY",
+            activeMissions: proof?.journal.active.length,
+            offeredMissions: proof?.journal.offered.length,
+            reason: reason ?? (after.pending
               ? "The dispatched " + after.pending + " remains unknown; no replay."
               : after.missionSettled
                 ? "Original journal settlement is verified."
-                : "Native mission/cargo remains unfinished; docking does not complete it.",
+                : "Native mission/cargo remains unfinished; docking does not complete it."),
           };
         },
         async start() {

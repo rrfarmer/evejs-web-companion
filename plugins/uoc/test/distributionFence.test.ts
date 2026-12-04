@@ -124,15 +124,35 @@ test("Courier reconciles the original Complete independently of the next offer",
   assert.deepEqual(rehosted.ledger.inspect(1, 2)?.completion, { ...receipt, runID: "next" });
 
   const lost = open(false);
-  assert.throws(() => lost.held.reconcile(after), /unconfirmed/);
-  assert.throws(() => lost.ledger.continueMission({ ...owner, runID: "next", journal: after.journal }), /unconfirmed/);
-  assert.deepEqual(lost.held.read().pending, { intent, acknowledged: false });
-  const journal = { ...after.journal, completed: [mission] };
-  assert.deepEqual(lost.held.reconcile({ ...after, journal }), receipt);
+  assert.deepEqual(lost.held.reconcile(after), receipt);
+  assert.deepEqual(lost.ledger.completed(1, 2, "held"), [{ receipt, reward: null }]);
+  const lostRehosted = open(false);
+  lostRehosted.ledger.continueMission({ ...owner, runID: "next", journal: after.journal });
+  assert.deepEqual(lostRehosted.ledger.inspect(1, 2)?.completion, { ...receipt, runID: "next" });
+
+  for (const journal of [
+    { active: [followup], offered: [] },
+    { active: [], offered: [mission] },
+  ]) {
+    const ambiguous = open(false);
+    assert.throws(() => ambiguous.held.reconcile({ ...after, journal }), /unconfirmed/);
+    assert.throws(() => ambiguous.ledger.continueMission({ ...owner, runID: "next", journal }), /unconfirmed/);
+    assert.deepEqual(ambiguous.held.read().pending, { intent, acknowledged: false });
+  }
 
   const unchanged = open(true);
-  assert.throws(() => unchanged.held.reconcile({ ...after, journal: { ...journal, active: [mission] } }), /unconfirmed/);
-  assert.deepEqual(unchanged.held.read().pending, { intent, acknowledged: true });
+  const stillAccepted = { active: [mission], offered: [] };
+  assert.equal(unchanged.held.reconcile({ ...after, journal: stillAccepted }), null);
+  assert.equal(unchanged.held.read().pending, null);
+  assert.deepEqual(unchanged.held.read().mission, mission);
+  const unchangedRehosted = open(true);
+  const next = unchangedRehosted.ledger.continueMission({
+    ...owner, runID: "next", journal: stillAccepted, retainMission: true,
+  });
+  assert.equal(next.read().pending, null);
+  assert.deepEqual(next.read().mission, mission);
+  assert.equal(next.read().accepted, true);
+  assert.equal(next.read().completion, undefined);
 });
 
 test("malformed persisted handoff history is rejected",()=>{
