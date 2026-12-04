@@ -126,11 +126,15 @@ export function civilianReadout(
       : bot.plugin?.run === "civilian-mining" && Number.isSafeInteger(v?.mission)
         ? miningMissionTitle(v.mission)
         : null;
+  // Older Mining readouts also said settled before the pilot accepted any mission.
+  const missionSettled =
+    v?.missionSettled === true &&
+    (bot.plugin?.run !== "civilian-mining" || positiveID(v.mission) !== null);
   return {
     civilianOwned: custody ? custody.ownerAvailable : !bot.endedAt,
     ownerRelease: custody?.releaseVerified ? "VERIFIED" : "UNCONFIRMED",
     missionRecovery:
-      v?.missionSettled === true
+      missionSettled
         ? "Native mission settlement recorded."
         : unresolved
           ? "Mission/cargo recovery remains unresolved; docking and release do not complete it."
