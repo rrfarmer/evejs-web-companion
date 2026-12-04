@@ -1,5 +1,9 @@
 import type { JsonValue } from "../../../web/src/plugin-api/index.ts";
 import { decodeDistributionSetup } from "../distribution/plan.ts";
+import {
+  readStorylineOfferChoice,
+  type StorylineOfferChoice,
+} from "../distribution/storylineOffers.ts";
 import { decodeCivilianMiningSetup } from "../mining/setup.ts";
 import type { FoundAgent, OperationPilotChoice } from "../restored/app/apiTypes.ts";
 import type { CivilianParkingPolicy } from "../restored/nav/civilianParking.ts";
@@ -24,6 +28,8 @@ export interface CivilianProfile {
   level: number;
   fallback: boolean;
   parking: CivilianParkingPolicy;
+  /** Distribution only. Absent means Pause. */
+  storylineOffers?: StorylineOfferChoice;
 }
 
 export function civilianSetup(plan: CivilianProfile): JsonValue {
@@ -78,6 +84,9 @@ export function civilianSetup(plan: CivilianProfile): JsonValue {
     missionCount: plan.policy === "COUNT" ? plan.limit : 1,
     parking,
     ...(plan.policy === "TIME" ? { durationMinutes: plan.runtime } : {}),
+    ...(plan.mode === "distribution" && plan.storylineOffers
+      ? { storylineOffers: plan.storylineOffers }
+      : {}),
   } as JsonValue;
 }
 
@@ -131,6 +140,9 @@ export function readCivilianProfile(value: unknown): CivilianProfile {
       },
     };
   } else throw Error("Choose a parking policy and destination.");
+  const storylineOffers =
+    input.storylineOffers === undefined ? undefined : readStorylineOfferChoice(input.storylineOffers);
+  if (storylineOffers === null) throw Error("Choose Pause, Reject or Ignore for storyline offers.");
   const plan = {
     pilot: {
       accountName: pilot.accountName,
@@ -160,6 +172,7 @@ export function readCivilianProfile(value: unknown): CivilianProfile {
           }
         : null,
     parking,
+    ...(input.mode === "distribution" && storylineOffers ? { storylineOffers } : {}),
   } as CivilianProfile;
   const setup = civilianSetup(plan);
   const checked =

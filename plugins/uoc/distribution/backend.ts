@@ -10,6 +10,11 @@ import { createDistributionProgress, type DistributionCompletionReceipt } from "
 import type { MissionRewardReadout } from "../shared/rewards/index.ts";
 import { registerCivilianRecovery } from "../civilian/recovery.ts";
 import type { AcceptedMission } from "../civilian/acceptedMission.ts";
+import {
+  readStorylineOfferChoice,
+  registerStorylineOfferChoice,
+  type StorylineOfferChoice,
+} from "./storylineOffers.ts";
 
 /** Implemented only by a host that durably fences unresolved mission and cargo mutations
  * across stop/restart, binds strict journal identity, enforces admission, and passes
@@ -41,6 +46,8 @@ export interface DistributionHost {
         missionName?: string,
         destinationID?: number,
       ) => void;
+      /** Read at each check, so a change made while the run flies applies to the next offer. */
+      storylineOffers?: () => StorylineOfferChoice;
       progress: (
         phase: string | null,
         why: string | null,
@@ -112,6 +119,22 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
             ? savedDeadline
             : Date.now() + setup.durationMinutes * 60000 + 180000,
       );
+      const savedChoice =
+        data && typeof data === "object" && "storylineOffers" in data
+          ? readStorylineOfferChoice(data.storylineOffers)
+          : null;
+      let storylineOffers: StorylineOfferChoice =
+          savedChoice ?? setup.storylineOffers ?? "pause",
+        lastReport: Parameters<typeof run.report>[0] | null = null;
+      const resumeData = () => ({
+        ...(setup.durationMinutes !== undefined ? { deadlineMs } : {}),
+        storylineOffers,
+      });
+      // Every report goes through here, so a changed choice can be saved with the latest status.
+      const report = (next: Parameters<typeof run.report>[0]) => {
+        lastReport = next;
+        run.report(next);
+      };
       const progress = createDistributionProgress();
       let stopping = false,
         parking = false,
@@ -146,6 +169,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
           ...(custody?.continuationUnavailable ? { continuationUnavailable: true } : {}),
           continuing: !!setup.continuation,
           parking: dock ? { state: "DOCKED", ...dock, release: "PENDING_CORE" } : null,
+          storylineOffers,
         };
       };
       const park = (reason: string) => {
@@ -153,7 +177,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
         parking = true;
         terminal = false;
         firstFailure ??= reason;
-        run.report({
+        report({
           status: terminal ? "stopped" : "paused",
           phase: terminal ? "Completed" : "Paused",
           why: reason,
@@ -170,7 +194,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
         confirmed: (receipt, reward, why = "Native completion confirmed.") => {
           travel = undefined;
           progress.confirm(receipt, reward);
-          run.report({
+          report({
             status: "running",
             phase: "Mission completed",
             why,
@@ -178,6 +202,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
           });
         },
         stopped: park,
+        storylineOffers: () => storylineOffers,
         missionObserved: (agentID, contentID, missionName, destinationID) => {
           mission = { agentID, contentID, missionName, destinationID };
         },
@@ -187,7 +212,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
             terminal = true;
             dock = observedDock ?? null;
             if (failed) firstFailure ??= reason;
-            run.report({
+            report({
               status: "stopped",
               phase:
                 progress.snapshot().completedCount >= setup.missionCount
@@ -207,7 +232,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
               ? undefined
               : { destinationID: location.destinationID, returning: location.returning ?? false };
           if (!stopping && !parking)
-            run.report({ status: "running", phase, why, readout: readout() as any });
+            report({ status: "running", phase, why, readout: readout() as any });
         },
       });
       const unregisterRecovery = registerCivilianRecovery(run, async () => {
@@ -223,7 +248,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
               kind: checked.parking.kind,
             }
           : null;
-        run.report({
+        report({
           status: "paused",
           phase: "Recovery reviewed",
           why: checked.reason,
@@ -233,9 +258,9 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
       });
       let unregister: () => void;
       try {
-        unregister = registerRun(run, username, () => {
+        const unregisterRun = registerRun(run, username, () => {
           if (!session.requestStop) {
-            run.report({
+            report({
               status: "paused",
               phase: "Stop blocked",
               why: "The controller cannot verify a safe stop.",
@@ -245,9 +270,27 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
           void session
             .requestStop()
             .catch((error) =>
-              run.report({ status: "paused", phase: "Stop blocked", why: String(error) }),
+              report({ status: "paused", phase: "Stop blocked", why: String(error) }),
             );
         });
+        let unregisterChoice: () => void;
+        try {
+          unregisterChoice = registerStorylineOfferChoice(run.botID, username, (choice) => {
+            storylineOffers = choice;
+            report({
+              ...(lastReport ?? { status: "running" as const }),
+              readout: readout() as any,
+              resumeData: resumeData(),
+            });
+          });
+        } catch (error) {
+          unregisterRun();
+          throw error;
+        }
+        unregister = () => {
+          unregisterChoice();
+          unregisterRun();
+        };
       } catch (error) {
         unregisterRecovery();
         await session.stop();
@@ -255,11 +298,11 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
       }
       try {
         if (run.resumed || setup.durationMinutes !== undefined)
-          run.report({
+          report({
             status: "running",
             phase: run.resumed ? "Resuming" : "Starting",
             readout: readout() as any,
-            ...(setup.durationMinutes !== undefined ? { resumeData: { deadlineMs } } : {}),
+            resumeData: resumeData(),
           });
         await session.start(civilianDistributionPlan(setup));
       } catch (error) {
@@ -279,7 +322,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
           return;
         }
         if (!session.requestStop) {
-          run.report({
+          report({
             status: "paused",
             phase: "Stop blocked",
             why: "The controller cannot verify a safe stop.",
@@ -289,7 +332,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
         void session
           .requestStop()
           .catch((error) =>
-            run.report({ status: "paused", phase: "Stop blocked", why: String(error) }),
+            report({ status: "paused", phase: "Stop blocked", why: String(error) }),
           );
       };
       windDown();
@@ -305,7 +348,7 @@ export function createCivilianDistributionRun(host: DistributionHost | null = nu
             .stop()
             .then(() => {
               if (!terminal && session?.custody?.().missionSettled)
-                run.report({
+                report({
                   status: "stopped",
                   phase: "Stopped",
                   why: "Original native custody is settled; session release still requires independent readback.",

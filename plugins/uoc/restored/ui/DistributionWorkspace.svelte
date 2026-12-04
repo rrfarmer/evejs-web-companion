@@ -12,7 +12,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { active, type Office, type Operation } from "../../logistics/model.ts";
-  import type { DistributionView, FleetRow } from "../../logistics/store.ts";
+  import type { DistributionView, FleetRow, OperationView } from "../../logistics/store.ts";
   import CenterHeading from "./CenterHeading.svelte";
   import CenterStatus from "./CenterStatus.svelte";
 
@@ -34,6 +34,7 @@
     onEdit,
     onStart,
     onStop,
+    onDelete,
     onAdd,
     onRefresh,
     onConnect,
@@ -42,7 +43,7 @@
   }: {
     view: DistributionView;
     section: Section;
-    selected: Operation | undefined;
+    selected: OperationView | undefined;
     availability: Record<number, Availability>;
     names: Record<number, string | null>;
     docks: Record<number, string | null>;
@@ -57,6 +58,7 @@
     onEdit: (op: Operation) => void;
     onStart: (op: Operation) => void;
     onStop: (op: Operation) => void;
+    onDelete: (op: OperationView) => void;
     onAdd: () => void;
     onRefresh: () => void;
     onConnect: (pilot: FleetRow) => void;
@@ -230,6 +232,7 @@
                 {:else}
                   <button type="button" disabled={busy} onclick={() => onEdit(op)}>Edit</button>
                   <button type="button" class="primary" disabled={busy || !view.roster.length} onclick={() => onStart(op)}>Start</button>
+                  {#if op.canDelete}<button type="button" class="danger" disabled={busy} onclick={() => onDelete(op)}>Delete</button>{/if}
                 {/if}
               </div>
             </div>

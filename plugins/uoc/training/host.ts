@@ -5,7 +5,7 @@ export { trainingTargets } from "../shared/trainingTargets.ts";
 import { randomUUID } from "node:crypto";
 import { fittingItems, fittingRow } from "../shared/savedFitting.ts";
 import type { BackendRun, PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
-import { reconcile, preDispatchRefusal, queueSaveRefused } from "./reconcile.ts";
+import { definiteSkillPurchaseRefusal, reconcile, preDispatchRefusal, queueSaveRefused } from "./reconcile.ts";
 import { trainingDocument } from "./hr.ts";
 import {
   cents,
@@ -30,12 +30,14 @@ import {
   clearNativeQueue,
   clearQueueSetup,
   compactTrainingInspection,
+  matchesSkillReview,
   nativeTrainingQueue,
   pendingTrainingQueue,
-  skillReviewKey,
   skillSheetInspection,
   trainingQueueAdditions,
+  trainingQueueMatches,
   trainingQueueProof,
+  trainingQueueUnchanged,
   verifyReviewedAdditions,
 } from "./queue.ts";
 
@@ -574,7 +576,7 @@ export function createTrainingRun(
         if (!response.ok || data?.ok === false) {
           const error = Object.assign(
             Error(data?.message || data?.error || `Read failed (${response.status}).`),
-            { status: response.status },
+            { status: response.status, code: data?.error, refusal: data?.refusal },
           );
           if (preDispatchRefusal(response.status, data))
             Object.assign(error, { preDispatch: true });
@@ -750,6 +752,7 @@ export function createTrainingRun(
           if (!Number.isSafeInteger(total) || total > cents(setup.maxSpendISK))
             throw Error("Required books exceed the reviewed spending limit.");
         }
+        const reviewedQueue = pendingTrainingQueue(sheet);
         const reviewedAdditions =
           setup.skillAction === "purchase-and-queue" ? trainingQueueAdditions(sheet, targets) : undefined;
         if (setup.skillReviewKey) {
@@ -759,14 +762,13 @@ export function createTrainingRun(
           if (
             !positive(corporationID) ||
             (setup.corporationPlanID && corporationID !== setup.corporationID) ||
-            skillReviewKey(corporationID, targets, sheet, total, reviewedAdditions) !==
-              setup.skillReviewKey
+            !matchesSkillReview(setup.skillReviewKey, corporationID, targets, sheet, total, reviewedAdditions)
           )
             throw Error("The skill sheet, queue or quote changed; review again.");
         }
         if (
           reviewedAdditions &&
-          pendingTrainingQueue(sheet).entries.length + reviewedAdditions.length > sheet.queue.maxEntries
+          reviewedQueue.entries.length + reviewedAdditions.length > reviewedQueue.maxEntries
         )
           throw Error("The skill queue has insufficient capacity.");
         if (missing.length) {
@@ -883,7 +885,8 @@ export function createTrainingRun(
           try {
             await call("skillHandler", "PurchaseSkills", [missing], null, true);
           } catch (error) {
-            if ((error as any)?.preDispatch) throw error;
+            const refusal = definiteSkillPurchaseRefusal(error);
+            if (refusal) throw refusal;
           }
           sheet = await reconcile(
             async () => {
@@ -923,22 +926,24 @@ export function createTrainingRun(
         const additions = reviewedAdditions && !missing.length
           ? reviewedAdditions
           : trainingQueueAdditions(sheet, targets);
-        if (reviewedAdditions && missing.length) verifyReviewedAdditions(additions, reviewedAdditions);
+        if (reviewedAdditions && missing.length) {
+          if (!trainingQueueMatches(reviewedQueue.entries, sheet))
+            throw Error("The queue or skills changed during training. Review the current plan.");
+          verifyReviewedAdditions(additions, reviewedAdditions);
+        }
         const pending = pendingTrainingQueue(sheet);
-        const merged = [...pending.entries, ...additions];
-        if (merged.length > sheet.queue.maxEntries)
+        if (pending.entries.length + additions.length > pending.maxEntries)
           throw Error("The skill queue has insufficient capacity.");
         let verifiedSheet = sheet;
         if (additions.length) {
           const last = await readSheet();
           const lastQueue = pendingTrainingQueue(last);
-          if (
-            signature(lastQueue.entries) !== signature(pending.entries) ||
-            signature(last.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level }))) !==
-              signature(sheet.skills.map((s) => ({ typeID: s.typeID, toLevel: s.level })))
-          )
+          if (!trainingQueueUnchanged(sheet, last))
             throw Error("The queue or skills changed before submission.");
-          if (merged.length > last.queue.maxEntries)
+          const currentAdditions = trainingQueueAdditions(last, targets);
+          verifyReviewedAdditions(currentAdditions, additions);
+          const merged = [...lastQueue.entries, ...currentAdditions];
+          if (merged.length > lastQueue.maxEntries)
             throw Error("The skill queue has insufficient capacity.");
           await verifyFit();
           const activate = lastQueue.entries.length ? lastQueue.active : true;
@@ -957,10 +962,7 @@ export function createTrainingRun(
           verifiedSheet = await reconcile(
             async () => {
               const after = await readSheet();
-              const queue = pendingTrainingQueue(after);
-              return signature(queue.entries) === signature(merged) && queue.active === activate
-                ? after
-                : null;
+              return trainingQueueMatches(merged, after, activate) ? after : null;
             },
             current,
             "The submitted skill queue is not verified.",
