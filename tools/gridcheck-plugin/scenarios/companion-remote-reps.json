@@ -1,5 +1,5 @@
 {
-  "description": "A buddy-tanked pair of companions repairs each other without a human calling for it, and stops once the hurt one is whole. Both follow their boss out; one's armour is set to half, so it asks the fleet for armour reps on its own ship and the other answers with its remote repairer. The repairer is then switched off three ways in turn: the hurt ship whole again; the repairing ship's capacitor down to 20%; and the hurt ship jumping off the grid.",
+  "description": "A buddy-tanked pair of companions repairs each other without a human calling for it, and stops once the hurt one is whole. Both follow their boss out; one's armour is set to half, so it asks the fleet for armour reps on its own ship and the other answers with its remote repairer. The repairer is then switched off two ways in turn: the hurt ship whole again, and the repairing ship's capacitor down to 20%. Last, the hurt ship jumps off the grid mid-repair, and nothing may be refused.",
   "recipe": "companion-reps",
   "watch": { "pilot": "e2erepa" },
   "setup": [
@@ -59,7 +59,7 @@
     { "match": "BOT what=issue phase~Obeying says~activate", "note": "the other answered with its remote repairer" },
     { "match": "BOT what=issue phase~Remote says~deactivate why~whole", "note": "switched off once the ship was whole" },
     { "match": "BOT what=issue phase~Remote says~deactivate why~Capacitor", "note": "switched off with its own capacitor low" },
-    { "match": "BOT what=issue phase~Remote says~deactivate why~longer", "note": "switched off once the ship left the grid" },
+    { "match": "no BOT what=result ok=false", "note": "nothing was refused, the hurt ship's jump off the grid included: the server stops a remote repairer whose target is gone" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
 }
