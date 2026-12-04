@@ -274,7 +274,13 @@ export interface DronesTrace {
    * aboard and the rule did not let them out. `unknownClass` counts the targets
    * whose ship class had not resolved yet, which the rule reads as smaller.
    */
-  readonly launchHeld?: { readonly rule: string; readonly targets: number; readonly unknownClass: number };
+  readonly launchHeld?: {
+    readonly rule: string;
+    readonly targets: number;
+    readonly unknownClass: number;
+    /** The targets' types, nearest first as the grid lists them. */
+    readonly typeIDs: readonly (number | null)[];
+  };
 }
 
 export interface CompanionTrace {

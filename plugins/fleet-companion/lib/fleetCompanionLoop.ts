@@ -10885,6 +10885,7 @@ function roleLaunch(
         targets: targets.length,
         unknownClass: targets.filter((entity) =>
           groups === null || entity.typeID === null || isBattleshipOrLargerGroup(groups[entity.typeID]) === null).length,
+        typeIDs: targets.map((entity) => entity.typeID),
       });
       return null;
     }
