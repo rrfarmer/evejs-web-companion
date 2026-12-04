@@ -1,6 +1,7 @@
 import { decodeParkingPolicy, type ParkingPolicy } from "../shared/parkingPolicy.ts";
 import { readContinuation, type MissionContinuation } from "../civilian/acceptedMission.ts";
 import type { BotScript, JsonValue, MacroStep } from "../../../web/src/plugin-api/index.ts";
+import { readStorylineOfferChoice, type StorylineOfferChoice } from "./storylineOffers.ts";
 
 type Agent =
   | { readonly mode: "manual"; readonly agentID: number; readonly stationID: number }
@@ -18,6 +19,8 @@ export interface CivilianDistributionSetup {
   readonly parking?: ParkingPolicy;
   readonly durationMinutes?: number;
   readonly continuation?: MissionContinuation;
+  /** Absent means Pause. The owner can change it while the run flies. */
+  readonly storylineOffers?: StorylineOfferChoice;
 }
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -32,9 +35,15 @@ export function decodeDistributionSetup(value: unknown): CivilianDistributionSet
   if (
     !record(value) ||
     !Object.keys(value).every((k) =>
-      ["agent", "maxJumps", "missionCount", "parking", "durationMinutes", "continuation"].includes(
-        k,
-      ),
+      [
+        "agent",
+        "maxJumps",
+        "missionCount",
+        "parking",
+        "durationMinutes",
+        "continuation",
+        "storylineOffers",
+      ].includes(k),
     ) ||
     !["agent", "maxJumps", "missionCount"].every((k) => Object.hasOwn(value, k)) ||
     !positive(value.missionCount) ||
@@ -52,6 +61,9 @@ export function decodeDistributionSetup(value: unknown): CivilianDistributionSet
     return null;
   const continuation =
     value.continuation === undefined ? undefined : readContinuation(value.continuation);
+  const storylineOffers =
+    value.storylineOffers === undefined ? undefined : readStorylineOfferChoice(value.storylineOffers);
+  if (storylineOffers === null) return null;
   if (
     continuation === null ||
     (continuation && (value.missionCount !== 1 || value.durationMinutes !== undefined))
@@ -63,6 +75,7 @@ export function decodeDistributionSetup(value: unknown): CivilianDistributionSet
       ? {}
       : { durationMinutes: value.durationMinutes as number }),
     ...(continuation ? { continuation } : {}),
+    ...(storylineOffers ? { storylineOffers } : {}),
   };
   const a = value.agent;
   if (

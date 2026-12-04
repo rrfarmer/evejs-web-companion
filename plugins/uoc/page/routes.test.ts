@@ -179,6 +179,7 @@ test("Distribution renders named routes, confirmed progress and freight needing 
   const { default: Editor } = await import("../restored/ui/DistributionEditor.svelte");
   const selected = {
     id: "route",
+    canDelete: false,
     config: {
       name: "Ore delivery",
       mode: "MANUAL",
@@ -235,6 +236,16 @@ test("Distribution renders named routes, confirmed progress and freight needing 
   assert.match(operations, /Delivery Hub.*Division 1/s);
   assert.match(operations, /6 \/ 15 delivered/);
   assert.match(operations, /Finishing freight/);
+  assert.doesNotMatch(operations, />Delete<\/button>/);
+  for (const canDelete of [false, true]) {
+    const stopped = { ...selected, canDelete, execution: { ...selected.execution, state: "STOPPED" } };
+    const html = render(Workspace, { props: {
+      ...props, section: "operations", selected: stopped,
+      view: { ...props.view, operations: [stopped], roster: canDelete ? [] : props.view.roster },
+    } }).body;
+    assert.equal(/>Delete<\/button>/.test(html), canDelete);
+    assert.match(html, /1 saved/);
+  }
   const fleet = render(Workspace, { props: { ...props, section: "fleet" } }).body;
   assert.match(
     fleet,

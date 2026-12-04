@@ -18,6 +18,7 @@ import { withCivilianPolicy } from "./shared/civilianReport.ts";
 import { worldRoute } from "./shared/backendScope.ts";
 import { createOwnerTrainingServices } from "./training/ownerServices.ts";
 import { pilotServiceOwner, runControlRoutes } from "./runControl.ts";
+import { storylineOfferRoutes } from "./distribution/storylineOffers.ts";
 import { relocationRun } from "./relocation/model.ts";
 
 export { decodeCivilianMiningSetup, civilianMiningPlan } from "./mining/setup.ts";
@@ -155,6 +156,7 @@ export function createUocBackend(): BackendDefinition {
     ...miningRoutes,
     ...civilianCheckpointRoutes,
     ...runControlRoutes,
+    ...storylineOfferRoutes,
     ...createOwnerTrainingServices({ owner: pilotServiceOwner }, startRun),
   };
   const drivers: Record<string, BackendRun> = {

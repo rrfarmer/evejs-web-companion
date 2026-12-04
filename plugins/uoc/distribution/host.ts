@@ -8,8 +8,10 @@ import { uocStore } from "../backendStores.ts";
 import { createPilotSession } from "../../../web/src/plugin-api/pilotSession.ts";
 import {
   completionReceipt,
+  completionState,
   createDistributionFence,
   distributionAcceptedMission,
+  DistributionCompletionUnconfirmed,
 } from "./fence.ts";
 import { createCivilianDistributionRun, type DistributionHost } from "./backend.ts";
 import { decodeDistributionSetup } from "./plan.ts";
@@ -33,6 +35,7 @@ import {
   confirmedMissionAccept,
   declineOffer,
   existingMissionRefusal,
+  isStorylineAgentType,
   missionRefusalText,
   referralConflict,
   referralTargets,
@@ -107,6 +110,8 @@ export function createDistributionHost(
         parking = false,
         inMutation = false,
         actionSequence = 0;
+      const ignoredStorylineOffers = new Set<string>();
+      const storylineAgents = new Map<number, boolean>();
       let completedCount = 0,
         workEnded = false,
         continuationUnavailable = false;
@@ -574,6 +579,97 @@ export function createDistributionHost(
           },
         });
       }
+      async function declineStorylineOffer(row: JournalRow) {
+        await declineOffer(
+          row,
+          {
+            session,
+            journal: client.journal,
+            record: client.agentRecord,
+            dialogue: client.dialogue,
+            guard,
+            briefing: async (id) => {
+              const r = await client.agentBriefing(id);
+              if (r.errors?.briefing) throw Error(r.errors.briefing);
+              return r.briefing;
+            },
+            // Not this run's mission, so the courier ledger stays out of it. A lost reply is
+            // settled by the journal read that follows: the offer is either gone or still there.
+            async dispatch(write) {
+              guard();
+              inMutation = true;
+              try {
+                await write();
+              } finally {
+                inMutation = false;
+              }
+            },
+          },
+          { storyline: true },
+        );
+      }
+      // The server issues a storyline offer from its own agent when a mission is completed.
+      // It is settled here, between missions, never while a courier mission is held.
+      // Returns true when the journal changed and the caller should read it again.
+      async function settleStorylineOffers(journal: MissionJournal) {
+        for (const row of journal.offered.filter((r) => r.important === true)) {
+          // Other important offers, such as an arc the pilot left in the journal, are not the
+          // run's business. An agent's type never changes, so it is read once per run.
+          let storylineAgent = storylineAgents.get(row.agentID);
+          if (storylineAgent === undefined) {
+            const agent = await client.agentRecord(row.agentID);
+            storylineAgent = agent?.agentID === row.agentID && isStorylineAgentType(agent.agentTypeID);
+            storylineAgents.set(row.agentID, storylineAgent);
+          }
+          if (!storylineAgent) continue;
+          const choice = options.storylineOffers?.() ?? "pause",
+            label = missionLabel(row);
+          if (choice === "ignore") {
+            if (!ignoredStorylineOffers.has(row.missionKey)) {
+              ignoredStorylineOffers.add(row.missionKey);
+              phase("Checking mission", `${label}: storyline offer left in the journal.`);
+            }
+            continue;
+          }
+          if (choice === "pause") {
+            // Wait here rather than end the run: it carries on once the offer leaves the
+            // offered list (accepted or declined in game) or the choice is changed. Stop still
+            // works, because guard() throws once a stop is requested.
+            phase(
+              "Needs attention",
+              `${label} is a storyline offer. The run is waiting: accept or decline it in game, or set storyline offers to Reject or Ignore.`,
+            );
+            const stillPause = () => (options.storylineOffers?.() ?? "pause") === "pause";
+            while (stillPause()) {
+              for (let second = 0; second < 10 && stillPause(); second++) {
+                guard();
+                await wait(1000);
+              }
+              guard();
+              const now = await client.journal();
+              if (!now.offered.some((r) => r.missionKey === row.missionKey)) break;
+            }
+            return true;
+          }
+          phase("Declining storyline offer", `${label}: declining the storyline offer.`);
+          try {
+            await declineStorylineOffer(row);
+          } catch (error) {
+            throw Error(
+              `${label}: the storyline offer could not be declined, so the run paused. ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          }
+          const after = await client.journal();
+          if ([...after.active, ...after.offered].some((r) => r.missionKey === row.missionKey))
+            throw Error(
+              `${label}: the storyline offer is still in the journal after Decline, so the run paused.`,
+            );
+          note("storyline-declined", { agentID: row.agentID });
+          return true;
+        }
+        return false;
+      }
       async function press(
         agentID: number,
         kind: "request" | "accept" | "complete",
@@ -662,13 +758,9 @@ export function createDistributionHost(
               fence.refuse((await client.evidence()).proof);
               return refusal;
             }
-            if (continuation && intent.kind === "complete") {
+            if (intent.kind === "complete") {
               const journal = await client.journal().catch(() => null);
-              if (
-                journal?.completed?.some(
-                  (row) => row.agentID === agentID && row.missionKey === missionKey,
-                )
-              )
+              if (journal && completionState(intent, journal) === "completed")
                 return fence.reconcile(journalEvidence(journal), continuation);
             }
             throw error;
@@ -856,6 +948,7 @@ export function createDistributionHost(
               ? (flight.stationID ?? flight.structureID ?? flight.systemID)
               : flight.systemID) ?? undefined,
         });
+        if (!boundMission && !continuation && (await settleStorylineOffers(journal))) return false;
         let initial: JournalRow | null = null,
           agent: Awaited<ReturnType<typeof client.record>> | null = null;
         if (boundMission) {
@@ -1100,6 +1193,14 @@ export function createDistributionHost(
         });
         return true;
       }
+      function reconcileMission(proof: DistributionEvidence) {
+        const receipt = fence.reconcile(proof, continuation);
+        if (receipt) {
+          actionSequence = Math.max(actionSequence, receipt.invocationID);
+          completedCount++;
+        }
+        return receipt;
+      }
       async function reconcileResumedMission() {
         const row = continuation ? ledger.inspect(1, run.characterID) : resumed;
         if (!row || row.done || (!row.mission && !row.pending)) return;
@@ -1129,17 +1230,14 @@ export function createDistributionHost(
           row.acceptedAt &&
           bound?.missionState === 2 &&
           bound.missionKey === row.mission?.missionKey;
-        const receipt = fence.reconcile(
+        const receipt = reconcileMission(
           checkAcceptance
             ? { ...proof, acceptedAt: (await client.briefing(bound.agentID)).acceptedAt }
             : proof,
-          continuation,
         );
         if (receipt) {
-          actionSequence = Math.max(actionSequence, receipt.invocationID);
           options.bindAccepted(run.botID, receipt.agentID, receipt.missionKey);
-          completedCount++;
-          options.confirmed(receipt, null, "Mission left the journal after Complete was sent.");
+          options.confirmed(receipt, null, "Native completion confirmed for the original Delivery mission.");
         }
       }
       async function work() {
@@ -1243,14 +1341,29 @@ export function createDistributionHost(
           const row = ledger.inspect(1, run.characterID);
           if (!row || row.runID !== run.botID)
             throw Error("The exact Distribution owner journal is unavailable.");
-          const intent = row.pending?.intent,
-            { proof } = await client.evidence(
-              intent && (intent.kind === "load" || intent.kind === "unload")
-                ? intent.typeID
-                : undefined,
-            );
+          const intent = row.pending?.intent;
+          const checkingCompletion = intent?.kind === "complete";
+          let reason: string | undefined;
+          const proof = checkingCompletion || row.completion
+            ? await client.journal().then(journalEvidence).catch((error: unknown) => {
+                if (!checkingCompletion) throw error;
+                reason = "Delivery Complete is unconfirmed. The native mission journal could not be read.";
+                return null;
+              })
+            : (await client.evidence(
+                intent?.kind === "load" || intent?.kind === "unload" ? intent.typeID : undefined,
+              )).proof;
           let reconciled = false;
-          if (row.pending?.acknowledged) {
+          if (checkingCompletion && proof) {
+            try {
+              const receipt = reconcileMission(proof);
+              if (receipt) options.restoreCompleted(receipt, null);
+              reconciled = true;
+            } catch (error) {
+              if (!(error instanceof DistributionCompletionUnconfirmed)) throw error;
+              reason = error.message;
+            }
+          } else if (proof && row.pending?.acknowledged) {
             fence.settle(proof);
             reconciled = true;
           }
@@ -1273,15 +1386,16 @@ export function createDistributionHost(
                   kind: f.stationID ? "station" : "structure",
                 }
               : null,
-            journalStatus:
-              proof.journal.active.length + proof.journal.offered.length ? "NONEMPTY" : "EMPTY",
-            activeMissions: proof.journal.active.length,
-            offeredMissions: proof.journal.offered.length,
-            reason: after.pending
+            journalStatus: !proof
+              ? "UNREADABLE"
+              : proof.journal.active.length + proof.journal.offered.length ? "NONEMPTY" : "EMPTY",
+            activeMissions: proof?.journal.active.length,
+            offeredMissions: proof?.journal.offered.length,
+            reason: reason ?? (after.pending
               ? "The dispatched " + after.pending + " remains unknown; no replay."
               : after.missionSettled
                 ? "Original journal settlement is verified."
-                : "Native mission/cargo remains unfinished; docking does not complete it.",
+                : "Native mission/cargo remains unfinished; docking does not complete it."),
           };
         },
         async start() {

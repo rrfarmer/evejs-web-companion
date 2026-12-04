@@ -24,16 +24,21 @@ test('a currently active operation cannot enter the native equipment executor',a
  assert.equal(f.calls.some(p=>p.includes('/provisioning/')),false);
 });
 
-for(const [existing,corporate] of [[false,false],[false,true],[true,false],[true,true]])test(`Cockpit verifies the ${existing?'assembled':'new'} Covetor with ${corporate?'corporate':'personal'} storage of the previous ship`,async()=>{
+for (const [existing, corporate, personalSource, alreadyFitted] of [
+ [false, false, false, false], [false, true, false, false],
+ [true, false, false, false], [true, true, false, false],
+ [false, false, true, false], [false, false, true, true],
+] as const) test(`Cockpit verifies the ${alreadyFitted?'current':existing?'assembled':'new'} Covetor with ${personalSource?'fresh personal stock':corporate?'corporate storage':'personal storage'}`,async()=>{
  const {session,read:ownerRead}=fixture();
- const selection={goalTypeID:17476,corporationID:5,fittingID:4,division:7,fingerprint:'fit',reviewedPlanFingerprint:'review'};
+ const selection={goalTypeID:17476,corporationID:5,fittingID:4,division:7,fingerprint:'fit',reviewedPlanFingerprint:'review',
+  ...(personalSource?{sourceKind:'hangar'}:{})};
  const equipment=[[27,20,1],[92,21,1],[87,2203,5]];
  const modules=[{itemID:501,typeID:20,flagID:27},{itemID:502,typeID:21,flagID:92}];
  const calls:string[]=[],reviewInputs:unknown[]=[];
  const dict=(entries:unknown[][])=>({type:'dict',entries});
  const keyval=(entries:unknown[][])=>({type:'object',name:'util.KeyVal',args:dict(entries)});
  const time={type:'long',value:'134385165369180001'};
- let applied=false,moved=false;
+ let applied=alreadyFitted,moved=false,unrelatedStock=false;
  let simulation:unknown;
  Object.assign(session.flow.requestOptions(),{
   baseUrl:'http://test',
@@ -68,7 +73,7 @@ for(const [existing,corporate] of [[false,false],[false,true],[true,false],[true
    assert.deepEqual(fit.fitData,[{flagID:27,typeID:20,quantity:1},{flagID:92,typeID:21,quantity:1}]);
    simulation={shipTypeID:17476,slots:[{family:'high',index:0,module:{typeID:20}},{family:'rig',index:0,module:{typeID:21}}],
     moduleStates:{27:1,92:1},
-    resources:{cpu:{known:true,used:10,total:20},powergrid:{known:true,used:1,total:3}},
+    resources:{cpu:{known:true,used:alreadyFitted?21:10,total:20},powergrid:{known:true,used:1,total:3}},
     stats:{bays:{droneCapacity:{known:true,value:50}}}};
   },
  });
@@ -101,22 +106,30 @@ for(const [existing,corporate] of [[false,false],[false,true],[true,false],[true
   if(path==='/api/bridge/flight/status')return {flight:{docked:true,stationID:600,shipID:applied?55:9}};
   if(path==='/api/bridge/provisioning/ship-review'){
    reviewInputs.push(body);
+   const pin=personalSource
+    ?{descriptor:{kind:'hangar'},ownerID:7,locationID:600,flag:4,office:null,dockedLocationID:600}
+    :{descriptor:{kind:'corp',corporationID:5,division:7},ownerID:5,locationID:800,flag:121,office:'corpOffice:800',dockedLocationID:600};
+   const stock={itemID:1055,typeID:17476,ownerID:7,locationID:600,flagID:4,quantity:1,singleton:false};
    return {
     context:{characterID:7,corporationID:5,shipID:applied?55:9,shipTypeID:applied?17476:1,locationID:600},
     contract:{definition:{fingerprint:'fit'},shipTypeID:17476,equipment,structural:equipment.slice(0,2)},
     canApply:true,plan:{mode:applied?'ALREADY_SATISFIED':'NEW_HULL',targetHullTypeID:17476,targetHullID:null,shortages:[],unsupported:[],destructiveActions:[],
+     hullQuantity:applied?0:1,hullSourceItemID:applied?null:1055,supplies:[],optionalSavedCargo:[],
      requirements:equipment.map(([flag,typeID,quantity])=>({flag,typeID,quantity,kind:flag===87?'LOADED':'FITTED'}))},
-    source:{pin:{descriptor:{kind:'corp',corporationID:5,division:7},ownerID:5,locationID:800,flag:121,office:'corpOffice:800',dockedLocationID:600},
-     access:{query:true,take:true},rows:[]},
-    reviewID:'native-review',reviewHash:'review',expiresAt:Date.now()+30000,status:{equipment:applied?'VERIFIED':'MODIFIED'},
+    source:{pin,access:{query:true,take:true},rows:personalSource
+     ?[...(!applied?[stock]:[]),...(unrelatedStock?[{...stock,itemID:1056,typeID:999}]:[])]
+     :[]},
+    reviewID:unrelatedStock?'fresh-review':'native-review',reviewHash:unrelatedStock?'fresh-hash':'review',
+    expiresAt:Date.now()+30000,status:{equipment:applied?'VERIFIED':'MODIFIED'},
    };
   }
   if(path==='/api/bridge/provisioning/provision-ship'){
    assert.equal(existing,false);
-   assert.deepEqual(body,{reviewID:'native-review',reviewHash:'review',confirm:true});
+   const reviewID=unrelatedStock?'fresh-review':'native-review';
+   assert.deepEqual(body,{reviewID,reviewHash:unrelatedStock?'fresh-hash':'review',confirm:true});
    calls.push(path);
    applied=true;
-   return {state:'COMPLETE',operationID:'native-review',result:{equipment:'VERIFIED'},manifest:{targetHullID:55,originalShipID:9}};
+   return {state:'COMPLETE',operationID:reviewID,result:{equipment:'VERIFIED'},manifest:{targetHullID:55,originalShipID:alreadyFitted?55:9}};
   }
   if(path==='/api/bridge/inventory/transfer'){
    assert.equal(applied,true);
@@ -135,7 +148,10 @@ for(const [existing,corporate] of [[false,false],[false,true],[true,false],[true
   return ownerRead(path,options);
  };
  const preview=await cockpitProvisioning(session,'provision-inspect',selection,read);
- assert.deepEqual(preview.readout.resources.droneBay,{required:25,capacity:50,reason:null,simulated:true});
+ if(alreadyFitted) {
+  assert.equal(preview.readout.resources.fits,false);
+  assert.equal(preview.readout.nativeResources.fits,true);
+ } else assert.deepEqual(preview.readout.resources.droneBay,{required:25,capacity:50,reason:null,simulated:true});
  assert.equal(preview.readout.fittingService,'UNKNOWN');
  assert.equal(preview.readout.canApply,true);
  assert.deepEqual(preview.readout.applyBlockers,[]);
@@ -153,6 +169,7 @@ for(const [existing,corporate] of [[false,false],[false,true],[true,false],[true
   accepted={...corporateStorage,reviewedPlanFingerprint:inspected.readout.reviewedPlanFingerprint};
  }
 
+ unrelatedStock=personalSource;
  const result=await cockpitProvisioning(session,'provision-apply',accepted,read);
  assert.equal(result.phase,'Provisioning verified');
  assert.equal(result.readout.shipID,55);

@@ -17,8 +17,8 @@ import {
   applyExistingHull,
   reviewExistingHull,
   verifyPersonalHull,
-  type ExistingHull,
 } from "./existingHull.ts";
+import { reviewedPlanIdentity } from "./reviewPlan.ts";
 import { applySavedSupplies } from "./savedSupplies.ts";
 
 type Setup = {
@@ -99,120 +99,8 @@ function setupOf(value: unknown, mode: "inspect" | "apply"): Setup | null {
   };
 }
 
-/** Hash only stable, operator-reviewed physical inputs; session review handles never enter it. */
-export function reviewedPlanFingerprint(
-  r: any,
-  storage?: { officeID: number; division: number } | null,
-  existing?: ExistingHull | null,
-  savedFittingSupplies = false,
-): string {
-  const pin = r?.source?.pin,
-    plan = r?.plan;
-  if (
-    !positive(r?.context?.characterID) ||
-    !positive(r?.context?.shipID) ||
-    !positive(r?.context?.locationID) ||
-    !positive(pin?.ownerID) ||
-    !(pin?.locationID === null || positive(pin?.locationID)) ||
-    !Number.isSafeInteger(pin?.flag) ||
-    !object(pin?.descriptor) ||
-    !(
-      typeof pin?.office === "string" ||
-      (pin?.descriptor?.kind === "hangar" && pin?.office === null)
-    ) ||
-    !Array.isArray(r?.source?.rows) ||
-    !Array.isArray(plan?.requirements) ||
-    !Array.isArray(plan?.supplies) ||
-    !Array.isArray(plan?.optionalSavedCargo) ||
-    !Array.isArray(plan?.destructiveActions) ||
-    typeof plan?.mode !== "string" ||
-    !positive(plan?.targetHullTypeID) ||
-    !Number.isSafeInteger(plan?.hullQuantity) ||
-    !(plan?.hullSourceItemID === null || positive(plan?.hullSourceItemID)) ||
-    !(plan?.targetHullID === null || positive(plan?.targetHullID)) ||
-    typeof r?.contract?.definition?.fingerprint !== "string"
-  )
-    throw Error("Physical provisioning plan is incomplete.");
-  const normalize = (value: any): any =>
-    Array.isArray(value)
-      ? value.map(normalize)
-      : object(value)
-        ? Object.fromEntries(
-            Object.keys(value)
-              .sort()
-              .map((k) => [k, normalize(value[k])]),
-          )
-        : value;
-  const rows = r.source.rows
-    .map((row: any) => {
-      if (
-        !positive(row.itemID) ||
-        !positive(row.typeID) ||
-        !positive(row.ownerID) ||
-        !positive(row.locationID) ||
-        !Number.isSafeInteger(row.flagID) ||
-        !positive(row.quantity) ||
-        typeof row.singleton !== "boolean"
-      )
-        throw Error("Physical provisioning source is incomplete.");
-      return [
-        row.itemID,
-        row.typeID,
-        row.ownerID,
-        row.locationID,
-        row.flagID,
-        row.quantity,
-        row.singleton,
-      ];
-    })
-    .sort((a: any[], b: any[]) => a[0] - b[0]);
-  if (new Set(rows.map((row: any[]) => row[0])).size !== rows.length)
-    throw Error("Physical provisioning source is ambiguous.");
-  const fitTypes = new Set([
-    plan.targetHullTypeID,
-    ...plan.requirements.map((row: any) => row.typeID),
-    ...plan.supplies.map((row: any) => row.typeID),
-  ]);
-  const stable = {
-    characterID: r.context.characterID,
-    shipID: r.context.shipID,
-    locationID: r.context.locationID,
-    fitFingerprint: r.contract.definition.fingerprint,
-    fitProvider: r.contract.definition.characterID,
-    fitCorporation: r.contract.definition.corporationID,
-    source: {
-      descriptor: pin.descriptor,
-      ownerID: pin.ownerID,
-      locationID: pin.locationID,
-      flag: pin.flag,
-      office: pin.office,
-      dockedLocationID: pin.dockedLocationID ?? null,
-      rows: pin.descriptor.kind === "corp" ? rows.filter((row: any[]) => fitTypes.has(row[1])) : rows,
-    },
-    ...(storage
-      ? { previousShipStorage: { officeID: storage.officeID, division: storage.division } }
-      : {}),
-    ...(existing ? { existing } : {}),
-    ...(savedFittingSupplies ? { savedFittingSupplies: true } : {}),
-    plan: {
-      mode: plan.mode,
-      targetHullTypeID: plan.targetHullTypeID,
-      targetHullID: plan.targetHullID,
-      hullQuantity: plan.hullQuantity,
-      hullSourceItemID: plan.hullSourceItemID,
-      requirements: plan.requirements,
-      candidateEquipment: plan.candidateEquipment ?? null,
-      oldShipDestination: plan.oldShipDestination ?? null,
-      oldShipContents: plan.oldShipContents ?? null,
-      supplies: plan.supplies,
-      optionalSavedCargo: plan.optionalSavedCargo,
-      destructiveActions: plan.destructiveActions,
-      ...(Array.isArray(r.contract.charges) ? { charges: r.contract.charges } : {}),
-    },
-  };
-  return createHash("sha256")
-    .update(JSON.stringify(normalize(stable)))
-    .digest("hex");
+export function reviewedPlanFingerprint(...args: Parameters<typeof reviewedPlanIdentity>): string {
+  return createHash("sha256").update(reviewedPlanIdentity(...args)).digest("hex");
 }
 
 // The full native snapshot remains the input to the review hash and executor.
@@ -556,18 +444,18 @@ export function createProvisioningRun(
           resources.shipTypeID === setup.goalTypeID &&
           resources.source === "PILOT_BRAIN_CLIENT_SIMULATION" &&
           resources.fits;
-        const capacityReady =
-          candidateReady ||
-          (r.plan.mode === "ALREADY_SATISFIED" &&
-            nativeResources?.state === "NATIVE" &&
-            nativeResources.fits &&
-            nativeResources.allModulesOnline);
-        const droneBayReason =
-          r.plan.mode === "ALREADY_SATISFIED" ? null : resources.droneBay?.reason;
+        const alreadySatisfied = r.plan.mode === "ALREADY_SATISFIED";
+        const capacityReady = alreadySatisfied
+          ? nativeResources?.state === "NATIVE" && nativeResources.fits && nativeResources.allModulesOnline
+          : candidateReady;
+        const droneBayReason = alreadySatisfied ? null : resources.droneBay?.reason;
+        const capacityReason = alreadySatisfied
+          ? "Actual CPU/PG and online fitted modules are not verified."
+          : "Exact pilot-specific candidate CPU/PG is not verified.";
         const applyBlockers = [
           ...nativeApplyBlockers(r),
           ...(storage.reason ? [storage.reason] : []),
-          ...(!capacityReady ? ["Exact pilot-specific candidate CPU/PG is not verified."] : []),
+          ...(!capacityReady ? [capacityReason] : []),
           ...(droneBayReason ? [droneBayReason] : []),
           ...(skills.missing.length ? ["The pilot is missing required skills."] : []),
         ];
@@ -600,7 +488,7 @@ export function createProvisioningRun(
         if (stopping) throw Error("Provisioning stopped before dispatch.");
         if (setup.reviewedPlanFingerprint !== planFingerprint)
           throw Error("ReviewChanged: The physical provisioning plan changed; inspect again.");
-        if (resources.state === "SIMULATED" && !resources.fits)
+        if (!alreadySatisfied && resources.state === "SIMULATED" && !resources.fits)
           throw Error(
             `Provisioning blocked: CPU requires ${resources.cpu.used} tf / ${resources.cpu.total} available; Powergrid requires ${resources.powergrid.used} MW / ${resources.powergrid.total} available.`,
           );

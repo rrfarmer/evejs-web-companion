@@ -16,6 +16,7 @@ import {
   verifyPersonalHull,
   type ExistingHull,
 } from "../../provisioning/existingHull.ts";
+import { reviewedPlanIdentity } from "../../provisioning/reviewPlan.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
 import { readRequiredSkills } from "../../shared/pilotTypeData.ts";
 import { loadFitting } from "../../../../web/src/plugin-api/flying.ts";
@@ -28,6 +29,7 @@ const reviews = new Map<
     review: any;
     storage: StoragePlan | null;
     selection: ExistingHull | null;
+    identity: string | null;
   }
 >();
 
@@ -143,11 +145,12 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
       review: r,
       read: json,
     });
-    const nativeResources = r.plan.mode === "ALREADY_SATISFIED" ? await physical(r) : null;
-    const capacity =
-      (resources.state === "SIMULATED" && resources.fits) ||
-      (nativeResources?.fits && nativeResources.allModulesOnline);
-    const droneBayReason = r.plan.mode === "ALREADY_SATISFIED" ? null : resources.droneBay?.reason;
+    const alreadySatisfied = r.plan.mode === "ALREADY_SATISFIED";
+    const nativeResources = alreadySatisfied ? await physical(r) : null;
+    const capacity = alreadySatisfied
+      ? nativeResources?.fits && nativeResources.allModulesOnline
+      : resources.state === "SIMULATED" && resources.fits;
+    const droneBayReason = alreadySatisfied ? null : resources.droneBay?.reason;
     const applyBlockers = [
       ...nativeApplyBlockers(r),
       ...(!capacity ? ["Exact pilot CPU/PG qualification is unavailable or insufficient."] : []),
@@ -177,6 +180,7 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
     );
     if (storage.reason) applyBlockers.push(storage.reason);
     const canApply = applyBlockers.length === 0;
+    const recheckOnApply = selection !== null || input.source.kind === "hangar" || r.plan.mode === "ALREADY_SATISFIED";
     const fingerprint = selection
       ? Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
           n.toString(16).padStart(2, "0"),
@@ -190,6 +194,7 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
         review: r,
         storage: storage.plan,
         selection,
+        identity: recheckOnApply ? reviewedPlanIdentity(r, storage.plan, selection, setup.savedFittingSupplies) : null,
       });
     else reviews.delete(key(fingerprint));
     return finish("Provisioning inspected", {
@@ -221,11 +226,8 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
   if (!saved || saved.session !== session)
     throw Error("Inspect the exact native plan again before Apply.");
   reviews.delete(keyOfReview);
-  const originalShipID = saved.review.context.shipID,
-    operationID = saved.review.reviewID;
-  let result: any = null,
-    targetHullID: number;
-  if (saved.selection) {
+  let review = saved.review;
+  if (saved.identity !== null) {
     if (Date.now() >= saved.review.expiresAt)
       throw Error("The reviewed plan expired. Inspect the ship again.");
     const { review: fresh, selection } = await reviewExistingHull(
@@ -233,15 +235,21 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
       await json("/api/bridge/provisioning/ship-review", saved.input),
     );
     if (
-      fresh.reviewHash !== saved.review.reviewHash ||
       fresh.canApply !== true ||
-      JSON.stringify(selection) !== JSON.stringify(saved.selection)
+      reviewedPlanIdentity(fresh, saved.storage, selection, saved.input.supplyPolicy?.savedFittingSupplies) !== saved.identity
     )
       throw Error("The reviewed hull, fitting or stock changed. Inspect the ship again.");
     const { applyBlockers } = await qualify(fresh);
     if (applyBlockers.length) throw Error(applyBlockers.join(" "));
+    review = fresh;
+  }
+  const originalShipID = review.context.shipID,
+    operationID = review.reviewID;
+  let result: any = null,
+    targetHullID: number;
+  if (saved.selection) {
     targetHullID = saved.selection.itemID;
-    const applied = await applyExistingHull(json, fresh, saved.selection);
+    const applied = await applyExistingHull(json, review, saved.selection);
     if (!applied.ok) {
       await session.flow.loadInventory();
       current();
@@ -262,7 +270,7 @@ export async function cockpitProvisioning(session: Session, kind: string, setup:
   } else {
     result = await json("/api/bridge/provisioning/provision-ship", {
       reviewID: operationID,
-      reviewHash: saved.review.reviewHash,
+      reviewHash: review.reviewHash,
       confirm: true,
     });
     if (result.operationID !== operationID || result.manifest?.originalShipID !== originalShipID)

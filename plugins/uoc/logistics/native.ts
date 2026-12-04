@@ -27,7 +27,7 @@ type NativeMove = {
 };
 type MoveResult =
   | { kind: "confirmed"; quantity: number; keptID: boolean }
-  | { kind: "refused"; reason: string; unchanged?: true }
+  | { kind: "refused"; reason: string; unchanged?: true; sourceChanged?: true }
   | { kind: "unknown"; reason: string };
 type TransferOutcome = {
   error?: string;
@@ -201,11 +201,15 @@ export function createDistributionNative(
         bay.capacity.capacity <= 0 ||
         bay.capacity.used < 0 ||
         !bay.items.every(
-          (row: Stack) => positive(row?.itemID) && positive(row.typeID) && positive(row.quantity),
+          (row: Stack) =>
+            positive(row?.itemID) && positive(row.typeID) &&
+            (positive(row.quantity) || row.quantity === -1 || row.quantity === -2),
         )
       )
         continue;
-      rows[bay.key] = bay.items;
+      rows[bay.key] = bay.items.map((row: Stock) =>
+        row.quantity < 0 ? { ...row, quantity: 1, singleton: true } : row,
+      );
       volumes.push({ key: bay.key, capacity: bay.capacity.capacity, used: bay.capacity.used });
       unreadable.delete(bay.key);
     }
@@ -361,34 +365,35 @@ export function createDistributionNative(
   const move = async (m: NativeMove): Promise<MoveResult> => {
     const corp = { kind: "corp", division: m.office.division };
     const ship = m.line.bay === "cargo" ? { kind: "cargo" } : { kind: "shipBay", bay: m.line.bay };
-    // WC's expectedScope is for in-space transfers. At a dock the haul contract
-    // pins the office and stack, and we verify the Bot Host ship before calling it.
+    // WC's expectedScope is for in-space transfers. Verify the held ship and dock before the move.
     try {
       await checkDock(m.office, m.corporationID, m.shipID);
     } catch (error) {
       return { kind: "refused", reason: message(error) };
     }
     try {
+      // Singleton quantities can be -1 or -2 on the wire. Move the whole item
+      // by ID and require that same ID at the destination.
+      const wholeItem = m.line.singleton && m.source.quantity === 1 && m.line.quantity === 1;
       const result = await json("/api/bridge/inventory/transfer", {
         itemIDs: [m.source.itemID],
-        qty: m.line.quantity,
         from: m.leg === "pickup" ? corp : ship,
         to: m.leg === "pickup" ? ship : corp,
-        haulContract: {
-          stationID: m.office.destinationID,
-          locationKind: m.office.kind,
-          corporationID: m.corporationID,
-          division: m.office.division,
-          typeID: m.line.typeID,
-          sourceQuantity: m.source.quantity,
-        },
+        ...(wholeItem ? {} : {
+          qty: m.line.quantity,
+          haulContract: {
+            stationID: m.office.destinationID,
+            locationKind: m.office.kind,
+            corporationID: m.corporationID,
+            division: m.office.division,
+            typeID: m.line.typeID,
+            sourceQuantity: m.source.quantity,
+          },
+        }),
       });
-      if (result.transferStatus === "SUCCESS" && result.applied === true)
-        return {
-          kind: "confirmed",
-          quantity: m.line.quantity,
-          keptID: result.moved?.includes(m.source.itemID) === true,
-        };
+      const keptID = result.moved?.includes(m.source.itemID) === true;
+      if (result.applied === true && (wholeItem ? keptID : result.transferStatus === "SUCCESS"))
+        return { kind: "confirmed", quantity: m.line.quantity, keptID };
       return { kind: "unknown", reason: "The transfer response did not confirm the freight." };
     } catch (error) {
       if (error instanceof NativeRefusal) {
@@ -405,11 +410,11 @@ export function createDistributionNative(
           return { kind: "confirmed", quantity: sourceChange, keptID: false };
         if (error.outcome.error === "HAUL_TRANSFER_UNCONFIRMED" && transferStatus === "REFUSED")
           return { kind: "refused", reason: message(error), unchanged: true };
+        if (error.outcome.error === "HAUL_SOURCE_CHANGED" || error.outcome.error === "ITEMS_NOT_AT_SOURCE")
+          return { kind: "refused", reason: message(error), sourceChanged: true };
         if (
           [
             "INVALID_HAUL_CONTRACT",
-            "HAUL_SOURCE_CHANGED",
-            "ITEMS_NOT_AT_SOURCE",
             "INVENTORY_SHIP_CHANGED",
             "INVENTORY_LOCATION_CHANGED",
           ].some((code) => code === error.outcome.error)
