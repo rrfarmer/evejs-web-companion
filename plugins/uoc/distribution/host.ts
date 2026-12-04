@@ -33,6 +33,7 @@ import {
   confirmedMissionAccept,
   declineOffer,
   existingMissionRefusal,
+  isStorylineAgentType,
   missionRefusalText,
   referralConflict,
   referralTargets,
@@ -108,6 +109,7 @@ export function createDistributionHost(
         inMutation = false,
         actionSequence = 0;
       const ignoredStorylineOffers = new Set<string>();
+      const storylineAgents = new Map<number, boolean>();
       let completedCount = 0,
         workEnded = false,
         continuationUnavailable = false;
@@ -609,6 +611,15 @@ export function createDistributionHost(
       // Returns true when the journal changed and the caller should read it again.
       async function settleStorylineOffers(journal: MissionJournal) {
         for (const row of journal.offered.filter((r) => r.important === true)) {
+          // Other important offers, such as an arc the pilot left in the journal, are not the
+          // run's business. An agent's type never changes, so it is read once per run.
+          let storylineAgent = storylineAgents.get(row.agentID);
+          if (storylineAgent === undefined) {
+            const agent = await client.agentRecord(row.agentID);
+            storylineAgent = agent?.agentID === row.agentID && isStorylineAgentType(agent.agentTypeID);
+            storylineAgents.set(row.agentID, storylineAgent);
+          }
+          if (!storylineAgent) continue;
           const choice = options.storylineOffers?.() ?? "pause",
             label = missionLabel(row);
           if (choice === "ignore") {

@@ -59,6 +59,12 @@ export function referralConflict(row: JournalRow, agentID: number) {
 
 export class DeclineUnavailable extends Error {}
 
+// The server's generic storyline and storyline agent types (storylineAgentSelector.js).
+// An important offer alone is not a storyline offer: an arc or other agent can issue one too.
+export function isStorylineAgentType(agentTypeID: unknown) {
+  return agentTypeID === 6 || agentTypeID === 7;
+}
+
 type Dialogue = (
   agentID: number,
   action?: number | null,
@@ -85,7 +91,9 @@ export async function declineOffer(
   const agent = await deps.record(agentID);
   if (
     agent?.agentID !== agentID ||
-    (storyline ? row.important !== true : agent.agentTypeID !== 2 || row.important !== false)
+    (storyline
+      ? row.important !== true || !isStorylineAgentType(agent.agentTypeID)
+      : agent.agentTypeID !== 2 || row.important !== false)
   )
     throw new DeclineUnavailable(
       storyline

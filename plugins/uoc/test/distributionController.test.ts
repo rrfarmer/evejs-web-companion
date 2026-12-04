@@ -95,8 +95,14 @@ function fixture(
   const declineReply: { refusal?: string; lost?: boolean } = {};
   // A storyline offer from its own agent: important, no decline timer, issued on a completion.
   const storylineAgent = 3019001;
-  const storyline: { offered: boolean; afterCompletion?: number; refusal?: string } = {
+  const storyline: {
+    offered: boolean;
+    afterCompletion?: number;
+    refusal?: string;
+    agentTypeID: number;
+  } = {
     offered: false,
+    agentTypeID: 7,
   };
   const acceptance = { time: 1234, alreadyAccepted: false };
   let foreignContacts = 0;
@@ -163,7 +169,7 @@ function fixture(
         agent: {
           agentID: storylineAgent,
           divisionID: 24,
-          agentTypeID: 7,
+          agentTypeID: storyline.agentTypeID,
           stationID: 603,
           solarSystemID: 300,
           level: 1,
@@ -1796,6 +1802,25 @@ test("Courier set to Ignore leaves a storyline offer alone and completes its mis
     await handle.stop();
   }
 });
+
+for (const choice of ["pause", "reject"] as const)
+  test(`Courier set to ${choice} leaves an important offer from a non-storyline agent alone`, async () => {
+    // For example an arc mission the pilot keeps in the journal on purpose.
+    const f = fixture();
+    f.run.setup.storylineOffers = choice;
+    f.storyline.offered = true;
+    f.storyline.agentTypeID = 8;
+    const handle = await f.backend.start(f.run);
+    try {
+      await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+      assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+      assert.deepEqual(f.events, courierEvents);
+      assert.equal(f.storyline.offered, true);
+      assert.equal(f.reports.some((r) => /storyline offer/.test(r.why ?? "")), false);
+    } finally {
+      await handle.stop();
+    }
+  });
 
 test("Courier pauses when a storyline offer it was told to reject refuses Decline", async () => {
   const f = fixture();
