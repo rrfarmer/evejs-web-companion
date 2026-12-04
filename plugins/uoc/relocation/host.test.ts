@@ -18,6 +18,7 @@ function fixture(
   const destinations: number[] = [], reports: PluginRunReport[] = [];
   let travel = {} as Travel, listener: ((state: Travel) => void) | undefined;
   let cleaned = 0, held = false;
+  let lostHold: (() => void) | undefined;
   let plan: () => Promise<{ started: true } | { started: false; reason: string }> =
     async () => ({ started: true });
   let routeStarted!: () => void, terminal!: () => void;
@@ -65,9 +66,10 @@ function fixture(
     },
     flow: {
       requestOptions: () => ({}),
-      flying: { holdShip() {
+      flying: { holdShip(_owner: string, _name: string, stop: () => void) {
         held = true;
-        return { release() { held = false; } };
+        lostHold = stop;
+        return { release() { held = false; lostHold = undefined; } };
       } },
       async startRoute(id: number) {
         destinations.push(id);
@@ -90,6 +92,13 @@ function fixture(
   }) as unknown as PilotSession);
   return {
     run, driver, destinations, reports, started, finished, tick,
+    loseHold() {
+      assert.ok(lostHold);
+      const stop = lostHold;
+      held = false;
+      lostHold = undefined;
+      stop();
+    },
     setPlan: (fn: typeof plan) => { plan = fn; },
     cleanup: () => ({ held, cleaned, subscribed: listener !== undefined }),
   };
@@ -169,9 +178,29 @@ test("Stop releases the Travel hold during route planning and reports no arrival
   finishPlan({ started: true });
   await stopped;
   f.tick({ status: "arrived" });
-  assert.equal(f.reports.some((row) => row.status === "stopped"), false);
+  assert.ok(f.reports.every((row) => row.status === "running"));
   assert.deepEqual(f.cleanup(), { held: false, cleaned: 1, subscribed: false });
 });
+
+for (const arrivalPending of [false, true]) {
+  test(`an external hold interruption ends the run ${arrivalPending ? "even when arrival is pending" : "during Travel"}`, { timeout: 2_000 }, async () => {
+    const f = fixture(system);
+    const handle = await f.driver.start(f.run);
+    await f.started;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(f.cleanup().subscribed, true);
+    if (arrivalPending) f.tick({ status: "arrived" });
+    f.loseHold();
+    await f.finished;
+    assert.deepEqual(f.reports.filter((row) => row.status !== "running"), [{
+      status: "stopped", phase: "Relocation interrupted", why: "Fleet Relocation no longer holds the ship.",
+    }]);
+    assert.deepEqual(f.cleanup(), { held: false, cleaned: 1, subscribed: false });
+    await handle.stop();
+    f.tick({ status: "arrived" });
+    assert.equal(f.reports.at(-1)?.phase, "Relocation interrupted");
+  });
+}
 
 test("an unreachable route reports Travel's reason and releases the session", { timeout: 2_000 }, async () => {
   const f = fixture(system);

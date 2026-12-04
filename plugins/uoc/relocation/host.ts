@@ -30,6 +30,7 @@ export function createRelocationRun(attach = createPilotSession): BackendRun {
       });
       let session: PilotSession | undefined;
       let release: (() => void) | undefined;
+      let stoppedByCore = false;
 
       const work = async (): Promise<PluginRunReport> => {
         run.report({ status: "running", phase: "Checking location" });
@@ -64,7 +65,12 @@ export function createRelocationRun(attach = createPilotSession): BackendRun {
         )
           return { status: "stopped", phase: "Already there", readout: { remainingJumps: 0 } };
 
-        release = flow.flying.holdShip("plugin:uoc", "Fleet Relocation", () => cancel.abort()).release;
+        release = flow.flying.holdShip("plugin:uoc", "Fleet Relocation", () => {
+          const stillOnline = store.station.get().online?.characterID === run.characterID;
+          cancel.abort(stillOnline
+            ? "Fleet Relocation no longer holds the ship."
+            : "The held pilot session ended or changed.");
+        }).release;
         run.report({ status: "running", phase: "Planning route" });
         // Travel checks Upwell docking access for this held pilot before departure.
         const start = await flow.startRoute(destination.id);
@@ -123,10 +129,15 @@ export function createRelocationRun(attach = createPilotSession): BackendRun {
         .then((result) => {
           release?.();
           session?.flow.setLivePush(false);
-          if (!signal.aborted) run.report(result);
+          if (stoppedByCore) return;
+          // A lost hold ends Travel, but Bot Host still needs a terminal report to release the pilot.
+          run.report(signal.aborted
+            ? { status: "stopped", phase: "Relocation interrupted", why: String(signal.reason) }
+            : result);
         });
       return {
         async stop() {
+          stoppedByCore = true;
           cancel.abort();
           release?.();
           await done;
