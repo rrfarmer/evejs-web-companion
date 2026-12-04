@@ -11,7 +11,7 @@ import type { UocBackendRequest } from "../shared/backendScope.ts";
 import { memoryFleetDocuments } from "./operationStoreFixture.ts";
 import { createMiningFleetRuntime, type FleetSetup, type MiningPilotAction } from "./runtime.ts";
 
-async function operation(t: TestContext, operationID: string) {
+async function operation(t: TestContext, operationID: string, previouslyDelivered = 0) {
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
   const operationRunID = "shift";
   const shiftEndsAt = Date.now() + 4 * 60 * 60 * 1000;
@@ -23,6 +23,13 @@ async function operation(t: TestContext, operationID: string) {
     automationID: "",
   }));
   const storage = memoryFleetDocuments(), definitions = memoryFleetDocuments();
+  if (previouslyDelivered) {
+    const identity = JSON.stringify([operationID, operationRunID, 1, roster[0]!.shipID]);
+    storage.document("mining-fleet-self-unload:" + identity).write({
+      version: 1, identity, nextOrdinal: 2, pending: null,
+      totals: { trips: 1, unitsByType: { 1230: previouslyDelivered }, volumeM3: previouslyDelivered / 10 },
+    });
+  }
   const world = JSON.stringify(["test"]);
   const receiptKey = "mining-launch:" + JSON.stringify([world, operationID]);
   const launch = createFleetLaunchJournal(definitions.document(receiptKey));
@@ -67,15 +74,17 @@ async function operation(t: TestContext, operationID: string) {
         },
       } as any;
     },
-    createCycle: async ({ characterID }) => ({
+    createCycle: async ({ characterID, setup: cycleSetup }) => ({
       tick: async (target) => {
         assert.ok(!docked.has(characterID));
+        assert.equal(target.name, (cycleSetup as unknown as FleetSetup).beltName);
         if (depleted.delete(characterID)) return "depleted";
         mining.set(characterID, (mining.get(characterID) ?? 0) + 1);
         miningTargets.set(characterID, target.name);
         return "yield";
       },
       stop: async () => {},
+      release: async () => {},
       getFreightStatus: () => ({
         source: "native-ship-holds", observedAt: Date.now(), primaryHoldFlagID: 134,
         holds: [{ flagID: 134, capacityM3: 500, usedM3: 37, rawM3: 37, compressedM3: 0,
@@ -300,8 +309,10 @@ test("Retry pilot and Dock & wait act on the exact held pilot and keep the peer 
   f.pilot().failed = "Temporary refusal";
   assert.equal((await f.action("RETRY", "account-2")).status, 400);
   assert.equal((await f.action("RETRY", "account-1", "wrong-bot")).status, 400);
+  const unchangedCycle = f.pilot().cycle;
   assert.equal((await f.action("RETRY")).status, 202);
   await f.turn();
+  assert.equal(f.pilot().cycle, unchangedCycle);
   const before = f.mining.get(1)!;
   assert.ok(before > 1);
   f.pilot().failed = "New module refusal";
@@ -328,6 +339,51 @@ test("Retry pilot and Dock & wait act on the exact held pilot and keep the peer 
   assert.equal(f.docked.has(1), false);
   assert.ok(f.mining.get(1)! > before);
   assert.equal(f.group.op.snapshot().claim?.generation, f.claim.generation);
+});
+
+test("Retry rebinds a docked Miner to the new belt in the same hosted session", async (t) => {
+  const f = await operation(t, "held-pilot-retry-after-relocation", 37);
+  const { cycle, native, selfUnload } = f.pilot();
+  assert.ok(cycle?.release && selfUnload);
+  const released = t.mock.fn(cycle.release);
+  cycle.release = released;
+  const unloadState = selfUnload.snapshot();
+  assert.equal(unloadState.totals.trips, 1);
+  const deposit = t.mock.method(selfUnload, "trip", async () => {
+    assert.fail("Returning to the operation must not repeat a settled delivery.");
+  });
+  const peer = f.group.entries.get(2)!;
+  t.mock.method(peer.selfUnload!, "trip", async () => ({
+    deposited: false, rawRemaining: [], observedAt: Date.now(),
+  }));
+  assert.equal(f.miningTargets.get(1), "Ore");
+  f.pilot().failed = "Temporary refusal";
+  assert.equal((await f.action("DOCK_WAIT")).status, 202);
+  await f.turn(3);
+  assert.equal(f.pilot().dockWait, "PARKED");
+
+  f.depleted.add(2);
+  await f.turn(12);
+  assert.equal(f.group.op.snapshot().claim?.key, "BELT:300:Next Ore");
+  assert.equal(f.miningTargets.get(2), "Next Ore");
+  assert.ok(f.docked.has(1));
+  assert.equal(f.pilot().cycle, cycle);
+  assert.equal(released.mock.callCount(), 0);
+
+  const retry = await f.action("RETRY");
+  assert.equal(retry.status, 202);
+  assert.equal((retry.body as { disposition?: string }).disposition, "CURRENT");
+  await f.turn(3);
+  assert.equal(f.miningTargets.get(1), "Next Ore", JSON.stringify(f.reports.get(1)?.slice(-3)));
+  assert.equal(f.pilot().targetSetup?.beltID, 100);
+  assert.ok(!f.docked.has(1));
+  assert.equal(f.pilot().run.botID, "bot-1");
+  assert.notEqual(f.pilot().cycle, cycle);
+  assert.notEqual(f.pilot().native, native);
+  assert.equal(released.mock.callCount(), 1);
+  assert.equal(f.pilot().selfUnload, selfUnload);
+  assert.deepEqual(selfUnload.snapshot(), unloadState);
+  assert.equal(deposit.mock.callCount(), 0);
 });
 
 for (const action of ["RETRY", "DOCK_WAIT"] as const)

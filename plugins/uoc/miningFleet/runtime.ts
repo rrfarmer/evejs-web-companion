@@ -4862,10 +4862,11 @@ function makeGroup(
               return;
             }
           }
-          if (e.startupManaged) {
+          // A pilot that waited in dock can still own the previous target's mining cycle.
+          if (e.startupManaged || (e.targetSetup && e.targetSetup !== effectiveSetup)) {
             await initializeSelectedTarget(e);
             if (stopping || relocating || !admitted(e)) return;
-            e.leftStartupDock = true;
+            if (e.startupManaged) e.leftStartupDock = true;
           }
           if (e.member.role === "COMMAND") e.commandMineTurn = false;
           if (setup.supportPolicy && e.member.role === "MINER") {
