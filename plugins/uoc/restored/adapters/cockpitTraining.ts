@@ -1,6 +1,5 @@
 import { nextLocalID } from "../app/localID.ts";
 import type { Session, ApiOptions } from "../../../../web/src/plugin-api/index.ts";
-import type { QueueItem } from "../training/types.ts";
 import { trainingTargets } from "../../shared/trainingTargets.ts";
 import { readRequiredSkills, readTypePrices } from "../../shared/pilotTypeData.ts";
 import { corporationPlanID, corporationPlanInspection, corporationPlanTargets, listCorporationPlans, readCorporationPlan } from "../../training/corporationPlans.ts";
@@ -16,21 +15,21 @@ import {
   readTrainingPersonalBalance,
   type WalletCall,
 } from "../../training/funding.ts";
-import { queueSaveRefused, reconcile } from "../../training/reconcile.ts";
+import { definiteSkillPurchaseRefusal, queueSaveRefused, reconcile } from "../../training/reconcile.ts";
 import { readTrainingReviewInputs } from "../../training/reviewInputs.ts";
 import {
   clearNativeQueue,
   clearQueueSetup,
+  matchesSkillReview,
   nativeTrainingQueue,
   pendingTrainingQueue,
-  skillReviewKey,
   skillSheetInspection,
   trainingQueueAdditions,
+  trainingQueueMatches,
   trainingQueueProof,
   verifyReviewedAdditions,
 } from "../../training/queue.ts";
 type Read = (path: string, options: ApiOptions, body?: unknown) => Promise<any>;
-const signature = (v: readonly QueueItem[]) => JSON.stringify(v.map((x) => [x.typeID, x.toLevel]));
 /** Page-owned Cockpit only. Uses its real flow and native RPC; no PluginRunContext, login or backend executor. */
 export async function cockpitTraining(session: Session, kind: string, setup: any, read: Read) {
   const id = session.store.get().station.online?.characterID,
@@ -286,7 +285,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
   const reviewedAdditions = combined ? trainingQueueAdditions(sheet, required) : undefined;
   if (
     setup.skillReviewKey !== undefined &&
-    skillReviewKey(pilot.corporationID, required, sheet, total, reviewedAdditions) !== setup.skillReviewKey
+    !matchesSkillReview(setup.skillReviewKey, pilot.corporationID, required, sheet, total, reviewedAdditions)
   )
     throw Error("The skill sheet, queue or quote changed; review again.");
   if (setup.skillAction !== "purchase-only") {
@@ -369,8 +368,8 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       try {
         await call("skillHandler", "PurchaseSkills", [missing], null, true);
       } catch (error) {
-        if ((error as any)?.status === 400 && (error as any)?.code === "INVALID_REQUEST")
-          throw error;
+        const refusal = definiteSkillPurchaseRefusal(error);
+        if (refusal) throw refusal;
       }
       purchasedSheet = await reconcile(
         async () => {
@@ -414,6 +413,11 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
       totalCents,
     });
   const fresh = await native();
+  if (
+    setup.skillReviewKey !== undefined &&
+    !trainingQueueMatches(pendingTrainingQueue(sheet).entries, fresh)
+  )
+    throw Error("The queue or skills changed before submission.");
   const pending = pendingTrainingQueue(fresh);
   const additions = trainingQueueAdditions(fresh, required, combined);
   if (reviewedAdditions) verifyReviewedAdditions(additions, reviewedAdditions);
@@ -436,11 +440,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
     after = await reconcile(
       async () => {
         const observed = await native();
-        const observedQueue = pendingTrainingQueue(observed);
-        return signature(observedQueue.entries) === signature(queue) &&
-          observedQueue.active === activate
-          ? observed
-          : null;
+        return trainingQueueMatches(queue, observed, activate) ? observed : null;
       },
       current,
       "The submitted skill queue is not verified.",
@@ -457,7 +457,7 @@ export async function cockpitTraining(session: Session, kind: string, setup: any
   }
   after ??= await native();
   const verifiedQueue = pendingTrainingQueue(after);
-  if (signature(verifiedQueue.entries) !== signature(queue))
+  if (!trainingQueueMatches(queue, after))
     throw Error("The current native queue differs; inspect it before another edit.");
   return finish("Training queued", {
     ...trainingQueueProof({ ...after, queue: verifiedQueue }),
