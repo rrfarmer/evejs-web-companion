@@ -11223,6 +11223,27 @@ test("a station's own sentry gun alone on grid is no fight: no drones, no lock",
   }
 });
 
+// ⚠ AND NEVER A FACTION WARFARE INFRASTRUCTURE HUB. This server sends it to every
+// ship in its system, wherever the ship is, with no hostile response threshold;
+// read as a rat it kept a companion "in a fight" anywhere in Amamake (seen on
+// Gridcheck 2026-12-04). The retail client takes no NPC sent without one for a
+// hostile target.
+test("an Infrastructure Hub in the snapshot is no fight: no drones, no lock", () => {
+  const hub = {
+    itemID: 70000007, typeID: 29304, groupID: 925, categoryID: 11, kind: "ship", isSelf: false, isNpc: true,
+    npcEntityType: "npc", hostileResponseThreshold: null, position: { x: 1e11, y: 0, z: 0 }, radius: 0, mode: null,
+  };
+  const empty = freeFireGrid([]);
+  const grid = { ...empty, entities: [...empty.entities, hub] } as unknown as SpaceSnapshot;
+  const observation = sentryObs(grid);
+  assert.equal(observation.hostileOnGrid, false);
+  for (const memory of [freshLadderMemory(), inFreeFire()]) {
+    const decision = decideCompanionAction(WITH_DRONES, observation, memory);
+    assert.notEqual(decision.action.kind, "launchDrones");
+    assert.notEqual(decision.action.kind, "lock");
+  }
+});
+
 test("free fire passes over a station's sentry gun to the rat behind it", () => {
   const grid = freeFireGrid([
     { itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 },

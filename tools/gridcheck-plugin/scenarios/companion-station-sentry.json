@@ -1,5 +1,5 @@
 {
-  "description": "A companion started on an empire station's grid leaves the station's own sentry gun alone. The companion's pilot undocks at the Brutor Tribe Bureau in Amamake with five Hobgoblins aboard, its boss undocks beside it, and nothing else is on grid but the station's Minmatar Sentry Gun. That gun shoots only criminals and suspects, so it is no fight: the companion follows its boss and puts no drones out.",
+  "description": "A companion started on an empire station's grid leaves the station's own sentry gun alone. The companion's pilot undocks at the Brutor Tribe Bureau in Amamake with five Hobgoblins aboard, its boss undocks beside it, and nothing else is on grid but the station's Minmatar Sentry Gun, while the system's faction warfare Infrastructure Hub is sent to every ship in Amamake. Neither is a hostile target in the retail client (the gun's hostile response threshold is -11, the hub has none), so there is no fight: the companion follows its boss and puts no drones out.",
   "recipe": "companion-fight",
   "watch": { "pilot": "e2eflee" },
   "setup": [
@@ -29,7 +29,7 @@
   "until": { "any": ["BOT what=end"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "BOT what=issue phase~Following", "note": "the companion ran on this grid and followed its boss" },
-    { "match": "no BOT what=issue says~launchDrones", "note": "no drones went out at the station's sentry gun" },
+    { "match": "no BOT what=issue says~launchDrones", "note": "no drones went out at the station's sentry gun or the Infrastructure Hub" },
     { "match": "no BOT what=issue says~lock", "note": "and it locked nothing" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]

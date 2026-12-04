@@ -546,8 +546,29 @@ export function overviewFilterIDs(snapshot: SpaceSnapshot | null): {
  * wrong about in the loud direction.
  */
 export function isHostile(entity: SpaceEntity): boolean {
-  if (!entity.isNpc || entity.isSelf || isEmpireSentry(entity)) {
+  return !entity.isSelf && isHostileNpc(entity);
+}
+
+/**
+ * `isHostile` without the own-ship test: is this an NPC that shoots?
+ *
+ * ⚠ THE RETAIL RULE WHERE THE ROW CARRIES IT. A row read off the game port
+ * carries the NPC's hostile response threshold, and the retail client takes
+ * an NPC for a hostile target only when that is above 0
+ * (npcs/client/entitystandings.py, is_hostile_npc_target). So an NPC sent
+ * with none, or with 0 or less, is not one: an empire station's sentry gun
+ * and CONCORD (-11), the ORE mining fleet (-5), and a faction warfare
+ * Infrastructure Hub, which this server sends to every ship in its system
+ * with none. Every NPC this server flies is sent a threshold, a pirate's above
+ * 0. A row the gateway built does not carry one, and is judged by its kind as
+ * before: anything but law enforcement, and not an empire's sentry gun.
+ */
+export function isHostileNpc(entity: SpaceEntity): boolean {
+  if (!entity.isNpc || isEmpireSentry(entity)) {
     return false;
+  }
+  if (entity.hostileResponseThreshold !== undefined) {
+    return entity.hostileResponseThreshold !== null && entity.hostileResponseThreshold > 0;
   }
   return entity.npcEntityType !== "concord";
 }

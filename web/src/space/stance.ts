@@ -29,7 +29,7 @@
 
 import type { CharacterSummary, SpaceEntity } from "../store/types.ts";
 import { hideCategoryByID, type HideCategoryID } from "./hideCategory.ts";
-import { isEmpireSentry } from "./overview.ts";
+import { isHostileNpc } from "./overview.ts";
 
 /** The three answers "whose is that" has. */
 export type Stance = "friendly" | "neutral" | "hostile";
@@ -67,11 +67,11 @@ export function stanceContextFrom(
 /**
  * Whose is this?
  *
- * ⚠ NPC FIRST, IN THE SAME ORDER `isHostile` READS IT. Law enforcement is the
- * one NPC that is not a threat, and it is the one that reads as "neutral"
- * rather than friendly — Concord is nobody's side. Everything else the runtime
- * says is an NPC reads as "hostile", exactly as `isHostile` would, including
- * an NPC whose kind we could not read.
+ * ⚠ NPC FIRST, IN THE SAME ORDER `isHostile` READS IT. An NPC that is not a
+ * threat (law enforcement, an empire station's own gun, one sent as not
+ * hostile) reads as "neutral" rather than friendly: it is nobody's side. Every
+ * other NPC reads as "hostile", exactly as `isHostile` would, including an NPC
+ * whose kind we could not read.
  *
  * ⚠ THE FRIENDLY TEST IS THE CONTEXT'S OWN. Own character, own hulls flying a
  * drone (multi-box), own corporation, own alliance — in that order, and each
@@ -79,9 +79,9 @@ export function stanceContextFrom(
  */
 export function stanceOf(entity: SpaceEntity, context: StanceContext | null): Stance {
   if (entity.isNpc) {
-    // An empire station's or gate's own sentry gun is nobody's enemy either:
-    // see `isEmpireSentry`.
-    return entity.npcEntityType === "concord" || isEmpireSentry(entity) ? "neutral" : "hostile";
+    // The NPCs that do not shoot (law enforcement, an empire station's own
+    // gun, anything sent as not hostile) are nobody's side: see `isHostileNpc`.
+    return isHostileNpc(entity) ? "hostile" : "neutral";
   }
   if (context !== null) {
     if (entity.characterID === context.characterID) {

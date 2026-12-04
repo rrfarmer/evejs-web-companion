@@ -324,6 +324,23 @@ test("an empire station's or gate's own sentry gun is an NPC and not a threat", 
   assert.deepEqual(hostileRows(snapshotOf([gun, rat]), ORIGIN).map((row) => row.itemID), [9]);
 });
 
+test("where the row carries the NPC's threshold, only one above nought is hostile, as in the retail client", () => {
+  // npcs/client/entitystandings.py is_hostile_npc_target. Game-port rows carry it; gateway rows do not.
+  const npc = (itemID: number, hostileResponseThreshold: number | null) =>
+    shipRow({ itemID, isNpc: true, npcEntityType: "npc", hostileResponseThreshold });
+  assert.equal(isHostile(npc(20, 11)), true, "a pirate");
+  assert.equal(isHostile(npc(21, 0.5)), true);
+  assert.equal(isHostile(npc(22, 0)), false);
+  assert.equal(isHostile(npc(23, -5)), false, "the ORE mining fleet");
+  assert.equal(isHostile(npc(24, -11)), false, "an empire's sentry gun, or CONCORD");
+  // Sent with none: a faction warfare Infrastructure Hub, which every ship in its system is sent.
+  const hub = entity({ itemID: 25, kind: "ship", typeID: 29304, groupID: 925, categoryID: 11, isNpc: true, npcEntityType: "npc", hostileResponseThreshold: null });
+  assert.equal(isHostile(hub), false);
+  assert.deepEqual(hostileRows(snapshotOf([hub, npc(20, 11)]), ORIGIN).map((row) => row.itemID), [20]);
+  // A row that does not say (the gateway's) is judged by its kind, as before.
+  assert.equal(isHostile(shipRow({ itemID: 26, isNpc: true, npcEntityType: "npc" })), true);
+});
+
 test("a sentry gun of any other type is still a hostile NPC", () => {
   // A pirate site's sentry shoots on sight; only the empire's guns are exempt.
   const siteGun = entity({ itemID: 10, kind: "sentryGun", typeID: 18028, isNpc: true, npcEntityType: "npc" });
