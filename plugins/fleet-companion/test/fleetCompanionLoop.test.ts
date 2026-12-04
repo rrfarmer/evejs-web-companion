@@ -13997,6 +13997,9 @@ test("flight sentry: with only sentries aboard, follow launches nothing rather t
   });
   const moving = decideCompanionAction(REQUEST, onlySentries, { ...freshLadderMemory(), flightMode: "follow" });
   assert.notEqual(moving.action.kind, "launchDrones");
+  const holding = decideCompanionAction(REQUEST, onlySentries);
+  assert.equal(holding.action.kind, "launchDrones", "unsaid with only sentries aboard is sentry mode, and they go out");
+  assert.ok(holding.action.kind === "launchDrones" && holding.action.droneItemIDs.includes(SZ_SENTRY_STACK));
 });
 
 test("flight sentry: the fight stops the ship once, and the formation goes out afresh after", () => {

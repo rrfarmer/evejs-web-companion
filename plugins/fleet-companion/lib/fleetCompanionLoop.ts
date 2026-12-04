@@ -2913,6 +2913,14 @@ function noteTrace<K extends keyof CompanionTrace>(slot: K, fragment: TraceSlots
   }
 }
 
+/** Adds a held combat launch to the tick's `drones` slot, keeping what the rotation wrote there. */
+function noteDroneLaunchHeld(held: NonNullable<DronesTrace["launchHeld"]>): void {
+  if (collecting !== null) {
+    const current = collecting.slots.drones ?? { rotation: "none", rows: [], launching: [] };
+    collecting.slots.drones = { ...current, launchHeld: held };
+  }
+}
+
 /**
  * The `health` slot, FIRST WRITER WINS. Two rungs write it on one tick only when
  * the flee gives up its safe-spot hold and the rejoin beneath it then warps, and
@@ -10870,7 +10878,17 @@ function roleLaunch(
     }
     const allowed = new Set(stacksAllowedBy(stacks, facts, rule).map((stack) => stack.itemID));
     const kept = bay.filter((itemID) => allowed.has(itemID) || !stacks.some((stack) => stack.itemID === itemID));
-    return kept.length === 0 ? null : { action: { kind: "launchDrones", droneItemIDs: kept }, why };
+    if (kept.length === 0) {
+      const groups = obs.targetGroupNames ?? null;
+      noteDroneLaunchHeld({
+        rule,
+        targets: targets.length,
+        unknownClass: targets.filter((entity) =>
+          groups === null || entity.typeID === null || isBattleshipOrLargerGroup(groups[entity.typeID]) === null).length,
+      });
+      return null;
+    }
+    return { action: { kind: "launchDrones", droneItemIDs: kept }, why };
   }
   const quantities: Record<number, number> = {};
   for (const stack of plan.stacks) {
