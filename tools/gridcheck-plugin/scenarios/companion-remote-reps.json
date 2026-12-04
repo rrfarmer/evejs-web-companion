@@ -9,7 +9,7 @@
     { "webLogin": "e2erepb" },
     { "webClick": { "role": "button", "name": "▶ ALL", "index": 0 } },
     { "webClick": { "role": "button", "name": "Go to first pilot" } },
-    { "wait": 8, "note": "drone recovery checks a pilot that has just signed in" },
+    { "wait": 30, "note": "both pilots come online, one after the other, and drone recovery checks each" },
     { "fleetForm": ["e2erepa", "e2erepb"], "note": "the held character is the boss, so the companions have a commander who is not a server run" },
     { "webClick": { "role": "button", "name": "Yes", "exact": true, "within": { "role": "alertdialog" } }, "timeout": 20, "note": "the page answers each invitation, so it holds the fleet as a player's client does" },
     { "webExpect": { "role": "alertdialog" }, "hidden": true, "timeout": 20 },
