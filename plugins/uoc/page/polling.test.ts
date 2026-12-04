@@ -382,6 +382,73 @@ test("Distribution asks once before starting All items and starts selected freig
   assert.deepEqual(starts, [prefix + "/MANUAL/start", prefix + "/COLLECTION/start", prefix + "/SUPPLY/start"]);
 });
 
+test("Distribution Delete confirms the name and immediately replaces the saved list", async (t) => {
+  const page = tab(t);
+  const prefix = "/api/plugins/uoc/logistics", worldID = "freight-test";
+  const account = { accountID: 1, username: "Operator" };
+  const stopped: Operation = {
+    id: "unused",
+    config: {
+      name: "Unused delivery", mode: "COLLECTION", corporationID: 9, allItems: true, items: [],
+      source: { kind: "station", destinationID: 601, systemID: 1, division: 7, name: "Source Station" },
+      destination: { kind: "structure", destinationID: 802, systemID: 2, division: 1, name: "Delivery Hub" },
+      fillPercent: 0, waitMinutes: 0,
+    },
+    execution: { id: "stopped-run", state: "STOPPED", delivered: {}, trips: 0 },
+  };
+  const kept = { ...stopped, id: "kept", config: { ...stopped.config, name: "Other delivery" } };
+  let stored: unknown = { roster: [], operations: [stopped, kept], trips: [] };
+  const store = createDistributionStore(() => ({ read: () => structuredClone(stored), write: (v) => { stored = v; } }));
+  const prompts: string[] = [], requests: string[] = [];
+  let approved = false, holdPoll = false;
+  let returnOldPoll: (() => void) | undefined;
+  window.confirm = (message = "") => { prompts.push(message); return approved; };
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input), "http://test.invalid").pathname;
+    if (path.endsWith("/center/account")) return Response.json({ account, worldID });
+    if (path === prefix) {
+      const snapshot = store.view(worldID);
+      if (holdPoll) await new Promise<void>((resolve) => { returnOldPoll = resolve; });
+      return Response.json(snapshot);
+    }
+    assert.equal(init?.method, "POST");
+    assert.equal(path, prefix + "/unused/delete");
+    requests.push(path);
+    const result = await store.routes["POST /logistics/:id/delete"]({
+      account, worldID, method: "POST", path, params: { id: "unused" }, query: {}, body: {},
+    } as UocBackendRequest);
+    return Response.json(result.body, { status: result.status });
+  };
+  installPageContext({ readAccounts: () => [{ ...account, options: { token: "fixture", fetch: fetcher } }] });
+  const panel = await mount<{ removeSelected(): void; saved(): string[]; readSelectedID(): string | undefined }>(
+    "../restored/ui/DistributionCenter.svelte", { operatorAccount: account.username },
+    "export function removeSelected() { removeOperation(selected); } export function saved() { return view.operations.map(op => op.id); } export function readSelectedID() { return selected?.id; }",
+  );
+  t.after(() => panel.close());
+  await page.hide(false);
+  assert.deepEqual(panel.view.saved(), ["unused", "kept"]);
+  panel.view.removeSelected();
+  assert.deepEqual(prompts, ["Delete “Unused delivery”?"]);
+  assert.deepEqual(requests, []);
+
+  holdPoll = true;
+  await page.advance(4_000);
+  assert.ok(returnOldPoll);
+  approved = true;
+  try {
+    panel.view.removeSelected();
+    await turn();
+    assert.deepEqual(requests, [prefix + "/unused/delete"]);
+    assert.deepEqual(panel.view.saved(), ["kept"]);
+    assert.equal(panel.view.readSelectedID(), "kept");
+  } finally {
+    holdPoll = false;
+    returnOldPoll();
+  }
+  await turn();
+  assert.deepEqual(panel.view.saved(), ["kept"]);
+});
+
 test("Distribution adds a pilot from another Hangar account and reopens the same fleet after switching accounts", async t => {
   const tabState = tab(t);
   await tabState.hide(false);
