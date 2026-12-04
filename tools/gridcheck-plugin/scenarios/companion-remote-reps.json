@@ -23,6 +23,8 @@
     { "webClick": { "role": "button", "name": "Add", "exact": true } },
     { "webSelect": { "role": "combobox", "name": "Add a pilot" }, "option": "Rep Pilot B" },
     { "webClick": { "role": "button", "name": "Add", "exact": true } },
+    { "webClick": { "role": "button", "name": "Start", "exact": true, "within": { "role": "region", "name": "Fleet companions" } }, "note": "Start is for the pilot picked in the table: B, the last added" },
+    { "webClick": { "role": "button", "name": "Rep Pilot A", "exact": true, "within": { "role": "region", "name": "Fleet companions" } } },
     { "webClick": { "role": "button", "name": "Start", "exact": true, "within": { "role": "region", "name": "Fleet companions" } } },
     { "webExpect": { "role": "button", "name": "Fleet companions - 2 flying", "index": 0 }, "timeout": 60 },
     "undock",
