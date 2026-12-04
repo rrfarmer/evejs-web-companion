@@ -167,6 +167,12 @@ test("law enforcement is the one NPC that is not a threat, and it is not friendl
   assert.equal(stanceOf(police, null), "neutral");
 });
 
+test("an empire station's own sentry gun reads neutral, as `isHostile` says", () => {
+  const gun = entity({ itemID: 13, kind: "sentryGun", typeID: 3743, isNpc: true, npcEntityType: "npc" });
+  assert.equal(stanceOf(gun, CONTEXT), "neutral");
+  assert.equal(isHostile(gun), false);
+});
+
 test("everything nobody owns reads neutral, and so does every unread identity", () => {
   assert.equal(stanceOf(entity({ itemID: 10 }), CONTEXT), "neutral", "a stranger's ship");
   assert.equal(stanceOf(entity({ itemID: 11, corporationID: 9999 }), CONTEXT), "neutral");
