@@ -59,7 +59,6 @@ function fixture(
     missionCorp = 1,
     transport = true,
     completedRow = false,
-    retainCompleted = false,
     blockCompletionRead = false,
     delayedReads = 0,
     previousJournalState: number | null = null;
@@ -338,22 +337,6 @@ function fixture(
                     false,
                     false,
                     901,
-                  ),
-                ]
-              : []),
-            ...(retainCompleted && completed
-              ? [
-                  tuple(
-                    4,
-                    false,
-                    "UI/Agents/MissionTypes/Courier",
-                    101,
-                    missionAgent,
-                    455 + completed,
-                    list(),
-                    false,
-                    false,
-                    900,
                   ),
                 ]
               : []),
@@ -676,9 +659,6 @@ function fixture(
       pickup = value.source;
       dropoff = value.destination;
     },
-    retainCompleted() {
-      retainCompleted = true;
-    },
     existing: (v: {
       state: 0 | 1 | 2;
       agent?: number;
@@ -824,7 +804,6 @@ test("Courier Continue with a confirmed native Complete and lost reply stops wit
   const f = fixture(false, true),
     old = savedCourier(f);
   f.existing({ state: 2, delivered: true });
-  f.retainCompleted();
   const handle = await continueCourier(f, "continued", old.mission).start(f.run);
   try {
     await until(() => f.reports.at(-1)?.status === "stopped");
@@ -1093,7 +1072,7 @@ for (const action of [
   "load",
   "unload",
   "acknowledged complete",
-  "unconfirmed complete",
+  "lost complete",
 ] as const)
   test(`hosted Courier checks ${action} after an interrupted command without replay`, async () => {
     const complete = action.endsWith("complete");
@@ -1109,6 +1088,7 @@ for (const action of [
     );
     const backend = withCivilianPolicy(f.backend, "distribution", { write() {} });
     const baseFetch = f.run.fetch;
+    let completeReplyDropped = false;
     f.run.fetch = async (input: unknown, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
       if (path === "/api/bridge/inventory/transfer") {
@@ -1122,8 +1102,11 @@ for (const action of [
         const command = JSON.parse(String(init?.body));
         if (command.method === "DoAction" && command.args[0] === 30) {
           await baseFetch(input, init);
+          completeReplyDropped = true;
           throw Error("Test child interrupted before receiving the Complete reply.");
         }
+        if (completeReplyDropped && command.method === "GetMyJournalDetails")
+          throw Error("Native journal unavailable until the hosted run resumes.");
       }
       return baseFetch(input, init);
     };
@@ -1154,9 +1137,6 @@ for (const action of [
         assert.deepEqual(f.events, ["request", "accept"]);
         return;
       }
-      assert.equal(result.status, "stopped", JSON.stringify(result));
-      assert.equal(result.readout.completedCount, complete ? 2 : 1);
-      assert.equal(result.readout.pending, null);
       const mission = [
         "request",
         "accept",
@@ -1165,6 +1145,9 @@ for (const action of [
         "cargo-hangar",
         "complete",
       ];
+      assert.equal(result.status, "stopped", JSON.stringify(result));
+      assert.equal(result.readout.completedCount, complete ? 2 : 1);
+      assert.equal(result.readout.pending, null);
       assert.deepEqual(f.events, complete ? [...mission, "route-600", ...mission] : mission);
       if (complete) {
         const reports = f.reports.filter((r) => r.phase === "Mission completed");
@@ -1172,7 +1155,7 @@ for (const action of [
           reports.map((r) => r.readout.completedCount),
           [1, 2],
         );
-        assert.equal(reports[0].why, "Mission left the journal after Complete was sent.");
+        assert.equal(reports[0].why, "Native completion confirmed for the original Delivery mission.");
         assert.equal(reports[0].readout.reward, null);
         const saved = f.fence().completed(1, 2, f.run.botID);
         assert.equal(saved.length, 2);
@@ -1366,6 +1349,103 @@ test("same-owner Recovery reads an accepted journal but preserves an unacknowled
   assert.equal(f.reports.at(-1).readout.completedCount, 0);
   await handle.stop();
 });
+
+for (const acknowledged of [true, false]) {
+  test(`same-owner Recovery counts the original Courier Complete once with a next offer (${acknowledged ? "acknowledged" : "lost reply"})`, { timeout: 12_000 }, async () => {
+    const f = fixture(false, !acknowledged);
+    const row = {
+      worldID: "synthetic-distribution",
+      owner: "tester",
+      characterID: 2,
+      botID: "bot",
+      kind: "distribution" as const,
+      status: "paused",
+      phase: "Paused",
+      pending: "complete",
+      firstFailure: "journal temporarily unavailable",
+      resolved: false,
+      updatedAt: 1,
+    };
+    bindCivilianScope(f.run, () => row);
+    const fetcher = f.run.fetch;
+    let completed = false, journalAvailable = false;
+    f.run.fetch = async (input: unknown, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === "/api/bridge/call") {
+        const request = JSON.parse(String(init?.body));
+        if (request.method === "DoAction" && request.args[0] === 30) {
+          try {
+            return await fetcher(input, init);
+          } finally {
+            completed = true;
+            f.existing({ state: 1, agent: 9 });
+          }
+        }
+        if (completed && !journalAvailable && request.method === "GetMyJournalDetails")
+          throw Error("Native journal temporarily unavailable.");
+      }
+      return fetcher(input, init);
+    };
+
+    const paused = new Promise<void>((resolve) => {
+      const report = f.run.report;
+      f.run.report = (value: { status?: string }) => {
+        report(value);
+        if (value.status === "paused") resolve();
+      };
+    });
+    const handle = await f.backend.start(f.run);
+    try {
+      await paused;
+      await new Promise(resolve => setImmediate(resolve));
+      const pending = f.fence().inspect(1, 2)?.pending;
+      assert.equal(pending?.intent.kind, "complete");
+      assert.equal(pending?.acknowledged, acknowledged);
+      assert.equal(f.reports.at(-1).readout.completedCount, 0);
+      const events = [...f.events], reportCount = f.reports.length;
+      assert.equal(events.filter(event => event === "complete").length, 1);
+
+      const unreadable: any = await inspectCivilianOwner(row);
+      assert.equal(unreadable.nativeReconciled, false);
+      assert.equal(unreadable.journalStatus, "UNREADABLE");
+      assert.match(unreadable.reason, /Complete is unconfirmed/);
+      journalAvailable = true;
+      if (acknowledged) {
+        f.existing({ state: 1, station: null });
+      } else {
+        f.existing({ state: 2 });
+        const ambiguous: any = await inspectCivilianOwner(row);
+        assert.equal(ambiguous.scope, "EXISTING_OWNER");
+        assert.equal(ambiguous.nativeReconciled, false);
+        assert.equal(ambiguous.activeMissions, 1);
+        assert.equal(ambiguous.parking.state, "DOCKED");
+        assert.match(ambiguous.reason, /Complete.*unconfirmed/);
+        assert.deepEqual(f.fence().inspect(1, 2)?.pending, pending);
+        f.existing({ state: 1 });
+      }
+      const checked: any = await inspectCivilianOwner(row);
+      assert.equal(checked.scope, "EXISTING_OWNER");
+      assert.equal(checked.pending, null);
+      assert.equal(checked.nativeReconciled, true);
+      assert.equal(checked.missionSettled, true);
+      assert.equal(checked.offeredMissions, 1);
+      if (acknowledged) assert.equal(checked.parking, null);
+      const [original] = f.fence().completed(1, 2, f.run.botID);
+      assert.deepEqual(original?.receipt, f.reports.at(-1).readout.receipt);
+      assert.equal(original?.receipt.missionKey, '[9,900,101,"456"]');
+
+      const again: any = await inspectCivilianOwner(row);
+      assert.equal(again.missionSettled, true);
+      assert.equal(again.nativeReconciled, false);
+      assert.equal(f.reports.at(-1).readout.completedCount, 1);
+      assert.ok(f.reports.slice(reportCount).every(report => report.status === "paused"));
+      assert.equal(f.fence().completed(1, 2, f.run.botID).length, 1);
+      assert.deepEqual(f.events, events);
+    } finally {
+      await handle.stop();
+    }
+  });
+}
+
 test("standalone controller performs one exact courier mission with durable writes", async () => {
   const f = fixture(),
     handle = await f.backend.start(f.run);
@@ -2189,6 +2269,34 @@ test("two missions retain both native completion receipts before parking", async
   assert.ok(saved.records["1:2"].reward);
   await handle.stop();
 });
+test("Courier counts a completed chain part and leaves the next offer at that agent untouched", async () => {
+  const f = fixture(false, false, false, false, 600000, false, "none", 2, true);
+  f.offerRoutes.set(10, [0]);
+  const fetcher = f.run.fetch;
+  f.run.fetch = async (input: unknown, init?: RequestInit) => {
+    const reply = await fetcher(input, init);
+    if (new URL(String(input)).pathname === "/api/bridge/call") {
+      const request = JSON.parse(String(init?.body));
+      if (request.method === "DoAction" && request.of === 9 && request.args[0] === 30) {
+        // The native chain writes the next offer before replying to Complete.
+        f.existing({ state: 1, agent: 9 });
+      }
+    }
+    return reply;
+  };
+  const handle = await f.backend.start(f.run);
+  try {
+    await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1)?.status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.equal(f.reports.at(-1)?.readout.completedCount, 2);
+    assert.deepEqual(f.requestedAgents, [9, 10]);
+    assert.deepEqual(f.fence().completed(1, 2, f.run.botID).map(({ receipt }) => receipt.agentID), [9, 10]);
+    assert.equal(f.events.filter((event) => event === "complete").length, 2);
+  } finally {
+    await handle.stop();
+  }
+});
+
 test("Courier retries a Gateway reset and keeps progress through the next mission in the same hosted run", async () => {
   const f = fixture(false, false, false, false, 600000, false, "none", 2),
     baseFetch = f.run.fetch;
@@ -2311,7 +2419,7 @@ for (const mode of ["operator Stop", "host stop"] as const)
       await handle.stop();
     }
   });
-for (const action of ["accept", "transfer", "complete"] as const)
+for (const action of ["accept", "transfer", "complete", "complete not delivered"] as const)
   test(`Courier never retries a dispatched ${action} on Gateway 502`, async () => {
     const f = fixture(),
       baseFetch = f.run.fetch;
@@ -2327,7 +2435,7 @@ for (const action of ["accept", "transfer", "complete"] as const)
             body.args[0] === (action === "accept" ? 20 : 30)
       ) {
         writes++;
-        await baseFetch(input, init);
+        if (action !== "complete not delivered") await baseFetch(input, init);
         return Response.json(
           { ok: false, error: "EVE_GATEWAY_UNREACHABLE", message: "EveJS gateway is unreachable." },
           { status: 502 },
@@ -2337,11 +2445,18 @@ for (const action of ["accept", "transfer", "complete"] as const)
     };
     const handle = await f.backend.start(f.run);
     try {
-      await until(() => f.reports.some((r) => r.status === "paused"));
+      await until(() => f.reports.some((r) => r.status === "paused" || r.status === "stopped"));
       assert.equal(writes, 1);
+      if (action === "complete") {
+        assert.equal(f.reports.at(-1).status, "stopped");
+        assert.equal(f.reports.at(-1).readout.completedCount, 1);
+        assert.equal(f.fence().inspect(1, 2)?.pending, null);
+        return;
+      }
+      assert.equal(f.reports.at(-1).status, "paused");
       assert.equal(
         f.fence().inspect(1, 2)?.pending?.intent.kind,
-        action === "transfer" ? "load" : action,
+        action === "transfer" ? "load" : action === "accept" ? "accept" : "complete",
       );
       assert.equal(f.reports.at(-1).readout.completedCount, 0);
     } finally {
@@ -2360,10 +2475,10 @@ test("lost Accept response is fenced and cannot be replayed by a new run", async
   );
 });
 
-test("lost Complete response never reports completion or replays", async () => {
+test("Courier counts a lost Complete reply from the current journal without replay", async () => {
   const f = fixture(false, true),
     handle = await f.backend.start(f.run);
-  await until(() => f.reports.some((r) => r.status === "paused"));
+  await until(() => f.reports.some((r) => r.status === "stopped" || r.status === "paused"));
   assert.deepEqual(f.events, [
     "request",
     "accept",
@@ -2372,12 +2487,11 @@ test("lost Complete response never reports completion or replays", async () => {
     "cargo-hangar",
     "complete",
   ]);
-  assert.equal(f.reports.at(-1).readout.completedCount, 0);
+  assert.equal(f.reports.at(-1).status, "stopped");
+  assert.equal(f.reports.at(-1).readout.completedCount, 1);
+  assert.equal(f.fence().completed(1, 2, f.run.botID).length, 1);
+  assert.equal(f.fence().inspect(1, 2)?.pending, null);
   await handle.stop();
-  assert.throws(
-    () => f.fence().open({ accountID: 1, characterID: 2, runID: "new", current: () => true }),
-    /RECOVERY_REQUIRED/,
-  );
 });
 
 test("plugin stop settles the in-flight action and reports stopped only after docking", async () => {
@@ -2619,7 +2733,7 @@ test("a new Courier completes already delivered cargo without a retained unload"
   }
 });
 
-test("a fresh hosted Courier counts a vanished mission with a sent Complete once", async () => {
+test("a fresh hosted Courier counts the acknowledged Complete of a vanished mission once", async () => {
   const f = fixture(false, false, false, false, 600000, false, "none", 2);
   const key = '[9,900,101,"old-expiry"]';
   const previous = f
@@ -2645,6 +2759,7 @@ test("a fresh hosted Courier counts a vanished mission with a sent Complete once
       hangarQuantity: null,
     },
   );
+  previous.acknowledge();
   const handle = await f.backend.start(f.run);
   try {
     await until(
