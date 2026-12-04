@@ -1,0 +1,36 @@
+{
+  "description": "A Civilian Missions Delivery run of two missions at level 1 Distribution agent Ansalakko Hosiwa, made and started in the page, by a pilot whose Caldari level 1 count is one short of a storyline offer. Completing the first mission makes the server issue the storyline offer from a separate agent. With the default choice (Pause), the run waits before requesting its second mission and says why; switching Storyline offers to Reject in the Workers list then declines the offer and the run flies its second mission. It fails if the run carries on past the offer, sits idle without saying why, or ignores the changed choice.",
+  "recipe": "uoc-courier",
+  "watch": { "pilot": "e2ecourier" },
+  "setup": [
+    { "login": { "user": "e2ecourobs", "name": "Courier Observer" }, "note": "the held session: never a pilot the web client flies" },
+    { "storylineCounter": { "factionID": 500001, "level": 1, "completed": 15 }, "user": "e2ecourier", "note": "the next completed Caldari level 1 mission issues a storyline offer" },
+    "webUp",
+    { "webLogin": "e2ecourier" },
+    { "webOpen": "/uoc/mining-command-center/?section=civilian" },
+    { "webClick": { "role": "button", "name": "Add pilot" } },
+    { "webSelect": { "role": "combobox", "name": "Mission type" }, "option": "Delivery / Courier" },
+    { "webExpect": { "role": "button", "name": "Refresh agents" }, "timeout": 60, "note": "changing the mission type loads the agent directory first" },
+    { "webExpect": { "role": "combobox", "name": "Pilot", "exact": true }, "timeout": 30, "note": "Add pilot opens the pilot picker; Choose a pilot would close it" },
+    { "webSelect": { "role": "combobox", "name": "Pilot", "exact": true }, "option": "Courier Pilot · e2ecourier · Badger · Saved pilot" },
+    { "webSelect": { "role": "combobox", "name": "Agent selection" }, "option": "Select a specific agent" },
+    { "webFill": { "role": "textbox", "name": "Agent search" }, "value": "Ansalakko Hosiwa" },
+    { "webSelect": { "role": "combobox", "name": "Agent", "exact": true }, "option": "Ansalakko Hosiwa · Nonni VI - CBD Corporation Storage · level 1" },
+    { "webSelect": { "role": "combobox", "name": "Stop rule" }, "option": "After completed missions" },
+    { "webFill": { "role": "spinbutton", "name": "Completed missions" }, "value": "2" },
+    { "webFill": { "role": "spinbutton", "name": "Maximum delivery jumps" }, "value": "5" },
+    { "webClick": { "role": "button", "name": "Save" } },
+    { "webClick": { "role": "button", "name": "Start", "exact": true } },
+    { "webExpect": { "text": "is a storyline offer. The run is waiting" }, "timeout": 1800, "note": "the first mission is flown and handed in; the run then waits at the storyline offer. botWait cannot follow a UOC plugin run" },
+    { "webShot": "waiting at the storyline offer" },
+    { "webExpect": { "text": "· 1 completed" }, "timeout": 5, "note": "nothing past the first mission while it waits" },
+    { "webSelect": { "role": "combobox", "name": "Storyline offers" }, "option": "Reject the offer", "note": "the Workers list choice reaches the waiting run" },
+    { "webExpect": { "text": "· 2 completed" }, "timeout": 1800, "note": "the run declines the offer and flies its second mission" },
+    { "webShot": "after the second mission" },
+    { "webExpect": { "text": "is a storyline offer" }, "hidden": true, "timeout": 5 }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

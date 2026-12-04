@@ -4,6 +4,7 @@
 // (browserHost.js), and asking it things.
 
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
@@ -50,14 +51,34 @@ function browserPort(io) {
   return serverPorts(io).game + BROWSER_OFFSET;
 }
 
-async function ask(port, body, timeoutMs) {
-  const reply = await fetch(`http://127.0.0.1:${port}/`, {
-    method: "POST",
-    body: JSON.stringify(body),
-    headers: { "content-type": "application/json" },
-    signal: AbortSignal.timeout(timeoutMs),
+// node:http rather than fetch: fetch gives up on a reply's headers after 300 s whatever its
+// signal says, so a webExpect waiting longer than that failed with "fetch failed".
+function ask(port, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/",
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
+      signal: AbortSignal.timeout(timeoutMs),
+    }, (reply) => {
+      let text = "";
+      reply.setEncoding("utf8");
+      reply.on("data", (chunk) => { text += chunk; });
+      reply.on("end", () => {
+        try {
+          resolve(JSON.parse(text));
+        } catch (error) {
+          reject(error);
+        }
+      });
+      reply.on("error", reject);
+    });
+    request.on("error", reject);
+    request.end(payload);
   });
-  return reply.json();
 }
 
 function readBrowserState(io) {

@@ -15,6 +15,7 @@
 //   POST /companion/corp/office { characterID, isk? }   the corporation's office where the pilot is docked
 //   POST /companion/corp/stock  { characterID, division, items: [[type, quantity?]] }   goods in one of its divisions
 //   POST /companion/ice/leave   { characterID, quantity }   each chunk of the generated ice site the pilot is on left with that much ice
+//   POST /companion/storyline/counter { characterID, factionID, level, completed }   missions counted toward the next storyline offer
 //
 // Fleets, health, fittings and offices go through the server's own calls and notices, so the pilots' sessions hear of them as
 // they would hear of a fleet invitation, or of damage taken.
@@ -358,6 +359,42 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     return { statusCode: 200, body: { ok: true, systemID: Number(scene.systemID), chunks } };
   }
 
+  // The count of ordinary missions completed for one faction and agent level. The server issues a
+  // storyline offer when a completion makes the count a multiple of 16, so 15 puts a pilot one
+  // completion short of one. Only the count is written: the completion that follows fills in the rest.
+  function storylineCounter({ body }) {
+    const characterID = positive(body && body.characterID);
+    const factionID = positive(body && body.factionID);
+    const level = positive(body && body.level);
+    const completed = Math.trunc(Number(body && body.completed));
+    if (!characterID || !factionID || !(level >= 1 && level <= 5)) return refused("characterID, factionID and a level from 1 to 5 are required.");
+    if (!(completed >= 0)) return refused("completed: the missions already counted, 0 or more.");
+    const missions = serverRequire("services/agent/missionRuntimeState");
+    const key = missions.getStorylineCounterKey(factionID, level);
+    const result = missions.mutateCharacterState(characterID, (characterState) => {
+      const progress = missions.normalizeStorylineProgress(characterState.storylineProgress);
+      const before = progress.countersByFactionAndLevel[key];
+      progress.countersByFactionAndLevel[key] = {
+        factionID,
+        missionLevel: level,
+        completedCount: completed,
+        lastMissionSequence: null,
+        lastAgentID: null,
+        lastSolarSystemID: null,
+        lastContentID: null,
+        lastMissionTemplateID: "",
+        lastCompletedAtFileTime: "",
+        lastUpdatedAtMs: Date.now(),
+        ...(before && typeof before === "object" ? { lastSolarSystemID: before.lastSolarSystemID ?? null } : {}),
+      };
+      characterState.storylineProgress = progress;
+      return { before: before ? before.completedCount : 0 };
+    });
+    if (!result || result.success === false) return refused(`the mission state refused the write: ${(result && result.errorMsg) || "no reason given"}`);
+    const data = result.data !== undefined ? result.data : result;
+    return { statusCode: 200, body: { ok: true, characterID, key, before: data && data.before, completed } };
+  }
+
   return {
     routes: {
       "GET /companion/colonies": colonies,
@@ -371,6 +408,7 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
       "POST /companion/corp/office": corpOffice,
       "POST /companion/corp/stock": corpStock,
       "POST /companion/ice/leave": iceLeave,
+      "POST /companion/storyline/counter": storylineCounter,
     },
   };
 }

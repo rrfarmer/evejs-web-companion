@@ -5,6 +5,7 @@ import { createDistributionHost } from "../distribution/host.ts";
 import { createDistributionFence } from "../distribution/fence.ts";
 import { createCivilianDistributionRun } from "../distribution/backend.ts";
 import { runControlRoutes } from "../runControl.ts";
+import { storylineOfferRoutes } from "../distribution/storylineOffers.ts";
 import { bindCivilianScope, inspectCivilianOwner } from "../civilian/recovery.ts";
 import { withCivilianPolicy } from "../shared/civilianReport.ts";
 import type { MissionContinuation } from "../civilian/acceptedMission.ts";
@@ -91,6 +92,17 @@ function fixture(
     declineTime?: number;
   } = { state: 0 };
   const declineReply: { refusal?: string; lost?: boolean } = {};
+  // A storyline offer from its own agent: important, no decline timer, issued on a completion.
+  const storylineAgent = 3019001;
+  const storyline: {
+    offered: boolean;
+    afterCompletion?: number;
+    refusal?: string;
+    agentTypeID: number;
+  } = {
+    offered: false,
+    agentTypeID: 7,
+  };
   const acceptance = { time: 1234, alreadyAccepted: false };
   let foreignContacts = 0;
   const objective = () =>
@@ -150,6 +162,26 @@ function fixture(
       });
     if (p === "/api/map/system-stations/300")
       return response({ ok: true, stations: [{ stationID: 602 }] });
+    if (p === `/api/bridge/agents/${storylineAgent}/record`)
+      return response({
+        ok: true,
+        agent: {
+          agentID: storylineAgent,
+          divisionID: 24,
+          agentTypeID: storyline.agentTypeID,
+          stationID: 603,
+          solarSystemID: 300,
+          level: 1,
+          corporationID: 1000084,
+        },
+      });
+    if (p === `/api/bridge/agents/${storylineAgent}/briefing`)
+      return response({
+        ok: true,
+        briefing: dict({ "Decline Time": -1 }),
+        errors: { briefing: null },
+        objective: dict({ objectives: list(tuple("fetch", tuple())) }),
+      });
     if (p === `/api/bridge/agents/${foreignAgent}/record`)
       return response({
         ok: true,
@@ -324,6 +356,22 @@ function fixture(
                   ),
                 ]
               : []),
+            ...(storyline.offered
+              ? [
+                  tuple(
+                    1,
+                    1,
+                    "UI/Agents/MissionTypes/Trade",
+                    "Materials For War Preparation",
+                    storylineAgent,
+                    777,
+                    list(),
+                    false,
+                    false,
+                    15553,
+                  ),
+                ]
+              : []),
             ...(completedRow
               ? [
                   tuple(
@@ -350,6 +398,18 @@ function fixture(
         if (b.of === foreignAgent) {
           foreignContacts++;
           throw Error(`Unexpected contact with the occupied agent: ${id}`);
+        } else if (b.of === storylineAgent) {
+          if (id === null) result = conversation([[60, 3], [61, 9]]);
+          else if (id === 61) {
+            events.push("storyline-decline");
+            if (storyline.refusal)
+              return response(
+                { ok: false, error: "CALL_REFUSED", message: storyline.refusal },
+                409,
+              );
+            storyline.offered = false;
+            result = tuple(tuple(tuple("agent", 1), list()), dict({ missionDeclined: true }));
+          } else throw Error(`Unexpected storyline action: ${id}`);
         } else if (id === null)
           result = conversation(
             state === 0 || b.of !== missionAgent
@@ -437,6 +497,7 @@ function fixture(
           events.push("complete");
           state = 0;
           completed++;
+          if (storyline.afterCompletion === completed) storyline.offered = true;
           pickup = 10;
           dropoff = 0;
           if (lostComplete) throw new Error("response lost");
@@ -641,6 +702,7 @@ function fixture(
       if (auto) run.setup.agent.corporationID = missionCorp;
     },
     foreignState: () => foreign.state,
+    storyline,
     getStorage: () => storage,
     restoreStorage: (v: unknown) => {
       storage = v;
@@ -1704,6 +1766,197 @@ test("Courier pauses once when the selected agent has only over-limit offers", a
   } finally {
     await handle.stop();
   }
+});
+
+const courierEvents = ["request", "accept", "hangar-cargo", "route-601", "cargo-hangar", "complete"];
+
+// For runs that wait on wait(): advances mocked time a second at a time until done.
+async function untilTicking(t: any, done: () => boolean) {
+  for (let n = 0; n < 600 && !done(); n++) {
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(1000);
+  }
+  assert.equal(done(), true, "controller did not finish");
+}
+
+const waitingOnStoryline = (r: any) =>
+  r?.status === "running" &&
+  r.phase === "Needs attention" &&
+  /Materials For War Preparation.*storyline offer.*waiting/.test(r.why ?? "");
+
+test("Courier set to Pause waits at a storyline offer and carries on once it is declined in game", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  f.storyline.offered = true;
+  const handle = await f.backend.start(f.run);
+  try {
+    await untilTicking(t, () => waitingOnStoryline(f.reports.at(-1)));
+    assert.deepEqual(f.events, []);
+    assert.equal(f.reports.at(-1).readout.storylineOffers, "pause");
+    // Still waiting after a minute: nothing is requested while the offer stands.
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setImmediate(r));
+      t.mock.timers.tick(1000);
+    }
+    assert.deepEqual(f.events, []);
+    assert.equal(f.storyline.offered, true);
+    f.storyline.offered = false;
+    await untilTicking(t, () => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.deepEqual(f.events, courierEvents);
+    assert.equal(f.reports.at(-1).readout.completedCount, 1);
+  } finally {
+    await handle.stop();
+  }
+});
+
+test("Courier waiting at a storyline offer declines it once the choice is changed to Reject", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  f.storyline.offered = true;
+  const handle = await f.backend.start(f.run);
+  try {
+    await untilTicking(t, () => waitingOnStoryline(f.reports.at(-1)));
+    const changed = storylineOfferRoutes["POST /runs/:botID/storyline-offers"]({
+      params: { botID: f.run.botID },
+      account: { username: "tester" },
+      body: { choice: "reject" },
+    } as any) as any;
+    assert.deepEqual(changed.body, { ok: true, choice: "reject" });
+    await untilTicking(t, () => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.deepEqual(f.events, ["storyline-decline", ...courierEvents]);
+    assert.equal(f.storyline.offered, false);
+  } finally {
+    await handle.stop();
+  }
+});
+
+test("Stop ends a Courier waiting at a storyline offer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  f.storyline.offered = true;
+  const handle = await f.backend.start(f.run);
+  await untilTicking(t, () => waitingOnStoryline(f.reports.at(-1)));
+  const stopped = handle.stop();
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(1000);
+  }
+  await stopped;
+  assert.deepEqual(f.events, []);
+  assert.equal(f.storyline.offered, true);
+});
+
+test("Courier set to Reject declines a storyline offer and completes its mission", async () => {
+  const f = fixture();
+  f.run.setup.storylineOffers = "reject";
+  f.storyline.offered = true;
+  const handle = await f.backend.start(f.run);
+  try {
+    await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.deepEqual(f.events, ["storyline-decline", ...courierEvents]);
+    assert.equal(f.storyline.offered, false);
+    assert.equal(f.reports.at(-1).readout.completedCount, 1);
+  } finally {
+    await handle.stop();
+  }
+});
+
+test("Courier set to Ignore leaves a storyline offer alone and completes its mission", async () => {
+  const f = fixture();
+  f.run.setup.storylineOffers = "ignore";
+  f.storyline.offered = true;
+  const handle = await f.backend.start(f.run);
+  try {
+    await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.deepEqual(f.events, courierEvents);
+    assert.equal(f.storyline.offered, true);
+    assert.equal(
+      f.reports.filter((r) => /storyline offer left in the journal/.test(r.why ?? "")).length,
+      1,
+    );
+  } finally {
+    await handle.stop();
+  }
+});
+
+for (const choice of ["pause", "reject"] as const)
+  test(`Courier set to ${choice} leaves an important offer from a non-storyline agent alone`, async () => {
+    // For example an arc mission the pilot keeps in the journal on purpose.
+    const f = fixture();
+    f.run.setup.storylineOffers = choice;
+    f.storyline.offered = true;
+    f.storyline.agentTypeID = 8;
+    const handle = await f.backend.start(f.run);
+    try {
+      await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+      assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+      assert.deepEqual(f.events, courierEvents);
+      assert.equal(f.storyline.offered, true);
+      assert.equal(f.reports.some((r) => /storyline offer/.test(r.why ?? "")), false);
+    } finally {
+      await handle.stop();
+    }
+  });
+
+test("Courier pauses when a storyline offer it was told to reject refuses Decline", async () => {
+  const f = fixture();
+  f.run.setup.storylineOffers = "reject";
+  f.storyline.offered = true;
+  f.storyline.refusal = "The agent is unavailable.";
+  const handle = await f.backend.start(f.run);
+  try {
+    await until(() => f.reports.at(-1)?.status === "paused");
+    assert.match(f.reports.at(-1).why, /could not be declined.*agent is unavailable/);
+    assert.deepEqual(f.events, ["storyline-decline"]);
+    assert.equal(f.storyline.offered, true);
+  } finally {
+    await handle.stop();
+  }
+});
+
+test("a storyline choice changed while the Courier runs applies to the next offer and is kept for a restart", async () => {
+  const f = fixture(false, false, false, false, 600000, false, "none", 2);
+  f.storyline.afterCompletion = 1;
+  const handle = await f.backend.start(f.run);
+  try {
+    const change = (choice: unknown, username = "tester") =>
+      storylineOfferRoutes["POST /runs/:botID/storyline-offers"]({
+        params: { botID: f.run.botID },
+        account: { username },
+        body: { choice },
+      } as any) as any;
+    assert.equal(change("reject", "someone-else").status, 404);
+    assert.equal(change("decline").status, 400);
+    assert.deepEqual(change("reject").body, { ok: true, choice: "reject" });
+    assert.equal(f.reports.at(-1).resumeData.storylineOffers, "reject");
+    await until(() => ["stopped", "paused"].includes(f.reports.at(-1)?.status));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    // Declined remotely at the delivery station, before flying back to the courier agent.
+    assert.deepEqual(f.events, [
+      ...courierEvents,
+      "storyline-decline",
+      "route-600",
+      ...courierEvents,
+    ]);
+    assert.equal(f.reports.at(-1).readout.completedCount, 2);
+    assert.equal(f.reports.at(-1).readout.storylineOffers, "reject");
+  } finally {
+    await handle.stop();
+  }
+  assert.equal(
+    (
+      storylineOfferRoutes["POST /runs/:botID/storyline-offers"]({
+        params: { botID: f.run.botID },
+        account: { username: "tester" },
+        body: { choice: "ignore" },
+      } as any) as any
+    ).status,
+    404,
+  );
 });
 
 test("Courier and Continue finish an already accepted Delivery beyond the current limit", async () => {
