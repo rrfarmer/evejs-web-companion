@@ -5,6 +5,8 @@ import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import { bindCivilianScope } from "../civilian/recovery.ts";
 import { runControlRoutes } from "../runControl.ts";
 import { miningAcceptedMission } from "./history.ts";
+import { withCivilianPolicy } from "../shared/civilianReport.ts";
+import type { CivilianIndexRow } from "../civilian/index.ts";
 
 type Handoff = {
   action: "stop" | "continue";
@@ -36,6 +38,7 @@ async function missionScenario(
     | "success"
     | "ice-offer"
     | "ice-then-ore"
+    | "second-request-refused"
     | "offline-miner"
     | "remote-two-trips"
     | "depleted-first"
@@ -300,6 +303,9 @@ async function missionScenario(
       calls.push(url.pathname + (body?.method ? ":" + body.method : ""));
       let data: any = {};
       switch (url.pathname) {
+        case "/api/plugins/uoc/world":
+          data = { worldID: "synthetic-mining" };
+          break;
         case "/api/pilot-training/characters":
           data = { account: "TestOnly", characters: [{ characterID: 123 }] };
           break;
@@ -547,7 +553,10 @@ async function missionScenario(
             assert.equal(body.of, 42);
             if (action === 2) {
               assert.equal(mission, 0);
-              if (foreign && foreignMission?.blocks)
+              if (
+                (foreign && foreignMission?.blocks) ||
+                (mode === "second-request-refused" && completedMissions === 1)
+              )
                 return Response.json(
                   {
                     ok: false,
@@ -966,7 +975,15 @@ async function missionScenario(
     bank = handoff.nativeSite?.bankedQuantity ?? Math.floor(content.quantity / 2);
     q = handoff.nativeSite?.shipQuantity ?? Math.floor(content.quantity / 4);
   }
-  handle = await host.start(run);
+  const indexRows: CivilianIndexRow[] = [];
+  const driver =
+    mode === "second-request-refused"
+      ? withCivilianPolicy(host, "mining", {
+          owner: async () => "TestOnly",
+          write: (row) => indexRows.push(structuredClone(row)),
+        })
+      : host;
+  handle = await driver.start(run);
   for (
     let i = 0;
     i < 150 && !reports.some((r) => ["stopped", "paused", "error"].includes(r.status));
@@ -993,6 +1010,7 @@ async function missionScenario(
     assert.equal(reports.at(-1).status, "paused");
   }
   const snapshot = {
+    indexRows,
     recovery,
     saved: structuredClone(saved),
     reports: [...reports],
@@ -1052,8 +1070,39 @@ test("three online Miner I leave Ice Installation offered with no mission or car
   const stopped = f.reports.at(-1);
   assert.equal(stopped.status, "stopped");
   assert.match(stopped.why, /Ice Installation.*requires an online ice mining module.*28628.*supports ore/);
-  assert.equal(stopped.readout.missionSettled, true);
+  assert.equal(stopped.readout.completedCount, 0);
+  assert.equal(stopped.readout.missionSettled, false);
   assert.equal(stopped.readout.recoveryRequired, false);
+  assert.equal(stopped.readout.acceptedMission, null);
+});
+
+test("a refusal before the second acceptance keeps the first result and allows a fresh Start", async () => {
+  const first = await missionScenario("second-request-refused", undefined, 2);
+  const stopped = first.reports.at(-1);
+  assert.deepEqual(first.actions.filter((a) => a !== null), [2, 3, 6, 2]);
+  assert.equal(first.saved.history.length, 1);
+  const originalReceipt = first.saved.history[0].completionReceipt;
+  assert.equal(originalReceipt.native.completed, true);
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.phase, "Docked");
+  assert.match(stopped.why, /Agent 42 refused Request/);
+  assert.equal(stopped.readout.firstFailure, stopped.why);
+  assert.equal(stopped.readout.completedCount, 1);
+  assert.equal(stopped.readout.missionSettled, false);
+  assert.equal(stopped.readout.recoveryRequired, false);
+  assert.equal(stopped.readout.pending, null);
+  assert.equal(stopped.readout.acceptedMission, null);
+  assert.equal(first.indexRows.at(-1)?.resolved, true);
+  assert.equal(first.indexRows.at(-1)?.firstFailure, stopped.why);
+
+  const next = await missionScenario("success", first.saved);
+  const finished = next.reports.at(-1);
+  assert.deepEqual(next.actions.filter((a) => a !== null), [2, 3, 6]);
+  assert.equal(finished.status, "stopped");
+  assert.equal(finished.phase, "Completed");
+  assert.equal(finished.readout.completedCount, 1);
+  assert.equal(finished.readout.firstFailure, null);
+  assert.deepEqual(next.saved.history[0].completionReceipt, originalReceipt);
 });
 
 test("automatic Mining leaves Cheap Chills offered and completes an eligible ore offer", async () => {
@@ -1335,7 +1384,12 @@ test("time mode continues past the count field and stops at its clock limit", as
 test("two missions complete sequentially with durable prior receipt and no duplicate actions", async () => {
   const f = await missionScenario("success", undefined, 2);
   assert.equal(f.saved.completed, true, JSON.stringify(f.reports.at(-1)));
-  assert.equal(f.reports.at(-1).readout.completedCount, 2);
+  const finished = f.reports.at(-1);
+  assert.equal(finished.status, "stopped");
+  assert.equal(finished.phase, "Completed");
+  assert.equal(finished.readout.completedCount, 2);
+  assert.equal(finished.readout.missionSettled, true);
+  assert.equal(finished.readout.recoveryRequired, false);
   assert.equal(f.saved.history.length, 1);
   assert.deepEqual(
     [2, 3, 6].map((a) => f.actions.filter((x) => x === a).length),

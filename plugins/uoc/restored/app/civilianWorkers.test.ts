@@ -253,6 +253,65 @@ test("Continue appears only for the latest accepted worker with the account rele
   }
 });
 
+test("Mining shows pre-accept failures with their completed count and keeps Start available after release", async () => {
+  const reason = "Agent 42 refused Request: You must decline your existing mission first.";
+  const worldID = "mining-run-outcome-fixture";
+  const row = {
+    worldID, owner: "pilot", characterID: 7, botID: "mining",
+    kind: "mining", status: "stopped", pending: null,
+    resolved: true, ownerAvailable: false, acceptedMission: null, updatedAt: 60,
+  };
+  for (const [phase, missionSettled, completedCount, firstFailure, want] of [
+    ["Docked", false, 0, reason, "Needs attention"],
+    ["Docked", false, 1, reason, "Needs attention"],
+    ["Docked", true, 1, reason, "Needs attention"],
+    ["Docked", true, 1, null, "Stopped"],
+    ["Completed", true, 2, null, "Completed"],
+  ] as const) {
+    const why = firstFailure ?? (phase === "Completed" ? "The agent confirmed two missions." : "Stop requested.");
+    const readout = {
+      firstFailure, missionSettled, completedCount, recoveryRequired: false,
+      mission: phase === "Completed" ? 4800 : null,
+    };
+    const worker = { startedAt: "", expiresAt: null, characterName: "Pilot", why, readout };
+    const hosted = {
+      botID: row.botID, characterID: row.characterID, kind: "plugin",
+      status: row.status, phase, why, startedAt: "", endedAt: new Date(row.updatedAt).toISOString(),
+      plugin: { pluginID: "uoc", run: "civilian-mining", readout },
+    };
+    for (const hasHostRow of [true, false]) {
+      const { bots, recovery, accountIdle } = await listCivilianHosted({
+        baseUrl: "http://fixture",
+        fetch: async (input) => {
+          const path = new URL(String(input)).pathname;
+          if (path === "/api/bots") return Response.json({ bots: hasHostRow ? [hosted] : [] });
+          if (path.endsWith("/checkpoints"))
+            return Response.json({ history: [{ ...row, phase, firstFailure, worker }], recovery: [] });
+          if (path.endsWith("/characters"))
+            return Response.json({ account: "Pilot", characters: [{ characterID: 7, name: "Pilot" }] });
+          if (path.endsWith("/ownership"))
+            return Response.json({ ownership: { characterID: 7, owner: "OFF", online: false } });
+          if (path.endsWith("/world")) return Response.json({ worldID });
+          throw Error("Unexpected request " + path);
+        },
+      });
+      assert.equal(bots.length, 1);
+      const [bot] = bots;
+      assert.equal(bot!.civilianStatus, want);
+      assert.equal(bot!.missionProgress?.completedCount, completedCount);
+      assert.equal(bot!.why, why);
+      assert.equal(bot!.civilianSafetyReason, firstFailure ?? undefined);
+      assert.equal(bot!.missionRecovery, phase === "Completed" ? "Native mission settlement recorded." : null);
+      assert.equal(bot!.civilianView, "HISTORY");
+      assert.equal(bot!.ownerRelease, "VERIFIED");
+      assert.equal(bot!.hasAcceptedMission, false);
+      assert.equal(bot!.canContinue, false);
+      assert.equal(accountIdle, true);
+      assert.deepEqual(recovery, []);
+    }
+  }
+});
+
 test("the saved pilot card keeps the active or stopped accepted run ahead of a newer history row", () => {
   const worker = (botID: string, endedAt: string | null, hasAcceptedMission = false) => ({
     bot: {

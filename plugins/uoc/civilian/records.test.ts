@@ -20,6 +20,7 @@ test("pre-accept Mining failure restores as history only when there is no missio
     civilian: { ...row, status: "stopped", pending: null, firstFailure: failure },
   };
   const evidence = civilianRecordEvidence(untouched, "mining");
+  assert.equal(evidence.missionSettled, false);
   assert.equal(evidence.recoveryRequired, false);
   assert.equal(evidence.firstFailure, failure);
   assert.equal(civilianOrphans([{ value: untouched, kind: "mining" }], "world-a", "owner")[0]?.resolved, true);

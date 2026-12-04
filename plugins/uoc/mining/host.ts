@@ -144,6 +144,8 @@ export function createNativeMiningRun(
           return { stop() {} };
         }
         state = rolloverMiningState(previous, prior?.state ?? null, run.characterID, setupKey);
+        if (!run.resumed && !continuation && state.lastFailure && miningBeforeAcceptance(state))
+          state.lastFailure = null;
         if (continuation && !sameAcceptedMission(continuation, miningAcceptedMission(state)))
           throw new CivilianMissionMismatch("The saved accepted Mining mission no longer matches.");
       } catch (error) {
@@ -181,31 +183,32 @@ export function createNativeMiningRun(
         if (provenance) state.civilian = provenance;
         document.write(state);
       };
-      const missionSettled = () =>
-        miningBeforeAcceptance(state) ||
-        (state.completed === true &&
+      let currentLocationID: number | undefined;
+      const readout = () => {
+        const missionSettled =
+          state.completed === true &&
           state.pending === null &&
           !state.legacy?.cycle &&
-          !state.legacy?.pending);
-      let currentLocationID: number | undefined;
-      const readout = () => ({
-        completedCount: runCompleted,
-        agentID: state.agentID,
-        corporationID: state.agentCorporationID ?? null,
-        mission: state.mission?.content.contentID ?? continuation?.missionID ?? null,
-        quantity: state.quantity ?? 0,
-        pending: state.pending?.kind ?? null,
-        legacyCycle: !!state.legacy?.cycle,
-        missionSettled: missionSettled(),
-        recoveryRequired: !missionSettled(),
-        firstFailure: state.lastFailure ?? null,
-        reward: state.reward ?? null,
-        acceptedMission:
-          !continuation || verifiedContinuation ? miningAcceptedMission(state) : null,
-        continuing: !!continuation,
-        currentLocationID: currentLocationID ?? null,
-        missionDestinationID: state.mission?.systemID ?? null,
-      });
+          !state.legacy?.pending;
+        return {
+          completedCount: runCompleted,
+          agentID: state.agentID,
+          corporationID: state.agentCorporationID ?? null,
+          mission: state.mission?.content.contentID ?? continuation?.missionID ?? null,
+          quantity: state.quantity ?? 0,
+          pending: state.pending?.kind ?? null,
+          legacyCycle: !!state.legacy?.cycle,
+          missionSettled,
+          recoveryRequired: !missionSettled && !miningBeforeAcceptance(state),
+          firstFailure: state.lastFailure ?? null,
+          reward: state.reward ?? null,
+          acceptedMission:
+            !continuation || verifiedContinuation ? miningAcceptedMission(state) : null,
+          continuing: !!continuation,
+          currentLocationID: currentLocationID ?? null,
+          missionDestinationID: state.mission?.systemID ?? null,
+        };
+      };
       const guard = () => {
         current();
         if (!parking && !inMutation && (stopRequested || now() >= windDownAt))

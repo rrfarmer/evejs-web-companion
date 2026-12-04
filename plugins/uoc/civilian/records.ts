@@ -26,7 +26,7 @@ export function civilianRecordEvidence(value: any, kind: "mining" | "distributio
       pending,
       legacyCycle: !!legacy?.cycle,
       cycle: cycle ? "UNKNOWN" : "NO_PENDING_CYCLE",
-      missionSettled: completed || beforeAcceptance,
+      missionSettled: completed,
       recoveryRequired: !completed && !beforeAcceptance,
       acceptedMission: miningAcceptedMission(value),
       agentID: value.agentID ?? legacy?.agentID ?? null,
@@ -113,7 +113,7 @@ export function civilianOrphans(
       rows.set(row.botID, {
         ...row,
         pending: evidence.pending,
-        resolved: evidence.missionSettled,
+        resolved: !evidence.recoveryRequired,
         worker: row.worker
           ? {
               ...row.worker,
