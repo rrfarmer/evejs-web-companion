@@ -2347,8 +2347,8 @@ export interface CompanionLadderMemory {
    */
   readonly flightMode: CompanionFlightMode | null;
   /**
-   * `flight sentry`'s one stop per deployment: true once the ship has been told
-   * to stop for the sentries now out, false again when none are out. See
+   * `flight sentry`'s one stop per fight: true once the ship has been told to
+   * stop, false again when the fight is over and the drones are home. See
    * `decideSentryHold`.
    */
   readonly sentryHoldStopped: boolean;
@@ -3187,9 +3187,9 @@ function decideCompanionStep(
   // fight, and the rate the flee starts on (`fleeCalledFor`) needs readings
   // from those ticks too. Taking it twice in one tick is a no-op.
   memory = withTankSample(request, obs, memory, nowMs);
-  // Every tick, whichever rung decides: sentries home again means the next
-  // deployment gets its own stop, even when the drone rung relaunches at once.
-  if (memory.sentryHoldStopped && !holdingForSentries(obs, memory)) {
+  // Every tick, whichever rung decides: a fight over means the next one gets
+  // its own `flight sentry` stop.
+  if (memory.sentryHoldStopped && !holdingInSentryMode(obs, memory)) {
     memory = { ...memory, sentryHoldStopped: false };
   }
 
@@ -3444,9 +3444,9 @@ function decideCompanionStep(
   // waits for the fleet to go quiet is not a stop. It stays below the flee and
   // the tank for the same reason the trip below it does: a pilot that is dying
   // leaves first and stops afterwards.
-  // `flight sentry`: the tick after the sentries go out, ahead of the fight's
-  // own lock and fire, so a formation order still standing server-side does not
-  // carry the ship off them meanwhile. The orders that leave the grid sit
+  // `flight sentry`: as soon as the fight is on, ahead of its own lock and
+  // fire, so a formation order still standing server-side does not carry the
+  // ship off meanwhile. The orders that leave the grid sit
   // beneath and call every drone home first; one stop costs them a tick.
   const sentryHold = decideSentryHold(obs, drones.memory);
   if (sentryHold.decision !== null) {
@@ -3568,9 +3568,9 @@ function decideCompanionStep(
   }
   obeying = positioned.decision ?? obeying;
 
-  // Salvage, loot and formation are self-moves: none may carry the ship off
-  // its sentries (`flight sentry`, `decideSentryHold`).
-  const sentryHolding = holdingForSentries(obs, lowerMemory);
+  // Salvage, loot and formation are self-moves: in `flight sentry` none may
+  // carry the ship off while the fight is on (`decideSentryHold`).
+  const sentryHolding = holdingInSentryMode(obs, lowerMemory);
 
   // Rung 8a: the combat utility modules (companionUtilities.ts). Webs and
   // painters on the engaged target, the self-buffs while a fight is on, each off
@@ -3641,8 +3641,8 @@ function decideCompanionStep(
   // being beneath the readout costs.
   if (sentryHolding) {
     return waiting(
-      "Holding for the sentries",
-      "Sentry drones are out, so this ship stays where it put them until they are back aboard.",
+      "Holding position",
+      "Sentry mode: this ship stays where it is until the fight is over and its drones are back aboard.",
       lowerMemory,
     );
   }
@@ -8774,11 +8774,15 @@ function decidePropulsion(
 // scoop range of it. So a ship that moves with sentries out walks away from its
 // own guns and then cannot take them home. In "follow" the commander leads and
 // in "auto" the pilot flies itself, so neither may launch sentries at all; the
-// heavies and smaller drones take their place. "sentry" flies as "follow" until
-// sentries are out, then stays where it put them: no formation, no salvage or
-// loot approach, until they are home. Leaving the grid already calls every
-// drone home first (the fleet-order and rejoin rungs), and with the ship where
-// it launched them that recall takes them aboard.
+// heavies and smaller drones take their place.
+//
+// "sentry" keeps formation close, `SENTRY_FORMATION_RANGE_M` off the commander,
+// and once the fight is on -- any of its drones out, whichever kind, or a
+// hostile on grid -- the ship stays where it is (operator, 2026-12-04): no
+// formation, no salvage or loot approach, until the drones are home and the grid
+// is clear. Leaving the grid already calls every drone home first (the
+// fleet-order and rejoin rungs), and with the ship where it launched them that
+// recall takes them aboard.
 
 /** Whether this drone type is a sentry, or null when its facts were not read. */
 function isSentryType(obs: FleetCompanionObservation, typeID: number | null): boolean | null {
@@ -8823,15 +8827,26 @@ function stacksForFlightMode(
   return stacks.filter((stack) => isSentryType(obs, stack.typeID) !== true);
 }
 
-/** Whether `flight sentry` is holding the ship still this tick. */
-function holdingForSentries(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
-  return flightModeOf(obs, memory) === "sentry" && sentriesOut(obs);
+/**
+ * How far off the commander `flight sentry` keeps formation while no fight is
+ * on, unless a `follow N km` said otherwise: close, so the fight starts with
+ * the ship already where it will stay.
+ */
+export const SENTRY_FORMATION_RANGE_M = 1_000;
+
+/**
+ * Whether `flight sentry` is holding the ship still this tick: the fight is on,
+ * meaning any of this pilot's drones are out or a hostile is on grid.
+ */
+function holdingInSentryMode(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  return flightModeOf(obs, memory) === "sentry" &&
+    ((obs.myDroneIDs ?? []).length > 0 || obs.hostileOnGrid === true);
 }
 
 /**
- * `flight sentry`'s hold: one stop for each deployment, so a formation or
- * approach order still standing server-side does not carry the ship away from
- * the sentries it just put out. The formation memory is dropped with it, so the
+ * `flight sentry`'s hold: one stop for each fight, so a formation or approach
+ * order still standing server-side does not carry the ship away from the
+ * drones it just put out. The formation memory is dropped with it, so the
  * formation order goes out afresh once the sentries are home. Unchanged memory
  * and no decision when there is nothing to hold for.
  */
@@ -8839,14 +8854,14 @@ function decideSentryHold(
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
 ): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
-  if (!holdingForSentries(obs, memory) || memory.sentryHoldStopped) {
+  if (!holdingInSentryMode(obs, memory) || memory.sentryHoldStopped) {
     return { decision: null, memory };
   }
   return {
     decision: {
       action: { kind: "stopShip" },
-      phase: "Holding for the sentries",
-      why: "Sentry drones are out. Stopping here so they stay in reach and can be taken back aboard.",
+      phase: "Holding position",
+      why: "Sentry mode, and the fight is on. Stopping here so the drones stay in reach and can be taken back aboard.",
       memory: {
         ...memory,
         sentryHoldStopped: true,
@@ -9594,7 +9609,10 @@ function decideFollow(
     // out of whichever fleet-mate happens to be nearest.
     return null;
   }
-  const range = memory.followRangeM;
+  // `flight sentry` keeps closer, unless a `follow N km` moved the range.
+  const range = flightModeOf(obs, memory) === "sentry" && memory.followRangeM === COMPANION_FOLLOW_RANGE_M
+    ? SENTRY_FORMATION_RANGE_M
+    : memory.followRangeM;
   let previous = memory.followOrder?.targetID === anchor.itemID && memory.followOrder.range === range
     ? memory.followOrder : null;
   if (previous !== null && previous.cooldown !== undefined) {

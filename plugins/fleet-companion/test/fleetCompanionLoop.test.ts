@@ -13999,7 +13999,7 @@ test("flight sentry: with only sentries aboard, follow launches nothing rather t
   assert.notEqual(moving.action.kind, "launchDrones");
 });
 
-test("flight sentry: sentries out stop the ship once, and the formation goes out afresh after", () => {
+test("flight sentry: the fight stops the ship once, and the formation goes out afresh after", () => {
   const following: CompanionLadderMemory = {
     ...freshLadderMemory(),
     followAnchorID: 4242,
@@ -14010,10 +14010,29 @@ test("flight sentry: sentries out stop the ship once, and the formation goes out
   assert.equal(first.memory.sentryHoldStopped, true);
   assert.equal(first.memory.followAnchorID, null, "the formation order goes out afresh once they are home");
   const second = decideCompanionAction(REQUEST, sentriesOutObs(), first.memory);
-  assert.notEqual(second.action.kind, "stopShip", "one stop per deployment");
+  assert.notEqual(second.action.kind, "stopShip", "one stop per fight");
   assert.equal(second.memory.sentryHoldStopped, true);
-  const home = decideCompanionAction(REQUEST, sentryObs(), second.memory);
-  assert.equal(home.memory.sentryHoldStopped, false, "home again: the next deployment gets its own stop");
+  const over = decideCompanionAction(REQUEST, sentryObs({ hostileOnGrid: false }), second.memory);
+  assert.equal(over.memory.sentryHoldStopped, false, "drones home and grid clear: the next fight gets its own stop");
+});
+
+test("flight sentry: any drones out, or only a hostile on grid, hold the ship too", () => {
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const lightsOut = decideCompanionAction(REQUEST, sizingObs({
+    snapshot: sizingGrid(SZ_HEAVY_OUT), myDroneIDs: SZ_HEAVY_OUT, combatDroneIDs: SZ_HEAVY_OUT,
+  }), sentryMode);
+  assert.deepEqual(lightsOut.action, { kind: "stopShip" }, "whichever drones they are");
+  const noDrones = decideCompanionAction(REQUEST, sizingObs({ combatDroneBayItemIDs: [], droneBayItemIDs: [], combatDroneStacks: [] }), sentryMode);
+  assert.deepEqual(noDrones.action, { kind: "stopShip" }, "a hostile on grid is a fight on");
+});
+
+test("flight sentry: formation is kept at 1 km, unless a follow range was said", () => {
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const close = decideCompanionAction(REQUEST, obs({ snapshot: gridWithAnchor(gridWithGateFollowing(50_000)) }), sentryMode);
+  assert.deepEqual(close.action, { kind: "keepAtRange", targetID: FC_SHIP, range: 1_000 });
+  const said = decideCompanionAction(REQUEST, obs({ snapshot: gridWithAnchor(gridWithGateFollowing(50_000)) }),
+    { ...sentryMode, followRangeM: 5_000 });
+  assert.deepEqual(said.action, { kind: "keepAtRange", targetID: FC_SHIP, range: 5_000 });
 });
 
 test("flight sentry: follow mode never stops the ship for drones", () => {
