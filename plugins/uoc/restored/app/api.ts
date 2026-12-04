@@ -11,6 +11,10 @@ import {
 import { civilianLocations, civilianReadout, earlierCivilianSnapshot } from "./civilianReadout.ts";
 import { readAcceptedMission } from "../../civilian/acceptedMission.ts";
 import {
+  readStorylineOfferChoice,
+  type StorylineOfferChoice,
+} from "../../distribution/storylineOffers.ts";
+import {
   authenticatedJson,
   cockpitSession,
   farmerAccounts,
@@ -515,6 +519,8 @@ export type ServerBot = NativeBot & {
   civilianParkingMode?: "SELECTED" | "NEAREST";
   parkingDestination?: { id: number; name: string | null };
   pauseReason?: string | null;
+  /** A running Delivery run's current choice; absent when it cannot be changed. */
+  storylineOffers?: StorylineOfferChoice;
   maxRuntimeMinutes: number;
 };
 export type MiningMissionRecovery = {
@@ -723,6 +729,11 @@ export async function listCivilianHosted(
           ? { missionID: accepted.missionID }
           : {}),
       hasAcceptedMission: latest && row.resolved !== true && !!accepted,
+      ...(b.plugin?.run === "civilian-distribution" &&
+      !b.endedAt &&
+      readStorylineOfferChoice(v?.storylineOffers)
+        ? { storylineOffers: readStorylineOfferChoice(v.storylineOffers)! }
+        : {}),
       canContinue:
         latest &&
         !!row.setup &&
@@ -793,6 +804,18 @@ export async function checkMiningMissionRecovery(
 }
 
 /** Bind the normal hosted executor to one accepted mission from the selected checkpoint. */
+/** Applies to the next storyline offer the running Delivery pilot finds. */
+export async function setStorylineOffers(
+  botID: string,
+  choice: StorylineOfferChoice,
+  options: ApiOptions = {},
+) {
+  return authenticatedJson(
+    `${plugin}/runs/${encodeURIComponent(botID)}/storyline-offers`,
+    options,
+    { choice },
+  );
+}
 export async function continueCivilianMission(bot: ServerBot, options: ApiOptions) {
   const kind =
     bot.plugin?.run === "civilian-mining"

@@ -390,6 +390,109 @@ const HEALTH_T = 134359220000000000n;
 const row7 = (fields) => ({ type: "packedrow", fields });
 const kv = (fields) => ({ type: "object", name: Buffer.from("util.KeyVal"), args: { type: "dict", entries: Object.entries(fields).map(([name, value]) => [Buffer.from(name), value]) } });
 const attrs = (pairs) => ({ type: "dict", entries: pairs });
+
+const DRONE_SYSTEM = 30000142;
+const droneBay = attrs([[3, SHIP], [4, 87]]);
+function droneLaunchRow(itemID, overrides = {}) {
+  return row7({ itemID, ownerID: PILOT, locationID: DRONE_SYSTEM, typeID: 2454,
+    groupID: 100, categoryID: 18, flagID: 0, singleton: 1, stacksize: 1, quantity: -1, ...overrides });
+}
+
+function launchDogma(fetchItemInfo) {
+  return createPilotDogma({
+    characterID: PILOT,
+    now: () => HEALTH_T,
+    sessionState: () => ({ charid: PILOT, shipid: SHIP, solarsystemid: DRONE_SYSTEM,
+      locationid: DRONE_SYSTEM, structureid: null }),
+    fetchItemInfo,
+  });
+}
+
+test("34 launched drones need only 34 ItemGetInfo reads after the live inventory and prime sequence", async () => {
+  const reads = [];
+  const dogma = launchDogma(async (id) => {
+    reads.push(id);
+    return kv({ time: HEALTH_T + 20_000n, wallclockTime: HEALTH_T + 19_999n, attributes: attrs([[4, 1]]) });
+  });
+  const drones = Array.from({ length: 34 }, (_, i) => SHIP + i + 100);
+  const primeDrone = (invItem, locationID, at, value) => dogma.feed({ method: "OnGodmaPrimeItem", args: [locationID,
+    kv({ itemID: invItem.fields.itemID, invItem, description: "drone", time: at, wallclockTime: at, attributes: attrs([[4, value]]) }),
+  ] });
+  const announce = (id, at, value) => {
+    const invItem = droneLaunchRow(id);
+    const notice = dogma.processItemChange(invItem, droneBay);
+    // The modified EveJS primes the actual in-space row after each notice.
+    assert.equal(primeDrone(droneLaunchRow(id), DRONE_SYSTEM, at, value), true);
+    return notice;
+  };
+  for (const id of drones) {
+    assert.equal(primeDrone(droneLaunchRow(id, { locationID: SHIP, flagID: 87 }), SHIP, HEALTH_T, 1), true);
+  }
+  await Promise.all(drones.map(id => announce(id, HEALTH_T + 10_000n, 1)));
+  assert.deepEqual(reads, drones);
+  // EveJS reannounces the same launch transition with freshly decoded rows.
+  await Promise.all(drones.map(id => announce(id, HEALTH_T + 4_000_000n, 2)));
+  assert.deepEqual(reads, drones, `expected 34 ItemGetInfo reads, got ${reads.length}`);
+  assert.equal(new Map(dogma.attributesOf(drones[0])).get(4), 2, "the second prime still updates Dogma");
+});
+
+test("a prime that updates a launched drone invalidates its earlier ItemGetInfo", async () => {
+  const itemID = SHIP + 100;
+  let reads = 0;
+  const dogma = launchDogma(async () => {
+    reads++;
+    return kv({ time: HEALTH_T, wallclockTime: HEALTH_T, attributes: attrs([]) });
+  });
+  const row = droneLaunchRow(itemID);
+  await dogma.processItemChange(row, droneBay);
+  const prime = kv({ itemID, invItem: row, description: "drone", time: HEALTH_T + 1n,
+    wallclockTime: HEALTH_T + 1n, attributes: attrs([[4, 1]]) });
+  assert.equal(dogma.feed({ method: "OnGodmaPrimeItem", args: [DRONE_SYSTEM, prime] }), true);
+  await dogma.processItemChange(droneLaunchRow(itemID), droneBay);
+  assert.equal(reads, 2);
+});
+
+test("a same-row prime newer than the in-flight drone reply also requires a fresh read", async () => {
+  const itemID = SHIP + 100;
+  let reads = 0;
+  const dogma = launchDogma(async () => {
+    reads++;
+    return kv({ time: HEALTH_T, wallclockTime: HEALTH_T, attributes: attrs([]) });
+  });
+  const notice = dogma.processItemChange(droneLaunchRow(itemID), droneBay);
+  const prime = kv({ itemID, invItem: droneLaunchRow(itemID), description: "drone", time: HEALTH_T + 10_000n,
+    wallclockTime: HEALTH_T + 10_000n, attributes: attrs([[4, 1]]) });
+  assert.equal(dogma.feed({ method: "OnGodmaPrimeItem", args: [DRONE_SYSTEM, prime] }), true);
+  await notice;
+  await dogma.processItemChange(droneLaunchRow(itemID), droneBay);
+  assert.equal(reads, 2);
+});
+
+test("failed drone reads and changed drone inventory still require fresh ItemGetInfo", async () => {
+  const item = SHIP + 100;
+  let reads = 0;
+  const dogma = launchDogma(async () => {
+    if (++reads === 1) throw Error("lost first ItemGetInfo");
+    return kv({ time: HEALTH_T, wallclockTime: HEALTH_T, attributes: attrs([]) });
+  });
+  await assert.rejects(dogma.processItemChange(droneLaunchRow(item), droneBay), /lost first/);
+  await dogma.processItemChange(droneLaunchRow(item), droneBay);
+  assert.equal(reads, 2);
+  await dogma.processItemChange(droneLaunchRow(item, { ownerID: PILOT + 1 }), droneBay);
+  assert.equal(reads, 3);
+  await dogma.processItemChange(droneLaunchRow(item, { ownerID: PILOT + 1 }), droneBay);
+  assert.equal(reads, 3);
+
+  await dogma.processItemChange(droneLaunchRow(item), droneBay);
+  // A recall invalidates the launch even if the next launch has identical fields.
+  await dogma.processItemChange(droneLaunchRow(item, { locationID: SHIP, flagID: 87 }), attrs([[3, DRONE_SYSTEM], [4, 0]]));
+  await dogma.processItemChange(droneLaunchRow(item), droneBay);
+  assert.equal(reads, 5);
+  await dogma.processSessionFreshness({ shipid: [SHIP, SHIP + 1] }, PILOT);
+  await dogma.processItemChange(droneLaunchRow(item), droneBay);
+  assert.equal(reads, 6, "a new session context cannot reuse the old read");
+});
+
 const shipRow = (shipID, pairs) => [BigInt(shipID), kv({ itemID: BigInt(shipID), invItem: row7({ itemID: shipID, typeID: 588, locationID: 30000142, flagID: 0, groupID: 237, categoryID: 6 }), time: HEALTH_T, attributes: attrs(pairs), activeEffects: attrs([]) })];
 const fittedModule = (itemID, { damage = 0, hp = 40, categoryID = 7, locationID = 5001, flagID = 27 } = {}) =>
   [BigInt(itemID), kv({ itemID: BigInt(itemID), invItem: row7({ itemID, typeID: 3636, locationID, flagID, groupID: 53, categoryID }), time: HEALTH_T, attributes: attrs([[ATTRIBUTE.DAMAGE, damage], [ATTRIBUTE.HP, hp]]), activeEffects: attrs([]) })];

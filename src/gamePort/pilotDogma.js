@@ -1,5 +1,6 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
 const { marshalDecode, getDecodedNumberKind } = require("../gameProtocol/marshal");
 const { InventoryItems } = require("./inventoryItems");
 const { createGodmaInventoryRows } = require("./godmaInventoryRows");
@@ -219,6 +220,8 @@ const ENV_IDX_TARGET = 3;
 const DGM_TAU_CONSTANT = 10000;
 /** The clock's zero (1601) in the Unix epoch's milliseconds. */
 const FILETIME_EPOCH_MS = 11644473600000n;
+// EveJS reannounces a launch while updating the drone window shortly after it.
+const DRONE_LAUNCH_REPEAT_MS = 3000;
 
 const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeof value === "string" ? value : null);
 const number = (value) => (typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : null);
@@ -545,6 +548,8 @@ function createPilotDogma({
   const identity = new Map();
   /** item key -> { itemID, row }: each held item's GET-INFO row as GetAllInfo, OnGodmaPrimeItem or ItemGetInfo last gave it. */
   const rows = new Map();
+  // One completed refresh per item can satisfy one repeated launch notice.
+  const droneLaunchReads = new Map();
   // Numeric backing metadata is independent of refreshed GET-INFO rows and of
   // clientDogmaLocation loaded nodes. GetItem's fresh wrapper is not stored here.
   const primeInventory = createGodmaInventoryRows({ rowFields, registeredLocations,
@@ -748,8 +753,20 @@ function createPilotDogma({
       loadRow(fields.get("itemID") ?? dictionaryID, row);
       return key(fields.get("itemID") ?? dictionaryID);
     }
+    const inventoryID = key(inventory?.itemID);
+    const launchRead = droneLaunchReads.get(inventoryID);
+    droneLaunchReads.delete(inventoryID);
     const updated = primeInventory.update(invItem, freshness);
     if (!updated.accepted) return primeInventory.has(updated.itemID, freshness) ? updated.itemID : null;
+    const primeAt = clock(fields.get("wallclockTime"));
+    // EveJS can prime the same in-space row before its launch read replies.
+    // Keep that read eligible only if its reply is newer than this prime.
+    if (launchRead && !launchRead.complete && primeAt !== null &&
+        text(fields.get("description")) === "drone" &&
+        isDeepStrictEqual(launchRead.transition.fields, inventory)) {
+      if (launchRead.primeAt === null || primeAt > launchRead.primeAt) launchRead.primeAt = primeAt;
+      droneLaunchReads.set(inventoryID, launchRead);
+    }
     const id = updated.itemID;
     const rawItem = decodedFieldRecord(invItem, "itemID");
     identity.set(id, { typeID: number(inventory.typeID), groupID: number(inventory.groupID), categoryID: number(inventory.categoryID), flagID: number(inventory.flagID), locationID: key(inventory.locationID) });
@@ -881,12 +898,34 @@ function createPilotDogma({
     });
   }
 
-  function numericMetadataChanged(row, change, freshness = null) {
-    if (!sessionState || Array.isArray(rowFields(row)?.itemID)) return;
+  function numericMetadataChanged(row, change, freshness = null, refreshOnLaunch = false) {
+    const fields = rowFields(row);
+    if (!sessionState || Array.isArray(fields?.itemID)) return;
+    const id = key(fields?.itemID);
+    const previous = droneLaunchReads.get(id);
+    droneLaunchReads.delete(id);
+    const session = sessionState();
+    const changes = new Map((change?.entries ?? []).map(([index, value]) => [number(index), value]));
     // Metadata first. processItemChange executes demanded RPC/value refresh;
     // the raw synchronous reader only follows backing metadata. Native effect
     // rows, charge-type invalidation and scatter delivery remain separate.
-    return primeInventory.notice(row, new Map((change?.entries ?? []).map(([index, value]) => [number(index), value])), sessionState(), freshness);
+    const result = primeInventory.notice(row, changes, session, freshness);
+    if (!refreshOnLaunch || !result.refresh?.droneLaunch || result.refresh.dontGetInfo) return result;
+
+    const at = performance.now();
+    const transition = { session, fields, changes };
+    if (previous?.complete && at - previous.at <= DRONE_LAUNCH_REPEAT_MS &&
+        isDeepStrictEqual(previous.transition, transition)) {
+      result.refresh.dontGetInfo = true;
+    } else {
+      for (const [itemID, prior] of droneLaunchReads) {
+        if (at - prior.at > DRONE_LAUNCH_REPEAT_MS) droneLaunchReads.delete(itemID);
+      }
+      const read = { at, transition, complete: false, primeAt: null };
+      droneLaunchReads.set(id, read);
+      result.refresh.launchRead = read;
+    }
+    return result;
   }
 
   /** Numeric demanded RPC, cached attributes and configured named effect rows.
@@ -898,8 +937,10 @@ function createPilotDogma({
     const freshness = preparedFreshness && typeof preparedFreshness.then === "function" ? await preparedFreshness : preparedFreshness;
     freshness?.assertCurrent();
     let info = null;
+    let launchRead;
     try {
-      const result = numericMetadataChanged(row, change, freshness), refresh = result?.refresh;
+      const result = numericMetadataChanged(row, change, freshness, true), refresh = result?.refresh;
+      launchRead = refresh?.launchRead;
       if (refresh && !refresh.dontGetInfo) {
         if (!fetchItemInfo) throw new TypeError("A numeric godma ItemGetInfo provider is required.");
         info = await fetchItemInfo(refresh.itemID);
@@ -923,6 +964,10 @@ function createPilotDogma({
       freshness?.assertCurrent();
       await itemChanged(row, { requestInfo: false, info, freshness });
     }
+    if (launchRead && info !== null) {
+      const repliedAt = clock(fieldsOf(info).get("wallclockTime"));
+      launchRead.complete = launchRead.primeAt === null || repliedAt !== null && repliedAt > launchRead.primeAt;
+    }
   }
 
   function flushNumericMetadata(locationID, freshness = null) {
@@ -930,6 +975,7 @@ function createPilotDogma({
     numericValues.drop(dropped, freshness);
     numericEffects?.drop(dropped, freshness);
     for (const id of dropped) {
+      droneLaunchReads.delete(id);
       attributes.delete(id);
       charged.delete(id);
       effects.delete(id);
@@ -1632,6 +1678,7 @@ function createPilotDogma({
       ? initializeNativeGodmaHeaders().then(owner => owner.prepareInventorySessionChecks()).then(checks => checks.manager(which)) : null,
     processSessionFreshness(changes, charid) {
       if (!charid || !["stationid", "solarsystemid", "shipid", "charid", "structureid"].some(name => Object.hasOwn(changes, name))) return;
+      droneLaunchReads.clear();
       return withFreshness(scope => scope ? scope.replace() : lastChange.clear());
     },
     beginPrime: primeChannel.begin,
@@ -1788,6 +1835,7 @@ function createPilotDogma({
      * replaces them (setWeaponBanks); an answer with no state leaves them. Nor the racks' heat, as in clear().
      */
     purge({ keepShipID = null } = {}) {
+      droneLaunchReads.clear();
       return withFreshness(freshness => {
       // Numeric prime metadata follows the supplied keep list. The older
       // attribute/effect reader below still retains only character scope.
@@ -1802,6 +1850,7 @@ function createPilotDogma({
       });
     },
     clear() {
+      droneLaunchReads.clear();
       return withFreshness(freshness => {
       // Not the racks' heat: that is the ship item's, which outlives godma's flush (see the top of the file).
       // It is brought to now first, so what went before is reckoned by what was known before; loadAllInfo

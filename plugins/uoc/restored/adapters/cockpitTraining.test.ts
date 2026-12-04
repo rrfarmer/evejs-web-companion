@@ -240,6 +240,58 @@ test("Cockpit manual Confirm verifies one purchase and saves the reviewed additi
   });
 });
 
+test("Cockpit verifies an empty stopped queue when every submitted level finished before readback", async () => {
+  const f = fixture();
+  const target = { typeID: 10, toLevel: 1 };
+  f.skills.push({ typeID: 10, level: 0 });
+  let write: unknown;
+  Object.assign(f.session.flow.flying, {
+    bridgeDo: async (_service: string, method: string, args: unknown, kwargs: unknown) => {
+      write = { method, args, kwargs };
+      f.skills[0].level = 1;
+      return null;
+    },
+  });
+  const result = await cockpitTraining(f.session, "training", {
+    goalTypeID: 10, maxSpendISK: 0, skillLevel: 1, skillAction: "purchase-and-queue",
+    skillReviewKey: skillReviewKey(9, [target], {
+      skills: f.skills, queue: { active: false, maxEntries: 50, entries: [] },
+    }, 0, [target]),
+    reviewedCorporateCents: 0,
+  }, f.read);
+  assert.deepEqual(write, {
+    method: "SaveNewQueue", args: [{ type: "dict", entries: [[0, [10, 1]]] }], kwargs: { activate: true },
+  });
+  assert.deepEqual(trainingSheetFromProof(result.readout, 7)?.queue, { active: false, maxEntries: 50, entries: [] });
+  assert.deepEqual(trainingSheetFromProof(result.readout, 7)?.skills, [{ typeID: 10, level: 1 }]);
+});
+
+for (const key of ["NotEnoughMoney", "SkillPurchaseDisabled"]) {
+  test(`Cockpit PurchaseSkills returns ${key} without readback or replay`, async () => {
+    const f = fixture();
+    const targets = [{ typeID: 10, toLevel: 1 }];
+    const calls: string[] = [];
+    let readsAtPurchase = 0;
+    Object.assign(f.session.flow.flying, {
+      bridgeDo: async (_service: string, method: string) => {
+        calls.push(method);
+        readsAtPurchase = f.paths.length;
+        throw Object.assign(Error("Purchase refused"), { status: 409, code: "CALL_REFUSED", refusal: { key } });
+      },
+    });
+    await assert.rejects(cockpitTraining(f.session, "training", {
+      goalTypeID: 10, maxSpendISK: 130, skillLevel: 1, skillAction: "purchase-and-queue",
+      skillReviewKey: skillReviewKey(9, targets, {
+        skills: [], queue: { active: false, maxEntries: 50, entries: [] },
+      }, 13000, targets),
+      reviewedCorporateCents: 0,
+    }, f.read), { message: key });
+    assert.deepEqual(calls, ["PurchaseSkills"]);
+    assert.equal(f.paths.length, readsAtPurchase);
+    assert.equal(f.saves, 0);
+  });
+}
+
 for (const status of [403, 409, 422, null])
   test(`Cockpit preserves a definite queue refusal or reconciles a lost reply (${status ?? "transport"})`, async () => {
     const entries = [{ typeID: 20, toLevel: 1 }];

@@ -31,6 +31,7 @@
     startCivilianRun,
   } from "../adapters/civilian.ts";
   import type { CivilianProfile } from "../../civilian/profile.ts";
+  import type { StorylineOfferChoice } from "../../distribution/storylineOffers.ts";
   import OperationPilotPicker from "./OperationPilotPicker.svelte";
   import CivilianWorkers from "./CivilianWorkers.svelte";
 
@@ -68,6 +69,7 @@
     missionLimit = $state(1),
     runtime = $state(120);
   let stopPolicy = $state<StopPolicy>("TIME");
+  let storylineOffers = $state<StorylineOfferChoice>("pause");
   let parkingMode = $state<"SELECTED" | "NEAREST">("NEAREST");
   let parkingQuery = $state(""),
     parkingWarning = $state("");
@@ -301,6 +303,7 @@
     levelPolicy = profile?.fallback ? "max" : "exact";
     maxJumps = profile?.maxJumps ?? 10;
     agentJumps = profile?.searchJumps ?? 10;
+    storylineOffers = profile?.storylineOffers ?? "pause";
     runtime = profile?.runtime ?? Math.min(120, maxRuntimeMinutes ?? 120);
     missionLimit = profile?.limit || 1;
     stopPolicy = profile?.policy ?? "TIME";
@@ -347,6 +350,7 @@
       level,
       fallback: levelPolicy === "max",
       parking,
+      ...(mode === "distribution" ? { storylineOffers } : {}),
     };
     profiles = await saveCivilianProfile(profile, workspace.options);
     editorOpen = false;
@@ -488,6 +492,11 @@
         {/if}
         {#if mode === "distribution"}
           <label>Maximum delivery jumps <input type="number" min="1" max="30" step="1" bind:value={maxJumps} /></label>
+          <label>Storyline offers <select bind:value={storylineOffers}>
+            <option value="pause">Pause the run</option>
+            <option value="reject">Reject the offer</option>
+            <option value="ignore">Ignore the offer</option>
+          </select></label>
         {/if}
         {#if automatic}
           <label>Maximum jumps to agent <input type="number" min="1" max="30" step="1" bind:value={agentJumps} /></label>
@@ -497,6 +506,7 @@
         <p class="scope">Supported ore and ice missions at levels 1–4 repeat after confirmed completion. Unavailable gas and special offers remain for review.</p>
       {:else}
         <p class="scope">The delivery jump limit filters each offer. The bot keeps an unsuitable offer for review. At the hard runtime limit it stops taking work and parks.</p>
+        <p class="scope">A storyline offer can arrive after a completed mission. The run checks it between missions: Pause waits until you accept or decline it in game, Reject declines it (no standing loss), Ignore leaves it in the journal. You can change this while the run is going.</p>
       {/if}
       {#if maxRuntimeMinutes === null}<p class="scope">The server's operation time limit is unavailable.</p>
       {:else if stopPolicy === "COUNT"}<p class="scope">The server also applies its {durationLabel(maxRuntimeMinutes)} maximum runtime.</p>{/if}

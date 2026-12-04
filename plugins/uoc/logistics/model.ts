@@ -264,6 +264,8 @@ export function loadFor(
   const lines: Load[] = [];
   const blocked: FreightBlock[] = [];
   const cargo: { stock: Stock; remaining: number; m3: number; priority: number }[] = [];
+  // Rank feasible trips by specialized hold use, ordinary freight, then fallback freight.
+  let preference = 0;
   function loadInto(stock: Stock, available: number, m3: number, keys: readonly string[]) {
     let remaining = available;
     for (const bay of keys) {
@@ -329,6 +331,7 @@ export function loadFor(
     }
     const specialized = specializedBays(stock);
     const remaining = loadInto(stock, available, m3, specialized);
+    if (remaining < available) preference = 2;
     if (!remaining) continue;
     // Save general cargo space for freight that has nowhere else to go.
     // Any space left after that can still carry ore and other specialized freight.
@@ -341,8 +344,10 @@ export function loadFor(
         : 1;
     cargo.push({ stock, remaining, m3, priority });
   }
-  for (const item of cargo.sort((a, b) => a.priority - b.priority))
-    loadInto(item.stock, item.remaining, item.m3, generalFreightBays);
+  for (const item of cargo.sort((a, b) => a.priority - b.priority)) {
+    const remaining = loadInto(item.stock, item.remaining, item.m3, generalFreightBays);
+    if (preference === 0 && item.priority === 0 && remaining < item.remaining) preference = 1;
+  }
   const fill = Math.max(
     0,
     ...bays.map((bay) => {
@@ -353,7 +358,7 @@ export function loadFor(
       return usable > 0 ? (100 * (usable - (room.get(bay.key) ?? 0))) / usable : 0;
     }),
   );
-  return { lines, fill, blocked };
+  return { lines, fill, blocked, preference };
 }
 
 export const minimumFill = (config: Config, since: number, now: number) =>
