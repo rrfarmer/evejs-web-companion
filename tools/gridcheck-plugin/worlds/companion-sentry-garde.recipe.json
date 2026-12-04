@@ -1,14 +1,14 @@
 {
-  "description": "Two pilots with every skill in Amamake, docked at the Brutor Tribe Bureau. e2efc is the fleet's boss, a Vexor with nothing fitted. e2egarde is the companion: a Dominix with a large armour repairer and five Garde II sentries and nothing else, so its only drones are sentries and only a battleship gets them.",
+  "description": "Two pilots with every skill in Jita, docked at 4-4 (out of faction-warfare space: Amamake's Infrastructure Hub reads as a hostile on every grid in the system). e2efc is the fleet's boss, a Vexor with nothing fitted. e2egarde is the companion: a Dominix with a large armour repairer and five Garde II sentries and nothing else, so its only drones are sentries and only a battleship gets them.",
   "steps": [
     "fresh",
     { "login": { "user": "e2efc", "name": "Fleet Boss" } },
     { "slash": "/allskills" },
-    { "slash": "/tr me 60004603" },
+    { "slash": "/tr me 60003760" },
     { "loadout": { "ship": "Vexor" } },
     { "login": { "user": "e2egarde", "name": "Garde Pilot" } },
     { "slash": "/allskills" },
-    { "slash": "/tr me 60004603" },
+    { "slash": "/tr me 60003760" },
     { "loadout": { "ship": "Dominix", "modules": ["Large Armor Repairer II"], "drones": ["Garde II x5"] } }
   ]
 }

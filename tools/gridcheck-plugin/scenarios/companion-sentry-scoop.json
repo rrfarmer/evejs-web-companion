@@ -20,7 +20,7 @@
     { "webExpect": { "role": "button", "name": "Undock", "exact": true }, "hidden": true, "timeout": 60, "note": "the companion's pilot is in space, the companion not yet started" },
     "undock",
     { "wait": 5 },
-    { "slash": "/tr me offset=0,0,-2000000000", "note": "far off the station's grid and its sentry gun, the other way from the Infrastructure Hub, an NPC structure that reads as hostile and keeps sentries in" },
+    { "slash": "/tr me offset=0,0,-2000000000", "note": "far off the station's grid and its sentry gun" },
     { "pilotSlash": "/tr me offset=0,0,-2000000000", "user": "e2egarde", "note": "the same jump from the same undock, so the two land together" },
     { "wait": 8 },
     { "slash": "/tr me offset=10000,0,0", "note": "the boss 10 km off: the companion has to close to its 1 km" },
