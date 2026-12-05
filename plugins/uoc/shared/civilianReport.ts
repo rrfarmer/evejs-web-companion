@@ -90,7 +90,9 @@ export function withCivilianPolicy(
                 typeof v?.pending === "string" || v?.pending === null ? v.pending : indexed.pending,
               resolved:
                 v && Object.hasOwn(v, "missionSettled")
-                  ? value.status === "stopped" && v.missionSettled === true && v.pending === null
+                  ? value.status === "stopped" &&
+                    v.pending === null &&
+                    (v.missionSettled === true || (kind === "mining" && v.recoveryRequired === false))
                   : indexed.resolved,
               firstFailure:
                 typeof v?.firstFailure === "string" ? v.firstFailure : indexed.firstFailure,

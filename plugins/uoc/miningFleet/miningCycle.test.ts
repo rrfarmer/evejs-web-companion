@@ -2055,6 +2055,17 @@ async function repeatingBelt(
         });
         return dict([[id, list([id])]]);
       }
+      if (method === "CmdReconnectToDrones") {
+        assert.equal(service, "entity");
+        for (const id of args[0]) {
+          const drone = out.get(id)!;
+          assert.ok(drone && !drone.controlled);
+          drone.controlled = true;
+          drone.activity = "idle";
+          drone.targetID = null;
+        }
+        return dict([]);
+      }
       if (method === "CmdReturnBay") {
         for (const id of args[0]) {
           if (delayReturn) out.get(id)!.activity = "returning";
@@ -3233,7 +3244,7 @@ test("a timed-out spare drone bay read leaves mining drones, lasers and Jettison
   }
 });
 
-test("a resumed Miner keeps both lasers and Jettison running with a detached drone on grid", async (t) => {
+test("a resumed Miner reconnects a detached drone on grid without interrupting its lasers or Jettison", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   const x = await repeatingBelt(2, { rockIDs: [777], droneTypes: [101], freight: true });
   const op = createOperation(memoryOperationStore("op", "epoch"), createTargetBoard(store(null)), {
@@ -3254,6 +3265,8 @@ test("a resumed Miner keeps both lasers and Jettison running with a detached dro
   const drone = x.out.get(701)!;
   assert.equal(drone.activity, "mining");
   drone.controlled = false;
+  drone.activity = "idle";
+  drone.targetID = null;
   await x.resume();
   const miner = createNativeMiner(x.context, x.session as any, {
     shipID: 11,
@@ -3272,8 +3285,13 @@ test("a resumed Miner keeps both lasers and Jettison running with a detached dro
   assert.deepEqual([...x.active], lasers);
   assert.equal(x.laserYield(), 200);
   await x.tick();
-  assert.equal(drone.controlled, false);
-  assert.equal(count("CmdReconnectToDrones"), 0);
+  assert.equal(drone.controlled, true);
+  assert.equal(drone.activity, "mining");
+  assert.equal(drone.targetID, 777);
+  await x.tick();
+  assert.deepEqual(x.writes.filter((w) => w.method === "CmdReconnectToDrones"), [
+    { method: "CmdReconnectToDrones", args: [[701]] },
+  ]);
   assert.equal(count("LaunchDrones"), 1);
   assert.equal(count("Deactivate"), 0);
 });

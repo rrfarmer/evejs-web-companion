@@ -116,7 +116,10 @@ test("decoded belt rats offer Ships (Hostile), and its hide leaves player ships 
     entities: [
       { itemID: 1, typeID: 2382, groupID: 562, categoryID: 11, name: "Guristas Arrogator" },
       { itemID: 2, typeID: 2372, groupID: 550, categoryID: 11, name: "Angel Rogue" },
-      { itemID: 3, typeID: 1194, groupID: 99, categoryID: 11, name: "Amarr Sentry Gun" },
+      // A pirate site's sentry: a hostile NPC that is not a ship.
+      { itemID: 3, typeID: 18028, groupID: 383, categoryID: 11, name: "Destructible Sentry Gun" },
+      // An empire station's own gun: an NPC, but no threat (see isEmpireSentry).
+      { itemID: 5, typeID: 1194, groupID: 99, categoryID: 11, name: "Amarr Sentry Gun" },
     ].map(row => ({
       ...row,
       kind: "ship",
@@ -131,8 +134,8 @@ test("decoded belt rats offer Ships (Hostile), and its hide leaves player ships 
   const playerShip = entity({
     itemID: 4, groupID: 25, categoryID: 6, kind: "ship", characterID: context.characterID,
   });
-  const [guristas, angel, sentry] = snapshot.entities;
-  assert.ok(guristas && angel && sentry);
+  const [guristas, angel, sentry, empireGun] = snapshot.entities;
+  assert.ok(guristas && angel && sentry && empireGun);
   for (const rat of [guristas, angel]) {
     assert.deepEqual(hideCategoriesFor(rat), ["ship"], rat.name ?? "belt rat");
     const entry = categoryStanceEntryFor(rat, context);
@@ -148,6 +151,10 @@ test("decoded belt rats offer Ships (Hostile), and its hide leaves player ships 
   }
   assert.deepEqual(hideCategoriesFor(sentry), ["turret"]);
   assert.equal(categoryStanceEntryFor(sentry, context), null);
+  // The Combat tab hides turrets, and only a threat overrides that: the
+  // station's gun is not one, so Combat leaves it out like any other turret.
+  assert.deepEqual(hideCategoriesFor(empireGun), ["turret"]);
+  assert.equal(tabShows(tab, empireGun, { hidden: [], shown: [] }, context), false);
 });
 
 test("Scenery and Ships are disjoint, so hiding scenery cannot hide ships", () => {

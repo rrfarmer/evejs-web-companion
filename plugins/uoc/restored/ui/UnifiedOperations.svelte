@@ -15,6 +15,8 @@
       <p>Review equipment sources and shortages, then provision a physically verified ship.</p><span>Open Provisioning →</span></a>
     <a class="module" href="/uoc/distribution-center/"><span class="tag">Logistics</span><h2>Distribution Center</h2>
       <p>Run deliveries between corporate hangars with a shared fleet of haulers.</p><span>Open Distribution →</span></a>
+    <a class="module" href="/uoc/fleet-relocation/"><h2>Fleet Relocation</h2>
+      <p>Send pilots on their own routes to one station, Upwell structure or solar system.</p><span>Open Fleet Relocation →</span></a>
   </nav>
 </main>
 

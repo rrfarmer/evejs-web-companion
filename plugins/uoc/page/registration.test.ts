@@ -59,6 +59,7 @@ test("UOC only appears as a plugin launcher and legacy links stay absent in both
   const page = pluginPageAt("/uoc/");
   assert.ok(page);
   assert.equal(pluginPageAt("/uoc/distribution-center/"), page);
+  assert.equal(pluginPageAt("/uoc/fleet-relocation/"), page);
   assert.equal(pluginPageAt("/uoc-other/"), undefined);
   assert.equal(isGlobalTab("plugin:uoc"), false);
 
@@ -112,6 +113,7 @@ test("the stock page loader renders UOC and passes the linked account directory"
   for (const [path, text] of [
     ["/uoc/", "Unified Operations Center"],
     ["/uoc/distribution-center/", "Distribution Center"],
+    ["/uoc/fleet-relocation/", "Fleet Relocation"],
   ] as const) {
     Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(path, "http://fixture") });
     const page = pluginPageAt(path);

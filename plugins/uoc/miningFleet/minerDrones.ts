@@ -21,6 +21,7 @@ import {
 import { readFleetDronePanel } from "./droneRecall.ts";
 import { isMiningDefenderTarget } from "./defender.ts";
 import { timed, type MccTiming } from "./timing.ts";
+import { readDictPairs } from "../shared/wire.ts";
 import { checkedInventory } from "./nativeInventory.ts";
 import { fleetReadFailed, FleetObservationUnavailable } from "./stopSignal.ts";
 
@@ -35,6 +36,8 @@ const distance = (a: Geometry, b: Geometry) =>
   Math.max(0, centerDistance(a, b) - a.radius - b.radius);
 const escortLimitM = 120_000;
 const sceneFreshMs = 1500;
+const maxDroneReconnectBatch = 25; // The stock Reconnect to Lost Drones command's limit.
+const droneReconnectRetryMs = 30_000;
 const bayFingerprint = (bay: DroneBay, types?: ReadonlySet<number>) =>
   JSON.stringify(
     bay
@@ -97,6 +100,7 @@ export function createMinerDroneFlight(
   type TargetRefusal = { retryAt: number } | { distanceM: number; controlRangeM: number };
   const launched = new Set<number>(),
     unavailableTargets = new Map<number, TargetRefusal>();
+  const reconnectAfter = new Map<number, number>();
   let rangeRefusalSample: { sampledAtMs: number | null; observedAt: number } | null = null;
   const combatShields = new Map<number, { ratio: number; recalls: number }>();
   let droneRangeSample: { meters: number; expires: number } | null = null;
@@ -164,7 +168,7 @@ export function createMinerDroneFlight(
     droneRangeSample = { meters, expires: Date.now() + 15000 };
     return meters;
   }
-  // Ownership survives ship loss. An old drone joins this flight only when the scene shows this hull controls it.
+  // Ownership alone does not make a drone part of the current flight.
   const sceneDrones = (scene: Scene) =>
     scene.entities
       .filter(
@@ -178,6 +182,25 @@ export function createMinerDroneFlight(
         targetID: d.targetEntityID,
         shieldRatio: d.shieldRatio,
       }));
+  const looseDrones = (scene: Scene) =>
+    scene.entities.flatMap((d) =>
+      d.kind === "drone" &&
+      d.ownerID === run.characterID &&
+      d.controllerID === null &&
+      d.geometryAvailable &&
+      d.hullRatio !== 0 &&
+      d.typeID !== null
+        ? [{ itemID: d.itemID, typeID: d.typeID, quantity: 1 }]
+        : [],
+    );
+  const reconnectCandidates = (scene: Scene) => {
+    const loose = looseDrones(scene);
+    if (!reconnectAfter.size) return loose;
+    const now = Date.now();
+    for (const [id, after] of reconnectAfter)
+      if (after <= now || !loose.some((drone) => drone.itemID === id)) reconnectAfter.delete(id);
+    return loose.filter((drone) => !reconnectAfter.has(drone.itemID));
+  };
   const launchKey = (fighting: boolean, drones: ReturnType<typeof sceneDrones>) =>
     JSON.stringify([
       fighting,
@@ -376,16 +399,22 @@ export function createMinerDroneFlight(
         useScene(latest.space, latest.observedAt)
       );
     };
-    const refreshIfStale = async () => {
-      if (useMiningScene()) return;
-      if (performance.now() - observedAt <= sceneFreshMs && afterRangeRefusal(scene, observedAt)) {
+    const refreshIfStale = async (forceRead = false) => {
+      if (!forceRead && useMiningScene()) return;
+      if (
+        !forceRead &&
+        performance.now() - observedAt <= sceneFreshMs &&
+        afterRangeRefusal(scene, observedAt)
+      ) {
         rangeRefusalSample = null;
         return;
       }
       // Ending this pass's wait does not cancel the transport request.
-      const read = (sceneRead ??= getSpaceSnapshot(options).finally(() => {
-        sceneRead = undefined;
-      }));
+      const read = forceRead
+        ? getSpaceSnapshot(options)
+        : (sceneRead ??= getSpaceSnapshot(options).finally(() => {
+            sceneRead = undefined;
+          }));
       try {
         const { space: raw } = await timed(
           timing,
@@ -394,7 +423,7 @@ export function createMinerDroneFlight(
           undefined,
           15000,
         );
-        if (useMiningScene()) return;
+        if (!forceRead && useMiningScene()) return;
         if (
           !raw ||
           !Array.isArray((raw as { entities?: unknown }).entities) ||
@@ -402,7 +431,7 @@ export function createMinerDroneFlight(
         )
           throw new FleetObservationUnavailable("Mining drone grid is temporarily unreadable.");
       } catch (error) {
-        if (!useMiningScene()) fleetReadFailed(error);
+        if (forceRead || !useMiningScene()) fleetReadFailed(error);
       }
     };
     const refreshCombatTargets = async () => {
@@ -617,10 +646,19 @@ export function createMinerDroneFlight(
       : { bay: [], out: visible, bayKey: "", shipInfo: null };
     active();
     const controlled = out.filter((row) => row.controlled);
+    const loose =
+      !hostile &&
+      ore &&
+      !launchInDoubt &&
+      (activeDroneCap === null || controlled.length < activeDroneCap) &&
+      !launchDeferred(launchKey(false, controlled)) &&
+      !localHostiles(scene).length
+        ? reconnectCandidates(scene)
+        : [];
     const known = session.store.names.get().resolved;
     const missing = [
       ...new Set(
-        [...bay, ...controlled].flatMap((d) =>
+        [...bay, ...controlled, ...loose].flatMap((d) =>
           d.typeID === null || known[nameKey("typeGroup", d.typeID)] ? [] : [d.typeID],
         ),
       ),
@@ -663,6 +701,7 @@ export function createMinerDroneFlight(
       (d) => d.activity !== "returning" && roleOf(d.typeID) === wanted,
     );
     const available = bay.filter((d) => roleOf(d.typeID) === wanted);
+    const availableToReconnect = fighting ? [] : loose.filter((d) => roleOf(d.typeID) === "mining");
     // Keep the recovery pass eligible for early service until mining resumes.
     combat =
       fighting ||
@@ -741,7 +780,7 @@ export function createMinerDroneFlight(
         await recalled;
       }
     }
-    if (!ready.length && !available.length) return status();
+    if (!ready.length && !available.length && !availableToReconnect.length) return status();
     let target = targetOnGrid();
     if (!target) return status();
     const signature = launchKey(fighting, controlled);
@@ -753,6 +792,7 @@ export function createMinerDroneFlight(
     if (
       needsBay &&
       !available.length &&
+      !availableToReconnect.length &&
       ready.length &&
       bay.every((d) => groups[nameKey("typeGroup", d.typeID)])
     )
@@ -765,7 +805,7 @@ export function createMinerDroneFlight(
       !launchInDoubt &&
       !controlled.some((d) => d.typeID === null) &&
       !launchDeferred(signature);
-    if (!fighting && (needsOrder || canLaunch)) {
+    if (!fighting && (needsOrder || canLaunch || availableToReconnect.length)) {
       controlRange = await readDroneRange();
       if (distance(scene.ship!, target) > controlRange) return status();
     } else if (!fighting) controlRange = cachedDroneRange();
@@ -821,7 +861,7 @@ export function createMinerDroneFlight(
       }
       return status();
     };
-    if (!canLaunch) return rotateDamagedDrone();
+    if (!canLaunch && !availableToReconnect.length) return rotateDamagedDrone();
     // A full mining flight still occupies the slots while flying home. Its
     // recall is already out, so leave the capacity read running for the next grid.
     if (
@@ -848,22 +888,35 @@ export function createMinerDroneFlight(
         "Native drone launch capacity is temporarily unavailable.",
       );
     activeDroneCap = maxActive;
-    if (controlled.length >= maxActive) {
+    const canReconnect =
+      availableToReconnect.length > 0 && live?.maxActiveDrones != null && live.droneBandwidth != null;
+    const flightOccupants = (view: Scene) =>
+      !fighting
+        ? view.entities.filter((d) => d.kind === "drone" && d.controllerID === shipID)
+        : sceneDrones(view);
+    const occupants = !fighting ? flightOccupants(scene) : controlled;
+    if (occupants.length >= maxActive || occupants.some((d) => d.typeID === null)) {
       deferLaunch();
       return rotateDamagedDrone();
     }
-    const launchOccupants = controlled.map((d) => ({ typeID: d.typeID! }));
-    const types = [...new Set([...available, ...launchOccupants].map((d) => d.typeID))];
+    const launchOccupants = occupants.map((d) => ({ typeID: d.typeID! }));
+    const types = [
+      ...new Set([...available, ...launchOccupants, ...availableToReconnect].map((d) => d.typeID)),
+    ];
     const facts = await boundedDroneRead(() => f.attributesOfTypes(types, [1272]), 12000).catch(
       fleetReadFailed,
     );
-    const stacks = planCombatDroneLaunch(
-      available.map((d) => ({ ...d, quantity: d.quantity === -1 ? 1 : d.quantity })),
-      launchOccupants,
-      { maxActiveDrones: maxActive, droneBandwidth },
-      Object.fromEntries(types.map((id) => [id, facts[id]?.[1272]])),
-    );
-    if (!stacks.length) {
+    const costs = Object.fromEntries(types.map((id) => [id, facts[id]?.[1272]]));
+    const plan = (candidates: DroneBay) =>
+      planCombatDroneLaunch(
+        candidates.map((d) => ({ ...d, quantity: d.quantity === -1 ? 1 : d.quantity })),
+        launchOccupants,
+        { maxActiveDrones: maxActive, droneBandwidth },
+        costs,
+      );
+    const reconnect = canReconnect ? plan(availableToReconnect).slice(0, maxDroneReconnectBatch) : [];
+    const stacks = !reconnect.length && canLaunch ? plan(available) : [];
+    if (!reconnect.length && !stacks.length) {
       deferLaunch();
       return rotateDamagedDrone();
     }
@@ -872,17 +925,72 @@ export function createMinerDroneFlight(
     target = targetOnGrid();
     if (!target || (controlRange !== null && distance(scene.ship!, target) > controlRange))
       return status();
-    const stillDeployed = sceneDrones(scene).filter((d) => d.controlled);
+    const stillDeployed = flightOccupants(scene);
     if (
-      stillDeployed.length !== controlled.length ||
+      stillDeployed.length !== occupants.length ||
       !stillDeployed.every((drone) =>
-        controlled.some(
+        occupants.some(
           (previous) => previous.itemID === drone.itemID && previous.typeID === drone.typeID,
         ),
       )
     )
       return status();
     active();
+    if (reconnect.length) {
+      const ship = scene.ship;
+      if (
+        localHostiles(scene).length ||
+        !ship ||
+        scene.shipID !== shipID ||
+        ship.itemID !== shipID ||
+        (ship.characterID !== null && ship.characterID !== run.characterID) ||
+        ship.warp ||
+        ship.mode?.toUpperCase() === "WARP"
+      )
+        return status();
+      const looseNow = looseDrones(scene);
+      const ids = reconnect
+        .filter((d) => looseNow.some((row) => row.itemID === d.itemID && row.typeID === d.typeID))
+        .map((d) => d.itemID);
+      if (!ids.length) return status();
+      try {
+        const reply = await timed(
+          timing,
+          "miner-drone-reconnect-rpc",
+          () => f.bridgeDo("entity", "CmdReconnectToDrones", [ids]),
+          { droneCount: ids.length },
+        );
+        if (readDictPairs(reply).some(([key]) => key === "CustomNotify")) {
+          launchLimitsSample = undefined;
+          activeDroneCap = null;
+        }
+      } catch (error) {
+        if (!definitelyRefused(error)) {
+          deferLaunch();
+          throw error;
+        }
+      } finally {
+        // A drone that remains loose waits before another reconnect. The bay can fill the gap.
+        const after = Date.now() + droneReconnectRetryMs;
+        for (const id of ids) reconnectAfter.set(id, after);
+      }
+      // Reconnect can silently skip individual IDs. Only a new scene can authorize a mining order.
+      await refreshIfStale(true);
+      target = miningRock() ?? null;
+      const recovered = sceneDrones(scene)
+        .filter((d) => ids.includes(d.itemID) && d.activity !== "returning")
+        .map((d) => d.itemID);
+      for (const id of recovered) launched.add(id);
+      if (
+        target &&
+        !localHostiles(scene).length &&
+        controlRange !== null &&
+        distance(scene.ship!, target) <= controlRange
+      )
+        await order(recovered, target, false, scene);
+      const result = status();
+      return { ...result, available: result.available || recovered.length > 0 };
+    }
     const typesLaunched = new Set(stacks.map((d) => d.typeID)),
       combatBayOnly = !!preparedBay;
     const pending = {

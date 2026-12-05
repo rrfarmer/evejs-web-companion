@@ -14,6 +14,24 @@ export const miningIdentity = (o: MiningObjective) =>
 const positive = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 
+export function miningBeforeAcceptance(state: any): boolean {
+  return (
+    state?.version === 1 &&
+    state.completed === false &&
+    state.completedCount === 0 &&
+    state.mission === null &&
+    state.pending === null &&
+    !state.legacy &&
+    !state.acceptedByRun &&
+    !state.acceptedJournalKey &&
+    !state.completionReceipt &&
+    !state.instanceID &&
+    !state.shutdownIntent &&
+    (state.quantity ?? 0) === 0 &&
+    (state.banked ?? 0) === 0
+  );
+}
+
 export function miningAcceptedMission(state: any) {
   const legacy = state?.version === 2 ? state : state?.legacy;
   const objective = state?.mission ?? legacy?.objective;
