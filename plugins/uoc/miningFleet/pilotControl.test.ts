@@ -11,12 +11,20 @@ import type { UocBackendRequest } from "../shared/backendScope.ts";
 import { memoryFleetDocuments } from "./operationStoreFixture.ts";
 import { createMiningFleetRuntime, type FleetSetup, type MiningPilotAction } from "./runtime.ts";
 
-async function operation(t: TestContext, operationID: string, previouslyDelivered = 0) {
-  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
+async function operation(
+  t: TestContext,
+  operationID: string,
+  previouslyDelivered = 0,
+  firstRole: "MINER" | "COMMAND" = "MINER",
+) {
+  t.mock.timers.enable({
+    apis: firstRole === "COMMAND" ? ["Date", "setInterval", "setTimeout"] : ["Date", "setInterval"],
+    now: Date.now(),
+  });
   const operationRunID = "shift";
   const shiftEndsAt = Date.now() + 4 * 60 * 60 * 1000;
   const roster = [1, 2].map((characterID) => ({
-    characterID, shipID: characterID + 10, role: "MINER" as const,
+    characterID, shipID: characterID + 10, role: characterID === 1 ? firstRole : "MINER" as const,
   }));
   const members = roster.map(({ characterID, role }) => ({
     characterID, role, accountName: "account-" + characterID, characterName: "Miner " + characterID,
@@ -38,6 +46,12 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
   const depleted = new Set<number>(), miningTargets = new Map<number, string>();
   const deadReads = new Map<string, number>();
   const parkCalls: number[] = [];
+  const commandWarps: number[] = [];
+  const supportPolicy = firstRole === "COMMAND" ? {
+    maintainBursts: false, useIndustrialCore: false, coreRequirement: "continueWithoutCore",
+    enableCompression: false, selfMining: false, tractor: false, collection: "TRACTOR_ONLY",
+    compressCollectedOre: false, supportLoss: "CONTINUE_UNSUPPORTED",
+  } as const : undefined;
   const transition = {
     phase: "ready", sessionStable: true, locationReady: true, sceneReady: true,
     egoReady: true, shipReady: true, boundContextReady: true,
@@ -59,6 +73,11 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
           flying: {
             sessionGeneration: () => 1, isSessionClosing: () => false,
             readFlightNow: async () => decodeFlightStatus(flight(id)),
+            async warpAsTheAutopilot(beltID: number) {
+              assert.equal(id, 1);
+              assert.equal(firstRole, "COMMAND");
+              commandWarps.push(beltID);
+            },
             bridgeDo: async (_service: string, method: string) => {
               if (method === "Undock") { docked.delete(id); return; }
               assert.equal(method, "InvalidateLocationCache");
@@ -110,6 +129,7 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
     operationID, operationRunID, systemID: 300, destinationID: 600,
     corporationID: 77, division: 1, beltID: 99, beltName: "Ore",
     canCapacityM3: 100, haulMode: "SELF_UNLOAD", members: roster,
+    ...(supportPolicy ? { supportPolicy, command: {}, fleetPolicy: "MANAGED" } : {}),
   });
   assert.ok(checked.ok);
   const setup = checked.setup as unknown as FleetSetup;
@@ -123,15 +143,17 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
     targetPolicy: "ANY_ELIGIBLE", unloadPolicy: "SELF_UNLOAD",
     unloadDestination: { stationID: 600, stationName: "Home", corporationID: 77, corporationDivision: 1 },
     members,
+    ...(supportPolicy ? { support: { ...supportPolicy, characterID: 1, fleetPolicy: "MANAGED", version: 1 } } : {}),
   });
   launch.begin({
     operationID, operationRunID, revision: definition.revision, planHash: "approved",
     setupHash: setupHash(setup), shiftEndsAt,
-    members: members.map((m) => ({ ...m, kind: "mcc-miner", beforeIDs: [] })),
+    members: members.map((m) => ({ ...m, kind: m.role === "COMMAND" ? "mcc-command" : "mcc-miner", beforeIDs: [] })),
   });
   const group = runtime.getOrCreate(setup);
-  const claim = group.op.reserve(1, { kind: "BELT", name: "Ore", systemID: 300 })!;
-  assert.ok(group.op.activate(1));
+  const leaderID = roster.find((member) => member.role === "MINER")!.characterID;
+  const claim = group.op.reserve(leaderID, { kind: "BELT", name: "Ore", systemID: 300 })!;
+  assert.ok(group.op.activate(leaderID));
   const context = (characterID: number, botID = "bot-" + characterID, extras: Partial<PluginRunContext> = {}) => ({
     botID, characterID, setup, resumed: false, resumeData: null, held: { characterID },
     baseUrl: "http://pilot.test",
@@ -158,15 +180,19 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
           }] });
         case "/api/bridge/flight/status":
           return Response.json({ ok: true, flight: flight(characterID) });
-        case "/api/bridge/space/snapshot":
+        case "/api/bridge/space/snapshot": {
+          const commandPilot = characterID === 1 && firstRole === "COMMAND";
+          const nextBeltX = commandPilot ? 1_000_000 : 0;
+          const shipX = commandWarps.at(-1) === 100 ? nextBeltX : 0;
           return Response.json({ ok: true, space: {
             inSpace: true, stateValid: true, shipID: characterID + 10, solarSystemID: 300,
             sampledAtMs: Date.now(),
-            ship: { itemID: characterID + 10, characterID, mode: "STOP", radius: 5, position: { x: 0, y: 0, z: 0 } },
+            ship: { itemID: characterID + 10, characterID, mode: "STOP", radius: 5, position: { x: shipX, y: 0, z: 0 } },
             entities: [99, 100].map(itemID => ({
-              itemID, groupID: 9, radius: 1000, position: { x: 0, y: 0, z: 0 },
+              itemID, groupID: 9, radius: 1000, position: { x: itemID === 100 ? nextBeltX : 0, y: 0, z: 0 },
             })),
           } });
+        }
         case "/api/client-data/system-objects/300":
           return Response.json({ ok: true, available: true, objects: [99, 100].map(itemID => ({ itemID, groupID: 9 })) });
         case "/api/names":
@@ -181,10 +207,10 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
     ...extras,
   } as unknown as PluginRunContext);
   const handles = new Map();
-  for (const { characterID } of members) {
+  for (const { characterID, role } of members) {
     launch.dispatch(characterID);
     launch.accept(characterID, "bot-" + characterID);
-    handles.set(characterID, await runtime.runs.MINER.start(context(characterID)));
+    handles.set(characterID, await runtime.runs[role].start(context(characterID)));
     // Both pilots were admitted to the operation before these tests begin.
     group.entries.get(characterID)!.startupManaged = false;
   }
@@ -220,7 +246,7 @@ async function operation(t: TestContext, operationID: string, previouslyDelivere
   await turn();
   return {
     claim, setup, operationRunID, group, runtime, turn, action, observe, context, handles,
-    reports, mining, depleted, miningTargets, docked, missing, deadReads, parkCalls, launch,
+    reports, mining, depleted, miningTargets, docked, missing, deadReads, parkCalls, commandWarps, launch,
     pilot: () => group.entries.get(1)!,
     async stop() {
       return routes["POST /mining-operations/:operationID/stop"]!({
@@ -384,6 +410,52 @@ test("Retry rebinds a docked Miner to the new belt in the same hosted session", 
   assert.equal(f.pilot().selfUnload, selfUnload);
   assert.deepEqual(selfUnload.snapshot(), unloadState);
   assert.equal(deposit.mock.callCount(), 0);
+});
+
+test("Retry rebuilds a parked legacy COMMAND pilot's navigation after belt relocation", async (t) => {
+  const f = await operation(t, "held-command-retry-after-relocation", 0, "COMMAND");
+  const command = f.pilot(), navigation = command.navigation;
+  assert.ok(navigation);
+  assert.deepEqual(command.commandArrival, { key: f.claim.key, generation: f.claim.generation });
+  assert.equal(command.startupManaged, false);
+  const leftStartupDock = command.leftStartupDock;
+  assert.notEqual(leftStartupDock, true);
+
+  const peer = f.group.entries.get(2)!;
+  t.mock.method(peer.selfUnload!, "trip", async () => ({
+    deposited: false, rawRemaining: [], observedAt: Date.now(),
+  }));
+  command.failed = "Temporary refusal";
+  assert.equal((await f.action("DOCK_WAIT")).status, 202);
+  await f.turn(3);
+  assert.equal(command.dockWait, "PARKED");
+
+  f.depleted.add(2);
+  // The saved support policy waits 30 seconds before continuing unsupported.
+  await f.turn(20);
+  await f.turn(12);
+  const { claim, relocation, state } = f.group.op.snapshot();
+  assert.equal(claim?.key, "BELT:300:Next Ore", JSON.stringify({
+    state, relocation, recent: [1, 2].map((id) => f.reports.get(id)?.slice(-4)),
+  }));
+  assert.ok(claim);
+  assert.equal(f.miningTargets.get(2), "Next Ore");
+  assert.ok(f.docked.has(1));
+  assert.equal(command.navigation, navigation);
+  assert.equal(command.targetSetup?.beltID, 99);
+  assert.deepEqual(f.commandWarps, []);
+
+  const retry = await f.action("RETRY");
+  assert.equal(retry.status, 202);
+  assert.equal((retry.body as { disposition?: string }).disposition, "CURRENT");
+  await f.turn(3);
+  assert.equal(command.targetSetup?.beltID, 100, JSON.stringify(f.reports.get(1)?.slice(-3)));
+  assert.ok(command.navigation && command.navigation !== navigation);
+  assert.deepEqual(f.commandWarps, [100]);
+  assert.deepEqual(command.commandArrival, { key: claim.key, generation: claim.generation });
+  assert.equal(command.leftStartupDock, leftStartupDock);
+  assert.equal(command.run.botID, "bot-1");
+  assert.equal(command.failed, null);
 });
 
 for (const action of ["RETRY", "DOCK_WAIT"] as const)

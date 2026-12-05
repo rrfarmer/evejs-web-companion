@@ -5097,10 +5097,10 @@ function makeGroup(
           if (setup.supportPolicy?.selfMining) e.commandMineTurn = true;
           launch(e, async () => {
             try {
-              if (e.startupManaged) {
+              if (e.startupManaged || (e.targetSetup && e.targetSetup !== effectiveSetup)) {
                 await initializeSelectedTarget(e);
                 if (stopping || relocating || !admitted(e)) return;
-                e.leftStartupDock = true;
+                if (e.startupManaged) e.leftStartupDock = true;
               }
               const assignment = op.assignment(e.member.characterID);
               if (!assignment?.targetGranted || !assignment.target || !assignment.claim) return;
