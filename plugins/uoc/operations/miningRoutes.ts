@@ -11,7 +11,8 @@ import {
 } from "./miningRecovery.ts";
 import { pendingMiningReadiness } from "./miningReadiness.ts";
 import type { OperationRecord, StopFreightMode } from "../miningFleet/operation.ts";
-import type { FleetSetup } from "../miningFleet/runtime.ts";
+import type { FleetSetup, MiningPilotAction } from "../miningFleet/runtime.ts";
+import type { FleetTelemetry } from "../miningFleet/telemetry.ts";
 import { retainedStopUnload } from "../miningFleet/finishParking.ts";
 import type { ArchivedDelivery, FleetRunResult } from "../miningFleet/operationStore.ts";
 import {
@@ -62,6 +63,13 @@ export type MiningRoutesDeps = {
     mode: StopFreightMode,
     receipt?: import("./miningLaunchJournal.ts").FleetLaunchReceipt,
   ) => { mode: StopFreightMode | undefined; live: boolean };
+  pilotAction?: (
+    operationID: string,
+    operationRunID: string,
+    characterID: number,
+    botID: string,
+    action: MiningPilotAction,
+  ) => "CURRENT" | "REHOST";
   document: (key: string) => SyncDocument;
   getWorldScope?: (request: BackendRequest) => string | null;
   isOperationActive?: (operationID: string) => boolean;
@@ -269,8 +277,25 @@ export function createMiningOperationRoutes(
       const started = receipt.members.filter((member) => member.status !== "PREPARED");
       const physical = physicalState(identity, expected.operationID);
       const snapshot = physical.snapshot;
+      const endedOwners = physical.endedOwners ?? [];
+      const unverified = started.filter(
+        (member) =>
+          !snapshot?.settled?.includes(member.characterID) ||
+          (!snapshot?.parked?.includes(member.characterID) &&
+            !snapshot?.stayed?.includes(member.characterID)),
+      );
+      const autoCloseReleased =
+        endedOwners.length > 0 &&
+        unverified.every((member) => endedOwners.some((m) => m.characterID === member.characterID)) &&
+        endedOwners.every((member) => member.inventoryPending !== true) &&
+        !Object.keys(snapshot?.jetcanIntents ?? {}).length &&
+        !Object.keys(snapshot?.haulClaims ?? {}).length &&
+        !snapshot?.manifests?.some((manifest: OperationRecord["manifests"][number]) =>
+          !manifest.delivered && manifest.closedPickup,
+        );
       if (
         expected.closeOfflineStop === true ||
+        autoCloseReleased ||
         (snapshot?.stoppedBeforeWork === true && snapshot.state !== "STOPPED" &&
           started.some(m => !snapshot.settled?.includes(m.characterID) ||
             (!snapshot.parked?.includes(m.characterID) && !snapshot.stayed?.includes(m.characterID))) &&
@@ -294,23 +319,24 @@ export function createMiningOperationRoutes(
           : expected.endStopped === true;
         if (!offline) continue;
         // Release the run without completing its parking or freight journals.
+        const unverifiedPilots = unverified.map((member) => member.characterID);
+        const pilotDetails = endedOwners.flatMap((member) =>
+          unverifiedPilots.includes(member.characterID) && member.reason
+            ? [{ characterID: member.characterID, reason: member.reason }]
+            : [],
+        );
         retire(identity, receipt, original, true, {
           operationRunID: receipt.operationRunID,
           closedAt: now,
           unconfirmedDeliveries: snapshot.manifests.filter(
             (manifest: OperationRecord["manifests"][number]) => !manifest.delivered,
           ).length,
-          unverifiedPilots: started
-            .filter(
-              (member) =>
-                !snapshot.settled.includes(member.characterID) ||
-                (!snapshot.parked.includes(member.characterID) &&
-                  !snapshot.stayed?.includes(member.characterID)),
-            )
-            .map((member) => member.characterID),
+          unverifiedPilots,
+          ...(pilotDetails.length ? { pilotDetails } : {}),
         });
         continue;
       }
+      if (endedOwners.length) continue; // Leave known unsettled inventory available to Retry Stop.
       const orphanStop =
         physical.state === "WAITING_FOR_HOST" &&
         snapshot?.state === "ACTIVE" &&
@@ -388,16 +414,26 @@ export function createMiningOperationRoutes(
             : unknown,
       };
     if (raw.state !== "STOPPED" && !active) {
-      const telemetry = raw.stopRequested && deps.telemetrySnapshot?.(id, receipt.operationRunID);
-      const lostDuringStop =
-        Array.isArray(telemetry?.members) &&
-        telemetry.members.some(
-          (m: any) =>
-            m.phase === "Stop needs attention" &&
-            m.active === false &&
+      const telemetry = raw.stopRequested ? deps.telemetrySnapshot?.(id, receipt.operationRunID) : null,
+        members = (Array.isArray(telemetry?.members) ? telemetry.members : []) as FleetTelemetry["members"],
+        lostDuringStop = members.some(
+          (m) => m.phase === "Stop needs attention" && m.active === false &&
             !raw.parked?.includes(m.characterID),
+        ),
+        endedOwners = members.filter((m) =>
+          m.active === false && m.ownerEnded === true &&
+          receipt.members.some((n) => n.characterID === m.characterID && n.botID === m.botID) &&
+          raw.members.some((n: OperationRecord["members"][number]) =>
+            n.characterID === m.characterID && n.shipID === m.shipID,
+          ) &&
+          !raw.parked?.includes(m.characterID) && !raw.stayed?.includes(m.characterID),
         );
-      return { receipt, snapshot: raw, state: lostDuringStop ? "PARKING_FAILED" : unknown };
+      return {
+        receipt,
+        snapshot: raw,
+        state: lostDuringStop || endedOwners.length ? "PARKING_FAILED" : unknown,
+        endedOwners,
+      };
     }
     if (
       raw.state === "STOPPED" &&
@@ -566,6 +602,7 @@ export function createMiningOperationRoutes(
               : null;
           return {
             ...m,
+            pilotControl: read?.pilotControl,
             offlineParking: snapshot?.offlineParking?.[String(m.characterID)],
             ...(prep ? { preparation: prep } : {}),
             ...(Number.isSafeInteger(remaining) && remaining >= 0
@@ -1251,10 +1288,51 @@ export function createMiningOperationRoutes(
   const readJournal: BackendRoute = wrap((req) => ({
     body: { ok: true, receipt: journal(req).launch.read() },
   }));
+  const pilotAction: BackendRoute = wrap((req) => {
+    const body = req.body,
+      id = req.params.operationID ?? "",
+      characterID = Number(req.params.characterID);
+    if (
+      !obj(body) || !text(body.operationRunID) || !text(body.botID) ||
+      !Number.isSafeInteger(characterID) || characterID <= 0 ||
+      (body.action !== "RETRY" && body.action !== "DOCK_WAIT") || !deps.pilotAction
+    )
+      throw Error("The current operation, pilot and action are required.");
+    const { launch, original } = journal(req),
+      receipt = launch.read(),
+      pilot = receipt?.members.find((member) => member.characterID === characterID);
+    if (
+      !receipt || receipt.operationRunID !== body.operationRunID ||
+      pilot?.status !== "ACCEPTED" || pilot.botID !== body.botID ||
+      pilot.accountName.toLowerCase() !== req.account.username.toLowerCase()
+    )
+      throw Error("The exact account-owned pilot for this operation could not be verified.");
+    const disposition = deps.pilotAction(id, receipt.operationRunID, characterID, pilot.botID, body.action);
+    if (disposition === "CURRENT") return { status: 202, body: { ok: true, disposition } };
+    const nativeSetup = deps.retainedSetup?.(id, receipt.operationRunID),
+      saved = deps.document(`mining-launch-setup:${launchScope(original, id, receipt.operationRunID)}`).read()
+        ?? nativeSetup;
+    if (
+      !obj(saved) ||
+      createHash("sha256").update(JSON.stringify(saved)).digest("hex") !== receipt.setupHash ||
+      !isDeepStrictEqual(saved, nativeSetup)
+    )
+      throw Error("The original fleet setup is unverified. The pilot cannot be selected again.");
+    return {
+      body: {
+        ok: true,
+        disposition,
+        kind: pilot.kind,
+        shiftEndsAt: receipt.shiftEndsAt ?? null,
+        setup: { ...saved, pilotRejoin: { previousBotID: pilot.botID, action: body.action } },
+      },
+    };
+  });
   const routes = {
     "POST /mining-targets/mark-safe": markSafe,
     "POST /mining-targets/reset-depleted": resetDepleted,
     "POST /mining-operations/:operationID/stop": stop,
+    "POST /mining-operations/:operationID/pilots/:characterID": pilotAction,
     "POST /mining-operations/:operationID/relocate": relocate,
     "GET /mining-operations": list,
     "POST /mining-operations": save,
