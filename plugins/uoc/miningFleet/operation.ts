@@ -2536,15 +2536,35 @@ export function createOperation(
     });
     return true;
   }
-  function readyToPark(settled: readonly number[]) {
+  function readyToPark(settled: readonly number[], moving = movingMembers()) {
     const done = state.relocation
-      ? movingMembers().every((m) => settled.includes(m.characterID))
+      ? moving.every((m) => settled.includes(m.characterID))
       : settled.length === requiredCount();
     return (
       done &&
       (!!state.relocation?.oldBeltID || state.manifests.every((x) => x.delivered)) &&
       Object.keys(state.jetcanIntents).length === 0
     );
+  }
+  // A released pilot cannot supply relocation proof. The operation roster and
+  // parking and freight records still track the original ship.
+  function excludeUnavailableMemberFromRelocation(characterID: number) {
+    const relocation = state.relocation;
+    if (
+      !relocation ||
+      (relocation.phase !== "PREPARING" && relocation.phase !== "DRAINING") ||
+      state.jetcanIntents[String(characterID)] ||
+      hasHaulWork(state, characterID)
+    ) return;
+    const moving = movingMembers();
+    const remaining = moving.filter((m) => m.characterID !== characterID);
+    if (remaining.length === moving.length || !remaining.some((m) => m.role === "MINER")) return;
+    const canPark = state.state === "SETTLING" && readyToPark(state.settled, remaining);
+    commit({
+      ...state,
+      state: canPark ? "PARKING" : state.state,
+      relocation: { ...relocation, movingCharacterIDs: remaining.map((m) => m.characterID) },
+    });
   }
   function parkMember(
     characterID: number,
@@ -2756,6 +2776,7 @@ export function createOperation(
     cancelRelocation,
     drainRelocation,
     relocateAfterSettlement,
+    excludeUnavailableMemberFromRelocation,
     recordSelfUnloadFinal,
     beginUnstartedFinish,
     beginRetainedFinish,

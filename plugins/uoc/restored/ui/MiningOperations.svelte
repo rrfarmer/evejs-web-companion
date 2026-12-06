@@ -27,6 +27,7 @@
   import {
     createRestoredMiningHost,
     requestMiningStop,
+    requestMiningPilotAction,
     readDeliveredUnits,
     deleteMiningOperation,
     extendMiningOperation,
@@ -49,6 +50,7 @@
     type OperationPilotChoice,
     type MiningOperationDefinition,
     type MiningOperationMemberDefinition,
+    type MiningOperationRuntime,
     type MiningOperationsPayload,
     type MiningOperationLaunchPlan,
     type ReviewedFleet,
@@ -1411,6 +1413,32 @@
     }
   }
 
+  async function pilotAction(
+    runtime: MiningOperationRuntime,
+    member: MiningOperationRuntime["members"][number],
+    action: "RETRY" | "DOCK_WAIT",
+  ) {
+    if (disconnected || busy !== null || !runtime.operationRunID || !member.botID) return;
+    busy = runtime.operationID;
+    error = null;
+    try {
+      await requestMiningPilotAction(
+        runtime.operationID,
+        runtime.operationRunID,
+        { ...member, botID: member.botID },
+        action,
+        opts().signal,
+      );
+      stopResults[runtime.operationID] = member.characterName +
+        (action === "RETRY" ? " · Retry requested." : " · Dock & wait requested.");
+    } catch (cause) {
+      error = words(cause);
+    } finally {
+      await refresh();
+      busy = null;
+    }
+  }
+
   async function stop(
     operationID: string,
     mode?: StopFreightMode,
@@ -1954,6 +1982,13 @@
         <p class="notice"><strong>Previous run closed with pending verification.</strong>
           {saved.unconfirmedDeliveries} delivery {saved.unconfirmedDeliveries === 1 ? "record" : "records"} and {saved.unverifiedPilots.length}
           pilot {saved.unverifiedPilots.length === 1 ? "settlement" : "settlements"} need review.</p>
+        {#if saved.pilotDetails?.length}
+          <ul class="note">
+            {#each saved.pilotDetails as pilot (pilot.characterID)}
+              <li>{row.definition.members.find(member => member.characterID === pilot.characterID)?.characterName ?? "Pilot " + pilot.characterID} · {pilot.reason}</li>
+            {/each}
+          </ul>
+        {/if}
       {/if}
       {#if extensionResults[row.definition.operationID]}<p class="notice" role="status">{extensionResults[row.definition.operationID]}</p>{/if}
       {#if stopResults[row.definition.operationID]}<p class="notice" role="status">{stopResults[row.definition.operationID]}</p>{/if}
@@ -2003,6 +2038,19 @@
                     <br/><small>{member.reason}</small>
                   {/if}{#if member.dockedForUnload}<br/><small>Docked at home</small>{/if}{#if member.parkingSince && member.hosted}
                     <br/><small>Since {new Date(member.parkingSince).toLocaleTimeString()}</small>
+                  {/if}
+                  {#if member.botID && !row.runtime.stopFreight && !row.runtime.relocation &&
+                    (row.runtime.state === "ACTIVE" || row.runtime.state === "WAITING_FOR_HOST") &&
+                    ((member.hosted && (member.pilotControl === "FAILED" || member.pilotControl === "PARKED")) ||
+                      (!member.hosted && member.pilotControl === "RELEASED"))}
+                    <div class="actions">
+                      <button type="button" disabled={disconnected || busy !== null}
+                        onclick={() => void pilotAction(row.runtime, member, "RETRY")}>Retry pilot</button>
+                      {#if member.pilotControl !== "PARKED"}
+                        <button type="button" disabled={disconnected || busy !== null}
+                          onclick={() => void pilotAction(row.runtime, member, "DOCK_WAIT")}>Dock &amp; wait</button>
+                      {/if}
+                    </div>
                   {/if}
                 </td>
               </tr>

@@ -174,6 +174,35 @@ test("a hosted restart reopens the exact same saved belt cycle with its new Bot 
     identity: JSON.stringify(["op", "epoch", 1, 11, 300, 99, "restored"]),
   });
 });
+test("a released pilot can join a relocated belt only with its original cycle owner and no pending write", async () => {
+  const command = { kind: "mining-cycle" };
+  const old = {
+    version: 1,
+    identity,
+    nextOrdinal: 3,
+    pending: command,
+    closed: false,
+    retired: [],
+    lastCycle: { gain: 42 },
+  };
+  const document = store(old),
+    currentRun = { ...run, botID: "new", resumed: true, setup: { ...setup, beltID: 100 } };
+  const reopen = (retargetedBotID: string) =>
+    createFleetMiningCycle(currentRun, session, () => {}, () => false, {
+      document, retargetedBotID,
+    });
+  await assert.rejects(reopen("bot"), /different mining identity/);
+  assert.deepEqual(document.read(), old);
+  document.write({ ...old, pending: null });
+  await assert.rejects(reopen("other-bot"), /different mining identity/);
+  await reopen("bot");
+  assert.deepEqual(document.read(), {
+    ...old,
+    identity: JSON.stringify(["op", "epoch", 1, 11, 300, 100, "new"]),
+    approach: null,
+    pending: null,
+  });
+});
 function settler(drones: unknown, active: unknown) {
   const fetcher: typeof fetch = async (input) => {
     const path = new URL(String(input)).pathname;
@@ -275,6 +304,7 @@ async function cycleFixture(
     cycle = false,
     reads = 0,
     locked = false,
+    targetsReadable = true,
     activations = 0,
     last: any = null,
     stopping = false,
@@ -553,7 +583,10 @@ async function cycleFixture(
     else if (path === "/api/types/volumes") {
       body = { volumes: { 30: 0.1 }, capped: false };
       if (stopOnVolume) stopping = true;
-    } else if (path === "/api/bridge/targets") body = { targetIDs: locked ? [rockID] : [] };
+    } else if (path === "/api/bridge/targets") {
+      if (!targetsReadable) throw Error("Native target list is temporarily unavailable");
+      body = { targetIDs: locked ? [rockID] : [] };
+    }
     else throw Error(`unexpected ${path}`);
     return new Response(JSON.stringify({ ok: true, ...body }), {
       headers: { "content-type": "application/json" },
@@ -720,6 +753,7 @@ async function cycleFixture(
   return {
     controller,
     reopen: (botID: string) => open({ ...ctx, botID, resumed: true }),
+    hideTargets: () => { targetsReadable = false; },
     records,
     interruptAfterEffect: () => {
       interruptAfterEffect = true;
@@ -1439,10 +1473,11 @@ test("mining accepts a fresh Follow on a slower native scene clock", async () =>
   assert.equal(x.approaches(), 1);
 });
 
-test("Stop closes a dispatched target-lock from the native list without replaying it", async () => {
+test("Stop retires a dispatched target lock even when the native target list is unavailable", async () => {
   const x = await cycleFixture(false, false, true);
   x.loseLock();
   await assert.rejects(x.controller.tick(anomaly, anomalyClaim), /transport disconnected/);
+  x.hideTargets();
   x.requestStop();
   await x.controller.stop();
   assert.equal(x.last().pending, null);
@@ -1489,7 +1524,7 @@ test("a restored mining cycle reconciles old native proof before taking ownershi
   assert.equal(JSON.parse(x.last().identity)[6], "restored");
 });
 
-test("Stop under a new hosted ID verifies the old target lock and does not send it again", async () => {
+test("Stop under a new hosted ID retires the original target lock without sending it again", async () => {
   const x = await cycleFixture(false, false, true);
   x.loseLock();
   await assert.rejects(x.controller.tick(anomaly, anomalyClaim), /transport disconnected/);
