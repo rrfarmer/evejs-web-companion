@@ -2095,6 +2095,17 @@ export interface SpaceEntity {
   readonly isNpc: boolean;
   readonly npcEntityType: string | null;
   /**
+   * The NPC's hostile response threshold, as its slim item carries it: the
+   * retail client takes an NPC for a hostile target only when it is above 0
+   * (npcs/client/entitystandings.py, is_hostile_npc_target).
+   *
+   * ABSENT (undefined) means the row's source does not say it: the gateway
+   * does not project it. Present only on rows of ships and structures read off
+   * the game port, where `null` means the slim item carried none -- which the
+   * retail client reads as "not a hostile target" too.
+   */
+  readonly hostileResponseThreshold?: number | null;
+  /**
    * R25 slice A — DRONE rows only (null on everything else).
    *
    * `ownerID` (above) already says whose drone it is; `controllerID` says which

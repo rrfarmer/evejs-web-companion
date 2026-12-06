@@ -563,7 +563,7 @@ test("the snapshot of a real grid: every ball that has a slim item, in the gatew
     radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true,
     shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     characterID: undock.characterID, corporationID: 1000044, allianceID: null, securityStatus: 0, maxVelocity: 341, mode: "GOTO",
-    targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, compressionFacility: null,
+    targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, hostileResponseThreshold: null, compressionFacility: null,
   });
   assert.deepEqual(space.ship, {
     itemID: undock.shipID, typeID: 588, name: "Reaper", characterID: undock.characterID, ownerID: undock.characterID,
@@ -865,6 +865,20 @@ test("a ship nobody flies is the law's only if it is of the law's groups and not
   assert.deepEqual([9999, 10000, 500014, 3008416, 89999999, 90000000, 98000001, 140000009].map((ownerID) => kindOfShip({ ...hulk, ownerID })[1]), [false, true, true, true, true, false, false, false]);
   // With no owner said, or the system's, a player's hull is not taken for an NPC's.
   assert.deepEqual([kindOfShip({ ...hulk, ownerID: null }), kindOfShip({ ...hulk, ownerID: 1 })], [["ship", false, null], ["ship", false, null]]);
+  // The threshold itself rides on an NPC's row, for the page to take a hostile target by, as the client does: a
+  // pirate sent 11, the ORE fleet -5, and a faction warfare Infrastructure Hub (an Entity of group 925, which
+  // this server sends to every ship in its system) none.
+  const thresholdOf = (fields) => {
+    kindOfShip(fields);
+    return projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID }).entities.find((each) => each.itemID === next).hostileResponseThreshold;
+  };
+  assert.equal(thresholdOf({ typeID: 23707, groupID: 550, hostile_response_threshold: 11, friendly_response_threshold: 11 }), 11);
+  assert.equal(thresholdOf({ typeID: 42533, groupID: 1764, hostile_response_threshold: -5, friendly_response_threshold: 5 }), -5);
+  assert.equal(thresholdOf({ typeID: 29304, groupID: 925, ownerID: 500002 }), null);
+  assert.deepEqual(kindOfShip({ typeID: 29304, groupID: 925, ownerID: 500002 }), ["ship", true, "npc"]);
+  // A ship somebody is flying carries none, whatever its slim item says.
+  assert.equal(thresholdOf({ typeID: 587, groupID: 25, categoryID: 6, ownerID: 140000009, charID: 140000009, hostile_response_threshold: -11 }), null);
+
   // A structure an NPC corporation owns is not a ship nobody flies.
   next += 1;
   park.ballpark.addBall({ id: next, x: 8e5, radius: 5000 });

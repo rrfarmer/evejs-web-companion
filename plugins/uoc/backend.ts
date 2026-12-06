@@ -19,6 +19,7 @@ import { worldRoute } from "./shared/backendScope.ts";
 import { createOwnerTrainingServices } from "./training/ownerServices.ts";
 import { pilotServiceOwner, runControlRoutes } from "./runControl.ts";
 import { storylineOfferRoutes } from "./distribution/storylineOffers.ts";
+import { relocationRun } from "./relocation/model.ts";
 
 export { decodeCivilianMiningSetup, civilianMiningPlan } from "./mining/setup.ts";
 
@@ -45,6 +46,7 @@ const miningRouteNames = [
   "POST /mining-operations",
   "POST /mining-operations/observe",
   "POST /mining-operations/:operationID/stop",
+  "POST /mining-operations/:operationID/pilots/:characterID",
   "GET /mining-operations/:operationID/recovery",
   "POST /mining-operations/:operationID/recovery/dispatch",
   "POST /mining-operations/:operationID/recovery/accept",
@@ -159,6 +161,7 @@ export function createUocBackend(): BackendDefinition {
     ...createOwnerTrainingServices({ owner: pilotServiceOwner }, startRun),
   };
   const drivers: Record<string, BackendRun> = {
+    [relocationRun]: lazyRun(async () => (await import("./relocation/host.ts")).createRelocationRun()),
     "distribution-carrier": lazyRun(async () => {
       const { createDistributionDriver } = await import("./logistics/host.ts");
       return (distributionDriver ??= createDistributionDriver(logistics, lifetime.signal));

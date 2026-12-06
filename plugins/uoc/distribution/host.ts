@@ -55,6 +55,20 @@ function fences() {
   return journal;
 }
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** The settling barrier plus the ten-second session cooldown can approach a minute. */
+const SESSION_SETTLE_WAITS = 60,
+  SESSION_SETTLE_WAIT_MS = 1000;
+/** A Complete outlasting the 30 s request deadline gets 90 s more to settle. */
+const COMPLETE_SETTLE_WAITS = 90,
+  COMPLETE_SETTLE_WAIT_MS = 1000;
+/** Between missions: no request was made, nothing was offered, accepted or loaded. */
+function untouched(row: { mutated: boolean; mission: unknown; pending: unknown; accepted?: boolean }) {
+  return !row.mutated && row.mission === null && row.pending === null && !row.accepted;
+}
+function sessionChangeSettling(error: unknown) {
+  const e = error as { code?: unknown; data?: { error?: unknown } } | null;
+  return (e?.code ?? e?.data?.error) === "SESSION_CHANGE_IN_PROGRESS";
+}
 function retryableCourierRead(error: unknown) {
   const e = error as {
     name?: string;
@@ -164,6 +178,7 @@ export function createDistributionHost(
         else guard();
       };
       const read = async <T>(request: () => Promise<T>): Promise<T> => {
+        let settleWaits = 0;
         for (let attempt = 0; ; attempt++) {
           guardRead();
           try {
@@ -178,6 +193,16 @@ export function createDistributionHost(
             guardRead();
             return result;
           } catch (error) {
+            // A dock, undock or jump that is still settling turns every bridge write
+            // away, and only an arrival makes one. The refusal proves nothing was sent,
+            // and under load the settling takes far longer than a read hiccup.
+            if (!inMutation && sessionChangeSettling(error) && settleWaits < SESSION_SETTLE_WAITS) {
+              settleWaits++;
+              attempt--;
+              guardRead();
+              await wait(SESSION_SETTLE_WAIT_MS);
+              continue;
+            }
             // Post-action settlement already retries fresh observations inside its own bounded loop.
             if (inMutation || attempt >= 2 || !retryableCourierRead(error)) throw error;
             guardRead();
@@ -759,9 +784,11 @@ export function createDistributionHost(
               return refusal;
             }
             if (intent.kind === "complete") {
-              const journal = await client.journal().catch(() => null);
-              if (journal && completionState(intent, journal) === "completed")
-                return fence.reconcile(journalEvidence(journal), continuation);
+              const journal = await completedJournal(
+                intent,
+                (error as { name?: unknown } | null)?.name === "TimeoutError",
+              );
+              if (journal) return fence.reconcile(journalEvidence(journal), continuation);
             }
             throw error;
           }
@@ -792,6 +819,24 @@ export function createDistributionHost(
           await settle();
         } finally {
           inMutation = false;
+        }
+      }
+      /**
+       * The journal after a Complete that failed. When the request deadline passed,
+       * the server may still be paying the reward (a stalled wallet payout has held
+       * Complete for 40 s), so the mission stays accepted until it ends: keep reading.
+       */
+      async function completedJournal(
+        mission: { agentID: number; missionKey: string },
+        deadlinePassed: boolean,
+      ) {
+        for (let waits = 0; ; waits++) {
+          const journal = await client.journal().catch(() => null);
+          const state = journal ? completionState(mission, journal) : null;
+          if (state === "completed") return journal;
+          if (!deadlinePassed || state === "unconfirmed" || waits >= COMPLETE_SETTLE_WAITS) return null;
+          guardHeld();
+          await wait(COMPLETE_SETTLE_WAIT_MS);
         }
       }
       async function move(
@@ -1325,7 +1370,8 @@ export function createDistributionHost(
           throw Error("The original Distribution journal owner changed.");
         return {
           pending: row.pending?.intent.kind ?? null,
-          missionSettled: row.done && row.pending === null,
+          missionSettled: row.pending === null && (row.done || untouched(row)),
+          untouched: untouched(row),
           missionKey: row.mission?.missionKey ?? null,
           acceptedMission: continuationUnavailable ? null : distributionAcceptedMission(row),
           continuationUnavailable,
@@ -1393,7 +1439,9 @@ export function createDistributionHost(
             offeredMissions: proof?.journal.offered.length,
             reason: reason ?? (after.pending
               ? "The dispatched " + after.pending + " remains unknown; no replay."
-              : after.missionSettled
+              : after.untouched
+                ? "This run holds no mission and no cargo; nothing needs reconciling."
+                : after.missionSettled
                 ? "Original journal settlement is verified."
                 : "Native mission/cargo remains unfinished; docking does not complete it."),
           };

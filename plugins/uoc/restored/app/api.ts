@@ -746,11 +746,11 @@ export async function listCivilianHosted(
       b.status === "paused" ||
       b.phase === "Needs attention" ||
       (b.endedAt && v?.firstFailure);
-    if (
-      b.endedAt &&
-      (b.phase === "Completed" || (v?.missionSettled === true && v?.completedCount > 0))
-    )
-      result.civilianStatus = "Completed";
+    // Mining's count can include earlier missions when its current run stops.
+    const completed =
+      b.phase === "Completed" ||
+      (b.plugin?.run === "civilian-distribution" && v?.missionSettled === true && v?.completedCount > 0);
+    if (b.endedAt && completed) result.civilianStatus = "Completed";
     else if (
       failed &&
       !(released && accepted && !v?.pending && !v?.firstFailure && b.phase === "Docked")

@@ -719,7 +719,7 @@ test("trace: `flight follow` with nothing owed is `mode-follow`; owing our orbit
   const idle = position(fightObs(SHORT_GUNS), freshLadderMemory());
   assert.equal(idle.decision, null);
   assert.equal(idle.trace.outcome, "mode-follow");
-  assert.equal(idle.trace.mode, "follow");
+  assert.equal(idle.trace.mode, null, "nobody has said a mode");
 
   const orbiting = position(fightObs(SHORT_GUNS), flyingAuto());
   const ladder = stubLadder((_obs, memory) => formationOrder(memory));

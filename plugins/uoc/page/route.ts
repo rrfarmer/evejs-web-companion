@@ -5,7 +5,8 @@ export type UocPage =
   | "combat-in-development"
   | "training"
   | "provisioning"
-  | "distribution";
+  | "distribution"
+  | "fleet-relocation";
 /** Page URLs work independently when directly opened or bookmarked. */
 export function resolveUocPage(pathname: string, search: string): UocPage | null {
   const path = pathname.replace(/\/+$/, "") || "/",
@@ -17,5 +18,6 @@ export function resolveUocPage(pathname: string, search: string): UocPage | null
   if (path === "/uoc/pilot-training") return "training";
   if (path === "/uoc/ship-provisioning") return "provisioning";
   if (path === "/uoc/distribution-center") return "distribution";
+  if (path === "/uoc/fleet-relocation") return "fleet-relocation";
   return null;
 }

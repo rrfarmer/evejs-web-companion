@@ -5,6 +5,8 @@ import type { PluginRunContext } from "../../../web/src/plugin-api/backend.ts";
 import { bindCivilianScope } from "../civilian/recovery.ts";
 import { runControlRoutes } from "../runControl.ts";
 import { miningAcceptedMission } from "./history.ts";
+import { withCivilianPolicy } from "../shared/civilianReport.ts";
+import type { CivilianIndexRow } from "../civilian/index.ts";
 
 type Handoff = {
   action: "stop" | "continue";
@@ -16,6 +18,12 @@ type Handoff = {
   replacement?: boolean;
   changedJournal?: boolean;
   inPocket?: boolean;
+  nativeSite?: {
+    shipQuantity: number;
+    bankedQuantity: number;
+    remainingQuantity: number;
+    deferObjectiveUntilDock?: boolean;
+  };
 };
 type OtherMission = {
   state: 1 | 2;
@@ -28,6 +36,10 @@ type OtherMission = {
 async function missionScenario(
   mode:
     | "success"
+    | "ice-offer"
+    | "ice-then-ore"
+    | "second-request-refused"
+    | "offline-miner"
     | "remote-two-trips"
     | "depleted-first"
     | "wrong-target"
@@ -63,11 +75,11 @@ async function missionScenario(
   handoff?: Handoff,
 ) {
   const { MINING_MISSION_CONTENT } = await import("./catalog.ts"),
-    content = (
-      mode === "retained-legacy-partial"
-        ? MINING_MISSION_CONTENT.find((c) => c.contentID === 4800)
-        : MINING_MISSION_CONTENT[0]
-    )!;
+    contentID = mode === "ice-offer" ? 4858 : handoff?.nativeSite ? 4801 : 4800,
+    content = MINING_MISSION_CONTENT.find((c) => c.contentID === contentID)!;
+  const iceFirst = mode === "ice-then-ore";
+  const alternateIce = MINING_MISSION_CONTENT.find((c) => c.contentID === 4859)!;
+  let iceOffered = false;
   let completedMissions = 0,
     mission = foreignMission?.selected ?? 0,
     foreign = foreignMission?.state ?? 0,
@@ -92,6 +104,7 @@ async function missionScenario(
     readFailed = false,
     botReads = 0;
   let handle: any;
+  let siteRemaining = handoff?.nativeSite?.remainingQuantity ?? null;
   const retained = mode.startsWith("retained-");
   const started = Date.now() - 10000,
     issued = started + 3000,
@@ -124,17 +137,17 @@ async function missionScenario(
         BigInt(completedMissions) +
         (handoff?.replacement ? 1n : 0n),
     );
-  const journalRow = (state: number) => [
+  const journalRow = (state: number, agentID = 42, offeredContent = content) => [
     state,
     0,
     "UI/Agents/MissionTypes/Mining",
     1234,
-    42,
+    agentID,
     handoff?.changedJournal ? "134400000000000001" : "134400000000000000",
     0,
     0,
     0,
-    content.contentID,
+    offeredContent.contentID,
   ];
   const journal = () =>
     tuple(
@@ -157,6 +170,7 @@ async function missionScenario(
               ],
             ]
           : []),
+        ...(iceOffered ? [journalRow(1, 41, alternateIce)] : []),
         ...(mission
           ? [journalRow(mission)]
           : handoff?.terminal && completedMissions
@@ -165,13 +179,19 @@ async function missionScenario(
       ),
       list(tuple(12, 45, 1, 1, 1, 1, 1)),
     );
-  const brief = () =>
+  const objectiveComplete = () =>
+    siteRemaining === null
+      ? q + bank >= content.quantity
+      : siteRemaining === 0 &&
+        bank >= content.quantity &&
+        (!handoff?.nativeSite?.deferObjectiveUntilDock || docked);
+  const brief = (offeredContent = content, missionState = mission, agentID = 42) =>
     dict({
-      contentID: content.contentID,
-      missionState: mission,
-      completionStatus: q + bank >= content.quantity ? 1 : 0,
+      contentID: offeredContent.contentID,
+      missionState,
+      completionStatus: agentID === 42 && objectiveComplete() ? 1 : 0,
       importantStandings: 0,
-      acceptTimestamp: mission === 2 ? { type: "long", value: acceptedTime() } : null,
+      acceptTimestamp: missionState === 2 ? { type: "long", value: acceptedTime() } : null,
       agentGift: list(),
       objectives: list(
         tuple(
@@ -180,9 +200,9 @@ async function missionScenario(
             1001,
             dict({ typeID: 1531, locationID: 6001, solarsystemID: 3001 }),
             dict({
-              typeID: content.typeID,
-              quantity: content.quantity,
-              volume: content.quantity * content.unitVolume,
+              typeID: offeredContent.typeID,
+              quantity: offeredContent.quantity,
+              volume: offeredContent.quantity * offeredContent.unitVolume,
               hasCargo: false,
             }),
           ),
@@ -190,12 +210,12 @@ async function missionScenario(
       ),
       dungeons: list(
         dict({
-          dungeonID: content.dungeonID,
+          dungeonID: offeredContent.dungeonID,
           optional: false,
           location: dict({
             typeID: 5,
             locationType: "dungeon",
-            agentID: 42,
+            agentID,
             locationNumber: 0,
             locationID: siteSystem,
             solarsystemID: siteSystem,
@@ -211,8 +231,9 @@ async function missionScenario(
     divisionID: 23,
     agentTypeID: 2,
     corporationID: 1000064,
-    level: auto ? 1 : 2,
+    level: auto && !iceFirst ? 1 : content.level,
   };
+  const iceAgent = { ...agent, agentID: 41, level: alternateIce.level };
   const row = (itemID: number, typeID: number, quantity: number) => ({
     type: "packedrow",
     fields: { itemID, typeID, quantity, singleton: 0 },
@@ -282,6 +303,9 @@ async function missionScenario(
       calls.push(url.pathname + (body?.method ? ":" + body.method : ""));
       let data: any = {};
       switch (url.pathname) {
+        case "/api/plugins/uoc/world":
+          data = { worldID: "synthetic-mining" };
+          break;
         case "/api/pilot-training/characters":
           data = { account: "TestOnly", characters: [{ characterID: 123 }] };
           break;
@@ -345,7 +369,7 @@ async function missionScenario(
           };
           break;
         case "/api/bridge/agents/41/record":
-          data = {
+          data = iceFirst ? { agent: iceAgent } : {
             agent: {
               ...agent,
               agentID: 41,
@@ -354,7 +378,11 @@ async function missionScenario(
           };
           break;
         case "/api/bridge/agents/41/briefing":
-          data = {
+          data = iceFirst ? {
+            briefing: dict({ AcceptTimestamp: null }),
+            objective: brief(alternateIce, iceOffered ? 1 : 0, 41),
+            errors: { briefing: null, objective: null },
+          } : {
             objective: dict({
               objectives: foreignMission?.referral
                 ? list(tuple("agent", tuple(42, dict({ locationID: 6001 }))))
@@ -375,29 +403,33 @@ async function missionScenario(
             errors: { briefing: null, objective: null },
           };
           break;
-        case "/api/bridge/fitting":
+        case "/api/bridge/fitting": {
+          const ids = mode === "ice-offer" || iceFirst ? [55, 56, 57] : [55];
           data = {
             activeShipID: 99,
-            slots: list({
+            slots: list(...ids.map((itemID, i) => ({
               type: "packedrow",
               fields: {
-                itemID: 55,
+                itemID,
                 typeID: 483,
                 groupID: 54,
                 categoryID: 7,
-                flagID: 27,
+                flagID: 27 + i,
                 quantity: 1,
                 singleton: 1,
               },
-            }),
+            }))),
             shipInfo,
-            online: list(55),
+            online: list(...(mode === "offline-miner" ? [] : ids)),
             errors: { slots: null, shipInfo: null, online: null, chargeFits: null },
             chargeFits: null,
           };
           break;
+        }
         case "/api/types/dogma":
-          data = { attributes: { 483: { 73: 10, 77: 100 } } };
+          data = { attributes: { 483: mode === "ice-offer" || iceFirst
+            ? { 73: 15000, 77: 10, 182: 3386 }
+            : { 73: 10, 77: 100, 182: 3386 } } };
           break;
         case "/api/bridge/ship/ore-hold":
           data = {
@@ -453,7 +485,7 @@ async function missionScenario(
                   position: { x: 100, y: 0, z: 0 },
                   velocity: { x: 0, y: 0, z: 0 },
                   radius: 10,
-                  ...(remote ? { remainingQuantity: 0 } : {}),
+                  remainingQuantity: siteRemaining ?? (remote ? 0 : undefined),
                 },
                 ...(rockID === 778
                   ? [
@@ -494,6 +526,17 @@ async function missionScenario(
             const action = body.args[0];
             actions.push(action);
             if (body.of === 41) {
+              if (iceFirst) {
+                if (action === 2) {
+                  assert.equal(iceOffered, false);
+                  iceOffered = true;
+                } else assert.equal(action, null, "The ice offer must stay unaccepted and undeclined");
+                data = { result: tuple(
+                  tuple(tuple("Agent"), list(iceOffered ? tuple(3, 3) : tuple(2, 2))),
+                  dict({}),
+                ) };
+                break;
+              }
               assert.ok(foreignMission?.blocks);
               if (action === 379) {
                 assert.equal(foreign, 1);
@@ -510,7 +553,10 @@ async function missionScenario(
             assert.equal(body.of, 42);
             if (action === 2) {
               assert.equal(mission, 0);
-              if (foreign && foreignMission?.blocks)
+              if (
+                (foreign && foreignMission?.blocks) ||
+                (mode === "second-request-refused" && completedMissions === 1)
+              )
                 return Response.json(
                   {
                     ok: false,
@@ -526,9 +572,10 @@ async function missionScenario(
               mission = 2;
             }
             if (action === 6) {
-              assert.equal(bank, content.quantity);
+              assert.ok(objectiveComplete());
+              if (siteRemaining === null) assert.equal(bank, content.quantity);
               mission = 0;
-              bank = 0;
+              bank -= content.quantity;
               completedMissions++;
               warped = false;
               locked = false;
@@ -600,7 +647,13 @@ async function missionScenario(
             }
             if (cycle && cycleReads++ > 0) {
               cycle = false;
-              q = Math.min(yieldPerTrip, content.quantity - bank);
+              if (siteRemaining === null) {
+                q = Math.min(yieldPerTrip, content.quantity - bank);
+              } else {
+                const yieldQuantity = Math.min(813, siteRemaining);
+                q += yieldQuantity;
+                siteRemaining -= yieldQuantity;
+              }
             }
             const long = (value: string) => ({ type: "long", value }),
               effect = (id: number, target: number | null) => [
@@ -731,7 +784,9 @@ async function missionScenario(
         levels.push(level);
         const free = { ...agent, missionKind: "mining", jumps: 0 };
         const agents =
-          level === 1
+          iceFirst && level === iceAgent.level
+            ? [{ ...free, ...iceAgent }]
+            : level === agent.level
             ? [...(foreignMission?.eligible ? [{ ...free, agentID: 41 }] : []), free]
             : [];
         finder = { loaded: true, error: null, capped: false, total: agents.length, agents };
@@ -761,6 +816,7 @@ async function missionScenario(
             activations++;
             assert.equal(locked, true);
             if (mode === "unknown-ack") throw Error("activation response lost");
+            cycleReads = 0;
             cycle = true;
             return null;
           }
@@ -916,10 +972,18 @@ async function missionScenario(
     });
     mission = handoff.absent ? 0 : 2;
     if (handoff.inPocket) { docked = false; warped = true; }
-    bank = Math.floor(content.quantity / 2);
-    q = Math.floor(content.quantity / 4);
+    bank = handoff.nativeSite?.bankedQuantity ?? Math.floor(content.quantity / 2);
+    q = handoff.nativeSite?.shipQuantity ?? Math.floor(content.quantity / 4);
   }
-  handle = await host.start(run);
+  const indexRows: CivilianIndexRow[] = [];
+  const driver =
+    mode === "second-request-refused"
+      ? withCivilianPolicy(host, "mining", {
+          owner: async () => "TestOnly",
+          write: (row) => indexRows.push(structuredClone(row)),
+        })
+      : host;
+  handle = await driver.start(run);
   for (
     let i = 0;
     i < 150 && !reports.some((r) => ["stopped", "paused", "error"].includes(r.status));
@@ -946,6 +1010,7 @@ async function missionScenario(
     assert.equal(reports.at(-1).status, "paused");
   }
   const snapshot = {
+    indexRows,
     recovery,
     saved: structuredClone(saved),
     reports: [...reports],
@@ -962,8 +1027,11 @@ async function missionScenario(
     refreshAfterYield,
     levels,
     foreign,
+    iceOffered,
+    missionState: mission,
     systemRoutes,
     warpCalls,
+    bank,
   };
   await handle.stop();
   return snapshot;
@@ -992,6 +1060,76 @@ test("standalone controller crosses real-shaped native offer, cycle, delivery an
 
 const handoffMining = (handoff: Handoff, saved?: unknown) =>
   missionScenario("success", saved, 1, false, false, false, undefined, handoff);
+test("three online Miner I leave Ice Installation offered with no mission or cargo recovery", async () => {
+  const f = await missionScenario("ice-offer");
+  assert.deepEqual(f.actions.filter((a) => a !== null), [2]);
+  assert.equal(f.missionState, 1);
+  assert.equal(f.activations, 0);
+  assert.equal(f.saved.mission, null);
+  assert.equal(f.saved.pending, null);
+  const stopped = f.reports.at(-1);
+  assert.equal(stopped.status, "stopped");
+  assert.match(stopped.why, /Ice Installation.*requires an online ice mining module.*28628.*supports ore/);
+  assert.equal(stopped.readout.completedCount, 0);
+  assert.equal(stopped.readout.missionSettled, false);
+  assert.equal(stopped.readout.recoveryRequired, false);
+  assert.equal(stopped.readout.acceptedMission, null);
+});
+
+test("a refusal before the second acceptance keeps the first result and allows a fresh Start", async () => {
+  const first = await missionScenario("second-request-refused", undefined, 2);
+  const stopped = first.reports.at(-1);
+  assert.deepEqual(first.actions.filter((a) => a !== null), [2, 3, 6, 2]);
+  assert.equal(first.saved.history.length, 1);
+  const originalReceipt = first.saved.history[0].completionReceipt;
+  assert.equal(originalReceipt.native.completed, true);
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.phase, "Docked");
+  assert.match(stopped.why, /Agent 42 refused Request/);
+  assert.equal(stopped.readout.firstFailure, stopped.why);
+  assert.equal(stopped.readout.completedCount, 1);
+  assert.equal(stopped.readout.missionSettled, false);
+  assert.equal(stopped.readout.recoveryRequired, false);
+  assert.equal(stopped.readout.pending, null);
+  assert.equal(stopped.readout.acceptedMission, null);
+  assert.equal(first.indexRows.at(-1)?.resolved, true);
+  assert.equal(first.indexRows.at(-1)?.firstFailure, stopped.why);
+
+  const next = await missionScenario("success", first.saved);
+  const finished = next.reports.at(-1);
+  assert.deepEqual(next.actions.filter((a) => a !== null), [2, 3, 6]);
+  assert.equal(finished.status, "stopped");
+  assert.equal(finished.phase, "Completed");
+  assert.equal(finished.readout.completedCount, 1);
+  assert.equal(finished.readout.firstFailure, null);
+  assert.deepEqual(next.saved.history[0].completionReceipt, originalReceipt);
+});
+
+test("automatic Mining leaves Cheap Chills offered and completes an eligible ore offer", async () => {
+  const f = await missionScenario("ice-then-ore", undefined, 1, true);
+  assert.equal(f.iceOffered, true);
+  assert.deepEqual(f.actions.filter((a) => a !== null), [2, 2, 3, 6]);
+  assert.ok(f.reports.some((r) => /Cheap Chills.*28627.*Checking another eligible agent/.test(r.why)));
+  assert.equal(f.reports.at(-1).readout.completedCount, 1);
+  assert.equal(f.saved.agentID, 42);
+});
+
+test("an accepted Mining mission stays available for Continue after the fitting becomes usable", async () => {
+  const original = await handoffMining({ action: "stop", botID: "original" });
+  const unavailable = await missionScenario("offline-miner", original.saved, 1, false, false, false, {
+    state: 2,
+    selected: 2,
+  });
+  const stopped = unavailable.reports.at(-1);
+  assert.equal(stopped.readout.recoveryRequired, true);
+  assert.equal(unavailable.missionState, 2);
+  assert.deepEqual(unavailable.saved.mission, original.saved.mission);
+  assert.deepEqual(unavailable.actions, []);
+  const continued = await handoffMining({ action: "continue", botID: "resumed" }, unavailable.saved);
+  assert.deepEqual(continued.actions.filter((a) => a !== null), [6]);
+  assert.equal(continued.saved.completed, true);
+});
+
 test("Mining Continue after Stop and restart mines the remainder, unloads and completes only the accepted mission", async () => {
   const first = await handoffMining({ action: "stop", botID: "original" });
   assert.equal(first.reports.at(-1).phase, "Docked");
@@ -1019,6 +1157,40 @@ test("Mining Continue after Stop and restart mines the remainder, unloads and co
   assert.equal(second.calls.filter((x) => x === "/api/bridge/ship/ore-hold/unload").length, 1);
   assert.equal(second.reports.at(-1).phase, "Completed", JSON.stringify(second.reports.at(-1)));
   assert.equal(second.reports.at(-1).readout.completedCount, 1);
+});
+
+test("Starting Simple continues mining when the agent has enough Banidine but the site is unfinished", async () => {
+  const nativeSite = {
+    shipQuantity: 0,
+    bankedQuantity: 20498,
+    remainingQuantity: 1321,
+    deferObjectiveUntilDock: true,
+  };
+  const first = await handoffMining({ action: "stop", botID: "starting-simple", nativeSite });
+  const result = await handoffMining(
+    { action: "continue", botID: "starting-simple-resumed", nativeSite },
+    first.saved,
+  );
+  assert.equal(result.reports.at(-1).phase, "Completed", JSON.stringify(result.reports.at(-1)));
+  assert.equal(result.warpCalls, 1);
+  assert.equal(result.activations, 2);
+  assert.deepEqual(result.actions.filter((action) => action !== null), [6]);
+  assert.equal(result.saved.completionReceipt.native.completed, true);
+  assert.equal(result.bank, 1819);
+});
+
+test("Starting Simple returns to its site when newly banked Banidine has met only the delivery requirement", async () => {
+  const nativeSite = { shipQuantity: 19685, bankedQuantity: 0, remainingQuantity: 2134 };
+  const first = await handoffMining({ action: "stop", botID: "starting-simple", nativeSite });
+  const result = await handoffMining(
+    { action: "continue", botID: "starting-simple-resumed", nativeSite },
+    first.saved,
+  );
+  assert.equal(result.reports.at(-1).phase, "Completed", JSON.stringify(result.reports.at(-1)));
+  assert.equal(result.warpCalls, 2);
+  assert.equal(result.activations, 3);
+  assert.deepEqual(result.actions.filter((action) => action !== null), [6]);
+  assert.equal(result.bank, 1819);
 });
 
 test("Mining can Stop again during Continue and keeps the exact accepted mission", async () => {
@@ -1212,7 +1384,12 @@ test("time mode continues past the count field and stops at its clock limit", as
 test("two missions complete sequentially with durable prior receipt and no duplicate actions", async () => {
   const f = await missionScenario("success", undefined, 2);
   assert.equal(f.saved.completed, true, JSON.stringify(f.reports.at(-1)));
-  assert.equal(f.reports.at(-1).readout.completedCount, 2);
+  const finished = f.reports.at(-1);
+  assert.equal(finished.status, "stopped");
+  assert.equal(finished.phase, "Completed");
+  assert.equal(finished.readout.completedCount, 2);
+  assert.equal(finished.readout.missionSettled, true);
+  assert.equal(finished.readout.recoveryRequired, false);
   assert.equal(f.saved.history.length, 1);
   assert.deepEqual(
     [2, 3, 6].map((a) => f.actions.filter((x) => x === a).length),

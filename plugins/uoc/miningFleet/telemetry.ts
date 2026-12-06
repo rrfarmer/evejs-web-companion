@@ -9,6 +9,9 @@ type Member = {
   role: string;
   botID: string;
   active: boolean;
+  ownerEnded?: true;
+  inventoryPending?: true;
+  pilotControl?: "FAILED" | "RELEASED" | "DOCKING" | "PARKED";
   phase: string | null;
   reason: string | null;
   reportedAt: number | null;

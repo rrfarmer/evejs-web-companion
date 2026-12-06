@@ -398,7 +398,9 @@ export async function parkWithPolicy(
     );
     guard();
     const catalogue = npcCatalogue(),
-      localNpc = catalogue.filter((c) => c.systemID === origin),
+      localNpc = new Map(
+        catalogue.filter((c) => c.systemID === origin).map((c) => [c.destinationID, c.position]),
+      ),
       localStructures = accessible.filter((c) => c.systemID === origin);
     const localList = await get(run, `/api/map/system-stations/${origin}`, guard);
     if (
@@ -406,46 +408,44 @@ export async function parkWithPolicy(
       localList.stations.some((s: unknown) => !positive(record(s)?.stationID))
     )
       throw new Error("Current-system station catalogue is unreadable.");
-    const actualIDs = localList.stations
-        .map((s: { stationID: number }) => s.stationID)
-        .sort((a: number, b: number) => a - b),
-      assetIDs = localNpc.map((s) => s.destinationID).sort((a, b) => a - b);
-    if (JSON.stringify(actualIDs) !== JSON.stringify(assetIDs))
-      throw new Error("Station reference differs from this world; nearest cannot be verified.");
-    const allLocal: Candidate[] = [...localNpc];
+    // The current world supplies the dock identities; the bundled SDE only supplies positions.
+    const allLocal: Candidate[] = localList.stations.map(({ stationID }: { stationID: number }) => ({
+      destinationID: stationID,
+      systemID: origin,
+      kind: "station",
+      position: localNpc.get(stationID) ?? null,
+    }));
     if (localStructures.length) {
       guard();
-      const positions = parseStructurePositions(
-        await flow.flying.bridgeAsk("structureDirectory", "GetStructureMapData", [origin]),
-        origin,
-      );
-      guard();
-      for (const s of localStructures) {
-        const position = positions.get(s.id);
-        if (!position) throw new Error("An accessible structure has no confirmed map position.");
-        allLocal.push({ destinationID: s.id, systemID: origin, kind: "structure", position });
-      }
-    }
-    if (allLocal.length) {
-      guard();
-      const space = await getSpaceSnapshot(options)
-        .then((r) => decodeSpaceSnapshot(r.space))
+      const positions = await flow.flying.bridgeAsk("structureDirectory", "GetStructureMapData", [origin])
+        .then((data) => parseStructurePositions(data, origin))
         .catch(() => null);
       guard();
+      for (const s of localStructures)
+        allLocal.push({
+          destinationID: s.id, systemID: origin, kind: "structure", position: positions?.get(s.id) ?? null,
+        });
+    }
+    if (allLocal.length) {
+      const positioned = allLocal.filter((c) => c.position !== null);
+      const space = positioned.length
+        ? await getSpaceSnapshot(options).then((r) => decodeSpaceSnapshot(r.space)).catch(() => null)
+        : null;
+      guard();
       if (
-        !space ||
-        space.stateValid === false ||
-        !space.inSpace ||
-        space.shipID !== shipID ||
-        space.solarSystemID !== origin ||
-        space.ship?.itemID !== shipID ||
-        space.ship.geometryAvailable !== true ||
-        !space.ship.position
-      )
-        throw new Error(
-          "Current ship coordinates are unavailable; physical nearest cannot be established.",
-        );
-      destination = closestInSystem(allLocal, space.ship.position);
+        space?.stateValid !== false &&
+        space?.inSpace &&
+        space.shipID === shipID &&
+        space.solarSystemID === origin &&
+        space.ship?.itemID === shipID &&
+        space.ship.geometryAvailable &&
+        space.ship.position
+      ) {
+        destination = closestInSystem(positioned, space.ship.position);
+      } else {
+        destination = allLocal.sort((a, b) => a.destinationID - b.destinationID)[0]!;
+        onProgress("Finding a dock", "Dock distances are unavailable. Choosing a dock from the current directory.");
+      }
     } else {
       const graph = await get(run, "/api/map/graph", guard),
         distances = routeDistances(origin, graph);

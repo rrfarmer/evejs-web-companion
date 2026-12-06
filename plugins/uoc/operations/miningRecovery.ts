@@ -17,6 +17,7 @@ export type UnverifiedMiningStop = {
   closedAt: number;
   unconfirmedDeliveries: number;
   unverifiedPilots: readonly number[];
+  pilotDetails?: readonly { characterID: number; reason: string }[];
 };
 export type MiningRecovery = {
   operationID: string;

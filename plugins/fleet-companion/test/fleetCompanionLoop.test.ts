@@ -19,6 +19,7 @@ import {
   abandonDronesFloor,
   createFleetCompanion,
   decideCompanionAction,
+  flightModeOf,
   freshLadderMemory,
   supervisorsInFleet,
   withoutModules,
@@ -33,6 +34,7 @@ import {
   type FleetCompanionRequest,
 } from "../lib/fleetCompanionLoop.ts";
 import type { ChatMessage, SpaceSnapshot } from "../../../web/src/store/types.ts";
+import { isHostile } from "../../../web/src/space/overview.ts";
 import type { CombatUtilities, CombatUtility } from "../../../web/src/nav/combatUtilities.ts";
 import type { BotLogDraft } from "../../../web/src/nav/botLog.ts";
 import { FLEET_BROADCAST_TTL_MS, type FleetBroadcast } from "../../../web/src/bridge/fleetBroadcasts.ts";
@@ -11193,6 +11195,65 @@ test("free fire never picks a player ship", () => {
   assert.notEqual(decision.action.kind, "lock");
 });
 
+// ⚠ NEVER SHOOT AN EMPIRE STATION'S OR GATE'S OWN SENTRY GUN. The runtime
+// builds it as an NPC of kind "npc", like a rat, and a companion undocking at
+// a station put its drones out on it (seen on Gridcheck 2026-12-04, Amamake).
+// `hostileOnGrid` is computed here from `isHostile`, the filter companionFlow's
+// `hostileRows` applies.
+const FF_EMPIRE_SENTRY = 70000006;
+const TYPE_MINMATAR_SENTRY = 3743;
+
+function sentryObs(grid: SpaceSnapshot, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return freeFireObs({
+    snapshot: grid,
+    hostileOnGrid: grid.entities.some(isHostile),
+    combatDroneBayItemIDs: [DRONE_BAY_STACK],
+    combatDroneIDs: [],
+    ...overrides,
+  });
+}
+
+test("a station's own sentry gun alone on grid is no fight: no drones, no lock", () => {
+  const grid = freeFireGrid([{ itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 }]);
+  const observation = sentryObs(grid);
+  assert.equal(observation.hostileOnGrid, false);
+  for (const memory of [freshLadderMemory(), inFreeFire()]) {
+    const decision = decideCompanionAction(WITH_DRONES, observation, memory);
+    assert.notEqual(decision.action.kind, "launchDrones");
+    assert.notEqual(decision.action.kind, "lock");
+  }
+});
+
+// ⚠ AND NEVER A FACTION WARFARE INFRASTRUCTURE HUB. This server sends it to every
+// ship in its system, wherever the ship is, with no hostile response threshold;
+// read as a rat it kept a companion "in a fight" anywhere in Amamake (seen on
+// Gridcheck 2026-12-04). The retail client takes no NPC sent without one for a
+// hostile target.
+test("an Infrastructure Hub in the snapshot is no fight: no drones, no lock", () => {
+  const hub = {
+    itemID: 70000007, typeID: 29304, groupID: 925, categoryID: 11, kind: "ship", isSelf: false, isNpc: true,
+    npcEntityType: "npc", hostileResponseThreshold: null, position: { x: 1e11, y: 0, z: 0 }, radius: 0, mode: null,
+  };
+  const empty = freeFireGrid([]);
+  const grid = { ...empty, entities: [...empty.entities, hub] } as unknown as SpaceSnapshot;
+  const observation = sentryObs(grid);
+  assert.equal(observation.hostileOnGrid, false);
+  for (const memory of [freshLadderMemory(), inFreeFire()]) {
+    const decision = decideCompanionAction(WITH_DRONES, observation, memory);
+    assert.notEqual(decision.action.kind, "launchDrones");
+    assert.notEqual(decision.action.kind, "lock");
+  }
+});
+
+test("free fire passes over a station's sentry gun to the rat behind it", () => {
+  const grid = freeFireGrid([
+    { itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 },
+    { itemID: FF_FRIGATE, typeID: TYPE_FRIGATE, distanceM: 30_000 },
+  ]);
+  const decision = decideCompanionAction(REQUEST, sentryObs(grid, { combatDroneBayItemIDs: [] }), inFreeFire());
+  assert.deepEqual(decision.action, { kind: "lock", targetID: FF_FRIGATE });
+});
+
 test("free fire skips what this hull cannot lock and what it gave up on", () => {
   const outOfReach = decideCompanionAction(
     REQUEST,
@@ -11964,7 +12025,7 @@ test("a recorder that throws never stops the companion", async () => {
 
 test("`flight auto` heard in chat sets the flight mode, and `flight follow` puts it back", () => {
   const fresh = decideCompanionAction(REQUEST, obs());
-  assert.equal(fresh.memory.flightMode, "follow", "follow is the default");
+  assert.equal(fresh.memory.flightMode, null, "nobody has said a mode");
   const auto = decideCompanionAction(REQUEST, obs({ chatMessages: [chatLine("flight auto", HUMAN)] }));
   assert.equal(auto.memory.flightMode, "auto");
   const quiet = decideCompanionAction(REQUEST, obs(), auto.memory);
@@ -11976,7 +12037,7 @@ test("`flight auto` heard in chat sets the flight mode, and `flight follow` puts
   );
   assert.equal(back.memory.flightMode, "follow");
   const stranger = decideCompanionAction(REQUEST, obs({ chatMessages: [chatLine("flight auto", COMPANION)] }));
-  assert.equal(stranger.memory.flightMode, "follow", "only a commander can switch it");
+  assert.equal(stranger.memory.flightMode, null, "only a commander can switch it");
 });
 
 test("the flight mode is carried across a supervisor leaving and coming back", () => {
@@ -13905,6 +13966,152 @@ test("a lost drone is not asked for while the ship is warping", () => {
     1_000_000,
   );
   assert.notEqual(decision.action.kind, "reconnectDrones");
+});
+
+// --- `flight sentry`: sentries only where the ship stays put -----------------
+//
+// A sentry never moves, so a ship that moves with them out leaves them behind.
+// "follow" and "auto" keep them in the bay; "sentry" launches them and holds
+// the ship still until they are home. Unsaid is "sentry" with sentries aboard.
+
+const SZ_SENTRY_TYPE = 23559;
+const SZ_SENTRY_STACK = 810003;
+const SZ_SENTRY_OUT = [720001, 720002];
+
+const SENTRY_FACTS = new Map<number, DroneFacts>([
+  ...SZ_FACTS,
+  [SZ_SENTRY_TYPE, {
+    typeID: SZ_SENTRY_TYPE, shotDamage: { em: 0, thermal: 0, kinetic: 60, explosive: 60 }, cycleSeconds: 4,
+    optimalM: 50_000, falloffM: 35_000, trackingSpeed: 0.05, optimalSigRadius: 400, maxVelocityMs: 0.00001,
+    cruiseSpeedMs: null, chaseM: 0, orbitRadiusM: 0, bandwidthMbit: 25, stationary: true,
+  }],
+]);
+
+/** The battleship grid, with sentries in the bay and lights beside them. */
+function sentryObs(overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  return battleshipObs(false, {
+    droneBayItemIDs: [SZ_LIGHT_STACK, SZ_SENTRY_STACK],
+    combatDroneBayItemIDs: [SZ_LIGHT_STACK, SZ_SENTRY_STACK],
+    combatDroneStacks: [
+      { itemID: SZ_LIGHT_STACK, typeID: SZ_LIGHT_TYPE, quantity: 5 },
+      { itemID: SZ_SENTRY_STACK, typeID: SZ_SENTRY_TYPE, quantity: 5 },
+    ],
+    droneFactsByTypeID: SENTRY_FACTS,
+    droneLimits: { bandwidthMbit: 125, maxActive: 5 },
+    ...overrides,
+  });
+}
+
+/** `sentryObs` with the sentries out beside the ship and the bay holding only lights. */
+function sentriesOutObs(overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+  const grid = battleshipGrid(false) as unknown as { entities: unknown[] };
+  const drones = SZ_SENTRY_OUT.map((itemID) => ({
+    itemID, typeID: SZ_SENTRY_TYPE, kind: "drone", isSelf: false,
+    position: { x: 300, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, radius: 0, mode: null,
+  }));
+  return sentryObs({
+    snapshot: { ...grid, entities: [...grid.entities, ...drones] } as unknown as SpaceSnapshot,
+    myDroneIDs: SZ_SENTRY_OUT,
+    combatDroneIDs: SZ_SENTRY_OUT,
+    droneBayItemIDs: [SZ_LIGHT_STACK],
+    combatDroneBayItemIDs: [SZ_LIGHT_STACK],
+    combatDroneStacks: [{ itemID: SZ_LIGHT_STACK, typeID: SZ_LIGHT_TYPE, quantity: 5 }],
+    ...overrides,
+  });
+}
+
+test("flight sentry: unsaid is sentry with sentries aboard or out, follow without, and a said mode wins", () => {
+  const fresh = freshLadderMemory();
+  assert.equal(flightModeOf(sentryObs(), fresh), "sentry");
+  assert.equal(flightModeOf(sentriesOutObs(), fresh), "sentry", "the sentries out still count once the bay has none");
+  assert.equal(flightModeOf(sizingObs(), fresh), "follow");
+  assert.equal(flightModeOf(sentryObs(), { ...fresh, flightMode: "follow" }), "follow");
+  assert.equal(flightModeOf(sizingObs(), { ...fresh, flightMode: "sentry" }), "sentry");
+});
+
+test("flight sentry: heard in chat, and a stop leaves it", () => {
+  const said = decideCompanionAction(REQUEST, obs({ chatMessages: [chatLine("flight sentry", HUMAN)] }));
+  assert.equal(said.memory.flightMode, "sentry");
+  const stopped = decideCompanionAction(REQUEST, obs({ chatMessages: [chatLine("stop", HUMAN, 2_000)] }), said.memory);
+  assert.equal(stopped.memory.flightMode, "sentry");
+});
+
+test("flight sentry: a battleship gets the sentries, but never in follow or auto", () => {
+  const sentry = decideCompanionAction(REQUEST, sentryObs());
+  assert.equal(sentry.action.kind, "launchDrones");
+  assert.ok(sentry.action.kind === "launchDrones" && sentry.action.droneItemIDs.includes(SZ_SENTRY_STACK),
+    "the sentries are the hardest hitters here");
+  for (const flightMode of ["follow", "auto"] as const) {
+    const moving = decideCompanionAction(REQUEST, sentryObs(), { ...freshLadderMemory(), flightMode });
+    assert.equal(moving.action.kind, "launchDrones", flightMode);
+    assert.ok(moving.action.kind === "launchDrones" && !moving.action.droneItemIDs.includes(SZ_SENTRY_STACK),
+      `${flightMode} keeps the sentries in the bay`);
+  }
+});
+
+test("flight sentry: with only sentries aboard, follow launches nothing rather than leave them behind", () => {
+  const onlySentries = sentryObs({
+    droneBayItemIDs: [SZ_SENTRY_STACK],
+    combatDroneBayItemIDs: [SZ_SENTRY_STACK],
+    combatDroneStacks: [{ itemID: SZ_SENTRY_STACK, typeID: SZ_SENTRY_TYPE, quantity: 5 }],
+  });
+  const moving = decideCompanionAction(REQUEST, onlySentries, { ...freshLadderMemory(), flightMode: "follow" });
+  assert.notEqual(moving.action.kind, "launchDrones");
+  const holding = decideCompanionAction(REQUEST, onlySentries);
+  assert.equal(holding.action.kind, "launchDrones", "unsaid with only sentries aboard is sentry mode, and they go out");
+  assert.ok(holding.action.kind === "launchDrones" && holding.action.droneItemIDs.includes(SZ_SENTRY_STACK));
+});
+
+test("flight sentry: the fight stops the ship once, and the formation goes out afresh after", () => {
+  const following: CompanionLadderMemory = {
+    ...freshLadderMemory(),
+    followAnchorID: 4242,
+    followRangeIssuedM: 2_500,
+  };
+  const first = decideCompanionAction(REQUEST, sentriesOutObs(), following);
+  assert.deepEqual(first.action, { kind: "stopShip" });
+  assert.equal(first.memory.sentryHoldStopped, true);
+  assert.equal(first.memory.followAnchorID, null, "the formation order goes out afresh once they are home");
+  const second = decideCompanionAction(REQUEST, sentriesOutObs(), first.memory);
+  assert.notEqual(second.action.kind, "stopShip", "one stop per fight");
+  assert.equal(second.memory.sentryHoldStopped, true);
+  const over = decideCompanionAction(REQUEST, sentryObs(), second.memory);
+  assert.equal(over.memory.sentryHoldStopped, false, "drones home: the next fight gets its own stop");
+});
+
+test("flight sentry: any drones out hold the ship, a hostile on grid alone does not", () => {
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const lightsOut = decideCompanionAction(REQUEST, sizingObs({
+    snapshot: sizingGrid(SZ_HEAVY_OUT), myDroneIDs: SZ_HEAVY_OUT, combatDroneIDs: SZ_HEAVY_OUT,
+  }), sentryMode);
+  assert.deepEqual(lightsOut.action, { kind: "stopShip" }, "whichever drones they are");
+  const noDrones = decideCompanionAction(REQUEST, sizingObs({ combatDroneBayItemIDs: [], droneBayItemIDs: [], combatDroneStacks: [] }), sentryMode);
+  assert.notDeepEqual(noDrones.action, { kind: "stopShip" }, "an empire sentry gun reads as hostile too");
+});
+
+test("flight sentry: formation is kept at 1 km, unless a follow range was said", () => {
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const close = decideCompanionAction(REQUEST, obs({ snapshot: gridWithAnchor(gridWithGateFollowing(50_000)) }), sentryMode);
+  assert.deepEqual(close.action, { kind: "keepAtRange", targetID: FC_SHIP, range: 1_000 });
+  const said = decideCompanionAction(REQUEST, obs({ snapshot: gridWithAnchor(gridWithGateFollowing(50_000)) }),
+    { ...sentryMode, followRangeM: 5_000 });
+  assert.deepEqual(said.action, { kind: "keepAtRange", targetID: FC_SHIP, range: 5_000 });
+});
+
+test("flight sentry: follow mode never stops the ship for drones", () => {
+  const decision = decideCompanionAction(REQUEST, sentriesOutObs(), { ...freshLadderMemory(), flightMode: "follow" });
+  assert.notEqual(decision.action.kind, "stopShip");
+});
+
+test("flight sentry: a hostile on this grid does not keep the pilot from rejoining a commander elsewhere", () => {
+  // Seen on Gridcheck: an empire station's sentry gun reads as hostile, and a
+  // hold on it kept a companion at the undock instead of warping to its boss.
+  const sentryMode: CompanionLadderMemory = { ...freshLadderMemory(), flightMode: "sentry" };
+  const decision = decideCompanionAction(REQUEST, sizingObs({
+    fleetTargetTags: null, combatDroneBayItemIDs: [], droneBayItemIDs: [], combatDroneStacks: [],
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+  }), sentryMode);
+  assert.deepEqual(decision.action, { kind: "warpToFleetMember", characterID: HUMAN }, decision.why);
 });
 
 // --- remote reps: asking for them, and stopping them -------------------------
