@@ -347,6 +347,20 @@ const STEPS = {
       return done(io, `ship ${reply.shipID}: shield ${Math.round(shield)}, armor ${Math.round(armor)}, hull ${Math.round(structure)} HP`);
     },
   },
+  shipCapacitor: {
+    keys: () => ["user"],
+    parse: (raw, ctx) => {
+      const value = raw.shipCapacitor;
+      if (!(typeof value === "number" && value >= 0 && value <= 1)) ctx.problem("shipCapacitor", "a fraction from 0 to 1");
+      return { fraction: value, user: raw.user };
+    },
+    describe: (step) => `${step.user || "the character"}'s capacitor at ${Math.round((step.fraction ?? 0) * 100)}%`,
+    async run(step, io) {
+      const characterID = await colony.characterOf(io, step.user);
+      const reply = await io.bridge("POST", "/companion/ship/capacitor", { characterID, fraction: step.fraction });
+      return done(io, `ship ${reply.shipID}: capacitor at ${Math.round(reply.ratio * 100)}%`);
+    },
+  },
   corpFitting: {
     recipe: true,
     keys: () => ["user"],
@@ -751,7 +765,7 @@ const PRIMER = `Web client (plugin companion). Tests the EVE.js web companion ag
 - Steps: webUp (builds the image; docker layer cache makes a rebuild quick), { "webLogin": "<account>" }, { "webOpen": "/path" }, { "webClick": <node> }, { "webFill": <node>, "value": ... }, { "webSelect": <node>, "option": ... }, { "webPress": "Enter" }, { "webExpect": <node>, "text"|"count"|"hidden", "timeout": 15 }, { "webShot": "label" }, { "botWait": "<account>", "timeout": 600 }, { "pluginSignal": "<plugin>", "signal": "SIGKILL" }.
 - A node: { "role": "button", "name": "Refresh" } first; or text, label, placeholder, css; with exact and index; { "within": <node> } narrows it. Two matches are an error that lists them. Find names with web snapshot.
 - Colonies: { "colony": { "planetID": 40161463, "extract": [{ "resource": "Base Metals" }] } } (held character, in a recipe), { "colonyAge": 8, "user": "<account>" }, { "colonyStock": { "planetID", "pin": "launchpad|command", "type": "Base Metals", "quantity": 1000 }, "user" }, { "colonyRead": "<account>" }, { "pilotSlash": "/setisk 5000000", "user": "<account>" }. Age moves stored times back, so production and expiry have happened at the next read, against the same wall clock the page uses.
-- Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys).
+- Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys), { "shipCapacitor": 0.2, "user": "<account>" } (its capacitor left at that fraction).
 - Ready Fit (each a recipe step too; "user" names the online pilot, the held character by default): { "corpFitting": { "name": "<fitting>", "ship": "<hull or type ID>", "items": [["<type>", <flag>, <quantity>?]] } } (a fitting in the corporation library, through corpFittingMgr.SaveFitting on the pilot's session), { "corpOffice": { "isk": 100000000 } } (the corporation wallet paid, then officeManager.RentOffice where the pilot is docked), { "corpStock": { "division": 1, "items": [["<type>", <quantity>?]] } } (packaged goods straight into that office division).
 - Mining: { "iceLeave": 1, "user": "<account>" } (each chunk of the generated ice site around that pilot's ship left with that much ice, through the server's own mining delta; 0 depletes the site; "timeout": seconds waits for a pilot still on its way).
 - Kinds: WEB, WEB_ERROR (what: exception, console, response, dialog), COLONY (extracting, finished, launchpadUnits, commandUnits), BOT (what: issue, result, phase, end; says, why, phase, status, reason, ok), from the steps above. "until": { "any": ["COLONY finished=0"], "from": "start", "timeout": 60 } is the usual stop, since the checks happen in setup; put colonyRead last in setup.

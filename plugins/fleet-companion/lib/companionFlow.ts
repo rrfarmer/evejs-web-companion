@@ -1147,6 +1147,15 @@ export function createCompanionFlow(store: ClientStore, flow: AppFlow) {
             }
             return;
           }
+          // The pilot's own "Need armor" / "Need shield", on its own ship. A
+          // `false` is the broadcast wait: the rung asks again later anyway.
+          case "broadcastNeedReps": {
+            const name = action.layer === "armor" ? "HealArmor" : "HealShield";
+            if (!(await flow.flying.fleetBroadcasts.toBubble(name, FLEET_BROADCAST_SCOPE_ALL, action.shipID))) {
+              console.warn("companion: call for reps dropped (rate limit)", action.layer);
+            }
+            return;
+          }
           // Rung 6. `launchDrones` takes BAY STACK ids and `recallDrones` takes
           // the ENTITY ids of drones in space -- two different id spaces, which
           // is why the two action kinds carry differently named fields rather

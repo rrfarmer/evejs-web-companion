@@ -1310,6 +1310,14 @@ export type FleetCompanionAction =
    */
   | { readonly kind: "broadcastFleetTarget"; readonly targetID: number }
   /**
+   * Ask the fleet on this grid for reps on this pilot's own ship: the retail
+   * client's "Need armor" / "Need shield" broadcast (`BroadcastToBubble`,
+   * bridge/fleetWrites.ts), its item the ship itself. Any fleet-mate with a
+   * remote repairer of that layer answers it (`decideHealOrder`). A `false` back
+   * is the 2-second broadcast wait, and the next ask comes round anyway.
+   */
+  | { readonly kind: "broadcastNeedReps"; readonly layer: "armor" | "shield"; readonly shipID: number }
+  /**
    * Rung 6: put drones out. `droneItemIDs` are BAY STACK ids, not drone entity
    * ids - a stack and a drone in space live in different id spaces, and the
    * launch route takes the former.
@@ -1766,6 +1774,11 @@ export interface CompanionLadderMemory {
    */
   readonly lastHealTargetID: number | null;
   readonly lastHealModuleIDs: readonly number[];
+  /**
+   * When this pilot last asked the fleet for reps on its own ship (a HealArmor
+   * or HealShield broadcast), or null when it has not. See `decideAskForReps`.
+   */
+  readonly repsAskedAtMs: number | null;
   /**
    * The solar system rung 7 last issued a `travelTo` route to, so a standing
    * `TravelTo` broadcast does not restart the shared autopilot every tick.
@@ -2514,6 +2527,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     lastLockIssuedFor: null,
     lastHealTargetID: null,
     lastHealModuleIDs: [],
+    repsAskedAtMs: null,
     lastFireTargetID: null,
     lastFireModuleIDs: [],
     gunAimedAt: {},
@@ -3239,6 +3253,7 @@ function decideCompanionStep(
     gateCall: memory.gateCall ?? null,
     lastHealTargetID: memory.lastHealTargetID,
     lastHealModuleIDs: memory.lastHealModuleIDs,
+    repsAskedAtMs: memory.repsAskedAtMs,
     lastRoutedSystemID: memory.lastRoutedSystemID,
     lastTagIssuedFor: memory.lastTagIssuedFor,
     lastTagAttempts: memory.lastTagAttempts,
@@ -3346,6 +3361,17 @@ function decideCompanionStep(
   const tankedUp = decideTankUp(request, obs, supervised);
   if (tankedUp.decision !== null) {
     return tankedUp.decision;
+  }
+
+  // Remote reps, beside the ship's own tank: stop the ones no longer doing any
+  // good, then ask for reps on this ship while it is hurt. Neither moves it.
+  const repStop = decideRemoteRepStop(request, obs, tankedUp.memory);
+  if (repStop !== null) {
+    return repStop;
+  }
+  const askReps = decideAskForReps(request, obs, tankedUp.memory, nowMs);
+  if (askReps !== null) {
+    return askReps;
   }
 
   // Rung 3b: the prop mod. Directly under tank-up because it is the same KIND of
@@ -5498,13 +5524,21 @@ function decideHealOrder(
   // a third party's. See `FLEET_BROADCAST_CLASSIFICATION` in
   // fleetBroadcasts.ts.
   const targetID = obs.fleetBroadcast?.itemID ?? null;
-  if (targetID === null || entityOnGrid(targetID, entities) === null) {
+  const target = targetID === null ? null : entityOnGrid(targetID, entities);
+  if (targetID === null || target === null) {
     // Off this grid — not an order for this pilot right now. A logi two
     // systems away is not being asked to do anything.
     return null;
   }
+  // This pilot's own call for reps comes back to it in the same slot: a ship
+  // cannot remote-repair itself.
+  if (target.isSelf === true) return null;
+  // ⚠ STARTED ONLY WHERE IT HELPS, stopped by `decideRemoteRepStop`: a layer
+  // already whole is not repaired, and below the capacitor floor this pilot's
+  // own tank keeps what is left.
+  if (!remoteRepCapAllowsStart(request, obs)) return null;
   const activeModuleIDs = obs.snapshot?.ship?.activeModuleIDs ?? null;
-  const candidates = healModuleCandidates(name, request);
+  const candidates = healModuleCandidates(name, request).filter((id) => remoteRepHelps(request, id, target));
   if (candidates.length === 0) return null;
   const current = memory.healOrder?.targetID === targetID && memory.healOrder.name === name
     ? memory.healOrder
@@ -5572,6 +5606,179 @@ function decideHealOrder(
     },
     followingOrderFrom: "broadcast",
     lastOrderHeard: healOrderHeard(name),
+  };
+}
+
+// ─── Remote reps: asking for them, and knowing when to stop ─────────────────
+//
+// A pair of companions buddy-tanking (each with a remote repairer for the
+// other) needs both halves: the hurt one asks, the other answers, and the
+// answer stops once it is no longer needed. Nobody flies to anybody: the rep
+// range is the commander's to keep (formation, or both ships held still in
+// `flight sentry`), and a target out of reach is refused by the server and
+// given up on like any refused repair.
+
+/** A remote repairer stops once its target's layer is at or above this. */
+export const REMOTE_REP_WHOLE_AT = 0.99;
+/** ...and starts only while the layer is below this, so a stop is not undone a tick later. */
+export const REMOTE_REP_START_BELOW = 0.95;
+/**
+ * Remote reps stop below this share of capacitor, or the pilot's own floor if
+ * that is higher: the rest is kept for this ship's own repairer, which runs
+ * down to `capacitorFloor` itself.
+ */
+export const REMOTE_REP_CAP_FLOOR = 0.35;
+/** How far above that floor the capacitor must come back before remote reps start again. */
+export const REMOTE_REP_CAP_RESUME_GAP = 0.1;
+/** How often a pilot still hurt asks again: inside the 30 s a heard broadcast lasts. */
+export const REPS_ASK_AGAIN_MS = 20_000;
+
+function remoteRepCapFloor(request: FleetCompanionRequest): number {
+  return Math.max(REMOTE_REP_CAP_FLOOR, request.capacitorFloor);
+}
+
+/** Unread capacitor fails open, as the pilot's own repairer does (`decideLayerRepairer`). */
+function remoteRepCapAllowsStart(request: FleetCompanionRequest, obs: FleetCompanionObservation): boolean {
+  const cap = obs.capacitorRatio ?? null;
+  return cap === null || cap >= remoteRepCapFloor(request) + REMOTE_REP_CAP_RESUME_GAP;
+}
+
+/** Which layer a fitted remote repairer works on, or null when it is not one. */
+function remoteRepLayerOf(
+  request: FleetCompanionRequest,
+  moduleID: number,
+): "shield" | "armor" | "capacitor" | null {
+  if (request.remoteShieldModuleIDs.includes(moduleID)) return "shield";
+  if (request.remoteArmorModuleIDs.includes(moduleID)) return "armor";
+  if (request.remoteCapacitorModuleIDs.includes(moduleID)) return "capacitor";
+  return null;
+}
+
+/** The recipient's reading of the layer this module repairs; null when there is none to read. */
+function remoteRepLayerRatio(request: FleetCompanionRequest, moduleID: number, target: SpaceEntity): number | null {
+  switch (remoteRepLayerOf(request, moduleID)) {
+    case "shield":
+      return target.shieldRatio ?? null;
+    case "armor":
+      return target.armorRatio ?? null;
+    default:
+      return null;
+  }
+}
+
+/** Whether starting this module on `target` would repair anything. An unread layer counts as hurt. */
+function remoteRepHelps(request: FleetCompanionRequest, moduleID: number, target: SpaceEntity): boolean {
+  const ratio = remoteRepLayerRatio(request, moduleID, target);
+  return ratio === null || ratio < REMOTE_REP_START_BELOW;
+}
+
+/**
+ * Switch off a remote repairer this pilot aimed, once it is no longer doing any
+ * good: the recipient whole again, gone from this grid, or this pilot's own
+ * capacitor down to the remote-rep floor. One module a tick; null when nothing
+ * needs stopping.
+ *
+ * ⚠ ONLY MODULES THIS LADDER AIMED (`lastHealModuleIDs`), because nothing in a
+ * snapshot says at whom a remote repairer is cycling (`isHealModuleAlreadyRunning`).
+ * And regardless of the broadcast: the call that started it may have lapsed or
+ * been replaced, and the module cycles on all the same.
+ */
+function decideRemoteRepStop(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): CompanionDecision | null {
+  const active = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const targetID = memory.lastHealTargetID;
+  const snapshot = obs.snapshot ?? null;
+  if (active === null || targetID === null || snapshot === null) return null;
+  const target = entityOnGrid(targetID, snapshot.entities);
+  const cap = obs.capacitorRatio ?? null;
+  // A heal call now naming ANOTHER ship on this grid redirects the module
+  // (`decideHealOrder` re-issues it there); stopping it first would only cost
+  // the new recipient a tick. The capacitor floor still applies.
+  const call = asHealBroadcastName(obs.fleetBroadcast?.name);
+  const callTargetID = obs.fleetBroadcast?.itemID ?? null;
+  const callTarget = call === null || callTargetID === null || callTargetID === targetID
+    ? null
+    : entityOnGrid(callTargetID, snapshot.entities);
+  const redirects = (moduleID: number): boolean =>
+    call !== null && callTarget !== null && callTarget.isSelf !== true &&
+    healModuleCandidates(call, request).includes(moduleID) && remoteRepHelps(request, moduleID, callTarget);
+  for (const moduleID of memory.lastHealModuleIDs) {
+    if (!active.includes(moduleID)) continue;
+    let why: string | null = null;
+    if (cap !== null && cap < remoteRepCapFloor(request)) {
+      why = "Capacitor is low. Switching the remote repairer off to keep the rest for this ship's own tank.";
+    } else if (redirects(moduleID)) {
+      continue;
+    } else if (target === null) {
+      why = "The ship it was repairing is no longer on this grid. Switching the remote repairer off.";
+    } else {
+      const ratio = remoteRepLayerRatio(request, moduleID, target);
+      if (ratio !== null && ratio >= REMOTE_REP_WHOLE_AT) {
+        why = "The ship it was repairing is whole again. Switching the remote repairer off.";
+      }
+    }
+    if (why === null) continue;
+    return {
+      action: { kind: "deactivate", moduleID },
+      phase: "Remote repairs",
+      why,
+      memory: { ...memory, lastHealModuleIDs: memory.lastHealModuleIDs.filter((id) => id !== moduleID) },
+    };
+  }
+  return null;
+}
+
+/**
+ * The layer this pilot asks reps for: the one its own repairers work on, or
+ * the fit's vote (`tankLayer`) when it has repairers of both kinds or none.
+ */
+function ownRepLayer(request: FleetCompanionRequest): CompanionTankLayer | null {
+  const armour = request.armorRepairerModuleIDs.length > 0;
+  const shield = request.shieldBoosterModuleIDs.length > 0;
+  if (armour && !shield) return "armor";
+  if (shield && !armour) return "shield";
+  return request.tankLayer;
+}
+
+/** Broadcasts that move the fleet: a call for reps on top of one would hide it from every other pilot. */
+const MOVEMENT_BROADCASTS: ReadonlySet<string> = new Set(["WarpTo", "AlignTo", "JumpTo", "TravelTo"]);
+
+/**
+ * Ask the fleet for reps on this ship: its tank layer below the hurt line
+ * (`TANK_LAYER_HURT_THRESHOLD`, where its own repairer starts too) and a
+ * fleet-mate on this grid who might answer. Again every `REPS_ASK_AGAIN_MS`
+ * while still hurt, so the call does not lapse while it is needed.
+ *
+ * ⚠ THE BROADCAST SLOT HOLDS ONE CALL, for every pilot in the bubble. So no ask
+ * goes out on top of a movement order still in the slot: the commander's warp
+ * matters more than these reps, and a pilot that missed it would be left on
+ * grid alone.
+ */
+function decideAskForReps(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): CompanionDecision | null {
+  const layer = ownRepLayer(request);
+  if (layer === null) return null;
+  const ratio = layer === "armor" ? obs.armorRatio : obs.shieldRatio;
+  if (ratio === null || ratio === undefined || ratio >= TANK_LAYER_HURT_THRESHOLD) return null;
+  if (memory.repsAskedAtMs !== null && nowMs - memory.repsAskedAtMs < REPS_ASK_AGAIN_MS) return null;
+  if (fleetShipsOnGrid(obs).length === 0) return null;
+  const slot = obs.fleetBroadcast?.name ?? null;
+  if (slot !== null && MOVEMENT_BROADCASTS.has(slot)) return null;
+  const self = (obs.snapshot?.entities ?? []).find((entity) => entity.isSelf === true) ?? null;
+  if (self === null) return null;
+  const words = layer === "armor" ? "Armour" : "Shield";
+  return {
+    action: { kind: "broadcastNeedReps", layer, shipID: self.itemID },
+    phase: "Tanking up",
+    why: `${words} is down to ${Math.round(ratio * 100)}%. Asking the fleet for remote reps.`,
+    memory: { ...memory, repsAskedAtMs: nowMs },
   };
 }
 
@@ -12864,6 +13071,7 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           gateCall: null,
           lastHealTargetID: null,
           lastHealModuleIDs: [],
+          repsAskedAtMs: null,
           lastRoutedSystemID: null,
           lastTagIssuedFor: null,
           lastTagAttempts: 0,
