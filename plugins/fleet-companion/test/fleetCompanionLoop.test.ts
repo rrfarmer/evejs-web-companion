@@ -11203,7 +11203,7 @@ test("free fire never picks a player ship", () => {
 const FF_EMPIRE_SENTRY = 70000006;
 const TYPE_MINMATAR_SENTRY = 3743;
 
-function sentryObs(grid: SpaceSnapshot, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
+function stationSentryObs(grid: SpaceSnapshot, overrides: Partial<FleetCompanionObservation> = {}): FleetCompanionObservation {
   return freeFireObs({
     snapshot: grid,
     hostileOnGrid: grid.entities.some(isHostile),
@@ -11215,7 +11215,7 @@ function sentryObs(grid: SpaceSnapshot, overrides: Partial<FleetCompanionObserva
 
 test("a station's own sentry gun alone on grid is no fight: no drones, no lock", () => {
   const grid = freeFireGrid([{ itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 }]);
-  const observation = sentryObs(grid);
+  const observation = stationSentryObs(grid);
   assert.equal(observation.hostileOnGrid, false);
   for (const memory of [freshLadderMemory(), inFreeFire()]) {
     const decision = decideCompanionAction(WITH_DRONES, observation, memory);
@@ -11236,7 +11236,7 @@ test("an Infrastructure Hub in the snapshot is no fight: no drones, no lock", ()
   };
   const empty = freeFireGrid([]);
   const grid = { ...empty, entities: [...empty.entities, hub] } as unknown as SpaceSnapshot;
-  const observation = sentryObs(grid);
+  const observation = stationSentryObs(grid);
   assert.equal(observation.hostileOnGrid, false);
   for (const memory of [freshLadderMemory(), inFreeFire()]) {
     const decision = decideCompanionAction(WITH_DRONES, observation, memory);
@@ -11250,7 +11250,7 @@ test("free fire passes over a station's sentry gun to the rat behind it", () => 
     { itemID: FF_EMPIRE_SENTRY, typeID: TYPE_MINMATAR_SENTRY, distanceM: 2_000 },
     { itemID: FF_FRIGATE, typeID: TYPE_FRIGATE, distanceM: 30_000 },
   ]);
-  const decision = decideCompanionAction(REQUEST, sentryObs(grid, { combatDroneBayItemIDs: [] }), inFreeFire());
+  const decision = decideCompanionAction(REQUEST, stationSentryObs(grid, { combatDroneBayItemIDs: [] }), inFreeFire());
   assert.deepEqual(decision.action, { kind: "lock", targetID: FF_FRIGATE });
 });
 
