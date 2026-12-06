@@ -2649,6 +2649,38 @@ test("Courier waits out a dock that is still settling before opening the agent c
     await handle.stop();
   }
 });
+test("Courier waits for a Complete that outlasts its request deadline", async () => {
+  const f = fixture(),
+    baseFetch = f.run.fetch;
+  let completes = 0,
+    settled: Promise<unknown> | null = null;
+  f.run.fetch = async (input: unknown, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (
+      new URL(String(input)).pathname === "/api/bridge/call" &&
+      body?.method === "DoAction" &&
+      body.args[0] === 30
+    ) {
+      // The server is still paying the reward when the request deadline passes.
+      completes++;
+      settled = new Promise((r) => setTimeout(r, 1500)).then(() => baseFetch(input, init));
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }
+    return baseFetch(input, init);
+  };
+  const handle = await f.backend.start(f.run);
+  try {
+    for (let n = 0; n < 1000 && !f.reports.some((r) => ["stopped", "paused"].includes(r.status)); n++)
+      await new Promise((r) => setTimeout(r, 5));
+    assert.equal(f.reports.at(-1).status, "stopped", JSON.stringify(f.reports.at(-1)));
+    assert.equal(completes, 1);
+    assert.equal(f.reports.at(-1).readout.completedCount, 1);
+    assert.equal(f.events.filter((x) => x === "complete").length, 1);
+  } finally {
+    await settled;
+    await handle.stop();
+  }
+});
 test("a Courier paused between missions holds nothing and Recovery says so", async () => {
   const f = fixture(),
     baseFetch = f.run.fetch,
