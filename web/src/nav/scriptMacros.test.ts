@@ -159,6 +159,27 @@ test("travel-to-belt: no belt in view -> blocked", () => {
   assert.equal(t.outcome.kind, "blocked");
 });
 
+// Right after undock the BFF answers before the server's state has arrived:
+// in space, no entities, no ship, stateValid false (gamePort/pilots.js
+// readSpaceSnapshot). That is a scene nobody can see, not a system without
+// belts, so a repeating "undock, mine, dock" bot must wait instead of stopping.
+const blindAfterUndock: SpaceSnapshot = { inSpace: true, solarSystemID: 30000142, shipID: 9001, sampledAtMs: 1, entities: [], ship: null, stateValid: false };
+
+test("mine: the blind scene right after undock -> wait, not blocked", () => {
+  const t = mine(mineStep, obs({ snapshot: blindAfterUndock }), NM, {});
+  assert.equal(t.outcome.kind, "acting");
+  assert.equal(t.action.kind, "wait");
+  // Once the scene loads, the same step finds its belt.
+  const belt = entity({ itemID: 40001, name: "Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
+  assert.equal(mine(mineStep, obs({ snapshot: snapshot([belt]) }), NM, {}).action.kind, "warp");
+});
+
+test("travel-to-belt: the blind scene right after undock -> wait, not blocked", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: blindAfterUndock }), NM, {});
+  assert.equal(t.outcome.kind, "acting");
+  assert.equal(t.action.kind, "wait");
+});
+
 test("travel-to-belt: a distant belt -> warp to it", () => {
   const belt = entity({ itemID: 40001, name: "Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
   const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot([belt]) }), NM, {});

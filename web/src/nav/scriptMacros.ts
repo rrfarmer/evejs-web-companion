@@ -29,6 +29,7 @@ import { hostilesInReach, pickAdvertisedFleet } from "./scriptConditions.ts";
 import { BOARD_SLOT_KEY } from "../bots/botScript.ts";
 import { refitLanded } from "../bots/startup.ts";
 import { planFittingApply } from "../bridge/fitting.ts";
+import { isSceneBlind } from "../bridge/space.ts";
 import { NO_IDLE_PROBE, SCAN_IN_PROGRESS, launchOf, recallOf, scanOf } from "../bridge/scannerWrites.ts";
 import type { Arg, MacroStep, OreFamilyArg, SquadRoleArg, WorldRef } from "../bots/botScript.ts";
 import { dockedAt, type DockableKind } from "./dockableLocation.ts";
@@ -670,6 +671,11 @@ const travelToBelt: MacroDecider = (step, obs, mem, board) => {
   if (obs.inSpace !== true || snapshot === null) {
     return tick(WAIT, "Waiting for the ship to be out in space.", "Getting ready", ACTING, false, {});
   }
+  // Just undocked, the scene is blind until the server's state arrives: no
+  // belt in it means "cannot see yet", not "no belt here" (isSceneBlind).
+  if (isSceneBlind(obs.inSpace, snapshot)) {
+    return tick(WAIT, "Waiting for the view of space to load.", "Getting ready", ACTING, false, {});
+  }
   const measurement = measureSpace(snapshot);
   const belts = snapshot.entities.filter((e) => /belt/i.test(e.name ?? ""));
   const belt = beltTarget(step, belts, measurement);
@@ -809,6 +815,12 @@ const mineAtBelt: MacroDecider = (step, obs, mem, board) => {
   }
   if (obs.inSpace !== true || snapshot === null) {
     return tick(WAIT, "Waiting for the ship to be out in space.", "Getting ready", ACTING, false, mem);
+  }
+  // Just undocked, the scene is blind until the server's state arrives: an
+  // empty grid then means "cannot see yet", not "no belt here" (isSceneBlind).
+  // Without this the first tick after undock blocked the step.
+  if (isSceneBlind(obs.inSpace, snapshot)) {
+    return tick(WAIT, "Waiting for the view of space to load.", "Getting ready", ACTING, false, mem);
   }
 
   const measurement = measureSpace(snapshot);
