@@ -19,6 +19,7 @@ const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
 const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
 const { createSdeSystemObjects } = require("./clientData/sdeSystemObjects");
+const { createSystemBelts } = require("./systemBelts");
 const { hullBrowserData } = require("./clientData/hullBrowser");
 const { readFitting } = require("./clientData/importFitting");
 const { createClientConstants } = require("./clientData/clientConstants");
@@ -369,6 +370,8 @@ const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: static
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
 // Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
 const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
+// A solar system's asteroid belts from the SDE, for mining steps that start docked (src/systemBelts.js).
+const readSystemBelts = options.systemBelts || createSystemBelts(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
 const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
@@ -15624,6 +15627,28 @@ app.post("/api/bots/belt-memory", requireAuth, (req, res, next) => {
     }
     beltMemory.markDry(system, beltName, groupID);
     res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ── A system's asteroid belts (goal: mine from the station) ─────────────────
+// Static map data (src/systemBelts.js): a ship on a station's grid is not sent
+// the system's belts, so the belt steps add these to the scene they see. No
+// gateway call; the same answer for every account.
+app.get("/api/bots/system-belts", requireAuth, async (req, res, next) => {
+  try {
+    const solarSystemID = Number(req.query.solarSystemID);
+    if (!Number.isSafeInteger(solarSystemID) || solarSystemID <= 0) {
+      res.status(400).json({ ok: false, error: "INVALID_SYSTEM", message: "A solar system id is required." });
+      return;
+    }
+    const belts = await readSystemBelts(solarSystemID);
+    if (belts === null) {
+      res.status(503).json({ ok: false, error: "MAP_UNAVAILABLE", message: "The map's belts cannot be read right now." });
+      return;
+    }
+    res.json({ ok: true, solarSystemID, belts });
   } catch (error) {
     next(error);
   }

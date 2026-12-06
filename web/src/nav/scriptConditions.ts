@@ -93,6 +93,14 @@ export interface DryBelt {
   readonly families: readonly number[];
 }
 
+/** One asteroid belt of the ship's solar system, from static map data. */
+export interface SystemBelt {
+  readonly itemID: number;
+  readonly name: string;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly radius: number;
+}
+
 /**
  * One row of the fleet finder, as a block sees it. Deliberately NOT the bridge's
  * full `FleetAdvert`: a decider needs the name to match on, the id to apply with,
@@ -224,6 +232,13 @@ export interface ScriptObservation {
    * unreadable — treated as "nothing known", never as "all dry".
    */
   readonly dryBelts?: readonly DryBelt[] | null;
+  /**
+   * Every asteroid belt of the ship's solar system, from static map data. A
+   * ship on a station's grid is not sent the system's belts, so the belt steps
+   * add these to the scene they see (`withSystemBelts`). Read only while a
+   * belt step is active; null = unreadable, and the scene alone is used.
+   */
+  readonly systemBelts?: readonly SystemBelt[] | null;
   /** True when a PLAYER's ship on this grid has locked this ship. */
   readonly targetedByPlayer?: boolean | null;
   /** The lowest health, 0..1, among YOUR drones out in space; null with none out. */

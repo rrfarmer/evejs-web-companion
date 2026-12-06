@@ -180,6 +180,50 @@ test("travel-to-belt: the blind scene right after undock -> wait, not blocked", 
   assert.equal(t.action.kind, "wait");
 });
 
+// A ship on a station's grid is not sent the system's belts: the scene holds
+// the ship and the station, nothing else. The belts come from the map
+// (obs.systemBelts) and the steps warp to them by number.
+const stationGrid = () => snapshot([entity({ itemID: 60015146, kind: "station", name: "Tintoh VIII - Caldari Navy Testing Facilities", position: { x: 2000, y: 0, z: 0 } })]);
+const mapBelts = [
+  { itemID: 40176647, name: "Tintoh VI - Asteroid Belt 1", position: { x: 9e11, y: 0, z: 0 }, radius: 95839.5 },
+  { itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 4e10, y: 0, z: 0 }, radius: 24968.5 },
+];
+
+test("travel-to-belt: undocked on a station grid -> warps to the nearest belt from the map", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: stationGrid(), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635, "the nearer belt");
+});
+
+test("mine: undocked on a station grid -> warps to the nearest belt from the map", () => {
+  const t = mine(mineStep, obs({ snapshot: stationGrid(), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635);
+});
+
+test("mine: a dry belt on grid rotates to another belt from the map", () => {
+  // On grid with Tintoh III's belt, no rocks left, and the shared memory says so.
+  const here = entity({ itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 0, y: 0, z: 0 } });
+  const t = mine(mineStep, obs({
+    snapshot: snapshot([here]),
+    systemBelts: mapBelts.map((belt) => belt.itemID === 40176635 ? { ...belt, position: { x: 0, y: 0, z: 0 } } : belt),
+    dryBelts: [{ beltName: "Tintoh III - Asteroid Belt 1", all: true, families: [] }],
+  }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176647, "the belt off this grid");
+});
+
+test("travel-to-belt: a belt the server sent is used as sent, not doubled from the map", () => {
+  const onGrid = entity({ itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot([onGrid]), systemBelts: mapBelts }), NM, {});
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635);
+});
+
+test("travel-to-belt: no map belts (unreadable) on a station grid -> blocked as before", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: stationGrid(), systemBelts: null }), NM, {});
+  assert.equal(t.outcome.kind, "blocked");
+});
+
 test("travel-to-belt: a distant belt -> warp to it", () => {
   const belt = entity({ itemID: 40001, name: "Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
   const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot([belt]) }), NM, {});

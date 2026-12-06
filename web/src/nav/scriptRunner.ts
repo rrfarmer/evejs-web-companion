@@ -80,6 +80,14 @@ export interface ObserveHint {
   /** A decide tick can advance several nodes before selecting mobile combat. */
   readonly needsMobileCombat?: boolean;
   /**
+   * Whether the program has a belt step (mine-at-belt or travel-to-belt, not
+   * in site mode), and so needs the system's belts from the map. Asked of the
+   * WHOLE program, not the active block: an undock that finds the ship already
+   * in space is done in the same tick, and the belt step after it decides on
+   * that tick's observation (see needsSystemBelts).
+   */
+  readonly needsSystemBelts?: boolean;
+  /**
    * Whether the active block matches items by NAME, and so needs the type names
    * resolved for what it is looking at. Optional: a caller that does not say
    * means "no", which is what every block but a name-matching one wants.
@@ -110,6 +118,24 @@ export interface ObserveHint {
 }
 
 export const SCRIPT_CADENCE_MS = 2000;
+const BELT_MACROS: ReadonlySet<string> = new Set(["mine-at-belt", "travel-to-belt"]);
+/**
+ * A belt step anywhere in the program, in belt mode (a site-mode step never
+ * looks at a belt). Like needsMobileCombat, this is a question of the whole
+ * program: a tick can finish the undock and reach the belt step at once.
+ */
+export function needsSystemBelts(nodes: readonly ProgramNode[]): boolean {
+  return nodes.some((node) => {
+    if (node.kind === "macro") {
+      if (!BELT_MACROS.has(node.macro)) return false;
+      const arg = node.args["belt"];
+      return !(arg !== undefined && arg.kind === "belt" && (arg.belt.mode === "site" || arg.belt.mode === "ice-site"));
+    }
+    if (node.kind === "loop") return needsSystemBelts(node.body);
+    if (node.kind === "branch") return needsSystemBelts(node.then) || needsSystemBelts(node.else);
+    return false;
+  });
+}
 export function needsMobileCombat(nodes: readonly ProgramNode[]): boolean {
   return nodes.some(node => node.kind === "macro" ? node.macro === "fight-with-drones" :
     node.kind === "loop" ? needsMobileCombat(node.body) : node.kind === "branch" ?
@@ -576,6 +602,7 @@ export function createScriptRunner(deps: ScriptRunnerDeps): ScriptRunnerControll
       obs = await deps.observe({
         activeMacro: activeMacroID(script, memory),
         needsMobileCombat: needsMobileCombat(script.program),
+        needsSystemBelts: needsSystemBelts(script.program),
         needsTypeNames: activeStepNeedsTypeNames(script, memory),
         needsFolderSearch: activeStepNeedsFolderSearch(script, memory),
         salvagerUnloading: activeStepSalvagerUnloading(script, memory),

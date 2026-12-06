@@ -1585,6 +1585,29 @@ export async function readBeltMemory(
     : [];
 }
 
+/** One asteroid belt of a solar system, from static map data (/api/bots/system-belts). */
+export interface SystemBeltRow {
+  readonly itemID: number;
+  readonly name: string;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly radius: number;
+}
+
+/**
+ * Read a solar system's asteroid belts from the BFF's static map data
+ * (src/systemBelts.js). A ship on a station's grid is not sent the system's
+ * belts, so the belt steps add these to the scene they see.
+ */
+export async function readSystemBelts(
+  solarSystemID: number,
+  options: ApiOptions = {},
+): Promise<readonly SystemBeltRow[]> {
+  const data = await getJson(`/api/bots/system-belts?solarSystemID=${encodeURIComponent(String(solarSystemID))}`, options);
+  return Array.isArray((data as { belts?: unknown }).belts)
+    ? ((data as { belts: unknown }).belts as unknown as readonly SystemBeltRow[])
+    : [];
+}
+
 /**
  * Tell the shared belt memory that `beltName` in `system` has no rocks left
  * (`groupID` null) or none of one ore family (`groupID` = the family's type

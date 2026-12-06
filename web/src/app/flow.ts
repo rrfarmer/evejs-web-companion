@@ -624,7 +624,7 @@ import {
   surveyedSnapshot,
   type SurveyMemory,
 } from "../nav/surveyScan.ts";
-import type { DryBelt, ScriptObservation } from "../nav/scriptConditions.ts";
+import type { DryBelt, ScriptObservation, SystemBelt } from "../nav/scriptConditions.ts";
 import {
   THREAT_ATTRIBUTE_IDS,
   threatFromAttributes,
@@ -25130,6 +25130,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // hitting the BFF on every tick.
     const BELT_MEMORY_CACHE_MS = 10_000;
     let beltMemoryCache: { system: string; at: number; rows: readonly DryBelt[] } | null = null;
+    // A system's belts are static map data: read once per system and kept for
+    // the run. A failed read is tried again after a short wait, not every tick.
+    const SYSTEM_BELTS_RETRY_MS = 30_000;
+    const systemBeltsCache = new Map<number, readonly SystemBelt[]>();
+    let systemBeltsFailedAt: { system: number; at: number } | null = null;
     const fleetEpoch = nextLocalID();
     const capabilityCache = createCapabilityCache(
       {
@@ -25359,6 +25364,29 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
               dryBelts = rows;
             } catch {
               dryBelts = null;
+            }
+          }
+        }
+        // The belt steps add the system's belts to the scene they see: a ship
+        // on a station's grid is not sent them (see `withSystemBelts`). Read
+        // for a program with a belt step ANYWHERE in it (needsSystemBelts),
+        // not only while one is active: an undock finished in this tick hands
+        // this same observation to the belt step after it.
+        let systemBelts: ScriptObservation["systemBelts"] = null;
+        const beltSystemID = snapshot?.solarSystemID ?? status.solarSystemID ?? null;
+        if (hint.needsSystemBelts === true && beltSystemID !== null) {
+          const known = systemBeltsCache.get(beltSystemID);
+          if (known !== undefined) {
+            systemBelts = known;
+          } else if (!(systemBeltsFailedAt !== null && systemBeltsFailedAt.system === beltSystemID &&
+            Date.now() - systemBeltsFailedAt.at < SYSTEM_BELTS_RETRY_MS)) {
+            try {
+              const rows = await api.readSystemBelts(beltSystemID, callOptions);
+              systemBeltsCache.set(beltSystemID, rows);
+              systemBelts = rows;
+            } catch {
+              systemBeltsFailedAt = { system: beltSystemID, at: Date.now() };
+              systemBelts = null;
             }
           }
         }
@@ -26022,6 +26050,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           scannerOperations,
           systemName,
           dryBelts,
+          systemBelts,
           targetedByPlayer,
           lowestDroneHealth,
           // ⚠ `undefined` RATHER THAN `[]` WHEN THE SNAPSHOT DID NOT READ. An
