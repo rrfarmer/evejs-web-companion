@@ -656,22 +656,42 @@ const undock: MacroDecider = (_step, obs) => {
 };
 
 // ── the system's belts ───────────────────────────────────────────────────────
-// A ship on a station's grid is not sent the system's asteroid belts: the scene
-// holds only what is on its grid, so a "nearest belt" step that started docked
-// found none and stopped ("There is no asteroid belt here"), and only a bot
-// started in a belt could mine. The belts are static map data the BFF reads
-// from the SDE (`obs.systemBelts`), and a warp to one goes to the server by its
-// number, which knows it whether or not this ship can see it.
+// The belt steps find belts in the scene by name, and a ship away from a belt
+// can have none it recognises: a belt not sent, or sent with no name (as from
+// Tintoh's station grid). A "nearest belt" step that started docked then found
+// none and stopped ("There is no asteroid belt here"), and only a bot started
+// in a belt could mine. The belts are static map data the BFF reads from the
+// SDE (`obs.systemBelts`), and a warp to one goes to the server by its number,
+// which knows it whether or not this ship can see it.
 //
 // So the belt steps see the scene WITH the system's belts added: a belt already
 // in the scene stays as the server sent it, and every other belt is added at
 // its map position, named as the client names it (the shared belt memory's
 // key). Nothing else in the scene changes, so rocks, ships and the ship's own
 // row read exactly as before.
+//
+// ⚠ A BELT CAN BE IN THE SCENE WITHOUT A NAME. Seen live from a station's grid
+// in Tintoh: the server sends the system's belts, but their slim items carry no
+// name, and every belt step finds belts by name. Such a belt is given its map
+// name (same number), which also keys it in the shared belt memory, and is
+// otherwise left as the server sent it.
 function withSystemBelts(snapshot: SpaceSnapshot, obs: ScriptObservation): SpaceSnapshot {
   const known = obs.systemBelts ?? null;
   if (known === null || known.length === 0) {
     return snapshot;
+  }
+  const mapNames = new Map(known.map((belt) => [belt.itemID, belt.name]));
+  let named = false;
+  const entities = snapshot.entities.map((entity) => {
+    const mapName = mapNames.get(entity.itemID);
+    if (mapName === undefined || (entity.name !== null && entity.name !== "")) {
+      return entity;
+    }
+    named = true;
+    return { ...entity, name: mapName };
+  });
+  if (named) {
+    snapshot = { ...snapshot, entities };
   }
   const seenIDs = new Set(snapshot.entities.map((entity) => entity.itemID));
   const seenNames = new Set(
@@ -693,6 +713,18 @@ function withSystemBelts(snapshot: SpaceSnapshot, obs: ScriptObservation): Space
     });
   }
   return added.length === 0 ? snapshot : { ...snapshot, entities: [...snapshot.entities, ...added] };
+}
+
+/**
+ * What a belt lookup that found nothing had to go on, for the stop's reason:
+ * the map's belts for this system (or that the map was not read), the belts in
+ * the scene it searched, and how many of those it could measure. A stop that
+ * says only "no belt here" cannot tell an unread map from an unmeasured scene.
+ */
+function beltLookupFacts(obs: ScriptObservation, belts: readonly SpaceEntity[], measurement: SpaceMeasurement | null): string {
+  const map = obs.systemBelts === undefined || obs.systemBelts === null ? "not read" : String(obs.systemBelts.length);
+  const measured = measurement === null ? "no position" : String(belts.filter((b) => Number.isFinite(measurement.distances.get(b.itemID))).length);
+  return `(map belts: ${map}; belts searched: ${belts.length}; measured: ${measured})`;
 }
 
 // ── travel-to-belt ───────────────────────────────────────────────────────────
@@ -724,7 +756,7 @@ const travelToBelt: MacroDecider = (step, obs, mem, board) => {
     const reason = isChosenBelt(step)
       ? "The belt this step is pinned to is not on this grid."
       : "There is no asteroid belt here to fly to.";
-    return tick(WAIT, "No asteroid belt in view.", "Nothing to fly to", { kind: "blocked", reason });
+    return tick(WAIT, "No asteroid belt in view.", "Nothing to fly to", { kind: "blocked", reason: `${reason} ${beltLookupFacts(obs, belts, measurement)}` });
   }
   const travel = beltTravelStep(belt, measurement);
   if (travel === "arrive") {

@@ -219,6 +219,26 @@ test("travel-to-belt: a belt the server sent is used as sent, not doubled from t
   assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635);
 });
 
+// Seen live from Tintoh's station grid: the server sends the system's belts,
+// but with no name, so a name-matching step found "no belt" while 6 were there.
+test("travel-to-belt: belts in the scene without a name get their map names -> warps to the nearest", () => {
+  const nameless = mapBelts.map((belt) => entity({ itemID: belt.itemID, kind: "celestial", groupID: 9, name: null, position: belt.position, radius: belt.radius }));
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot(nameless), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635, "the nearer belt, as the server sent it");
+});
+
+test("mine: a nameless belt on grid is named from the map, so a dry one rotates and is remembered by name", () => {
+  const here = entity({ itemID: 40176635, groupID: 9, name: null, position: { x: 0, y: 0, z: 0 } });
+  const far = entity({ itemID: 40176647, groupID: 9, name: null, position: { x: 9e11, y: 0, z: 0 } });
+  const t = mine(mineStep, obs({
+    snapshot: snapshot([here, far]),
+    systemBelts: mapBelts,
+    dryBelts: [{ beltName: "Tintoh III - Asteroid Belt 1", all: true, families: [] }],
+  }), NM, {});
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176647);
+});
+
 test("travel-to-belt: no map belts (unreadable) on a station grid -> blocked as before", () => {
   const t = travelToBelt(travelToBeltStep, obs({ snapshot: stationGrid(), systemBelts: null }), NM, {});
   assert.equal(t.outcome.kind, "blocked");
