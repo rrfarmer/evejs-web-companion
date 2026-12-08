@@ -26,17 +26,15 @@
     { "approach": "player", "note": "the jammer closes on the pilot's ship" },
     { "lock": "player", "as": "mark", "retry": { "every": 5, "for": 60 }, "note": "the jammer locks the pilot's ship" },
     { "activate": "mid name~ECM", "target": "$mark" },
-    { "waitFor": "TARGET sourceLabel=self !locked", "timeout": 180, "note": "a jam lands: the server lets the pilot's lock on the station go" },
-    { "wait": 15, "note": "the page reads the companion's lock list again several times over" },
+    { "repeat": [{ "slash": "/heal" }], "every": 5, "times": 12, "note": "a minute of jamming, three ECM cycles, the jammer kept alive under the sentry guns (it is a criminal now); the page reads the companion's lock list many times over" },
     { "webExpect": { "css": ".spc-locked-badge" }, "hidden": true, "timeout": 5, "note": "the page no longer has the station locked" },
     { "webShot": "jammed, the lock gone" }
   ],
-  "during": [{ "repeat": [{ "slash": "/heal" }], "every": 5, "note": "the jammer is a criminal now, and Amamake's sentry guns shoot it" }],
   "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
     { "match": "PILOT online=true", "note": "the pilot came online" },
-    { "match": "TARGET sourceLabel=self !locked", "note": "the jam broke the pilot's lock" },
+    { "match": "TARGET sourceLabel=self !locked", "note": "a jam landed and the server let the pilot's lock go" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
 }
