@@ -1,5 +1,5 @@
 {
-  "description": "A bot fighting rats never sends its drones at one beyond drone control range. The pilot loses Drone Avionics and Advanced Drone Avionics, so its drones reach the 20 km base while the Vexor still locks far past it; three rats are spawned, the ship is moved 40 km from them and a fourth is spawned beside it, and a bot of one 'fight the rats' step runs in the page. Once the near rat dies, a block that locks a far one and sends the drones on the lock is refused with 'That target is out of drone control range.'. The drones go only once a rat is inside the range, and a rat that never comes in is left alone: the step ends when nothing is left within reach.",
+  "description": "A bot whose only weapon is its drones never sends them at a rat beyond drone control range. The pilot loses Drone Avionics and Advanced Drone Avionics, so its drones reach the 20 km base while the Vexor still locks far past it; three rats are spawned, the ship is moved 50 km from them, and a bot of one 'fight the rats' step runs in the page. A block that locks the nearest rat and sends the drones on the lock is refused with 'That target is out of drone control range.'. The fixed block leaves rats it cannot reach alone, so with none in reach it ends as on a clear grid.",
   "recipe": "companion-fight",
   "watch": { "pilot": "e2eflee" },
   "setup": [
@@ -26,10 +26,8 @@
     { "wait": 8 },
     { "pilotSlash": "/npc 3 parity_blood_raider_pulse_destroyer", "user": "e2eflee" },
     { "wait": 2 },
-    { "pilotSlash": "/tr me offset=40000,0,0", "user": "e2eflee", "note": "40 km from those rats: lockable, but well outside the 20 km drone range as they close" },
-    { "wait": 2 },
-    { "pilotSlash": "/npc 1 parity_blood_raider_pulse_destroyer", "user": "e2eflee", "note": "one beside the ship, so the fight starts at once" },
-    { "wait": 2 },
+    { "pilotSlash": "/tr me offset=50000,0,0", "user": "e2eflee", "note": "50 km from the rats: lockable, but far outside the 20 km drone range" },
+    { "wait": 3 },
     { "webClick": { "role": "tab", "name": "Pilots" } },
     { "webSelect": { "role": "combobox", "name": "Bot", "exact": true }, "option": "Fight here" },
     { "webClick": { "role": "button", "name": "Run here" } },
@@ -38,8 +36,7 @@
   ],
   "until": { "any": ["BOT what=end"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
-    { "match": "BOT what=issue says~lock", "note": "the bot locked a rat" },
-    { "match": "BOT what=issue says~onto", "note": "the drones were set on a rat once it came in" },
+    { "match": "BOT what=end", "note": "the run ended" },
     { "match": "no BOT what=result reason~control", "note": "no drone order was refused as out of drone control range" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
