@@ -28,3 +28,5 @@ _local/HANDOFF-*.md
 docs/threejs-play-progress.md
 # Leftover copy of the eve-cs mirror scripts from the machine transfer (the site lives in tools/eve-cs-mirror/site)
 _local/eve-cs-mirror/
+# eveulator.fly.dev snapshots (tools/eveulator-archive/scrape.mjs)
+_local/eveulator/
