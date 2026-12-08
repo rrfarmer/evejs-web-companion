@@ -2179,6 +2179,33 @@ test("fight: an unreadable targeting range does NOT gate — the bounded lock st
   assert.ok(t.action.kind === "lock" && t.action.targetID === 6662);
 });
 
+// Caught live 2026-12-08: a miner's fight-back watch locked a rat at 25 km and
+// pressed the drones onto it ten times, each refused "That target is out of
+// drone control range.", then went home. The range was in the observation.
+test("fight: drones are never sent at a locked pirate beyond drone control range", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const mem = { targetID: 6662, lockIssued: true };
+  const far = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 20_000 }, mem, {});
+  assert.notEqual(far.action.kind, "engageDrones");
+  assert.match(far.why, /beyond drone control range/);
+  // An unreadable range is the server's own 20 km default.
+  const unknown = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: null }, mem, {});
+  assert.notEqual(unknown.action.kind, "engageDrones");
+  const inside = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 30_000 }, mem, {});
+  assert.ok(inside.action.kind === "engageDrones" && inside.action.targetID === 6662);
+});
+
+test("fight: with drones, a pirate they can reach is taken over a held one they cannot", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const grid = droneGrid({ ratM: 25_000, combat: [501, 502] });
+  const near = entity({ itemID: 6663, kind: "ship", isNpc: true, npcEntityType: "npc", position: { x: 12_000, y: 0, z: 0 } });
+  const o = { ...grid, snapshot: snapshot([...grid.snapshot!.entities.filter((e) => !e.isSelf), near]), droneControlRangeM: 20_000 };
+  const t = fight(s, o, { targetID: 6662, lockIssued: true, dronesOn: null }, {});
+  assert.ok(t.action.kind === "lock" && t.action.targetID === 6663, `got ${t.action.kind}`);
+});
+
 test("fight: no guns and no drones -> blocked with a plain reason", () => {
   const fight = SCRIPT_MACROS["fight-the-rats"]!;
   const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;

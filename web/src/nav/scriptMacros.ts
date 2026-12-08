@@ -3373,6 +3373,17 @@ const fightTheRats: MacroDecider = (step, obs, mem, board) => {
  * optimal, its falloff, its tracking or whether the charge bay is empty, so the
  * only honest thing it could say about a gun is "I pressed the button".
  */
+/**
+ * Can this ship's drones be sent at that row? The server refuses an engage on a
+ * target whose SURFACE distance from the ship is beyond its drone control range
+ * (droneRuntime isTargetBeyondDroneControlRange: getEntitySurfaceDistance against
+ * attribute 458, 20 km when the ship has none), so this asks exactly that. An
+ * unreadable range is taken as the server's own 20 km default.
+ */
+function inDroneControlRange(obs: ScriptObservation, row: OverviewRow): boolean {
+  return row.surfaceDistance <= (obs.droneControlRangeM ?? FALLBACK_CONTROL_RANGE_M);
+}
+
 function fightEvidence(
   obs: ScriptObservation,
   mem: MacroMemory,
@@ -3382,14 +3393,13 @@ function fightEvidence(
 ) {
   const held = num(mem, "targetID");
   const primary = held === null ? undefined : hostiles.find((row) => row.itemID === held);
-  const leashM = obs.droneControlRangeM ?? FALLBACK_CONTROL_RANGE_M;
   const applying =
     held !== null &&
     primary !== undefined &&
     roster.roleOut.length > 0 &&
     num(mem, "dronesOn") === held &&
     (obs.lockedTargetIDs ?? []).includes(held) &&
-    primary.distance <= leashM;
+    inDroneControlRange(obs, primary);
   return {
     applying,
     // The health rows are facts about the RAT and are handed over whether or not
@@ -3534,11 +3544,20 @@ function fightRatsLadder(
     // following: an FC re-calls when the first primary stops being the problem.
     targetID = null;
   }
+  // With drones in the fight, a pirate they can reach comes before one they
+  // cannot: the server refuses an engage beyond drone control range, and
+  // pressing it again only repeats the refusal. A held primary out of reach is
+  // dropped once another is in reach; the fleet's call still wins.
+  const withDrones = roster.roleOut.length > 0 || roster.roleBay.length > 0;
+  const inDroneReach = withDrones ? hostiles.filter((row) => inDroneControlRange(obs, row)) : [];
+  if (called === null && targetID !== null && inDroneReach.length > 0 && !inDroneReach.some((row) => row.itemID === targetID)) {
+    targetID = null;
+  }
   if (targetID === null) {
     const primary =
       called ??
       pickPrimary(
-        hostiles,
+        inDroneReach.length > 0 ? inDroneReach : hostiles,
         (row) => row.typeID,
         (row) => row.distance,
         targetGroupOf(obs),
@@ -3628,8 +3647,12 @@ function fightRatsLadder(
     return tick(WAIT, "Waiting for the lock.", "Fighting", ACTING, true, { ...mem, waited });
   }
 
-  // Locked: the combat drones onto it once, then every idle gun onto it.
-  if (roster.roleOut.length > 0 && num(mem, "dronesOn") !== targetID) {
+  // Locked: the combat drones onto it once, then every idle gun onto it. Not
+  // while it sits beyond drone control range — the server would refuse the
+  // order — so the guns work it and the drones wait for it to come in.
+  const primaryRow = hostiles.find((row) => row.itemID === targetID);
+  const dronesReach = primaryRow !== undefined && inDroneControlRange(obs, primaryRow);
+  if (roster.roleOut.length > 0 && num(mem, "dronesOn") !== targetID && dronesReach) {
     return tick(
       { kind: "engageDrones", droneIDs: roster.roleOut, targetID },
       "Setting the drones on it.",
@@ -3732,6 +3755,9 @@ function fightRatsLadder(
         ? "Every gun is empty, and loading the ammunition in the cargo into them kept failing."
         : "Every gun is empty, and the cargo holds no ammunition that fits them.",
     });
+  }
+  if (roster.roleOut.length > 0 && !dronesReach) {
+    return tick(WAIT, "It is beyond drone control range - the drones wait until it comes closer.", "Fighting", ACTING, true, mem);
   }
   return tick(WAIT, "Fighting it.", "Fighting", ACTING, true, mem);
 }
