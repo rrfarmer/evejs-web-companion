@@ -25,7 +25,7 @@ import type {
 import type { DryBelt, ScriptObservation } from "./scriptConditions.ts";
 import { createCorporateHauler } from "./corporateHauling.ts";
 import type { RatThreat } from "./ratThreat.ts";
-import { hostilesInReach, pickAdvertisedFleet } from "./scriptConditions.ts";
+import { hostilesInReach, inDroneControlRange, pickAdvertisedFleet } from "./scriptConditions.ts";
 import { BOARD_SLOT_KEY } from "../bots/botScript.ts";
 import { refitLanded } from "../bots/startup.ts";
 import { planFittingApply } from "../bridge/fitting.ts";
@@ -3373,17 +3373,6 @@ const fightTheRats: MacroDecider = (step, obs, mem, board) => {
  * optimal, its falloff, its tracking or whether the charge bay is empty, so the
  * only honest thing it could say about a gun is "I pressed the button".
  */
-/**
- * Can this ship's drones be sent at that row? The server refuses an engage on a
- * target whose SURFACE distance from the ship is beyond its drone control range
- * (droneRuntime isTargetBeyondDroneControlRange: getEntitySurfaceDistance against
- * attribute 458, 20 km when the ship has none), so this asks exactly that. An
- * unreadable range is taken as the server's own 20 km default.
- */
-function inDroneControlRange(obs: ScriptObservation, row: OverviewRow): boolean {
-  return row.surfaceDistance <= (obs.droneControlRangeM ?? FALLBACK_CONTROL_RANGE_M);
-}
-
 function fightEvidence(
   obs: ScriptObservation,
   mem: MacroMemory,

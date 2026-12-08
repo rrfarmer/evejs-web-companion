@@ -2186,14 +2186,37 @@ test("fight: drones are never sent at a locked pirate beyond drone control range
   const fight = SCRIPT_MACROS["fight-the-rats"]!;
   const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
   const mem = { targetID: 6662, lockIssued: true };
-  const far = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 20_000 }, mem, {});
-  assert.notEqual(far.action.kind, "engageDrones");
-  assert.match(far.why, /beyond drone control range/);
+  // A gun keeps the far rat a target; only the drones hold back.
+  const armed = (droneControlRangeM: number | null) =>
+    ({ ...droneGrid({ ratM: 25_000, combat: [501, 502] }), weaponModuleIDs: [500], droneControlRangeM });
+  assert.notEqual(fight(s, armed(20_000), mem, {}).action.kind, "engageDrones");
   // An unreadable range is the server's own 20 km default.
-  const unknown = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: null }, mem, {});
-  assert.notEqual(unknown.action.kind, "engageDrones");
-  const inside = fight(s, { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 30_000 }, mem, {});
+  assert.notEqual(fight(s, armed(null), mem, {}).action.kind, "engageDrones");
+  const inside = fight(s, armed(30_000), mem, {});
   assert.ok(inside.action.kind === "engageDrones" && inside.action.targetID === 6662);
+});
+
+test("fight: with drones and no guns, a rat beyond drone control range is not there at all", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const far = { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 20_000 };
+  let mem = {};
+  let t = fight(s, far, mem, {});
+  for (let i = 0; i < 5 && t.action.kind === "wait" && t.outcome.kind === "acting"; i += 1) {
+    assert.notEqual(t.action.kind, "lock");
+    mem = t.nextMem;
+    t = fight(s, far, mem, {});
+  }
+  // The empty-grid ending: the drones home, then done.
+  assert.equal(t.action.kind, "recallDrones");
+  assert.notEqual(fight(s, { ...far, droneControlRangeM: 30_000 }, {}, {}).action.kind, "recallDrones");
+});
+
+test("fight-back: a gunless drone ship keeps working while the only rat is beyond drone control range", () => {
+  const s = lootScript([FIGHT_BACK_ROW]);
+  const grid = (droneControlRangeM: number) => ({ ...droneGrid({ ratM: 25_000, combat: [501] }), droneControlRangeM });
+  assert.notEqual(decideScriptAction(s, grid(20_000), initialMemory(s), lootRegistry(false), scriptTravelHome).interruptID, "fb");
+  assert.equal(decideScriptAction(s, grid(30_000), initialMemory(s), lootRegistry(false), scriptTravelHome).interruptID, "fb");
 });
 
 test("fight: with drones, a pirate they can reach is taken over a held one they cannot", () => {
