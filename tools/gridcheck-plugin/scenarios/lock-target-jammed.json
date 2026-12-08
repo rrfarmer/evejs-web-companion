@@ -1,0 +1,40 @@
+{
+  "description": "Targets under a jam: a pilot undocks and locks the station, then another ship jams it. The server breaks the pilot's locks with one OnTargetClear inside an OnMultiEvent, and no OnTarget 'lost' for each; the page must drop the lock and keep it dropped. Before the companion heard OnTargetClear it kept the lock and went on answering GetTargets with it, so the page showed the station locked for good (and a mining bot jammed by belt rats was refused its strip miner ten times and stopped).",
+  "recipe": "pi-colonies",
+  "watch": { "pilot": "e2epi" },
+  "setup": [
+    { "login": { "user": "e2eagent", "name": "Agent Observer" }, "note": "the held session, and the jammer: never a pilot the web client flies" },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60004603" },
+    { "loadout": { "ship": "Griffin", "modules": ["Multispectral ECM I", "Multispectral ECM I", "Multispectral ECM I", "Multispectral ECM I"] } },
+    "webUp",
+    { "webLogin": "e2epi" },
+    { "webClick": { "role": "button", "name": "▶ ALL", "index": 0 } },
+    { "webClick": { "role": "button", "name": "Go to first pilot" } },
+    { "wait": 8, "note": "drone recovery checks a pilot that has just signed in" },
+    { "webClick": { "role": "button", "name": "Undock", "exact": true } },
+    { "webExpect": { "role": "button", "name": "Undock", "exact": true }, "hidden": true, "timeout": 60, "note": "in space" },
+    { "wait": 5, "note": "the undock's own move is under way, so a stop sticks" },
+    { "webClick": { "role": "button", "name": "Stop", "exact": true }, "note": "held in range of the station and of the jammer" },
+    { "webExpect": { "role": "button", "name": "Minmatar Trade Post", "index": 0 }, "timeout": 60, "note": "the overview has the station it left (this world's name for 60004603), nearest first" },
+    { "webClick": { "role": "button", "name": "Minmatar Trade Post", "index": 0 } },
+    { "webClick": { "role": "button", "name": "Lock", "exact": true } },
+    { "webExpect": { "css": ".spc-locked-badge" }, "text": "Locked", "timeout": 30, "note": "the made lock reached the page" },
+    { "webExpect": { "role": "region", "name": "Locked targets" }, "text": "Minmatar Trade Post", "timeout": 15 },
+    { "webShot": "the station locked" },
+    { "slash": "/cwatch safety none", "note": "safety off, or crimewatch refuses the jam in lowsec" },
+    "undock",
+    { "approach": "player", "note": "the jammer closes on the pilot's ship" },
+    { "lock": "player", "as": "mark", "retry": { "every": 5, "for": 60 }, "note": "the jammer locks the pilot's ship" },
+    { "activate": "mid name~ECM", "target": "$mark" },
+    { "repeat": [{ "slash": "/heal" }], "every": 1, "times": 60, "note": "a minute of jamming, three ECM cycles, the jammer (a criminal now) kept alive under Amamake's sentry guns; the page reads the companion's lock list many times over" },
+    { "webExpect": { "role": "region", "name": "Locked targets" }, "hidden": true, "timeout": 5, "note": "the page has nothing locked: the panel shows only while something is" },
+    { "webShot": "jammed, the lock gone" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
+    { "match": "PILOT online=true", "note": "the pilot came online" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

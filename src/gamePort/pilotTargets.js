@@ -19,6 +19,9 @@
 //       'otheradd'   that one has the ship locked (targetedBy)
 //       'otherlost'  it has not any more
 //   OnTargets([(time, what, targetID, reason), ...])       (580)
+//   OnTargetClear(targetsToSkip)                           (1208)
+//       every target it has locked is let go but those named: how a jam
+//       breaks the victim's locks, in one notice and no 'lost' for each
 //       each as an OnTarget, without its time
 //   OnMultiEvent([((name, ...), time), ...])               (godma.py 206)
 //       those named OnTarget, as OnTargets
@@ -54,9 +57,16 @@
 
 const TARGETS = "targets";
 const TARGETERS = "targeters";
+/** The events of an OnMultiEvent the target service hears. */
+const TARGET_EVENTS = new Set(["OnTarget", "OnTargetClear"]);
 
 const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeof value === "string" ? value : null);
 const items = (value) => (Array.isArray(value) ? value : value && Array.isArray(value.items) ? value.items : []);
+/** What a Python set off the wire holds (objectex1 of __builtin__.set and a one-tuple of its list), or a list's items. */
+const members = (value) =>
+  value && value.type === "objectex1" && Array.isArray(value.header) && text(value.header[0]?.value) === "__builtin__.set"
+    ? items(Array.isArray(value.header[1]) ? value.header[1][0] : null)
+    : items(value);
 /** An item's ID as a key, whichever way it came off the wire. Null for what is no ID. */
 function keyOf(value) {
   const id = value && typeof value === "object" && !Buffer.isBuffer(value) ? value.value : value;
@@ -114,21 +124,33 @@ function createPilotTargets({ hasBall = () => true } = {}) {
   }
 
   /**
+   * targetMgr.OnTargetClear: every target let go but those it names to keep. What is held for its ball stays held, and
+   * the ships that have this one locked are not touched.
+   */
+  function onTargetClear(keep) {
+    changes += 1;
+    if (!kept[TARGETS]) return;
+    const keeping = new Set(members(keep).map(keyOf).filter((key) => key !== null));
+    for (const key of [...kept[TARGETS].keys()]) if (!keeping.has(key)) kept[TARGETS].delete(key);
+  }
+
+  /**
    * godma.OnMultiEvent (206): events of every kind, each paired with its moment and taken a moment at a time. The
    * target service hears those that are OnTarget (OnMultiEvent_ hands them on as OnTargets). The server sends a lock's
    * every notice this way: alone, as a plain notification, or riding a destiny update (its dogma messages). True when
-   * one of them was the target service's.
+   * one of them was the target service's. A jam's OnTargetClear rides the same list.
    */
   function multiEvent(events) {
     const moment = (pair) => (typeof pair[1] === "bigint" ? pair[1] : typeof pair[1] === "number" ? BigInt(Math.trunc(pair[1])) : 0n);
-    const told = items(events).map(items).filter((pair) => pair.length >= 2 && text(items(pair[0])[0]) === "OnTarget");
+    const told = items(events).map(items).filter((pair) => pair.length >= 2 && TARGET_EVENTS.has(text(items(pair[0])[0])));
     told.sort((a, b) => {
       const [x, y] = [moment(a), moment(b)];
       return x < y ? -1 : x > y ? 1 : 0;
     });
     for (const [event] of told) {
       const each = items(event);
-      onTarget(text(each[1]), each[2]);
+      if (text(each[0]) === "OnTargetClear") onTargetClear(each[1]);
+      else onTarget(text(each[1]), each[2]);
     }
     return told.length > 0;
   }
@@ -143,6 +165,10 @@ function createPilotTargets({ hasBall = () => true } = {}) {
       }
       if (notification.method === "OnTargets") {
         for (const each of items(notification.args[0]).map(items)) onTarget(text(each[1]), each[2]);
+        return true;
+      }
+      if (notification.method === "OnTargetClear") {
+        onTargetClear(notification.args[0]);
         return true;
       }
       if (notification.method === "OnMultiEvent") return multiEvent(notification.args[0]);
