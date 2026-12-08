@@ -124,6 +124,28 @@ test("an OnMultiEvent's OnTarget events are worked in a moment at a time, and it
   assert.equal(targets.feed(notice("OnMultiEvent", [[[[Buffer.from("OnGodmaShipEffect"), 9001, 2255], 50n]]])), false);
 });
 
+test("a jam's OnTargetClear lets every target go but those it names, as the client's does", () => {
+  const set = (...ids) => ({ type: "objectex1", header: [{ type: "token", value: "__builtin__.set" }, [{ type: "list", items: ids }]], list: [], dict: [] });
+  // As the server sends it: riding an OnMultiEvent beside the jam's combat message, the jammer named to keep.
+  const targets = answered([9001, 9002, 9003], [7001]);
+  const told = targets.feed(notice("OnMultiEvent", [[
+    [[Buffer.from("OnTargetClear"), set(9003)], 10n],
+    [[Buffer.from("OnCombatMessage"), Buffer.from("OnECMJamDefender")], 10n],
+  ]]));
+  assert.equal(told, true);
+  assert.deepEqual([read(targets), read(targets, TARGETERS)], [[9003], [7001]]);
+  // A lock made after it, in the same list, stands.
+  targets.multiEvent([[[Buffer.from("OnTargetClear"), set()], 20n], [[Buffer.from("OnTarget"), Buffer.from("add"), 9004], 30n]]);
+  assert.deepEqual(read(targets), [9004]);
+  // Alone, with nothing to keep.
+  assert.equal(targets.feed(notice("OnTargetClear", [set()])), true);
+  assert.deepEqual(read(targets), []);
+  // A list not known stays unknown.
+  const unknown = createPilotTargets();
+  unknown.feed(notice("OnTargetClear", [set()]));
+  assert.equal(read(unknown), "unknown");
+});
+
 test("a list that is not known is not made known by the server's word, a lock, or a ball going", () => {
   const targets = createPilotTargets();
   targets.feed(notice("OnTarget", ["add", 9001]));
