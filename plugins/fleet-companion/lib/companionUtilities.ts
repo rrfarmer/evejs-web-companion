@@ -11,7 +11,7 @@
 //     A painter only while something is shooting (guns fitted, or combat drones
 //     out) -- the framework's rule.
 //   - Sensor booster, tracking computer: on while a fight is on (an engaged
-//     target or hostiles on grid), off when it ends. A tracking computer only
+//     target or hostiles on grid), off when it ends or a flee starts. A tracking computer only
 //     with turrets fitted. Scripts are left as fitted: a module whose loaded
 //     script is not one the framework understands (`modeKnown`) stays off.
 //   - Omni tracking link: NOT here. The companion already runs it as a drone
@@ -158,6 +158,12 @@ export interface CompanionUtilityInputs {
   readonly targetDistanceM: number | null;
   /** An engaged target, or hostiles on grid. */
   readonly fightOn: boolean;
+  /**
+   * The ship is leaving the fight (a flee under way): everything this rung
+   * switched on stands down, whatever `fightOn` says, and nothing starts.
+   * Absent counts as false.
+   */
+  readonly leaving?: boolean;
   /** Turrets fitted (a weapon with a tracking speed). */
   readonly hasTurrets: boolean;
   /** Guns or launchers fitted, or combat drones out. */
@@ -212,6 +218,7 @@ type UtilityGaveUpEntry = UtilityTrace["gaveUp"][number];
 
 /** Something wants this module ON: a target for a web or painter, a fight for a self-buff. */
 function wantsOn(family: CompanionUtilityFamily, inputs: CompanionUtilityInputs): boolean {
+  if (inputs.leaving === true) return false;
   return isTargeted(family) ? inputs.engagedTargetID !== null : inputs.fightOn;
 }
 
@@ -278,7 +285,7 @@ export function decideCompanionUtilities(
       skip(own.itemID, own.family, "grace-dropped");
     }
   }
-  const attempts = inputs.fightOn ? mem.attempts : {};
+  const attempts = inputs.fightOn && inputs.leaving !== true ? mem.attempts : {};
 
   // The sticky reach verdict for each targeted module on the engaged target.
   const engaged = inputs.engagedTargetID;
@@ -435,6 +442,9 @@ function stopWhy(
   verdicts: ReadonlyMap<number, boolean>,
 ): string | null {
   const name = NAMES[own.family];
+  if (inputs.leaving === true) {
+    return `Leaving the fight: switching the ${name} off.`;
+  }
   if (!isTargeted(own.family)) {
     return inputs.fightOn ? null : `Fight over: switching the ${name} off.`;
   }
@@ -510,9 +520,12 @@ export function companionUtilityInputs(
 /**
  * The ladder's call: one call or none, and the ladder memory either way.
  *
- * ⚠ A FLEEING OR UNDOCKED-ELSEWHERE PILOT IS NOT KEPT BUSY HERE. A flee latch,
- * an abandonment, a dock or a warp ends the record and decides nothing; the flee
- * and the abandonment rank above this rung anyway, this is the belt to that.
+ * ⚠ A FLEEING OR UNDOCKED-ELSEWHERE PILOT IS NOT KEPT BUSY HERE. An abandonment
+ * or a dock ends the record and decides nothing, and a warp keeps only the
+ * self-buffs (`utilitiesAfterWarp`). A flee latch STANDS DOWN what this rung
+ * switched on (`decideUtilityStandDown`) rather than forgetting it: forgotten,
+ * a tracking computer kept cycling through the whole flee on a ship that was
+ * not capacitor stable (seen live 2026-11-29).
  */
 export function decideUtilityRung(
   request: FleetCompanionRequest,
@@ -526,8 +539,11 @@ export function decideUtilityRung(
   readonly memory: CompanionLadderMemory;
   readonly trace: UtilityTrace;
 } {
+  if (memory.flee !== null && memory.abandonment === null) {
+    return decideUtilityStandDown(request, obs, memory, nowMs);
+  }
   const current = memory.utilities ?? FRESH_COMPANION_UTILITIES;
-  if (memory.flee !== null || memory.abandonment !== null || obs.inSpace !== true || obs.docked === true) {
+  if (memory.abandonment !== null || obs.inSpace !== true || obs.docked === true) {
     return {
       call: null,
       why: "",
@@ -539,5 +555,51 @@ export function decideUtilityRung(
     return { call: null, why: "", memory: { ...memory, utilities: utilitiesAfterWarp(current) }, trace: EMPTY_UTILITY_TRACE };
   }
   const step = decideCompanionUtilities(companionUtilityInputs(request, obs, engagedTargetID, nowMs), current);
+  return { call: step.call, why: step.why, memory: { ...memory, utilities: step.memory }, trace: step.trace };
+}
+
+/**
+ * A ship leaving the fight: one stop per tick for every module this rung
+ * switched on, and nothing started. The flee rung calls it on ticks its own leg
+ * spends waiting (drones coming home, a warp to the sun starting, closing on
+ * the station),
+ * because the flee ranks above this rung and the ordinary path never runs while
+ * it flies.
+ *
+ * ⚠ ONLY WHAT THIS RUNG SWITCHED ON, the same ownership as every other stop: a
+ * module the operator lit is not touched. Hardeners are not this rung's at all;
+ * rung 3 keeps them on through a flee on purpose (see the call site).
+ *
+ * A dock ends the record (docking stops every module); a warp issues nothing and
+ * keeps the record as `utilitiesAfterWarp` does, so the stop lands on landing.
+ */
+export function decideUtilityStandDown(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): {
+  readonly call: CompanionUtilityCall | null;
+  readonly why: string;
+  readonly memory: CompanionLadderMemory;
+  readonly trace: UtilityTrace;
+} {
+  const current = memory.utilities ?? FRESH_COMPANION_UTILITIES;
+  if (obs.inSpace !== true || obs.docked === true) {
+    return {
+      call: null,
+      why: "",
+      memory: current === FRESH_COMPANION_UTILITIES ? memory : { ...memory, utilities: FRESH_COMPANION_UTILITIES },
+      trace: EMPTY_UTILITY_TRACE,
+    };
+  }
+  if (obs.inWarp === true) {
+    return { call: null, why: "", memory: { ...memory, utilities: utilitiesAfterWarp(current) }, trace: EMPTY_UTILITY_TRACE };
+  }
+  if (current.owned.length === 0 && current.stopping.length === 0) {
+    return { call: null, why: "", memory, trace: EMPTY_UTILITY_TRACE };
+  }
+  const inputs = { ...companionUtilityInputs(request, obs, null, nowMs), leaving: true };
+  const step = decideCompanionUtilities(inputs, current);
   return { call: step.call, why: step.why, memory: { ...memory, utilities: step.memory }, trace: step.trace };
 }

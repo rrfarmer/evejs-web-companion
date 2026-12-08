@@ -952,7 +952,7 @@ export function decideCombatPosition(
 
 /** A trace with nothing read: the base every path fills what it actually used into. */
 function combatTrace(
-  mode: "follow" | "auto",
+  mode: CombatTrace["mode"],
   outcome: CombatOutcome,
   targetID: number | null,
   fields: Partial<CombatTrace>,

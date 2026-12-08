@@ -53,8 +53,6 @@ export type CoreTabID =
   | "achievements"
   | "skills"
   | "planets"
-  | "industryManager"
-  | "miningOperations"
   | "activity"
   | "fleet"
   | "fleetComposition"
@@ -280,10 +278,6 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "achievements", label: "Achievements", where: "both" },
   { id: "skills", label: "Skills", where: "both" },
   { id: "planets", label: "Planets", where: "both" },
-  // R109 — a GLOBAL window: a blueprint expanded into its whole build tree,
-  // across every signed-in pilot's blueprints. Out of the rail, like the Bot Manager.
-  { id: "industryManager", label: "Industry Manager", where: "both", launchable: false },
-  { id: "miningOperations", label: "Mining Command Center", where: "both", launchable: false },
   { id: "activity", label: "Activity", where: "both" },
   { id: "fleet", label: "Fleet", where: "both" },
   { id: "fleetComposition", label: "Fleet Composition", where: "both", launchable: false },

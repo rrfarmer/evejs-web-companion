@@ -51,3 +51,17 @@ test("a database newer than this build is refused, not downgraded", () => {
   assert.throws(() => migrate(db), { code: "COMPANION_DB_TOO_NEW" });
   db.close();
 });
+
+test("the plan tables the plugins take over stay here for their handover", () => {
+  // The PI Manager's and the Industry Manager's saved plans were kept here before
+  // they were plugins; server.js's handoffs read these tables once, whole.
+  const db = openCompanionDb({ filename: ":memory:" });
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
+    for (const table of ["pi_plans", "pi_expansion_plans", "industry_plans"]) {
+      assert.ok(tables.includes(table), `${table} is still created`);
+    }
+  } finally {
+    db.close();
+  }
+});

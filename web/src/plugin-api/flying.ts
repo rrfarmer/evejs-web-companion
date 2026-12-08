@@ -74,11 +74,11 @@ export { known } from "../bridge/shipStats.ts";
 export { decodeSpaceSnapshot, decodeTargetIDs, isSceneBlind } from "../bridge/space.ts";
 
 // --- Doing things: each takes `flow.flying.bridgeDo` ------------------------
-export { returnDronesToBay, salvageWithDrones } from "../bridge/boundEntityWrites.ts";
+export { reconnectToDrones, returnDronesToBay, salvageWithDrones } from "../bridge/boundEntityWrites.ts";
 export { applyFitting } from "../bridge/fitModule.ts";
 export { acceptFleetInvite, leaveFleet, tagFleetTarget } from "../bridge/fleetWrites.ts";
 export { moveItems, officeAt } from "../bridge/inventoryWrites.ts";
-export { warpToFleetMember } from "../bridge/movementWrites.ts";
+export { warpToFleetMember, warpToItem } from "../bridge/movementWrites.ts";
 export { undock } from "../bridge/placeChanges.ts";
 export { repairItemsAtShop } from "../bridge/repairShop.ts";
 export { lockTarget } from "../bridge/targetWrites.ts";
@@ -88,6 +88,7 @@ export {
   APPROACH_SETTLE_MS,
   AUTOPILOT_WARP_STOPS_SHORT_M,
   MAX_STARGATE_JUMPING_DISTANCE_M,
+  MENU_WARP_RANGE_M,
   STATION_DOCKING_RADIUS_M,
   WARP_EXIT_VARIANCE_M,
   decideCloseIn,

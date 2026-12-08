@@ -116,6 +116,59 @@ test("every connection the web client makes goes to the tree's block: nothing is
   assert.strictEqual(env.EVEJS_XMPP_PORT, "33870");
 });
 
+test("the web client presents the mounted client install's build, and doesn't try to run it", () => {
+  const env = web.containerEnv({ game: 33860, gateway: 33862, gatewayTls: 33863, xmpp: 33870 }, { sdeFolder: "sde-jsonl" });
+  assert.strictEqual(env.EVEJS_CLIENT_ROOT, "/srv/eve-client");
+  assert.strictEqual(env.EVEJS_NATIVE_CLIENT, "off");
+});
+
+// A tree whose server speaks `build`, whose Play.bat names `launcher`, beside installs of `installed`.
+function clientTree(t, { build = 3396210, launcher = null, installed = [] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gridcheck-tree-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tree = path.join(dir, "tree");
+  fs.mkdirSync(path.join(tree, "server", "src", "network"), { recursive: true });
+  if (build) fs.writeFileSync(path.join(tree, "server", "src", "network", "protocolProfile.js"), `const P = { clientVersion: 24.01, clientBuild: ${String(build).replace(/(\d)(?=(\d{3})+$)/g, "$1_")} };\n`);
+  for (const installBuild of installed) {
+    fs.mkdirSync(path.join(dir, "clients", `EVE Online - ${installBuild}`, "tq"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "clients", `EVE Online - ${installBuild}`, "tq", "start.ini"), `[main]\r\nbuild = ${installBuild}\r\n`);
+  }
+  if (launcher) {
+    fs.mkdirSync(path.join(tree, "tools", "ClientSETUP", "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(tree, "tools", "ClientSETUP", "scripts", "EvEJSConfig.bat"), `@echo off\r\nset "EVEJS_CLIENT_PATH=${path.join(dir, "clients", launcher, "tq")}"\r\n`);
+  }
+  return { tree, clients: path.join(dir, "clients") };
+}
+
+test("the client install is the one whose build the tree's server speaks", (t) => {
+  const { tree, clients } = clientTree(t, { installed: [3396210, 3724492] });
+  assert.strictEqual(web.serverClientBuild(tree), 3396210);
+  const fromFolder = web.chooseClient({ treeRoot: tree, client: clients });
+  assert.deepStrictEqual([path.basename(fromFolder.root), fromFolder.build], ["EVE Online - 3396210", 3396210]);
+  const fromInstall = web.chooseClient({ treeRoot: tree, client: path.join(clients, "EVE Online - 3396210") });
+  assert.strictEqual(fromInstall.build, 3396210);
+  const fromTq = web.chooseClient({ treeRoot: tree, client: path.join(clients, "EVE Online - 3396210", "tq") });
+  assert.strictEqual(fromTq.root, path.join(clients, "EVE Online - 3396210"));
+});
+
+test("without --client, the install the tree's Play.bat names is used", (t) => {
+  const { tree, clients } = clientTree(t, { installed: [3396210], launcher: "EVE Online - 3396210" });
+  const chosen = web.chooseClient({ treeRoot: tree });
+  assert.strictEqual(chosen.root, path.join(clients, "EVE Online - 3396210"));
+  assert.match(chosen.source, /EvEJSConfig\.bat$/);
+});
+
+test("an install of another build, or none at all, is refused by name", (t) => {
+  const { tree, clients } = clientTree(t, { installed: [3724492], launcher: "EVE Online - 3724492" });
+  assert.throws(() => web.chooseClient({ treeRoot: tree }), /build 3396210.*holds build 3724492/);
+  assert.throws(() => web.chooseClient({ treeRoot: tree, client: path.join(clients, "EVE Online - 3724492") }), /holds build 3724492.*--client/);
+  assert.throws(() => web.chooseClient({ treeRoot: tree, client: path.join(tree, "server") }), /holds no install/);
+  const bare = clientTree(t);
+  assert.throws(() => web.chooseClient({ treeRoot: bare.tree }), /none is named.*--client/);
+  const unknown = clientTree(t, { build: null, installed: [3396210] });
+  assert.throws(() => web.chooseClient({ treeRoot: unknown.tree, client: unknown.clients }), /can't tell which client build/);
+});
+
 test("a checkout that reads a connection variable this plugin doesn't set is found", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "companion-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -177,6 +230,21 @@ test("a step's mistakes are found when it is read", () => {
   assert.match(problems("shipHealth", { shipHealth: { armour: 0.4 } }), /armour: unknown key/);
   assert.match(problems("shipHealth", { shipHealth: { armor: 40 } }), /armor: a fraction/);
   assert.match(problems("shipHealth", { shipHealth: { hull: 0 } }), /does not destroy/);
+  const fit = { name: "Hauler", ship: "Bestower", items: [["Expanded Cargohold I", 11], ["10MN Afterburner I", 19, 1]] };
+  assert.strictEqual(problems("corpFitting", { corpFitting: fit }), "");
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, hull: "x" } }), /hull: unknown key/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [] } }), /corpFitting.items/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, items: [["Expanded Cargohold I", 0]] } }), /items\[0\]/);
+  assert.match(problems("corpFitting", { corpFitting: { ...fit, ship: "" } }), /hull's type name/);
+  assert.strictEqual(problems("corpFitting", { corpFitting: { ...fit, ship: 1944 } }), "");
+  assert.strictEqual(problems("corpOffice", { corpOffice: { isk: 100000000 } }), "");
+  assert.strictEqual(problems("corpOffice", { corpOffice: {} }), "");
+  assert.match(problems("corpOffice", { corpOffice: { isk: -1 } }), /positive whole number/);
+  assert.match(problems("corpOffice", { corpOffice: { price: 1 } }), /price: unknown key/);
+  assert.strictEqual(problems("corpStock", { corpStock: { division: 1, items: [[1944, 1], ["Expanded Cargohold I", 5]] } }), "");
+  assert.match(problems("corpStock", { corpStock: { division: 8, items: [[1944]] } }), /division from 1 to 7/);
+  assert.match(problems("corpStock", { corpStock: { division: 1, items: [] } }), /corpStock.items/);
+  assert.match(problems("corpStock", { corpStock: { division: 1, items: [["Bestower", 0]] } }), /items\[0\]/);
 });
 
 test("goods the colony refuses are a refusal, and a pin must be one it knows", () => {

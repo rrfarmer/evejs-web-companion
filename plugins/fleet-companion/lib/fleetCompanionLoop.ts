@@ -36,7 +36,7 @@ import { REPAIR_CAP_FLOOR } from "../../../web/src/plugin-api/flying.ts";
 // it is a `MacroDecider` over the DSL's own step/memory types, and reaching for
 // it would couple this file to the editor it exists not to be part of. These
 // three names live in `autopilotLoop.ts`, which the DSL does not own.
-import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
+import { APPROACH_SETTLE_MS, AUTOPILOT_WARP_STOPS_SHORT_M, decideCloseIn, measureSpace, MAX_STARGATE_JUMPING_DISTANCE_M, MENU_WARP_RANGE_M, STATION_DOCKING_RADIUS_M, WARP_EXIT_VARIANCE_M, type SpaceMeasurement } from "../../../web/src/plugin-api/flying.ts";
 // The kill-order authority (rung 7, "obeying the fleet"). Imported rather than
 // re-derived for the same reason the get-safe helpers above are: one answer to
 // "where does this tag rank", shared with the combat priority list.
@@ -64,9 +64,13 @@ import { decidePropulsionModule, type PropulsionInputs, type PropulsionModule } 
 import type { SpaceEntity, SpaceSnapshot } from "../../../web/src/plugin-api/blocks.ts";
 import { createCompanionRecorder } from "./companionLog.ts";
 import {
+  bigDroneRule,
+  isBattleshipOrLargerGroup,
   sizedLaunch,
   sizeSwitchVerdict,
+  stacksAllowedBy,
   type BayStack,
+  type BigDroneRule,
   type DroneFacts,
   type ShipLimits,
   type TargetFacts,
@@ -78,13 +82,17 @@ export type CompanionHitPoints = RatHitPoints;
 // this ladder keeps only the call sites, the memory and the wrapper.
 import type { RatCombatFacts, RatHitPoints } from "../../../web/src/plugin-api/flying.ts";
 import {
+  keepUpWithCommander,
+  type KeepUp,
   MWD_STAYS_OFF_WHY,
   orbitingAgainstMissiles,
+  PROPS_IN_WARP_WHY,
   propsBecause,
   propsLightWhy,
   propsOnThisGrid,
   propsStopWhy,
   propsWanted,
+  travelCapAllows,
 } from "./companionPropulsion.ts";
 import type { CompanionTrace, DroneRowTrace, DronesTrace, HealthCode, HealthTrace, PropsTrace, PropsWithheld } from "./companionTrace.ts";
 import {
@@ -105,6 +113,7 @@ import {
 // file; this ladder keeps the call site.
 import {
   decideUtilityRung,
+  decideUtilityStandDown,
   FRESH_COMPANION_UTILITIES,
   utilitiesAfterWarp,
   type CompanionUtilityMemory,
@@ -747,6 +756,13 @@ export interface CompanionFlee {
    */
   readonly recoverBest?: number;
   readonly recoverBestAtMs?: number;
+  /**
+   * Set once this flee's first warp, dock or approach has gone out ahead of the
+   * tank-up rung. From then on tank-up ranks above the flee again, so a warp
+   * that did not take (a scram) is re-sent between hardeners rather than
+   * instead of them. See `fleeFirstCall`.
+   */
+  readonly leaveCalled?: true;
 
   // ── the `SafetyRun` contract ────────────────────────────────────────
   readonly safeSpotWarpIssued: boolean;
@@ -969,6 +985,14 @@ export interface FleetCompanionObservation extends ScriptObservation {
    */
   readonly myDroneIDs?: readonly number[];
   /**
+   * Drones on this grid that are this pilot's own (owner is its character) and
+   * that no ship controls: the ones it left in space when it warped off, which
+   * the server let go of (controller cleared, owner kept, as retail does) and
+   * which it can take back with a reconnect. Absent or empty means none in view.
+   * Free -- folded from the same snapshot as `myDroneIDs`.
+   */
+  readonly lostDroneIDs?: readonly number[];
+  /**
    * The ship is in space and the scene read came back with no ship in it (or the
    * BFF said `stateValid: false`): a dead ballpark, not a quiet grid.
    *
@@ -1152,8 +1176,14 @@ export type FleetCompanionAction =
    * (`kind: "sun"`) reached by the ordinary warp call — so there is no separate
    * action for it, and the `warpToBookmark` kind that used to serve that case is
    * gone. See `sunOnGrid`.
+   *
+   * `range` is where the warp STOPS, in metres, and picks the call. With one,
+   * it is the menu's `CmdWarpToStuff("item", id)` at that range, the call a
+   * pilot's own Dock makes. Without, it is the client's autopilot's
+   * `CmdWarpToStuffAutopilot`, which this server stops
+   * `AUTOPILOT_WARP_STOPS_SHORT_M` short.
    */
-  | { readonly kind: "warp"; readonly targetID: number }
+  | { readonly kind: "warp"; readonly targetID: number; readonly range?: number }
   /**
    * Obeying the fleet (rung e2): warp to a FLEET MEMBER, named by character id
    * rather than by anything on this grid.
@@ -1280,6 +1310,14 @@ export type FleetCompanionAction =
    */
   | { readonly kind: "broadcastFleetTarget"; readonly targetID: number }
   /**
+   * Ask the fleet on this grid for reps on this pilot's own ship: the retail
+   * client's "Need armor" / "Need shield" broadcast (`BroadcastToBubble`,
+   * bridge/fleetWrites.ts), its item the ship itself. Any fleet-mate with a
+   * remote repairer of that layer answers it (`decideHealOrder`). A `false` back
+   * is the 2-second broadcast wait, and the next ask comes round anyway.
+   */
+  | { readonly kind: "broadcastNeedReps"; readonly layer: "armor" | "shield"; readonly shipID: number }
+  /**
    * Rung 6: put drones out. `droneItemIDs` are BAY STACK ids, not drone entity
    * ids - a stack and a drone in space live in different id spaces, and the
    * launch route takes the former.
@@ -1304,6 +1342,12 @@ export type FleetCompanionAction =
    * caller must not read "still on grid" as "the recall was refused".
    */
   | { readonly kind: "recallDrones"; readonly droneIDs: readonly number[] }
+  /**
+   * Rung 6: take control again of this pilot's own drones that nobody controls
+   * (`entity.CmdReconnectToDrones`, the ship menu's "Reconnect to Lost Drones").
+   * ENTITY ids, from `lostDroneIDs`. See `decideLostDroneRecovery`.
+   */
+  | { readonly kind: "reconnectDrones"; readonly droneIDs: readonly number[] }
   /**
    * Rung 6: point drones at a ship. ENTITY ids, like `recallDrones`.
    *
@@ -1568,9 +1612,12 @@ const DOCKABLE_KINDS: ReadonlySet<string> = new Set(["station", "structure"]);
  * The window's readout shows them, so one kept is not a mode nobody can see, and the commander
  * can say otherwise as ever. The caller only hands back what is recent (keptStandingOrders).
  */
+/** How a companion flies while it fights: see `CompanionLadderMemory.flightMode`. */
+export type CompanionFlightMode = "follow" | "auto" | "sentry";
+
 export interface CompanionStandingOrders {
   readonly targetMode: "called" | "all";
-  readonly flightMode: "follow" | "auto";
+  readonly flightMode: CompanionFlightMode | null;
   readonly followRangeM: number;
   readonly propsHeld: boolean | null;
 }
@@ -1727,6 +1774,11 @@ export interface CompanionLadderMemory {
    */
   readonly lastHealTargetID: number | null;
   readonly lastHealModuleIDs: readonly number[];
+  /**
+   * When this pilot last asked the fleet for reps on its own ship (a HealArmor
+   * or HealShield broadcast), or null when it has not. See `decideAskForReps`.
+   */
+  readonly repsAskedAtMs: number | null;
   /**
    * The solar system rung 7 last issued a `travelTo` route to, so a standing
    * `TravelTo` broadcast does not restart the shared autopilot every tick.
@@ -1899,6 +1951,12 @@ export interface CompanionLadderMemory {
    * straight back onto it.
    */
   readonly droneSizeRecalledIDs: readonly number[];
+  /**
+   * Lost drones being brought home: reconnected (or asked to be) and then
+   * recalled. See `decideLostDroneRecovery`. Optional so a memory built before
+   * this existed reads as "nothing under way".
+   */
+  readonly droneRecovery?: LostDroneRecovery | null;
   /**
    * The drone assist modules this rung has switched on (or tried to) for the
    * fight now on. Tried ONCE each: a module the server will not run is not
@@ -2169,6 +2227,17 @@ export interface CompanionLadderMemory {
    */
   readonly rejoin: CompanionRejoin | null;
   /**
+   * Where the fight was when this pilot left it for repairs: the fleet-mates on
+   * its grid at that moment, in roster order (`fightMatesHere`). The rejoin warp
+   * (`decideRejoinCommander`) goes to the first of them still out there before
+   * it goes to the commander, because the commander need not be at the fight.
+   * Null when no flee or ordered repair took this pilot away from fleet-mates.
+   *
+   * Dropped on landing beside one of them, on being back with the commander, and
+   * one by one as the server says a mate is not there to warp to.
+   */
+  readonly fightMates: readonly number[] | null;
+  /**
    * The solar system a `destination` order is taking this pilot to, or null.
    *
    * ⚠ A LATCH, AND A LONGER-LIVED ONE THAN `areaJob`. A multi-jump trip outlasts
@@ -2245,6 +2314,18 @@ export interface CompanionLadderMemory {
    */
   readonly propsStoppingID: number | null;
   /**
+   * This hull's top speed with NO prop mod running, as last seen, so the keep-up
+   * test can tell a commander who is simply faster than this ship.
+   *
+   * ⚠ REMEMBERED, BECAUSE IT CANNOT BE READ WHILE THE BURNER IS LIT. The server
+   * raises the ball's `maxVelocity` while a prop mod cycles (`SetMaxSpeed`,
+   * ballpark.js), so the snapshot shows the boosted figure exactly when the
+   * question is asked. Recorded only on a tick with no prop mod cycling and no
+   * deactivate outstanding, and keyed by the ship, so a new hull starts unknown.
+   * Optional: absent is null.
+   */
+  readonly propsBaseSpeed?: { readonly shipID: number; readonly mps: number } | null;
+  /**
    * `targets called|all`: whether this pilot shoots only what the fleet calls,
    * or picks its own targets off the grid by the kill order when nobody is
    * calling one.
@@ -2272,8 +2353,18 @@ export interface CompanionLadderMemory {
    *
    * ⚠ IT LATCHES LIKE `targetMode`, AND A `stop` DOES NOT CLEAR IT, for the same
    * reason: a mode is not an order. See `withStandingChatOrders`.
+   *
+   * ⚠ `null` IS "NOBODY HAS SAID". The mode then follows the ship: "sentry" with
+   * sentry drones aboard or out, "follow" otherwise (`flightModeOf`). Read the
+   * mode through that, never off this field, wherever sentries matter.
    */
-  readonly flightMode: "follow" | "auto";
+  readonly flightMode: CompanionFlightMode | null;
+  /**
+   * `flight sentry`'s one stop per fight: true once the ship has been told to
+   * stop, false again when the fight is over and the drones are home. See
+   * `decideSentryHold`.
+   */
+  readonly sentryHoldStopped: boolean;
   /**
    * Rung 8's record of the fight: its standing order, the closing budget and
    * leash on the engaged target, and whether formation is owed. See
@@ -2436,6 +2527,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     lastLockIssuedFor: null,
     lastHealTargetID: null,
     lastHealModuleIDs: [],
+    repsAskedAtMs: null,
     lastFireTargetID: null,
     lastFireModuleIDs: [],
     gunAimedAt: {},
@@ -2457,6 +2549,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     droneRotationRole: null,
     droneSizeSwitchAtMs: null,
     droneSizeRecalledIDs: [],
+    droneRecovery: null,
     droneAssistLit: [],
     jobOverRecall: null,
     droneLaunch: null,
@@ -2495,6 +2588,7 @@ export function freshLadderMemory(): CompanionLadderMemory {
     followRangeIssuedM: null,
     followOrder: null,
     rejoin: null,
+    fightMates: null,
     destinationSystemID: null,
     destinationRoutedFor: null,
     stopHeardAtMs: null,
@@ -2504,9 +2598,12 @@ export function freshLadderMemory(): CompanionLadderMemory {
     // a standing order never to use its prop mod.
     propsHeld: null,
     propsStoppingID: null,
+    propsBaseSpeed: null,
     targetMode: "called",
-    // ⚠ "follow", NOT "auto": the commander leads until somebody says otherwise.
-    flightMode: "follow",
+    // ⚠ NOT "auto": the commander leads until somebody says otherwise. `null`
+    // lets the ship's drone bay pick between "follow" and "sentry".
+    flightMode: null,
+    sentryHoldStopped: false,
     combatPosition: FRESH_COMBAT_POSITION,
     weaponReach: null,
     reloadAttempts: {},
@@ -2830,6 +2927,14 @@ function noteTrace<K extends keyof CompanionTrace>(slot: K, fragment: TraceSlots
   }
 }
 
+/** Adds a held combat launch to the tick's `drones` slot, keeping what the rotation wrote there. */
+function noteDroneLaunchHeld(held: NonNullable<DronesTrace["launchHeld"]>): void {
+  if (collecting !== null) {
+    const current = collecting.slots.drones ?? { rotation: "none", rows: [], launching: [] };
+    collecting.slots.drones = { ...current, launchHeld: held };
+  }
+}
+
 /**
  * The `health` slot, FIRST WRITER WINS. Two rungs write it on one tick only when
  * the flee gives up its safe-spot hold and the rejoin beneath it then warps, and
@@ -2846,6 +2951,29 @@ function noteSay(line: string): void {
   if (collecting !== null && line !== "") {
     collecting.say.push(line);
   }
+}
+
+/**
+ * Everything the trace holds right now, and a function that puts it back. For a
+ * rung run ahead of its place and then dropped (`fleeFirstCall`), so the
+ * sentences it noted are not said twice when it runs again in its place.
+ */
+function traceSavepoint(): () => void {
+  const held = collecting;
+  if (held === null) {
+    return () => {};
+  }
+  const slots = { ...held.slots };
+  const notice = held.notice;
+  const said = held.say.length;
+  return () => {
+    for (const key of Object.keys(held.slots) as (keyof TraceSlots)[]) {
+      delete held.slots[key];
+    }
+    Object.assign(held.slots, slots);
+    held.notice = notice;
+    held.say.length = said;
+  };
 }
 
 function noteNotice(sentence: string): void {
@@ -3035,6 +3163,14 @@ function decideCompanionStep(
       next.lockPending !== null || next.preLocked.length > 0) {
       next = { ...next, lockGaveUpOn: [], lockRefusedFor: null, lockRefusals: 0, lockPending: null, preLocked: [] };
     }
+    // ⚠ AND THE ONE THING A WARP STILL ISSUES: a prop mod stood down.
+    // `inWarp` is the WARP mode, which the server sets from the start of the
+    // align, so without this a burner lit before a fleet warp ran through the
+    // whole align and warp (seen live 2026-11-29). See `propsStandDownInWarp`.
+    const warpStandDown = propsStandDownInWarp(request, obs, next);
+    if (warpStandDown !== null) {
+      return warpStandDown;
+    }
     return waiting(
       "In warp",
       "The fleet is warping this ship. Nothing is decided until it lands.",
@@ -3067,6 +3203,17 @@ function decideCompanionStep(
   // sits BELOW the warp yield above: a mid-warp tick decides nothing, and that
   // includes hearing orders, which is unchanged from how an area job behaves.
   memory = withStandingChatOrders(obs, withAreaJobCleared(obs, withAreaJob(obs, memory)));
+
+  // ⚠ THE TANK IS READ EVERY TICK, NOT ONLY ON THE TICKS RUNG 5 IS REACHED.
+  // Tank-up and the prop and tackle rungs above it issue on most ticks of a
+  // fight, and the rate the flee starts on (`fleeCalledFor`) needs readings
+  // from those ticks too. Taking it twice in one tick is a no-op.
+  memory = withTankSample(request, obs, memory, nowMs);
+  // Every tick, whichever rung decides: a fight over means the next one gets
+  // its own `flight sentry` stop.
+  if (memory.sentryHoldStopped && !holdingInSentryMode(obs, memory)) {
+    memory = { ...memory, sentryHoldStopped: false };
+  }
 
   const supervisors = supervisorsInFleet(obs);
   if (supervisors === null) {
@@ -3106,6 +3253,7 @@ function decideCompanionStep(
     gateCall: memory.gateCall ?? null,
     lastHealTargetID: memory.lastHealTargetID,
     lastHealModuleIDs: memory.lastHealModuleIDs,
+    repsAskedAtMs: memory.repsAskedAtMs,
     lastRoutedSystemID: memory.lastRoutedSystemID,
     lastTagIssuedFor: memory.lastTagIssuedFor,
     lastTagAttempts: memory.lastTagAttempts,
@@ -3141,6 +3289,7 @@ function decideCompanionStep(
     droneRotationRole: memory.droneRotationRole ?? null,
     droneSizeSwitchAtMs: memory.droneSizeSwitchAtMs,
     droneSizeRecalledIDs: memory.droneSizeRecalledIDs,
+    droneRecovery: memory.droneRecovery ?? null,
     droneAssistLit: memory.droneAssistLit,
     jobOverRecall: memory.jobOverRecall,
     droneLaunch: memory.droneLaunch,
@@ -3167,14 +3316,19 @@ function decideCompanionStep(
     // Carried, and dropped the moment the commander is on this grid: the rejoin
     // has done its job, so its spent tries must not count against the next one.
     rejoin: memory.rejoin === null || COMBAT_POSITION_LADDER.commanderShip(obs) === null ? memory.rejoin : null,
+    // And the fight left behind, once the pilot is back with the commander --
+    // but not while the flee is still taking it away from that same grid.
+    fightMates: memory.flee === null && COMBAT_POSITION_LADDER.commanderShip(obs) !== null ? null : memory.fightMates,
     destinationSystemID: memory.destinationSystemID,
     destinationRoutedFor: memory.destinationRoutedFor,
     stopHeardAtMs: memory.stopHeardAtMs,
     stopShipIssued: memory.stopShipIssued,
     propsHeld: memory.propsHeld,
     propsStoppingID: memory.propsStoppingID,
+    propsBaseSpeed: memory.propsBaseSpeed ?? null,
     targetMode: memory.targetMode,
     flightMode: memory.flightMode,
+    sentryHoldStopped: memory.sentryHoldStopped,
     // The positioning record is carried like the follow latch beside it: a human
     // arriving moves nothing, so whatever orbit was standing is still standing.
     combatPosition: memory.combatPosition,
@@ -3193,6 +3347,13 @@ function decideCompanionStep(
     rearm: memory.rearm,
   };
 
+  // Rung 5 ahead of rung 3, once per flee: the call that gets a hurt ship out.
+  // See `fleeFirstCall`.
+  const fleeCall = fleeFirstCall(request, obs, supervised, nowMs);
+  if (fleeCall !== null) {
+    return fleeCall;
+  }
+
   // Rung 3: tank up. Threaded even when it has nothing to do this tick —
   // `tankedUp.memory` may have forgotten a finished stand-down record on a
   // tick that issued no action, and dropping it here would lose that the same
@@ -3200,6 +3361,17 @@ function decideCompanionStep(
   const tankedUp = decideTankUp(request, obs, supervised);
   if (tankedUp.decision !== null) {
     return tankedUp.decision;
+  }
+
+  // Remote reps, beside the ship's own tank: stop the ones no longer doing any
+  // good, then ask for reps on this ship while it is hurt. Neither moves it.
+  const repStop = decideRemoteRepStop(request, obs, tankedUp.memory);
+  if (repStop !== null) {
+    return repStop;
+  }
+  const askReps = decideAskForReps(request, obs, tankedUp.memory, nowMs);
+  if (askReps !== null) {
+    return askReps;
   }
 
   // Rung 3b: the prop mod. Directly under tank-up because it is the same KIND of
@@ -3247,7 +3419,7 @@ function decideCompanionStep(
   // and re-latch the same doomed flee for ever.
   const fleeing = decideFlee(request, obs, tagging.memory, nowMs);
   if (fleeing.decision !== null) {
-    return fleeing.decision;
+    return fleeStandDown(request, obs, fleeing.decision, nowMs) ?? fleeing.decision;
   }
 
   // Rung 5b: get out of the station.
@@ -3306,7 +3478,16 @@ function decideCompanionStep(
   // waits for the fleet to go quiet is not a stop. It stays below the flee and
   // the tank for the same reason the trip below it does: a pilot that is dying
   // leaves first and stops afterwards.
-  const stopping = decideStopShip(drones.memory);
+  // `flight sentry`: as soon as the fight is on, ahead of its own lock and
+  // fire, so a formation order still standing server-side does not carry the
+  // ship off meanwhile. The orders that leave the grid sit
+  // beneath and call every drone home first; one stop costs them a tick.
+  const sentryHold = decideSentryHold(obs, drones.memory);
+  if (sentryHold.decision !== null) {
+    return sentryHold.decision;
+  }
+
+  const stopping = decideStopShip(sentryHold.memory);
   if (stopping !== null) {
     return stopping;
   }
@@ -3315,7 +3496,7 @@ function decideCompanionStep(
   // that outranks the fleet's own calls. See `decideDestinationTrip`'s header
   // for the operator's sentence this implements and for the exact reading of it.
   // Threaded like rung 3 because arriving issues nothing.
-  const travelling = decideDestinationTrip(obs, drones.memory);
+  const travelling = decideDestinationTrip(obs, sentryHold.memory);
   if (travelling.decision !== null) {
     return travelling.decision;
   }
@@ -3421,6 +3602,10 @@ function decideCompanionStep(
   }
   obeying = positioned.decision ?? obeying;
 
+  // Salvage, loot and formation are self-moves: in `flight sentry` none may
+  // carry the ship off while the fight is on (`decideSentryHold`).
+  const sentryHolding = holdingInSentryMode(obs, lowerMemory);
+
   // Rung 8a: the combat utility modules (companionUtilities.ts). Webs and
   // painters on the engaged target, the self-buffs while a fight is on, each off
   // again when its job ends -- one call, no movement, so below the positioning
@@ -3469,12 +3654,12 @@ function decideCompanionStep(
   }
 
   const salvaging = decideSalvaging(request, obs, lowerMemory, nowMs);
-  if (salvaging !== null && !(obeying?.holdsNavigation === true && changesShipMovement(salvaging.action))) {
+  if (salvaging !== null && !((obeying?.holdsNavigation === true || sentryHolding) && changesShipMovement(salvaging.action))) {
     return salvaging;
   }
 
   const looting = decideLooting(obs, lowerMemory, nowMs);
-  if (looting !== null && !(obeying?.holdsNavigation === true && changesShipMovement(looting.action))) {
+  if (looting !== null && !((obeying?.holdsNavigation === true || sentryHolding) && changesShipMovement(looting.action))) {
     return looting;
   }
 
@@ -3488,7 +3673,10 @@ function decideCompanionStep(
   // even the standing-order readout -- see `decideFollow`'s header for why a
   // rung that moves the ship for ever belongs at the very bottom, and for what
   // being beneath the readout costs.
-  const following = decideFollow(obs, lowerMemory);
+  // `flight sentry` holds the formation off while the fight is on. Not the
+  // rejoin below: a commander on another grid is a warp, which calls the
+  // drones home first, and a pilot held here would never reach the fleet.
+  const following = sentryHolding ? null : decideFollow(obs, lowerMemory);
   if (following !== null) {
     return following;
   }
@@ -3503,6 +3691,13 @@ function decideCompanionStep(
   const rejoinIsReadout = rejoining !== null && rejoining.action.kind === "wait" && rejoining.phase === "Standing by";
   if (rejoining !== null && !rejoinIsReadout) {
     return rejoining;
+  }
+  if (sentryHolding) {
+    return waiting(
+      "Holding position",
+      "Sentry mode: this ship stays where it is until the fight is over and its drones are back aboard.",
+      rejoining?.memory ?? lowerMemory,
+    );
   }
   // ⚠ THE DRY-GUNS READOUT COMES LAST, BENEATH EVEN THE FOLLOW, THOUGH ITS RUNG
   // SITS HIGH. It is a sentence and never a call, so anything above it here
@@ -4013,8 +4208,17 @@ function runToSafety(
     measurement,
   );
   if (target !== null) {
-    // The companion's warp is the client's autopilot's own call, and the floor is that call's.
-    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, AUTOPILOT_WARP_STOPS_SHORT_M, mem.closingOnAtMs, nowMs);
+    // ⚠ THIS WARP IS A DOCK'S, SO IT IS THE MENU'S AT NOUGHT, NOT THE AUTOPILOT'S.
+    // A retail pilot's Dock from warp range is `NavigateSystemTo`, which warps
+    // with `WarpToItem(warpRange=const.minWarpEndDistance)`, nought
+    // (autopilot.py `__NavigateSystemTo`), and this server lands a station warp
+    // at the station's radius plus that range plus twice the ship's: inside the
+    // 2,500 m docking radius. The autopilot's own call, which the companion's
+    // travel and `WarpTo` orders keep, stops ten kilometres short. A fleeing
+    // ship took that and then flew the last 10 km in under fire, about 37 s
+    // with its armour going (seen twice on 2026-11-29). The floor is the menu
+    // warp's too, as it is for a pilot's own Dock (autopilotLoop.ts).
+    const step = decideCloseIn(target.itemID, STATION_DOCKING_RADIUS_M, measurement, mem.closingOn, MENU_WARP_RANGE_M, mem.closingOnAtMs, nowMs);
     if (step === null || step.kind === "arrive") {
       return {
         action: { kind: "dock", stationID: target.itemID },
@@ -4035,7 +4239,7 @@ function runToSafety(
       };
     }
     return {
-      action: { kind: "warp", targetID: target.itemID },
+      action: { kind: "warp", targetID: target.itemID, range: MENU_WARP_RANGE_M },
       phase: leg.phase,
       why: "Warping to the nearest station.",
       memory: mem,
@@ -5320,13 +5524,21 @@ function decideHealOrder(
   // a third party's. See `FLEET_BROADCAST_CLASSIFICATION` in
   // fleetBroadcasts.ts.
   const targetID = obs.fleetBroadcast?.itemID ?? null;
-  if (targetID === null || entityOnGrid(targetID, entities) === null) {
+  const target = targetID === null ? null : entityOnGrid(targetID, entities);
+  if (targetID === null || target === null) {
     // Off this grid — not an order for this pilot right now. A logi two
     // systems away is not being asked to do anything.
     return null;
   }
+  // This pilot's own call for reps comes back to it in the same slot: a ship
+  // cannot remote-repair itself.
+  if (target.isSelf === true) return null;
+  // ⚠ STARTED ONLY WHERE IT HELPS, stopped by `decideRemoteRepStop`: a layer
+  // already whole is not repaired, and below the capacitor floor this pilot's
+  // own tank keeps what is left.
+  if (!remoteRepCapAllowsStart(request, obs)) return null;
   const activeModuleIDs = obs.snapshot?.ship?.activeModuleIDs ?? null;
-  const candidates = healModuleCandidates(name, request);
+  const candidates = healModuleCandidates(name, request).filter((id) => remoteRepHelps(request, id, target));
   if (candidates.length === 0) return null;
   const current = memory.healOrder?.targetID === targetID && memory.healOrder.name === name
     ? memory.healOrder
@@ -5394,6 +5606,179 @@ function decideHealOrder(
     },
     followingOrderFrom: "broadcast",
     lastOrderHeard: healOrderHeard(name),
+  };
+}
+
+// ─── Remote reps: asking for them, and knowing when to stop ─────────────────
+//
+// A pair of companions buddy-tanking (each with a remote repairer for the
+// other) needs both halves: the hurt one asks, the other answers, and the
+// answer stops once it is no longer needed. Nobody flies to anybody: the rep
+// range is the commander's to keep (formation, or both ships held still in
+// `flight sentry`), and a target out of reach is refused by the server and
+// given up on like any refused repair.
+
+/** A remote repairer stops once its target's layer is at or above this. */
+export const REMOTE_REP_WHOLE_AT = 0.99;
+/** ...and starts only while the layer is below this, so a stop is not undone a tick later. */
+export const REMOTE_REP_START_BELOW = 0.95;
+/**
+ * Remote reps stop below this share of capacitor, or the pilot's own floor if
+ * that is higher: the rest is kept for this ship's own repairer, which runs
+ * down to `capacitorFloor` itself.
+ */
+export const REMOTE_REP_CAP_FLOOR = 0.35;
+/** How far above that floor the capacitor must come back before remote reps start again. */
+export const REMOTE_REP_CAP_RESUME_GAP = 0.1;
+/** How often a pilot still hurt asks again: inside the 30 s a heard broadcast lasts. */
+export const REPS_ASK_AGAIN_MS = 20_000;
+
+function remoteRepCapFloor(request: FleetCompanionRequest): number {
+  return Math.max(REMOTE_REP_CAP_FLOOR, request.capacitorFloor);
+}
+
+/** Unread capacitor fails open, as the pilot's own repairer does (`decideLayerRepairer`). */
+function remoteRepCapAllowsStart(request: FleetCompanionRequest, obs: FleetCompanionObservation): boolean {
+  const cap = obs.capacitorRatio ?? null;
+  return cap === null || cap >= remoteRepCapFloor(request) + REMOTE_REP_CAP_RESUME_GAP;
+}
+
+/** Which layer a fitted remote repairer works on, or null when it is not one. */
+function remoteRepLayerOf(
+  request: FleetCompanionRequest,
+  moduleID: number,
+): "shield" | "armor" | "capacitor" | null {
+  if (request.remoteShieldModuleIDs.includes(moduleID)) return "shield";
+  if (request.remoteArmorModuleIDs.includes(moduleID)) return "armor";
+  if (request.remoteCapacitorModuleIDs.includes(moduleID)) return "capacitor";
+  return null;
+}
+
+/** The recipient's reading of the layer this module repairs; null when there is none to read. */
+function remoteRepLayerRatio(request: FleetCompanionRequest, moduleID: number, target: SpaceEntity): number | null {
+  switch (remoteRepLayerOf(request, moduleID)) {
+    case "shield":
+      return target.shieldRatio ?? null;
+    case "armor":
+      return target.armorRatio ?? null;
+    default:
+      return null;
+  }
+}
+
+/** Whether starting this module on `target` would repair anything. An unread layer counts as hurt. */
+function remoteRepHelps(request: FleetCompanionRequest, moduleID: number, target: SpaceEntity): boolean {
+  const ratio = remoteRepLayerRatio(request, moduleID, target);
+  return ratio === null || ratio < REMOTE_REP_START_BELOW;
+}
+
+/**
+ * Switch off a remote repairer this pilot aimed, once it is no longer doing any
+ * good: the recipient whole again, gone from this grid, or this pilot's own
+ * capacitor down to the remote-rep floor. One module a tick; null when nothing
+ * needs stopping.
+ *
+ * ⚠ ONLY MODULES THIS LADDER AIMED (`lastHealModuleIDs`), because nothing in a
+ * snapshot says at whom a remote repairer is cycling (`isHealModuleAlreadyRunning`).
+ * And regardless of the broadcast: the call that started it may have lapsed or
+ * been replaced, and the module cycles on all the same.
+ */
+function decideRemoteRepStop(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): CompanionDecision | null {
+  const active = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const targetID = memory.lastHealTargetID;
+  const snapshot = obs.snapshot ?? null;
+  if (active === null || targetID === null || snapshot === null) return null;
+  const target = entityOnGrid(targetID, snapshot.entities);
+  const cap = obs.capacitorRatio ?? null;
+  // A heal call now naming ANOTHER ship on this grid redirects the module
+  // (`decideHealOrder` re-issues it there); stopping it first would only cost
+  // the new recipient a tick. The capacitor floor still applies.
+  const call = asHealBroadcastName(obs.fleetBroadcast?.name);
+  const callTargetID = obs.fleetBroadcast?.itemID ?? null;
+  const callTarget = call === null || callTargetID === null || callTargetID === targetID
+    ? null
+    : entityOnGrid(callTargetID, snapshot.entities);
+  const redirects = (moduleID: number): boolean =>
+    call !== null && callTarget !== null && callTarget.isSelf !== true &&
+    healModuleCandidates(call, request).includes(moduleID) && remoteRepHelps(request, moduleID, callTarget);
+  for (const moduleID of memory.lastHealModuleIDs) {
+    if (!active.includes(moduleID)) continue;
+    let why: string | null = null;
+    if (cap !== null && cap < remoteRepCapFloor(request)) {
+      why = "Capacitor is low. Switching the remote repairer off to keep the rest for this ship's own tank.";
+    } else if (redirects(moduleID)) {
+      continue;
+    } else if (target === null) {
+      why = "The ship it was repairing is no longer on this grid. Switching the remote repairer off.";
+    } else {
+      const ratio = remoteRepLayerRatio(request, moduleID, target);
+      if (ratio !== null && ratio >= REMOTE_REP_WHOLE_AT) {
+        why = "The ship it was repairing is whole again. Switching the remote repairer off.";
+      }
+    }
+    if (why === null) continue;
+    return {
+      action: { kind: "deactivate", moduleID },
+      phase: "Remote repairs",
+      why,
+      memory: { ...memory, lastHealModuleIDs: memory.lastHealModuleIDs.filter((id) => id !== moduleID) },
+    };
+  }
+  return null;
+}
+
+/**
+ * The layer this pilot asks reps for: the one its own repairers work on, or
+ * the fit's vote (`tankLayer`) when it has repairers of both kinds or none.
+ */
+function ownRepLayer(request: FleetCompanionRequest): CompanionTankLayer | null {
+  const armour = request.armorRepairerModuleIDs.length > 0;
+  const shield = request.shieldBoosterModuleIDs.length > 0;
+  if (armour && !shield) return "armor";
+  if (shield && !armour) return "shield";
+  return request.tankLayer;
+}
+
+/** Broadcasts that move the fleet: a call for reps on top of one would hide it from every other pilot. */
+const MOVEMENT_BROADCASTS: ReadonlySet<string> = new Set(["WarpTo", "AlignTo", "JumpTo", "TravelTo"]);
+
+/**
+ * Ask the fleet for reps on this ship: its tank layer below the hurt line
+ * (`TANK_LAYER_HURT_THRESHOLD`, where its own repairer starts too) and a
+ * fleet-mate on this grid who might answer. Again every `REPS_ASK_AGAIN_MS`
+ * while still hurt, so the call does not lapse while it is needed.
+ *
+ * ⚠ THE BROADCAST SLOT HOLDS ONE CALL, for every pilot in the bubble. So no ask
+ * goes out on top of a movement order still in the slot: the commander's warp
+ * matters more than these reps, and a pilot that missed it would be left on
+ * grid alone.
+ */
+function decideAskForReps(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): CompanionDecision | null {
+  const layer = ownRepLayer(request);
+  if (layer === null) return null;
+  const ratio = layer === "armor" ? obs.armorRatio : obs.shieldRatio;
+  if (ratio === null || ratio === undefined || ratio >= TANK_LAYER_HURT_THRESHOLD) return null;
+  if (memory.repsAskedAtMs !== null && nowMs - memory.repsAskedAtMs < REPS_ASK_AGAIN_MS) return null;
+  if (fleetShipsOnGrid(obs).length === 0) return null;
+  const slot = obs.fleetBroadcast?.name ?? null;
+  if (slot !== null && MOVEMENT_BROADCASTS.has(slot)) return null;
+  const self = (obs.snapshot?.entities ?? []).find((entity) => entity.isSelf === true) ?? null;
+  if (self === null) return null;
+  const words = layer === "armor" ? "Armour" : "Shield";
+  return {
+    action: { kind: "broadcastNeedReps", layer, shipID: self.itemID },
+    phase: "Tanking up",
+    why: `${words} is down to ${Math.round(ratio * 100)}%. Asking the fleet for remote reps.`,
+    memory: { ...memory, repsAskedAtMs: nowMs },
   };
 }
 
@@ -6571,6 +6956,9 @@ function withTankSample(
   if (obs.inSpace !== true) {
     return memory.tankSamples.length === 0 ? memory : { ...memory, tankSamples: [] };
   }
+  if (memory.tankSamples[memory.tankSamples.length - 1]?.atMs === nowMs) {
+    return memory;
+  }
   const { health, layer } = tankRead(request, obs);
   const kept = memory.tankSamples.filter((sample) => nowMs - sample.atMs <= TANK_SAMPLE_WINDOW_MS);
   return { ...memory, tankSamples: health === null ? kept : [...kept, { atMs: nowMs, health, layer }] };
@@ -6609,6 +6997,73 @@ function tankRunsOutInMs(memory: CompanionLadderMemory, nowMs: number): number |
   return latest.health / ((peak.health - latest.health) / spanMs);
 }
 
+/**
+ * How long a run to safety may spend on its recall: the get-safe wait at the
+ * fight cadence.
+ */
+const RECALL_ALLOWANCE_MS = MAX_GET_SAFE_RECALL_WAIT_TICKS * FLEET_COMPANION_CADENCE_MS;
+/**
+ * The shortest stretch of readings the early flee trusts. Longer than the rate's
+ * own minimum because this one acts on a ship still above its floor: one heavy
+ * volley across two ticks must not send a healthy ship home.
+ */
+const EARLY_FLEE_MIN_SPAN_MS = 6000;
+
+/**
+ * Whether the tank says leave now: below the flee floor, or falling so fast
+ * that waiting for the floor would leave no time to get out.
+ *
+ * ⚠ THE FLOOR ALONE WAS TOO LATE AGAINST HEAVY FIRE (seen live 2026-11-30).
+ * Five flees in one site all crossed the 30% floor with under 20 s of tank
+ * left, so `recallBeforeLeaving` left the drones every time and each warp went
+ * out with them still in space. A fixed fraction cannot know how much time it
+ * buys; the rate can. So the flee also starts when, at the rate the tank is
+ * falling, it would run out before a recall AND the align could both finish,
+ * or would reach the second floor before the recall could. With no drones out
+ * only the align is needed.
+ *
+ * ⚠ A SECOND FLOOR OF ZERO turns the early start off, as it turns off leaving
+ * the drones early: the operator has said the floor is the only trigger.
+ */
+function fleeCalledFor(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): boolean {
+  const health = tankHealth(request, obs);
+  if (health === null) {
+    return false;
+  }
+  if (health < request.fleeHealthFloor) {
+    return true;
+  }
+  const secondFloor = abandonDronesFloor(request);
+  if (secondFloor <= 0) {
+    return false;
+  }
+  const samples = memory.tankSamples;
+  const latest = samples[samples.length - 1];
+  const runsOutInMs = tankRunsOutInMs(memory, nowMs);
+  if (latest === undefined || runsOutInMs === null) {
+    return false;
+  }
+  const peak = samples.reduce(
+    (best, sample) => (sample.layer === latest.layer && sample.health > best.health ? sample : best),
+    latest,
+  );
+  if (latest.atMs - peak.atMs < EARLY_FLEE_MIN_SPAN_MS) {
+    return false;
+  }
+  const dronesOut = (obs.myDroneIDs ?? []).length > 0;
+  const recallMs = dronesOut ? RECALL_ALLOWANCE_MS : 0;
+  if (runsOutInMs < recallMs + TIME_NEEDED_TO_LEAVE_MS) {
+    return true;
+  }
+  const reachesSecondFloorInMs = runsOutInMs * Math.max(0, latest.health - secondFloor) / latest.health;
+  return dronesOut && reachesSecondFloorInMs < recallMs;
+}
+
 /** What rung 5 hands back: a decision when it has one, and always its memory. */
 interface FleeStep {
   readonly decision: CompanionDecision | null;
@@ -6643,8 +7098,11 @@ function decideFlee(
   // blind would abandon a fleet on a dropped poll; the honest answer is to
   // decide nothing this tick and look again in two seconds.
   const health = tankHealth(request, obs);
-  if (health === null || health >= request.fleeHealthFloor) {
+  if (health === null || !fleeCalledFor(request, obs, memory, nowMs)) {
     return { decision: null, memory: countTowardsRecovery(request, obs, memory, nowMs) };
+  }
+  if (health >= request.fleeHealthFloor) {
+    noteNotice("The tank is falling too fast to wait for the flee floor: leaving while the drones can still come home.");
   }
 
   // Dropped through the floor, so whatever recovery was being counted is over.
@@ -6686,8 +7144,10 @@ function decideFlee(
     // launched it.
     droneRotation: emptyCompanionDroneRotation(),
     droneRotationRole: null,
-    // A rejoin under way is over: the return leg after this flee starts its own.
+    // A rejoin under way is over: the return leg after this flee starts its own,
+    // and goes back to whoever is fighting here now.
     rejoin: null,
+    fightMates: fightMatesHere(obs),
   };
   return flyTheFlee(request, obs, started, latched, nowMs);
 }
@@ -6754,7 +7214,8 @@ function withRepairOrder(
   };
   // As a flee's latch does: the rotation and a rejoin under way end here, and
   // the leg recalls every drone before it warps.
-  return { ...cleared, flee: ordered, droneRotation: emptyCompanionDroneRotation(), droneRotationRole: null, rejoin: null };
+  return { ...cleared, flee: ordered, droneRotation: emptyCompanionDroneRotation(), droneRotationRole: null, rejoin: null,
+    fightMates: obs.docked === true ? memory.fightMates : fightMatesHere(obs) };
 }
 
 /**
@@ -7390,6 +7851,118 @@ function flyTheFlee(
   return { decision: null, memory: { ...mem, flee: null, fleeTripsSpent: mem.fleeTripsSpent - 1 } };
 }
 
+/**
+ * The flee's first call to leave, ahead of tank-up, props and tackle-tag; null
+ * when the ladder should run in its usual order.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion restarted on a hostile grid with its
+ * armour at 6% against a flee floor of 30% spent five seconds switching on two
+ * hardeners and a repairer, one per tick, before the flee rung below them got a
+ * tick and sent the warp. Tank-up sits above the flee so a ship running away
+ * keeps hardening (`decideCompanionAction`'s header), and that holds while the
+ * flee is WAITING. But every module it lights ahead of the first warp is a tick
+ * the align has not started, and a ship already below its floor needs the align
+ * more than the resists.
+ *
+ * So below the floor the flee is decided first, and a real call -- the drone
+ * recall, the warp, the dock, the approach to the station -- goes out at once.
+ * The recall stays ahead of the warp exactly as `recallBeforeLeaving` rules it,
+ * including leaving the drones when the tank will not last the wait. A wait
+ * (for the drones, for the station to come in range) is dropped here and the
+ * ladder runs as before, so tank-up gets those ticks, which is the old order.
+ *
+ * ⚠ ONCE PER FLEE FOR THE WARP, DOCK OR APPROACH (`leaveCalled`). A warp to a
+ * station is re-sent every tick until it starts; a scrammed ship whose warp is
+ * refused would otherwise send it for ever and never light a hardener. After
+ * the first one the old order is back, so a refused warp is retried between
+ * modules. The recall needs no latch: the leg sends it once and then waits.
+ *
+ * ⚠ NOT FOR AN ORDERED REPAIR TRIP, which is not running from damage, and not
+ * once the flee has arrived: the return leg is not urgent.
+ *
+ * Everything this tick noted in the trace is put back when the answer is
+ * dropped, because the flee runs again in its own place below.
+ */
+function fleeFirstCall(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): CompanionDecision | null {
+  const running = memory.flee;
+  if (running !== null) {
+    // A warp to the sun already recorded is a call to leave already sent.
+    if (running.arrivedSafe || running.ordered === true || running.leaveCalled === true || running.safeSpotWarpIssued) {
+      return null;
+    }
+  } else if (!fleeCalledFor(request, obs, memory, nowMs)) {
+    return null;
+  }
+  const restore = traceSavepoint();
+  const fled = decideFlee(request, obs, memory, nowMs).decision;
+  const flee = fled?.memory.flee ?? null;
+  if (fled === null || fled.action.kind === "wait" || flee === null || flee.ordered === true || flee.arrivedSafe) {
+    restore();
+    return null;
+  }
+  if (fled.action.kind === "recallDrones") {
+    return fled;
+  }
+  return { ...fled, memory: { ...fled.memory, flee: { ...flee, leaveCalled: true } } };
+}
+
+/**
+ * A flee's waiting tick spent switching off what the fight had running: the
+ * tracking computer and sensor booster rung 8a lit, and the drone assist module
+ * (omni tracking link) rung 6 lit. Null when there is nothing to stop, or the
+ * flee's own decision is a real call.
+ *
+ * ⚠ SEEN LIVE 2026-11-29: a companion fled, recalled its drones and warped off
+ * with its tracking computer and omni link still cycling, through the warp,
+ * after landing and on the way to the station -- about a minute and a half --
+ * because the flee ranks above both rungs that would have stopped them. On a
+ * fit that is not capacitor stable that is capacitor taken from the repairer
+ * exactly when the ship is in trouble.
+ *
+ * ⚠ ONLY THE FLEE'S WAITS, NEVER ITS CALLS. A recall, a warp or a dock is what
+ * gets the ship out and is never delayed for this. The leg waits anyway -- for
+ * its drones to come home, for a warp to the sun to start, while closing on the
+ * station after landing -- and those ticks are free. (A warp to a station is
+ * re-sent every tick until it starts, so that align has no free tick: there
+ * the stop lands after the landing.) Waiting ticks keep their own
+ * memory (the wait counters the leg advanced), so nothing in the flee changes.
+ *
+ * ⚠ HARDENERS ARE LEFT ON, deliberately. They are rung 3's, which runs above the
+ * flee, and a ship leaving under fire still wants its resists until it is out:
+ * a hardener is the one module that keeps paying for itself while fleeing.
+ *
+ * Ownership is unchanged: each rung stops only what it switched on itself.
+ */
+function fleeStandDown(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  fled: CompanionDecision,
+  nowMs: number,
+): CompanionDecision | null {
+  if (fled.action.kind !== "wait" || fled.memory.flee === null) {
+    return null;
+  }
+  if (obs.inSpace !== true || obs.docked === true || obs.inWarp === true) {
+    return null;
+  }
+  const utility = decideUtilityStandDown(request, obs, fled.memory, nowMs);
+  noteTrace("util", utility.trace);
+  if (utility.call !== null) {
+    return { ...fled, action: utility.call, why: utility.why, memory: utility.memory };
+  }
+  const assist = droneAssistOff(obs, utility.memory, "The ship is leaving the fight, so the drone tracking module is switching off.");
+  if (assist.decision !== null) {
+    return { ...fled, action: assist.decision.action, why: assist.decision.why, memory: assist.decision.memory };
+  }
+  // Nothing to stop: the wait stands, with whatever the stand-down settled.
+  return assist.memory === fled.memory ? null : { ...fled, memory: assist.memory };
+}
+
 // ─── Rung 5b: out of the station ─────────────────────────────────────────────
 
 /**
@@ -7885,9 +8458,11 @@ function decideLooting(
  * ⚠ ORBIT IS DELIBERATELY NOT HERE. A ship holding an orbit has arrived; it is
  * circling, not closing, and a prop mod lit for the whole of a standing orbit
  * burns capacitor for nothing. STOP and FIELD are not movement at all, and WARP
- * is movement a prop mod cannot help with -- the server stops one on entering
- * warp, and the ladder never reaches this rung mid-warp anyway because rung 1
- * yields first.
+ * is movement a prop mod cannot help with. The server does NOT stop one on
+ * entering warp (seen live 2026-11-29: afterburners cycling through the align
+ * and the warp), and the ladder never reaches this rung mid-warp because rung 1
+ * yields first, so the rung 1 yield stands it down itself
+ * (`propsStandDownInWarp`).
  */
 const CLOSING_SHIP_MODES: readonly string[] = ["GOTO", "FOLLOW"];
 
@@ -7989,6 +8564,154 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
 }
 
 /**
+ * The deactivate for a prop mod still cycling while the ship aligns or warps,
+ * or null when there is none to send.
+ *
+ * ⚠ A PROP MOD DOES NOTHING FOR AN ALIGN OR A WARP, AND THESE FITS PAY FOR IT
+ * IN CAPACITOR. Align time is mass and agility alone: the warp starts at 75 per
+ * cent of top speed, and a prop mod raises the top speed it is measured against,
+ * so the align takes no less time -- and longer, since the server adds the
+ * module's mass while it runs (see `aligningForWarp`). Warp speed ignores it. So a burner
+ * still lit when the ship enters WARP mode is stood down, once (the same
+ * `propsStoppingID` latch the rung uses; the rung clears it after landing). The
+ * server takes a Deactivate mid-warp and stops the module at its cycle's end
+ * (eve.js `deactivatePropulsionModule`; nothing there reads the warp).
+ *
+ * ⚠ NOT FOR `props on`, AND NOT DURING A FLEE. `props on` is the commander's
+ * standing word. A flee keeps its afterburner until it has arrived (withheld
+ * "leaving" in `decidePropulsion`): aligning under fire, speed is what missiles
+ * read. An unreadable rack sends nothing.
+ */
+function propsStandDownInWarp(
+  request: FleetCompanionRequest,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): CompanionDecision | null {
+  if (memory.propsHeld === true || (memory.flee !== null && !memory.flee.arrivedSafe)) {
+    return null;
+  }
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const lit = rack === null ? null : request.propulsionModules.find((module) => rack.includes(module.itemID)) ?? null;
+  if (lit === null || memory.propsStoppingID === lit.itemID) {
+    return null;
+  }
+  return {
+    action: { kind: "deactivate", moduleID: lit.itemID, typeID: lit.typeID },
+    phase: "Propulsion",
+    why: PROPS_IN_WARP_WHY,
+    memory: { ...memory, propsStoppingID: lit.itemID },
+  };
+}
+
+/**
+ * Whether this ship is aligning for a warp, as far as the prop rung can tell
+ * on a tick the warp yield did not take.
+ *
+ * ⚠ TWO SOURCES, BECAUSE THE YIELD READS A THIRD. `inWarp` comes from the flight
+ * status's ship mode; the space snapshot carries its own mode and the warp it
+ * is lining up (`ship.warp`), and the two can disagree for a tick. A companion
+ * lit its afterburner on the tick its fleet warp's align began (seen live
+ * 2026-11-29, after this branch's first build), so either snapshot sign is
+ * enough here. And a standing `alignmentOrder` (a fleet "align to" being
+ * followed, cleared on warp, dock and every other movement) is the ladder's own
+ * record that the GOTO it sees is an align, not a trip: before every fleet warp
+ * the companions flew that align for a minute with the burner lit.
+ *
+ * ⚠ A LIT BURNER MAKES THE ALIGN SLOWER, NOT JUST NO FASTER. eve.js adds the
+ * module's `massAddition` (attribute 796) to the ship's mass while it runs and
+ * recomputes align time from mass and inertia (`propulsionModule.js`,
+ * `calculateAlignTimeSecondsFromMassInertia`); a 10MN Afterburner I (type 12056)
+ * adds 5,000,000 kg, about 40 per cent on a battlecruiser hull. Catching up with
+ * a commander who is warping happens through the warp itself.
+ *
+ * ⚠ ONLY THE ALIGN. Catching up with the commander on grid (`keepUpWithCommander`)
+ * and the `flight auto` fight burns are untouched: neither is an align, and
+ * every movement order they send clears `alignmentOrder`.
+ */
+function aligningForWarp(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  const ship = obs.snapshot?.ship ?? null;
+  if (ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return true;
+  }
+  const order = memory.alignmentOrder;
+  return order !== null && order.status !== "refused" && ship?.mode?.toUpperCase() === "GOTO";
+}
+
+/**
+ * `propsBaseSpeed`, refreshed from this tick's snapshot when it can be read
+ * honestly: no prop mod cycling and no deactivate outstanding (the boosted
+ * `maxVelocity` can outlive the module by a tick). Unchanged memory otherwise.
+ */
+function withPropsBaseSpeed(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  rack: readonly number[] | null,
+  burning: boolean,
+): CompanionLadderMemory {
+  const ship = obs.snapshot?.ship ?? null;
+  const shipID = ship?.itemID ?? null;
+  const mps = ship?.maxVelocity ?? null;
+  if (rack === null || burning || memory.propsStoppingID !== null || shipID === null ||
+    mps === null || !Number.isFinite(mps) || mps <= 0) {
+    return memory;
+  }
+  const known = memory.propsBaseSpeed ?? null;
+  return known !== null && known.shipID === shipID && known.mps === mps
+    ? memory
+    : { ...memory, propsBaseSpeed: { shipID, mps } };
+}
+
+/**
+ * The keep-up test's answer when the travel `isUnderWay` sees is the formation
+ * follow on the commander, with the gap it measured; null for any other travel.
+ *
+ * ⚠ FORMATION IS THE LADDER'S OWN RECORD, AS FOR THE HOSTILE RULE. A FOLLOW or
+ * GOTO under `holdsFormation` is the keep-at-range on `followAnchorID`; a route
+ * of the pilot's own is not, and neither is any approach (sending one clears the
+ * anchor). Asked whatever the hostile read: with hostiles on grid the formation
+ * is not travel at all, so the answer is simply not consulted.
+ *
+ * The gap is SURFACE metres past the range the formation order was sent with,
+ * the server's own keep-at-range measure. An anchor not on this grid, or a
+ * position not reported as measured, is "unknown".
+ */
+function formationKeepUp(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  burning: boolean,
+): { readonly answer: KeepUp; readonly behindM: number | null } | null {
+  const ship = obs.snapshot?.ship ?? null;
+  const mode = ship?.mode?.toUpperCase() ?? null;
+  if (ship === null || mode === null || !CLOSING_SHIP_MODES.includes(mode) || !holdsFormation(memory) ||
+    obs.travel?.status === "running") {
+    return null;
+  }
+  const anchor = (obs.snapshot?.entities ?? []).find((entity) => entity.itemID === memory.followAnchorID && !entity.isSelf)
+    ?? null;
+  const measured = anchor !== null && anchor.geometryAvailable !== false && ship.geometryAvailable !== false &&
+    anchor.position !== undefined && ship.position !== undefined;
+  const behindM = measured
+    ? Math.max(0, Math.hypot(
+        anchor.position.x - ship.position.x,
+        anchor.position.y - ship.position.y,
+        anchor.position.z - ship.position.z,
+      ) - (anchor.radius ?? 0) - (ship.radius ?? 0)) - (memory.followRangeIssuedM ?? memory.followRangeM)
+    : null;
+  const velocity = anchor?.velocity;
+  const commanderSpeedMps = anchor === null || anchor.motionAvailable === false || velocity === undefined
+    ? null
+    : Math.hypot(velocity.x, velocity.y, velocity.z);
+  const base = memory.propsBaseSpeed ?? null;
+  const answer = keepUpWithCommander({
+    behindM: behindM !== null && Number.isFinite(behindM) ? behindM : null,
+    commanderSpeedMps: commanderSpeedMps !== null && Number.isFinite(commanderSpeedMps) ? commanderSpeedMps : null,
+    baseSpeedMps: base !== null && base.shipID === ship.itemID ? base.mps : null,
+    burning,
+  });
+  return { answer, behindM };
+}
+
+/**
  * Rung 3b: the prop mod. On while this pilot is TRAVELLING, off when it is not,
  * and a commander's `props on` / `props off` beats both.
  *
@@ -8001,6 +8724,18 @@ function holdsFormation(memory: CompanionLadderMemory): boolean {
  * `isUnderWay`) -- which is the burn a player actually makes:
  * landing off a gate and covering the last few km, or chasing an FC who is
  * pulling away.
+ *
+ * ⚠ FOLLOWING THE COMMANDER IS NOT A REASON TO BURN ON ITS OWN. Three
+ * Myrmidons holding formation lit their afterburners on every follow, at
+ * 220-350 m/s, though they kept up fine without (seen live 2026-11-29), and on a
+ * fit that is not cap stable every needless cycle is capacitor the tank needs on
+ * arrival. So the formation follow burns only while the companion would
+ * otherwise fall behind -- more than `KEEP_UP_LIGHT_BEHIND_M` past the follow
+ * range, or a commander faster than this hull without its prop mod -- and
+ * stands down once it has caught up (`keepUpWithCommander`, with hysteresis).
+ * Every travel burn, the formation's included, also needs the capacitor to pay
+ * for it (`travelCapAllows`); closing, the missile orbit, a flee and the chat
+ * override are not asked.
  *
  * ⚠ A FLEE STILL GETS ONE, NOW, AND BY ACCIDENT RATHER THAN BY DESIGN. The
  * get-safe ladder approaches a station before docking, and an approach is
@@ -8077,12 +8812,21 @@ function decidePropulsion(
   // `propsBecause` is that precedence, as one code for the trace.
   const ownHold = memory.flightMode === "auto" && memory.combatPosition.hold !== null;
   const missileOrbit = orbitingAgainstMissiles(obs, memory);
+  const rack = obs.snapshot?.ship?.activeModuleIDs ?? null;
+  const burningNow = rack !== null && request.propulsionModules.some((module) => rack.includes(module.itemID));
+  memory = withPropsBaseSpeed(obs, memory, rack, burningNow);
+  const keepUp = formationKeepUp(obs, memory, burningNow);
+  // ⚠ A FLEE IS NOT ASKED ABOUT THE CAPACITOR: getting out is the tank then.
+  const fleeing = memory.flee !== null && !memory.flee.arrivedSafe;
   const because = propsBecause({
     held: memory.propsHeld,
     ownHold,
     closing: closingOnTheHold(memory),
     missileOrbit,
     travel: isUnderWay(obs, memory),
+    keepUp: keepUp?.answer ?? null,
+    travelCap: fleeing || travelCapAllows(obs.capacitorRatio ?? null, burningNow, request.capacitorFloor),
+    aligning: aligningForWarp(obs, memory),
   });
   const wantBurn = propsWanted(because);
   // The inputs the formation rule turns on, as this tick read them, so a burner
@@ -8152,7 +8896,9 @@ function decidePropulsion(
     // Formation in either closing mode, the same test `isUnderWay` makes.
     const mode = shipMode?.toUpperCase() ?? null;
     const stopCause = because === "held-off" ? "held-off"
+      : because === "aligning" ? "aligning"
       : ownHold ? "on-station"
+        : because === "caught-up" || because === "cap-saved" ? because
         : mode !== null && CLOSING_SHIP_MODES.includes(mode) && keepingFormation(obs, memory) ? "formation"
           : "not-travelling";
     return done({
@@ -8179,7 +8925,7 @@ function decidePropulsion(
         // "run it on the caster", the same form the hardeners use.
         action: { kind: "activate", moduleID: call.module.itemID, targetID: 0 },
         phase: "Propulsion",
-        why: propsLightWhy(because, missileOrbit),
+        why: propsLightWhy(because, missileOrbit, keepUp?.behindM ?? null),
         memory: { ...memory, propsStoppingID: null },
         ...(memory.propsHeld === true
           ? {
@@ -8239,6 +8985,115 @@ function decidePropulsion(
  * One call, on the tick the word is heard, is cheap and is what the operator
  * asked for; guessing it was unnecessary is how a `stop` silently does nothing.
  */
+// ─── `flight sentry` ─────────────────────────────────────────────────────────
+//
+// A sentry drone never moves (maxVelocity 1e-5, droneSizing.ts): it shoots from
+// where it was put, and it only comes back aboard while the ship is within
+// scoop range of it. So a ship that moves with sentries out walks away from its
+// own guns and then cannot take them home. In "follow" the commander leads and
+// in "auto" the pilot flies itself, so neither may launch sentries at all; the
+// heavies and smaller drones take their place.
+//
+// "sentry" keeps formation close, `SENTRY_FORMATION_RANGE_M` off the commander,
+// and once any of its drones are out, whichever kind, the ship stays where it
+// is (operator, 2026-12-04): no
+// formation, no salvage or loot approach, until the drones are home. Leaving the grid already calls every drone home first (the
+// fleet-order and rejoin rungs), and with the ship where it launched them that
+// recall takes them aboard.
+
+/** Whether this drone type is a sentry, or null when its facts were not read. */
+function isSentryType(obs: FleetCompanionObservation, typeID: number | null): boolean | null {
+  if (typeID === null) return null;
+  const facts = obs.droneFactsByTypeID?.get(typeID);
+  return facts === undefined ? null : facts.stationary;
+}
+
+/** Whether any of this pilot's drones in space is a sentry. */
+export function sentriesOut(obs: FleetCompanionObservation): boolean {
+  const ids = obs.myDroneIDs ?? [];
+  if (ids.length === 0) return false;
+  const entities = obs.snapshot?.entities ?? [];
+  return ids.some((id) => isSentryType(obs, entityOnGrid(id, entities)?.typeID ?? null) === true);
+}
+
+/** Whether the bay holds sentries, or any are out. */
+function sentriesAboard(obs: FleetCompanionObservation): boolean {
+  return sentriesOut(obs) ||
+    (obs.combatDroneStacks ?? []).some((stack) => isSentryType(obs, stack.typeID) === true);
+}
+
+/** The flight mode in force: the one said, or what the drone bay makes the default. */
+export function flightModeOf(
+  obs: FleetCompanionObservation,
+  memory: Pick<CompanionLadderMemory, "flightMode">,
+): CompanionFlightMode {
+  return memory.flightMode ?? (sentriesAboard(obs) ? "sentry" : "follow");
+}
+
+/**
+ * The bay stacks the launch may draw on in this flight mode: everything in
+ * "sentry", everything but sentries otherwise. A stack whose type was not read
+ * is kept, as the battleship rule keeps it (`stacksAllowedBy`).
+ */
+function stacksForFlightMode(
+  stacks: readonly BayStack[] | null,
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): readonly BayStack[] | null {
+  if (stacks === null || flightModeOf(obs, memory) === "sentry") return stacks;
+  return stacks.filter((stack) => isSentryType(obs, stack.typeID) !== true);
+}
+
+/**
+ * How far off the commander `flight sentry` keeps formation while no fight is
+ * on, unless a `follow N km` said otherwise: close, so the fight starts with
+ * the ship already where it will stay.
+ */
+export const SENTRY_FORMATION_RANGE_M = 1_000;
+
+/**
+ * Whether `flight sentry` is holding the ship still this tick: any of this
+ * pilot's drones are out.
+ *
+ * ⚠ DRONES OUT, NOT A HOSTILE ON GRID. `hostileOnGrid` also counts an empire
+ * station's or gate's own sentry guns (seen on Gridcheck, 2026-12-04), and a
+ * hold on that would freeze a sentry-mode pilot at every such undock.
+ */
+function holdingInSentryMode(obs: FleetCompanionObservation, memory: CompanionLadderMemory): boolean {
+  return flightModeOf(obs, memory) === "sentry" && (obs.myDroneIDs ?? []).length > 0;
+}
+
+/**
+ * `flight sentry`'s hold: one stop for each fight, so a formation or approach
+ * order still standing server-side does not carry the ship away from the
+ * drones it just put out. The formation memory is dropped with it, so the
+ * formation order goes out afresh once the sentries are home. Unchanged memory
+ * and no decision when there is nothing to hold for.
+ */
+function decideSentryHold(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
+  if (!holdingInSentryMode(obs, memory) || memory.sentryHoldStopped) {
+    return { decision: null, memory };
+  }
+  return {
+    decision: {
+      action: { kind: "stopShip" },
+      phase: "Holding position",
+      why: "Sentry mode, and the fight is on. Stopping here so the drones stay in reach and can be taken back aboard.",
+      memory: {
+        ...memory,
+        sentryHoldStopped: true,
+        followAnchorID: null,
+        followRangeIssuedM: null,
+        followOrder: null,
+      },
+    },
+    memory,
+  };
+}
+
 function decideStopShip(memory: CompanionLadderMemory): CompanionDecision | null {
   if (memory.stopHeardAtMs === null || memory.stopShipIssued) {
     return null;
@@ -8974,7 +9829,10 @@ function decideFollow(
     // out of whichever fleet-mate happens to be nearest.
     return null;
   }
-  const range = memory.followRangeM;
+  // `flight sentry` keeps closer, unless a `follow N km` moved the range.
+  const range = flightModeOf(obs, memory) === "sentry" && memory.followRangeM === COMPANION_FOLLOW_RANGE_M
+    ? SENTRY_FORMATION_RANGE_M
+    : memory.followRangeM;
   let previous = memory.followOrder?.targetID === anchor.itemID && memory.followOrder.range === range
     ? memory.followOrder : null;
   if (previous !== null && previous.cooldown !== undefined) {
@@ -9031,6 +9889,8 @@ function decideFollow(
 const REJOIN_PHASE = "Rejoining the fleet";
 /** The rejoin readout while the warp is out. */
 const REJOIN_WHY = "Rejoining the fleet: warping to the commander.";
+/** The rejoin readout while the warp back to a fleet-mate at the fight is out. */
+const REJOIN_MATE_WHY = "Going back to the fight: warping to a fleet-mate who is still there.";
 /**
  * Tries before the rejoin backs off: refusals, lost answers, warps that never
  * started and landings without the commander all count. The formation order's
@@ -9099,10 +9959,23 @@ const REJOIN_NOT_HERE_RECHECK_MS = 60_000;
  * operator's own number. Under the mark it goes anyway, and the trace says so
  * (`rejoin-under-mark`, with the tank, the mark and the repairer's state).
  *
- * ⚠ ONLY ON A POSITIVE READING DOES IT STAND DOWN FOR WHERE THE COMMANDER IS.
- * The roster says each member's system and station (`fleetCommanderWhereabouts`);
- * a commander docked, or in another system, is not warped to. When the roster
- * does not say, the warp is tried and the server's answer decides.
+ * ⚠ BACK TO THE FIGHT FIRST, THEN THE COMMANDER. A pilot that left a fight for
+ * repairs remembers the fleet-mates it left there (`fightMates`) and warps to the
+ * first of them still out there, skipping any on its own grid (a mate standing by
+ * outside the same station is not the fight). The commander need not be at the
+ * fight: one docked, or holding off-grid, while the rest of the fleet shoots
+ * would otherwise take the pilot away from it. Landing beside a mate ends that
+ * memory; from there the ladder does what it does on any grid -- fights what is
+ * here, or, when nothing is, comes back to this rung for the commander.
+ *
+ * ⚠ THE ROSTER NEVER STOPS THE WARP; THE SERVER DOES. It used to stand down for
+ * a commander the roster called docked or in another system. Seen live
+ * 2026-11-30 17:51-17:57: three repaired pilots read "The commander is docked,
+ * so there is nothing to warp to." for six minutes each while the commander
+ * fought at the site, never having docked since the fleet formed. The roster is
+ * only what each member last reported, so it is asked nothing here: the warp
+ * goes out, and a commander who really is docked or elsewhere is refused as
+ * "not here", which is waited out below at the cost of one call a minute.
  *
  * ⚠ BOUNDED LIKE THE FORMATION ORDER. One warp per landing: a warp the server
  * took is waited on until the ship is seen in warp (or `REJOIN_WARP_START_WAIT_TICKS`
@@ -9149,10 +10022,13 @@ function decideRejoinCommander(
   if (obs.hostileOnGrid === true && (obs.myDroneIDs ?? []).length > 0) {
     return null;
   }
-  const target = rejoinTarget(obs);
-  if (target.characterID === null) {
-    return target.why === null ? null : waiting("Standing by", target.why, memory);
+  memory = withFightMatesSettled(memory);
+  const target = rejoinTarget(obs, memory);
+  if (target === null) {
+    return null;
   }
+  const who = target.mate ? "a fleet-mate still at the fight" : "the commander";
+  const rejoinWhy = target.mate ? REJOIN_MATE_WHY : REJOIN_WHY;
   if (memory.fleeTripsSpent >= request.maxFleeAttempts) {
     return waiting("Standing by",
       "The commander is not on this grid, and this pilot has used all its flee round trips, so it is staying put.", memory);
@@ -9177,7 +10053,7 @@ function decideRejoinCommander(
   let previous = memory.rejoin?.characterID === characterID ? memory.rejoin : null;
   const place = commanderPlaceKey(obs, characterID);
   const backOff = (rejoin: CompanionRejoin): CompanionDecision => waiting("Standing by",
-    `Cannot warp to the commander: ${rejoin.reason ?? "the warp did not work"}. Trying again shortly.`,
+    `Cannot warp to ${who}: ${rejoin.reason ?? "the warp did not work"}. Trying again shortly.`,
     { ...memory, rejoin: { ...rejoin, cooldown: COMPANION_RETRY_BACKOFF_TICKS } });
 
   // The server said the commander is not here: nothing is sent until the roster
@@ -9203,8 +10079,8 @@ function decideRejoinCommander(
     const givenUp = previous.tries >= MAX_COMPANION_REJOIN_TRIES;
     if (previous.cooldown > 1) {
       return waiting(givenUp ? "Standing by" : REJOIN_PHASE, givenUp
-        ? `Cannot warp to the commander: ${previous.reason ?? "the warp did not work"}. Trying again shortly.`
-        : "The warp to the commander got no answer. Sending it again in a moment.",
+        ? `Cannot warp to ${who}: ${previous.reason ?? "the warp did not work"}. Trying again shortly.`
+        : `The warp to ${who} got no answer. Sending it again in a moment.`,
       { ...memory, rejoin: { ...previous, cooldown: previous.cooldown - 1 } });
     }
     // The wait is over: a back-off starts the tries over, a resend keeps them.
@@ -9215,7 +10091,7 @@ function decideRejoinCommander(
   } else if (previous !== null && previous.deferrals >= MAX_COMPANION_SESSION_DEFERRALS) {
     return backOff({ ...previous, reason: "a session change kept blocking it" });
   } else if (previous?.deferralWait) {
-    return waiting(REJOIN_PHASE, "Waiting for the session change to clear before warping to the commander.", {
+    return waiting(REJOIN_PHASE, `Waiting for the session change to clear before warping to ${who}.`, {
       ...memory, rejoin: { ...previous, deferralWait: false },
     });
   } else if (previous !== null && previous.status === "uncertain") {
@@ -9226,7 +10102,7 @@ function decideRejoinCommander(
     if (lost.tries >= MAX_COMPANION_REJOIN_TRIES) {
       return backOff(lost);
     }
-    return waiting(REJOIN_PHASE, "The warp to the commander got no answer. Sending it again in a moment.", {
+    return waiting(REJOIN_PHASE, `The warp to ${who} got no answer. Sending it again in a moment.`, {
       ...memory, rejoin: { ...lost, cooldown: COMPANION_RESEND_WAIT_TICKS },
     });
   } else if (previous !== null && previous.status === "refused") {
@@ -9237,7 +10113,7 @@ function decideRejoinCommander(
     // Taken (or still pending), and not yet seen in warp: the ship is aligning.
     // ONE WARP PER LANDING, so nothing is sent until it is seen or the wait ends.
     if (previous.waited + 1 < REJOIN_WARP_START_WAIT_TICKS) {
-      return waiting(REJOIN_PHASE, REJOIN_WHY, { ...memory, rejoin: { ...previous, waited: previous.waited + 1 } });
+      return waiting(REJOIN_PHASE, rejoinWhy, { ...memory, rejoin: { ...previous, waited: previous.waited + 1 } });
     }
     previous = { ...previous, tries: previous.tries + 1, reason: "the warp never started" };
     if (previous.tries >= MAX_COMPANION_REJOIN_TRIES) {
@@ -9252,7 +10128,7 @@ function decideRejoinCommander(
   const warp: CompanionDecision = {
     action: { kind: "warpToFleetMember", characterID },
     phase: REJOIN_PHASE,
-    why: REJOIN_WHY,
+    why: rejoinWhy,
     memory: { ...memory, rejoin: sent },
   };
   // The drones come home first, on the rules a fleet order to leave keeps.
@@ -9264,37 +10140,71 @@ function decideRejoinCommander(
     ...held,
     phase: REJOIN_PHASE,
     why: held.action.kind === "recallDrones"
-      ? "Rejoining the fleet: calling the drones home before warping to the commander."
-      : "Rejoining the fleet: waiting for the drones to come home before warping to the commander.",
+      ? `Rejoining the fleet: calling the drones home before warping to ${who}.`
+      : `Rejoining the fleet: waiting for the drones to come home before warping to ${who}.`,
   };
 }
 
 /**
- * The commander a rejoin warps to: the first the roster names that is not this
- * pilot and is not positively docked or in another system. `why` says, when
- * there is none, whether that is worth a readout.
+ * Whom a rejoin warps to: the first fleet-mate the pilot left fighting
+ * (`fightMates`) that is still in the fleet, is not a commander and is not on this
+ * grid; otherwise the first commander the roster names. Never this pilot, never
+ * someone the roster no longer lists. Null when there is nobody.
+ *
+ * ⚠ NO ROSTER WHEREABOUTS. See `decideRejoinCommander`: the server's answer to
+ * the warp is what says a member is docked or elsewhere.
  */
-function rejoinTarget(obs: FleetCompanionObservation): { readonly characterID: number | null; readonly why: string | null } {
+function rejoinTarget(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+): { readonly characterID: number; readonly mate: boolean } | null {
   const roster = obs.fleetMemberCharacterIDs ?? [];
-  const here = obs.flightStatus?.solarSystemID ?? null;
-  const where = obs.fleetCommanderWhereabouts ?? null;
-  let why: string | null = null;
-  for (const commanderID of commandersFor(obs)) {
-    if (commanderID === obs.myCharacterID || !roster.includes(commanderID)) {
-      continue;
+  const me = obs.myCharacterID ?? null;
+  const commanders = commandersFor(obs);
+  const onGrid = fleetShipsOnGrid(obs).map((entity) => entity.characterID);
+  for (const mateID of memory.fightMates ?? []) {
+    if (mateID !== me && roster.includes(mateID) && !commanders.includes(mateID) && !onGrid.includes(mateID)) {
+      return { characterID: mateID, mate: true };
     }
-    const at = where?.find((entry) => entry.characterID === commanderID) ?? null;
-    if (at !== null && at.solarSystemID !== null && here !== null && at.solarSystemID !== here) {
-      why ??= "The commander is in another solar system, so there is nothing to warp to.";
-      continue;
-    }
-    if (at !== null && at.stationID !== null) {
-      why ??= "The commander is docked, so there is nothing to warp to.";
-      continue;
-    }
-    return { characterID: commanderID, why: null };
   }
-  return { characterID: null, why };
+  for (const commanderID of commanders) {
+    if (commanderID !== me && roster.includes(commanderID)) {
+      return { characterID: commanderID, mate: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * The fleet-mates on this grid, in roster order: where the fight is, recorded
+ * as the pilot leaves it. Null when there are none (or the roster is unread).
+ */
+function fightMatesHere(obs: FleetCompanionObservation): readonly number[] | null {
+  const here = fleetShipsOnGrid(obs).map((entity) => entity.characterID);
+  const mates = (obs.fleetMemberCharacterIDs ?? []).filter((characterID) => here.includes(characterID));
+  return mates.length === 0 ? null : mates;
+}
+
+/**
+ * The rejoin's answer about a fleet-mate, applied to `fightMates`: a warp to a
+ * mate that LANDED is the pilot back at the fight, so the memory is done; a mate
+ * the server says is not there to warp to has left the fight, so it is struck
+ * off and the next is tried. Anything else is left to the rejoin record.
+ */
+function withFightMatesSettled(memory: CompanionLadderMemory): CompanionLadderMemory {
+  const mates = memory.fightMates;
+  const rejoin = memory.rejoin;
+  if (mates === null || rejoin === null || !mates.includes(rejoin.characterID)) {
+    return memory;
+  }
+  if (rejoin.seen) {
+    return { ...memory, fightMates: null, rejoin: null };
+  }
+  if (rejoin.notHere === true) {
+    const left = mates.filter((characterID) => characterID !== rejoin.characterID);
+    return { ...memory, fightMates: left.length === 0 ? null : left, rejoin: null };
+  }
+  return memory;
 }
 
 /**
@@ -9989,7 +10899,7 @@ function withObservedDroneFlights(
 ): CompanionLadderMemory {
   // The drone a rotation is bringing home is not part of the flight an order
   // names (see the engage in `decideDrones`), so it is not a change of flight.
-  const homeward = homewardIDs(memory.droneRotation);
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
   const sameFlight = (observed: readonly number[], ordered: readonly number[]): boolean => {
     const flying = observed.filter((id) => ordered.includes(id) || !homeward.includes(id));
     return flying.length === ordered.length && flying.every((id) => ordered.includes(id));
@@ -10050,12 +10960,13 @@ function droneAssistOn(
 
 /**
  * Switch off, one per tick, every drone assist module this rung lit, once the
- * combat drones have no job. A module the read shows already stopped is just
- * forgotten.
+ * combat drones have no job, none are out, or the ship is leaving. A module the
+ * read shows already stopped is just forgotten.
  */
 function droneAssistOff(
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
+  why = "The drones have no fight, so the drone tracking module is switching off.",
 ): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
   const lit = memory.droneAssistLit ?? [];
   if (lit.length === 0) {
@@ -10072,7 +10983,7 @@ function droneAssistOff(
     decision: {
       action: { kind: "deactivate", moduleID: off },
       phase: "Drones",
-      why: "The drones have no fight, so the drone tracking module is switching off.",
+      why,
       memory: { ...memory, droneAssistLit: lit.filter((id) => id !== off) },
     },
     memory,
@@ -10102,22 +11013,36 @@ function sizingTargetFacts(
  * is one on grid, otherwise every hostile NPC on it -- the launch that happens
  * before anybody calls anything is still a choice of which drones go out.
  */
-function sizingTargets(
+function sizingTargetEntities(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
   memory: CompanionLadderMemory,
-): readonly TargetFacts[] {
+): readonly SpaceEntity[] {
   const snapshot = obs.snapshot ?? null;
   if (snapshot === null) {
     return [];
   }
-  const measurement = measureSpace(snapshot);
   const called = calledCombatTargetID(request, obs, memory);
   const target = called === null ? null : entityOnGrid(called, snapshot.entities);
   if (target !== null) {
-    return [sizingTargetFacts(target, obs, measurement)];
+    return [target];
   }
-  return snapshot.entities.filter(isHostile).map((entity) => sizingTargetFacts(entity, obs, measurement));
+  return snapshot.entities.filter(isHostile);
+}
+
+/**
+ * The battleship rule (droneSizing.ts, "HEAVIES AND SENTRIES ARE FOR
+ * BATTLESHIPS") for these targets on this grid, read off the ship GROUP names
+ * the host resolves for every hostile type (`targetGroupNames`, the same
+ * names the kill order ranks on). A group not resolved yet counts as smaller:
+ * the heavies wait for the answer, they are not sent on a guess.
+ */
+function bigDroneRuleFor(obs: FleetCompanionObservation, targets: readonly SpaceEntity[]): BigDroneRule {
+  const groups = obs.targetGroupNames ?? null;
+  const battleshipOrLarger = (entity: SpaceEntity): boolean | null =>
+    groups === null || entity.typeID === null ? null : isBattleshipOrLargerGroup(groups[entity.typeID]);
+  const hostiles = (obs.snapshot?.entities ?? []).filter(isHostile);
+  return bigDroneRule(targets.map(battleshipOrLarger), hostiles.map(battleshipOrLarger));
 }
 
 /**
@@ -10132,19 +11057,46 @@ function roleLaunch(
   role: CompanionDroneRole,
   bay: readonly number[],
   why: string,
-): { readonly action: FleetCompanionAction; readonly why: string } {
+): { readonly action: FleetCompanionAction; readonly why: string } | null {
   const whole = { action: { kind: "launchDrones", droneItemIDs: bay } as const, why };
   if (role !== "combat") {
     return whole;
   }
+  const facts = obs.droneFactsByTypeID ?? new Map<number, DroneFacts>();
+  const snapshot = obs.snapshot ?? null;
+  const measurement = snapshot === null ? null : measureSpace(snapshot);
+  const targets = sizingTargetEntities(request, obs, memory);
+  const rule = bigDroneRuleFor(obs, targets);
+  const combatStacks = stacksForFlightMode(obs.combatDroneStacks ?? null, obs, memory);
   const plan = sizedLaunch(
-    obs.combatDroneStacks ?? null,
-    obs.droneFactsByTypeID ?? new Map(),
+    combatStacks,
+    facts,
     obs.droneLimits ?? null,
-    sizingTargets(request, obs, memory),
+    targets.map((entity) => sizingTargetFacts(entity, obs, measurement)),
+    rule,
   );
   if (plan === null) {
-    return whole;
+    // Not sized: the whole bay, as before, minus what the battleship rule
+    // keeps in. Only stacks whose type is known can be told apart; with
+    // nothing allowed left, nothing goes out.
+    const stacks = combatStacks;
+    if (stacks === null || rule === "allowed") {
+      return whole;
+    }
+    const allowed = new Set(stacksAllowedBy(stacks, facts, rule).map((stack) => stack.itemID));
+    const kept = bay.filter((itemID) => allowed.has(itemID) || !stacks.some((stack) => stack.itemID === itemID));
+    if (kept.length === 0) {
+      const groups = obs.targetGroupNames ?? null;
+      noteDroneLaunchHeld({
+        rule,
+        targets: targets.length,
+        unknownClass: targets.filter((entity) =>
+          groups === null || entity.typeID === null || isBattleshipOrLargerGroup(groups[entity.typeID]) === null).length,
+        typeIDs: targets.map((entity) => entity.typeID),
+      });
+      return null;
+    }
+    return { action: { kind: "launchDrones", droneItemIDs: kept }, why };
   }
   const quantities: Record<number, number> = {};
   for (const stack of plan.stacks) {
@@ -10200,15 +11152,20 @@ function decideDroneSizeSwitch(
   if (snapshot === null || target === null) {
     return null;
   }
+  const measurement = measureSpace(snapshot);
   const verdict = sizeSwitchVerdict({
     flightTypeIDs: flightIDs.map((id) => entityOnGrid(id, snapshot.entities)?.typeID ?? null),
-    bay: obs.combatDroneStacks ?? null,
+    bay: stacksForFlightMode(obs.combatDroneStacks ?? null, obs, memory),
     facts: obs.droneFactsByTypeID ?? new Map(),
     limits: obs.droneLimits ?? null,
-    target: sizingTargetFacts(target, obs, measureSpace(snapshot)),
+    target: sizingTargetFacts(target, obs, measurement),
     remainingEhp: remainingHitPoints(target, obs),
     lastSwitchAtMs: memory.droneSizeSwitchAtMs,
     nowMs,
+    bigDrones: bigDroneRuleFor(obs, [target]),
+    otherHostiles: snapshot.entities
+      .filter((entity) => isHostile(entity) && entity.itemID !== target.itemID)
+      .map((entity) => sizingTargetFacts(entity, obs, measurement)),
   });
   if (verdict === null || !verdict.switch) {
     return null;
@@ -10410,6 +11367,140 @@ function gridSeenClear(obs: FleetCompanionObservation): boolean {
   return obs.hostileOnGrid === false;
 }
 
+/**
+ * Lost drones this pilot is taking back. `askedIDs` are the drones a reconnect
+ * named (kept while they are in view, so the recall can tell them from the
+ * flight once they read as controlled); `recalledIDs` the ones already sent
+ * home. Each stamp is the last time that call went.
+ */
+export interface LostDroneRecovery {
+  readonly askedIDs: readonly number[];
+  readonly askedAtMs: number;
+  readonly recalledIDs: readonly number[];
+  readonly recalledAtMs: number | null;
+}
+
+/**
+ * How long a reconnect that brought nothing back waits before it is asked
+ * again. The server answers a full flight or too little bandwidth with a notice
+ * and no error, so without this a refused reconnect would be the tick's one
+ * call on every tick.
+ */
+export const LOST_DRONE_RECONNECT_RETRY_MS = 30_000;
+
+/** The recovering drones that have been sent home and are still in view: no order may name them. */
+function recoveringHomewardIDs(memory: CompanionLadderMemory): readonly number[] {
+  return memory.droneRecovery?.recalledIDs ?? [];
+}
+
+/**
+ * Rung 6, first: take back drones this pilot left in space, and bring them home.
+ *
+ * ⚠ WHY THIS EXISTS. A ship that warps off grid with drones out loses them:
+ * the server clears their controller and keeps their owner
+ * (droneRuntime.js `stopDronesOfDepartedControllers` -> `abandonDroneInSpace`),
+ * which is retail's behaviour, and retail's answer is the ship menu's
+ * "Reconnect to Lost Drones" once the pilot is back on their grid. Nothing in
+ * the companion ever asked that, so a pilot that fled with drones out and came
+ * back to the site left them orbiting nothing, still its own, until somebody
+ * else scooped them.
+ *
+ * Two calls, on two ticks: reconnect the lost drones in view (as many as there
+ * are control slots free), then, once they read as this ship's, recall them.
+ * The recall is the operator's choice ("reconnect and recall them"): they come
+ * back to the bay and the launch branch decides as for any drone in it.
+ *
+ * Not while warping: the client offers the reconnect only to a ship that is not
+ * (celestialCheckers.OfferReconnectToLostDrones), and a drone taken mid-warp
+ * would be let go again as the ship left its grid.
+ *
+ * A destroyed ship's drones are not chased: the capsule never reaches this rung
+ * (rung 0 docks it), and a new hull only meets them if it is sent back there.
+ */
+function decideLostDroneRecovery(
+  obs: FleetCompanionObservation,
+  memory: CompanionLadderMemory,
+  nowMs: number,
+): { readonly decision: CompanionDecision | null; readonly memory: CompanionLadderMemory } {
+  const out = obs.myDroneIDs ?? [];
+  const lost = obs.lostDroneIDs ?? [];
+  const held = memory.droneRecovery ?? null;
+  if (held === null && lost.length === 0) {
+    return { decision: null, memory };
+  }
+
+  // Forget what is out of view (home in the bay, or scooped by somebody), and
+  // a recall that ran past its give-up: those drones are then simply part of
+  // the flight, for the rest of the rung to order like any other.
+  let recovery: LostDroneRecovery | null = held;
+  if (recovery !== null) {
+    const inView = (id: number): boolean => out.includes(id) || lost.includes(id);
+    const recallSpent =
+      recovery.recalledAtMs !== null && nowMs - recovery.recalledAtMs >= DRONE_RECALL_GIVE_UP_MS;
+    const recalledIDs = recallSpent ? [] : recovery.recalledIDs.filter(inView);
+    const askedIDs = recovery.askedIDs.filter(
+      (id) => inView(id) && !(recallSpent && recovery!.recalledIDs.includes(id)),
+    );
+    recovery =
+      askedIDs.length === 0 && recalledIDs.length === 0
+        ? null
+        : { ...recovery, askedIDs, recalledIDs, recalledAtMs: recalledIDs.length === 0 ? null : recovery.recalledAtMs };
+  }
+  memory = recovery === held ? memory : { ...memory, droneRecovery: recovery };
+
+  // Reconnected: send them home.
+  const toRecall = (recovery?.askedIDs ?? []).filter(
+    (id) => out.includes(id) && !(recovery?.recalledIDs ?? []).includes(id),
+  );
+  if (recovery !== null && toRecall.length > 0) {
+    const next: LostDroneRecovery = {
+      ...recovery,
+      recalledIDs: [...recovery.recalledIDs, ...toRecall],
+      recalledAtMs: nowMs,
+    };
+    const after = { ...memory, droneRecovery: next };
+    return {
+      decision: {
+        action: { kind: "recallDrones", droneIDs: toRecall },
+        phase: "Drones",
+        why: `Bringing home ${toRecall.length === 1 ? "a drone" : `${toRecall.length} drones`} this pilot left here earlier.`,
+        memory: after,
+      },
+      memory: after,
+    };
+  }
+
+  // Lost and in view: take them back.
+  const ship = obs.snapshot?.ship ?? null;
+  if (lost.length === 0 || ship?.mode?.toUpperCase() === "WARP" || (ship?.warp ?? null) !== null) {
+    return { decision: null, memory };
+  }
+  const waiting = recovery !== null && nowMs - recovery.askedAtMs < LOST_DRONE_RECONNECT_RETRY_MS;
+  const candidates = lost.filter((id) => !(waiting && recovery!.askedIDs.includes(id)));
+  const cap = obs.droneLimits?.maxActive ?? null;
+  const room = cap === null ? candidates.length : Math.max(0, cap - out.length);
+  if (candidates.length === 0 || room === 0) {
+    return { decision: null, memory };
+  }
+  const asking = candidates.slice(0, room);
+  const next: LostDroneRecovery = {
+    askedIDs: [...new Set([...(recovery?.askedIDs ?? []), ...asking])],
+    askedAtMs: nowMs,
+    recalledIDs: recovery?.recalledIDs ?? [],
+    recalledAtMs: recovery?.recalledAtMs ?? null,
+  };
+  const after = { ...memory, droneRecovery: next };
+  return {
+    decision: {
+      action: { kind: "reconnectDrones", droneIDs: asking },
+      phase: "Drones",
+      why: `Reconnecting to ${asking.length === 1 ? "a drone" : `${asking.length} drones`} this pilot left here earlier.`,
+      memory: after,
+    },
+    memory: after,
+  };
+}
+
 function decideDrones(
   request: FleetCompanionRequest,
   obs: FleetCompanionObservation,
@@ -10423,6 +11514,12 @@ function decideDrones(
   if (obs.inSpace !== true || obs.snapshot == null) {
     return { decision: null, memory };
   }
+  const recovering = decideLostDroneRecovery(obs, memory, nowMs);
+  if (recovering.decision !== null) {
+    return recovering;
+  }
+  memory = recovering.memory;
+  nothing = { decision: null, memory };
   const out = obs.myDroneIDs ?? [];
   const role = wantedDroneRole(obs, memory);
   // A job-over recall is over once its drones are home, or once there is a job
@@ -10489,7 +11586,9 @@ function decideDrones(
   memory = rotation.memory;
   nothing = { decision: null, memory };
   const rotationUnderWay = rotationBusy(memory.droneRotation);
-  const homeward = homewardIDs(memory.droneRotation);
+  // Lost drones called home are left out of every order too: an engage would
+  // turn them round. See `decideLostDroneRecovery`.
+  const homeward = [...homewardIDs(memory.droneRotation), ...recoveringHomewardIDs(memory)];
 
   // --- the job is over: bring them home -----------------------------------
   //
@@ -10547,6 +11646,17 @@ function decideDrones(
   // --- putting the right drones out, and giving them their job ------------
   const roleOut = droneIDsOutFor(obs, role);
   if (roleOut.length === 0) {
+    // No combat drones out (lost, or not launched yet): a drone assist module
+    // has nobody to help, so it stops. Not mid-rotation, when they are only
+    // briefly aboard and go straight back out.
+    if (role === "combat" && !rotationUnderWay) {
+      const off = droneAssistOff(obs, memory, "No drones are out, so the drone tracking module is switching off.");
+      if (off.decision !== null) {
+        return off;
+      }
+      memory = off.memory;
+      nothing = { decision: null, memory };
+    }
     if (rotationUnderWay) {
       // The drones of this role are all being rotated: flying home, held
       // aboard, or launching. They go back out by themselves (or a spare goes
@@ -10554,7 +11664,7 @@ function decideDrones(
       // around them.
       return nothing;
     }
-    const bay = droneBayFor(obs, role);
+    const bay = droneBayFor(obs, role, memory);
     if (bay === null || bay.length === 0) {
       // `null` is "did not look" and `[]` is "none of that kind aboard".
       // Neither launches, and neither is an error: a pilot without the drones
@@ -10562,6 +11672,10 @@ function decideDrones(
       return nothing;
     }
     const launch = roleLaunch(request, obs, memory, role, bay, DRONE_LAUNCH_WHY[role]);
+    if (launch === null) {
+      // Only heavy or sentry drones aboard, and the rats are too small for them.
+      return nothing;
+    }
     // ⚠ ONCE, THEN WAIT FOR THEM TO SHOW. See `droneLaunch`: a launch the
     // server took and that still reads as nothing out is not mended by sending
     // it again on every tick, and doing so starves every rung below this one.
@@ -10857,7 +11971,7 @@ function wantedDroneRole(
   memory: CompanionLadderMemory,
 ): CompanionDroneRole | null {
   const hasDrones = (role: CompanionDroneRole): boolean =>
-    (droneBayFor(obs, role)?.length ?? 0) > 0 || droneIDsOutFor(obs, role).length > 0;
+    (droneBayFor(obs, role, memory)?.length ?? 0) > 0 || droneIDsOutFor(obs, role).length > 0;
 
   if (healCallTargetID(obs) !== null && hasDrones("logistic")) {
     return "logistic";
@@ -10875,14 +11989,25 @@ function wantedDroneRole(
   return null;
 }
 
-/** The bay stacks of one role. `null` is "the bay was not read", never "empty". */
+/**
+ * The bay stacks of one role. `null` is "the bay was not read", never "empty".
+ * Given the ladder's memory, the combat bay leaves out sentries outside
+ * `flight sentry` (`stacksForFlightMode`).
+ */
 function droneBayFor(
   obs: FleetCompanionObservation,
   role: CompanionDroneRole,
+  memory?: CompanionLadderMemory,
 ): readonly number[] | null {
   switch (role) {
-    case "combat":
-      return obs.combatDroneBayItemIDs ?? null;
+    case "combat": {
+      const ids = obs.combatDroneBayItemIDs ?? null;
+      if (ids === null || memory === undefined || flightModeOf(obs, memory) === "sentry") return ids;
+      const sentryIDs = new Set((obs.combatDroneStacks ?? [])
+        .filter((stack) => isSentryType(obs, stack.typeID) === true)
+        .map((stack) => stack.itemID));
+      return ids.filter((itemID) => !sentryIDs.has(itemID));
+    }
     case "logistic":
       return obs.logisticDroneBayItemIDs ?? null;
     case "salvage":
@@ -11499,6 +12624,8 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
    * of every list from then on (`withoutModules`). Reset by `start()`.
    */
   let passiveModuleIDs: ReadonlySet<number> = new Set();
+  /** The modules a `deactivate` has been sent for and not yet answered; see the tick's own note. */
+  const deactivationsInFlight = new Set<number>();
 
   function report(tickSeq?: number): void {
     const progress = snapshot();
@@ -11752,7 +12879,28 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
       report(tickSeq);
       return { kind: "wait" };
     }
-    if (decision.action.kind !== "wait") {
+    if (decision.action.kind === "deactivate") {
+      // ⚠ A DEACTIVATE IS SENT, NOT WAITED ON. The server answers it when the
+      // module's cycle ends, and the tick used to wait for that answer: seen live
+      // 2026-11-29, a drone tracking module took 25.6 s to answer while the armour
+      // went from whole to gone, with no repairer started and no flee looked at
+      // until the ship had seconds left. The game client's own Deactivate blocks
+      // only the tasklet that asked (godma.py, Deactivate, which marks the effect
+      // `isDeactivating`) and the rest of the client goes on. Every rung that
+      // stops a module reads the rack on later ticks, so nothing here needs the
+      // answer to decide; one in flight per module keeps a rung that still sees
+      // it running from sending the same stop again every tick.
+      const moduleID = decision.action.moduleID;
+      if (!deactivationsInFlight.has(moduleID)) {
+        deactivationsInFlight.add(moduleID);
+        recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
+        const seq = tickSeq;
+        void deps.issue(decision.action).then(
+          () => recorder.result(true, undefined, { seq }),
+          (error: unknown) => recorder.result(false, error, { seq, verdict: companionVerdict(error) }),
+        ).finally(() => deactivationsInFlight.delete(moduleID));
+      }
+    } else if (decision.action.kind !== "wait") {
       recorder.issue(decision.action, decision.phase, decision.why, tickSeq);
       try {
         await deps.issue(decision.action);
@@ -11923,6 +13071,7 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           gateCall: null,
           lastHealTargetID: null,
           lastHealModuleIDs: [],
+          repsAskedAtMs: null,
           lastRoutedSystemID: null,
           lastTagIssuedFor: null,
           lastTagAttempts: 0,
@@ -11972,8 +13121,9 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           followAnchorID: null,
           followRangeIssuedM: null,
           followOrder: null,
-          // No rejoin warp went out from this run.
+          // No rejoin warp went out from this run, and no fight was left in it.
           rejoin: null,
+          fightMates: null,
           destinationSystemID: null,
           destinationRoutedFor: null,
           stopHeardAtMs: null,
@@ -11990,11 +13140,13 @@ export function createFleetCompanion(deps: FleetCompanionDeps): FleetCompanionCo
           // re-hear is free fire nobody can see, and the safe mode is the one
           // a pilot may hold without anybody having asked for it.
           targetMode: "called",
-          // ⚠ "follow" FOR THE REASON `followRangeM` RESETS: the `flight auto`
+          // ⚠ UNSAID FOR THE REASON `followRangeM` RESETS: the `flight auto`
           // that set it is long out of the chat window and cannot be re-heard, so
           // carrying it would be a pilot breaking formation on an order nobody
           // can see. And no positioning order survives the process that sent it.
-          flightMode: "follow",
+          // Unsaid is "follow", or "sentry" for a ship with sentries aboard.
+          flightMode: null,
+          sentryHoldStopped: false,
           combatPosition: FRESH_COMBAT_POSITION,
           weaponReach: null,
           // A resumed run has loaded nothing either. Starting the budget empty

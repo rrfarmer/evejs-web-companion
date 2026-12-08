@@ -1,16 +1,15 @@
 "use strict";
 
-// ── The client's built tables that CCP's SDE also has, for a BFF with no install ──
+// ── The client's built tables that CCP's SDE also has ──
 //
 // The page's own dogma and its Show Info windows go by the client's static data
 // (GET /api/client-data/dogma-types), which clientBuiltData.js reads from the
 // install's fsdbinary files with the client's own loaders. CCP's SDE has the
 // same rows for those tables, of the same build (config.js derives it from
 // EveJS's gameStore manifest, then its pins.json; 3724492 as things stand),
-// in its JSONL. A BFF with no install answers them from it here, in the shapes
-// the client's loaders give them, so the route answers as it does with one
-// (docs/native-layer-optional-plan.md, phase 2). With an install the client's
-// own tables are read and this is not used.
+// in its JSONL. When a client table is unavailable, the BFF reads it here in
+// the same shape. A mounted install can still provide resources such as the
+// system belt catalogue while Dogma uses the SDE.
 //
 // Only the tables the dogma-types route reads, and of a row only what it reads;
 // any other table is null, as clientBuiltData answers one it cannot read. Where
@@ -20,7 +19,7 @@
 //
 // requiredSkillsForTypes is the client's own table, made here from the types'
 // dogma: each required skill attribute with a skill, and its level attribute,
-// in the order the six pairs go (src/pilotTraining.js REQUIREMENT_ATTRIBUTES).
+// in the order of the six attribute pairs.
 //
 // Checked 2026-10-28 against the install of the same build, every row of every
 // table here on what the route reads (52,590 types, 3,411 effects, 2,855
@@ -52,6 +51,7 @@ function typeRow(row) {
     mass: or(row.mass, 0),
     capacity: or(row.capacity, 0),
     volume: or(row.volume, 0),
+    packagedVolume: or(row.packagedVolume, null),
     radius: or(row.radius, 1),
     portionSize: or(row.portionSize, 0),
     published: flag(row.published),

@@ -60,6 +60,18 @@
 // destroyed Venture asked for 10 times, every lock the pilot made gone within
 // seconds, the mining laser stopped on its target. The client never asks.
 //
+// ⚠ BUT A LOST DRONE HAS NO STATE TO GIVE. The server states only the drones a
+// ship controls (droneRuntime buildDroneStateRows: controllerID > 0), and when
+// a session ends it lets go of every drone that session's ship flew
+// (handleControllerLost), telling it with an OnDroneStateChange of owner 0,
+// which michelle (1497) answers by dropping the state. So a pilot that signs in
+// with drones still out finds them in its park's first state with no row at
+// all, as the retail client does, and no asking changes that: they wait to be
+// reconnected or scooped. Seen 2026-11-29: a BFF rebuild with five drones out,
+// and the asking every 30 s for minutes. Such a drone, as any stateless
+// drone (above), is asked about DRONE_STATE_ASKS times, in case the first
+// answer left it out, and then left alone.
+//
 // ⚠ NOT THE CLIENT'S EITHER: a bound park without a valid state asks for the
 // whole state again, and goes on asking until it has one. The client asks once
 // when its park loses its place (Park.RequestReset) and never again; if that

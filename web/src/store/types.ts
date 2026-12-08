@@ -703,7 +703,7 @@ export interface IndustryFacilityRow {
   readonly activities: readonly IndustryActivity[];
   /**
    * Per activity, the facility's own time and material modifiers, as the
-   * server prices a job with them (bridge/industryFacility.ts). Absent for an
+   * server prices a job with them (plugins/industry-manager/lib/industryFacility.ts). Absent for an
    * activity it lists none for.
    */
   readonly modifiers: Readonly<Partial<Record<IndustryActivity, IndustryFacilityModifiers>>>;
@@ -2198,7 +2198,16 @@ export interface SpaceEntity {
    */
   readonly isNpc: boolean;
   readonly npcEntityType: string | null;
-  /** The native slim threshold used to compare an NPC faction’s standing with the pilot. */
+  /**
+   * The NPC's hostile response threshold, as its slim item carries it: the
+   * retail client takes an NPC for a hostile target only when it is above 0
+   * (npcs/client/entitystandings.py, is_hostile_npc_target).
+   *
+   * ABSENT (undefined) means the row's source does not say it: the gateway
+   * does not project it. Present only on rows of ships and structures read off
+   * the game port, where `null` means the slim item carried none -- which the
+   * retail client reads as "not a hostile target" too.
+   */
   readonly hostileResponseThreshold?: number | null;
   /**
    * R25 slice A — DRONE rows only (null on everything else).

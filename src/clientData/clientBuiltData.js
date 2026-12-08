@@ -262,7 +262,10 @@ function runLoader({ python, binFolder, loader, dataFile, attribute = null, keys
       (error, stdout, stderr) => {
         if (error) {
           const said = String(stderr || "").trim().split(/\r?\n/).pop() || error.message;
-          reject(new Error(`The client's ${loader} could not be run: ${said}`));
+          const failed = new Error(`The client's ${loader} could not be run: ${said}`);
+          // Stopped for its time (not for printing too much): a busy machine may let it finish another time.
+          failed.transient = Boolean(error.killed) && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+          reject(failed);
           return;
         }
         resolve(stdout);
@@ -275,12 +278,13 @@ function runLoader({ python, binFolder, loader, dataFile, attribute = null, keys
  * The client's built data, read from `clientRoot` (the folder holding `tq` and
  * `ResFiles`) a table at a time, each when first asked for.
  *
- *   available()         whether there is a client to read at all
+ *   available()         whether a client root is configured for direct resource reads
+ *   tablesAvailable()   whether a client root and a supported loader are configured
  *   table(name)         Promise of the whole table, an object by key; or null when it cannot be read
  *   rows(name, keys)    Promise of those rows of the table, an object by key (a key it has not: null); or null when
  *                       they cannot be read. Each row read once, whoever asks; for a table too big to read whole
  *   lookup(name, key)   Promise of {available, row}: whether the table could be read, and its row or null
- *   status()            {available, python, tables: {name: {loaded, rows, error}}}
+ *   status()            {available, tablesAvailable, python, tables: {name: {loaded, rows, error}}}
  */
 // A table printed as dicts of whole-number keys, its rows each as [[key, value], ...] in the order the loader
 // printed them: JSON.parse would put whole-number keys in rising order. The keys are marked so they are not whole
@@ -333,7 +337,8 @@ function createClientBuiltData({
   python = "python",
   tables = TABLES,
   readFile = fs.readFileSync,
-  run = runLoader,
+  // The FSD loaders use the installed Windows python27.dll.
+  run = process.platform === "win32" ? runLoader : null,
   onError = () => {},
 } = {}) {
   // name -> Promise of the table or null. One read for each table, whoever asks and however many at once.
@@ -341,10 +346,26 @@ function createClientBuiltData({
   const state = new Map();
 
   const available = () => Boolean(clientRoot);
+  const tablesAvailable = () => available() && typeof run === "function";
+
+  // The client's index of its resources, read once: it is some 20 MB of text, read and split in the event loop, and
+  // it does not change under a running install. What could not be read is kept as well, and says so again.
+  let indexRead = null;
+  function resourceIndex() {
+    if (!indexRead) {
+      try {
+        indexRead = { index: readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8")) };
+      } catch (error) {
+        indexRead = { error };
+      }
+    }
+    if (indexRead.error) throw indexRead.error;
+    return indexRead.index;
+  }
 
   async function read(name, keys = null) {
     const described = tables[name];
-    const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+    const index = resourceIndex();
     const relative = index.get(described.resource);
     if (!relative) throw new Error(`The client's index has no ${described.resource}.`);
     const printed = await run({
@@ -369,14 +390,22 @@ function createClientBuiltData({
   // name -> Map of key -> Promise of the row (null where the table has no such row), or of undefined where it could
   // not be read (and the key is then let go, to be asked again).
   const rowReads = new Map();
+  // name -> why its rows cannot be read, where that will not change: a Python that is not there, a loader that fails,
+  // a file the index has not. Asked again, such a table answers null at once. Only a loader stopped for its time
+  // (runLoader's `transient`) is let go, to be run again.
+  const rowFailures = new Map();
   function rows(name, keys) {
-    if (!available() || !Object.hasOwn(tables, name)) return Promise.resolve(null);
+    if (!tablesAvailable() || !Object.hasOwn(tables, name) || rowFailures.has(name)) return Promise.resolve(null);
     const wanted = [...new Set(keys.map(Number))].filter((key) => Number.isSafeInteger(key) && key >= 0);
     if (!rowReads.has(name)) rowReads.set(name, new Map());
     const kept = rowReads.get(name);
     const missing = wanted.filter((key) => !kept.has(key));
     if (missing.length > 0) {
       const reading = read(name, missing).catch((error) => {
+        if (!(error && error.transient) && !rowFailures.has(name)) {
+          rowFailures.set(name, error);
+          state.set(name, { loaded: false, rows: 0, error: String((error && error.message) || error) });
+        }
         onError(error);
         return null;
       });
@@ -396,7 +425,7 @@ function createClientBuiltData({
   }
 
   function table(name) {
-    if (!available() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
+    if (!tablesAvailable() || !Object.hasOwn(tables, name) || tables[name].rowsOnly) return Promise.resolve(null);
     if (!reads.has(name)) {
       reads.set(name, read(name).then(
         (loaded) => {
@@ -420,7 +449,7 @@ function createClientBuiltData({
     if (!available()) return Promise.resolve(null);
     if (!infoBubbleGroupsRead) {
       infoBubbleGroupsRead = Promise.resolve().then(() => {
-        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const index = resourceIndex();
         const relative = index.get(INFO_BUBBLES);
         if (!relative) throw new Error(`The client's index has no ${INFO_BUBBLES}.`);
         const { DatabaseSync } = require("node:sqlite");
@@ -455,7 +484,7 @@ function createClientBuiltData({
     if (!available()) return Promise.resolve(null);
     if (!infoBubbleTypeBonusesRead) {
       infoBubbleTypeBonusesRead = Promise.resolve().then(() => {
-        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const index = resourceIndex();
         const relative = index.get(INFO_BUBBLES);
         if (!relative) throw new Error(`The client's index has no ${INFO_BUBBLES}.`);
         const { DatabaseSync } = require("node:sqlite");
@@ -484,7 +513,7 @@ function createClientBuiltData({
     if (!available()) return Promise.resolve(null);
     if (!infoBubbleTypeElementsRead) {
       infoBubbleTypeElementsRead = Promise.resolve().then(() => {
-        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const index = resourceIndex();
         const relative = index.get(INFO_BUBBLES);
         if (!relative) throw new Error(`The client's index has no ${INFO_BUBBLES}.`);
         const { DatabaseSync } = require("node:sqlite");
@@ -550,7 +579,7 @@ function createClientBuiltData({
     if (!available()) return Promise.resolve(null);
     if (!cloneGradesRead) {
       cloneGradesRead = Promise.resolve().then(() => {
-        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const index = resourceIndex();
         const relative = index.get(CLONE_GRADES);
         if (!relative) throw new Error(`The client's index has no ${CLONE_GRADES}.`);
         const { DatabaseSync } = require("node:sqlite");
@@ -584,7 +613,7 @@ function createClientBuiltData({
     if (!available()) return Promise.resolve(null);
     if (!fighterAbilitiesRead) {
       fighterAbilitiesRead = Promise.resolve().then(() => {
-        const index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
+        const index = resourceIndex();
         const relative = index.get(FIGHTER_ABILITIES_BY_TYPE);
         if (!relative) throw new Error(`The client's index has no ${FIGHTER_ABILITIES_BY_TYPE}.`);
         const { DatabaseSync } = require("node:sqlite");
@@ -708,6 +737,7 @@ function createClientBuiltData({
 
   return {
     available,
+    tablesAvailable,
     table,
     rows,
     systemObjects,
@@ -731,7 +761,7 @@ function createClientBuiltData({
       for (const name of Object.keys(tables)) {
         out[name] = state.get(name) || { loaded: false, rows: 0, error: null };
       }
-      return { available: available(), python, tables: out };
+      return { available: available(), tablesAvailable: tablesAvailable(), python, tables: out };
     },
   };
 }

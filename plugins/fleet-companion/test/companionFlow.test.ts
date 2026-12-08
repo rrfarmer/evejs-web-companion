@@ -264,8 +264,6 @@ function chatHarness(
   options: {
     readonly humanMemberCharacterID?: number;
     readonly chatEntries?: readonly unknown[];
-    /** The station the roster says the commander is docked in; absent says nothing. */
-    readonly commanderStationID?: number;
     readonly characterNames?: Readonly<Record<number, string>>;
   } = {},
 ) {
@@ -306,9 +304,6 @@ function chatHarness(
                     keyVal([
                       ["charID", ALLOWED_CHAT_SENDER],
                       ["role", 1],
-                      ...(options.commanderStationID === undefined
-                        ? []
-                        : [["stationID", options.commanderStationID] as const]),
                     ]),
                   ],
                 ],
@@ -693,11 +688,6 @@ test("a chat order older than FLEET_BROADCAST_TTL_MS does not reach the loop", a
   const { store, flow, calls } = chatHarness({
     humanMemberCharacterID: HUMAN_FLEET_MEMBER,
     chatEntries: [alignChatLine(FLEET_BROADCAST_TTL_MS + 5_000)],
-    // The commander is docked, by the roster's own word. Off this grid and
-    // somewhere unknown, it would be warped to (rung 9b, the rejoin) and the
-    // pilot would not be idle; docked, there is nothing to rejoin, so "Standing
-    // by" is still the answer to the question this test asks.
-    commanderStationID: STATION,
   });
   const request: FleetCompanionRequest = {
     ...DEFAULT_FLEET_COMPANION_REQUEST,
@@ -712,10 +702,13 @@ test("a chat order older than FLEET_BROADCAST_TTL_MS does not reach the loop", a
       !calls.some((each) => each.startsWith("beyonce.CmdAlignTo") || each === "/api/bridge/flight/align"),
       "a chat order past its TTL must not be obeyed -- a lapsed order is exactly as stale as a lapsed broadcast",
     );
+    // With the order dropped as stale the pilot is back on its own ladder: the
+    // commander is off this grid, so that is the rejoin warp (rung 9b), which no
+    // longer stands down for what the roster says.
     assert.equal(
       companionState(store).get().phase,
-      "Standing by",
-      "with the order dropped as stale, this supervised pilot has nothing to obey",
+      "Rejoining the fleet",
+      "with the order dropped as stale, this supervised pilot falls back to its own ladder",
     );
   } finally {
     companionOf(flow).stopFleetCompanion();
@@ -1338,8 +1331,11 @@ function gridHarness(options: {
    * 200 (seen live 2026-10-14 12:00:11 UTC). `entities` is ignored when set.
    */
   readonly blind?: boolean;
+  /** A ship whose shield, armour and hull are all at five percent: below every flee floor. */
+  readonly hurt?: boolean;
 }) {
   const calls: RecordedCall[] = [];
+  const health = options.hurt === true ? 0.05 : 1;
 
   function spaceBodyWithGrid(): unknown {
     if (options.blind === true) {
@@ -1370,9 +1366,9 @@ function gridHarness(options: {
           radius: 60,
           position: { x: 0, y: 0, z: 0 },
           velocity: { x: 0, y: 0, z: 0 },
-          shieldRatio: 1,
-          armorRatio: 1,
-          hullRatio: 1,
+          shieldRatio: health,
+          armorRatio: health,
+          hullRatio: health,
           capacitorRatio: 1,
           // Nothing running, so the tank rung's `active` set is a real empty:
           // a hardener it leaves dark was left dark by the fight test itself.
@@ -1425,6 +1421,41 @@ function gridHarness(options: {
   const store = createClientStore();
   return { store, flow: createAppFlow(store, { fetch: fakeFetch }), calls };
 }
+
+// A drone this pilot left in space when it warped off: its owner is kept and
+// nobody controls it (droneRuntime.js abandonDroneInSpace). Back on its grid the
+// companion asks for it with the client's own "Reconnect to Lost Drones" call,
+// and for nobody else's.
+const LOST_DRONE_ID = 9301;
+const SOMEONE_ELSES_DRONE_ID = 9302;
+
+function looseDrone(itemID: number, ownerID: number): unknown {
+  return {
+    itemID, kind: "drone", typeID: 2185, radius: 5,
+    position: { x: 3_000, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+    shieldRatio: 1, armorRatio: 1, hullRatio: 1,
+    isNpc: false, isSelf: false, ownerID, controllerID: null,
+    droneActivity: null, targetEntityID: null,
+  };
+}
+
+test("this pilot's own lost drone on grid is reconnected through the real observe(), and nobody else's", async () => {
+  const { store, flow, calls } = gridHarness({
+    entities: [looseDrone(LOST_DRONE_ID, OWN_CHARACTER_ID), looseDrone(SOMEONE_ELSES_DRONE_ID, HUMAN_FLEET_MEMBER)],
+  });
+  await companionOf(flow).startFleetCompanion(DEFAULT_COMPANION_SETUP);
+  await waitForCompanionTick(() => companionState(store).get().why);
+  const reconnects = () =>
+    calls.filter((call) => call.path === "/api/bridge/call" && call.body.method === "CmdReconnectToDrones");
+  for (let waited = 0; reconnects().length === 0 && waited < 3_000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  companionOf(flow).stopFleetCompanion();
+  const first = reconnects()[0];
+  assert.ok(first !== undefined, `no reconnect was asked: ${String(companionState(store).get().why)}`);
+  assert.equal(first.body.service, "entity");
+  assert.deepEqual(first.body.args, [[LOST_DRONE_ID]]);
+});
 
 /** Did anything ask `/api/names` for THIS type id's group name? */
 function askedForGroupOf(calls: readonly RecordedCall[], typeID: number): boolean {
@@ -1703,6 +1734,36 @@ function wreckRow(itemID: number, distance: number): unknown {
     ownerID: null,
   };
 }
+
+test("a hurt pilot's warp to its station is the menu's at nought, as a pilot's own Dock is, never the autopilot's", async () => {
+  // Seen live 2026-11-29: the autopilot's call, which this server stops ten
+  // kilometres short, left a fleeing ship to fly the last 10 km in for about
+  // 37 s with its armour going. A retail Dock from warp range warps at nought
+  // (autopilot.py `__NavigateSystemTo`, `const.minWarpEndDistance`).
+  const station = {
+    itemID: STATION,
+    kind: "station",
+    typeID: 1529,
+    radius: 0,
+    position: { x: 200_000, y: 0, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    isSelf: false,
+    ownerID: null,
+  };
+  const { store, flow, calls } = gridHarness({ entities: [station], hurt: true });
+
+  await companionOf(flow).startFleetCompanion(DEFAULT_COMPANION_SETUP);
+  await waitForCompanionTick(() => companionState(store).get().why);
+  companionOf(flow).stopFleetCompanion();
+
+  const beyonce = calls.filter((call) => call.path === "/api/bridge/call" && call.body.service === "beyonce");
+  const warps = beyonce.filter((call) => String(call.body.method).startsWith("CmdWarpToStuff"));
+  assert.deepEqual(
+    warps.map((call) => [call.body.method, call.body.args, call.body.kwargs]),
+    [["CmdWarpToStuff", ["item", STATION], { minRange: 0 }]],
+    `the flee's one warp, phase ${String(companionState(store).get().phase)}: ${String(companionState(store).get().why)}`,
+  );
+});
 
 test("a grid with a wreck on it asks the BFF what other pilots have already emptied", async () => {
   const { store, flow, calls } = gridHarness({ entities: [wreckRow(80020, 25_000)] });

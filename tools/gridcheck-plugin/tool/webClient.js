@@ -21,6 +21,11 @@ const DIRTY_LABEL = "gridcheck.dirty";
 const BOT_LOGS = "/app/data/bot-logs";
 // Where the BFF's own code is: src/botHost.js runs web/src, and a plugin's backend is its own process.
 const BFF_CODE = ["src", "web/src", "plugins"];
+// The EVE client install the BFF reads, read-only. Its build is the one the BFF presents to the server.
+const CLIENT_MOUNT = "/srv/eve-client";
+// Where a tree's server names the client build it speaks, and where the tree's Play.bat names its client.
+const PROTOCOL_PROFILE = path.join("src", "network", "protocolProfile.js");
+const LAUNCHER_CONFIG = path.join("tools", "ClientSETUP", "scripts", "EvEJSConfig.bat");
 
 const HANDLED_CONNECTION_VARS = new Set([
   "EVEJS_GATEWAY_URL", "EVEJS_GAME_HOST", "EVEJS_GAME_PORT", "EVEJS_PUBLIC_GATEWAY_URL", "EVEJS_XMPP_HOST", "EVEJS_XMPP_PORT",
@@ -94,7 +99,8 @@ const webUrl = (ports) => `http://127.0.0.1:${webPort(ports)}`;
 const containerName = (ports) => `gridcheck-web-${ports.slot}`;
 const volumeName = (ports) => `gridcheck-web-data-${ports.slot}`;
 
-// The container's environment. Every connection it makes goes to `ports`.
+// The container's environment. Every connection it makes goes to `ports`. The client install is
+// there for its build and its files; the container can't run it, so the native client layer is off.
 function containerEnv(ports, { sdeFolder }) {
   const host = HOST_FROM_CONTAINER;
   return {
@@ -108,6 +114,8 @@ function containerEnv(ports, { sdeFolder }) {
     EVEJS_GAMESTORE_DATA_DIR: "/srv/evejs/_local/gameStore/data",
     EVEJS_SDE_DIR: `/srv/evejs/_local/sde/${sdeFolder}`,
     EVEJS_WEB_POC_DATA_DIR: "/app/data",
+    EVEJS_CLIENT_ROOT: CLIENT_MOUNT,
+    EVEJS_NATIVE_CLIENT: "off",
     PORT: String(CONTAINER_PORT),
     HOST: "0.0.0.0",
     NODE_ENV: "production",
@@ -163,6 +171,81 @@ function sdeFolderIn(reference) {
   return names[0] || null;
 }
 
+// The client build a tree's server speaks: clientBuild in its protocol profile. -> number, or null
+function serverClientBuild(treeRoot) {
+  let serverDir = "server";
+  try {
+    serverDir = JSON.parse(fs.readFileSync(path.join(treeRoot, "gridcheck.config.json"), "utf8")).serverDir || serverDir;
+  } catch (_error) {
+    // A tree without one keeps its server in server/.
+  }
+  try {
+    const match = /\bclientBuild\s*:\s*([\d_]+)/.exec(fs.readFileSync(path.join(treeRoot, serverDir, PROTOCOL_PROFILE), "utf8"));
+    return match ? Number(match[1].replace(/_/g, "")) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// An install's build, from its tq/start.ini. -> number, or null when it isn't an install
+function installBuild(root) {
+  try {
+    const match = /^[ \t]*build[ \t]*=[ \t]*(\d+)[ \t]*\r?$/im.exec(fs.readFileSync(path.join(root, "tq", "start.ini"), "utf8"));
+    return match ? Number(match[1]) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The installs a folder names: itself, the install above its tq folder, or the installs one level
+// inside it (a drive holding "EVE Online - <build>" folders). -> [{ root, build }]
+function clientInstalls(folder) {
+  const own = [folder, path.basename(folder).toLowerCase() === "tq" ? path.dirname(folder) : null].filter(Boolean)
+    .map((root) => ({ root, build: installBuild(root) })).filter((install) => install.build);
+  if (own.length) return own.slice(0, 1);
+  let entries = [];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  } catch (_error) {
+    return [];
+  }
+  return entries.map((entry) => path.join(folder, entry.name)).map((root) => ({ root, build: installBuild(root) })).filter((install) => install.build);
+}
+
+// The folder the tree's Play.bat runs its client from. -> path, or null
+function launcherClientPath(treeRoot) {
+  try {
+    const match = /^\s*set\s+"EVEJS_CLIENT_PATH=([^"]+)"/im.exec(fs.readFileSync(path.join(treeRoot, LAUNCHER_CONFIG), "utf8"));
+    return match ? match[1].trim() : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The client install whose build is the one this tree's server speaks, so the BFF presents that
+// build at login. From --client (an install, or a folder of installs), else the folder the tree's
+// own Play.bat names. -> { root, build, source }
+function chooseClient({ treeRoot, client = null }) {
+  const wanted = serverClientBuild(treeRoot);
+  if (!wanted) {
+    throw new Error(`can't tell which client build ${treeRoot}'s server speaks: no clientBuild in its ${PROTOCOL_PROFILE.split(path.sep).join("/")}`);
+  }
+  const named = client ? path.resolve(String(client)) : launcherClientPath(treeRoot);
+  const source = client ? "--client" : LAUNCHER_CONFIG.split(path.sep).join("/");
+  if (!named) {
+    throw new Error(`the web client needs an EVE client install of build ${wanted}, the one this tree's server speaks, and none is named: ` +
+      `pass --client <install, or a folder holding installs>, or run this tree's Play.bat once so its launcher config names one`);
+  }
+  const installs = clientInstalls(named);
+  const match = installs.find((install) => install.build === wanted);
+  if (!match) {
+    const found = installs.length ? `it holds build ${installs.map((install) => install.build).join(", ")}` : "it holds no install (no tq/start.ini)";
+    throw new Error(`the web client needs an EVE client install of build ${wanted}, the one this tree's server speaks; ${source} names ${named}, and ` +
+      `${found}. Pass --client <install of build ${wanted}, or a folder holding one>`);
+  }
+  return { root: match.root, build: match.build, source };
+}
+
 async function checkoutInfo(checkout) {
   const head = await run("git", ["rev-parse", "--short", "HEAD"], { cwd: checkout });
   const status = await run("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: checkout });
@@ -185,8 +268,9 @@ async function imageInfo(image) {
   }
 }
 
-// Which checkout to test, and which tree's reference data (the static tables and the SDE) it reads.
-function chooseCheckout(io, { dir, reference }) {
+// Which checkout to test, which tree's reference data (the static tables and the SDE) it reads, and
+// which client install it presents itself as.
+function chooseCheckout(io, { dir, reference, client }) {
   const settings = readSettings(io);
   const checkout = path.resolve(String(dir || settings.dir || ""));
   const refTree = path.resolve(String(reference || settings.reference || io.treeRoot));
@@ -195,8 +279,14 @@ function chooseCheckout(io, { dir, reference }) {
     throw new io.CliError(`${checkout} is not a web client checkout (no src/server.js and Dockerfile)`);
   }
   if (!sdeFolderIn(refTree)) throw new io.CliError(`${refTree} has no _local/sde/*-jsonl; pass --reference with a tree that has it`);
-  writeSettings(io, { ...settings, dir: checkout, reference: refTree });
-  return { checkout, reference: refTree, sdeFolder: sdeFolderIn(refTree) };
+  let install;
+  try {
+    install = chooseClient({ treeRoot: io.treeRoot, client: client || settings.client || null });
+  } catch (error) {
+    throw new io.CliError(error.message);
+  }
+  writeSettings(io, { ...settings, dir: checkout, reference: refTree, ...(client ? { client: path.resolve(String(client)) } : {}) });
+  return { checkout, reference: refTree, sdeFolder: sdeFolderIn(refTree), client: install };
 }
 
 async function imageFor(io, checkout, { build = true, image = null } = {}) {
@@ -218,7 +308,7 @@ async function imageFor(io, checkout, { build = true, image = null } = {}) {
 // Starts the BFF, replacing one a previous run left. -> { url, commit, dirty, image, checkout }
 async function startWebClient(io, options = {}) {
   const ports = serverPorts(io);
-  const { checkout, reference, sdeFolder } = chooseCheckout(io, options);
+  const { checkout, reference, sdeFolder, client } = chooseCheckout(io, options);
   // An image built now is the checkout. A prebuilt one is whatever it was built from, so it is read itself.
   const prebuilt = Boolean(options.image) || options.build === false;
   if (!prebuilt) refuseUnhandled(io, unhandledConnectionVars(checkout));
@@ -232,7 +322,7 @@ async function startWebClient(io, options = {}) {
   const started = await docker(["run", "-d", "--name", name, "--label", "gridcheck-web=1",
     "--add-host", `${HOST_FROM_CONTAINER}:host-gateway`,
     "-p", `127.0.0.1:${webPort(ports)}:${CONTAINER_PORT}`,
-    "-v", `${volume}:/app/data`, "-v", `${reference}:/srv/evejs:ro`,
+    "-v", `${volume}:/app/data`, "-v", `${reference}:/srv/evejs:ro`, "-v", `${client.root}:${CLIENT_MOUNT}:ro`,
     ...envArgs, image]);
   if (started.status !== 0) throw new io.CliError(`the web client's container didn't start: ${String(started.stderr).trim()}`);
   const url = webUrl(ports);
@@ -252,7 +342,7 @@ async function startWebClient(io, options = {}) {
     }
     await io.sleep(1_000);
   }
-  return { url, image, checkout, ...(await imageInfo(image)) };
+  return { url, image, checkout, client, ...(await imageInfo(image)) };
 }
 
 async function webClientStatus(io) {
@@ -338,11 +428,14 @@ module.exports = {
   botLog,
   builtFrom,
   chooseCheckout,
+  chooseClient,
+  clientInstalls,
   containerEnv,
   containerName,
   containersOfSlot,
   readSettings,
   run,
+  serverClientBuild,
   serverPorts,
   signalPluginBackend,
   startWebClient,

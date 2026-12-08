@@ -77,7 +77,6 @@ test("a standalone page uses the third existing pin slot and renders a new-tab l
   assert.match(html, /<button[^>]+data-launch="window:plugin:first"/);
   assert.match(html, /data-launch="window:plugin:second".*data-launch="plugin:dashboard".*data-launch="plugins"/s);
   assert.match(html, /<button[^>]+data-launch="botManager"/);
-  assert.match(html, /<button[^>]+data-launch="industryManager"/);
 });
 
 test("a page requires a browser view; the backend can load the same manifest without Svelte", () => {

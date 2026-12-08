@@ -180,6 +180,76 @@ test("a drone of the pilot's left in space with no state asks for the whole stat
   assert.match(state.errors.at(-1)[1], /ask 1 of 3/);
 });
 
+test("a drone already without a state in the park's first state is lost: asked about three times, then left alone", async () => {
+  const clock = { ms: 0 };
+  const { session, space, state } = handTicked({}, { now: () => clock.ms });
+  session.attributes = { charid: 90000001, shipid: undock.shipID };
+  await space.start();
+  const slim = (fields) => new Map(Object.entries(fields));
+  const addDrone = (id) => {
+    space.park.ballpark.addBall({ id, isFree: true, mass: 5000, x: id % 10 });
+    space.park.slimItems.set(id, slim({ itemID: BigInt(id), typeID: 2183, groupID: 100, categoryID: 18, ownerID: 90000001 }));
+  };
+  // Signed in with a drone left out when the last session ended: the server states only the drones a ship controls,
+  // so the first state has its ball and slim item and no row for it. Put in as that state is applied.
+  const [lost, launched] = [9100000000011, 9100000000012];
+  const onTick = space.park.onTick.bind(space.park);
+  let first = true;
+  space.park.onTick = (time) => {
+    onTick(time);
+    if (first && space.park.validState) {
+      first = false;
+      addDrone(lost);
+    }
+  };
+  for (const notification of notifications(undock)) space.feed(notification);
+  state.tick();
+  state.sim += 1;
+  state.frame();
+  assert.equal(space.park.validState, true);
+  assert.equal(space.park.stateByDroneID.has(lost), false);
+  const asks = () => session.asked.filter((line) => line.endsWith("UpdateStateRequest")).length;
+  // The three asks, at the pace of any drone without a state, in case the first answer left it out.
+  for (const ms of [5000, 20000, 35000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 3);
+  // Then no more: no ship controls it, and asking cannot change that. Said once.
+  for (const ms of [65000, 95000, 125000, 300000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 3);
+  assert.equal(state.errors.length, 4);
+  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones .*first state \\(${lost}\\), after 3 asks: no ship controls them .*not asked about again$`));
+  // A drone launched since, and missing its state, is still asked about for as long as it lasts.
+  addDrone(launched);
+  for (const ms of [305000, 310000, 325000, 340000, 370000, 400000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 8);
+  assert.match(state.errors.at(-1)[1], new RegExp(`^1 of the pilot's drones in space had no state \\(${launched}\\).*ask 5, every 30 s`));
+  // Reconnected, the lost one has a state; losing it again after that, it is asked about as any other drone.
+  space.park.OnDroneStateChange(lost, 90000001, undock.shipID, 0, 2183, 90000001, null);
+  space.park.OnDroneStateChange(launched, 90000001, undock.shipID, 0, 2183, 90000001, null);
+  clock.ms = 401000;
+  state.frame();
+  space.park.stateByDroneID.delete(lost);
+  clock.ms = 402000;
+  state.frame();
+  clock.ms = 407000;
+  state.frame();
+  assert.equal(asks(), 9);
+  assert.match(state.errors.at(-1)[1], new RegExp(`\\(${lost}\\).*ask 1 of 3`));
+  for (const ms of [422000, 437000, 467000]) {
+    clock.ms = ms;
+    state.frame();
+  }
+  assert.equal(asks(), 12);
+});
+
 test("a park is fed the session's ballpark updates and nothing else, and steps when ticked", async () => {
   const { space, state } = handTicked();
   await space.start();
@@ -511,7 +581,7 @@ test("the snapshot of a real grid: every ball that has a slim item, in the gatew
     radius: ball.radius, position: { ...ball.newPos }, velocity: { ...ball.newVel }, isSelf: true,
     shieldRatio: 1, armorRatio: 1, hullRatio: 1,
     characterID: undock.characterID, corporationID: 1000044, allianceID: null, securityStatus: 0, maxVelocity: 341, mode: "GOTO",
-    targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, compressionFacility: null,
+    targetEntityID: null, capacitorRatio: null, isNpc: false, npcEntityType: null, hostileResponseThreshold: null, compressionFacility: null,
   });
   assert.deepEqual(space.ship, {
     itemID: undock.shipID, typeID: 588, name: "Reaper", characterID: undock.characterID, ownerID: undock.characterID,
@@ -813,6 +883,20 @@ test("a ship nobody flies is the law's only if it is of the law's groups and not
   assert.deepEqual([9999, 10000, 500014, 3008416, 89999999, 90000000, 98000001, 140000009].map((ownerID) => kindOfShip({ ...hulk, ownerID })[1]), [false, true, true, true, true, false, false, false]);
   // With no owner said, or the system's, a player's hull is not taken for an NPC's.
   assert.deepEqual([kindOfShip({ ...hulk, ownerID: null }), kindOfShip({ ...hulk, ownerID: 1 })], [["ship", false, null], ["ship", false, null]]);
+  // The threshold itself rides on an NPC's row, for the page to take a hostile target by, as the client does: a
+  // pirate sent 11, the ORE fleet -5, and a faction warfare Infrastructure Hub (an Entity of group 925, which
+  // this server sends to every ship in its system) none.
+  const thresholdOf = (fields) => {
+    kindOfShip(fields);
+    return projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID }).entities.find((each) => each.itemID === next).hostileResponseThreshold;
+  };
+  assert.equal(thresholdOf({ typeID: 23707, groupID: 550, hostile_response_threshold: 11, friendly_response_threshold: 11 }), 11);
+  assert.equal(thresholdOf({ typeID: 42533, groupID: 1764, hostile_response_threshold: -5, friendly_response_threshold: 5 }), -5);
+  assert.equal(thresholdOf({ typeID: 29304, groupID: 925, ownerID: 500002 }), null);
+  assert.deepEqual(kindOfShip({ typeID: 29304, groupID: 925, ownerID: 500002 }), ["ship", true, "npc"]);
+  // A ship somebody is flying carries none, whatever its slim item says.
+  assert.equal(thresholdOf({ typeID: 587, groupID: 25, categoryID: 6, ownerID: 140000009, charID: 140000009, hostile_response_threshold: -11 }), null);
+
   // A structure an NPC corporation owns is not a ship nobody flies.
   next += 1;
   park.ballpark.addBall({ id: next, x: 8e5, radius: 5000 });
@@ -1274,6 +1358,29 @@ test("a drone's notice of its own goes to the pilot's park, as michelle sends it
   assert.equal(space.feed({ method: "OnDroneStateChange", args: null }), false);
   assert.equal(space.feed({ method: "OnDroneActivityChange", args: undefined }), false);
   assert.deepEqual([space.park.stateByDroneID.size, state.errors], [1, []]);
+});
+
+test("a drone's activity that comes inside a ballpark update is kept and let go, as michelle's Park applies it", async () => {
+  // Since v261028.1 the server queues OnDroneActivityChange into the ballpark update beside the drone's state
+  // (droneRuntime.js queueDroneGameplayEvent), as (droneID, activityID, activity), with nulls when the drone is idle.
+  const { session, space, state } = handTicked();
+  session.attributes = { charid: 90000001, shipid: BigInt(undock.shipID) };
+  await space.start();
+  for (const update of destinyUpdates(undock).slice(0, 5)) space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: update.entries }, update.waitForBubble] });
+  state.tick();
+  const drone = 9000000000201n;
+  const entry = (funcName, args) => [space.park.currentTime, [Buffer.from(funcName), args]];
+  space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: [
+    entry("OnDroneStateChange", [drone, 90000001, BigInt(undock.shipID), 1, 2454, 90000001, 9000000000301n]),
+    entry("OnDroneActivityChange", [drone, 3, "attacking"]),
+  ] }, false] });
+  state.tick();
+  assert.deepEqual([space.park.stateByDroneID.get(9000000000201)?.activityState, space.park.activityByDrone.get(9000000000201)], [1, ["attacking", 3]]);
+  space.feed({ method: "DoDestinyUpdate", args: [{ type: "list", items: [entry("OnDroneActivityChange", [drone, null, null])] }, false] });
+  state.tick();
+  assert.equal(space.park.activityByDrone.has(9000000000201), false);
+  // Neither entry is passed over as one the park cannot apply.
+  assert.deepEqual(state.errors, []);
 });
 
 test("a wreck's and a can's row carry the corporation and the loot rights their slim item names, as the client's HaveLootRight reads them", () => {

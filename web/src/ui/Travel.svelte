@@ -319,43 +319,15 @@
      app/autopilotStopAtEachWaypoint.ts). -->
 <section class="route-panel">
   <h2>{routeWord(ROUTE_WORDS.route, "Route")}{#if routeShown !== null}{" "}<small>{countWord(ROUTE_WORDS.jumps, { num: routeShown.jumps }, `${routeShown.jumps} jumps`)}</small>{/if}</h2>
-  {#if $waypoints.length === 0}
-    <p class="empty">{routeWord(ROUTE_WORDS.noDestination, "Nowhere set")}</p>
-  {:else}
-    <p>{routeWord(ROUTE_WORDS.currentDestination, "Heading for")}: <strong>{placeName($waypoints[$waypoints.length - 1] ?? 0)}</strong></p>
-    {#if routeShown !== null && routeShown.markers.length > 0}
-      <!-- A marker for each place on the way (UpdateRoute 284 to 344): its system's security's colour, a waypoint's
-           and a station's each their own shape. -->
-      <div class="route-markers">
-        {#each routeShown.markers as marker, i (i)}
-          <span class="route-marker {marker.kind}" title={markerTip(marker)}
-            style:background-color={marker.security === null ? "grey" : securityStatusColor(marker.security)}></span>
-        {/each}
-      </div>
+  <!-- The destination on the left and the autopilot's tick on the right, on one line, as the route panel's header has
+       them. -->
+  <div class="route-head">
+    {#if $waypoints.length === 0}
+      <p class="empty">{routeWord(ROUTE_WORDS.noDestination, "Nowhere set")}</p>
+    {:else}
+      <p>{routeWord(ROUTE_WORDS.currentDestination, "Heading for")}: <strong>{placeName($waypoints[$waypoints.length - 1] ?? 0)}</strong></p>
     {/if}
-    <ol class="route">
-      {#each $waypoints as id (id)}
-        <li>
-          {placeName(id)}
-          <button type="button" class="minor" onclick={() => flow.clearWaypoints(id)}>{routeWord(ROUTE_WORDS.removeWaypoint, "Take off")}</button>
-        </li>
-      {/each}
-    </ol>
-    <p class="controls">
-      <button type="button" class="minor" onclick={() => flow.clearWaypoints()}>{routeWord(ROUTE_WORDS.clearAll, "Clear the route")}</button>
-      {#if $waypoints.length > 1}
-        <button type="button" class="minor" disabled={busy} onclick={() => void run(() => flow.optimizeRoute())}>{routeWord(ROUTE_WORDS.optimize, "Best order")}</button>
-      {/if}
-    </p>
-  {/if}
-  {#if showRouteWindow}
-    <!-- Manage Route (infoPanelRoute.py 123): the route window, offered whatever the route. -->
-    <p class="controls">
-      <button type="button" class="minor" onclick={() => showRouteWindow?.()}>{routeWord(ROUTE_WORDS.manageRoute, "Waypoints and avoidance")}</button>
-    </p>
-  {/if}
-  <p class="controls">
-    <label>
+    <label class="tick">
       <input
         type="checkbox"
         checked={$autopilotOn}
@@ -367,7 +339,41 @@
       />
       {routeWord(ROUTE_WORDS.autopilotActive, "Autopilot on")}
     </label>
-  </p>
+  </div>
+  {#if $waypoints.length > 0}
+    {#if routeShown !== null && routeShown.markers.length > 0}
+      <!-- A marker for each place on the way (UpdateRoute 284 to 344): its system's security's colour, a waypoint's
+           and a station's each their own shape. -->
+      <div class="route-markers">
+        {#each routeShown.markers as marker, i (i)}
+          <span class="route-marker {marker.kind}" title={markerTip(marker)}
+            style:background-color={marker.security === null ? "grey" : securityStatusColor(marker.security)}></span>
+        {/each}
+      </div>
+    {/if}
+    <ol class="route travel-rows">
+      {#each $waypoints as id (id)}
+        <li>
+          <span class="row-name">{placeName(id)}</span>
+          <button type="button" class="minor" onclick={() => flow.clearWaypoints(id)}>{routeWord(ROUTE_WORDS.removeWaypoint, "Take off")}</button>
+        </li>
+      {/each}
+    </ol>
+  {/if}
+  {#if $waypoints.length > 0 || showRouteWindow}
+    <p class="button-row">
+      {#if $waypoints.length > 0}
+        <button type="button" class="minor" onclick={() => flow.clearWaypoints()}>{routeWord(ROUTE_WORDS.clearAll, "Clear the route")}</button>
+      {/if}
+      {#if $waypoints.length > 1}
+        <button type="button" class="minor" disabled={busy} onclick={() => void run(() => flow.optimizeRoute())}>{routeWord(ROUTE_WORDS.optimize, "Best order")}</button>
+      {/if}
+      {#if showRouteWindow}
+        <!-- Manage Route (infoPanelRoute.py 123): the route window, offered whatever the route. -->
+        <button type="button" class="minor" onclick={() => showRouteWindow?.()}>{routeWord(ROUTE_WORDS.manageRoute, "Waypoints and avoidance")}</button>
+      {/if}
+    </p>
+  {/if}
 </section>
 
 <!-- The run's own controls while a route runs; the search, the route settings and the destination by number whatever
@@ -390,25 +396,21 @@
   <section>
     <h2>Set destination</h2>
     <p class="note">
-      Search for a solar system, constellation, region, station or structure by
-      name, as the client's route panel searches, and put a place on the route;
-      the autopilot flies there once it is on. The route is planned from where
-      you are when it starts.
+      A system, constellation, region, station or structure, by name. The route
+      is planned from where you are when the autopilot starts.
     </p>
-    <p class="controls">
-      <label>
-        Search
-        <input
-          type="search"
-          bind:value={searchQuery}
-          placeholder={routeWord(SEARCH_WORDS.hint, "e.g. Jita")}
-          onkeydown={(event) => {
-            if (event.key === "Enter") {
-              void search();
-            }
-          }}
-        />
-      </label>
+    <p class="search-row">
+      <input
+        type="search"
+        aria-label="Search"
+        bind:value={searchQuery}
+        placeholder={routeWord(SEARCH_WORDS.hint, "e.g. Jita")}
+        onkeydown={(event) => {
+          if (event.key === "Enter") {
+            void search();
+          }
+        }}
+      />
       <button type="button" disabled={busy || searchQuery.trim().length < 1} onclick={() => void search()}>
         {routeWord(SEARCH_WORDS.button, "Search")}
       </button>
@@ -426,7 +428,8 @@
 
   <section class="route-settings">
     <h2>Route settings</h2>
-    <p class="controls">
+    <!-- The three kinds of route, drawn as one switch of three. -->
+    <div class="route-types">
       {#each OFFERED_ROUTE_TYPES as routeType (routeType)}
         <label class="route-type">
           <input
@@ -439,8 +442,8 @@
           {routeSettingWords(routeType as "shortest" | "safe" | "unsafe", settingText)}
         </label>
       {/each}
-    </p>
-    <p class="controls">
+    </div>
+    <p>
       <label class="route-penalty">
         <input
           type="range"
@@ -453,9 +456,11 @@
         />
         {penaltyWords(routeSettingWords("penalty", settingText), penaltyShown)}
       </label>
+    </p>
+    <div class="ticks">
       <!-- Whether the route may go through the Ansiblex jump gates the pilot may use (nav/jumpGates.ts); clicked, the jump
            gates are read again and the route optimized. -->
-      <label class="route-jump-gates">
+      <label class="tick route-jump-gates">
         <input
           type="checkbox"
           checked={includingJumpGates(routeSettings)}
@@ -468,7 +473,7 @@
       <!-- The ticks that add the server's lists, in the route panel's order (pod kills, the Triglavians' and EDENCOM's
            systems), each before the list's own tick. -->
       {#each AVOIDANCE_TICKS as tick (tick)}
-        <label class="route-avoid-list">
+        <label class="tick route-avoid-list">
           <input
             type="checkbox"
             checked={avoidanceTickOn(routeSettings, tick)}
@@ -479,7 +484,7 @@
           {routeSettingWords(tick, settingText)}
         </label>
       {/each}
-      <label class="route-avoid">
+      <label class="tick route-avoid">
         <input
           type="checkbox"
           checked={avoidingSystems(routeSettings)}
@@ -491,7 +496,7 @@
         />
         {routeSettingWords("avoidSystems", settingText)}
       </label>
-      <label class="route-stop-each">
+      <label class="tick route-stop-each">
         <input
           type="checkbox"
           checked={$disableAutopilotAtEachWaypoint}
@@ -502,30 +507,30 @@
         />
         {routeWord(ROUTE_WORDS.disableAtEachWaypoint, "Turn the autopilot off at each waypoint")}
       </label>
-    </p>
+    </div>
   </section>
 
+  <!-- A station's or a system's number, for when its name is not to hand: folded away, as it is seldom wanted. -->
   <section>
-    <h2>Destination by ID</h2>
-    <p class="note">Advanced: enter a station or solar system ID directly.</p>
-    <p class="controls">
-      <label>
-        Destination
+    <details class="collapsible">
+      <summary><span class="collapse-title">Destination by ID</span><span class="collapse-hint">a station's or a solar system's number</span></summary>
+      <p class="search-row">
         <input
           type="number"
           min="1"
+          aria-label="Destination"
           bind:value={destinationInput}
           placeholder="station or system ID"
         />
-      </label>
-      <button
-        type="button"
-        disabled={busy || parseID(destinationInput) === 0}
-        onclick={() => { error = ""; flow.setDestination(parseID(destinationInput)); }}
-      >
-        {routeWord(ROUTE_WORDS.setDestination, "Head there")}
-      </button>
-    </p>
+        <button
+          type="button"
+          disabled={busy || parseID(destinationInput) === 0}
+          onclick={() => { error = ""; flow.setDestination(parseID(destinationInput)); }}
+        >
+          {routeWord(ROUTE_WORDS.setDestination, "Head there")}
+        </button>
+      </p>
+    </details>
   </section>
 
 {#if $travel.status !== "idle"}
@@ -573,4 +578,69 @@
   .route-marker { display: inline-block; width: 8px; height: 8px; }
   .route-marker.waypoint { transform: rotate(45deg) scale(0.85); }
   .route-marker.station { border-radius: 50%; }
+
+  /* The panel's own rows: the shared `.controls > label` stacks a label over a full-width field, which is right for a
+     text box and wrong for a tick, whose box it stretched across the window away from its words. */
+  section + section { margin-top: 1rem; }
+  details.collapsible > summary { list-style: none; }
+  details.collapsible > summary::-webkit-details-marker { display: none; }
+  details.collapsible > summary::before {
+    content: "";
+    align-self: center;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 2px solid var(--color-muted);
+    border-bottom: 2px solid var(--color-muted);
+    transform: rotate(-45deg);
+    transition: transform 0.15s;
+  }
+  details.collapsible[open] > summary::before { transform: rotate(45deg); }
+  .route-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; }
+  .route-head > p { flex: 1 1 16rem; margin: 0; }
+  .route-head > .empty { padding: 0.5rem 0.75rem; text-align: left; }
+  .tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--color-text);
+    cursor: pointer;
+  }
+  .tick input { flex: none; margin: 0; }
+  .tick:has(input:disabled) { color: var(--color-muted); cursor: default; }
+  .button-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 0; }
+  .search-row { display: flex; gap: 0.4rem; margin: 0.4rem 0; }
+  .search-row > input { flex: 1 1 auto; min-width: 0; }
+  .search-row > button { flex: none; }
+
+  /* A waypoint: its name on the left, its button on the right. (Places found are LocationSearchResults'.) */
+  .travel-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; padding: 0.15rem 0; }
+  .travel-rows .row-name { flex: 1 1 14rem; min-width: 0; }
+  .travel-rows li::marker { color: var(--color-muted); }
+
+  /* The kind of route: one switch of three, its radio buttons hidden behind their words. */
+  .route-types { display: flex; flex-wrap: wrap; margin: 0.3rem 0 0.6rem; }
+  .route-type {
+    position: relative;
+    flex: 1 1 10rem;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--color-line-strong);
+    color: var(--color-muted);
+    text-align: center;
+    cursor: pointer;
+  }
+  .route-type + .route-type { margin-left: -1px; }
+  .route-type input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .route-type:hover { color: var(--color-text); }
+  .route-type:has(input:checked) {
+    z-index: 1;
+    border-color: var(--color-accent);
+    background: rgb(127 180 217 / 0.14);
+    color: var(--color-text-bright);
+  }
+  .route-type:has(input:focus-visible) { outline: 2px solid var(--color-accent-bright); outline-offset: 1px; }
+  .route-penalty { display: flex; align-items: center; gap: 0.75rem; color: var(--color-text); }
+  .route-penalty input { flex: 0 1 14rem; }
+  .ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.45rem 1.25rem; }
+  .ticks .tick { align-items: flex-start; }
+  .ticks .tick input { margin-top: 0.15rem; }
 </style>

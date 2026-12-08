@@ -1592,7 +1592,7 @@ function createGamePortPilots({
   async function shipAttribute(attributeID, sessionFields = {}, bridgeSessionID = undefined) {
     const entry = held(bridgeSessionID, sessionFields);
     const place = whereabouts(entry);
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     return entry.dogma.attribute(place.shipID, attributeID);
   }
 
@@ -1604,8 +1604,16 @@ function createGamePortPilots({
   async function ship(sessionFields = {}, bridgeSessionID = undefined) {
     const entry = held(bridgeSessionID, sessionFields);
     const place = whereabouts(entry);
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     return { shipID: place.shipID, typeID: entry.dogma.typeOf(place.shipID) };
+  }
+
+  /** Read attributes together from the Dogma already primed by ship(). */
+  function shipAttributes(shipID, attributeIDs, sessionFields = {}, bridgeSessionID = undefined) {
+    const entry = held(bridgeSessionID, sessionFields);
+    const place = whereabouts(entry);
+    if (place.shipID !== shipID || entry.dogmaLoaded !== primedFor(entry, place)) return null;
+    return new Map(attributeIDs.map((id) => [id, entry.dogma.attribute(shipID, id)]));
   }
 
   /** One call the client makes of its own accord on the dogma location, in the client's form and in the ledger. */
@@ -1702,7 +1710,7 @@ function createGamePortPilots({
   async function shipInfo(sessionFields = {}, bridgeSessionID = undefined) {
     const entry = held(bridgeSessionID, sessionFields);
     const place = whereabouts(entry);
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     // A module just fitted is as the server has answered of it, once it has.
     await waitForItemWork(entry);
     // Only the row godma was primed with for this ship where it is now: never an earlier ship's, or this one's from
@@ -2851,7 +2859,7 @@ function createGamePortPilots({
     // service's GetAveragePrice), for how far each price is from it.
     if (retailNeeds(service, method) === "buy") await saleAveragesRead(entry, [Array.isArray(args) ? args[1] : null]);
     if (retailNeeds(service, method) === "dogma") {
-      await shipReadings(entry, whereabouts(entry));
+      await primeShipDogmaIfNeeded(entry, whereabouts(entry));
       await waitForItemWork(entry);
     }
     // The client's agents service has the table of agents from when its character was chosen, and asks for it only
@@ -2885,7 +2893,7 @@ function createGamePortPilots({
     if (service === "dogmaIM" && Object.hasOwn(TARGETS_KEPT, method)) {
       const kept = await run(entry, service, method, async () => {
         // Asking for them is godma's own, and godma is primed first.
-        if (entry.targetsOwed && whereabouts(entry).shipID) await shipReadings(entry, whereabouts(entry));
+        if (entry.targetsOwed && whereabouts(entry).shipID) await primeShipDogmaIfNeeded(entry, whereabouts(entry));
         return targetsRead(entry, method);
       });
       return { service, method, result: wireToBridgeJson(kept), notifications: drain(entry) };
@@ -4972,7 +4980,7 @@ function createGamePortPilots({
    * Location is still worth reporting where godma could not be primed: an unknown type says so, and is never guessed.
    */
   async function shipFacts(entry, place) {
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     const item = entry.dogma.item(place.shipID);
     const typeID = item ? positive(item.typeID) : null;
     const groupID = item ? positive(item.groupID) : null;
@@ -4993,29 +5001,26 @@ function createGamePortPilots({
     };
   }
 
-  /**
-   * godma.Prime: the ship's items and their attributes, from the dogma location
-   * bound for where the pilot is, in one call. Asked once for a ship in a
-   * place; after that godma is told of each change. Answers what dogma says of
-   * the ship now, or null if it could not be asked.
-   */
   /** What godma is primed for: a ship in a place. It is primed again for another ship, or the same one somewhere else. */
   const primedFor = (entry, place) => `${place.shipID}@${place.stationID ?? place.structureID ?? attribute(entry, "solarsystemid")}`;
 
-  async function shipReadings(entry, place) {
+  /** Return the shared GetAllInfo promise, or null when this ship is already primed here. */
+  function primeShipDogmaIfNeeded(entry, place) {
     const loadedFor = primedFor(entry, place);
-    if (entry.dogmaLoaded !== loadedFor) {
-      // Once for a ship in a place means once however many want its readings while the asking is out: the client
-      // has one godma, and one priming of it. Each of them waits for the one answer.
-      if (!entry.dogmaPriming || entry.dogmaPriming.for !== loadedFor) {
-        const priming = { for: loadedFor, done: null };
-        priming.done = primeGodma(entry, place, loadedFor).finally(() => {
-          if (entry.dogmaPriming === priming) entry.dogmaPriming = null;
-        });
-        entry.dogmaPriming = priming;
-      }
-      if (!(await entry.dogmaPriming.done)) return null; // the snapshot is still worth having; the readings say unknown
+    if (entry.dogmaLoaded === loadedFor) return null;
+    if (!entry.dogmaPriming || entry.dogmaPriming.for !== loadedFor) {
+      const priming = { for: loadedFor, done: null };
+      priming.done = primeGodma(entry, place, loadedFor).finally(() => {
+        if (entry.dogmaPriming === priming) entry.dogmaPriming = null;
+      });
+      entry.dogmaPriming = priming;
     }
+    return entry.dogmaPriming.done;
+  }
+
+  async function shipReadings(entry, place) {
+    const priming = primeShipDogmaIfNeeded(entry, place);
+    if (priming && !(await priming)) return null;
     return entry.dogma.shipReadings(place.shipID);
   }
 
@@ -5027,7 +5032,7 @@ function createGamePortPilots({
    */
   async function allInfoKept(entry) {
     const place = whereabouts(entry);
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     // A module just fitted is as the server has answered of it, once it has.
     await waitForItemWork(entry);
     if (!place.shipID || entry.dogmaLoaded !== primedFor(entry, place) || !entry.allInfo) return undefined;
@@ -5351,7 +5356,7 @@ function createGamePortPilots({
       };
     }
     // godma.Prime, if the ship has not been loaded for this place yet.
-    await shipReadings(entry, place);
+    await primeShipDogmaIfNeeded(entry, place);
     const probes = entry.scanner.activeProbes().slice(0, MAX_PROBES);
     const fitted = entry.dogma.onlineModule(place.shipID, GROUP_SCAN_PROBE_LAUNCHER);
     let launcher = null;
@@ -6890,7 +6895,7 @@ function createGamePortPilots({
       if (!couldBeAPilot(typeof invitee === "string" ? Number(invitee) : invitee)) throw fail("CALL_REFUSED", "That is no pilot to invite.");
       if (String(invitee) === String(entry.characterID)) throw fail("CALL_REFUSED", "A pilot does not invite itself to its own fleet.");
     }
-    if (retailNeeds(service, method) === "dogma") await shipReadings(entry, whereabouts(entry));
+    if (retailNeeds(service, method) === "dogma") await primeShipDogmaIfNeeded(entry, whereabouts(entry));
     const form = shape(service, method, args, kwargs, contextFor(entry));
     // GetAllInfo is godma's priming, asked once for a ship in a place: anyone's asking after is answered from godma.
     if (service === "dogmaIM" && method === "GetAllInfo") {
@@ -7105,6 +7110,7 @@ function createGamePortPilots({
     allianceTickersNamed,
     shipInfo,
     shipAttribute,
+    shipAttributes,
     // Explicit prerequisite, shared with this pilot's EXISTING inventory.
     // Preparing it does not demand a remote header or construct a StateManager.
     prepareInventoryHeader: (sessionFields = {}, bridgeSessionID = undefined) => held(bridgeSessionID, sessionFields).inventory.prepareItemHeader(),

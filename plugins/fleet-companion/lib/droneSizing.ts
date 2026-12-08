@@ -419,6 +419,94 @@ export interface LaunchPlan {
   readonly expectedDps: number | null;
 }
 
+// ─── HEAVIES AND SENTRIES ARE FOR BATTLESHIPS ────────────────────────────────
+//
+// The dps above is only half of the choice. A drone a rat decides to shoot has
+// to be brought home before it dies, and how long that takes is the drone's
+// speed. From the pinned SDE (typeDogma.jsonl, maxVelocity 37 / entityCruiseSpeed 508):
+//
+//   Hobgoblin I  (light,  5 Mbit)  2800 / 660 m/s
+//   Hammerhead I (medium, 10 Mbit) 1680 / 440 m/s
+//   Ogre I       (heavy,  25 Mbit) 1000 / 250 m/s     Ogre II 1200 / 300
+//   Garde I      (sentry, 25 Mbit) 0.00001 m/s: it never moves at all
+//
+// A recalled drone flies home at full speed, so an Ogre shot 20 km out needs 20 s
+// under fire where a Hobgoblin needs 7, and a sentry left behind by a ship that
+// moved on does not come home until the ship goes back for it. On this server
+// ANY rat may switch to a drone (npcBehaviorLoop.js `isValidCombatTarget`: no
+// size rule, only a per-profile signature floor that is 0 unless a profile sets
+// it, and a config switch that turns drone targeting off); on retail, EVE University
+// (wiki "Drone_mechanics", NPCs targeting drones) has frigate rats shooting light
+// drones and up, so heavies are never safe from small rats there either.
+//
+// THE RULE, which is the operator's and the wiki's drone-size table ("Drones":
+// lights for frigates and destroyers, mediums for cruisers and battlecruisers,
+// heavies and sentries for battleships):
+//
+//   - a target that is not battleship class or larger NEVER gets a big drone
+//     (heavy or sentry), however the dps works out. Unknown counts as not:
+//     an unresolved group is never promoted into a class.
+//   - a battleship target with smaller rats still on grid gets the smaller
+//     drones when any of them can hurt it, and the big ones only when nothing
+//     else in the bay can: the small rats are the ones that will turn on them.
+//   - only battleships (and bigger) on grid: the dps decides, as before.
+//
+// The SIZE of a drone is its bandwidth: every combat drone of every size is in
+// the one group "Combat Drone" (groups.jsonl 100), so the group cannot say it,
+// and droneBandwidthUsed (1272) is 5 / 10 / 25 for light / medium / heavy and
+// sentry alike.
+
+/** droneBandwidthUsed of a heavy or sentry drone (SDE 1272: Ogre, Garde, Curator all 25). */
+export const BIG_DRONE_BANDWIDTH_MBIT = 25;
+
+/** A heavy or sentry drone: the ones a pilot cannot save from a small rat. */
+export function isBigDrone(drone: DroneFacts): boolean {
+  return drone.bandwidthMbit >= BIG_DRONE_BANDWIDTH_MBIT;
+}
+
+/**
+ * The words in an NPC (or player) ship GROUP name that make it battleship class
+ * or larger, checked against every categoryID 11 group in the pinned SDE
+ * (groups.jsonl): "Asteroid Serpentis Battleship", "Mission Generic
+ * Battleships", "Asteroid Guristas Dreadnought", "Irregular Super Carrier",
+ * "Hidden Zenith Amarr Capital", "Irregular Force Auxiliary", and the player
+ * groups of the same names. Whole words, so "BattleCruiser" is not one.
+ */
+const BATTLESHIP_OR_LARGER_GROUP =
+  /\b(battleships?|dreadnoughts?|carriers?|supercarriers?|titans?|capitals?|force auxiliar(y|ies))\b/i;
+
+/**
+ * Is a ship of this group battleship class or larger? `null` = the group has not
+ * resolved: cannot tell, which the gate reads as "not". A group that resolved
+ * and names no size at all ("Pirate Entities", "Sentry Gun") is `false`.
+ */
+export function isBattleshipOrLargerGroup(groupName: string | null | undefined): boolean | null {
+  if (groupName === null || groupName === undefined) {
+    return null;
+  }
+  return BATTLESHIP_OR_LARGER_GROUP.test(groupName);
+}
+
+/**
+ * Whether big drones may go out: "allowed" (the dps decides), "lastResort" (only
+ * when no smaller drone in the bay can hurt the target), or "never".
+ */
+export type BigDroneRule = "allowed" | "lastResort" | "never";
+
+/**
+ * The rule above, from the battleship-or-larger answer for each target being
+ * sized for and for every hostile on grid (`isBattleshipOrLargerGroup`).
+ */
+export function bigDroneRule(
+  targets: readonly (boolean | null)[],
+  hostilesOnGrid: readonly (boolean | null)[],
+): BigDroneRule {
+  if (targets.length === 0 || targets.some((big) => big !== true)) {
+    return "never";
+  }
+  return hostilesOnGrid.every((big) => big === true) ? "allowed" : "lastResort";
+}
+
 /** Applied dps per drone below this is nothing: a slot it would only hold. */
 const USELESS_DPS = 0.01;
 
@@ -456,8 +544,56 @@ function fitCount(bucket: TypeBucket, bwLeft: number, slotsLeft: number): number
  * stops at the first that does not fit (~L4849-4900): primary stacks first,
  * then the fill, largest remaining size first. Fill types that score exactly 0
  * are skipped: a sentry that cannot reach the target only holds a slot.
+ *
+ * `bigDrones` is the battleship rule (see "HEAVIES AND SENTRIES ARE FOR
+ * BATTLESHIPS"). It is applied BEFORE the dps is compared, so no amount of
+ * damage puts a heavy on a cruiser. Defaults to "allowed", the dps alone.
  */
 export function planLaunch(
+  bay: readonly BayStack[],
+  facts: ReadonlyMap<number, DroneFacts>,
+  ship: ShipLimits,
+  target: TargetFacts | readonly TargetFacts[],
+  bigDrones: BigDroneRule = "allowed",
+): LaunchPlan {
+  if (bigDrones === "allowed") {
+    return planLaunchFrom(bay, facts, ship, target);
+  }
+  const small = bay.filter((stack) => {
+    const f = facts.get(stack.typeID);
+    return f !== undefined && !isBigDrone(f);
+  });
+  const plan = planLaunchFrom(small, facts, ship, target);
+  if (bigDrones === "never" || plan.primaryTypeID !== null) {
+    return plan;
+  }
+  // Last resort: nothing smaller can hurt it, so the big ones may.
+  return planLaunchFrom(bay, facts, ship, target);
+}
+
+/**
+ * The bay stacks a launch that could NOT be sized may still send, under the
+ * battleship rule. A stack whose type has no facts is kept: its size is not
+ * known, and dropping it would sit on a bay nobody has read. "lastResort"
+ * keeps the big ones only when no other stack is left.
+ */
+export function stacksAllowedBy(
+  bay: readonly BayStack[],
+  facts: ReadonlyMap<number, DroneFacts>,
+  bigDrones: BigDroneRule,
+): BayStack[] {
+  const big = (stack: BayStack): boolean => {
+    const f = facts.get(stack.typeID);
+    return f !== undefined && isBigDrone(f);
+  };
+  if (bigDrones === "allowed") {
+    return [...bay];
+  }
+  const small = bay.filter((stack) => !big(stack));
+  return bigDrones === "lastResort" && small.length === 0 ? [...bay] : small;
+}
+
+function planLaunchFrom(
   bay: readonly BayStack[],
   facts: ReadonlyMap<number, DroneFacts>,
   ship: ShipLimits,
@@ -694,11 +830,12 @@ export function sizedLaunch(
   facts: ReadonlyMap<number, DroneFacts>,
   limits: ShipLimits | null,
   targets: readonly TargetFacts[],
+  bigDrones: BigDroneRule = "allowed",
 ): LaunchPlan | null {
   if (bay === null || limits === null || targets.length === 0) {
     return null;
   }
-  const plan = planLaunch(bay, facts, limits, targets.length === 1 ? targets[0]! : targets);
+  const plan = planLaunch(bay, facts, limits, targets.length === 1 ? targets[0]! : targets, bigDrones);
   if (plan.expectedDps === null || plan.primaryTypeID === null || plan.stacks.length === 0) {
     return null;
   }
@@ -716,6 +853,37 @@ export interface SwitchQuestion {
   readonly remainingEhp: number | null;
   readonly lastSwitchAtMs: number | null;
   readonly nowMs: number;
+  /** The battleship rule for this target and grid; omitted = "allowed". */
+  readonly bigDrones?: BigDroneRule;
+  /**
+   * Every OTHER hostile on grid, sized like `target`. A move to bigger drones
+   * waits while the flight out hits any of these harder than the bigger flight
+   * would (see "BIGGER DRONES WAIT FOR THE SMALL RATS"). Omitted = none known.
+   */
+  readonly otherHostiles?: readonly TargetFacts[];
+}
+
+/**
+ * Applied dps of the flight a plan would launch from `pool` on `target`, or
+ * null when a drone's type or the target cannot be judged.
+ */
+function planDpsOn(
+  plan: LaunchPlan,
+  pool: readonly BayStack[],
+  facts: ReadonlyMap<number, DroneFacts>,
+  target: TargetFacts,
+): number | null {
+  let total = 0;
+  for (const stack of plan.stacks) {
+    const typeID = pool.find((row) => row.itemID === stack.itemID)?.typeID;
+    const f = typeID === undefined ? undefined : facts.get(typeID);
+    const dps = f === undefined ? null : expectedAppliedDps(f, target);
+    if (dps === null) {
+      return null;
+    }
+    total += stack.quantity * dps;
+  }
+  return total;
 }
 
 /**
@@ -726,6 +894,12 @@ export interface SwitchQuestion {
  * bay holding nothing better can never trigger a recall. A best flight of the
  * same size as the one out (same largest bandwidth per drone) is no switch: a
  * size switch is what this rule prices, and shuffling equals buys nothing.
+ *
+ * ⚠ A BIG DRONE OUT AGAINST THE BATTLESHIP RULE COMES HOME WITHOUT THE PRICING.
+ * The rule is about getting it home alive, which no dps gain pays for, so the
+ * only thing that holds it out is the minimum interval between switches. Under
+ * "never" that holds even with nothing smaller in the bay: the launch branch
+ * then sends nothing.
  */
 export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: string } | null {
   if (q.bay === null || q.limits === null || q.flightTypeIDs.length === 0) {
@@ -738,6 +912,14 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
       return null;
     }
     flight.push(f);
+  }
+  const rule = q.bigDrones ?? "allowed";
+  const bigOut = flight.some(isBigDrone);
+  const tooSoon = q.lastSwitchAtMs !== null && q.nowMs - q.lastSwitchAtMs < MIN_SWITCH_INTERVAL_MS;
+  if (bigOut && rule === "never") {
+    return tooSoon
+      ? { switch: false, why: "Not switching drones again so soon." }
+      : { switch: true, why: "Bringing the heavy drones home, they are too slow to save from rats this small." };
   }
   let currentDps = 0;
   for (const f of flight) {
@@ -757,7 +939,7 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
   for (const [typeID, quantity] of counts) {
     pool.push({ itemID: -typeID, typeID, quantity });
   }
-  const best = planLaunch(pool, q.facts, q.limits, q.target);
+  const best = planLaunch(pool, q.facts, q.limits, q.target, rule);
   if (best.expectedDps === null || best.primaryTypeID === null) {
     return null;
   }
@@ -765,9 +947,38 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
   if (primary === undefined) {
     return null;
   }
+  if (bigOut && rule === "lastResort" && !isBigDrone(primary)) {
+    return tooSoon
+      ? { switch: false, why: "Not switching drones again so soon." }
+      : { switch: true, why: "Switching to smaller drones while small rats could turn on the heavy ones." };
+  }
   const flightBandwidth = Math.max(...flight.map((f) => f.bandwidthMbit));
   if (primary.bandwidthMbit === flightBandwidth) {
     return { switch: false, why: "These drones are the right size for this target." };
+  }
+  // ⚠ BIGGER DRONES WAIT FOR THE SMALL RATS. The fight an up-switch pays for
+  // is not this one target: the called target changes as the kill order goes
+  // on, and a flight sized up for a cruiser is sized back down the moment a
+  // frigate is called, which cost two companions ~20 s of drones in transit per
+  // minute in one live site (2026-11-29). So "up" is only considered once the
+  // flight out is no better than the bigger one against every other hostile on
+  // grid: keep the size that suits the small ships, which are the ones to kill
+  // first (EVE University, "Drone mechanics"). One that cannot be judged holds
+  // it too, as an unknown EHP does in `shouldSwitch`. "Down" is never held: a
+  // flight that misses its target keeps missing.
+  const direction = primary.bandwidthMbit < flightBandwidth ? "down" : "up";
+  if (direction === "up" && (q.otherHostiles?.length ?? 0) > 0) {
+    for (const other of q.otherHostiles ?? []) {
+      let flightDps: number | null = 0;
+      for (const f of flight) {
+        const dps = expectedAppliedDps(f, other);
+        flightDps = dps === null || flightDps === null ? null : flightDps + dps;
+      }
+      const biggerDps = planDpsOn(best, pool, q.facts, other);
+      if (flightDps === null || biggerDps === null || flightDps > biggerDps) {
+        return { switch: false, why: "Keeping the smaller drones, there are smaller rats still to kill." };
+      }
+    }
   }
   const moving = flight.filter((f) => !f.stationary).map((f) => f.maxVelocityMs);
   const switchCostS = switchCostSeconds({
@@ -778,7 +989,7 @@ export function sizeSwitchVerdict(q: SwitchQuestion): { switch: boolean; why: st
   return shouldSwitch({
     currentDps,
     bestDps: best.expectedDps,
-    direction: primary.bandwidthMbit < flightBandwidth ? "down" : "up",
+    direction,
     remainingEhp: q.remainingEhp,
     switchCostS,
     lastSwitchAtMs: q.lastSwitchAtMs,

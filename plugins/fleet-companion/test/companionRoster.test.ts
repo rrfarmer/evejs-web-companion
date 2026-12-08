@@ -9,6 +9,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  EMPTY_JOIN_START_MEMORY,
+  JOIN_START_LIMIT,
+  joinStartOutcome,
+  joinStartWords,
+  shouldJoinStart,
+  type JoinStartMemory,
   COMPANION_RESTART_DELAYS_MS,
   COMPANION_RESTART_LIMIT,
   COMPANION_RESTART_WINDOW_MS,
@@ -265,4 +271,46 @@ test("the roster says a restart happened, in plain words, and says nothing when 
   for (const text of [companionRestartWords(once, false, 1_000), companionRestartWords(once, true, 1_000)]) {
     assert.match(text ?? "", /^[ -~]+$/, "plain ASCII");
   }
+});
+
+// --- the join-start, tried again rather than latched -------------------------
+
+test("a join-start refused once, with the fleet readable a tick later, starts the companion", () => {
+  // Seen 2026-11-29: pilots back from a BFF rebuild, the one start landing while lost drones were being recovered
+  // and the fleet was being formed again. It stayed refused, and the row read "Not running".
+  const inFleet = { inFleet: true, started: false, shipTaken: false };
+  let memory: JoinStartMemory = EMPTY_JOIN_START_MEMORY;
+  assert.equal(shouldJoinStart(inFleet, memory), true);
+  const refused = joinStartOutcome({ status: "idle", startError: null },
+    "Drone recovery is still checking this pilot. Wait or retry recovery.", memory);
+  assert.equal(refused.started, false);
+  memory = refused.memory;
+  assert.equal(joinStartWords(memory), "Could not start yet, trying again: Drone recovery is still checking this pilot. Wait or retry recovery.");
+  // Next tick: tried again, and this time it runs.
+  assert.equal(shouldJoinStart(inFleet, memory), true);
+  const ran = joinStartOutcome({ status: "running", startError: null }, null, memory);
+  assert.deepEqual(ran, { started: true, memory: EMPTY_JOIN_START_MEMORY });
+  assert.equal(joinStartWords(ran.memory), null);
+  assert.equal(shouldJoinStart({ ...inFleet, started: true }, ran.memory), false);
+});
+
+test("a preflight refusal is a refusal in the preflight's own words; a start with no words still says it did not start", () => {
+  const preflight = joinStartOutcome({ status: "idle", startError: "Not in a fleet." }, null, EMPTY_JOIN_START_MEMORY);
+  assert.deepEqual(preflight, { started: false, memory: { refusals: 1, lastRefusal: "Not in a fleet." } });
+  const silent = joinStartOutcome({ status: "stopped", startError: null }, null, preflight.memory);
+  assert.deepEqual(silent.memory, { refusals: 2, lastRefusal: "The companion did not start." });
+});
+
+test("join-starts are bounded, then left to the operator; never made out of the fleet or on a ship another holds", () => {
+  let memory: JoinStartMemory = EMPTY_JOIN_START_MEMORY;
+  const inFleet = { inFleet: true, started: false, shipTaken: false };
+  for (let n = 0; n < JOIN_START_LIMIT; n++) {
+    assert.equal(shouldJoinStart(inFleet, memory), true, `try ${n + 1}`);
+    memory = joinStartOutcome({ status: "idle", startError: null }, "Fleet not found.", memory).memory;
+  }
+  assert.equal(JOIN_START_LIMIT, 12);
+  assert.equal(shouldJoinStart(inFleet, memory), false);
+  assert.equal(joinStartWords(memory), "Could not start after 12 tries, so it is waiting for you: Fleet not found.");
+  assert.equal(shouldJoinStart({ ...inFleet, inFleet: false }, EMPTY_JOIN_START_MEMORY), false);
+  assert.equal(shouldJoinStart({ ...inFleet, shipTaken: true }, EMPTY_JOIN_START_MEMORY), false);
 });

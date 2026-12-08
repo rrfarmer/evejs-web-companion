@@ -1,0 +1,18 @@
+{
+  "description": "Three pilots with every skill in Amamake, docked at the Brutor Tribe Bureau, each in a Vexor. e2efc is the fleet's boss, with nothing fitted. e2erepa and e2erepb are a buddy-tanked pair of companions: each has a medium armour repairer for itself and a medium remote armour repairer for the other.",
+  "steps": [
+    "fresh",
+    { "login": { "user": "e2efc", "name": "Fleet Boss" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60004603" },
+    { "loadout": { "ship": "Vexor" } },
+    { "login": { "user": "e2erepa", "name": "Rep Pilot A" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60004603" },
+    { "loadout": { "ship": "Vexor", "modules": ["Medium Armor Repairer II", "Medium Remote Armor Repairer II"] } },
+    { "login": { "user": "e2erepb", "name": "Rep Pilot B" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60004603" },
+    { "loadout": { "ship": "Vexor", "modules": ["Medium Armor Repairer II", "Medium Remote Armor Repairer II"] } }
+  ]
+}

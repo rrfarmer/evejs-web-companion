@@ -19,6 +19,9 @@
     Re-runnable. It reuses an existing token rather than churning a new one, so
     running it again does not force a server restart.
 
+    Optionally connects the installed EVE Online client's data files. Run it
+    again to keep, change or remove the saved installation.
+
 .EXAMPLE
     .\SetupWebClient.bat
     .\SetupWebClient.bat -Status
@@ -33,6 +36,9 @@ param(
   # Where the EvEJS server repo lives. Auto-detected from ..\eve.js when omitted.
   [string]$EveRoot = "",
 
+  # Installed EVE Online folder containing tq and ResFiles. Asked when omitted.
+  [string]$ClientRoot = "",
+
   # Report what each step would do without changing anything.
   [switch]$Status,
 
@@ -45,14 +51,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 1.0
+. (Join-Path $PSScriptRoot "WebClient-Config.ps1")
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # PATHS
 # ═══════════════════════════════════════════════════════════════════════════════
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $WebEnvPath = Join-Path $RepoRoot ".env"
-$ComposeBase = Join-Path $RepoRoot "compose.yaml"
-$ComposeOverlay = Join-Path $RepoRoot "compose.evejs-docker.yaml"
 
 $GatewayProbeUrl = "http://127.0.0.1:26002/_evejs-web/v1/health"
 $ClientUrl = "http://127.0.0.1:26500"
@@ -152,21 +157,28 @@ function Test-DockerReady {
   }
 }
 
-# Read a KEY=VALUE file into a hashtable, keeping blank/comment lines out of the
-# way. Deliberately tolerant: these files are hand-editable and a stray comment
-# must never break setup.
-function Read-EnvFile {
+function Get-EveClientInstallation {
   param([string]$Path)
-  $map = @{}
-  if (-not (Test-Path $Path)) { return $map }
-  foreach ($line in (Get-Content -LiteralPath $Path)) {
-    $trimmed = $line.Trim()
-    if (-not $trimmed -or $trimmed.StartsWith("#")) { continue }
-    $split = $trimmed.IndexOf("=")
-    if ($split -lt 1) { continue }
-    $map[$trimmed.Substring(0, $split).Trim()] = $trimmed.Substring($split + 1).Trim()
+  $folder = Get-Item -LiteralPath $Path
+  if ($folder.PSProvider.Name -ne "FileSystem" -or -not $folder.PSIsContainer) {
+    throw "Choose the folder containing tq and ResFiles."
   }
-  return $map
+  $requiredFiles = @("tq/start.ini", "tq/resfileindex.txt", "tq/bin64/staticdata/mapObjects.db")
+  $missing = @(foreach ($file in $requiredFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName $file) -PathType Leaf)) { $file }
+  })
+  if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName "ResFiles") -PathType Container)) {
+    $missing += "ResFiles/"
+  }
+  if ($missing.Count) { throw "Missing required client files or folders ($($missing -join ', '))." }
+
+  $startIni = [string](Get-Content -LiteralPath (Join-Path $folder.FullName "tq/start.ini") -Raw -Encoding UTF8)
+  $version = [regex]::Match($startIni, '(?im)^[ \t]*version[ \t]*=[ \t]*([^#;\r\n]+)').Groups[1].Value.Trim()
+  $build = [regex]::Match($startIni, '(?im)^[ \t]*build[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$').Groups[1].Value
+  if (-not $version -or -not $build) {
+    throw "tq/start.ini must contain the EVE client version and numeric build."
+  }
+  return [pscustomobject]@{ Root = $folder.FullName; Version = $version; Build = $build }
 }
 
 # Rewrite one key in place, preserving every other line (comments included) so a
@@ -174,7 +186,7 @@ function Read-EnvFile {
 function Set-EnvValue {
   param([string]$Path, [string]$Key, [string]$Value, [string]$Header = "")
   $lines = @()
-  if (Test-Path $Path) { $lines = @(Get-Content -LiteralPath $Path) }
+  if (Test-Path -LiteralPath $Path) { $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8) }
   $replaced = $false
   $output = @()
   foreach ($line in $lines) {
@@ -188,8 +200,8 @@ function Set-EnvValue {
     if ($output.Count -eq 0 -and $Header) { $output += $Header; $output += "" }
     $output += "$Key=$Value"
   }
-  # ASCII, no BOM: Docker Compose reads these and a BOM corrupts the first key.
-  Set-Content -LiteralPath $Path -Value $output -Encoding ascii
+  # UTF-8 without a BOM keeps Windows paths intact in both Node and Compose.
+  [System.IO.File]::WriteAllLines($Path, [string[]]$output)
 }
 
 function Test-GatewayPort {
@@ -264,13 +276,12 @@ $eveEnvPath = Join-Path $eveRootResolved ".env"
 # ── 2. Work out how the SERVER is running ────────────────────────────────────
 $dockerReady = Test-DockerReady
 $eveDockerState = Get-EveJsDockerState
-$gatewayUp = Test-GatewayPort
 
 $serverMode = "unknown"
 if ($eveDockerState -eq "running") {
   $serverMode = "docker"
   Write-Ok "Your EvEJS server is running in Docker" "container evejs-server-1"
-} elseif ($gatewayUp) {
+} elseif (Test-GatewayPort) {
   $serverMode = "native"
   Write-Ok "Your EvEJS server is running directly on this PC" "answering on port 26002"
 } else {
@@ -321,7 +332,64 @@ if ($clientMode -eq "docker" -and -not $dockerReady) {
 }
 Write-Ok "The browser client will run" $(if ($clientMode -eq "docker") { "in Docker" } else { "directly on this PC" })
 
-# ── 4. The optional shared secret ────────────────────────────────────────────
+# ── 4. Choose the installed EVE Online client ───────────────────────────────
+$clientInstall = $null
+$selectedClientRoot = Get-SavedClientRoot $existingWebEnv
+if ($ClientRoot) {
+  try {
+    $clientInstall = Get-EveClientInstallation $ClientRoot
+  } catch {
+    Write-Problem "Invalid EVE Online installation ($ClientRoot)" $_.Exception.Message
+    exit 1
+  }
+} else {
+  if ($selectedClientRoot) {
+    $savedPath = $selectedClientRoot
+    try {
+      if (-not [System.IO.Path]::IsPathRooted($savedPath)) { $savedPath = Join-Path $RepoRoot $savedPath }
+      $clientInstall = Get-EveClientInstallation $savedPath
+    } catch {
+      Write-Problem "Saved EVE Online installation is unavailable ($savedPath)" $_.Exception.Message
+    }
+  }
+
+  if (-not $Status -and -not $NonInteractive) {
+    Write-Host ""
+    Write-Info "Enter the EVE Online folder containing tq and ResFiles."
+    Write-Info "Mining Command Center readiness needs its system belt catalogue."
+    $prompt = "  EVE Online folder (Enter to skip)"
+    if ($selectedClientRoot) {
+      Write-Info "Saved EVE Online folder is $selectedClientRoot"
+      $prompt = "  EVE Online folder (Enter to keep, or type skip)"
+    }
+    while ($true) {
+      $answer = ([string](Read-Host $prompt)).Trim()
+      if (-not $answer) { break }
+      if ($answer -eq "skip") {
+        $clientInstall = $null
+        $selectedClientRoot = ""
+        break
+      }
+      try {
+        $clientInstall = Get-EveClientInstallation ($answer.Trim('"'))
+        break
+      } catch {
+        Write-Problem "Invalid EVE Online installation ($answer)" $_.Exception.Message
+      }
+    }
+  }
+}
+
+if ($clientInstall) {
+  $selectedClientRoot = $clientInstall.Root
+  Write-Ok "Found EVE Online $($clientInstall.Version), build $($clientInstall.Build)" $selectedClientRoot
+} elseif ($selectedClientRoot) {
+  Write-Skipped "EVE Online client files for this run" "Keeping the saved folder for next launch."
+} else {
+  Write-Skipped "EVE Online client files" "Web Companion can start. MCC member readiness needs the system belt catalogue."
+}
+
+# ── 5. The optional shared secret ──────────────────────────────────────────
 #
 # EvEJS does not require one. Its getGatewayToken() reads
 # EVEJS_WEB_GATEWAY_TOKEN out of the SERVER's process environment and treats an
@@ -340,7 +408,7 @@ Write-Ok "The browser client will run" $(if ($clientMode -eq "docker") { "in Doc
 # rule cannot apply, and the gateway refuses it. That case is reported, with the
 # command to generate one, rather than solved behind the user's back.
 $eveEnv = Read-EnvFile $eveEnvPath
-$webEnv = Read-EnvFile $WebEnvPath
+$webEnv = $existingWebEnv
 $eveToken = ""
 $webToken = ""
 if ($eveEnv.ContainsKey("EVEJS_WEB_GATEWAY_TOKEN")) { $eveToken = $eveEnv["EVEJS_WEB_GATEWAY_TOKEN"] }
@@ -367,6 +435,18 @@ if ($Status) {
   }
   Set-EnvValue $WebEnvPath "EVEJS_ROOT" $eveRootResolved $webHeader
   Set-EnvValue $WebEnvPath "EVEJS_WEB_MODE" $clientMode $webHeader
+
+  $clientRootValue = ""
+  if ($selectedClientRoot) {
+    $portableRoot = $selectedClientRoot.Replace("\", "/")
+    if ($clientMode -eq "docker") {
+      # Single-quoted Compose values keep dollar signs literal.
+      $clientRootValue = "'" + $portableRoot.Replace("'", "\'") + "'"
+    } else {
+      $clientRootValue = '"' + $portableRoot + '"'
+    }
+  }
+  Set-EnvValue $WebEnvPath "EVEJS_CLIENT_ROOT" $clientRootValue $webHeader
 
   if ($eveToken -and $webToken -ne $eveToken) {
     Write-Changed "Mirrored the server's gateway token" "read from eve.js/.env; that file was not modified"
@@ -398,7 +478,8 @@ if ($Status) {
   exit 0
 }
 
-# ── 5. Install what the chosen mode needs ────────────────────────────────────
+# ── 6. Install what the chosen mode needs ────────────────────────────────────
+$composeArgs = Get-WebClientComposeArgs $RepoRoot ($serverMode -eq "docker") $(if ($clientInstall) { $clientInstall.Root } else { "" })
 Push-Location $RepoRoot
 try {
   if ($clientMode -eq "native") {
@@ -423,11 +504,7 @@ try {
     }
   } else {
     Write-Info "Building the client's Docker image (first time takes a few minutes)..."
-    if ($serverMode -eq "docker") {
-      & docker compose -f $ComposeBase -f $ComposeOverlay build
-    } else {
-      & docker compose -f $ComposeBase build
-    }
+    & docker compose @composeArgs build
     if ($LASTEXITCODE -ne 0) { throw "Building the Docker image failed." }
     Write-Changed "Built the client's Docker image"
   }
@@ -444,10 +521,8 @@ try {
     Write-Info "Preparing compressed flight assets. The first pass can take several minutes..."
     if ($clientMode -eq "native") {
       & node tools/client-extract/compress-cache.cjs
-    } elseif ($serverMode -eq "docker") {
-      & docker compose -f $ComposeBase -f $ComposeOverlay run --rm --no-deps bff node tools/client-extract/compress-cache.cjs
     } else {
-      & docker compose -f $ComposeBase run --rm --no-deps bff node tools/client-extract/compress-cache.cjs
+      & docker compose @composeArgs run --rm --no-deps bff node tools/client-extract/compress-cache.cjs
     }
     if ($LASTEXITCODE -eq 0) {
       Write-Ok "Flight assets prepared"
@@ -456,23 +531,19 @@ try {
     }
   }
 
-  # ── 6. (was: restart the server to adopt a key this script had minted) ─────
+  # ── 7. (was: restart the server to adopt a key this script had minted) ─────
   #
   # Gone with the minting. Setup no longer writes into eve.js/.env, so there is
   # nothing for the server to adopt and no reason to bounce a live game server
   # -- which disconnected whoever was playing -- as part of setting up a client.
   # A token the operator sets on the server themselves is mirrored here in
-  # step 4 and needs no restart on this side.
+  # step 5 and needs no restart on this side.
 
-  # ── 7. Start the client ────────────────────────────────────────────────────
+  # ── 8. Start the client ────────────────────────────────────────────────────
   if ($NoStart) {
     Write-Skipped "Not starting the client" "-NoStart was given"
   } elseif ($clientMode -eq "docker") {
-    if ($serverMode -eq "docker") {
-      & docker compose -f $ComposeBase -f $ComposeOverlay up --detach
-    } else {
-      & docker compose -f $ComposeBase up --detach
-    }
+    & docker compose @composeArgs up --detach
     if ($LASTEXITCODE -ne 0) { throw "Starting the client container failed." }
     Write-Changed "Started the browser client in Docker"
   } else {
@@ -483,7 +554,7 @@ try {
     Write-Changed "Started the browser client" "it runs in its own window -- closing that window stops it"
   }
 
-  # ── 8. Check it actually connected ─────────────────────────────────────────
+  # ── 9. Check it actually connected ─────────────────────────────────────────
   if (-not $NoStart) {
     Write-Host ""
     Write-Info "Checking the connection..."
@@ -492,11 +563,7 @@ try {
     $doctorOutput = ""
     $doctorExit = 1
     if ($clientMode -eq "docker") {
-      if ($serverMode -eq "docker") {
-        $doctorOutput = & docker compose -f $ComposeBase -f $ComposeOverlay exec -T bff node scripts/doctor.js 2>&1 | Out-String
-      } else {
-        $doctorOutput = & docker compose -f $ComposeBase exec -T bff node scripts/doctor.js 2>&1 | Out-String
-      }
+      $doctorOutput = & docker compose @composeArgs exec -T bff node scripts/doctor.js 2>&1 | Out-String
       $doctorExit = $LASTEXITCODE
     } else {
       $doctorOutput = & npm run doctor --silent 2>&1 | Out-String

@@ -36,7 +36,8 @@ import type { RatThreat } from "./ratThreat.ts";
 import type { PropulsionModule } from "./propulsion.ts";
 import type { MiningDroneState } from "./miningDroneFlight.ts";
 import { hostileRows, type OverviewRow } from "../space/overview.ts";
-import type { FleetMinerInput } from "./fleetMiner.ts";
+import { FALLBACK_CONTROL_RANGE_M } from "./kiteBand.ts";
+import type { MiningSupportAnchorRead } from "./miningSupportAnchor.ts";
 import type { MiningSupportFleetObservation } from "./miningSupportFleet.ts";
 
 // ─── The observation ─────────────────────────────────────────────────────────
@@ -91,61 +92,6 @@ export interface DryBelt {
   readonly beltName: string;
   readonly all: boolean;
   readonly families: readonly number[];
-}
-
-export type MiningOperationRole = "MINER" | "HAULER" | "DEFENDER" | "COMMAND";
-export interface MiningSupportOptions {
-  readonly version: 1; readonly characterID: number; readonly fleetPolicy: "EXISTING_ONLY" | "MANAGED";
-  readonly maintainBursts: boolean; readonly useIndustrialCore: boolean; readonly coreRequirement: "continueWithoutCore" | "requireCore";
-  readonly enableCompression: boolean; readonly selfMining: boolean; readonly tractor: boolean;
-  readonly collection: "TRACTOR_ONLY" | "TRACTOR_AND_COLLECT"; readonly compressCollectedOre: boolean;
-  readonly supportLoss: "CONTINUE_UNSUPPORTED" | "PAUSE" | "STOP";
-}
-export type MiningTargetType = "BELT" | "ORE_ANOMALY" | "ICE" | "GAS";
-export interface MiningOperationTarget {
-  readonly siteIdentity?: string;
-  readonly siteID?: number;
-  readonly instanceID?: number | null;
-  readonly position?: SpaceVector;
-  readonly targetKey: string;
-  readonly targetType: MiningTargetType;
-  readonly systemID: number;
-  readonly systemName: string | null;
-  readonly targetName: string;
-  readonly state: "AVAILABLE" | "RESERVED" | "ACTIVE" | "DRAINING" | "DEPLETED";
-  readonly claimedByOperationID: string | null;
-}
-export interface MiningOperationAssignment {
-  readonly operationRunID?: string | null;
-  readonly support?: MiningSupportOptions;
-  readonly supportPolicy?: { readonly mode: "NORMAL" | "FALLBACK" | "PAUSE" | "STOP"; readonly reason: string | null };
-  readonly intendedFleetCharacterIDs?: readonly number[];
-  readonly resourcePolicy?: import("./resourcePriority.ts").ResourcePolicy | null;
-  readonly travelAssist?: "DISABLED" | "AUTO";
-  readonly stopRequested?: boolean;
-  readonly operationID: string;
-  readonly operationName: string;
-  readonly role: MiningOperationRole;
-  readonly unloadPolicy: "HAULER_SERVICE" | "SELF_UNLOAD";
-  readonly area: {
-    readonly anchorSystemID: number;
-    readonly anchorSystemName: string | null;
-    readonly reach: "CURRENT_SYSTEM" | "CURRENT_AND_ADJACENT";
-    readonly targetClasses: readonly MiningTargetType[];
-  };
-  readonly state: string;
-  readonly currentTarget: MiningOperationTarget | null;
-  readonly logisticsTarget: MiningOperationTarget | null;
-  /** BFF-recorded cans from this run's miner jettison at the assigned target. */
-  readonly ownedContainerIDs?: readonly number[];
-  readonly miningOwnerIDs?: readonly number[];
-  readonly containerProvenanceUnconfirmed?: boolean;
-  readonly rendezvous: {
-    readonly kind: "MINER_CLEARANCE" | "SELF_UNLOAD";
-    readonly required: readonly number[];
-    readonly ready: readonly number[];
-    readonly thisMemberReady: boolean;
-  } | null;
 }
 
 /**
@@ -220,15 +166,12 @@ export interface ScriptObservation {
   /** Ordinary continuous hardeners, independent of the starting macro hint. */
   readonly combatHardenerModuleIDs?: readonly number[];
   /** Fresh normal-flow reads. No saved runtime fleet identity or base-range fallback. */
-  readonly fleetMining?: Pick<FleetMinerInput, "anchors" | "modules" | "sceneReceivedAtMs" | "nowMs" | "requirements"> & {
+  readonly fleetMining?: {
+    readonly anchors: MiningSupportAnchorRead | null;
+    readonly nowMs: number;
     readonly fleet: MiningSupportFleetObservation | null;
     readonly supportFleet?: MiningSupportFleetObservation | null;
   };
-  readonly miningSupportWork?: { readonly readyForRelocation: boolean; readonly reason: string | null; readonly phase: string };
-  /** Finite MCC Parking may perform an exact corporation deposit after target authority is released. */
-  readonly strictCorpDelivery?: boolean;
-  readonly miningSiteBookmarks?: Readonly<Record<string, number>>;
-  readonly unavailableMiningTargetKeys?: readonly string[];
   readonly iceMiningModuleIDs?: readonly number[] | null;
   readonly oreMiningModuleIDs?: readonly number[] | null;
   readonly travelPropulsionModules?: readonly import("./propulsion.ts").PropulsionModule[];
@@ -306,9 +249,6 @@ export interface ScriptObservation {
   readonly droneBayItemIDs?: readonly number[] | null;
   /** Fresh bay, controlled flight, limits and roles for the mining-flight policy. */
   readonly miningDrones?: MiningDroneState | null;
-  readonly miningOperation?: MiningOperationAssignment | null;
-  readonly miningOperationRequired?: boolean;
-  readonly miningOperationReadError?: string | null;
   /**
    * The drone bay and the drones out BY ROLE, classified from the game's own
    * group name (see nav/droneRoles.ts). A block launches and orders drones for
@@ -827,11 +767,42 @@ export interface ScriptObservation {
  * callers must agree on it: the Fight-the-rats ladder, and the fight-back watch
  * in scriptDecide.ts that decides whether to borrow that ladder at all. One
  * definition is how the two can never drift apart.
+ *
+ * A ship whose only weapon is its combat drones reaches no further than its
+ * drone control range: the server refuses an engage beyond it. A rat parked out
+ * there is left alone — the watch keeps mining, the ladder reads the grid as
+ * clear — until it comes in (caught live 2026-12-08: a miner pressed its drones
+ * onto one ten times, refused each time, then went home).
  */
-export function hostilesInReach(obs: Pick<ScriptObservation, "maxTargetRangeM">, snapshot: SpaceSnapshot, origin: SpaceVector): readonly OverviewRow[] {
+export function hostilesInReach(
+  obs: Pick<ScriptObservation, "maxTargetRangeM" | "weaponModuleIDs" | "combatDroneIDs" | "combatDroneBayItemIDs" | "droneControlRangeM">,
+  snapshot: SpaceSnapshot,
+  origin: SpaceVector,
+): readonly OverviewRow[] {
   const rows = hostileRows(snapshot, origin);
   const range = obs.maxTargetRangeM ?? null;
-  return range === null ? rows : rows.filter((row) => row.distance <= range);
+  const lockable = range === null ? rows : rows.filter((row) => row.distance <= range);
+  return dronesOnly(obs) ? lockable.filter((row) => inDroneControlRange(obs, row)) : lockable;
+}
+
+/**
+ * Can this ship's drones be sent at that row? The server refuses an engage on a
+ * target whose SURFACE distance from the ship is beyond its drone control range
+ * (droneRuntime isTargetBeyondDroneControlRange: getEntitySurfaceDistance against
+ * attribute 458, 20 km when the ship has none), so this asks exactly that. An
+ * unreadable range is taken as the server's own 20 km default.
+ */
+export function inDroneControlRange(obs: Pick<ScriptObservation, "droneControlRangeM">, row: OverviewRow): boolean {
+  return row.surfaceDistance <= (obs.droneControlRangeM ?? FALLBACK_CONTROL_RANGE_M);
+}
+
+/**
+ * Combat drones and no guns. Only a gun list that was READ and is empty counts:
+ * an unread one could be hiding guns that reach further than the drones.
+ */
+export function dronesOnly(obs: Pick<ScriptObservation, "weaponModuleIDs" | "combatDroneIDs" | "combatDroneBayItemIDs">): boolean {
+  const drones = (obs.combatDroneIDs?.length ?? 0) + (obs.combatDroneBayItemIDs?.length ?? 0);
+  return obs.weaponModuleIDs !== undefined && obs.weaponModuleIDs.length === 0 && drones > 0;
 }
 
 // ─── Tri-state condition evaluation ──────────────────────────────────────────

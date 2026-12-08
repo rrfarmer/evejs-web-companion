@@ -1,0 +1,20 @@
+{
+  "description": "Three pilots with every skill in Osmon, a high-security system with generated ice anomalies, docked at Osmon IV - Moon 4 - Hyasyoda Corporation Mineral Reserve, each in a Procurer with an Ice Harvester II. e2eiceobs holds the server session and flies nothing.",
+  "steps": [
+    "fresh",
+    { "login": { "user": "e2eiceobs", "name": "Ice Observer" } },
+    { "slash": "/tr me 60000535" },
+    { "login": { "user": "e2eice1", "name": "Ice Miner One" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60000535" },
+    { "loadout": { "ship": "Procurer", "modules": ["Ice Harvester II"] } },
+    { "login": { "user": "e2eice2", "name": "Ice Miner Two" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60000535" },
+    { "loadout": { "ship": "Procurer", "modules": ["Ice Harvester II"] } },
+    { "login": { "user": "e2eice3", "name": "Ice Miner Three" } },
+    { "slash": "/allskills" },
+    { "slash": "/tr me 60000535" },
+    { "loadout": { "ship": "Procurer", "modules": ["Ice Harvester II"] } }
+  ]
+}

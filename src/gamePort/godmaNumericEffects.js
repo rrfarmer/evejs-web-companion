@@ -26,6 +26,8 @@ function createGodmaNumericEffects({ data, fieldsOf, number, key, nativeStore = 
       get: (item, name, scope) => nativeStore.get() ? backend(scope).get(item, name) : null,
       byID: (item, id, scope) => nativeStore.get() ? backend(scope).byID(item, id) : null,
       entries: (item, scope) => nativeStore.get() ? backend(scope).entries(item) : [],
+      activeCategories: (item, excludedEffectID, scope) =>
+        nativeStore.get() ? backend(scope).activeCategories(item, excludedEffectID) : [],
       setActive: (item, id, active, scope) => backend(scope).setActive(item, id, active),
       defaultEffect: (type, scope) => backend(scope).defaultEffect(type),
       drop: (ids, scope) => backend(scope).drop(ids),

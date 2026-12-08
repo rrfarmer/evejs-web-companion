@@ -165,6 +165,65 @@ export function runFactsFor<T>(
   };
 }
 
+// --- Starting a pilot that has joined ---------------------------------------
+//
+// ⚠ A REFUSED JOIN-START IS TRIED AGAIN, NOT LATCHED. The roster starts a
+// pilot's companion once the pilot is in the op's fleet. That start used to be
+// marked done before it was tried, so a start refused once stayed refused: seen
+// 2026-11-29, pilots signing back in after a BFF rebuild had their one start
+// land while their lost drones were still being recovered and the fleet was
+// being formed again, and the row read "Not running" with nothing to say why.
+// `decideCompanionRestart` below does not cover it, as a run that never started
+// never went down. So the start counts as made only once the companion is
+// running; a refusal is shown on the row and tried again a tick later, a
+// bounded number of times, and then left to the operator.
+
+/** Join-starts tried for one stay in the fleet before the watch leaves it to the operator: two minutes of ticks. */
+export const JOIN_START_LIMIT = 12;
+
+export interface JoinStartMemory {
+  /** Refused starts since the pilot was last seen out of the fleet or running. */
+  readonly refusals: number;
+  /** Why the last one was refused, in the player's words. */
+  readonly lastRefusal: string | null;
+}
+
+export const EMPTY_JOIN_START_MEMORY: JoinStartMemory = Object.freeze({ refusals: 0, lastRefusal: null });
+
+/** Whether this tick makes the join-start: in the fleet, not started yet, the ship free, and tries left. */
+export function shouldJoinStart(
+  input: { readonly inFleet: boolean; readonly started: boolean; readonly shipTaken: boolean },
+  memory: JoinStartMemory,
+): boolean {
+  return input.inFleet && !input.started && !input.shipTaken && memory.refusals < JOIN_START_LIMIT;
+}
+
+/**
+ * What a join-start came to, from the companion's own state after it: running is
+ * started; anything else is a refusal, in the words the start left (its thrown
+ * error, or the preflight's start error).
+ */
+export function joinStartOutcome(
+  after: { readonly status: string | null; readonly startError: string | null },
+  thrown: string | null,
+  memory: JoinStartMemory,
+): { readonly started: boolean; readonly memory: JoinStartMemory } {
+  if (after.status === "running") return { started: true, memory: EMPTY_JOIN_START_MEMORY };
+  return {
+    started: false,
+    memory: { refusals: memory.refusals + 1, lastRefusal: thrown ?? after.startError ?? "The companion did not start." },
+  };
+}
+
+/** The row's words about refused join-starts, or null when there is nothing to say. */
+export function joinStartWords(memory: JoinStartMemory): string | null {
+  if (memory.refusals === 0) return null;
+  const why = memory.lastRefusal ?? "The companion did not start.";
+  return memory.refusals >= JOIN_START_LIMIT
+    ? `Could not start after ${memory.refusals} tries, so it is waiting for you: ${why}`
+    : `Could not start yet, trying again: ${why}`;
+}
+
 // --- Getting a companion back up --------------------------------------------
 //
 // ⚠ A COMPANION THAT WENT DOWN BY ITSELF COMES BACK BY ITSELF. Before this,

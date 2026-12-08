@@ -294,6 +294,11 @@ function projectEntity(park, ball, slim, ego, placed) {
     // overviewWindow.py 968).
     row.isNpc = categoryID === CATEGORY.ENTITY || (categoryID === CATEGORY.SHIP && isNpcOwner(row.ownerID));
     row.npcEntityType = row.isNpc ? npcKindOf(groupID, hostileResponseThreshold) : null;
+    // The threshold itself, for an NPC's row: the client takes an NPC for a hostile target only when it is above
+    // nought (npcs/client/entitystandings.py is_hostile_npc_target), so one sent with none, or with nought or less,
+    // is not one. An empire station's sentry gun and CONCORD are sent -11, the ORE mining fleet -5, and a
+    // faction warfare Infrastructure Hub none. Null where none is sent, and on every row that is not an NPC's.
+    row.hostileResponseThreshold = row.isNpc ? hostileResponseThreshold : null;
     row.compressionFacility = compressionFacilityOf(slim.get("compression_facility_typelists"));
   }
   // A stargate: the solar system its first jump goes to (the slim item's jumps rowset, column locationID), for the

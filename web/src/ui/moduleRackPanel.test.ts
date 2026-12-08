@@ -513,10 +513,23 @@ test("it is still raised only for a module that is actually still running", () =
   // module that stopped immediately needs no explanation, and an unknown
   // `activeModuleIDs` is not a reason to assert one either — `?? []` stays
   // silent rather than claiming a cycle that may not be running.
+  const stop = RACK_SOURCE.slice(RACK_SOURCE.indexOf("async function stopModule("));
   assert.match(
-    RACK_SOURCE,
-    /action === "deactivate" &&\s+\(\$space\.snapshot\?\.ship\?\.activeModuleIDs \?\? \[\]\)\.includes\(module\.itemID\)/,
+    stop,
+    /await flow\.deactivateModule\([\s\S]*?if \(\(\$space\.snapshot\?\.ship\?\.activeModuleIDs \?\? \[\]\)\.includes\(module\.itemID\)\)/,
   );
+});
+
+test("a module waiting out its cycle holds only its own tile", () => {
+  // A stop is watched to the cycle's end, which can be a minute. Held on the
+  // rack-wide lock, it left every other tile disabled for that long, so the
+  // player could not switch the rest of the ship off.
+  const click = RACK_SOURCE.slice(RACK_SOURCE.indexOf("async function clickModule("));
+  assert.match(click, /if \(action === "deactivate"\) \{\s+await stopModule\(module\);\s+return;\s+\}\s+pendingItemID = module\.itemID;/);
+  const stop = RACK_SOURCE.slice(RACK_SOURCE.indexOf("async function stopModule("));
+  assert.equal(/pendingItemID =/.test(stop.slice(0, stop.indexOf("</script>"))), false, "the stop took the rack-wide lock");
+  assert.match(RACK_SOURCE, /disabled=\{!clickable \|\| pendingItemID !== null \|\| stoppingItemIDs\.has\(slot\.module\.itemID\)\}/);
+  assert.match(RACK_SOURCE, /class:pending=\{pendingItemID === slot\.module\.itemID \|\| stoppingItemIDs\.has\(slot\.module\.itemID\)\}/);
 });
 
 test("the notice is keyed per module, so two modules are two notices", () => {

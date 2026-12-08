@@ -116,6 +116,21 @@ test("long-wrapped IDs decode like every other bridge payload", () => {
   assert.equal(snapshot.ship?.itemID, 9988400022009);
 });
 
+test("an NPC's hostile response threshold is kept where the row says it, and absent where it does not", () => {
+  const snapshot = decodeSpaceSnapshot({
+    inSpace: true,
+    entities: [
+      { itemID: 1, isNpc: true, npcEntityType: "npc", hostileResponseThreshold: 11, position: { x: 0, y: 0, z: 0 } },
+      { itemID: 2, isNpc: true, npcEntityType: "npc", hostileResponseThreshold: null, position: { x: 0, y: 0, z: 0 } },
+      { itemID: 3, isNpc: true, npcEntityType: "npc", position: { x: 0, y: 0, z: 0 } },
+    ],
+  } as unknown as JsonValue);
+  const [said, none, unsaid] = snapshot.entities;
+  assert.equal(said?.hostileResponseThreshold, 11);
+  assert.equal(none?.hostileResponseThreshold, null, "sent with none");
+  assert.equal(unsaid !== undefined && "hostileResponseThreshold" in unsaid, false, "not said: the gateway's rows");
+});
+
 test("health fractions are clamped and absent layers stay null", () => {
   const snapshot = decodeSpaceSnapshot({
     inSpace: true,

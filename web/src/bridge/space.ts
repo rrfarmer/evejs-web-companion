@@ -209,7 +209,11 @@ function decodeEntity(value: JsonValue): SpaceEntity | null {
     // the panel never invents a threat. npcEntityType stays null.
     isNpc: raw.isNpc === true,
     npcEntityType: stringOrNull(raw.npcEntityType),
-    hostileResponseThreshold: floatOrNull(raw.hostileResponseThreshold),
+    // Only where the row says it (the game port's rows): absent stays absent,
+    // because absent is "not said" and null is "sent with none".
+    ...(raw.hostileResponseThreshold !== undefined
+      ? { hostileResponseThreshold: floatOrNull(raw.hostileResponseThreshold) }
+      : {}),
     // R25 slice A — drone rows only.
     controllerID: idOrNull(raw.controllerID),
     droneActivity: stringOrNull(raw.droneActivity),

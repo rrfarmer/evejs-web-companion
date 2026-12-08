@@ -9,7 +9,7 @@
 // into public/dist/, and the built index.html links it automatically.
 import "./styles.css";
 import { mount } from "svelte";
-import { isFlyPath, isGoblinFactoryPath, isMiningCommandCenterPath, isPilotTrainingPath, isShipProvisioningPath } from "./app/pageRoute.ts";
+import { isFlyPath } from "./app/pageRoute.ts";
 import { installErrorOverlay } from "./app/errorOverlay.ts";
 import { prepareFlightAssets } from "./play/flightAssets.ts";
 import { activatePagePlugins } from "./plugins/pluginHost.ts";
@@ -65,17 +65,5 @@ if (target && isFlyPath(window.location.pathname)) {
     });
     return;
   }
-  if (isGoblinFactoryPath(window.location.pathname)) window.location.replace(`/pilot-training${window.location.search}${window.location.hash}`);
-  if (target && !isGoblinFactoryPath(window.location.pathname)) {
-    if (isShipProvisioningPath(window.location.pathname)) {
-      void import("./ui/ProvisioningCenter.svelte").then(({ default: Center }) => mount(Center, { target }));
-    } else if (isPilotTrainingPath(window.location.pathname)) {
-      // Standalone: no cockpit restore, active bot or space polling is mounted.
-      void import("./ui/GoblinFactory.svelte").then(({ default: Training }) => mount(Training, { target }));
-    } else if (isMiningCommandCenterPath(window.location.pathname)) {
-      void import("./ui/MiningCommandCenter.svelte").then(({ default: CommandCenter }) => mount(CommandCenter, { target }));
-    } else {
-      void import("./ui/App.svelte").then(({ default: App }) => mount(App, { target }));
-    }
-  }
+  if (target) void import("./ui/App.svelte").then(({ default: App }) => mount(App, { target }));
 });

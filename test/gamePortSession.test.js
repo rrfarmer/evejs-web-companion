@@ -18,20 +18,20 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const zlib = require("node:zlib");
 const { marshalDecode, marshalDecodeExact, marshalEncode } = require("../src/gameProtocol/marshal");
 const { GamePortSession, GamePortError, RETAIL_CLIENT } = require("../src/gamePort/session");
+const { createPublicGateway, eveProtoSchema } = require("../src/gamePort/publicGateway");
 const { TYPE, buildPacket, clientAddress, nodeAddress, parsePacket, text, dictGet } = require("../src/gamePort/packets");
 const { caseFold, cryptoHash, passwordHash } = require("../src/gamePort/placebo");
 const { monikerKeywordOrder } = require("../src/gamePort/py27");
 const { retailForm } = require("../src/gamePort/retailCalls");
-const { converse, recordingSessionOptions: captureOptions } = require("../scripts/capture-game-frames");
+const { converse, recordingSessionOptions, replaySessionOptions } = require("../scripts/capture-game-frames");
 const fixture = require("./fixtures/gamePortFrames.json");
-// This recording was made on 3396210. New captures use the current default profile.
-const recordingSessionOptions = () => ({ ...captureOptions(), client: {
-  handshakeSecret: 170472, machoVersion: 496, version: 24.01,
-  build: 3396210, codename: "V24.01", region: "ccp",
-} });
 const oracle = require("./fixtures/py27Oracle.json");
 
 const frames = fixture.frames.map((frame) => ({ ...frame, bytes: Buffer.from(frame.hex, "hex") }));
@@ -125,7 +125,9 @@ function manualTime() {
 /** A session that has just finished the recorded login, and its transport. */
 async function loggedIn(context, options = {}) {
   const transport = replayTransport({ limit: LOGIN_CLIENT_FRAMES, ...options.replay });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions(), ...options.session });
+  // A session given an installed client is that client; otherwise it is the recording's.
+  const own = options.session?.clientRoot ? recordingSessionOptions() : replaySessionOptions();
+  const session = new GamePortSession({ transport, ...own, ...options.session });
   context.after(() => session.close());
   await session.login(fixture.accountName, "");
   return { session, transport };
@@ -194,7 +196,7 @@ test("a real frame survives decode, encode, decode", () => {
 
 test("replayed against the real server's half, the session sends its own half again byte for byte", { timeout: 10_000 }, async (context) => {
   const transport = replayTransport();
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   context.after(() => session.close());
   const notifications = [];
   const sessionChanges = [];
@@ -396,10 +398,125 @@ test("a login the server answers with the wrong challenge hash is abandoned", { 
       return marshalEncode([value[0], value[1], value[2], response]);
     },
   });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   await assert.rejects(session.login(fixture.accountName, ""), (error) => error instanceof GamePortError && error.code === "BAD_SERVER_SIGNATURE");
   assert.equal(transport.closed, true);
   assert.equal(session.closed, true);
+});
+
+function v2402Version(frame, build = 3724492) {
+  const version = decoded(frame);
+  return marshalEncode([...version.slice(0, 3), 24.02, build, "V24.02@ccp"]);
+}
+
+function installedClient(context, build) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wc-client-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "tq"));
+  fs.writeFileSync(path.join(root, "tq", "start.ini"), `[main]\r\nbuild = ${build}\r\n`);
+  return root;
+}
+
+// Decode the actual protobuf envelopes on both public gateway streams.
+async function gatewayOrigins(clientRoot) {
+  const origins = [];
+  const schema = eveProtoSchema();
+  const socket = new EventEmitter();
+  socket.close = () => {};
+  socket.request = () => {
+    const stream = new EventEmitter();
+    stream.close = () => {};
+    stream.write = (frame, done) => {
+      const request = schema.decode("eve_public.Request", frame.subarray(5));
+      origins.push(request.external_origin);
+      if (request.payload) {
+        const reply = schema.encode("eve_public.Response", { correlation_uuid: request.correlation_uuid, status_code: 200 });
+        const header = Buffer.alloc(5);
+        header.writeUInt32BE(reply.length, 1);
+        stream.emit("data", Buffer.concat([header, reply]));
+      }
+      done();
+    };
+    return stream;
+  };
+  const gateway = createPublicGateway({ clientRoot, connect: () => socket });
+  try {
+    const pilot = { userID: 1, characterID: 2 };
+    const stop = gateway.consume(pilot, () => {});
+    const reply = await gateway.request(pilot, "eve_public.character.skill.plan.GetAllRequest");
+    assert.equal(reply.statusCode, 200);
+    stop();
+    return origins;
+  } finally {
+    gateway.close();
+  }
+}
+
+for (const [version, build] of [[24.01, 3396210], [24.02, 3724492]]) {
+  test(`installed V${version} identifies both GamePort exchanges, credentials and the public gateway`, { timeout: 5000 }, async context => {
+    const clientRoot = installedClient(context, build);
+    const rewrite = (frame, index) => version === 24.02 && (index === 0 || index === 2) ? v2402Version(frame) : frame.bytes;
+    for (const options of [{ clientRoot }, { clientRoot, client: null }]) {
+      const { transport } = await loggedIn(context, { replay: { rewrite }, session: options });
+      for (const index of [0, 2]) {
+        const reply = marshalDecodeExact(inflated(transport.sent[index]));
+        assert.deepEqual(reply.slice(0, 5), [170472, 496, 0, version, build]);
+        assert.equal(text(reply[5]), `V${version}@ccp`);
+      }
+      const [, credentials] = marshalDecodeExact(inflated(transport.sent[5]));
+      assert.equal(dictGet(credentials, "boot_build"), build);
+      assert.equal(dictGet(credentials, "boot_version"), version);
+      assert.equal(text(dictGet(credentials, "boot_codename")), `V${version}`);
+    }
+    const origin = `eve-desktop-client/${build} V${version}`;
+    assert.deepEqual(await gatewayOrigins(clientRoot), [origin, origin]);
+  });
+}
+
+test("an installed client refuses the other supported release before sending a frame", async context => {
+  for (const build of [3396210, 3724492]) {
+    const transport = replayTransport({ rewrite: (frame, i) => build === 3396210 && i === 0 ? v2402Version(frame) : frame.bytes });
+    const session = new GamePortSession({ transport, clientRoot: installedClient(context, build), ...recordingSessionOptions() });
+    await assert.rejects(session.login(fixture.accountName, ""), error =>
+      error.code === "HANDSHAKE_INCOMPATIBLERELEASE" && error.message.includes("3396210") && error.message.includes("3724492"));
+    assert.equal(transport.sent.length, 0);
+    assert.equal(transport.closed, true);
+  }
+});
+
+test("a missing or unsupported installed build fails closed and an explicit profile keeps its identity", context => {
+  const root = installedClient(context, 12345);
+  for (const create of [() => new GamePortSession({ transport: {}, clientRoot: root }), () => createPublicGateway({ clientRoot: root })]) {
+    assert.throws(create, { code: "CLIENT_PROFILE_UNAVAILABLE" });
+  }
+  fs.unlinkSync(path.join(root, "tq", "start.ini"));
+  const transport = replayTransport();
+  assert.throws(() => new GamePortSession({ transport, clientRoot: root }), { code: "CLIENT_PROFILE_UNAVAILABLE" });
+  assert.equal(transport.closed, true);
+  assert.equal(transport.sent.length, 0);
+  const client = { ...RETAIL_CLIENT, version: 24.02, codename: "V24.02", build: 3724492 };
+  assert.equal(new GamePortSession({ transport: {}, clientRoot: null, client }).client, client);
+  assert.equal(new GamePortSession({ transport: {}, clientRoot: installedClient(context, client.build), client }).client, client);
+  assert.throws(() => new GamePortSession({ transport: {}, clientRoot: installedClient(context, 3396210), client }), { code: "CLIENT_PROFILE_MISMATCH" });
+});
+
+test("with no installed client, the session is the client of the SDE build eve.js serves (V24.02, 3724492)", () => {
+  const client = new GamePortSession({ transport: {}, clientRoot: null }).client;
+  assert.deepEqual([client.codename, client.version, client.build], ["V24.02", 24.02, 3724492]);
+});
+
+test("V24.02 refuses a newer build or a release change before authentication", { timeout: 5000 }, async context => {
+  const clientRoot = installedClient(context, 3724492);
+  for (const [build, code, sent] of [
+    [3724493, "HANDSHAKE_INCOMPATIBLEBUILD", 0],
+    [3724492, "HANDSHAKE_INCOMPATIBLERELEASE", 2],
+  ]) {
+    const transport = replayTransport({ rewrite: (frame, index) => index === 0 ? v2402Version(frame, build) : frame.bytes });
+    const session = new GamePortSession({ transport, clientRoot, ...recordingSessionOptions() });
+    await assert.rejects(session.login(fixture.accountName, ""), { code });
+    assert.equal(transport.sent.length, sent);
+    assert.equal(transport.closed, true);
+  }
 });
 
 test("a server of another build, release or region is refused before anything is sent to it", { timeout: 5000 }, async () => {
@@ -418,7 +535,7 @@ test("a server of another build, release or region is refused before anything is
         return marshalEncode(tuple);
       },
     });
-    const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+    const session = new GamePortSession({ transport, ...replaySessionOptions() });
     await assert.rejects(session.login(fixture.accountName, ""), (error) => error.code === code, code);
     assert.equal(transport.sent.length, 0, `${code}: nothing was sent`);
     assert.equal(transport.closed, true);
@@ -589,7 +706,7 @@ test("a login the server refuses with a reason fails with that reason", { timeou
   const transport = replayTransport({
     rewrite: (frame) => (decoded(frame) === 2 ? transportClosed("LoginAuthFailed", "ACCOUNTBANNED") : frame.bytes),
   });
-  const session = new GamePortSession({ transport, ...recordingSessionOptions() });
+  const session = new GamePortSession({ transport, ...replaySessionOptions() });
   await assert.rejects(session.login(fixture.accountName, ""), (error) => error.code === "TRANSPORT_CLOSED" && /ACCOUNTBANNED/.test(error.message));
   assert.equal(transport.closed, true);
 });
