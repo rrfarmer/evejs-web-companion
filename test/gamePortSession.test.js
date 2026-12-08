@@ -146,10 +146,15 @@ const callResponse = (callID, result) => marshalEncode(buildPacket(TYPE.CALL_RSP
   body: [{ type: "substream", value: result }],
 }));
 
-test("the current client profile matches 3698585 start.ini and GPS.py", () => {
+test("the current client profile matches 3724492 start.ini and GPS.py", () => {
+  // Read off the installed client: tq/start.ini gives build/version/codename/
+  // region, GPS.py's __HANDSHAKE_SECRET_KEY the secret. Only the build moved
+  // from 3698585; the handshake secret and machoVersion are unchanged. The
+  // build must also equal EveJS's tools/ClientUpdate/pins.json
+  // targets.handshake.build, or Authenticate is refused before any call.
   assert.deepEqual(RETAIL_CLIENT, {
     handshakeSecret: 170472, machoVersion: 496, version: 24.02,
-    build: 3698585, codename: "V24.02", region: "ccp",
+    build: 3724492, codename: "V24.02", region: "ccp",
   });
 });
 

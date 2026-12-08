@@ -1,5 +1,6 @@
 "use strict";
 
+const fs = require("fs");
 const path = require("path");
 
 const repoRoot = path.resolve(__dirname, "..");
@@ -7,10 +8,53 @@ const defaultEveRoot = path.resolve(repoRoot, "..", "eve.js");
 const eveRoot = path.resolve(process.env.EVEJS_ROOT || defaultEveRoot);
 const dataDir = path.resolve(process.env.EVEJS_WEB_POC_DATA_DIR || path.join(repoRoot, "data"));
 
-// The SDE build this POC's static reads are pinned to. It matches the build
-// EveJS's docker/entrypoint.sh downloads and extracts, which is why the two
-// layouts below can be pointed at each other.
-const SDE_BUILD = "3698585";
+// The SDE build this POC's static reads are pinned to.
+//
+// EveJS moves this number with tools/ClientUpdate/pins.json, whose own `pins`
+// list only names files inside that repo -- nothing rewrites a constant over
+// here. So it is READ at startup rather than hardcoded, and a client update on
+// the server side no longer silently leaves this repo a build behind.
+//
+// Note the number is the build the tables are STAMPED with, not CCP's archive
+// number: CCP does not publish an SDE for every client build, so EveJS
+// downloads its newest archive (SDE_ARCHIVE_BUILD) and extracts it as the
+// pinned build (tools/DatabaseCreator/validate-sde-directory.js --stamp).
+// Only the stamped build ever names a folder, which is what we need here.
+//
+// In order of truth:
+//   1. the gameStore manifest's build -- what the tables we actually read were
+//      generated from, and present for a mounted evejs-data volume as well as
+//      a host checkout
+//   2. EveJS's pins.json (targets.sde.build) -- its declared pin, for when the
+//      gameStore has not been built yet
+//   3. the newest eve-online-static-data-<build>-jsonl folder on disk
+//   4. FALLBACK_SDE_BUILD, so a missing EveJS checkout still boots
+const FALLBACK_SDE_BUILD = "3724492";
+
+/** A build number from JSON at `file`, via `pick`, or null. Never throws: every source here is optional. */
+function buildFromJson(file, pick) {
+  try {
+    const value = pick(JSON.parse(fs.readFileSync(file, "utf8")));
+    return Number.isInteger(Number(value)) && Number(value) > 0 ? String(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The newest build with an SDE folder under `dir`, or null. */
+function newestSdeBuild(dir) {
+  try {
+    const builds = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => /^eve-online-static-data-(\d+)-jsonl$/.exec(entry.name)?.[1])
+      .filter(Boolean)
+      .map(Number);
+    return builds.length ? String(Math.max(...builds)) : null;
+  } catch {
+    return null;
+  }
+}
 
 // Where the static gameStore tables and the SDE JSONL live.
 //
@@ -30,9 +74,30 @@ const gamestoreDataDir = path.resolve(
   process.env.EVEJS_GAMESTORE_DATA_DIR ||
     path.join(eveRoot, "_local", "gameStore", "data"),
 );
+
+// The folder holding the eve-online-static-data-<build>-jsonl directories.
+// Set this, not EVEJS_SDE_DIR, when only the LAYOUT differs: the build is then
+// still derived, so a containerised BFF does not pin a number in a compose file
+// and go stale the next time EveJS is updated. EVEJS_SDE_DIR remains the escape
+// hatch for an SDE in a genuinely unusual place.
+const sdeRoot = path.resolve(
+  process.env.EVEJS_SDE_ROOT || path.join(eveRoot, "_local", "sde"),
+);
+
+// The gameStore manifest sits beside the data directory it describes, in both
+// layouts, and names the build its tables were generated from.
+const SDE_BUILD =
+  buildFromJson(path.join(gamestoreDataDir, "..", "manifest.json"), (m) => m.build) ||
+  buildFromJson(
+    path.join(eveRoot, "tools", "ClientUpdate", "pins.json"),
+    (p) => p.targets && p.targets.sde && p.targets.sde.build,
+  ) ||
+  newestSdeBuild(sdeRoot) ||
+  FALLBACK_SDE_BUILD;
+
 const sdeDir = path.resolve(
   process.env.EVEJS_SDE_DIR ||
-    path.join(eveRoot, "_local", "sde", `eve-online-static-data-${SDE_BUILD}-jsonl`),
+    path.join(sdeRoot, `eve-online-static-data-${SDE_BUILD}-jsonl`),
 );
 
 module.exports = {
@@ -48,6 +113,7 @@ module.exports = {
   eveRoot,
   sdeBuild: SDE_BUILD,
   gamestoreDataDir,
+  sdeRoot,
   sdeDir,
   gamestorePath: path.resolve(
     process.env.EVEJS_GAMESTORE_DB ||

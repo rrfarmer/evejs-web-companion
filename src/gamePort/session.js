@@ -3,7 +3,7 @@
 // ── A game-port session: the connection the retail client holds ─────────────
 //
 // One of these is one login on the eve.js game port (26000), kept open, doing
-// on the wire what the retail client (build 3698585) does. It is written from
+// on the wire what the retail client (build 3724492) does. It is written from
 // the client's own source and checked against what a real server sends back:
 //
 //   handshake   carbon/common/script/net/GPS.py            Authenticate
@@ -45,12 +45,21 @@ const { wireToBridgeJson } = require("./bridgeJson");
 const GAME_PORT_DECODE_OPTIONS = Object.freeze({ preserveNumberKinds: true });
 const decodeGamePort = buffer => marshalDecode(buffer, GAME_PORT_DECODE_OPTIONS);
 
-/** What the client says it is. From the client's start.ini and GPS.py. */
+/**
+ * What the client says it is. From the client's start.ini and GPS.py.
+ *
+ * `build` must match what the SERVER expects, or Authenticate is refused with
+ * HANDSHAKE_INCOMPATIBLEBUILD before any call is made. EveJS moves its side with
+ * tools/ClientUpdate/pins.json (targets.handshake.build); keep this equal to it.
+ * Checked against installed build 3724492: start.ini build/version/codename/
+ * region as below, and GPS.py __HANDSHAKE_SECRET_KEY still 170472, machoVersion
+ * still 496 -- only the build moved from 3698585.
+ */
 const RETAIL_CLIENT = Object.freeze({
   handshakeSecret: 170472,
   machoVersion: 496,
   version: 24.02,
-  build: 3698585,
+  build: 3724492,
   codename: "V24.02",
   region: "ccp",
 });

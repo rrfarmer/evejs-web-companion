@@ -25,6 +25,7 @@
 
 const fs = require("fs");
 const net = require("net");
+const path = require("path");
 const { WebSocket } = require("ws");
 
 const config = require("../src/config");
@@ -400,6 +401,39 @@ async function main() {
   }
 
   heading("Static game data (names for types, stations, systems)");
+  // The SDE build is derived, not a constant in this repo (src/config.js), so
+  // say which build was chosen and from where. A client update on the server
+  // side moving this number is the normal case, not a problem.
+  const manifestBuild = (() => {
+    try {
+      return String(JSON.parse(fs.readFileSync(
+        path.join(config.gamestoreDataDir, "..", "manifest.json"), "utf8")).build || "");
+    } catch {
+      return "";
+    }
+  })();
+  const pinsBuild = (() => {
+    try {
+      const pins = JSON.parse(fs.readFileSync(
+        path.join(config.eveRoot, "tools", "ClientUpdate", "pins.json"), "utf8"));
+      return String((pins.targets && pins.targets.sde && pins.targets.sde.build) || "");
+    } catch {
+      return "";
+    }
+  })();
+  const source = process.env.EVEJS_SDE_DIR
+    ? "EVEJS_SDE_DIR names the folder outright"
+    : manifestBuild === config.sdeBuild
+      ? "from the gameStore manifest — the build its tables were generated from"
+      : pinsBuild === config.sdeBuild
+        ? "from EveJS's tools/ClientUpdate/pins.json"
+        : "from the newest SDE folder on disk, or this repo's fallback";
+  ok(`SDE build ${config.sdeBuild}`, source);
+  if (manifestBuild && pinsBuild && manifestBuild !== pinsBuild) {
+    warn("EveJS's gameStore and its pins.json disagree on the SDE build",
+      `manifest ${manifestBuild}, pins ${pinsBuild}`);
+    fix("The gameStore wins here, being what the running server's tables came from. Rebuild it, or run EveJS's repin, to agree.");
+  }
   for (const [label, dir] of [
     ["gameStore tables", config.gamestoreDataDir],
     ["SDE JSONL", config.sdeDir],

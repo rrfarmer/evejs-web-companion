@@ -22,7 +22,10 @@ services:
       # published port.
       EVEJS_GATEWAY_URL: http://evejs-server:26002/_evejs-web/v1
       EVEJS_GAMESTORE_DATA_DIR: /var/lib/evejs/gameStore/data
-      EVEJS_SDE_DIR: /var/lib/evejs/sde/eve-online-static-data-3698585-jsonl
+      # The folder, not one build: the build comes from the gameStore manifest
+      # in the mounted evejs-data volume, which is the authoritative record of
+      # what the running server's tables were generated from.
+      EVEJS_SDE_ROOT: /var/lib/evejs/sde
       # config.js's default (<EVEJS_ROOT>/_local/gameStore/gamestore.sqlite)
       # only matches the native layout. Only scripts/cache-icons.js reads this
       # single-file DB; the running server never does.
