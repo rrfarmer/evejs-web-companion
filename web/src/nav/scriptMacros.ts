@@ -1727,7 +1727,9 @@ const defendWithDrones: MacroDecider = (_step, obs, mem) => {
   }
   const roster = droneRoster(obs, "combat");
   const origin = snapshot.ship?.position ?? { x: 0, y: 0, z: 0 };
-  const target = hostileRows(snapshot, origin)[0]?.itemID ?? null;
+  // Only a pirate within drone control range counts: the server refuses an
+  // engage beyond it, and one parked out there is left alone like a gone one.
+  const target = hostileRows(snapshot, origin).find((row) => inDroneControlRange(obs, row))?.itemID ?? null;
   if (target === null) {
     // The pirates are gone. Bring the drones home BEFORE finishing — ALL of
     // them, whatever they are — the block is done only once they are actually

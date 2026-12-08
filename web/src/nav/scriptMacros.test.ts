@@ -1026,6 +1026,17 @@ test("defend: a pirate and combat drones in the bay, none out -> launch ONLY the
   assert.deepEqual(t.action.droneItemIDs, [111, 112]);
 });
 
+test("defend: a pirate beyond drone control range is left alone, the nearest one inside it is engaged", () => {
+  const at = (itemID: number, x: number) => entity({ itemID, kind: "ship", isNpc: true, npcEntityType: "npc", position: { x, y: 0, z: 0 } });
+  const drone = entity({ itemID: 111, kind: "drone", controllerID: 9001, position: { x: 200, y: 0, z: 0 } });
+  const world = (rats: SpaceEntity[]) =>
+    obs({ snapshot: snapshot([...rats, drone]), dronesOut: true, combatDroneIDs: [111], combatDroneBayItemIDs: [], droneControlRangeM: 20_000 });
+  const far = defend(defendStep, world([at(6661, 25_000)]), {}, {});
+  assert.ok(far.action.kind === "recallDrones", `got ${far.action.kind}`);
+  const mixed = defend(defendStep, world([at(6661, 25_000), at(6662, 15_000)]), {}, {});
+  assert.ok(mixed.action.kind === "engageDrones" && mixed.action.targetID === 6662);
+});
+
 test("defend: a bay of salvage drones is NOT a defence -> blocked with a plain reason", () => {
   const t = defend(defendStep, obs({ snapshot: snapshot([pirate()]), dronesOut: false, droneBayItemIDs: [113], combatDroneBayItemIDs: [], salvageDroneBayItemIDs: [113] }), NM, {});
   assert.equal(t.outcome.kind, "blocked");
