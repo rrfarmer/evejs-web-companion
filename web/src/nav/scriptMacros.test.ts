@@ -1026,6 +1026,17 @@ test("defend: a pirate and combat drones in the bay, none out -> launch ONLY the
   assert.deepEqual(t.action.droneItemIDs, [111, 112]);
 });
 
+test("defend: a pirate beyond drone control range is left alone, the nearest one inside it is engaged", () => {
+  const at = (itemID: number, x: number) => entity({ itemID, kind: "ship", isNpc: true, npcEntityType: "npc", position: { x, y: 0, z: 0 } });
+  const drone = entity({ itemID: 111, kind: "drone", controllerID: 9001, position: { x: 200, y: 0, z: 0 } });
+  const world = (rats: SpaceEntity[]) =>
+    obs({ snapshot: snapshot([...rats, drone]), dronesOut: true, combatDroneIDs: [111], combatDroneBayItemIDs: [], droneControlRangeM: 20_000 });
+  const far = defend(defendStep, world([at(6661, 25_000)]), {}, {});
+  assert.ok(far.action.kind === "recallDrones", `got ${far.action.kind}`);
+  const mixed = defend(defendStep, world([at(6661, 25_000), at(6662, 15_000)]), {}, {});
+  assert.ok(mixed.action.kind === "engageDrones" && mixed.action.targetID === 6662);
+});
+
 test("defend: a bay of salvage drones is NOT a defence -> blocked with a plain reason", () => {
   const t = defend(defendStep, obs({ snapshot: snapshot([pirate()]), dronesOut: false, droneBayItemIDs: [113], combatDroneBayItemIDs: [], salvageDroneBayItemIDs: [113] }), NM, {});
   assert.equal(t.outcome.kind, "blocked");
@@ -2177,6 +2188,56 @@ test("fight: an unreadable targeting range does NOT gate — the bounded lock st
   const far = entity({ itemID: 6662, kind: "ship", isNpc: true, npcEntityType: "npc", position: { x: 900000, y: 0, z: 0 } });
   const t = fight(s, obs({ snapshot: snapshot([far]), dronesOut: true, weaponModuleIDs: [500] }), {}, {});
   assert.ok(t.action.kind === "lock" && t.action.targetID === 6662);
+});
+
+// Caught live 2026-12-08: a miner's fight-back watch locked a rat at 25 km and
+// pressed the drones onto it ten times, each refused "That target is out of
+// drone control range.", then went home. The range was in the observation.
+test("fight: drones are never sent at a locked pirate beyond drone control range", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const mem = { targetID: 6662, lockIssued: true };
+  // A gun keeps the far rat a target; only the drones hold back.
+  const armed = (droneControlRangeM: number | null) =>
+    ({ ...droneGrid({ ratM: 25_000, combat: [501, 502] }), weaponModuleIDs: [500], droneControlRangeM });
+  assert.notEqual(fight(s, armed(20_000), mem, {}).action.kind, "engageDrones");
+  // An unreadable range is the server's own 20 km default.
+  assert.notEqual(fight(s, armed(null), mem, {}).action.kind, "engageDrones");
+  const inside = fight(s, armed(30_000), mem, {});
+  assert.ok(inside.action.kind === "engageDrones" && inside.action.targetID === 6662);
+});
+
+test("fight: with drones and no guns, a rat beyond drone control range is not there at all", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const far = { ...droneGrid({ ratM: 25_000, combat: [501, 502] }), droneControlRangeM: 20_000 };
+  let mem = {};
+  let t = fight(s, far, mem, {});
+  for (let i = 0; i < 5 && t.action.kind === "wait" && t.outcome.kind === "acting"; i += 1) {
+    assert.notEqual(t.action.kind, "lock");
+    mem = t.nextMem;
+    t = fight(s, far, mem, {});
+  }
+  // The empty-grid ending: the drones home, then done.
+  assert.equal(t.action.kind, "recallDrones");
+  assert.notEqual(fight(s, { ...far, droneControlRangeM: 30_000 }, {}, {}).action.kind, "recallDrones");
+});
+
+test("fight-back: a gunless drone ship keeps working while the only rat is beyond drone control range", () => {
+  const s = lootScript([FIGHT_BACK_ROW]);
+  const grid = (droneControlRangeM: number) => ({ ...droneGrid({ ratM: 25_000, combat: [501] }), droneControlRangeM });
+  assert.notEqual(decideScriptAction(s, grid(20_000), initialMemory(s), lootRegistry(false), scriptTravelHome).interruptID, "fb");
+  assert.equal(decideScriptAction(s, grid(30_000), initialMemory(s), lootRegistry(false), scriptTravelHome).interruptID, "fb");
+});
+
+test("fight: with drones, a pirate they can reach is taken over a held one they cannot", () => {
+  const fight = SCRIPT_MACROS["fight-the-rats"]!;
+  const s = { id: "f", kind: "macro", macro: "fight-the-rats", args: {} } as const;
+  const grid = droneGrid({ ratM: 25_000, combat: [501, 502] });
+  const near = entity({ itemID: 6663, kind: "ship", isNpc: true, npcEntityType: "npc", position: { x: 12_000, y: 0, z: 0 } });
+  const o = { ...grid, snapshot: snapshot([...grid.snapshot!.entities.filter((e) => !e.isSelf), near]), droneControlRangeM: 20_000 };
+  const t = fight(s, o, { targetID: 6662, lockIssued: true, dronesOn: null }, {});
+  assert.ok(t.action.kind === "lock" && t.action.targetID === 6663, `got ${t.action.kind}`);
 });
 
 test("fight: no guns and no drones -> blocked with a plain reason", () => {

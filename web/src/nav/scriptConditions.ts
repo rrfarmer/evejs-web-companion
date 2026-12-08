@@ -36,6 +36,7 @@ import type { RatThreat } from "./ratThreat.ts";
 import type { PropulsionModule } from "./propulsion.ts";
 import type { MiningDroneState } from "./miningDroneFlight.ts";
 import { hostileRows, type OverviewRow } from "../space/overview.ts";
+import { FALLBACK_CONTROL_RANGE_M } from "./kiteBand.ts";
 import type { MiningSupportAnchorRead } from "./miningSupportAnchor.ts";
 import type { MiningSupportFleetObservation } from "./miningSupportFleet.ts";
 
@@ -766,11 +767,42 @@ export interface ScriptObservation {
  * callers must agree on it: the Fight-the-rats ladder, and the fight-back watch
  * in scriptDecide.ts that decides whether to borrow that ladder at all. One
  * definition is how the two can never drift apart.
+ *
+ * A ship whose only weapon is its combat drones reaches no further than its
+ * drone control range: the server refuses an engage beyond it. A rat parked out
+ * there is left alone — the watch keeps mining, the ladder reads the grid as
+ * clear — until it comes in (caught live 2026-12-08: a miner pressed its drones
+ * onto one ten times, refused each time, then went home).
  */
-export function hostilesInReach(obs: Pick<ScriptObservation, "maxTargetRangeM">, snapshot: SpaceSnapshot, origin: SpaceVector): readonly OverviewRow[] {
+export function hostilesInReach(
+  obs: Pick<ScriptObservation, "maxTargetRangeM" | "weaponModuleIDs" | "combatDroneIDs" | "combatDroneBayItemIDs" | "droneControlRangeM">,
+  snapshot: SpaceSnapshot,
+  origin: SpaceVector,
+): readonly OverviewRow[] {
   const rows = hostileRows(snapshot, origin);
   const range = obs.maxTargetRangeM ?? null;
-  return range === null ? rows : rows.filter((row) => row.distance <= range);
+  const lockable = range === null ? rows : rows.filter((row) => row.distance <= range);
+  return dronesOnly(obs) ? lockable.filter((row) => inDroneControlRange(obs, row)) : lockable;
+}
+
+/**
+ * Can this ship's drones be sent at that row? The server refuses an engage on a
+ * target whose SURFACE distance from the ship is beyond its drone control range
+ * (droneRuntime isTargetBeyondDroneControlRange: getEntitySurfaceDistance against
+ * attribute 458, 20 km when the ship has none), so this asks exactly that. An
+ * unreadable range is taken as the server's own 20 km default.
+ */
+export function inDroneControlRange(obs: Pick<ScriptObservation, "droneControlRangeM">, row: OverviewRow): boolean {
+  return row.surfaceDistance <= (obs.droneControlRangeM ?? FALLBACK_CONTROL_RANGE_M);
+}
+
+/**
+ * Combat drones and no guns. Only a gun list that was READ and is empty counts:
+ * an unread one could be hiding guns that reach further than the drones.
+ */
+export function dronesOnly(obs: Pick<ScriptObservation, "weaponModuleIDs" | "combatDroneIDs" | "combatDroneBayItemIDs">): boolean {
+  const drones = (obs.combatDroneIDs?.length ?? 0) + (obs.combatDroneBayItemIDs?.length ?? 0);
+  return obs.weaponModuleIDs !== undefined && obs.weaponModuleIDs.length === 0 && drones > 0;
 }
 
 // ─── Tri-state condition evaluation ──────────────────────────────────────────

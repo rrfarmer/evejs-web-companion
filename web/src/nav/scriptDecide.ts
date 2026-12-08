@@ -59,6 +59,7 @@ import {
   evaluateCondition,
   firstArmedInterrupt,
   hostilesInReach,
+  dronesOnly,
   releaseSpentAlerts,
   resolveInterrupt,
   type ScriptObservation,
@@ -1584,15 +1585,15 @@ function releaseRecoverTrips(script: BotScript, obs: ScriptObservation, mem: Scr
  * would reach? `hostilesInReach` is the ladder's own gate, shared so the two
  * cannot disagree about what "in reach" means.
  *
- * ⚠ ONLY A POSITIVE ANSWER STANDS THE WATCH ASIDE. No snapshot, an unreadable
- * targeting range (no gate at all, so everything counts as in reach) and a grid
- * with no hostile rows all read false and hand the tick to the ladder as before
- * — the last one on purpose: an empty grid is the ladder's call to make, with
- * its confirm reads, never this shortcut's.
+ * ⚠ ONLY A POSITIVE ANSWER STANDS THE WATCH ASIDE. No snapshot, no gate at all
+ * (an unreadable targeting range on a ship with guns, so everything counts as
+ * in reach) and a grid with no hostile rows all read false and hand the tick to
+ * the ladder as before — the last one on purpose: an empty grid is the ladder's
+ * call to make, with its confirm reads, never this shortcut's.
  */
 function outOfReachOnly(obs: ScriptObservation): boolean {
   const snapshot = obs.snapshot ?? null;
-  if (snapshot === null || (obs.maxTargetRangeM ?? null) === null) {
+  if (snapshot === null || ((obs.maxTargetRangeM ?? null) === null && !dronesOnly(obs))) {
     return false;
   }
   const origin = snapshot.ship?.position ?? { x: 0, y: 0, z: 0 };
