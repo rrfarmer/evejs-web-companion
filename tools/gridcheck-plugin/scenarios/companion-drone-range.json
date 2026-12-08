@@ -1,5 +1,5 @@
 {
-  "description": "A bot fighting rats never sends its drones at one beyond drone control range. The pilot loses Drone Avionics and Advanced Drone Avionics, so its drones reach the 20 km base while the Vexor still locks far past it; rats are spawned, the ship is moved 50 km from them, and a bot of one 'fight the rats' step runs in the page. It locks the nearest rat at once, so a block that sends the drones on the lock is refused with 'That target is out of drone control range.'. The drones go only once a rat is inside the range.",
+  "description": "A bot fighting rats never sends its drones at one beyond drone control range. The pilot loses Drone Avionics and Advanced Drone Avionics, so its drones reach the 20 km base while the Vexor still locks far past it; rats are spawned, the ship is moved 50 km from them, and a bot of one 'fight the rats' step runs in the page. It locks the nearest rat at once, so a block that sends the drones on the lock is refused with 'That target is out of drone control range.'. The drones go only once a rat is inside the range, and a rat that never comes in is left alone: the step ends when nothing is left within reach.",
   "recipe": "companion-fight",
   "watch": { "pilot": "e2eflee" },
   "setup": [
