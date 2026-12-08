@@ -23,6 +23,7 @@ import {
   SETTLE_TICKS,
   createScriptRunner,
   needsMobileCombat,
+  needsSystemBelts,
   type ScriptRunnerSnapshot,
 } from "./scriptRunner.ts";
 
@@ -62,6 +63,27 @@ test("mobile combat observation is requested before a preceding node advances", 
   runner.start(doc); await runner.tick();
   assert.equal((hint as unknown as import("./scriptRunner.ts").ObserveHint).activeMacro, "undock");
   assert.equal((hint as unknown as import("./scriptRunner.ts").ObserveHint).needsMobileCombat, true);
+  runner.stop();
+});
+
+test("the system's belts are asked for on the undock tick, before the belt step is reached", async () => {
+  // "Undock, fly to the nearest belt, mine": an undock that finds the ship in
+  // space is done at once and the belt step decides on the same observation,
+  // so the belts must be in it already.
+  const beltArg = { kind: "belt" as const, belt: { mode: "nearest" as const } };
+  const travel: MacroStep = { id: "n1", kind: "macro", macro: "travel-to-belt", args: { belt: beltArg } };
+  const doc = script([{ id: "loop", kind: "loop", repeat: { kind: "forever" }, body: [macroStep("u", "undock"), travel] }]);
+  assert.equal(needsSystemBelts(doc.program), true);
+  const site: MacroStep = { id: "s", kind: "macro", macro: "mine-at-belt", args: { belt: { kind: "belt", belt: { mode: "site" } } } };
+  assert.equal(needsSystemBelts(script([site]).program), false, "site mode never looks at a belt");
+  assert.equal(needsSystemBelts(script([macroStep("u", "undock")]).program), false);
+  let hint: import("./scriptRunner.ts").ObserveHint | null = null;
+  const runner = createScriptRunner({ observe: async value => { hint = value; return calm(); },
+    issue: async () => {}, registry: { ...registry, "travel-to-belt": () => mt({ kind: "wait" }, { kind: "acting" }) },
+    travelHome: home, sleep: async () => {}, onProgress: () => {}, isSessionLost: () => false, refusalReason: String });
+  runner.start(doc); await runner.tick();
+  assert.equal((hint as unknown as import("./scriptRunner.ts").ObserveHint).activeMacro, "undock");
+  assert.equal((hint as unknown as import("./scriptRunner.ts").ObserveHint).needsSystemBelts, true);
   runner.stop();
 });
 

@@ -159,6 +159,91 @@ test("travel-to-belt: no belt in view -> blocked", () => {
   assert.equal(t.outcome.kind, "blocked");
 });
 
+// Right after undock the BFF answers before the server's state has arrived:
+// in space, no entities, no ship, stateValid false (gamePort/pilots.js
+// readSpaceSnapshot). That is a scene nobody can see, not a system without
+// belts, so a repeating "undock, mine, dock" bot must wait instead of stopping.
+const blindAfterUndock: SpaceSnapshot = { inSpace: true, solarSystemID: 30000142, shipID: 9001, sampledAtMs: 1, entities: [], ship: null, stateValid: false };
+
+test("mine: the blind scene right after undock -> wait, not blocked", () => {
+  const t = mine(mineStep, obs({ snapshot: blindAfterUndock }), NM, {});
+  assert.equal(t.outcome.kind, "acting");
+  assert.equal(t.action.kind, "wait");
+  // Once the scene loads, the same step finds its belt.
+  const belt = entity({ itemID: 40001, name: "Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
+  assert.equal(mine(mineStep, obs({ snapshot: snapshot([belt]) }), NM, {}).action.kind, "warp");
+});
+
+test("travel-to-belt: the blind scene right after undock -> wait, not blocked", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: blindAfterUndock }), NM, {});
+  assert.equal(t.outcome.kind, "acting");
+  assert.equal(t.action.kind, "wait");
+});
+
+// A ship on a station's grid is not sent the system's belts: the scene holds
+// the ship and the station, nothing else. The belts come from the map
+// (obs.systemBelts) and the steps warp to them by number.
+const stationGrid = () => snapshot([entity({ itemID: 60015146, kind: "station", name: "Tintoh VIII - Caldari Navy Testing Facilities", position: { x: 2000, y: 0, z: 0 } })]);
+const mapBelts = [
+  { itemID: 40176647, name: "Tintoh VI - Asteroid Belt 1", position: { x: 9e11, y: 0, z: 0 }, radius: 95839.5 },
+  { itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 4e10, y: 0, z: 0 }, radius: 24968.5 },
+];
+
+test("travel-to-belt: undocked on a station grid -> warps to the nearest belt from the map", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: stationGrid(), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635, "the nearer belt");
+});
+
+test("mine: undocked on a station grid -> warps to the nearest belt from the map", () => {
+  const t = mine(mineStep, obs({ snapshot: stationGrid(), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635);
+});
+
+test("mine: a dry belt on grid rotates to another belt from the map", () => {
+  // On grid with Tintoh III's belt, no rocks left, and the shared memory says so.
+  const here = entity({ itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 0, y: 0, z: 0 } });
+  const t = mine(mineStep, obs({
+    snapshot: snapshot([here]),
+    systemBelts: mapBelts.map((belt) => belt.itemID === 40176635 ? { ...belt, position: { x: 0, y: 0, z: 0 } } : belt),
+    dryBelts: [{ beltName: "Tintoh III - Asteroid Belt 1", all: true, families: [] }],
+  }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176647, "the belt off this grid");
+});
+
+test("travel-to-belt: a belt the server sent is used as sent, not doubled from the map", () => {
+  const onGrid = entity({ itemID: 40176635, name: "Tintoh III - Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot([onGrid]), systemBelts: mapBelts }), NM, {});
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635);
+});
+
+// Seen live from Tintoh's station grid: the server sends the system's belts,
+// but with no name, so a name-matching step found "no belt" while 6 were there.
+test("travel-to-belt: belts in the scene without a name get their map names -> warps to the nearest", () => {
+  const nameless = mapBelts.map((belt) => entity({ itemID: belt.itemID, kind: "celestial", groupID: 9, name: null, position: belt.position, radius: belt.radius }));
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot(nameless), systemBelts: mapBelts }), NM, {});
+  assert.equal(t.action.kind, "warp");
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176635, "the nearer belt, as the server sent it");
+});
+
+test("mine: a nameless belt on grid is named from the map, so a dry one rotates and is remembered by name", () => {
+  const here = entity({ itemID: 40176635, groupID: 9, name: null, position: { x: 0, y: 0, z: 0 } });
+  const far = entity({ itemID: 40176647, groupID: 9, name: null, position: { x: 9e11, y: 0, z: 0 } });
+  const t = mine(mineStep, obs({
+    snapshot: snapshot([here, far]),
+    systemBelts: mapBelts,
+    dryBelts: [{ beltName: "Tintoh III - Asteroid Belt 1", all: true, families: [] }],
+  }), NM, {});
+  assert.ok(t.action.kind === "warp" && t.action.targetID === 40176647);
+});
+
+test("travel-to-belt: no map belts (unreadable) on a station grid -> blocked as before", () => {
+  const t = travelToBelt(travelToBeltStep, obs({ snapshot: stationGrid(), systemBelts: null }), NM, {});
+  assert.equal(t.outcome.kind, "blocked");
+});
+
 test("travel-to-belt: a distant belt -> warp to it", () => {
   const belt = entity({ itemID: 40001, name: "Asteroid Belt 1", position: { x: 500000, y: 0, z: 0 } });
   const t = travelToBelt(travelToBeltStep, obs({ snapshot: snapshot([belt]) }), NM, {});

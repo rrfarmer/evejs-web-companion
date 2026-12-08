@@ -29,6 +29,7 @@ import { hostilesInReach, inDroneControlRange, pickAdvertisedFleet } from "./scr
 import { BOARD_SLOT_KEY } from "../bots/botScript.ts";
 import { refitLanded } from "../bots/startup.ts";
 import { planFittingApply } from "../bridge/fitting.ts";
+import { isSceneBlind } from "../bridge/space.ts";
 import { NO_IDLE_PROBE, SCAN_IN_PROGRESS, launchOf, recallOf, scanOf } from "../bridge/scannerWrites.ts";
 import type { Arg, MacroStep, OreFamilyArg, SquadRoleArg, WorldRef } from "../bots/botScript.ts";
 import { dockedAt, type DockableKind } from "./dockableLocation.ts";
@@ -654,6 +655,78 @@ const undock: MacroDecider = (_step, obs) => {
   return tick(WAIT, "Waiting for the ship to say where it is.", "Leaving the station", ACTING, false);
 };
 
+// ── the system's belts ───────────────────────────────────────────────────────
+// The belt steps find belts in the scene by name, and a ship away from a belt
+// can have none it recognises: a belt not sent, or sent with no name (as from
+// Tintoh's station grid). A "nearest belt" step that started docked then found
+// none and stopped ("There is no asteroid belt here"), and only a bot started
+// in a belt could mine. The belts are static map data the BFF reads from the
+// SDE (`obs.systemBelts`), and a warp to one goes to the server by its number,
+// which knows it whether or not this ship can see it.
+//
+// So the belt steps see the scene WITH the system's belts added: a belt already
+// in the scene stays as the server sent it, and every other belt is added at
+// its map position, named as the client names it (the shared belt memory's
+// key). Nothing else in the scene changes, so rocks, ships and the ship's own
+// row read exactly as before.
+//
+// ⚠ A BELT CAN BE IN THE SCENE WITHOUT A NAME. Seen live from a station's grid
+// in Tintoh: the server sends the system's belts, but their slim items carry no
+// name, and every belt step finds belts by name. Such a belt is given its map
+// name (same number), which also keys it in the shared belt memory, and is
+// otherwise left as the server sent it.
+function withSystemBelts(snapshot: SpaceSnapshot, obs: ScriptObservation): SpaceSnapshot {
+  const known = obs.systemBelts ?? null;
+  if (known === null || known.length === 0) {
+    return snapshot;
+  }
+  const mapNames = new Map(known.map((belt) => [belt.itemID, belt.name]));
+  let named = false;
+  const entities = snapshot.entities.map((entity) => {
+    const mapName = mapNames.get(entity.itemID);
+    if (mapName === undefined || (entity.name !== null && entity.name !== "")) {
+      return entity;
+    }
+    named = true;
+    return { ...entity, name: mapName };
+  });
+  if (named) {
+    snapshot = { ...snapshot, entities };
+  }
+  const seenIDs = new Set(snapshot.entities.map((entity) => entity.itemID));
+  const seenNames = new Set(
+    snapshot.entities.filter((entity) => /belt/i.test(entity.name ?? "")).map((entity) => entity.name),
+  );
+  const added: SpaceEntity[] = [];
+  for (const belt of known) {
+    if (seenIDs.has(belt.itemID) || seenNames.has(belt.name)) {
+      continue;
+    }
+    added.push({
+      kind: "asteroidBelt", itemID: belt.itemID, typeID: 15, groupID: 9, categoryID: 2, name: belt.name,
+      ownerID: null, radius: belt.radius, position: belt.position, velocity: { x: 0, y: 0, z: 0 }, isSelf: false,
+      shieldRatio: null, armorRatio: null, hullRatio: null, characterID: null, corporationID: null,
+      allianceID: null, securityStatus: null, maxVelocity: null, mode: null, capacitorRatio: null,
+      remainingQuantity: null, miningYieldTypeID: null, beltID: null, oreGrade: null,
+      oreValuePerM3: null, isNpc: false, npcEntityType: null,
+      controllerID: null, droneActivity: null, targetEntityID: null,
+    });
+  }
+  return added.length === 0 ? snapshot : { ...snapshot, entities: [...snapshot.entities, ...added] };
+}
+
+/**
+ * What a belt lookup that found nothing had to go on, for the stop's reason:
+ * the map's belts for this system (or that the map was not read), the belts in
+ * the scene it searched, and how many of those it could measure. A stop that
+ * says only "no belt here" cannot tell an unread map from an unmeasured scene.
+ */
+function beltLookupFacts(obs: ScriptObservation, belts: readonly SpaceEntity[], measurement: SpaceMeasurement | null): string {
+  const map = obs.systemBelts === undefined || obs.systemBelts === null ? "not read" : String(obs.systemBelts.length);
+  const measured = measurement === null ? "no position" : String(belts.filter((b) => Number.isFinite(measurement.distances.get(b.itemID))).length);
+  return `(map belts: ${map}; belts searched: ${belts.length}; measured: ${measured})`;
+}
+
 // ── travel-to-belt ───────────────────────────────────────────────────────────
 // Warp to a belt — a pinned one, or the nearest — and stop once on grid with
 // it. No rocks, no locking: just the trip, for a hauler heading out to pick up
@@ -670,14 +743,20 @@ const travelToBelt: MacroDecider = (step, obs, mem, board) => {
   if (obs.inSpace !== true || snapshot === null) {
     return tick(WAIT, "Waiting for the ship to be out in space.", "Getting ready", ACTING, false, {});
   }
-  const measurement = measureSpace(snapshot);
-  const belts = snapshot.entities.filter((e) => /belt/i.test(e.name ?? ""));
+  // Just undocked, the scene is blind until the server's state arrives: no
+  // belt in it means "cannot see yet", not "no belt here" (isSceneBlind).
+  if (isSceneBlind(obs.inSpace, snapshot)) {
+    return tick(WAIT, "Waiting for the view of space to load.", "Getting ready", ACTING, false, {});
+  }
+  const scene = withSystemBelts(snapshot, obs);
+  const measurement = measureSpace(scene);
+  const belts = scene.entities.filter((e) => /belt/i.test(e.name ?? ""));
   const belt = beltTarget(step, belts, measurement);
   if (belt === null) {
     const reason = isChosenBelt(step)
       ? "The belt this step is pinned to is not on this grid."
       : "There is no asteroid belt here to fly to.";
-    return tick(WAIT, "No asteroid belt in view.", "Nothing to fly to", { kind: "blocked", reason });
+    return tick(WAIT, "No asteroid belt in view.", "Nothing to fly to", { kind: "blocked", reason: `${reason} ${beltLookupFacts(obs, belts, measurement)}` });
   }
   const travel = beltTravelStep(belt, measurement);
   if (travel === "arrive") {
@@ -810,8 +889,17 @@ const mineAtBelt: MacroDecider = (step, obs, mem, board) => {
   if (obs.inSpace !== true || snapshot === null) {
     return tick(WAIT, "Waiting for the ship to be out in space.", "Getting ready", ACTING, false, mem);
   }
+  // Just undocked, the scene is blind until the server's state arrives: an
+  // empty grid then means "cannot see yet", not "no belt here" (isSceneBlind).
+  // Without this the first tick after undock blocked the step.
+  if (isSceneBlind(obs.inSpace, snapshot)) {
+    return tick(WAIT, "Waiting for the view of space to load.", "Getting ready", ACTING, false, mem);
+  }
+  // Rocks are read from the scene the server sent; belts also from the map
+  // (withSystemBelts), so a dry belt can rotate to one off this grid.
+  const scene = isSiteMode(step) ? snapshot : withSystemBelts(snapshot, obs);
 
-  const measurement = measureSpace(snapshot);
+  const measurement = measureSpace(scene);
   const allRocks = snapshot.entities.filter(isMineableRock);
 
   const oresArg = step.args["ores"];
@@ -840,13 +928,13 @@ const mineAtBelt: MacroDecider = (step, obs, mem, board) => {
     const family = ores[tier]!;
     const tierRocks = allRocks.filter((r) => r.groupID === family.groupID);
     if (tierRocks.length === 0) {
-      return mineNoTargetRocks(step, obs, snapshot, measurement, board, pinned, family, ores, tier);
+      return mineNoTargetRocks(step, obs, scene, measurement, board, pinned, family, ores, tier);
     }
     return mineWithRocks(step, obs, mem, snapshot, highestGradeRocks(tierRocks), measurement);
   }
 
   if (allRocks.length === 0) {
-    return mineNoTargetRocks(step, obs, snapshot, measurement, board, pinned, null, [], 0);
+    return mineNoTargetRocks(step, obs, scene, measurement, board, pinned, null, [], 0);
   }
   return mineWithRocks(
     step,
