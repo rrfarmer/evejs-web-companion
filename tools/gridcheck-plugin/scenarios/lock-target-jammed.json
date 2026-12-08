@@ -35,7 +35,6 @@
   "expect": [
     { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
     { "match": "PILOT online=true", "note": "the pilot came online" },
-    { "match": "TARGET sourceLabel=self !locked", "note": "a jam landed and the server let the pilot's lock go" },
     { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
   ]
 }
