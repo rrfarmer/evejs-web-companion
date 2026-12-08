@@ -21,6 +21,7 @@
     { "webExpect": { "css": ".spc-locked-badge" }, "text": "Locked", "timeout": 30, "note": "the made lock reached the page" },
     { "webExpect": { "role": "region", "name": "Locked targets" }, "text": "Minmatar Trade Post", "timeout": 15 },
     { "webShot": "the station locked" },
+    { "slash": "/cwatch safety none", "note": "safety off, or crimewatch refuses the jam in lowsec" },
     "undock",
     { "approach": "player", "note": "the jammer closes on the pilot's ship" },
     { "lock": "player", "as": "mark", "retry": { "every": 5, "for": 60 }, "note": "the jammer locks the pilot's ship" },
@@ -30,6 +31,7 @@
     { "webExpect": { "css": ".spc-locked-badge" }, "hidden": true, "timeout": 5, "note": "the page no longer has the station locked" },
     { "webShot": "jammed, the lock gone" }
   ],
+  "during": [{ "repeat": [{ "slash": "/heal" }], "every": 5, "note": "the jammer is a criminal now, and Amamake's sentry guns shoot it" }],
   "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
   "expect": [
     { "match": "WEB what=up", "note": "the web client ran against this tree's server" },
