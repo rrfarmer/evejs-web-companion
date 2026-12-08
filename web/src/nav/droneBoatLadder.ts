@@ -1284,6 +1284,9 @@ function droneBoatLadder(input: LadderInputs): MacroTick {
   // the guns work it and the drones wait for it to come in.
   const primaryRow = inReach.find((row) => row.itemID === targetID);
   const dronesReach = primaryRow !== undefined && primaryRow.surfaceDistance <= input.leashM;
+  if (dronesReach && num(mem, "outOfLeashTicks") !== null) {
+    mem = { ...mem, outOfLeashTicks: null };
+  }
   if (roster.roleOut.length > 0 && num(mem, "dronesOn") !== targetID && dronesReach) {
     return tick(
       { kind: "engageDrones", droneIDs: roster.roleOut, targetID },
@@ -1458,12 +1461,28 @@ function droneBoatLadder(input: LadderInputs): MacroTick {
     }
   }
 
+  // The drones wait for a primary beyond the leash; the hold is never given up
+  // to fetch it (a ship was lost closing into a scram, 2026-09-14). With no guns
+  // to work it meanwhile, the wait gets the closing rung's two-minute budget and
+  // the same way out, rather than holding the site for ever.
+  if (roster.roleOut.length > 0 && !dronesReach) {
+    const outOfLeashTicks = (num(mem, "outOfLeashTicks") ?? 0) + 1;
+    if (weapons.length === 0 && outOfLeashTicks > MAX_CLOSE_TICKS) {
+      return leaveGrid(
+        role,
+        mem,
+        roster,
+        "I have waited two minutes for this lot to come within drone range, so I am leaving them.",
+        PHASE_FIGHT,
+      );
+    }
+    return tick(WAIT, "It is beyond drone control range - the drones wait until it comes closer.", PHASE_FIGHT, ACTING, true,
+      { ...mem, outOfLeashTicks });
+  }
   const allGunsEmpty = weapons.length > 0 && weapons.every((id) => (obs.unloadedWeaponIDs ?? []).includes(id));
   return tick(
     WAIT,
-    roster.roleOut.length > 0 && !dronesReach
-      ? "It is beyond drone control range - the drones wait until it comes closer."
-      : allGunsEmpty ? "Fighting it with the drones — every gun aboard is empty." : "Fighting it.",
+    allGunsEmpty ? "Fighting it with the drones — every gun aboard is empty." : "Fighting it.",
     PHASE_FIGHT,
     ACTING,
     true,

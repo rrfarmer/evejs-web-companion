@@ -594,6 +594,20 @@ test("the drones are never set on a primary beyond drone control range", () => {
   assert.ok(near.action.kind === "engageDrones" && near.action.targetID === 1, `got ${near.action.kind}`);
 });
 
+test("a drones-only boat waits two minutes for a primary beyond its leash, then leaves", () => {
+  const world = (outOfLeashTicks: number) => run({
+    mem: { holdM: 30_000, anchorID: 1, targetID: 1, lockIssued: true, outOfLeashTicks },
+    obs: obs(emptyBandWorld({ snapshot: snapshot([rat(1, 30_000), myDrone(7001)]), lockedTargetIDs: [1] })),
+  });
+  const waiting = world(10);
+  assert.equal(waiting.action.kind, "wait");
+  assert.match(waiting.why, /beyond drone control range/);
+  assert.equal(waiting.nextMem["outOfLeashTicks"], 11);
+  const leaving = world(60);
+  assert.match(leaving.why, /waited two minutes/);
+  assert.equal(leaving.nextMem["combatSettling"], true);
+});
+
 test("an unloaded gun is never activated", () => {
   const out = run(engaged({ weaponModuleIDs: [5001, 5002], unloadedWeaponIDs: [5001],
     combatWeapons: { shipID: 9001, cargo: [], weapons: [5001, 5002].map(itemID => ({
