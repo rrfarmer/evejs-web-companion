@@ -180,7 +180,7 @@ and **all four work**. Which one you are in decides exactly two settings.
 | --- | --- | --- | --- |
 | native | native | `npm start` | not needed |
 | **Docker** | native | `npm start` | **required** |
-| native | **Docker** | `docker compose up --build -d` | not needed (set it anyway) |
+| native | **Docker** | `docker compose up --build -d` | not needed |
 | **Docker** | **Docker** | `docker compose -f compose.yaml -f compose.evejs-docker.yaml up --build -d` | **required** |
 
 Whatever the combination, `npm run doctor` names the broken link and what to change:
@@ -189,7 +189,16 @@ Whatever the combination, `npm run doctor` names the broken link and what to cha
 npm run doctor
 ```
 
-### Why a token, and why the symptom is confusing
+### Why a token, when you need one, and why the symptom is confusing
+
+**The token is optional and setup does not create one.** EveJS's `getGatewayToken()` reads
+`EVEJS_WEB_GATEWAY_TOKEN` from the *server's* process environment and treats an unset value
+as "no token configured", falling back to the loopback rule below. Server and client both
+on one machine — the ordinary setup — therefore needs no secret at all. This BFF sends the
+header only when the value is non-empty, so an unused setting costs nothing and a token the
+server has not configured is simply ignored.
+
+The two **Docker** rows above are the exception, and the rest of this section is why.
 
 EveJS's gateway authorizes a token-less caller **only when the peer's socket address is
 `127.0.0.1`/`::1`** (`authorizeGatewayRequest` in `server/src/_secondary/express/evejsWebGateway.js`).
@@ -207,18 +216,25 @@ So moving *EveJS* into Docker breaks a BFF that was working a minute ago, on the
 `http://127.0.0.1:26002/...` URL, with the port open and the process healthy. Every probe
 you would reach for says "fine" and the gateway answers `401`.
 
-The fix is one shared secret. Put the **same** value in `.env` here and in `eve.js/.env`,
-then restart both:
+The fix is one shared secret. Generate it, then put the **same** value in `.env` here and
+in `eve.js/.env`, and restart both:
 
 ```bash
 powershell -Command "[Convert]::ToBase64String((1..32|%{Get-Random -Max 256}))"
 ```
 
-Setting it unconditionally is the recommendation. EveJS ignores an incoming token when its
-own `EVEJS_WEB_GATEWAY_TOKEN` is unset and falls back to the loopback rule, so a token that
-is not needed costs nothing — and you stop having to think about which combination you are
-in. Note the push channel (live notifications and chat) enforces this too, on a *narrower*
-rule than the request routes; without a token the UI silently degrades to polling.
+Setup will **mirror** a token the server already has into this repo's `.env`, but it will
+not invent one and it never writes into `eve.js/.env` — the server's configuration is the
+operator's to set, and minting a key there forced a restart of a live game server to adopt
+something nobody had asked for. If you are in one of the two Docker rows, `npm run doctor`
+says so and prints the command above.
+
+The push channel (live notifications and chat) does enforce the token on a *narrower* rule
+than the request routes, but it is not true that a token-less run loses live updates:
+`authorizeGatewayUpgrade` scopes the token-less loopback allowance to one path,
+`SESSION_EVENTS_PATH`, and that is exactly the bridge-session channel this BFF opens. The
+older `EVENTS_PATH` fails closed without a token and has no WebSocket client in either
+repository. So on loopback the live channel works with no secret.
 
 ### The other two Docker gotchas
 
@@ -257,7 +273,7 @@ PORT=26500
 HOST=127.0.0.1                 # 0.0.0.0 to host on a LAN/WAN (trusted-environment emulator)
 EVEJS_ROOT=/path/to/eve.js
 EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1
-EVEJS_WEB_GATEWAY_TOKEN=
+EVEJS_WEB_GATEWAY_TOKEN=       # optional; only the two Docker-EveJS rows above need one
 EVEJS_ICON_CACHE_DIR=/path/to/evejs-web-poc/data/icon-cache
 EVEJS_CLIENT_ROOT=             # the retail client's folder (holding tq and ResFiles), for its words and data; optional
 EVEJS_NATIVE_CLIENT=auto       # game-port pilots run that client's own Python: auto (when EVEJS_CLIENT_ROOT is set, with Python 3; its add-ons ship prebuilt for Windows x64 in scripts/native-prebuilt, else Visual Studio's C++ tools build them) or off

@@ -13,8 +13,9 @@
 # file share does not give reliably. Fill it from a host copy with scripts/threejs-evejs-docker.sh.
 #
 # EVEJS_THREEJS_IMAGE      the image to run (built with `git archive HEAD | docker build -`)
-# EVEJS_WEB_GATEWAY_TOKEN  shared with the host BFF: the gateway lets a token-less caller in only
-#                          from loopback, and a host process reaching a container is not loopback
+# EVEJS_WEB_GATEWAY_TOKEN  shared with the host BFF. Required for THIS file: the gateway lets a
+#                          token-less caller in only from loopback, and a host process reaching a
+#                          container is not loopback. Elsewhere the token is optional.
 
 services:
   server:

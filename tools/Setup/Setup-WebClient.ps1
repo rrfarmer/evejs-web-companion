@@ -192,12 +192,6 @@ function Set-EnvValue {
   Set-Content -LiteralPath $Path -Value $output -Encoding ascii
 }
 
-function New-SharedToken {
-  $bytes = New-Object 'System.Byte[]' 32
-  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  return [Convert]::ToBase64String($bytes)
-}
-
 function Test-GatewayPort {
   try {
     $request = [System.Net.WebRequest]::Create($GatewayProbeUrl)
@@ -327,16 +321,24 @@ if ($clientMode -eq "docker" -and -not $dockerReady) {
 }
 Write-Ok "The browser client will run" $(if ($clientMode -eq "docker") { "in Docker" } else { "directly on this PC" })
 
-# ── 4. The shared secret ─────────────────────────────────────────────────────
+# ── 4. The optional shared secret ────────────────────────────────────────────
 #
-# Needed only when the SERVER is in Docker. Written in every case anyway: it is
-# harmless when unused (EvEJS ignores a token it has not been given itself), and
-# writing it unconditionally means moving the server into Docker later does not
-# silently break the client.
+# EvEJS does not require one. Its getGatewayToken() reads
+# EVEJS_WEB_GATEWAY_TOKEN out of the SERVER's process environment and treats an
+# unset value as "no token configured", then admits peers whose socket address
+# is 127.0.0.1/::1. So the ordinary setup -- server and client on this PC --
+# needs no secret at all, and this no longer invents one.
 #
-# The SERVER's token wins. Mirroring it into the client -- rather than minting a
-# new one and pushing it to the server -- is what keeps this re-runnable without
-# forcing a server restart every time.
+# What it still does: MIRRORS a token the server already has, so a server that
+# is configured with one keeps working here. It never writes into eve.js/.env.
+# Minting a secret and pushing it into the server's own config made this setup
+# the owner of a server-side setting it has no business deciding, and forced a
+# server restart to adopt a key nothing had asked for.
+#
+# The one combination that genuinely needs a token is EvEJS in Docker: a
+# container-to-container request arrives from a bridge address, the loopback
+# rule cannot apply, and the gateway refuses it. That case is reported, with the
+# command to generate one, rather than solved behind the user's back.
 $eveEnv = Read-EnvFile $eveEnvPath
 $webEnv = Read-EnvFile $WebEnvPath
 $eveToken = ""
@@ -344,38 +346,50 @@ $webToken = ""
 if ($eveEnv.ContainsKey("EVEJS_WEB_GATEWAY_TOKEN")) { $eveToken = $eveEnv["EVEJS_WEB_GATEWAY_TOKEN"] }
 if ($webEnv.ContainsKey("EVEJS_WEB_GATEWAY_TOKEN")) { $webToken = $webEnv["EVEJS_WEB_GATEWAY_TOKEN"] }
 
+# The server's value wins; absent that, keep whatever is already here.
 $token = ""
-$tokenIsNew = $false
-if ($eveToken) {
-  $token = $eveToken
-} elseif ($webToken) {
-  $token = $webToken
-} else {
-  $token = New-SharedToken
-  $tokenIsNew = $true
-}
-
-$serverNeedsRestart = ($serverMode -eq "docker" -and $eveToken -ne $token)
+if ($eveToken) { $token = $eveToken } elseif ($webToken) { $token = $webToken }
 
 if ($Status) {
-  if ($eveToken -eq $token -and $webToken -eq $token) {
-    Write-Ok "Connection key already matches on both sides"
+  if (-not $token) {
+    Write-Ok "No gateway token in use" "not needed: EvEJS admits loopback callers without one"
+  } elseif ($eveToken -and $webToken -eq $eveToken) {
+    Write-Ok "Gateway token already matches the server's"
+  } elseif ($eveToken) {
+    Write-Problem "The server's gateway token would be mirrored here" "the two must match byte for byte"
   } else {
-    Write-Problem "Connection key would be written to both sides" "server and client must share it"
+    Write-Ok "A gateway token is set here only" "harmless: the server ignores a token it has not configured"
   }
 } else {
-  $eveHeader = "# EvEJS server settings. Written by the web client's SetupWebClient.bat."
   $webHeader = "# EvEJS web client settings. Written by SetupWebClient.bat."
-  Set-EnvValue $eveEnvPath "EVEJS_WEB_GATEWAY_TOKEN" $token $eveHeader
-  Set-EnvValue $WebEnvPath "EVEJS_WEB_GATEWAY_TOKEN" $token $webHeader
+  if ($token) {
+    Set-EnvValue $WebEnvPath "EVEJS_WEB_GATEWAY_TOKEN" $token $webHeader
+  }
   Set-EnvValue $WebEnvPath "EVEJS_ROOT" $eveRootResolved $webHeader
   Set-EnvValue $WebEnvPath "EVEJS_WEB_MODE" $clientMode $webHeader
 
-  if ($tokenIsNew) {
-    Write-Changed "Created a connection key and gave it to both sides" "saved in .env in each folder"
+  if ($eveToken -and $webToken -ne $eveToken) {
+    Write-Changed "Mirrored the server's gateway token" "read from eve.js/.env; that file was not modified"
+  } elseif ($token) {
+    Write-Ok "Gateway token already in place"
   } else {
-    Write-Ok "Connection key is in place on both sides"
+    Write-Ok "No gateway token needed" "EvEJS admits callers from 127.0.0.1 without one"
   }
+}
+
+# Only the containerised server cannot fall back to the loopback rule.
+if ($serverMode -eq "docker" -and -not $token) {
+  Write-Problem "EvEJS runs in Docker and no gateway token is set" "this is the one case that needs one"
+  Write-Advice @(
+    "Docker rewrites the peer address off loopback, so the gateway refuses this",
+    "client with the port open and both processes healthy. Generate a secret:",
+    "",
+    "    powershell -Command ""[Convert]::ToBase64String((1..32|%{Get-Random -Max 256}))""",
+    "",
+    "Put the SAME value in EVEJS_WEB_GATEWAY_TOKEN in eve.js/.env and in .env",
+    "here, then restart EvEJS. Setup deliberately does not edit the server's",
+    "config for you. Run npm run doctor afterwards to confirm."
+  )
 }
 
 if ($Status) {
@@ -442,48 +456,13 @@ try {
     }
   }
 
-  # ── 6. Restart the server container if it is running without the key ───────
-  if ($serverNeedsRestart) {
-    Write-Host ""
-    Write-Info "Your EvEJS server is running in Docker and does not have the"
-    Write-Info "connection key yet. It needs a restart to pick it up."
-    Write-Info "Anyone playing right now will be disconnected for a minute or two."
-
-    # Unattended runs never restart a live game server. -NonInteractive is a
-    # flag someone passes to automate setup, not permission to kick players off
-    # a server that is up and serving.
-    $doRestart = $false
-    if ($NonInteractive) {
-      Write-Skipped "EvEJS server not restarted" "-NonInteractive will not disconnect players"
-    } else {
-      $doRestart = Read-YesNo "Restart the EvEJS server container now?" $true
-    }
-
-    if ($doRestart) {
-      Push-Location $eveRootResolved
-      try {
-        # --no-deps restarts ONLY the game server. Without it compose also
-        # recreates the market container, which re-binds its published port and
-        # fails outright on a machine that is also running a native market
-        # daemon -- a restart far heavier than "pick up one new variable".
-        & docker compose up --detach --no-deps server
-        if ($LASTEXITCODE -ne 0) { throw "Restarting the EvEJS server container failed." }
-      } finally {
-        Pop-Location
-      }
-      Write-Changed "Restarted the EvEJS server" "it can take a minute or two to finish loading"
-    } elseif (-not $NonInteractive) {
-      Write-Skipped "EvEJS server not restarted" "the client will be refused until you restart it"
-    }
-
-    if (-not $doRestart) {
-      Write-Advice @(
-        "When you are ready, restart the server from the eve.js folder:",
-        "",
-        "    docker compose up --detach --no-deps server"
-      )
-    }
-  }
+  # ── 6. (was: restart the server to adopt a key this script had minted) ─────
+  #
+  # Gone with the minting. Setup no longer writes into eve.js/.env, so there is
+  # nothing for the server to adopt and no reason to bounce a live game server
+  # -- which disconnected whoever was playing -- as part of setting up a client.
+  # A token the operator sets on the server themselves is mirrored here in
+  # step 4 and needs no restart on this side.
 
   # ── 7. Start the client ────────────────────────────────────────────────────
   if ($NoStart) {

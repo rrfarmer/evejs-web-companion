@@ -18,14 +18,17 @@ name: evejs-web-poc
 # EveJS's evejs-data volume here must never happen when EveJS is not the one
 # that created it.
 #
-# ⚠ EVEJS_WEB_GATEWAY_TOKEN is REQUIRED to be set by both files, though only the
-# overlay strictly needs it. The gateway grants token-less access solely to
-# peers whose socket address is 127.0.0.1/::1. A container-to-container request
-# arrives from a bridge address and is refused; a container-to-HOST request via
-# host.docker.internal is forwarded by Docker Desktop and does present as
-# loopback, so THIS file happens to work without one. Requiring it in both keeps
-# the setting out of the "which combination am I in" question, and EveJS ignores
-# a token it has not configured itself.
+# EVEJS_WEB_GATEWAY_TOKEN is OPTIONAL, and passed through only when it is set.
+# EveJS's own getGatewayToken() reads it from the server's process environment
+# and treats an unset value as "no token configured", falling back to allowing
+# peers whose socket address is 127.0.0.1/::1. This file is the combination that
+# works either way: a container-to-HOST request via host.docker.internal is
+# forwarded by Docker Desktop and does present as loopback.
+#
+# ⚠ The overlay (EveJS in Docker) is the one case that still NEEDS a token,
+# because a container-to-container request arrives from a bridge address and the
+# loopback rule cannot apply. Set the same value here and on the server, or that
+# combination is refused with the port open and both processes healthy.
 
 services:
   bff:
@@ -36,11 +39,15 @@ services:
     environment:
       # EveJS is on the host, reachable through the published loopback port.
       EVEJS_GATEWAY_URL: http://host.docker.internal:26002/_evejs-web/v1
-      EVEJS_WEB_GATEWAY_TOKEN: ${EVEJS_WEB_GATEWAY_TOKEN:?set the same value in .env here and in eve.js/.env; the gateway refuses non-loopback peers without one}
+      # Unset arrives empty, which EveJS reads as "no token configured".
+      EVEJS_WEB_GATEWAY_TOKEN: ${EVEJS_WEB_GATEWAY_TOKEN:-}
       # Static gameStore tables and SDE JSONL, read out of the bind-mounted
       # host checkout below.
       EVEJS_GAMESTORE_DATA_DIR: /srv/evejs/_local/gameStore/data
-      EVEJS_SDE_DIR: /srv/evejs/_local/sde/eve-online-static-data-3698585-jsonl
+      # The FOLDER holding the SDE builds, not one build: config.js derives the
+      # build from the gameStore manifest above, so a client update on the
+      # server side does not leave a number pinned in this file.
+      EVEJS_SDE_ROOT: /srv/evejs/_local/sde
       # The server tree itself, for what is read out of it directly: the site
       # names in its anomaly packs (src/serverSiteNames.js, /api/site-names).
       # Unset, config.js looks beside the app, where nothing is mounted.
