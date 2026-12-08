@@ -691,6 +691,13 @@ test("a ship's row says what it is doing, who it follows, and whether anyone is 
   assert.ok(Math.abs(pilot.shieldRatio - (1 - 0.5 / Math.E) ** 2) < 1e-15, "one tick of recharge since the state came");
   assert.deepEqual([pilot.armorRatio, pilot.hullRatio], [0.5, 0.75]);
 
+  // A station named in a unicode string, as the server sends a slim item's name: the name, not the type's.
+  park.ballpark.addBall({ id: 60013045, x: 5e5, radius: 20000 });
+  park.slimItems.set(60013045, slim({ itemID: 60013045, typeID: 1931, groupID: 15, categoryID: 3, ownerID: 1000137, name: { type: "wstring", value: "Obe VI - Moon 2 - DED Testing Facilities" } }));
+  park.tick();
+  const station = projectSpace(park, { solarSystemID: SYSTEM, shipID: undock.shipID }).entities.find((row) => row.itemID === 60013045);
+  assert.deepEqual([station.kind, station.name], ["station", "Obe VI - Moon 2 - DED Testing Facilities"]);
+
   // A structure carries the same fields a ship does. An empty name is no name.
   park.ballpark.addBall({ id: 1030000000001, x: 9e5, radius: 5000 });
   park.slimItems.set(1030000000001, slim({ itemID: 1030000000001n, typeID: 35832, groupID: 1657, categoryID: 65, ownerID: 98000001, corpID: 98000001, allianceID: 0, name: Buffer.alloc(0) }));

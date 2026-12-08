@@ -45,7 +45,9 @@ const CHARGE_GROUPS_NEVER_IN_SPACE = new Set([92, 892, 1400, 1987, 1989, 4061, 4
  */
 const MS_PER_SECOND = 1000;
 
-const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeof value === "string" ? value : null);
+// A unicode string comes off the wire as { type: "wstring", value }: the server sends a slim item's name that way, as
+// Tranquility does, since EVE.js v261115.1. Read as nothing, every named thing was shown by its type's name.
+const text = (value) => (Buffer.isBuffer(value) ? value.toString("utf8") : typeof value === "string" ? value : value && typeof value.value === "string" ? value.value : null);
 const number = (value) => (typeof value === "bigint" ? Number(value) : typeof value === "number" && Number.isFinite(value) ? value : null);
 const positive = (value) => {
   const n = number(value);
