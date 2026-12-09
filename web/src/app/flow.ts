@@ -452,7 +452,7 @@ import { decodeDungeonSites, isCurrentDungeonSite, relevantDungeonSystems, WAR_D
 import { RESOURCE_ORDER, SITE_TRACKERS, agencyFactionWarfareSystems as factionWarfareSystemsForAgency, agencyInsurgencySystems as insurgencySystemsForAgency, agencySiteSystems, insurgencySiteCandidates, signatureSites, trackerSites, type AgencyFactionWarfareFilters, type AgencyFactionWarfareSystem, type AgencyInsurgencyFilters, type AgencyInsurgencySystem, type AgencySite, type AgencySiteFilters, type AgencySiteSystem, type InsurgencyStages, type SiteTrackerKind } from "../bridge/agencySites.ts";
 import { essBeacon, essDetails, essSettings, essSystems, filterEssSystems, type AgencyEssFilters, type AgencyEssSystem, type EssDetails, type EssLocation, type EssSettings, type EssSystem } from "../bridge/agencyEss.ts";
 import { AGENT_FACTIONS, agencyAgents as pickAgencyAgents, standingWithSkillBonus, suggestedCareerAgents, type AgencyAgent, type AgencyAgentFilters, type AgencyCareerAgent, type AgencyStorylineAgent } from "../bridge/agencyAgents.ts";
-import { canUseAgentAtLevel, decodeEpicArcChapterTitles, decodeEpicArcStatus, epicArcViews, type EpicArcSource, type EpicArcView } from "../bridge/epicArcs.ts";
+import { canUseAgentAtLevel, decodeEpicArcMessages, decodeEpicArcStatus, epicArcViews, type EpicArcSource, type EpicArcView } from "../bridge/epicArcs.ts";
 import { effectiveStandingWithAgent, standingBonusSkill } from "../bridge/effectiveStanding.ts";
 import type { DungeonData } from "./api.ts";
 import { ACADEMY_TRAVEL_DECLINED, ACADEMY_UNDOCK_DIALOG, academyShipDeclineDialog, isAcademyTravelDecline } from "../bridge/academyShipNotices.ts";
@@ -25072,19 +25072,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return out;
   }
   let epicArcSourcesHeld: { readonly arcs: readonly EpicArcSource[]; readonly featureTag: EpicArcsRead["featureTag"] } | null = null;
-  let epicArcChaptersHeld: ReadonlyMap<number, number> | null = null;
+  let epicArcMessagesHeld: ReturnType<typeof decodeEpicArcMessages> | null = null;
   async function epicArcs(): Promise<EpicArcsRead | null> {
     epicArcSourcesHeld ??= await api.loadEpicArcs(callOptions).catch(() => null);
     if (!epicArcSourcesHeld) return null;
     const { arcs, featureTag } = epicArcSourcesHeld;
-    const [status, chapters] = await Promise.all([
+    const [status, messages] = await Promise.all([
       bridgeAsk("agentMgr", "GetMyEpicArcStatus", []).catch(() => null),
-      epicArcChaptersHeld ? Promise.resolve(null) : bridgeAsk("agentMgr", "GetMessagesForEpicArcMissions", []).catch(() => null),
+      epicArcMessagesHeld ? Promise.resolve(null) : bridgeAsk("agentMgr", "GetMessagesForEpicArcMissions", []).catch(() => null),
       store.standings.get().char === null ? loadStandings().catch(() => undefined) : Promise.resolve(),
       store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
     ]);
     if (status === null) return null;
-    epicArcChaptersHeld ??= chapters === null ? null : decodeEpicArcChapterTitles(chapters);
+    epicArcMessagesHeld ??= messages === null ? null : decodeEpicArcMessages(messages);
     const agentIDs = [...new Set(arcs.flatMap((a) => Object.values(a.missions).map((m) => m.agentID ?? 0)).filter((id) => id > 0))];
     await Promise.all(agentIDs.filter((id) => !(id in store.agents.get().agentRecords)).map(async (agentID) => {
       const record = await api.loadAgentRecord(agentID, callOptions).catch(() => null);
@@ -25097,7 +25097,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const r = records[agentID];
       return r ? canUseAgentAtLevel(r.level, r.agentTypeID, effectiveStandingWithAgent({ agentID, corporationID: r.corporationID, factionID: r.factionID }, standings, (typeID) => levels.get(typeID) ?? 0)) : false;
     };
-    const views = epicArcViews(arcs, decodeEpicArcStatus(status), epicArcChaptersHeld ?? new Map(), canUse, Date.now());
+    const views = epicArcViews(arcs, decodeEpicArcStatus(status), epicArcMessagesHeld ?? new Map(), canUse, Date.now());
     requestNames(views.flatMap((v) => [...(v.factionID ? [{ kind: "owner" as const, id: v.factionID }] : []), ...(v.activeAgentID ? [{ kind: "agent" as const, id: v.activeAgentID }] : [])]));
     return { arcs: views, featureTag };
   }

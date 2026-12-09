@@ -70,10 +70,14 @@ export function decodeEpicArcStatus(value: JsonValue | undefined): ReadonlyMap<n
   return out;
 }
 
-/** GetMessagesForEpicArcMissions' chapter titles by mission. */
-export function decodeEpicArcChapterTitles(value: JsonValue | undefined): ReadonlyMap<number, number> {
-  const titles = entries(value).find((e) => e[0] === "messages.epicMission.journalText.chapterTitle")?.[1];
-  return new Map(entries(titles).map(([mission, message]) => [Number(scalar(mission)), Number(scalar(message))]));
+/** GetMessagesForEpicArcMissions, keyed by message type and mission. */
+export function decodeEpicArcMessages(value: JsonValue | undefined): ReadonlyMap<string, ReadonlyMap<number, number>> {
+  const result = new Map<string, ReadonlyMap<number, number>>();
+  for (const [type, messages] of entries(value)) {
+    if (typeof type !== "string") continue;
+    result.set(type, new Map(entries(messages).map(([mission, message]) => [Number(scalar(mission)), Number(scalar(message))])));
+  }
+  return result;
 }
 
 interface Node {
@@ -81,6 +85,21 @@ interface Node {
   readonly status: EpicArcMissionStatus | null;
   readonly next: Node[]; readonly previous: Node[];
   chapterID: number | null;
+}
+
+export interface EpicArcChapterMission {
+  readonly missionID: number;
+  readonly agentID: number;
+  readonly nameID: number | null;
+  readonly descriptionID: number | null;
+  readonly completedDate: string | null;
+  readonly state: "unavailable" | "offered" | "accepted" | "completed";
+  readonly firstInArc: boolean;
+}
+
+export interface EpicArcChapter {
+  readonly id: number;
+  readonly missions: readonly EpicArcChapterMission[];
 }
 
 /** An arc as the job board's EpicArcJob reads it. */
@@ -97,7 +116,7 @@ export interface EpicArcView {
   /** is_replayable: complete, and the restart interval (minutes) gone since. */
   readonly replayable: boolean;
   /** GetChapterIDs (the chapter title messages, in order) and GetCurrentChapterID. */
-  readonly chapterIDs: readonly number[]; readonly currentChapterID: number | null;
+  readonly chapterIDs: readonly number[]; readonly chapters: readonly EpicArcChapter[]; readonly currentChapterID: number | null;
 }
 
 const filetimeMs = (ft: string | null) => (ft !== null && /^\d+$/.test(ft) ? Number((BigInt(ft) - 116_444_736_000_000_000n) / 10_000n) : null);
@@ -107,16 +126,19 @@ const filetimeMs = (ft: string | null) => (ft !== null && /^\d+$/.test(ft) ? Num
  * agent (IsAgentStandingSufficientToUse); null where the agent is not yet known (it counts as not usable).
  */
 export function epicArcViews(
-  arcs: readonly EpicArcSource[], statuses: ReadonlyMap<number, ReadonlyMap<number, EpicArcMissionStatus>>, chapterTitles: ReadonlyMap<number, number>,
+  arcs: readonly EpicArcSource[], statuses: ReadonlyMap<number, ReadonlyMap<number, EpicArcMissionStatus>>, messages: ReturnType<typeof decodeEpicArcMessages>,
   canUseAgent: (agentID: number) => boolean, nowMs: number,
 ): EpicArcView[] {
   const views: EpicArcView[] = [];
+  const chapterTitles = messages.get("messages.epicMission.journalText.chapterTitle");
+  const inProgress = messages.get("messages.epicMission.journalText.inProgressMessage");
+  const completed = messages.get("messages.epicMission.journalText.completedMessage");
   for (const arc of arcs) {
     if (!((arc.restartInterval ?? 0) > 1)) continue;
     const nodes = new Map<number, Node>();
     for (const [key, m] of Object.entries(arc.missions)) {
       const missionID = Number(key);
-      nodes.set(missionID, { epicArcID: arc.epicArcID, missionID, agentID: m.agentID ?? 0, status: statuses.get(arc.epicArcID)?.get(missionID) ?? null, next: [], previous: [], chapterID: chapterTitles.get(missionID) ?? null });
+      nodes.set(missionID, { epicArcID: arc.epicArcID, missionID, agentID: m.agentID ?? 0, status: statuses.get(arc.epicArcID)?.get(missionID) ?? null, next: [], previous: [], chapterID: chapterTitles?.get(missionID) || null });
     }
     for (const node of nodes.values()) for (const n of arc.missions[String(node.missionID)]?.nextMissions ?? []) {
       const next = nodes.get(n);
@@ -154,16 +176,33 @@ export function epicArcViews(
     const activeNum = started ? missionNumber((missions ?? starts)[0]!) : 0;
     let completeTimeMs: number | null = null;
     if (isComplete) { const seen = new Set<Node>(); let x: Node | null = startNode; while (x && x.next.length && !seen.has(x)) { seen.add(x); x = nextNode(x); } completeTimeMs = filetimeMs(x?.status?.completedDate ?? null); }
-    const chapterIDs: number[] = [];
-    { const seen = new Set<Node>(); for (let x: Node | null = startNode; x && !seen.has(x); x = nextNode(x)) { seen.add(x); if (x.chapterID && !chapterIDs.includes(x.chapterID)) chapterIDs.push(x.chapterID); } }
     let currentChapterID: number | null = null;
-    { const seen = new Set<Node>(); let chapter: number | null = null; for (let x: Node | null = startNode; x && !seen.has(x); x = nextNode(x)) { seen.add(x); if (x.chapterID) chapter = x.chapterID; if (active(x)) { currentChapterID = chapter; break; } } }
+    const chapters = new Map<number, EpicArcChapterMission[]>();
+    const seen = new Set<Node>();
+    let chapterID: number | null = null;
+    let chapter: EpicArcChapterMission[] | null = null;
+    for (let node: Node | null = startNode; node && !seen.has(node); node = nextNode(node)) {
+      seen.add(node);
+      if (node.chapterID && node.chapterID !== chapterID) {
+        chapterID = node.chapterID;
+        chapter = chapters.has(chapterID) ? null : [];
+        if (chapter) chapters.set(chapterID, chapter);
+      }
+      if (active(node)) currentChapterID ??= chapterID;
+      if (!chapter) continue;
+      const missionState = complete(node) ? "completed" : accepted(node) ? "accepted" : offered(node) ? "offered" : "unavailable";
+      chapter.push({ missionID: node.missionID, agentID: node.agentID, state: missionState,
+        nameID: node.status?.nameID ?? null, completedDate: node.status?.completedDate ?? null,
+        descriptionID: offered(node) ? (missionState === "completed" ? completed : inProgress)?.get(node.missionID) ?? null : null,
+        firstInArc: node.previous.length === 0 });
+    }
     views.push({
       epicArcID: arc.epicArcID, nameID: arc.nameID, factionID: arc.factionID, state,
       missions: total, missionsCompleted: isComplete ? total : Math.max(0, activeNum - 1),
       activeAgentID: activeMission?.agentID || null, activeMissionID: activeMission?.missionID ?? null, completeTimeMs,
       replayable: isComplete && completeTimeMs !== null && (nowMs - completeTimeMs) / 1000 >= (arc.restartInterval ?? 0) * 60,
-      chapterIDs, currentChapterID: currentChapterID ?? chapterIDs[0] ?? null,
+      chapterIDs: [...chapters.keys()], chapters: [...chapters].map(([id, missions]) => ({ id, missions })),
+      currentChapterID: currentChapterID ?? chapters.keys().next().value ?? null,
     });
   }
   return views;

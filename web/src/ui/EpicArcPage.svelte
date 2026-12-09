@@ -2,7 +2,7 @@
   // jobboard features/epic_arcs/page.EpicArcPage (a JobPage): Back; the header (the feature's tag, the arc's name, the
   // faction as the subtitle); the tag line in italics (FLAVORLINES_BY_EPICARCID); while started, the progress gauge
   // with "completed/total" and UI/Agents/MissionsCompleted; the faction's logo and name; the chapters
-  // (EpicArcChapters: the arc's chapter titles in order, the current one marked). The call to action (get_cta_buttons):
+  // (EpicArcChapters). The call to action (get_cta_buttons):
   // UI/Chat/StartConversationAgent with the active agent (agents.OpenDialogueWindow: the conversation, in the Agents window), and while started UI/Opportunities/ViewActiveEpicArcMission
   // (the active mission's page, opened by onViewMission). The top button opens the Agency's Epic Arcs group.
   import type { ClientStore } from "../store/clientStore.ts";
@@ -12,6 +12,7 @@
   import { epicArcLink, OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
   import { resolvedName } from "../store/names.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
+  import EpicArcChapters from "./EpicArcChapters.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
@@ -34,7 +35,7 @@
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
   $effect(() => {
     flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL, ...(look ? [look.tagLine] : []),
-      ...[arc.nameID, featureTag?.title ?? null, ...arc.chapterIDs].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
+      ...[arc.nameID, featureTag?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open Agency");
@@ -104,11 +105,7 @@
     {/if}
     {#if arc.factionID}<div class="ep-faction">{#if look}<img alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}<span>{resolvedName($names.resolved, "owner", arc.factionID, "")}</span></div>{/if}
   </div>
-  {#if arc.chapterIDs.length}
-    <ol class="ep-chapters">
-      {#each arc.chapterIDs as id (id)}<li class:current={arc.state === ARC_STARTED && id === arc.currentChapterID}>{word(`#${id}`)}</li>{/each}
-    </ol>
-  {/if}
+  <EpicArcChapters {store} {flow} {arc} {onTalk} />
 </div>
 
 <style>
@@ -138,7 +135,4 @@
   .ep-gauge > span { width: 58px; height: 58px; border-radius: 50%; background: #111; display: flex; align-items: center; justify-content: center; }
   .ep-faction { flex: 1; display: flex; gap: 8px; align-items: center; }
   .ep-faction img { width: 64px; height: 64px; }
-  .ep-chapters { margin: 12px 0; padding-left: 20px; }
-  .ep-chapters li { opacity: 0.65; padding: 2px 0; }
-  .ep-chapters li.current { opacity: 1; font-weight: bold; color: #e19722; }
 </style>

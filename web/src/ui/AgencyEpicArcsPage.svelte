@@ -5,9 +5,9 @@
   // Unavailable in COLOR_UNAVAILABLE_HILIGHT, Available in COLOR_AVAILABLE_HILIGHT, EpicArcComplete with its time; the
   // standing badge where the arc cannot be started); and the chosen arc's EpicArcInfoContainer (450, 10 apart, "Epic
   // Arc"): the name (EveCaptionMedium), the flavor line at half opacity, NumMissionsCompleted, the chapters
-  // (EpicArcChapters: the titles in order, the current one marked), and the primary button (as an agent's: Start
+  // (EpicArcChapters), and the primary button (as an agent's: Start
   // Conversation in the agent's station or where the arc cannot be started, else Undock / Dock / Set Destination).
-  // Not here (later parts): the chapters' missions and texts, the scroll to the current chapter, the card animation.
+  import { getContext } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AgencyEpicArc } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
@@ -15,8 +15,10 @@
   import { shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { ARC_AVAILABLE, ARC_COMPLETE, ARC_STARTED, ARC_UNAVAILABLE, EPIC_ARC_LOOKS } from "../bridge/epicArcs.ts";
+  import EpicArcChapters from "./EpicArcChapters.svelte";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -49,7 +51,7 @@
       "UI/Agency/LocationAndNumJumps", "UI/Agency/Location", "UI/Common/NumJumps", "UI/Menusvc/MenuHints/Unavailable", "UI/Agency/EpicArcAvailable", "UI/Agency/EpicArcComplete",
       "UI/Agents/MissionTypes/EpicArc", "UI/Agency/NumMissionsCompleted", "UI/Commands/StartConversation", "UI/Neocom/UndockBtn", "UI/Inflight/DockInStation",
       "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet",
-      ...(arcs ?? []).flatMap((a) => [EPIC_ARC_LOOKS[a.arc.epicArcID]?.tagLine ?? null, ...[a.arc.nameID, ...a.arc.chapterIDs].map((x) => (x ? `#${x}` : null))]).filter((x): x is string => !!x)]);
+      ...(arcs ?? []).flatMap(({ arc }) => [EPIC_ARC_LOOKS[arc.epicArcID]?.tagLine, arc.nameID ? `#${arc.nameID}` : null]).filter((x): x is string => !!x)]);
   });
 
   /** epicArcAgentContentPiece.GetIconTexturePath, by the arc's faction. */
@@ -122,9 +124,9 @@
       <h2>{a.arc.nameID ? word(`#${a.arc.nameID}`) : ""}</h2>
       {#if EPIC_ARC_LOOKS[a.arc.epicArcID]}<p class="aea-flavor">{word(EPIC_ARC_LOOKS[a.arc.epicArcID]!.tagLine)}</p>{/if}
       <p class="aea-count">{word("UI/Agency/NumMissionsCompleted", { numCompleted: a.arc.missionsCompleted, numMissions: a.arc.missions })}</p>
-      <ol class="aea-chapters">
-        {#each a.arc.chapterIDs as id (id)}<li class:current={a.arc.state === ARC_STARTED && id === a.arc.currentChapterID}>{word(`#${id}`)}</li>{/each}
-      </ol>
+      <div class="aea-chapters">
+        <EpicArcChapters {store} {flow} arc={a.arc} onTalk={id => openConversationWindow ? openConversationWindow(flow, id) : flow.openConversation(id)} />
+      </div>
       {#if action}<div class="aea-buttons"><button type="button" disabled={busy || action === "destinationSet"} onclick={() => void act(a)}>{word(LABEL[action])}</button></div>{/if}
     </section>
   {/if}
@@ -153,8 +155,6 @@
   .aea-details h2 { margin: 0; font-size: 18px; font-weight: 400; }
   .aea-flavor { margin: 4px 0 0; font-size: 13px; opacity: 0.5; }
   .aea-count { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
-  .aea-chapters { flex: 1; min-height: 0; overflow: auto; margin: 4px 0 0; padding-left: 20px; font-size: 13px; }
-  .aea-chapters li { padding: 3px 0; opacity: 0.75; }
-  .aea-chapters li.current { opacity: 1; font-weight: 600; }
+  .aea-chapters { flex: 1; min-height: 0; overflow: auto; margin-top: 4px; font-size: 13px; }
   .aea-buttons { display: flex; justify-content: flex-end; padding-top: 10px; }
 </style>
