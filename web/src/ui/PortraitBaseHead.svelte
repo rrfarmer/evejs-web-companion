@@ -1158,24 +1158,29 @@
         });
         if (!attached) eyes.dispose();
       }
-      if (brows && bloodline) {
-        const [name, layer] = brows;
+      if (bloodline && (brows || eyelashes)) {
         const browStem = `${stem}-${bloodline}.brows`;
         try {
           const { scene: overlay } = await loader.loadAsync(browStem + ".glb");
           if (!retired && headMorphs.length) await applyPortraitMorphs(overlay, browStem, headMorphs, () => retired);
           if (retired) { release(overlay); return; }
-          const finish = new THREE.MeshStandardMaterial({ map: layer.diffuse, transparent: true, side: THREE.DoubleSide, depthWrite: false });
-          finish.forceSinglePass = true;
-          finish.onBeforeCompile = shader => {
-            shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", "");
-            compositePortraitColorLayer(shader, name, layer, true);
-          };
-          finish.customProgramCacheKey = () => `portrait-brows:${name}`;
-          applySurface(overlay, finish, new Set(), new Set(), null, finish);
+          // The bloodline head supplies this mesh. Its native transparent area uses the eyelash effect.
+          let finish: THREE.Material | null = eyelashes;
+          if (brows) {
+            const [name, layer] = brows;
+            const tinted = new THREE.MeshStandardMaterial({ map: layer.diffuse, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+            tinted.forceSinglePass = true;
+            tinted.onBeforeCompile = shader => {
+              shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", "");
+              compositePortraitColorLayer(shader, name, layer, true);
+            };
+            tinted.customProgramCacheKey = () => `portrait-brows:${name}`;
+            finish = tinted;
+            const primary = layer.colors[0];
+            if (primary) beardTints.push({ color: primary, baseline: primary.clone() });
+          }
+          if (finish) applySurface(overlay, finish, new Set(), new Set(), null, finish);
           avatar.add(overlay);
-          const primary = layer.colors[0];
-          if (primary) beardTints.push({ color: primary, baseline: primary.clone() });
         } catch {
           // Some bloodlines may not have a brow overlay in the client installation.
         }
