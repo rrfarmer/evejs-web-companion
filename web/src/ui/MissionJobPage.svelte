@@ -63,6 +63,38 @@
   const place = $derived(sessionPlace($flight.status, $station.online));
   let busy = $state(false);
   let error = $state("");
+  const briefingLimit = 100;
+  let briefingBody: HTMLDivElement | undefined = $state();
+  let briefingExpanded = $state(false);
+  let briefingOverflows = $state(false);
+  const briefingKey = $derived($agents.missionPage
+    ? `${$agents.missionPage.agentID}:${$agents.missionPage.contentID}:${$agents.missionPage.missionState}`
+    : null);
+
+  $effect(() => {
+    if (briefingKey === null || !onBack || !briefingBody) return;
+    briefingExpanded = false;
+  });
+
+  $effect(() => {
+    const body = briefingBody;
+    if (!body || !onBack) {
+      briefingOverflows = false;
+      return;
+    }
+    const measure = () => { briefingOverflows = body.getBoundingClientRect().height > briefingLimit; };
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    measure();
+    return () => observer.disconnect();
+  });
+
+  function revealFocusedBriefingLink(event: FocusEvent): void {
+    if (!onBack || briefingExpanded || !briefingOverflows || !briefingBody || !(event.target instanceof HTMLElement)) return;
+    if (event.target.getBoundingClientRect().bottom > briefingBody.getBoundingClientRect().top + briefingLimit) {
+      briefingExpanded = true;
+    }
+  }
   async function run(action: () => Promise<void>): Promise<void> {
     if (busy) return;
     busy = true;
@@ -547,9 +579,19 @@
     {/if}
     {#if page.briefing}
       {#if page.briefing.title}<h3 class="mission-block-title">{page.briefing.title}</h3>{/if}
-      <div class="mission-block-text mission-page-briefing" style="white-space: pre-line; margin-block: 1em">
-        {#if page.briefing.markup}<LabelText markup={page.briefing.markup} followerOf={briefingFollower} />{:else}{page.briefing.text}{/if}
+      <div class="mission-briefing-viewport" class:collapsible={!!onBack}
+        style:max-height={onBack && !briefingExpanded ? briefingLimit + "px" : undefined}>
+        <div class="mission-block-text mission-page-briefing" bind:this={briefingBody} onfocusin={revealFocusedBriefingLink}>
+          {#if page.briefing.markup}<LabelText markup={page.briefing.markup} followerOf={briefingFollower} />{:else}{page.briefing.text}{/if}
+        </div>
       </div>
+      {#if onBack && briefingOverflows}
+        <button type="button" class="mission-briefing-toggle" class:expanded={briefingExpanded}
+          aria-label={page.briefing.title ?? "Mission briefing"} aria-expanded={briefingExpanded}
+          onclick={() => { briefingExpanded = !briefingExpanded; }}>
+          <span aria-hidden="true"></span>
+        </button>
+      {/if}
     {/if}
     {#if page.objectives}
       {#if page.objectives.title}<h3 class="mission-block-title">{page.objectives.title}</h3>{/if}
@@ -583,6 +625,22 @@
 {/if}
 
 <style>
+  .mission-briefing-viewport { margin-block: 1em; }
+  .mission-briefing-viewport.collapsible { overflow: clip; margin-bottom: 0; }
+  .mission-page-briefing { margin: 0; white-space: pre-line; }
+  .mission-briefing-toggle {
+    display: flex; align-items: center; gap: 12px; width: 100%; height: 20px; min-height: 20px; margin-top: 4px; padding: 0;
+    border: 0; background: transparent; color: inherit; cursor: pointer; opacity: .7;
+  }
+  .mission-briefing-toggle:hover, .mission-briefing-toggle:focus-visible { opacity: 1; }
+  .mission-briefing-toggle::before, .mission-briefing-toggle::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .4; }
+  .mission-briefing-toggle span { position: relative; width: 12px; height: 12px; }
+  .mission-briefing-toggle.expanded span { transform: rotate(180deg); }
+  .mission-briefing-toggle span::before, .mission-briefing-toggle span::after {
+    content: ""; position: absolute; left: 3px; top: 1px; width: 5px; height: 5px;
+    border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg);
+  }
+  .mission-briefing-toggle span::after { top: 5px; }
   .mission-page-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; }
   .mission-page-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.65rem; align-items: center; }
   .mission-owner-image { display: flex; padding: 0; border: 0; background: transparent; cursor: pointer; }
