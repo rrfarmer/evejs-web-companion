@@ -850,20 +850,40 @@
           // The face remains visible when its colorizing layers are unavailable.
         }
       }
-      if (eyelashMeshes.length && compressedSupport(active).s3tc) {
-        const mask = await loadDds(eyelashMask).catch(() => null);
-        if (retired) { mask?.dispose(); return; }
+      if (eyelashMeshes.length) {
+        const selection = makeupAssets?.find(layer => layer.asset.includes("/makeup/eyelashes/"));
+        const asset = selection?.asset ?? `${stem}/makeup/eyelashes/eyelashes_01/default.json`;
+        const authored = await fetch(asset)
+          .then(async reply => reply.ok ? (await reply.json() as { mask: CroppedMapAsset }).mask : null)
+          .then(mask => mask ? loadCroppedTexture(mask, maps, () => retired, true) : null).catch(() => null);
+        if (retired) return;
+        if (!authored && compressedSupport(active).s3tc) {
+          eyelashTexture = await loadDds(eyelashMask).catch(() => null);
+        }
+        if (retired) { eyelashTexture?.dispose(); return; }
+        const mask = authored?.texture ?? eyelashTexture;
         if (mask) {
-          eyelashTexture = mask;
           mask.wrapS = mask.wrapT = THREE.ClampToEdgeWrapping;
           eyelashes = new THREE.MeshBasicMaterial({
-            color: 0x211817, map: mask, transparent: true, side: THREE.DoubleSide, depthWrite: false,
+            color: authored ? 0xffffff : 0x211817, map: mask, opacity: selection?.weight ?? 1,
+            transparent: true, side: THREE.DoubleSide, depthWrite: false,
           });
           eyelashes.forceSinglePass = true;
           eyelashes.onBeforeCompile = shader => {
+            if (authored) {
+              shader.uniforms.portraitLashRect = { value: authored.rect };
+              shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>",
+                "#include <map_pars_fragment>\nuniform vec4 portraitLashRect;");
+            }
             shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>",
-              "diffuseColor.a *= texture2D( map, vMapUv ).a;");
+              authored ? `
+                vec2 lashUV = (vMapUv - portraitLashRect.xy) / portraitLashRect.zw;
+                vec2 lashInside = step(vec2(0.0), lashUV) * step(lashUV, vec2(1.0));
+                vec4 lashSample = texture2D(map, lashUV);
+                diffuseColor *= vec4(lashSample.rgb, lashSample.a * lashInside.x * lashInside.y);
+              ` : "diffuseColor.a *= texture2D( map, vMapUv ).a;");
           };
+          eyelashes.customProgramCacheKey = () => `portrait-lashes:${Boolean(authored)}`;
         }
       }
       const loadColorLayer = async (layer: ColorLayerAsset, weight: number, gloss: number | null,
@@ -919,6 +939,7 @@
       const beardTints: { color: THREE.Color; baseline: THREE.Color }[] = [];
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
+        if (selection.asset.includes("/makeup/eyelashes/")) continue;
         if (selection.asset.includes("/makeup/scarring/")) {
           const asset = await fetch(selection.asset)
             .then(async response => response.ok ? await response.json() as ScarAsset : null).catch(() => null);
