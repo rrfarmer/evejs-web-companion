@@ -52,6 +52,8 @@
   import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonJobTags, dungeonOpportunityKey, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import { MERCENARY_CATEGORY_LABEL, mercenaryOperationName, mercenaryOperationProfile, mercenaryOperationTags, mercenaryOpportunityKey, readMercenaryOperationTags, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
   import { SITE_FEATURE_VISIBILITY } from "./siteOpportunityFeatures.ts";
+  import { OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
+  import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
@@ -103,7 +105,7 @@
   const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
-    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad", OPPORTUNITY_LINK_LABEL,
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -628,7 +630,7 @@
   }
   $effect(() => {
     const r = $jobBoardRequests;
-    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal || r.separateFreelanceJob || r.separateMercenaryOperation) return;
+    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal || r.separateFreelanceJob || r.separateMercenaryOperation || r.separateDungeon) return;
     serveJobBoardRequest(r.n);
     notice = "";
     if (r.mercenaryOperationID) {
@@ -872,7 +874,9 @@
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
-            <button type="button" class="jb-mto-open" onclick={event => openOperation(operation.id, event.shiftKey)}
+            <button type="button" class="jb-mto-open" draggable="true"
+              ondragstart={event => dragOpportunityLink(event, mercenaryOpportunityKey(operation.id), operationName(operation), $words.templates[OPPORTUNITY_LINK_LABEL])}
+              onclick={event => openOperation(operation.id, event.shiftKey)}
               onkeydown={event => {
                 if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
                 event.preventDefault();

@@ -3,7 +3,9 @@
   import { formatInterval, plainText } from "../bridge/clientWords.ts";
   import type { MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import { MERCENARY_CATEGORY_LABEL } from "./mercenaryOpportunities.ts";
+  import { OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
+  import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
+  import { MERCENARY_CATEGORY_LABEL, mercenaryOpportunityKey } from "./mercenaryOpportunities.ts";
   import { resolvedName } from "../store/names.ts";
 
   let { store, flow, operation, name, onOpen }: {
@@ -23,7 +25,7 @@
   let now = $state(Date.now());
   const label = (key: string, fallback: string) => plainText($words.templates[key] ?? "") || fallback;
   $effect(() => {
-    flow.requestWords([category, ready, started, expires]);
+    flow.requestWords([category, ready, started, expires, OPPORTUNITY_LINK_LABEL]);
     flow.requestNames([{ kind: "system", id: operation.solarSystemID }]);
   });
   $effect(() => {
@@ -32,7 +34,9 @@
   });
 </script>
 
-<button type="button" class="mto-related-card" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+<button type="button" class="mto-related-card" draggable="true"
+  ondragstart={event => dragOpportunityLink(event, mercenaryOpportunityKey(operation.id), name, $words.templates[OPPORTUNITY_LINK_LABEL])}
+  onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
   onOpen(true);

@@ -32,8 +32,8 @@ import { parseAccessGroupUrl, showAccessGroupInfo } from "./accessGroupInfo.ts";
 import { COMBAT_REPORT_LABEL, parseCombatReportUrl } from "../bridge/combatLog.ts";
 import { showContract } from "./contractsSearch.ts";
 import { contractLinkUrl, parseContractUrl } from "../bridge/contractLink.ts";
-import { OPPORTUNITY_LINK_HINT, parseEpicArcLink } from "../bridge/opportunityLink.ts";
-import { openEpicArcJob } from "./jobBoardRequests.ts";
+import { OPPORTUNITY_LINK_HINT, parseOpportunityLink } from "../bridge/opportunityLink.ts";
+import { openDungeonJob, openEpicArcJob, openMercenaryOperation } from "./jobBoardRequests.ts";
 export { contractLinkUrl };
 
 /**
@@ -110,7 +110,7 @@ export function contractLinksFromDrop(payload: unknown): ItemLink[] {
 
 export interface LinkFollower {
   /** Its registry's kind, for its colour (styles.css .evelink.skillPlan, .showInfo, .web, .fitting). */
-  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc";
+  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc" | "opportunity";
   readonly hint: string;
   readonly follow: (event?: MouseEvent) => void;
   readonly contextMenu?: (event: MouseEvent | KeyboardEvent) => void;
@@ -154,9 +154,14 @@ export function linkFollowerOf(
 ): LinkFollower | null {
   const scheme = linkScheme(url);
   if (scheme === "opportunity") {
-    const arcID = parseEpicArcLink(url);
-    return arcID === null ? null : { kind: "epicArc", hint: word(OPPORTUNITY_LINK_HINT),
-      follow: event => openEpicArcJob(arcID, event?.shiftKey === true) };
+    const target = parseOpportunityLink(url);
+    if (!target) return null;
+    return { kind: target.kind === "epicArc" ? "epicArc" : "opportunity", hint: word(OPPORTUNITY_LINK_HINT), follow: event => {
+      const separate = event?.shiftKey === true;
+      if (target.kind === "epicArc") openEpicArcJob(target.id, separate);
+      else if (target.kind === "dungeon") openDungeonJob(target.dungeon, "browse", separate);
+      else openMercenaryOperation(target.id, separate);
+    } };
   }
   if (scheme === "fleet" && flow.followFleetAdvertLink && parseFleetAdvertUrl(url) !== null) {
     const follow = flow.followFleetAdvertLink;

@@ -14,8 +14,9 @@
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
+  import OpportunityShareButton from "./OpportunityShareButton.svelte";
   import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
-  import { MERCENARY_FEATURE } from "./mercenaryOpportunities.ts";
+  import { MERCENARY_FEATURE, mercenaryOpportunityKey } from "./mercenaryOpportunities.ts";
   import { showInfo } from "./showInfo.ts";
 
   let { store, flow, operation, name, onBack, onShowSystem, onShowMapBrowser, completed = false, related }: {
@@ -116,6 +117,7 @@
 <article class="mto-page" data-operation={operation.id}>
   {#if onBack}<button type="button" class="mto-back" onclick={onBack}>{word("back")}</button>{/if}
   <header>
+    <div class="mto-share"><OpportunityShareButton {store} {flow} jobKey={mercenaryOpportunityKey(operation.id)} title={name} /></div>
     <OpportunitySiteHeader {store} {flow} tags={[MERCENARY_FEATURE, ...(intel?.contentTags ?? []).map(tag => tag.id)]}>
       <h2>{name}</h2>
     </OpportunitySiteHeader>
@@ -182,7 +184,8 @@
 <style>
   article { display: grid; gap: 12px; }
   .mto-back { justify-self: start; }
-  header { display: grid; gap: 5px; padding: 14px; background: #0008; }
+  header { position: relative; display: grid; gap: 5px; padding: 14px; background: #0008; }
+  .mto-share { position: absolute; top: 14px; right: 14px; }
   header small, time, dt { color: #b8c3cc; }
   h2, h3, h4, p, dl, dd, ul { margin: 0; }
   p { white-space: pre-line; }

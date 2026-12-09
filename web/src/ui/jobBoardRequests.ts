@@ -10,7 +10,7 @@ export interface JobBoardRequest { readonly n: number; readonly projectID: strin
   readonly contentTag?: string; readonly missionAgentID?: number; readonly epicArcID?: number; readonly separateEpicArc?: boolean;
   readonly dailyGoalID?: string; readonly separateDailyGoal?: boolean;
   readonly corporationGoalID?: string; readonly separateCorporationGoal?: boolean;
-  readonly separateFreelanceJob?: boolean; readonly separateMercenaryOperation?: boolean }
+  readonly separateFreelanceJob?: boolean; readonly separateMercenaryOperation?: boolean; readonly separateDungeon?: boolean }
 const request = createSignal<JobBoardRequest | null>(null);
 let serial = 0;
 export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonlySignal(request);
@@ -27,8 +27,8 @@ export function openFreelanceJob(projectID: string, corporationID: number, separ
 export function openJobBoardBrowse(contentTag: string): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", contentTag });
 }
-export function openDungeonJob(dungeon: DungeonOpportunityIdentity, page: "browse" | "active" = "active"): void {
-  request.set({ n: ++serial, projectID: null, corporationID: null, page, dungeon });
+export function openDungeonJob(dungeon: DungeonOpportunityIdentity, page: "browse" | "active" = "active", separateDungeon = false): void {
+  request.set({ n: ++serial, projectID: null, corporationID: null, page, dungeon, separateDungeon });
 }
 export function openAgentMissionJob(missionAgentID: number): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", missionAgentID });

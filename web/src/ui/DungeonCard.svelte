@@ -8,6 +8,9 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, DungeonJob } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
+  import { dungeonLinkTitle, dungeonOpportunityKey } from "./dungeonOpportunities.ts";
+  import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -16,10 +19,11 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
+  const station = $derived(store.station);
   const feature = $derived(job.data?.contentTags.find((t) => t.type === "feature") ?? null);
   const nameID = $derived(("nameID" in job ? job.nameID : null) ?? job.data?.nameID ?? null);
   $effect(() => {
-    flow.requestWords(["UI/Agency/LevelX", "UI/Generic/CurrentLocation", ...[nameID, feature?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
+    flow.requestWords([OPPORTUNITY_LINK_LABEL, "UI/Agency/LevelX", "UI/Generic/CurrentLocation", ...[nameID, feature?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
     flow.requestSystemSecurity([job.solarSystemID]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
@@ -30,10 +34,16 @@
     const level = job.data?.difficulty ? word("UI/Agency/LevelX", { level: job.data.difficulty }) : "";
     return level ? (faction ? `${faction} - ${level}` : level) : faction;
   });
+  const title = $derived(nameID ? word(`#${nameID}`) : "");
+  const shareable = $derived(job.kind !== "signature" && !!title);
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
 </script>
 
 <div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
+  draggable={shareable} ondragstart={event => {
+    if (!shareable) { event.preventDefault(); return; }
+    dragOpportunityLink(event, dungeonOpportunityKey(job), dungeonLinkTitle(job, title, $station.online?.solarSystemID), $words.templates[OPPORTUNITY_LINK_LABEL]);
+  }}
   onkeydown={(event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
@@ -48,7 +58,7 @@
     {/if}
   </div>
   <div class="dj-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", job.solarSystemID, "")}{#if job.jumps !== null && job.jumps > 0}<span class="dj-dim"> · {job.jumps} {job.jumps === 1 ? "jump" : "jumps"}</span>{/if}</div>
-  <div class="dj-title">{nameID ? word(`#${nameID}`) : ""}</div>
+  <div class="dj-title">{title}</div>
   <div class="dj-bottom">{subtitle}</div>
 </div>
 

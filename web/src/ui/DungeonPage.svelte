@@ -12,8 +12,9 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import OpportunityShareButton from "./OpportunityShareButton.svelte";
   import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
-  import { dungeonJobTags } from "./dungeonOpportunities.ts";
+  import { dungeonJobTags, dungeonLinkTitle, dungeonOpportunityKey } from "./dungeonOpportunities.ts";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
@@ -26,6 +27,7 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
+  const station = $derived(store.station);
   const d = $derived(job.data);
   const nameID = $derived(("nameID" in job ? job.nameID : null) ?? d?.nameID);
   const A = "UI/Agency/";
@@ -41,17 +43,21 @@
   const resources = $derived(job.kind === "ore" ? d?.oreTypes ?? [] : job.kind === "ice" ? d?.iceTypes ?? [] : []);
   const subtitle = $derived(job.kind !== "combat" ? "" : d?.difficulty ? (faction ? `${faction} - ${word(A + "LevelX", { level: d.difficulty })}` : word(A + "LevelX", { level: d.difficulty })) : faction);
   const agencyGroup = $derived(job.kind === "homefront" || job.kind === "signature" || job.kind === "combat" ? AGENCY_GROUPS[job.kind] : null);
+  const shareTitle = $derived(dungeonLinkTitle(job, nameID ? word(`#${nameID}`) : "", $station.online?.solarSystemID));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open The Agency");
 </script>
 
 <div class="dp">
-  {#if onBack || agencyGroup !== null}<div class="dp-top">
+  {#if onBack || agencyGroup !== null || job.kind !== "signature"}<div class="dp-top">
     {#if onBack}<button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>{/if}
+    <div class="dp-actions">
+      {#if job.kind !== "signature"}<OpportunityShareButton {store} {flow} jobKey={dungeonOpportunityKey(job)} title={shareTitle} />{/if}
     {#if agencyGroup !== null}
       <button class="dp-ghost dp-agency" type="button" title={agencyLabel} aria-label={agencyLabel} onclick={() => { if (agencyGroup !== null) openAgencyGroup(agencyGroup); }}>
         <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
       </button>
     {/if}
+    </div>
   </div>{/if}
   <header class="dp-head">
     <OpportunitySiteHeader {store} {flow} tags={dungeonJobTags(job)}>
@@ -81,6 +87,7 @@
 <style>
   .dp { display: flex; flex-direction: column; gap: 8px; }
   .dp-top { display: flex; align-items: center; justify-content: space-between; }
+  .dp-actions { display: flex; gap: 4px; margin-left: auto; }
   .dp-agency { display: grid; place-items: center; padding: 2px; }
   .dp-agency img { width: 16px; height: 16px; }
   .dp-ghost { background: none; border: 1px solid rgba(255, 255, 255, 0.2); }

@@ -44,6 +44,7 @@
   import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
+  import type { DungeonOpportunityIdentity } from "../bridge/dungeonJobs.ts";
   import DungeonPage from "./DungeonPage.svelte";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import { MERCENARY_CATEGORY_LABEL, mercenaryOperationName, mercenaryOperationProfile, mercenaryOperationTags, mercenaryOpportunityKey, readMercenaryOperationTags, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
@@ -627,6 +628,16 @@
     activeWinKey = id;
   }
   setContext("openSeparateDungeon", openSeparateDungeon);
+
+  async function followSeparateDungeon(flow: AppFlow, identity: DungeonOpportunityIdentity): Promise<void> {
+    const key = dungeonOpportunityKey(identity);
+    const opened = dungeonPopups.find(popup => dungeonOpportunityKey(popup.job) === key);
+    if (opened) { openSeparateDungeon(flow, opened.job); return; }
+    const owner = journalOwner;
+    const cached = hasDetachedDungeonCards ? detachedDungeons.find(job => dungeonOpportunityKey(job) === key) : undefined;
+    const job = cached ?? (await flow.dungeonJobs().catch(() => [])).find(row => dungeonOpportunityKey(row) === key);
+    if (job && journalOwner === owner) openSeparateDungeon(flow, job);
+  }
   setContext<() => RelatedDungeonJobs>(DUNGEON_OPPORTUNITIES, () => ({
     jobs: detachedDungeonBrowse,
     open: (job, separate) => {
@@ -2102,6 +2113,9 @@
     } else if (request.separateFreelanceJob && request.projectID !== null) {
       serveJobBoardRequest(request.n);
       if (session) void openSeparateFreelanceJob(session.flow, request.projectID);
+    } else if (request.separateDungeon && request.dungeon) {
+      serveJobBoardRequest(request.n);
+      if (session) void followSeparateDungeon(session.flow, request.dungeon);
     } else if (request.separateMercenaryOperation && request.mercenaryOperationID !== undefined) {
       serveJobBoardRequest(request.n);
       if (session) void openSeparateMercenaryOperation(session.flow, request.mercenaryOperationID);

@@ -1,15 +1,7 @@
 import type { DungeonJob } from "../app/flow.ts";
 import { contentTagWeight } from "../bridge/jobBoardTags.ts";
 
-const providers = {
-  combat: "combat_anomalies",
-  ore: "ore_anomalies",
-  ice: "ice_belts",
-  signature: "cosmic_signatures",
-  homefront: "homefront_operations",
-  factional_warfare: "factional_warfare",
-  pirate_insurgencies: "pirate_insurgencies",
-} satisfies Record<DungeonJob["kind"], string>;
+export { dungeonOpportunityKey } from "../bridge/dungeonJobs.ts";
 
 export const DUNGEON_OPPORTUNITIES = Symbol("dungeon opportunities");
 
@@ -18,8 +10,9 @@ export interface RelatedDungeonJobs {
   readonly open: (job: DungeonJob, separate: boolean) => void;
 }
 
-export function dungeonOpportunityKey(job: DungeonJob): string {
-  return `${providers[job.kind]}:${job.instanceID}`;
+export function dungeonLinkTitle(job: DungeonJob, title: string, localSystem: number | null | undefined): string {
+  const targetID = "targetID" in job ? job.targetID : null;
+  return title && targetID && job.solarSystemID === localSystem ? `${title} [${targetID}]` : title;
 }
 
 export function isDungeonInBrowse(job: DungeonJob): boolean {

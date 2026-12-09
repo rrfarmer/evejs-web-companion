@@ -26,7 +26,31 @@ export const WAR_DUNGEON_PROVIDERS = {
 export type WarDungeonKind = keyof typeof WAR_DUNGEON_PROVIDERS;
 export type TrackedDungeonKind = WarDungeonKind | "homefront";
 export interface TrackedDungeonIdentity { readonly kind: TrackedDungeonKind; readonly instanceID: number }
-export interface DungeonOpportunityIdentity { readonly kind: TrackedDungeonKind | "signature" | "combat"; readonly instanceID: number }
+export interface DungeonOpportunityIdentity { readonly kind: TrackedDungeonKind | "signature" | "combat" | "ore" | "ice"; readonly instanceID: number }
+const opportunityProviders = {
+  combat: "combat_anomalies",
+  ore: "ore_anomalies",
+  ice: "ice_belts",
+  signature: "cosmic_signatures",
+  homefront: "homefront_operations",
+  factional_warfare: "factional_warfare",
+  pirate_insurgencies: "pirate_insurgencies",
+} satisfies Record<DungeonOpportunityIdentity["kind"], string>;
+const opportunityKinds = new Map(Object.entries(opportunityProviders)
+  .map(([kind, provider]) => [provider, kind as DungeonOpportunityIdentity["kind"]]));
+
+export function dungeonOpportunityKey(job: DungeonOpportunityIdentity): string {
+  return `${opportunityProviders[job.kind]}:${job.instanceID}`;
+}
+
+export function parseDungeonOpportunityKey(key: string): DungeonOpportunityIdentity | null {
+  const match = /^([a-z_]+):([1-9]\d*)$/.exec(key);
+  if (!match) return null;
+  const kind = opportunityKinds.get(match[1]!);
+  const instanceID = Number(match[2]);
+  return kind && kind !== "signature" && Number.isSafeInteger(instanceID) ? { kind, instanceID } : null;
+}
+
 export const dungeonJobID = ({ kind, instanceID }: DungeonOpportunityIdentity): string => `${kind}:${instanceID}`;
 
 export function warDungeonProviders(faction: number | null | undefined): readonly WarDungeonKind[] {
