@@ -6,6 +6,7 @@ const { portraitHairDarkness } = require("./portraitHairColors");
 const { portraitApparelPath } = require("./portraitApparel");
 const { portraitAugmentationCategories, portraitAugmentationResource } = require("./portraitAugmentations");
 const { portraitSleeveSlots, portraitSleeveAsset, portraitSleeveStyle } = require("./portraitSleeveTattoos");
+const { portraitHeadScarAsset, portraitHeadScarKey } = require("./portraitHeadScars");
 const sculptingRowType = "eve.common.script.paperDoll.paperDollDefinitions.SculptingRow";
 const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 // The installed sculpting-limit files use these maxima for the three body sliders' morphs.
@@ -179,6 +180,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       continue;
     }
     if (resource.resGender !== nativeGender) continue;
+    if (location.modifierKey === "scars/head") {
+      const scar = portraitHeadScarKey(resourcePath);
+      if (scar) faceStyles.headScar = scar;
+      continue;
+    }
     const tattoo = /^tattoo\/head\/((?:tattooface|tattooelab)[a-z0-9_]+)\/types\/\1\.type$/.exec(resourcePath);
     if (location.modifierKey === "tattoo/head" && tattoo) {
       faceStyles.headTattoo = tattoo[1];
@@ -286,6 +292,7 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
   for (const [slot, side] of Object.entries(portraitSleeveSlots)) {
     if (styles[slot]) makeup.push({ asset: portraitSleeveAsset(gender, side, styles[slot]), weight: 1, gloss: null });
   }
+  if (styles.headScar) makeup.push({ asset: portraitHeadScarAsset(gender, styles.headScar), weight: 1, gloss: null });
   if (styles.beard) {
     const painted = styles.beard.startsWith("beard_");
     const base = painted ? "stubble" : styles.beard;

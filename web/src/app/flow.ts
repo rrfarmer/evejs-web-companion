@@ -2320,6 +2320,7 @@ export interface DockedPortraitOptions {
   readonly frecklesLayer: api.PortraitMakeup | null;
   readonly scarring: api.PortraitMakeupPreset | null;
   readonly scarringLayer: api.PortraitMakeup | null;
+  readonly headScarLayer: api.PortraitMakeup | null;
   readonly aging: api.PortraitMakeupPreset | null;
   readonly agingLayer: api.PortraitMakeup | null;
   readonly headTattoo: api.PortraitMakeupOptions | null;
@@ -11138,6 +11139,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       frecklesLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/freckles/")) ?? null,
       scarring: hair?.scarring ?? null,
       scarringLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/scarring/")) ?? null,
+      headScarLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/scars/head/")) ?? null,
       aging: hair?.aging ?? null,
       agingLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/aging/")) ?? null,
       headTattoo: hair?.headTattoo ?? null,

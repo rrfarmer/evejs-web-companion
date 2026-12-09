@@ -188,6 +188,8 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (eyes) return { file: await ensure(rel.slice(1), ["--portrait-head", eyes[1], "--portrait-eyes", eyes[2]]) };
   const headTattoo = /^\/portrait-head\/(female|male)\/tattoo\/head\/((?:tattooface|tattooelab)[a-z0-9_]+)\.json$/.exec(rel);
   if (headTattoo) return { file: await ensure(rel.slice(1), ["--portrait-head", headTattoo[1], "--portrait-head-tattoo", headTattoo[2]]) };
+  const headScar = /^\/portrait-head\/(female|male)\/scars\/head\/((heroscar(?:0[1-9]|1[0-8]))\/\3_v[01])\.json$/.exec(rel);
+  if (headScar) return { file: await ensure(rel.slice(1), ["--portrait-head", headScar[1], "--portrait-head-scar", headScar[2]]) };
   const armTattoo = /^\/portrait-head\/(female|male)\/tattoo\/(arm(?:left|right)\/sleeve(?:0[1-9]|1[0-5]))\.json$/.exec(rel);
   if (armTattoo) return { file: await ensure(rel.slice(1), ["--portrait-head", armTattoo[1], "--portrait-arm-tattoo", armTattoo[2]]) };
   const armTattooPose = /^\/portrait-head\/(female|male)\/tattoo\/arm-pose\.json$/.exec(rel);

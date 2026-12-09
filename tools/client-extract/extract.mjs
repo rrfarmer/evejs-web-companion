@@ -42,6 +42,7 @@ import { parse as parseYaml } from "yaml";
 import { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
   paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
 import portraitHair from "../../src/clientData/portraitHair.js";
+import portraitHeadScars from "../../src/clientData/portraitHeadScars.js";
 import { openResFiles, clientBuild, findClient } from "./lib/resfiles.mjs";
 import { childEffectRoots, hullOverlays, readEffectFile, readHullChildren, readHullControllers, readSpriteInstances, readTrafficInstances, readTurretStretch3, usedLocatorSets } from "./lib/children.mjs";
 import { readGranny } from "./lib/granny.mjs";
@@ -1250,6 +1251,27 @@ function extractPortraitHeadTattoo(rf, gender, style, outRoot) {
   }));
 }
 
+function extractPortraitHeadScar(rf, gender, key, outRoot) {
+  const [style, name] = key.split("/");
+  const relative = `scars/head/${style}`;
+  const root = `res:/graphics/character/${gender}/paperdoll/${relative}`;
+  const type = readPaperDollYaml(rf, `${root}/types/${name}.type`);
+  if (type?.[0]?.toLowerCase() !== relative || !["", "v0", "v1"].includes(type[1])) {
+    throw new Error("Unknown head scar");
+  }
+  const variant = type[1];
+  const layers = variant ? [`${root}/${variant}`, root] : [root];
+  const head = {};
+  for (const [role, mark] of [["diffuse", "d"], ["maskedNormal", "mn"], ["twist", "tn"], ["specular", "s"]]) {
+    const file = layers.map(folder => `${folder}/comp_head_${mark}.png`).find(asset => rf.has(asset));
+    if (file) head[role] = { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
+  }
+  if (!head.diffuse || !head.twist) throw new Error("Missing head scar maps");
+  const target = path.join(outRoot, "portrait-head", gender, "scars", "head", key + ".json");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  writeExtracted(target, JSON.stringify({ head }));
+}
+
 function extractPortraitArmTattoo(rf, gender, key, outRoot) {
   const { texture, mask, projection } = readPortraitArmTattoo(rf, gender, key);
   const target = path.join(outRoot, "portrait-head", gender, "tattoo", key + ".json");
@@ -1697,6 +1719,10 @@ function parseArgs(argv) {
       out.portraitArmTattoo = argv[++i];
       if (!armTattooName.test(out.portraitArmTattoo ?? "")) throw new Error("Unknown sleeve tattoo");
     }
+    else if (a === "--portrait-head-scar") {
+      out.portraitHeadScar = argv[++i];
+      if (!portraitHeadScars.headScarKey.test(out.portraitHeadScar ?? "")) throw new Error("Unknown head scar");
+    }
     else if (a === "--portrait-head-tattoo") {
       out.portraitHeadTattoo = argv[++i];
       if (!headTattooName.test(out.portraitHeadTattoo ?? "")) throw new Error("Unknown head tattoo");
@@ -2039,6 +2065,7 @@ async function main() {
       path.join(outRoot, "portrait-head", args.portraitHead, "morphs", args.portraitMorph + ".json"));
     else if (args.portraitEyes) extractPortraitMakeup(rf, args.portraitHead, "eyes", args.portraitEyes, outRoot);
     else if (args.portraitHeadTattoo) extractPortraitHeadTattoo(rf, args.portraitHead, args.portraitHeadTattoo, outRoot);
+    else if (args.portraitHeadScar) extractPortraitHeadScar(rf, args.portraitHead, args.portraitHeadScar, outRoot);
     else if (args.portraitArmTattoo) extractPortraitArmTattoo(rf, args.portraitHead, args.portraitArmTattoo, outRoot);
     else if (args.portraitArmTattooPose) await extractPortraitArmTattooPose(rf, args.portraitHead, outRoot);
     else if (args.portraitComplexion) extractPortraitComplexion(rf, args.portraitHead, args.portraitComplexion, outRoot);

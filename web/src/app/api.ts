@@ -6117,6 +6117,7 @@ function portraitIrisAsset(value: unknown, model?: PortraitHead | null): string 
 const portraitAugmentationPath = /^\/client-assets\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r))\/(?:[a-z0-9_]|%20)+\.json$/;
 const portraitHeadTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/head\/(?:tattooface|tattooelab)[a-z0-9_]+\.json$/;
 const portraitSleeveTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/(armleft|armright)\/sleeve(?:0[1-9]|1[0-5])\.json$/;
+const portraitHeadScarPath = /^\/client-assets\/portrait-head\/(female|male)\/scars\/head\/(heroscar(?:0[1-9]|1[0-8]))\/\2_v[01]\.json$/;
 
 export async function loadCharacterPreviewAppearance(characterID: number, options: ApiOptions = {}):
     Promise<CharacterPreviewAppearance | null> {
@@ -6142,7 +6143,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
         portraitAugmentationPath.exec(asset)?.[1] === model || headTattoo ||
-        portraitSleeveTattooPath.exec(asset)?.[1] === model) &&
+        portraitSleeveTattooPath.exec(asset)?.[1] === model || portraitHeadScarPath.exec(asset)?.[1] === model) &&
       typeof weight === "number" && weight > 0 && weight <= 1 ?
       [{ asset, weight, gloss: typeof gloss === "number" && gloss >= 0 && gloss <= 1 ? gloss : null,
         ...(typeof primaryScale === "number" && primaryScale >= 0 && primaryScale <= 1 ? { primaryScale } : {}),
