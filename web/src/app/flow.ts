@@ -4134,6 +4134,7 @@ export interface AppFlow {
    */
   openMissionDetails(agentID: number): Promise<void>;
   openSeparateMissionDetails(agentID: number): SeparateMissionDetails | null;
+  openFleetMissionDetails(agentID: number, ownerID: number): Promise<SeparateMissionDetails | null>;
   /**
    * The mission tracker (missionObjectivesTracker.py; bridge/missionTracker.ts): each accepted mission's objectives as
    * read, by its agent. Read once a window asks for it (refreshMissionTracker), and again as the client's tracker reads
@@ -29603,11 +29604,19 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const opening = slot.read();
     if (opening === null) return;
     const revision = slot.revision, sequence = ++slot.objectiveRead;
-    const answer = decodeObjectives((await api.loadMissionObjectives(opening.agentID, callOptions)) ?? undefined);
+    const answer = decodeObjectives((await api.loadMissionObjectives(opening.agentID, callOptions, opening.fleetOwnerID)) ?? undefined);
     const page = slot.read();
     if (page?.agentID === opening.agentID && page.contentID === opening.contentID &&
         slot.revision === revision && slot.objectiveRead === sequence) {
-      slot.write({ ...page, objectives: pageObjectives(page.objectives, answer, page.contentID) });
+      if (page.fleetOwnerID !== undefined && (answer === null || answer.contentID !== page.contentID)) {
+        closeMissionPage(slot);
+        return;
+      }
+      slot.write({
+        ...page,
+        missionState: page.fleetOwnerID === undefined ? page.missionState : answer?.missionState ?? page.missionState,
+        objectives: pageObjectives(page.objectives, answer, page.contentID),
+      });
     }
   }
 
@@ -29620,7 +29629,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (what === null) return;
     for (const slot of missionPages) {
       const page = slot.read();
-      if (page === null || (change.agentID !== null && change.agentID !== page.agentID)) continue;
+      if (page === null || page.fleetOwnerID !== undefined || (change.agentID !== null && change.agentID !== page.agentID)) continue;
       if (what === "close") {
         closeMissionPage(slot);
       } else {
@@ -29673,14 +29682,44 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (initial) await loadMissionPage(primaryMissionPage, initial);
   }
 
-  function openSeparateMissionDetails(agentID: number): SeparateMissionDetails | null {
-    const initial = initialMissionPage(agentID);
-    if (initial === null) return null;
+  function separateMissionPage(initial: MissionPageState): SeparateMissionDetails {
     const page = createSignal<MissionPageState | null>(null);
     const slot: MissionPageSlot = { read: page.get, write: page.set, revision: 0, objectiveRead: 0 };
     missionPages.add(slot);
     void loadMissionPage(slot, initial).catch(() => {});
-    return { page: readonlySignal(page), close: () => closeMissionPage(slot) };
+    const owner = initial.fleetOwnerID;
+    const stop = owner === undefined ? undefined : store.fleet.subscribe(state => {
+      if (state.availability === "not-in-fleet" ||
+          (state.availability === "ready" && !state.fleet?.initState.value.members.some(member => Number(member.charID) === owner))) {
+        closeMissionPage(slot);
+      }
+    });
+    return { page: readonlySignal(page), close: () => { stop?.(); closeMissionPage(slot); } };
+  }
+
+  function openSeparateMissionDetails(agentID: number): SeparateMissionDetails | null {
+    const initial = initialMissionPage(agentID);
+    return initial === null ? null : separateMissionPage(initial);
+  }
+
+  async function openFleetMissionDetails(agentID: number, ownerID: number): Promise<SeparateMissionDetails | null> {
+    const current = callOptions.captureRequestGuard!();
+    const journal = decodeJournalMissionDetails(await api.loadJournalMission(agentID, callOptions, ownerID));
+    current();
+    if (journal?.contentID == null) return null;
+    requestNames([{ kind: "character", id: ownerID }]);
+    return separateMissionPage({
+      agentID,
+      fleetOwnerID: ownerID,
+      contentID: journal.contentID,
+      missionState: journal.state,
+      important: journal.objectives.importantStandings,
+      expirationTime: journal.expiration,
+      missionTitleID: journal.objectives.missionTitleID ?? (typeof journal.name === "number" ? journal.name : null),
+      missionTitle: journal.objectives.missionTitle ?? (typeof journal.name === "string" ? journal.name : null),
+      objectives: journal.objectives,
+      record: null,
+    });
   }
 
   async function loadBriefing(agentID: number): Promise<void> {
@@ -44248,6 +44287,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     openMissionDetails,
     openSeparateMissionDetails,
+    openFleetMissionDetails,
     missionTracker: readonlySignal(missionTrackerSignal),
     refreshMissionTracker,
     waypointSystem: (id) => (id >= 30_000_000 && id < 40_000_000 ? Promise.resolve(id) : waypointSystemOf(id)),

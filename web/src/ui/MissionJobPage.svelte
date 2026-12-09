@@ -70,7 +70,13 @@
   const separatePage = $derived(details?.page);
   const missionDetails = $derived(details ? $separatePage ?? null : $agents.missionPage);
   const opportunities = $derived(!!onBack || !!details);
-  const openSeparate = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openSeparateMissionDetails");
+  const fleetOwnerID = $derived(missionDetails?.fleetOwnerID);
+  const fleetStateLabel = "UI/Opportunities/OtherCharactersOpportunity";
+  const fleetOwnerState = $derived(fleetOwnerID === undefined ? "" : plainText(formatTemplate(
+    $words.templates[fleetStateLabel] ?? "{characterID}'s Opportunity",
+    { characterID: fleetOwnerID }, { nameOf: () => resolvedName($names.resolved, "character", fleetOwnerID, "") },
+  )));
+  const openSeparate = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openSeparateMissionDetails");
   const headerSystemWords = {
     here: ["UI/Generic/CurrentSystem", "Current System"],
     unreachable: ["UI/Generic/NoGateToGateRouteShort", "No Route"],
@@ -332,13 +338,14 @@
       entries.push({ label: `${menuWord(missionMenuLabels.location)}: ${systemLabel}`,
         hint: headerLocalizedSystemName ? headerSystemName : undefined, sub: headerSystemActions(headerSystemID) }, null);
     }
-    entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
-      icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" }, null,
-      menuEntry(missionMenuLabels.view, click => {
-        if (click?.shiftKey && openSeparate) openSeparate(flow, id);
-        else if (details) openAgentMissionJob(id);
-        else void run(() => flow.openMissionDetails(id));
-      }));
+    const owner = fleetOwnerID;
+    if (owner === undefined) entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
+      icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" }, null);
+    entries.push(menuEntry(missionMenuLabels.view, click => {
+      if (owner !== undefined || (click?.shiftKey && openSeparate)) openSeparate?.(flow, id, owner);
+      else if (details) openAgentMissionJob(id);
+      else void run(() => flow.openMissionDetails(id));
+    }));
     const mission = trackableMission;
     if (mission) entries.push({ ...menuEntry(missionTrackWords, () => toggleTrackedAgentMission(characterID, mission)),
       icon: missionTrackIcon });
@@ -438,7 +445,7 @@
     const row = $agents.agentRecords[agentID] ?? $agents.agents.find((agent) => agent.agentID === agentID) ?? null;
     return {
       templates: $words.templates,
-      playerID: $station.online?.characterID ?? null,
+      playerID: fleetOwnerID ?? $station.online?.characterID ?? null,
       extra: {
         ...(((contentID === null ? null : $agents.missionKeywords[`${agentID}:${contentID}`]) ?? {}) as NonNullable<ClientWording["extra"]>),
         agentID,
@@ -455,7 +462,7 @@
   const pageOpen = $derived(missionDetails !== null);
   const characterID = $derived($station.online?.characterID ?? null);
   const fleetLink = $derived.by(() => {
-    const page = pageShown, owner = characterID;
+    const page = pageShown, owner = fleetOwnerID ?? characterID;
     if (!opportunities || !$fleet.authoritativeFleetID || !page?.page.title || owner === null) return null;
     const local = $names.resolved[`localizedAgent:${page.agentID}`];
     const name = local ? local + "*" : agentName(page.agentID);
@@ -466,7 +473,7 @@
   const trackableMission = $derived.by(() => {
     const { journal } = $agents;
     const held = missionDetails;
-    if (!opportunities || !journal || !held || characterID === null) return undefined;
+    if (!opportunities || !journal || !held || characterID === null || fleetOwnerID !== undefined) return undefined;
     return [...journal.active, ...journal.offered].find(mission =>
       mission.agentID === held.agentID && mission.missionID === held.contentID &&
       mission.missionState === held.missionState && agentMissionTrackable(mission, pageClock));
@@ -524,7 +531,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
-      FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT,
+      FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT, fleetStateLabel,
       ...Object.values(missionMenuLabels).map(([path]) => path),
       ...mapLocationMenuWords,
       ...Object.values(headerSystemWords).map(([path]) => path),
@@ -712,7 +719,8 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the heading opens its context menu with Shift+F10) -->
       <h2 class="mission-page-title" tabindex={opportunities ? 0 : undefined}>
         {page.title ?? "Mission"}
-        {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
+        {#if fleetOwnerState}<span class="mission-page-state offered" data-mission-owner={fleetOwnerID}>{fleetOwnerState}</span>
+        {:else if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
       </h2>
       <p class="controls">
         {#if trackableMission}
@@ -723,9 +731,11 @@
             {menuWord(missionTrackWords)}
           </button>
         {/if}
-        <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
-          {page.talk ?? "Start conversation"}
-        </button>
+        {#if fleetOwnerID === undefined}
+          <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
+            {page.talk ?? "Start conversation"}
+          </button>
+        {/if}
         {#if !details}<button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>{/if}
       </p>
     </header>

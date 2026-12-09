@@ -55,7 +55,7 @@
 
   // svelte-ignore state_referenced_locally
   const chat = store.chat;
-  const openSeparateMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openSeparateMissionDetails");
+  const openSeparateMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openSeparateMissionDetails");
   // svelte-ignore state_referenced_locally
   const conversations = flow.conversations.state;
   const activity = $derived(flow.conversations.activity);
@@ -259,12 +259,13 @@
   /** How a link in a message is followed (ui/linkFollowers.ts: the client's link registry), or null where it is not. */
   function followerOf(url: string, text: string) {
     const shared = parseFleetMissionLink(url);
-    if (shared && shared.characterID === pilotID) {
+    if (shared && (shared.characterID === pilotID || openSeparateMission)) {
       return {
         kind: "showInfo",
         hint: linkWord(FLEET_MISSION_LINK_HINT) || "View Opportunity",
         follow: (event?: MouseEvent) => {
-          if (event?.shiftKey && openSeparateMission) openSeparateMission(flow, shared.agentID);
+          if (shared.characterID !== pilotID) openSeparateMission?.(flow, shared.agentID, shared.characterID);
+          else if (event?.shiftKey && openSeparateMission) openSeparateMission(flow, shared.agentID);
           else openAgentMissionJob(shared.agentID);
         },
       };

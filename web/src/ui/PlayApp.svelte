@@ -303,6 +303,7 @@
   let journalConversations = $state<JournalPopupWindow[]>([]);
   type MissionDetailsPopup = JournalPopupWindow & {
     details: SeparateMissionDetails;
+    fleetOwnerID?: number;
     missionTitle: string | null;
     missionTitleID: number | null;
     stop: () => void;
@@ -469,23 +470,37 @@
     popup.details.close();
   }
 
-  setContext("openSeparateMissionDetails", (flow: AppFlow, agentID: number) => {
+  setContext("openSeparateMissionDetails", async (flow: AppFlow, agentID: number, fleetOwnerID?: number) => {
     if (session?.flow !== flow) return;
-    const existing = missionDetailsPopups.find(window => window.agentID === agentID);
-    if (existing) {
+    const find = () => missionDetailsPopups.find(window => window.agentID === agentID && window.fleetOwnerID === fleetOwnerID);
+    if (fleetOwnerID === undefined) {
+      const existing = find();
+      if (existing) {
+        existing.minimized = false;
+        focusJournal(existing);
+        return;
+      }
+    }
+    const details = fleetOwnerID === undefined
+      ? flow.openSeparateMissionDetails(agentID)
+      : await flow.openFleetMissionDetails(agentID, fleetOwnerID).catch(() => null);
+    const page = details?.page.get();
+    if (!details || !page || session?.flow !== flow) { details?.close(); return; }
+    const existing = find();
+    if (existing?.details.page.get()?.contentID === page.contentID && existing) {
+      details.close();
       existing.minimized = false;
       focusJournal(existing);
       return;
     }
-    const details = flow.openSeparateMissionDetails(agentID);
-    const page = details?.page.get();
-    if (!details || !page) return;
-    const id = `missionDetails:${agentID}:${page.contentID ?? ""}`;
+    if (existing) closeMissionDetailsPopup(existing);
+    const key = fleetOwnerID === undefined ? agentID : `${agentID}_${fleetOwnerID}`;
+    const id = `missionDetails:${key}:${page.contentID ?? ""}`;
     const desktop = flightDesktopSize();
     const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
     const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
     const popup: MissionDetailsPopup = {
-      ...size, id, agentID, w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
+      ...size, id, agentID, fleetOwnerID, w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
       z: topZ() + 1, minimized: false, serial: 0, details, stop: () => {},
       missionTitle: page.missionTitle, missionTitleID: page.missionTitleID,
     };

@@ -1823,14 +1823,16 @@ export async function loadAgentSolarSystem(agentID: number, options: ApiOptions 
 }
 
 /** The bound agent's read for the classic Journal popup. */
-export async function loadJournalMission(agentID: number, options: ApiOptions = {}): Promise<JsonValue> {
-  const data = await getJson(`/api/bridge/agents/${agentID}/journal-mission`, options);
+export async function loadJournalMission(agentID: number, options: ApiOptions = {}, characterID?: number): Promise<JsonValue> {
+  const owner = characterID === undefined ? "" : `?characterID=${characterID}`;
+  const data = await getJson(`/api/bridge/agents/${agentID}/journal-mission${owner}`, options);
   return data.mission ?? null;
 }
 
 /** A mission's objectives as the job board's page of it reads them (raw; decoded in the flow). */
-export async function loadMissionObjectives(agentID: number, options: ApiOptions = {}): Promise<JsonValue> {
-  const data = await getJson(`/api/bridge/agents/${agentID}/mission-objectives`, options);
+export async function loadMissionObjectives(agentID: number, options: ApiOptions = {}, characterID?: number): Promise<JsonValue> {
+  const owner = characterID === undefined ? "" : `?characterID=${characterID}`;
+  const data = await getJson(`/api/bridge/agents/${agentID}/mission-objectives${owner}`, options);
   return data.objective ?? null;
 }
 

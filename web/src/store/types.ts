@@ -1533,6 +1533,7 @@ export interface MissionSpot {
  * record of the mission.
  */
 export interface MissionPageState {
+  readonly fleetOwnerID?: number;
   readonly agentID: number;
   readonly contentID: number | null;
   readonly missionState: number | null;
