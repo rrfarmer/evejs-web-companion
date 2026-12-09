@@ -55,7 +55,7 @@ import { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant, loadSof, buildHull, allMat
 import { hangarLayout } from "./lib/hangarLayout.mjs";
 import { readCelestial } from "./lib/celestial.mjs";
 import { readTurret, ammoColors, TURRET_BUILD } from "./lib/turret.mjs";
-import { armTattooName, headTattooName, readPortraitArmTattoo, readPortraitHeadTattoo } from "./lib/portraitTattoo.mjs";
+import { armTattooName, headTattooName, readPortraitArmTattoo, readPortraitArmTattooPose, readPortraitHeadTattoo } from "./lib/portraitTattoo.mjs";
 import { spawnSync } from "node:child_process";
 import { readMissileModel, groupGraphics, graphicIdsOfType, sdeGraphic } from "./lib/missile.mjs";
 import { readBlack } from "./lib/black.mjs";
@@ -1259,6 +1259,13 @@ function extractPortraitArmTattoo(rf, gender, key, outRoot) {
   }));
 }
 
+async function extractPortraitArmTattooPose(rf, gender, outRoot) {
+  const target = path.join(outRoot, "portrait-head", gender, "tattoo", "arm-pose.json");
+  const bones = await readPortraitArmTattooPose(rf, gender);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  writeExtracted(target, JSON.stringify({ bones }));
+}
+
 function extractPortraitComplexion(rf, gender, group, outRoot) {
   const root = `res:/graphics/character/${gender}/paperdoll/skintype/${group}`;
   const maps = region => {
@@ -1685,6 +1692,7 @@ function parseArgs(argv) {
       out.portraitComplexion = argv[++i];
       if (!/^(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)$/.test(out.portraitComplexion ?? "")) throw new Error("Unknown complexion family");
     }
+    else if (a === "--portrait-arm-tattoo-pose") out.portraitArmTattooPose = true;
     else if (a === "--portrait-arm-tattoo") {
       out.portraitArmTattoo = argv[++i];
       if (!armTattooName.test(out.portraitArmTattoo ?? "")) throw new Error("Unknown sleeve tattoo");
@@ -2032,6 +2040,7 @@ async function main() {
     else if (args.portraitEyes) extractPortraitMakeup(rf, args.portraitHead, "eyes", args.portraitEyes, outRoot);
     else if (args.portraitHeadTattoo) extractPortraitHeadTattoo(rf, args.portraitHead, args.portraitHeadTattoo, outRoot);
     else if (args.portraitArmTattoo) extractPortraitArmTattoo(rf, args.portraitHead, args.portraitArmTattoo, outRoot);
+    else if (args.portraitArmTattooPose) await extractPortraitArmTattooPose(rf, args.portraitHead, outRoot);
     else if (args.portraitComplexion) extractPortraitComplexion(rf, args.portraitHead, args.portraitComplexion, outRoot);
     else if (args.portraitMakeup) {
       const [category, ...style] = args.portraitMakeup.split("/");

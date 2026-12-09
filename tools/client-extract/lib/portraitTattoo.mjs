@@ -1,4 +1,7 @@
 import { readPaperDollYaml } from "./paperDollOutfit.mjs";
+import { Matrix4, Quaternion, Vector3 } from "three";
+import { readGranny } from "./granny.mjs";
+import { readAnimations } from "./grannyAnim.mjs";
 
 export const headTattooName = /^(?:tattooface|tattooelab)[a-z0-9_]+$/;
 export const armTattooName = /^arm(left|right)\/(sleeve(?:0[1-9]|1[0-5]))$/;
@@ -52,4 +55,40 @@ export function readPortraitArmTattoo(rf, gender, key) {
   const type = readPaperDollYaml(rf, `${root}/${typeDir}/${style}_${gender[0]}_${side}.type`);
   if (type?.[0]?.toLowerCase() !== `tattoo/${key}`) throw new Error("Unknown sleeve tattoo resource");
   return readProjector(rf, `${root}/${style}.proj`, true);
+}
+
+export async function readPortraitArmTattooPose(rf, gender) {
+  const read = async path => (await readGranny(rf.read(path), path)).root;
+  const [body, pose] = await Promise.all([
+    read(`res:/graphics/character/${gender}/paperdoll/hands/hands_nude/hands_nude.gr2`),
+    read(`res:/graphics/character/global/poses/${gender}tattoopose.gr2`),
+  ]);
+  const bones = body.Models.find(model => model.Skeleton?.Bones?.length)?.Skeleton.Bones;
+  const { animations, unsupported } = readAnimations(pose);
+  const tracks = animations[0]?.tracks;
+  if (!bones || !tracks || Object.keys(unsupported).length) throw new Error("Unsupported sleeve tattoo pose");
+  const inverseBind = bones.map(bone => new Matrix4().fromArray(bone.InverseWorldTransform));
+  const world = [];
+  const flip = new Matrix4().makeScale(1, 1, -1);
+  return Object.fromEntries(bones.map((bone, index) => {
+    const parent = bone.ParentIndex;
+    const matrix = inverseBind[index].clone().invert();
+    if (parent >= 0) matrix.premultiply(inverseBind[parent]);
+    const track = tracks[bone.Name];
+    if (track) {
+      const position = new Vector3(), rotation = new Quaternion(), scale = new Vector3();
+      matrix.decompose(position, rotation, scale);
+      if (track.position) position.fromArray(track.position.values);
+      if (track.orientation) rotation.fromArray(track.orientation.values).normalize();
+      if (track.scaleShear) scale.set(1, 1, 1);
+      matrix.compose(position, rotation, scale);
+      if (track.scaleShear) {
+        const [a, b, c, d, e, f, g, h, i] = track.scaleShear.values;
+        matrix.multiply(new Matrix4().set(a, d, g, 0, b, e, h, 0, c, f, i, 0, 0, 0, 0, 1));
+      }
+    }
+    if (parent >= 0) matrix.premultiply(world[parent]);
+    world.push(matrix);
+    return [bone.Name, matrix.clone().premultiply(flip).multiply(flip).toArray()];
+  }));
 }

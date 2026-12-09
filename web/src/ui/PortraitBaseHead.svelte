@@ -17,6 +17,8 @@
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
   import { compressedSupport, loadDds } from "../three/ddsTexture";
   import { bindPortraitHeadTattoo, loadPortraitHeadTattoo } from "../three/portraitHeadTattoo";
+  import { applyPortraitArmTattooPose, bindPortraitArmTattoos, loadPortraitArmTattoos,
+    type PortraitArmTattoos } from "../three/portraitArmTattoo";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
@@ -507,6 +509,7 @@
     const agingSelection = aging;
     const plugSelection = bodyPlugs;
     const augmentationSelections = makeup?.filter(layer => portraitAugmentationName(layer.asset)) ?? [];
+    const sleeveSelections = makeup?.filter(layer => layer.asset.includes("/tattoo/arm")) ?? [];
     const publishMorphs = onOutfitMorphs;
     if (!active || !source) return;
     let retired = false;
@@ -552,6 +555,7 @@
     let plugColor: PortraitColorLayer | null = null;
     let plugFinish: PortraitBodyPlugFinish | null = null;
     let bodyAugmentations: LoadedAugmentation[] = [];
+    let bodyTattoos: PortraitArmTattoos | null = null;
     const augmentationKey = (layers: LoadedAugmentation[]) =>
       layers.map(layer => `${layer.name}:${augmentationFinishKey(layer.finish)}:${Boolean(layer.color.zones)}`).join(",");
     const augmentationNormalMap = (layers: LoadedAugmentation[]) =>
@@ -577,8 +581,8 @@
           vec3 mapN = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));`));
     };
     const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture) => {
-      if (!cutout && !bodyComplexion && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length) return;
-      if (cutout || bodyAging || plugColor || bodyAugmentations.length) surface.defines = { ...surface.defines, USE_UV: "" };
+      if (!cutout && !bodyComplexion && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length && !bodyTattoos) return;
+      if (cutout || bodyAging || plugColor || bodyAugmentations.length || bodyTattoos) surface.defines = { ...surface.defines, USE_UV: "" };
       // Three.js supplies the tangent frame when a normal map is bound. Bare skin starts with a flat normal.
       surface.normalMap = plugFinish?.twist.texture ?? bodyAging?.twist.texture ?? augmentationNormalMap(bodyAugmentations);
       surface.onBeforeCompile = shader => {
@@ -588,6 +592,7 @@
         if (plugFinish) bindPortraitBodyPlugFinish(shader, plugFinish, "vUv");
         if (bodyAging) bindPortraitTwist(shader, bodyAging, "portraitBodyAging");
         bindBodyAugmentations(shader, bodyAugmentations, "vUv");
+        bindPortraitArmTattoos(shader, bodyTattoos, "vUv");
         if (surface.normalMap) {
           applyBodyNormal(shader, "vec2 xy = vec2(0.0);", `
             ${plugFinish ? "xy = portraitBodyPlugNormalDelta(vUv);" : ""}
@@ -596,7 +601,7 @@
         }
         if (cutout) applyGarmentCutout(shader, cutout, "vUv");
       };
-      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}`;
+      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}:${bodyTattoos?.sleeves.length ?? 0}`;
     };
     let garmentFit: readonly PortraitMorph[] = [];
     const bodyPartOcclusions = new Map<string, number>();
@@ -608,7 +613,10 @@
         const supportedFit = garmentFit.filter(morph => catalog.includes(morph.name));
         if (!retired) await applyPortraitMorphs(mesh, path.replace(/\.glb$/, ""), [...bodyMorphs, ...supportedFit], () => retired);
       }
-      if (!retired) return mesh;
+      if (!retired) {
+        if (bodyTattoos) applyPortraitArmTattooPose(mesh, bodyTattoos);
+        return mesh;
+      }
       release(mesh);
       return null;
     };
@@ -639,6 +647,7 @@
       const plugsFinish = plugs ? plugFinish : null;
       const agingFinish = diffuse && skinBase ? bodyAging : null;
       const augments = diffuse && skinBase ? bodyAugmentations : [];
+      const sleeves = diffuse && skinBase ? bodyTattoos : null;
       const garment = new THREE.MeshStandardMaterial({ map: diffuse,
         normalMap: normal ?? plugsFinish?.twist.texture ?? agingFinish?.twist.texture ?? augmentationNormalMap(augments),
         roughness: 0.68, side: THREE.DoubleSide });
@@ -698,6 +707,7 @@
         if (plugsFinish) bindPortraitBodyPlugFinish(shader, plugsFinish, "vMapUv");
         if (agingFinish) bindPortraitTwist(shader, agingFinish, "portraitBodyAging");
         bindBodyAugmentations(shader, augments, "vMapUv", "1.0 - shirtAlpha");
+        bindPortraitArmTattoos(shader, sleeves, "vMapUv", "1.0 - shirtAlpha");
         if (cutout && diffuse) applyGarmentCutout(shader, cutout);
         if (waistMask && diffuse) applyGarmentCutout(shader, waistMask, "vMapUv", "outfitWaistMask");
         if (garment.normalMap) {
@@ -711,7 +721,7 @@
             ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
@@ -772,8 +782,12 @@
       }
     };
     void (async () => {
-      const loaded = (await Promise.all(augmentationSelections
-        .map(selection => readAugmentation(selection, "body", maps, () => retired)))).filter(layer => layer !== null);
+      const [augmentations, tattoos] = await Promise.all([
+        Promise.all(augmentationSelections.map(selection => readAugmentation(selection, "body", maps, () => retired))),
+        loadPortraitArmTattoos(gender, sleeveSelections, texture).catch(() => null),
+      ]);
+      const loaded = augmentations.filter(layer => layer !== null);
+      bodyTattoos = tattoos;
       const occluded = new Set(loaded.flatMap(layer => layer.occludesModifiers));
       bodyAugmentations = loaded.filter(layer => !layer.modifier || !occluded.has(layer.modifier));
       if (retired) return;

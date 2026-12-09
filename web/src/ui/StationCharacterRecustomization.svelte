@@ -282,6 +282,7 @@
   }));
   const makeup = $derived([
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
+    ...(options?.armTattooLayers ?? []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
     ...augmentations.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),
   ]);
