@@ -14038,6 +14038,8 @@ app.post("/api/words", requireAuth, (req, res) => {
   // A dialog by its name: its title and its body, and what kind of dialog it is.
   const named = Array.isArray(req.body && req.body.dialogs) ? req.body.dialogs : [];
   const dialogs = named.filter((name) => typeof name === "string" && /^\w{1,100}$/.test(name)).slice(0, WORDS_LABEL_LIMIT);
+  const englishAsked = Array.isArray(req.body?.englishMessageIDs) ? req.body.englishMessageIDs : [];
+  const englishIDs = englishAsked.filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, WORDS_LABEL_LIMIT);
   const messages = messageIDs.length ? clientWords.messages(messageIDs) : {};
   const held = bridgeSessions.get(req.webSessionID);
   if (messageIDs.length && held && !held.selectionReleaseUnverified && isGamePortHandle(held.bridgeSessionID)) {
@@ -14055,7 +14057,9 @@ app.post("/api/words", requireAuth, (req, res) => {
   res.json({
     ok: true,
     available: clientWords.available(),
+    language: config.clientLanguage,
     words: clientWords.templates(labels),
+    englishMessages: Object.fromEntries(englishIDs.map(id => [id, clientWords.englishMessage?.(id) ?? null])),
     messages,
     dialogs: dialogs.length > 0 ? clientWords.dialogs(dialogs) : {},
   });

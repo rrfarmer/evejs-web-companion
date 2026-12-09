@@ -200,6 +200,7 @@ function createClientWords({ clientRoot = null, language = "en-us", readFile = f
 
   return {
     available,
+    englishMessage: messageID => english ? english.message(messageID) : message(messageID),
     template,
     message,
     dialog,

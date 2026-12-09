@@ -3653,8 +3653,11 @@ export async function loadWords(
   messageIDs: readonly number[] = [],
   dialogs: readonly string[] = [],
   options: ApiOptions = {},
+  englishMessageIDs: readonly number[] = [],
 ): Promise<{
   available: boolean;
+  language: string | null;
+  englishMessages: Record<string, string | null>;
   words: Record<string, string | null>;
   messages: Record<string, string | null>;
   /**
@@ -3666,7 +3669,8 @@ export async function loadWords(
 }> {
   const data = await postJson(
     "/api/words",
-    { labels, ...(messageIDs.length > 0 ? { messageIDs } : {}), ...(dialogs.length > 0 ? { dialogs } : {}) },
+    { labels, ...(messageIDs.length > 0 ? { messageIDs } : {}), ...(dialogs.length > 0 ? { dialogs } : {}),
+      ...(englishMessageIDs.length > 0 ? { englishMessageIDs } : {}) },
     options,
   );
   const texts = (value: JsonValue | undefined): Record<string, string | null> => {
@@ -3695,7 +3699,10 @@ export async function loadWords(
           audio: typeof record.audio === "string" ? record.audio : null,
         };
   }
-  return { available: data.available === true, words: texts(data.words), messages: texts(data.messages), dialogs: named };
+  return {
+    available: data.available === true, language: typeof data.language === "string" ? data.language : null,
+    englishMessages: texts(data.englishMessages), words: texts(data.words), messages: texts(data.messages), dialogs: named,
+  };
 }
 
 /**

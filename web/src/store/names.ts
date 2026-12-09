@@ -108,6 +108,7 @@ export interface NamesState {
 export interface WordsState {
   /** Whether the BFF has a client install to read; null until the first answer. */
   readonly available: boolean | null;
+  readonly language: string | null;
   readonly templates: Readonly<Record<string, string | null>>;
 }
 

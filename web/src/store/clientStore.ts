@@ -834,6 +834,7 @@ const INITIAL_NAMES: NamesState = Object.freeze({
 // kept for the app's life, not reset on offline or logout.
 const INITIAL_WORDS: WordsState = Object.freeze({
   available: null,
+  language: null,
   templates: Object.freeze({}) as WordsState["templates"],
 });
 
@@ -2992,7 +2993,7 @@ export function createClientStore(): ClientStore {
       }
       case "words/loaded": {
         const current = words.get();
-        words.set({ available: event.available, templates: { ...current.templates, ...event.templates } });
+        words.set({ available: event.available, language: event.language ?? current.language, templates: { ...current.templates, ...event.templates } });
         break;
       }
     }

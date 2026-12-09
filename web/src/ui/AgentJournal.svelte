@@ -14,11 +14,13 @@
 
   let { store, flow, openAgents }: { store: ClientStore; flow: AppFlow; openAgents: () => void } = $props();
   const agents = $derived(store.agents), names = $derived(store.names), words = $derived(store.words);
-  const station = $derived(store.station);
+  const station = $derived(store.station), session = $derived(store.session);
   const base = "UI/Journal/JournalWindow/Agents/";
   const columns = [[base + "HeaderStatus", "Status"], ["UI/Agents/Agent", "Agent"], [base + "HeaderMission", "Mission"],
     [base + "HeaderType", "Type"], [base + "HeaderExpiration", "Expires"]] as const;
+  const englishColumn = [base + "EnglishName", "English Name"] as const;
   const labels = {
+    englishToggle: base + "ShowEnglishMissionNames",
     tab: "UI/PeopleAndPlaces/AgentMissions",
     empty: base + "NoMissionsOfferedOrAccepted",
     agent: "UI/Agents/AgentEntryNameAndLevel",
@@ -45,9 +47,14 @@
   const nameOf = (kind: NameKind, id: number) => resolvedName($names.resolved, kind === "owner" ? "agent" : kind, id, "");
   const word = (path: string, fallback: string) => $words.templates[path] ?? fallback;
   const agentName = (agentID: number) => nameOf("agent", agentID) || "Agent";
+  const preference = $derived(flow.journalEnglishTitlesPreference($session.accountID));
+  const englishTitles = $derived(preference.value);
+  const canShowEnglish = $derived($words.available === true && $words.language !== null && $words.language !== "en-us");
+  const showEnglish = $derived(canShowEnglish && $englishTitles);
+  const visibleColumns = $derived(showEnglish ? [...columns.slice(0, 3), englishColumn, ...columns.slice(3)] : columns);
   const sort = $derived(flow.scrollSortPreference("agentjournalscroll0"));
   const sortPreference = $derived(sort.value);
-  const columnTitles = $derived(columns.map(([path, fallback]) => plainText(word(path, fallback))));
+  const columnTitles = $derived(visibleColumns.map(([path, fallback]) => plainText(word(path, fallback))));
   const sortColumn = $derived(Math.max(0, columnTitles.indexOf($sortPreference.by ?? "")));
   const journalRows = $derived.by(() => {
     const at = filetimeOf(Date.now());
@@ -56,11 +63,15 @@
       const row = journalRowWords(mission, at);
       const text = journalRowText(row, asking => questionText(asking, nameOf, client), key => typeof client.templates[key] === "string");
       const agent = agentText(mission.agentID);
-      const cells = [text.state, agent, text.name, text.type, text.expiration].map(plainText);
-      return { mission, row, cells };
+      const cells = [text.state, agent, text.name];
+      if (showEnglish) cells.push(row.name?.text ?? client.templates[englishKey(mission)] ?? "");
+      cells.push(text.type, text.expiration);
+      return { mission, row, cells: cells.map(plainText) };
     });
   });
   const rendered = $derived(sortJournalRows(journalRows, sortColumn, $sortPreference.reversed, row => row.cells));
+
+  const englishKey = (mission: JournalMission): string => "#en:" + mission.missionTitleID;
 
   function agentText(id: number | null): string {
     if (id === null) return "";
@@ -105,11 +116,15 @@
     const at = filetimeOf(Date.now());
     const asks = missions.flatMap(mission => journalRowAsks(journalRowWords(mission, at)));
     flow.requestWords(wordsLabels(asks));
+    if (showEnglish) {
+      flow.requestWords(missions.filter(mission => mission.missionTitleID !== null && mission.missionTitleID > 0 && !mission.missionTitle)
+        .map(englishKey));
+    }
     flow.requestNames(missions.flatMap(mission => mission.agentID === null ? [] : [{ kind: "agent" as const, id: mission.agentID }]));
     for (const mission of missions) if (mission.agentID !== null) flow.requestAgentRecord(mission.agentID);
   });
   onMount(() => {
-    flow.requestWords([...columns.map(([path]) => path), ...Object.values(labels), ...SHORT_INTERVAL_WORD_LABELS]);
+    flow.requestWords([...columns.map(([path]) => path), englishColumn[0], ...Object.values(labels), ...SHORT_INTERVAL_WORD_LABELS]);
     run(() => flow.loadJournal());
   });
   onDestroy(() => menu.close());
@@ -137,9 +152,9 @@
     {/if}
     <tbody>
       {#if $agents.journal === null && !failure}
-        <tr><td colspan="5"><span role="status">Loading missions…</span></td></tr>
+        <tr><td colspan={visibleColumns.length}><span role="status">Loading missions…</span></td></tr>
       {:else if $agents.journal && !missions.length}
-        <tr><td colspan="5" class="empty">{plainText(word(labels.empty, "No missions currently offered or accepted"))}</td></tr>
+        <tr><td colspan={visibleColumns.length} class="empty">{plainText(word(labels.empty, "No missions currently offered or accepted"))}</td></tr>
       {/if}
       {#each rendered as { mission, row, cells } (mission.agentID ?? mission)}
         <tr data-agent-journal-row={mission.agentID} oncontextmenu={event => rowMenu(event, mission)}>
@@ -156,11 +171,17 @@
               }} ondblclick={() => details(id)}>{cells[2]}</button>
             {:else}{cells[2]}{/if}
           </td>
-          <td>{cells[3]}</td><td>{cells[4]}</td>
+          {#each cells.slice(3) as cell}<td>{cell}</td>{/each}
         </tr>
       {/each}
     </tbody>
   </table>
+  {#if canShowEnglish}
+    <label class="english-titles">
+      <input type="checkbox" checked={$englishTitles} onchange={event => preference.set(event.currentTarget.checked)} />
+      {plainText(word(labels.englishToggle, "Show English mission names"))}
+    </label>
+  {/if}
   {/if}
 </section>
 
@@ -173,6 +194,7 @@
   th { font-weight: 500; white-space: nowrap; }
   th button { display: flex; align-items: center; gap: 0.25rem; width: 100%; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; }
   th[aria-sort] { background: rgb(255 255 255 / 8%); }
+  .english-titles { display: flex; align-items: center; gap: 0.4rem; margin: 0.5rem 0.4rem; }
   .empty { padding: 1rem; text-align: center; }
   .expired { color: #ee897d; }
   .offered { color: #e1d175; }

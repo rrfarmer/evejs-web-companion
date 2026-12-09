@@ -1195,6 +1195,7 @@ export type FeedEvent =
   | {
       readonly type: "words/loaded";
       readonly available: boolean;
+      readonly language?: string | null;
       readonly templates: Readonly<Record<string, string | null>>;
     };
 

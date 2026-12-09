@@ -322,6 +322,7 @@ import { createWalletReads, divisionNamesOf } from "../bridge/walletReads.ts";
 import { canReceiveCorporationWealth, corporationWalletKey, corporationWalletTakeKeys, createCorporationWealth, hasAccessToCorporationWallet, type CorporationWealthChange } from "../bridge/corporationWealth.ts";
 import { ownerDoubleClickSetting } from "./ownerDoubleClickSetting.ts";
 import { memberQuerySetting } from "./memberQuerySetting.ts";
+import { journalEnglishTitlesSetting } from "./journalEnglishTitlesSetting.ts";
 import { memberQueryArguments, type MemberQueryCriterion, type MemberQueryContext, type CorporationAdministration } from "../bridge/corporationMemberQuery.ts";
 import { infoWindowSetting } from "./infoWindowSetting.ts";
 import { scrollSortSetting, type ScrollSortSetting } from "./scrollSortSetting.ts";
@@ -4195,6 +4196,7 @@ export interface AppFlow {
   readonly infoWindows: InfoWindows;
   readonly infoWindowReusePreference: ReadableSignal<boolean>;
   scrollSortPreference(scrollID: string): ScrollSortSetting;
+  journalEnglishTitlesPreference(accountID: number | null): ReturnType<typeof journalEnglishTitlesSetting>;
   scrollWidthsPreference(scrollID: string): ScrollWidthsSetting;
   setInfoWindowReusePreference(value: boolean): void;
   setOwnerDoubleClickPreference(value: 0 | 1): void;
@@ -40940,15 +40942,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // A key is a label, or "#" and a message's number, or a dialog's name and which of its two texts (or whether its
       // answer may be kept).
       const numbered = chunk.filter((key) => /^#\d+$/.test(key));
+      const english = chunk.filter((key) => /^#en:\d+$/.test(key));
       const named = chunk.filter((key) => dialogOfKey(key) !== null);
       let result: Awaited<ReturnType<typeof api.loadWords>>;
       try {
         result = await api.loadWords(
-          chunk.filter((key) => !numbered.includes(key) && !named.includes(key)),
+          chunk.filter((key) => !numbered.includes(key) && !english.includes(key) && !named.includes(key)),
           numbered.map((key) => Number(key.slice(1))),
           // A dialog's title and body are two keys and one dialog.
           [...new Set(named.map((key) => (dialogOfKey(key) as { name: string }).name))],
           callOptions,
+          english.map((key) => Number(key.slice(4))),
         );
       } catch {
         // Not remembered: a later ask tries again.
@@ -40961,11 +40965,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({
         type: "words/loaded",
         available: result.available,
+        language: result.language,
         templates: Object.fromEntries(chunk.map((key) => {
           const dialog = dialogOfKey(key);
           if (dialog !== null) {
             return [key, result.dialogs[dialog.name]?.[dialog.part] ?? null];
           }
+          if (english.includes(key)) return [key, result.englishMessages[key.slice(4)] ?? null];
           return [key, (key.startsWith("#") ? result.messages[key.slice(1)] : result.words[key]) ?? null];
         })),
       });
@@ -44255,6 +44261,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     get ownerDoubleClickPreference() { return ownerDoubleClickSetting(store.session.get().accountID, settingsStorage).value; },
     infoWindows,
     get infoWindowReusePreference() { return infoWindowSetting(store.session.get().accountID, settingsStorage).value; },
+    journalEnglishTitlesPreference: accountID => journalEnglishTitlesSetting(accountID, settingsStorage),
     scrollSortPreference: scrollID => scrollSortSetting(store.session.get().accountID, scrollID, settingsStorage),
     scrollWidthsPreference: scrollID => scrollWidthsSetting(store.session.get().accountID, scrollID, settingsStorage),
     setInfoWindowReusePreference: value => infoWindowSetting(store.session.get().accountID, settingsStorage).set(value),
