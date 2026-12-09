@@ -1329,6 +1329,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const trousers = slot === "bottomouter";
   const skirt = trousers && /^skirtmilf0[12]$/.test(style);
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
+  const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
@@ -1347,7 +1348,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const [, variation, palette] = fields;
   const layers = variation ? [`${folder}/${variation}`, folder] : [folder];
   const definitionsAt = layer => rf.list(layer + "/", /\.black$/i).filter(res => !res.slice(layer.length + 1).includes("/"));
-  const variantDefinitions = (fittedEyewear || footwear || trousers) && variation ? definitionsAt(layers[0]) : [];
+  const variantDefinitions = (fittedEyewear || footwear || trousers || hoodie) && variation ? definitionsAt(layers[0]) : [];
   const definitions = variantDefinitions.length ? variantDefinitions : definitionsAt(folder);
   const meshes = definitions.flatMap(res => readBlack(rf.read(res), res).meshes ?? []);
   const sources = new Set(meshes.map(mesh => mesh.geometryResPath?.toLowerCase())
@@ -1435,7 +1436,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   const diffuse = texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
-      /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i, ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
+      /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
+      ...(hoodie ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
   const zones = texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
     : [/\/colorize_body_z_512\.png$/i, /\/colorize_body_z_256\.dds$/i, /\/colorize_body_z\.png$/i]);
   const normal = texture([/_n_512\.png$/i, /_n\.png$/i]);
@@ -1499,7 +1501,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22 : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
+    outfitBuild: hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22 : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     zones: zones ? copyRes(rf, zones, outRoot) : null,

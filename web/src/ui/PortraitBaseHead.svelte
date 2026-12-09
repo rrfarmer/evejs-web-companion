@@ -44,10 +44,11 @@
     facialHairScale?: number;
     onOutfitMorphs?: (names: ReadonlySet<string>) => void;
   } = $props();
-  const visibleHairstyle = $derived(outfit && robeHood > 0 ? undefined : hairstyle);
   const hasEyewearHairFit = $derived(/\/(?:glasses_(?:pilot|slick)_01|goggles_01)\//.test(apparel?.["accessories/glasses"] ?? ""));
-  let outfitHairFit = $state.raw<{ source: string; weight: number } | null>(null);
-  const hairLift = $derived(outfitHairFit && outfitHairFit.source === outfit ? outfitHairFit.weight : 0);
+  let outfitHairFit = $state.raw<{ source: string; weight: number; occluded: boolean } | null>(null);
+  const currentHairFit = $derived(outfitHairFit?.source === outfit ? outfitHairFit : null);
+  const visibleHairstyle = $derived(outfit && (robeHood > 0 || currentHairFit?.occluded) ? undefined : hairstyle);
+  const hairLift = $derived(currentHairFit?.weight ?? 0);
   let canvas: HTMLCanvasElement;
   let renderer = $state.raw<THREE.WebGLRenderer | null>(null);
   let display = $state<"loading" | "ready" | "unavailable">("loading");
@@ -823,7 +824,10 @@
         occludedFit.set(name, (occludedFit.get(name) ?? 0) + Number(match[2] ?? 1));
       }
       const resolvedFit = [...fitWeights].map(([name, weight]) => ({ name, weight: Math.min(1, weight - (occludedFit.get(name) ?? 0)) }));
-      outfitHairFit = { source, weight: resolvedFit.find(morph => morph.name === "pushhairupshape")?.weight ?? 0 };
+      outfitHairFit = {
+        source, weight: resolvedFit.find(morph => morph.name === "pushhairupshape")?.weight ?? 0,
+        occluded: occludes.has("hair"),
+      };
       garmentFit = resolvedFit.filter(morph => morph.name !== "pushhairupshape" && morph.weight !== 0);
       for (const rule of [...worn.flatMap(layer => layer.occludes), ...tuckRules]) {
         const [path, rawWeight = "1"] = rule.toLowerCase().split("#");
