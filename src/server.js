@@ -16655,6 +16655,15 @@ app.post("/api/names", requireAuth, async (req, res, next) => {
     }
     const result = staticData.resolveNames({ items });
     const names = { ...result.names };
+    if (config.clientLanguage !== "en-us" && clientWords.available()) {
+      let templates;
+      for (const key of Object.keys(names)) {
+        const [kind, id] = key.split(":");
+        if (kind !== "localizedStation" && kind !== "localizedAgent") continue;
+        templates ??= clientWords.templates(Object.values(staticData.NPC_STATION_NAME_LABELS));
+        names[key] = staticData.getLocalizedNpcName(kind, Number(id), config.clientLanguage, templates);
+      }
+    }
 
     // Owner 1, the EVE System: the client names it itself in its table of owners, by its own word, whoever asks for
     // it, and asks no one (eveCfg.py LoadEveOwners, 583: OWNER_NAME_OVERRIDES, UI/Chat/ChatEngine/EveSystem). So

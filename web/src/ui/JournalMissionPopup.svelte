@@ -138,6 +138,7 @@
   let missionRouteWarning = $state<string | null>(null);
   const blocks = $derived(detail ? objectivePane(detail.objectives, {
     templates: $words.templates, rich: true, nameOf, locationID: place.locationID,
+    localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
     messageText: id => speak(id) || null, say,
     securityOf: id => $names.systemSecurity[id] ?? null,
     ownSecurityStatus: () => $station.ownSecurityStatus,

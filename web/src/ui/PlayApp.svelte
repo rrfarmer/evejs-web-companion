@@ -416,10 +416,19 @@
     }];
     activeWinKey = id;
     flow.requestWords([JOURNAL_CAPTION]);
-    flow.requestNames([{ kind: "agent", id: agentID }]);
+    flow.requestNames([{ kind: "agent", id: agentID }, { kind: "localizedAgent", id: agentID }]);
   });
+  function journalAgentName(agentID: number): string {
+    const names = $journalNames?.resolved ?? {};
+    const localized = names["localizedAgent:" + agentID];
+    return localized ? localized + "*" : resolvedName(names, "agent", agentID, "Agent");
+  }
+  function journalAgentHint(agentID: number): string | null {
+    const names = $journalNames?.resolved ?? {};
+    return names["localizedAgent:" + agentID] ? names["agent:" + agentID] ?? null : null;
+  }
   function journalCaption(agentID: number): string {
-    const name = resolvedName($journalNames?.resolved ?? {}, "agent", agentID, "Agent");
+    const name = journalAgentName(agentID);
     const template = $journalWords?.templates[JOURNAL_CAPTION];
     return template ? plainText(formatTemplate(template, { agentID }, { nameOf: () => name })) : `Mission Journal with ${name}`;
   }
@@ -439,12 +448,12 @@
     journalConversations = [...journalConversations, { ...size, id, agentID, w: Math.min(desktop.w, Math.max(835, size.w)),
       h: Math.min(desktop.h, Math.max(545, size.h)), z: topZ() + 1, minimized: false, serial: 0 }];
     activeWinKey = id;
-    flow.requestNames([{ kind: "agent", id: agentID }]);
+    flow.requestNames([{ kind: "agent", id: agentID }, { kind: "localizedAgent", id: agentID }]);
     flow.requestAgentRecord(agentID);
     flow.requestWords([CONVERSATION_CAPTION, CONVERSATION_AGENT_NAME]);
   });
   function conversationCaption(agentID: number): string {
-    const name = resolvedName($journalNames?.resolved ?? {}, "agent", agentID, "Agent");
+    const name = journalAgentName(agentID);
     const templates = $journalWords?.templates;
     const level = $journalAgents?.agentRecords[agentID]?.level;
     const agentNameAndLevel = level == null ? name : formatTemplate(templates?.[CONVERSATION_AGENT_NAME] ??
@@ -5824,7 +5833,7 @@
       </DesktopWindow>
     {/if}
     {#each journalPopups as popup (popup.id)}
-      <DesktopWindow win={popup} title={journalCaption(popup.agentID)} focused={activeWinKey === popup.id}
+      <DesktopWindow win={popup} title={journalCaption(popup.agentID)} titleHint={journalAgentHint(popup.agentID)} focused={activeWinKey === popup.id}
         onFocus={() => focusJournal(popup)} onClose={() => closeJournal(popup)}
         onToggleMinimize={() => toggleJournalMinimize(popup)}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
@@ -5838,7 +5847,7 @@
         {@const layout = $journalAgents?.conversationLayouts[popup.agentID]}
         {@const singlePane = layout !== undefined && agentConversationIsSinglePane(layout)}
         {@const frame = singlePane ? { ...popup, w: Math.min(417, flightDesktopSize().w) } : popup}
-        <DesktopWindow win={frame} title={conversationCaption(popup.agentID)} focused={activeWinKey === popup.id}
+        <DesktopWindow win={frame} title={conversationCaption(popup.agentID)} titleHint={journalAgentHint(popup.agentID)} focused={activeWinKey === popup.id}
           icon={clientTexture("res:/UI/Texture/WindowIcons/agent.png")}
           onFocus={() => focusJournal(popup)} onClose={() => closeJournalConversation(popup)}
           onToggleMinimize={() => toggleJournalMinimize(popup)}

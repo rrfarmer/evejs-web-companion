@@ -50,6 +50,8 @@ export type NameKind =
   | "character"
   | "agent"
   | "station"
+  | "localizedStation"
+  | "localizedAgent"
   | "structure"
   | "system"
   | "region"

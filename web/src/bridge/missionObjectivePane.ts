@@ -143,6 +143,7 @@ export interface PaneContext {
   /** Keep formatted mission labels and add links for the Journal article. */
   readonly rich?: boolean;
   readonly nameOf: (kind: NameKind, id: number) => string;
+  readonly localizedStation?: (id: number) => string | null;
   /** session.locationid: the station the pilot is docked in, or the solar system it is flying in. */
   readonly locationID: number | null;
   /** A mission's name from its message's number, as the client's GetByMessageID gives it; null when it cannot be had. */
@@ -170,7 +171,11 @@ const REDUCED_PAYOUTS_ICON = "res:/ui/Texture/classes/Menu/Icons/info_glyph.png"
 export function paneNameRefs(objectives: MissionObjectives): Array<{ kind: NameKind; id: number }> {
   const refs: Array<{ kind: NameKind; id: number }> = [];
   const place = (location: MissionLocation | null): void => {
-    if (location?.locationID) refs.push({ kind: placeKind(location.locationID), id: location.locationID });
+    if (location?.locationID) {
+      const kind = placeKind(location.locationID);
+      refs.push({ kind, id: location.locationID });
+      if (kind === "station") refs.push({ kind: "localizedStation", id: location.locationID });
+    }
     if (location?.shipTypeID) refs.push({ kind: "type", id: location.shipTypeID });
   };
   const owner = (id: number | null): void => {
@@ -252,7 +257,10 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
   const placeText = (location: MissionLocation | null): string | null => {
     if (location === null || location.locationID === null) return null;
     const ship = location.shipTypeID === null ? null : words(PANE_LABELS.itemLocation, { typeID: location.shipTypeID, locationID: location.locationID });
-    const name = ship ?? context.nameOf(placeKind(location.locationID), location.locationID);
+    const kind = placeKind(location.locationID);
+    const plainName = context.nameOf(kind, location.locationID);
+    const localName = ship === null && kind === "station" ? context.localizedStation?.(location.locationID) : null;
+    const name = ship ?? (localName ? localName + "*" : plainName);
     if (!context.rich) return wrapLocation(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus);
     const typeID = location.typeID;
     const link = typeID === null || !name ? null : { typeID, itemID: location.locationID };
@@ -263,7 +271,11 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
       ? `//${[...bookmark.coordinates, agents, 0, location.locationType].join("//")}` : "";
     return (runs ?? [{ text: name, link: link ?? undefined }]).map(run => {
       const text = labelEscaped(run.text);
-      if (run.link) return `<url=showinfo:${run.link.typeID}//${run.link.itemID}${suffix}>${text}</url>`;
+      if (run.link) {
+        const hint = labelEscaped(plainName.replaceAll('"', "'"));
+        const linked = localName && hint ? `<localized hint="${hint}">${text}</localized>` : text;
+        return `<url=showinfo:${run.link.typeID}//${run.link.itemID}${suffix}>${linked}</url>`;
+      }
       const rgb = run.color?.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1);
       const hex = rgb?.map(byte => Number(byte).toString(16).padStart(2, "0")).join("") ?? run.color?.slice(1);
       if (hex) return `<color=0xff${hex}>${text}</color>`;

@@ -47,6 +47,7 @@
   const nameOf = (kind: NameKind, id: number) => resolvedName($names.resolved, kind === "owner" ? "agent" : kind, id, "");
   const word = (path: string, fallback: string) => $words.templates[path] ?? fallback;
   const agentName = (agentID: number) => nameOf("agent", agentID) || "Agent";
+  const localizedAgent = (agentID: number) => $names.resolved["localizedAgent:" + agentID] ?? null;
   const preference = $derived(flow.journalEnglishTitlesPreference($session.accountID));
   const englishTitles = $derived(preference.value);
   const canShowEnglish = $derived($words.available === true && $words.language !== null && $words.language !== "en-us");
@@ -76,8 +77,10 @@
   function agentText(id: number | null): string {
     if (id === null) return "";
     const level = $agents.agentRecords[id]?.level;
-    return level == null ? agentName(id) : plainText(formatTemplate(word(labels.agent, `${agentName(id)} (Level ${level})`),
-      { ownerID: id, level }, { nameOf }));
+    const localName = localizedAgent(id);
+    const name = localName ? localName + "*" : agentName(id);
+    return level == null ? name : plainText(formatTemplate(word(labels.agent, `${name} (Level ${level})`),
+      { ownerID: id, level }, { nameOf: () => name }));
   }
 
   function run(action: () => Promise<void>): void {
@@ -120,7 +123,9 @@
       flow.requestWords(missions.filter(mission => mission.missionTitleID !== null && mission.missionTitleID > 0 && !mission.missionTitle)
         .map(englishKey));
     }
-    flow.requestNames(missions.flatMap(mission => mission.agentID === null ? [] : [{ kind: "agent" as const, id: mission.agentID }]));
+    flow.requestNames(missions.flatMap(mission => mission.agentID === null ? [] : [
+      { kind: "agent" as const, id: mission.agentID }, { kind: "localizedAgent" as const, id: mission.agentID },
+    ]));
     for (const mission of missions) if (mission.agentID !== null) flow.requestAgentRecord(mission.agentID);
   });
   onMount(() => {
@@ -161,7 +166,7 @@
           <td class:expired={row.expired || mission.missionState === 3}
             class:offered={!row.expired && (mission.missionState === 0 || mission.missionState === 1)}
             class:accepted={!row.expired && mission.missionState === 2}>{cells[0]}</td>
-          <td>{cells[1]}</td>
+          <td title={mission.agentID !== null && localizedAgent(mission.agentID) ? nameOf("agent", mission.agentID) : undefined}>{cells[1]}</td>
           <td>
             {#if mission.agentID !== null}
               {@const id = mission.agentID}

@@ -429,6 +429,7 @@
       templates: $words.templates,
       rich: true,
       nameOf: nameWithAgents,
+      localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
       // session.locationid: the station (or structure) the pilot is in, or the solar system it is flying in.
       locationID: place.locationID,
       // The mission's name is its message with nothing filled in, as the pane's own GetByMessageID has it.

@@ -1058,6 +1058,51 @@ function getSystemStations(solarSystemID) {
   return stations.sort((left, right) => left.stationID - right.stationID);
 }
 
+// The raw station formatters take names already resolved to the active language.
+const NPC_STATION_NAME_LABELS = Object.freeze({
+  moon: "UI/Locations/LocationMoonFormatter",
+  planet: "UI/Locations/LocationPlanetFormatter",
+  station: "UI/Locations/LocationNPCStationFormatter_Raw",
+  stationWithoutOperation: "UI/Locations/LocationNPCStationFormatter_NoOpName_Raw",
+});
+
+function fillNpcStationName(template, args) {
+  if (typeof template !== "string") return null;
+  const text = template.replace(/\{(?:\[location\])?(\w+)(?:\.rawName)?\}/g, (tag, key) => args[key] ?? tag);
+  return /[{}]/.test(text) ? null : text.trim() || null;
+}
+
+function getLocalizedNpcName(kind, id, locale, templates) {
+  const language = locale.split("-")[0];
+  const word = (record) => {
+    const value = record?.[language] ?? record?.en;
+    return typeof value === "string" && value !== "" ? value : null;
+  };
+  if (kind === "localizedAgent") {
+    return getAgentName(id) ? word(buildJsonlIndex("npcCharacters.jsonl").get(id)?.name) : null;
+  }
+
+  const station = buildJsonlIndex("npcStations.jsonl").get(id);
+  if (!station) return null;
+  const systemName = word(buildJsonlIndex("mapSolarSystems.jsonl").get(station.solarSystemID)?.name);
+  const corporationName = word(buildJsonlIndex("npcCorporations.jsonl").get(station.ownerID)?.name);
+  if (!systemName || !corporationName) return null;
+
+  const labels = NPC_STATION_NAME_LABELS;
+  const orbitName = station.celestialIndex == null ? systemName : fillNpcStationName(
+    templates[station.orbitIndex == null ? labels.planet : labels.moon],
+    { solarSystemID: systemName, romanCelestialIndex: toRomanNumeral(station.celestialIndex), orbitIndex: station.orbitIndex },
+  );
+  if (!orbitName) return null;
+  const operationName = station.useOperationName
+    ? word(buildJsonlIndex("stationOperations.jsonl").get(station.operationID)?.operationName)
+    : "";
+  if (operationName === null) return null;
+  return fillNpcStationName(templates[station.useOperationName ? labels.station : labels.stationWithoutOperation], {
+    orbitName, npcOrganizationName: corporationName, operationName,
+  });
+}
+
 function getStationName(stationID) {
   const entry = getStation(stationID);
   return entry ? String(entry.stationName || `Station ${stationID}`) : `Station ${stationID}`;
@@ -2727,6 +2772,8 @@ return {
   getSystemPlanets,
   getColonySystems,
   getSystemStations,
+  getLocalizedNpcName,
+  NPC_STATION_NAME_LABELS,
   getStationName,
   getStationShortName,
   getLocalTypeIconUrl,
