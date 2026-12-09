@@ -44,15 +44,16 @@
   const skinDetailKinds = ["aging", "freckles", "scarring"] as const;
   type SkinDetailKind = typeof skinDetailKinds[number];
   const skinDetailDraft = $state({ aging: 0, freckles: 0, scarring: 0 });
-  const makeupKinds = ["eyeshadow", "blush", "eyeliner", "lipstick"] as const;
+  const makeupKinds = ["eyeshadow", "blush", "eyeliner", "lipstick", "headTattoo"] as const;
   type MakeupKind = typeof makeupKinds[number];
   const noMakeup = () => ({ styleID: 0, colorID: 0, secondaryID: 0, weight: 0, gloss: 0 });
-  const makeupDraft = $state({ eyeshadow: noMakeup(), blush: noMakeup(), eyeliner: noMakeup(), lipstick: noMakeup() });
+  const makeupDraft = $state({ eyeshadow: noMakeup(), blush: noMakeup(), eyeliner: noMakeup(), lipstick: noMakeup(), headTattoo: noMakeup() });
   const makeupLabels = {
     eyeshadow: { female: "Eye Shadow", male: "Eye Details", label: "Eye shadow" },
     blush: { female: "Blush", male: "Cheek Color", label: "Cheek" },
     eyeliner: { female: "Eyeliner", male: "Lash Thickness", label: "Eyeliner" },
     lipstick: { female: "Lipstick", male: "Lip Tone", label: "Lip" },
+    headTattoo: { female: "Head tattoo", male: "Head tattoo", label: "Tattoo" },
   };
   let faceRegionID = $state(0);
   let faceEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
@@ -250,11 +251,12 @@
     const style = saved?.styles.find(choice => choice.id === styleID);
     const palette = style?.palettes.find(choice => choice.id === colorID);
     const secondary = style?.secondaryPalettes.find(choice => choice.id === secondaryID);
-    const canEdit = Boolean(palette && (!secondaryID || secondary));
+    const canEdit = Boolean(palette && (!secondaryID || secondary) && (kind !== "headTattoo" || palette.tattooPalette));
     const hasGloss = kind === "lipstick";
     const layer: PortraitMakeup | null = styleID === 0 || weight === 0 ? null : canEdit && palette
       ? { asset: secondary ? palette.asset.replace(/\.json$/, `~${secondary.key}.json`) : palette.asset,
-        weight, gloss: hasGloss ? gloss : null } : options?.[`${kind}Layer`] ?? null;
+        weight, gloss: hasGloss || kind === "headTattoo" ? gloss : null, tattooPalette: palette.tattooPalette }
+      : options?.[`${kind}Layer`] ?? null;
     const changed = Boolean(saved && (styleID === 0 || canEdit) && (styleID !== saved.styleID || colorID !== saved.colorID ||
       secondaryID !== (saved.secondaryID ?? 0) || weight !== saved.weight || gloss !== saved.gloss));
     const labels = makeupLabels[kind];
@@ -279,7 +281,6 @@
     return { slot, saved, id, asset, changed, label: augmentationLabels[slot] };
   }));
   const makeup = $derived([
-    ...(options?.headTattooLayer ? [options.headTattooLayer] : []),
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
     ...augmentations.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),
@@ -288,10 +289,12 @@
     const current = makeupDraft[kind];
     const style = options?.[kind]?.styles.find(style => style.id === styleID);
     const palettes = style?.palettes, secondary = style?.secondaryPalettes;
+    const defaultPalette = kind === "headTattoo" ? palettes?.find(palette => palette.tattooPalette === "default_a") : palettes?.[0];
     makeupDraft[kind] = styleID === 0 ? noMakeup() : {
-      styleID, colorID: palettes?.some(color => color.id === current.colorID) ? current.colorID : palettes?.[0]?.id ?? 0,
+      styleID, colorID: palettes?.some(color => color.id === current.colorID) ? current.colorID : defaultPalette?.id ?? 0,
       secondaryID: secondary?.some(color => color.id === current.secondaryID) ? current.secondaryID : secondary?.[0]?.id ?? 0,
-      weight: current.styleID ? current.weight : 0.5, gloss: current.styleID ? current.gloss : kind === "lipstick" ? 0.5 : 0,
+      weight: current.styleID ? current.weight : kind === "headTattoo" ? 1 : 0.5,
+      gloss: current.styleID ? current.gloss : kind === "lipstick" ? 0.5 : 0,
     };
     saveStatus = "";
   }

@@ -41,11 +41,50 @@ const eyeshadowSecondary = shadowPalettes(["black", "pink", ...eyeshadowOrder.sl
 const palettesByCategory = { lipstick, blush, eyeliner, eyeshadow };
 const portraitMakeupKinds = Object.keys(palettesByCategory);
 const portraitMakeupPresetKinds = ["aging", "freckles", "scarring", "eyebrows"];
+const headTattooColors = { white_a: "White", green_a: "Green", red_a: "Red", default_a: "Black", blue_a: "Blue" };
+const headTattooType = /^tattoo\/head\/((?:tattooface|tattooelab)[a-z0-9_]+)\/types\/\1\.type$/;
 
 function isPortraitMakeupResource(path) {
+  const tattoo = /^res:\/graphics\/character\/(?:female|male)\/paperdoll\/(tattoo\/head\/.+)$/.exec(path);
+  if (tattoo) return headTattooType.test(tattoo[1]) || /^tattoo\/head\/colors\/(?:white|green|red|default|blue)_a\.color$/.test(tattoo[1]);
   return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path) ||
     /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(aging|freckles|scarring|eyebrows)\/(\2_0[1-5])\/types\/\3\.type$/.test(path) ||
     /^res:\/graphics\/character\/female\/paperdoll\/makeup\/eyeshadow\/(?:colors\/[a-z0-9_]+\.color|eyeshadow_(?:0[1-9]|10)\/metadata\.yaml)$/.test(path);
+}
+
+function portraitHeadTattooCatalog(model, race, resources, locations, colorLocations, colorNames, fileFor, ownedTypeIDs, nameForType) {
+  const category = "tattoo/head";
+  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === category)?.[0]);
+  const colorSlots = makeupColorSlots(colorLocations, category);
+  const ids = new Map(Object.entries(colorNames ?? {}).map(([id, row]) => [row.colorName?.toLowerCase(), Number(id)]));
+  const defaultColorID = ids.get("default_a") ?? 0;
+  const root = `res:/graphics/character/${model}/paperdoll/${category}`;
+  const indexed = resource => {
+    const file = fileFor(resource);
+    return Boolean(file && fs.existsSync(file));
+  };
+  const palettes = model ? Object.entries(headTattooColors).filter(([key]) => ids.has(key) && indexed(`${root}/colors/${key}.color`)) : [];
+  const hasGloss = Boolean(colorLocations?.[colorSlots[0]]?.hasGloss);
+  const styles = [];
+  if (!palettes.length || !colorSlots.length || !Number.isSafeInteger(location)) {
+    return { location, colorSlots, hasGloss, defaultColorID, defaultGloss: 0, styles };
+  }
+  const gender = model === "female" ? 0 : 1;
+  const factions = { a: "Amarr", c: "Caldari", g: "Gallente", m: "Minmatar" };
+  const choices = Object.entries(resources ?? {}).flatMap(([id, row]) => {
+    if (row.resGender !== gender || row.empireRestrictions?.includes(race) ||
+        (row.typeID != null && !ownedTypeIDs?.has(row.typeID))) return [];
+    const path = row.resPath?.toLowerCase();
+    const name = headTattooType.exec(path)?.[1];
+    if (!name || !indexed(`${root}/${name}/types/${name}.type`)) return [];
+    const stock = /^tattoo(face|elab)([acgm])(\d+)(r)?$/.exec(name);
+    const label = stock ? `${factions[stock[2]]}${stock[1] === "elab" ? " elaborate" : ""} ${Number(stock[3])}${stock[4] ? " (mirrored)" : ""}` : `Tattoo ${id}`;
+    return [{ id: Number(id), style: name, name: nameForType(row.typeID) ?? label, owned: row.typeID != null,
+      palettes: palettes.map(([key, title]) => ({ id: ids.get(key), name: title, tattooPalette: key,
+        asset: `/client-assets/portrait-head/${model}/tattoo/head/${name}.json` })) }];
+  });
+  choices.sort((a, b) => Number(b.owned) - Number(a.owned) || a.style.localeCompare(b.style, "en"));
+  return { location, colorSlots, hasGloss, defaultColorID, defaultGloss: 0, styles: choices };
 }
 
 function portraitMakeupStyles(kind, model, race, resources, fileFor) {
@@ -116,7 +155,7 @@ function portraitMakeupCatalog(kind, model, race, resources, locations, colorLoc
   return { location, colorSlots, hasGloss, styles, blackAlias };
 }
 
-function makeupSelection(appearance, { location, colorSlots, hasGloss, blackAlias }) {
+function makeupSelection(appearance, { location, colorSlots, hasGloss, blackAlias, defaultColorID = 0, defaultGloss = 0.5 }) {
   const styleID = portraitModifierID(appearance, location);
   const fields = readColors(appearance)?.rows.map(colorRowValues).find(row => colorSlots.includes(row?.[1]));
   const unit = (field, fallback) => {
@@ -124,11 +163,11 @@ function makeupSelection(appearance, { location, colorSlots, hasGloss, blackAlia
     return Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback;
   };
   const canonical = fields && fields[1] === colorSlots[0];
-  const colorID = fields?.[2] ?? 0;
+  const colorID = fields?.[2] || (styleID ? defaultColorID : 0);
   return { styleID, colorID: blackAlias?.from === colorID ? blackAlias.to : colorID,
     secondaryID: fields?.[3] ?? 0,
     weight: canonical ? unit(fields[4], 1) : styleID ? 1 : 0,
-    gloss: hasGloss && styleID ? (canonical ? unit(fields[5], 0.5) : 0.5) : 0 };
+    gloss: hasGloss && styleID ? (canonical ? unit(fields[5], defaultGloss) : defaultGloss) : 0 };
 }
 
 function validMakeupSelection(selection, { location, colorSlots, hasGloss, styles }) {
@@ -151,6 +190,6 @@ function makeupSaved(appearance, catalog, selection) {
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
-module.exports = { portraitMakeupKinds, portraitMakeupPresetKinds, isPortraitMakeupResource, portraitMakeupCatalog,
+module.exports = { portraitMakeupKinds, portraitMakeupPresetKinds, isPortraitMakeupResource, portraitMakeupCatalog, portraitHeadTattooCatalog,
   portraitMakeupPresetCatalog, makeupSelection, validMakeupSelection,
   appearanceWithMakeup, makeupSaved };

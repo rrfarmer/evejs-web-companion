@@ -6289,7 +6289,7 @@ export interface PortraitEyes extends PortraitEyeSelection {
 interface PortraitColorStyle {
   readonly id: number;
   readonly name: string;
-  readonly palettes: readonly { id: number; name: string; asset: string }[];
+  readonly palettes: readonly { id: number; name: string; asset: string; tattooPalette?: string }[];
 }
 
 export interface PortraitMakeupSelection {
@@ -6304,7 +6304,7 @@ export interface PortraitMakeupOptions extends PortraitMakeupSelection {
   readonly styles: readonly (PortraitColorStyle & { secondaryPalettes: readonly { id: number; name: string; key: string }[] })[];
 }
 
-export type PortraitMakeupKind = "lipstick" | "blush" | "eyeliner" | "eyeshadow";
+export type PortraitMakeupKind = "lipstick" | "blush" | "eyeliner" | "eyeshadow" | "headTattoo";
 
 export type PortraitSkinDetailKind = "aging" | "freckles" | "scarring";
 type PortraitMakeupPresetKind = PortraitSkinDetailKind | "eyebrows";
@@ -6353,8 +6353,10 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
       const palette = asObject(value);
       const asset = parseAsset(palette?.asset);
       const id = asNumberOrNull(palette?.id);
+      const tattooPalette = palette?.tattooPalette;
       return asset && id !== null && Number.isSafeInteger(id) && typeof palette?.name === "string"
-        ? [{ id, name: palette.name, asset }] : [];
+        ? [{ id, name: palette.name, asset,
+          ...(typeof tattooPalette === "string" && /^(?:default|blue|green|red|white)_a$/.test(tattooPalette) ? { tattooPalette } : {}) }] : [];
     });
     const secondaryPalettes = (Array.isArray(style.secondaryPalettes) ? style.secondaryPalettes : []).flatMap((value: JsonValue) => {
       const secondary = asObject(value);
@@ -6368,6 +6370,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
   const makeup = (kind: PortraitMakeupKind): PortraitMakeupOptions => {
     const selection = asObject(data[kind]);
     const assetForKind = (asset: JsonValue | undefined) => {
+      if (kind === "headTattoo") return typeof asset === "string" && portraitHeadTattooPath.test(asset) ? asset : null;
       const match = typeof asset === "string"
         ? /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/\2_(?:0[1-9]|10)\/[a-z0-9_]+\.json$/.exec(asset) : null;
       return match?.[2] === kind ? match[0] : null;
@@ -6385,6 +6388,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
     eyes: { styleID: asNumberOrNull(eyes?.styleID) ?? 0, colorID: asNumberOrNull(eyes?.colorID) ?? 0,
       styles: styles(eyes?.styles, portraitIrisAsset) },
     lipstick: makeup("lipstick"), blush: makeup("blush"), eyeliner: makeup("eyeliner"), eyeshadow: makeup("eyeshadow"),
+    headTattoo: makeup("headTattoo"),
     aging: makeupPreset("aging"), freckles: makeupPreset("freckles"), scarring: makeupPreset("scarring"), eyebrows: makeupPreset("eyebrows") };
 }
 
@@ -6462,6 +6466,7 @@ export async function savePortrait(draft: DockedAugmentationEdits & { background
     complexion?: { id: number; gender: PortraitHead } | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;
     lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
+    headTattoo?: PortraitMakeupSelection | null;
     eyeshadow?: PortraitMakeupSelection | null; agingID?: number | null; frecklesID?: number | null; scarringID?: number | null;
     eyebrowsID?: number | null;
     apparelIDs?: Partial<Record<DockedApparelSlot, number>>;
