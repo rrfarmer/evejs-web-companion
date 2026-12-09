@@ -1423,6 +1423,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const pirateJacket = slot === "outer" && /^jacketprt[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
+  const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
@@ -1467,7 +1468,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const authoredColors = palettePath ? readYaml(palettePath)?.colors : null;
   const colors = Array.isArray(authoredColors) && authoredColors.length >= 3 &&
     authoredColors.slice(0, 3).every(color => Array.isArray(color) && color.length === 4 && color.every(Number.isFinite))
-    ? authoredColors.slice(0, 3) : quafeShirt && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
+    ? authoredColors.slice(0, 3) : (quafeShirt || engineerShirt) && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
   const metadataAt = (base, variant) => paperDollMetadataPath(rf, base, variant);
   const metadataPath = sharedFit ? metadataAt(folder, variation)
     : fittedEyewear ? layers.map(layer => `${layer}/metadata.yaml`).find(resource => rf.has(resource)) : `${folder}/metadata.yaml`;
@@ -1554,6 +1555,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     }
   }
   const bakedDiffuse = printedShirt || ((factionJacket || militaryJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
+  const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
+    : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i]) : null;
   const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
@@ -1622,11 +1625,13 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: pirateJacket ? 35 : businessJacket ? 34 : militaryCoat ? 32 : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
+    outfitBuild: pirateJacket ? 37 : engineerShirt ? 36 : businessJacket ? 34 : militaryCoat ? 32
+      : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
+    ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(surface ? { surface } : {}),
@@ -1651,7 +1656,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ...(bodyParts.length ? { bodyParts, bodyPartWeights } : {}),
     ...(hoods.length ? { hoods } : {}),
     ...(skinBase ? { skinBase } : {}),
-    ...(skinBase || spacesuit ? { diffuseRect: rect(diffuse), zonesRect: rect(zones), normalRect: rect(normal) } : {}),
+    ...(skinBase || spacesuit || diffuseOverlay ? { diffuseRect: rect(diffuse), zonesRect: rect(zones), normalRect: rect(normal) } : {}),
   }));
 }
 

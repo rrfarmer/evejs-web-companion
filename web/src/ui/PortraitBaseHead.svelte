@@ -537,6 +537,7 @@
     type WaistTuck = TuckRules & { model?: string; mask?: CroppedMapAsset };
     type Garment = {
       model: string; diffuse: string | null; zones: string | null; normal: string | null;
+      diffuseOverlay?: CroppedMapAsset;
       colors: [number, number, number, number][]; occludes: string[]; skinMeshes: string[];
       skinBase?: string; bodyParts?: string[]; bodyPartWeights?: Record<string, number>; hoods?: string[];
       trouserFit?: readonly PortraitMorph[]; outfitFit?: readonly PortraitMorph[];
@@ -643,8 +644,10 @@
       const zones = data.colors.length === 3 ? await texture(data.zones, false) : null;
       const normal = await texture(data.normal, false);
       const skinBase = data.skinBase ? await texture(data.skinBase, true) : null;
+      const diffuseOverlay = diffuse && data.diffuseOverlay
+        ? await loadCroppedTexture(data.diffuseOverlay, maps, () => retired, true) : null;
       if (retired) return null;
-      const cropped = Boolean(diffuse && (skinBase || data.diffuseRect));
+      const cropped = Boolean(diffuse && (skinBase || data.diffuseRect || diffuseOverlay));
       const plugs = diffuse && skinBase ? plugColor : null;
       const complexionFinish = diffuse && skinBase ? bodyComplexion : null;
       const plugsFinish = plugs ? plugFinish : null;
@@ -661,6 +664,10 @@
           shader.uniforms.shirtDiffuseRect = { value: rect(data.diffuseRect) };
           shader.uniforms.shirtZonesRect = { value: rect(data.zonesRect) };
           shader.uniforms.shirtNormalRect = { value: rect(data.normalRect) };
+          if (diffuseOverlay) {
+            shader.uniforms.outfitDiffuseOverlay = { value: diffuseOverlay.texture };
+            shader.uniforms.outfitDiffuseOverlayRect = { value: diffuseOverlay.rect };
+          }
           if (zones) {
             shader.uniforms.outfitZones = { value: zones };
             shader.uniforms.outfitColors = { value: data.colors.map(([r, g, b]) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)) };
@@ -671,6 +678,7 @@
             uniform vec4 shirtDiffuseRect;
             uniform vec4 shirtZonesRect;
             uniform vec4 shirtNormalRect;
+            ${diffuseOverlay ? "uniform sampler2D outfitDiffuseOverlay; uniform vec4 outfitDiffuseOverlayRect;" : ""}
             ${zones ? "uniform sampler2D outfitZones; uniform vec3 outfitColors[3];" : ""}
             vec2 shirtUV(vec2 uv, vec4 bounds) { return (uv - bounds.xy) / bounds.zw; }
             float shirtClip(vec2 uv) { return step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0); }
@@ -684,6 +692,14 @@
               float coverage = dot(zones, vec3(1.0));
               vec3 tint = zones.r * outfitColors[0] + zones.g * outfitColors[1] + zones.b * outfitColors[2];
               shirtFabric.rgb *= mix(${skinBase ? "outfitColors[0]" : "vec3(1.0)"}, tint / max(coverage, 0.001), clamp(coverage, 0.0, 1.0));
+            ` : ""}
+            ${diffuseOverlay ? `
+              vec2 overlayUV = shirtUV(vMapUv, outfitDiffuseOverlayRect);
+              vec4 overlay = texture2D(outfitDiffuseOverlay, overlayUV);
+              float overlayAlpha = overlay.a * shirtClip(overlayUV);
+              float fabricAlpha = shirtAlpha * (1.0 - overlayAlpha);
+              shirtAlpha = fabricAlpha + overlayAlpha;
+              if (shirtAlpha > 0.0) shirtFabric.rgb = (shirtFabric.rgb * fabricAlpha + overlay.rgb * overlayAlpha) / shirtAlpha;
             ` : ""}
             diffuseColor.rgb *= ${skinBase ? "mix(texture2D(shirtSkin, vMapUv).rgb, shirtFabric.rgb, shirtAlpha)" : "shirtFabric.rgb"};
           `);
@@ -724,7 +740,7 @@
             ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
