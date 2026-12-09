@@ -37,6 +37,7 @@
   import type { ContactScope } from "../bridge/contacts.ts";
   import type { ContactAction } from "./contactAction.ts";
   import ContactActionDialog from "./ContactActionDialog.svelte";
+  import { agentMissionTrackable, isAgentMissionTracked, toggleTrackedAgentMission, trackedJobsChanged } from "./jobTracking.ts";
 
   let { store, flow, onBack, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; onBack?: () => void;
@@ -347,6 +348,18 @@
   // nothing else: anything else the agents' store is told would start its wait again, and it would never strike.
   let pageClock = $state(Date.now());
   const pageOpen = $derived($agents.missionPage !== null);
+  const characterID = $derived($station.online?.characterID ?? null);
+  const trackableMission = $derived.by(() => {
+    const { journal, missionPage: held } = $agents;
+    if (!onBack || !journal || !held || characterID === null) return undefined;
+    return [...journal.active, ...journal.offered].find(mission =>
+      mission.agentID === held.agentID && mission.missionID === held.contentID &&
+      mission.missionState === held.missionState && agentMissionTrackable(mission, pageClock));
+  });
+  const missionTracked = $derived.by(() => {
+    void $trackedJobsChanged;
+    return trackableMission !== undefined && isAgentMissionTracked(characterID, trackableMission);
+  });
   $effect(() => {
     if (!pageOpen) {
       return;
@@ -392,6 +405,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
+      "UI/Common/Track", "UI/Common/Untrack",
       ...mapLocationMenuWords,
       ...Object.values(stationMenuLabels).map(([path]) => path),
       ...Object.values(ownerMenuLabels).map(([path]) => path),
@@ -551,6 +565,16 @@
       {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
     </h2>
     <p class="controls">
+      {#if trackableMission}
+        {@const mission = trackableMission}
+        <button type="button" class="mission-page-track" class:tracked={missionTracked} aria-pressed={missionTracked}
+          onclick={() => toggleTrackedAgentMission(characterID, mission)}>
+          <img alt="" src={clientTexture(missionTracked
+            ? "res:/UI/Texture/eveicon/control_icons/camera_untrack_16px.png"
+            : "res:/UI/Texture/eveicon/system_icons/visibility_16px.png")} />
+          {plainText($words.templates[missionTracked ? "UI/Common/Untrack" : "UI/Common/Track"] ?? "") || (missionTracked ? "Untrack" : "Track")}
+        </button>
+      {/if}
       <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
         {page.talk ?? "Start conversation"}
       </button>
@@ -625,6 +649,9 @@
 {/if}
 
 <style>
+  .mission-page-track { display: inline-flex; align-items: center; gap: 4px; }
+  .mission-page-track:not(.tracked):not(:hover) { background: transparent; }
+  .mission-page-track img { width: 16px; height: 16px; }
   .mission-briefing-viewport { margin-block: 1em; }
   .mission-briefing-viewport.collapsible { overflow: clip; margin-bottom: 0; }
   .mission-page-briefing { margin: 0; white-space: pre-line; }

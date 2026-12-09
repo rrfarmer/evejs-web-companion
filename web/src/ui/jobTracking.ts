@@ -17,11 +17,11 @@ const changes = createSignal(0);
 export const trackedJobsChanged: ReadableSignal<number> = readonlySignal(changes);
 
 /** Accepted missions start out tracked, and each live offer can be tracked explicitly. */
-export function agentMissionTrackable(mission: JournalMission): boolean {
+export function agentMissionTrackable(mission: JournalMission, now = Date.now()): boolean {
   if (mission.agentID === null || (mission.missionState !== AGENT_MISSION_STATE.OFFERED &&
     mission.missionState !== AGENT_MISSION_STATE.ACCEPTED)) return false;
   const expiry = mission.expirationTime;
-  return !expiry || expiry === "0" || (/^\d+$/.test(expiry) && BigInt(expiry) >= filetimeOf(Date.now()));
+  return !expiry || expiry === "0" || (/^\d+$/.test(expiry) && BigInt(expiry) >= filetimeOf(now));
 }
 
 type MissionTrackingOverrides = Record<number, { readonly mission: string; readonly tracked: boolean }>;
