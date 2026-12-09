@@ -166,7 +166,7 @@
             <CorporationGoalCard {store} {flow} goal={row.goal} methods={corporation.methods} onOpen={separate => open(row.goal.goalID, separate)} />
           {:else if row.kind === "freelance" && freelance}
             {@const open = freelance.open}
-            <FreelanceJobCard {store} job={row.job} onOpen={() => open(row.job)} />
+            <FreelanceJobCard {store} job={row.job} onOpen={separate => open(row.job, separate)} />
           {/if}
         </div>
       {/each}

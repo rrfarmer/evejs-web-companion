@@ -9,7 +9,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { isFreelanceJobTracked, toggleTrackedFreelanceJob, trackedJobsChanged } from "./jobTracking.ts";
-  let { store, job, claim = false, onOpen }: { store: ClientStore; job: FreelanceJob; claim?: boolean; onOpen: () => void } = $props();
+  let { store, job, claim = false, onOpen }: { store: ClientStore; job: FreelanceJob; claim?: boolean; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -28,10 +28,10 @@
   const trackable = $derived(p.state === 1 && job.participation === 1);
 </script>
 
-<div class="jb-card" role="button" tabindex="0" onclick={onOpen} onkeydown={event => {
+<div class="jb-card" role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
-  onOpen();
+  onOpen(event.shiftKey);
 }}>
   <div class="jb-card-top"><span class="jb-dim">{nameAny("owner", job.corporationID)}</span>
     <span class="jb-gauge" style:--outer={`${Math.min(1, pct) * 360}deg`} style:--inner={`${Math.min(1, mine) * 360}deg`}><span>{Math.floor(pct * 100)}%</span></span></div>

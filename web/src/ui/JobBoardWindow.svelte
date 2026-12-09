@@ -33,7 +33,7 @@
   // the browse page) the window shows that job's page, or the browse page.
   import { getContext, onMount } from "svelte";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
-  import { freelanceJobProfile, freelanceJobTags } from "./freelanceOpportunities.ts";
+  import { canManageFreelanceJob, closeFreelanceJob, FREELANCE_BOARD_NOTICES, freelanceJobLocations, freelanceJobProfile, freelanceJobSystem, freelanceJobTags, type FreelanceStationSystems } from "./freelanceOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
   import MissionJobPage from "./MissionJobPage.svelte";
   import CorporationGoalCard from "./CorporationGoalCard.svelte";
@@ -54,7 +54,7 @@
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import { ARC_STARTED, isEpicArcInBrowse } from "../bridge/epicArcs.ts";
   import type { JournalMission } from "../store/types.ts";
-  import { jobBoardRequests, openCorporationGoalJob, openDailyGoalJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openCorporationGoalJob, openDailyGoalJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -65,7 +65,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
@@ -215,15 +215,11 @@
   // DeliverItem stations: NPC stations' systems from api.loadAgentPlaces; a structure's is not known here), else the
   // broadcast location ids; no location, no system (0.5 jumps)
   let systemParents = $state.raw<SystemParents | null>(null);
-  let stationSystems = $state.raw<Readonly<Record<string, readonly [number, number | null]>> | null>(null);
+  let stationSystems = $state.raw<FreelanceStationSystems | null>(null);
   let placesAsked = false;
-  const projectLocations = (j: { project: FreelanceProject; participation?: number }): number[] => j.participation === 1
-    ? j.project.deliveryStations.map((id) => stationSystems?.[String(id)]?.[0] ?? 0).filter((id) => id > 0)
-    : [...j.project.broadcastSystems];
-  const projectSystem = (j: { project: FreelanceProject; participation?: number }) => (systemParents
-    ? closestSolarSystem(hereSystem, projectLocations(j), systemParents, (id) => (id === hereSystem ? 0 : $names.autopilotJumps?.[`${hereSystem}:${id}`] ?? null))
-    : null);
-  const projectInfo = (j: { project: FreelanceProject; participation?: number }): JobSortInfo => {
+  const projectLocations = (j: FreelanceJob) => freelanceJobLocations(j, stationSystems);
+  const projectSystem = (j: FreelanceJob) => freelanceJobSystem(projectLocations(j), hereSystem, systemParents, jumpsTo);
+  const projectInfo = (j: FreelanceJob): JobSortInfo => {
     const system = projectSystem(j);
     return { key: `job:${j.project.projectID}`, title: j.project.name, systemName: systemName(system), jumps: system === null && !projectLocations(j).length ? 0.5 : jumpsTo(system), expiry: null };
   };
@@ -373,9 +369,6 @@
     notice = "";
     try { await redeemDaily(goals); await refreshDaily(); } finally { busy = false; }
   }
-  const FREELANCE_BOARD_NOTICES = new Set(["CreatedNotice", "CompletedNotice", "ClosedNotice", "ExpiredNotice", "ProgressedNotice",
-    "ParticipantAddedNotice", "ParticipantRemovedNotice", "ParticipantContributedNotice", "ParticipantRewardRedeemedNotice", "ParticipantKickedNotice"]
-    .map((name) => `eve_public.freelance.project.api.${name}`));
   let boardRefreshTimer: ReturnType<typeof setTimeout> | undefined, goalsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   async function load(): Promise<void> {
     void flow.agencySeason().then(s => { seasonVisible = s !== null; }, () => { seasonVisible = false; });
@@ -471,7 +464,11 @@
     open = null;
   }
 
-  function openFreelanceJobPage(job: FreelanceJob): void {
+  function openFreelanceJobPage(job: FreelanceJob, separate = false): void {
+    if (separate) {
+      openFreelanceJob(job.project.projectID, job.corporationID, true);
+      return;
+    }
     if (openMission !== null) flow.closeMissionDetails();
     openMission = null;
     openGoal = null;
@@ -583,7 +580,7 @@
   const shownMilitia = $derived(tab === "active" ? militia : null);
   const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length + dailyLists.unclaimed.length);
   // freelanceprojects util.is_project_manager_for_corporation.
-  const managerOf = (corporationID: number) => corporationID === $station.online?.corporationID && (BigInt($station.online?.corpRole ?? "0") & (1n | 1152921504606846976n)) !== 0n;
+  const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
   let openCorp = $state<number | null>(null), duplicating = $state<FreelanceProject | null>(null), notice = $state("");
   function showOperation(id: string) {
     operationID = id;
@@ -592,7 +589,7 @@
   }
   $effect(() => {
     const r = $jobBoardRequests;
-    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal) return;
+    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal || r.separateFreelanceJob) return;
     serveJobBoardRequest(r.n);
     notice = "";
     if (r.mercenaryOperationID) {
@@ -657,13 +654,21 @@
       }
       return;
     }
-    if (r.projectID) { tab = "browse"; open = r.projectID; openCorp = r.corporationID; } else { tab = r.page; open = null; }
+    if (r.projectID) {
+      if (openMission !== null) flow.closeMissionDetails();
+      tab = "browse";
+      openMission = null;
+      openGoal = null;
+      openDaily = null;
+      openArc = null;
+      open = r.projectID;
+      openCorp = r.corporationID;
+    } else { tab = r.page; open = null; }
   });
   async function closeJob(p: FreelanceProject): Promise<void> {
-    const body = word("UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", { project_name: p.name });
-    if (!(await flow.askClientWarning(word("UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader"), body || "Close?"))) return;
-    const e = await flow.freelanceManagerAction("close", p.projectID);
-    if (e) { flow.requestWords([e.label]); notice = e.label; return; }
+    const result = await closeFreelanceJob(flow, p, word);
+    if (result === "cancelled") return;
+    if (result !== "closed") { flow.requestWords([result.label]); notice = result.label; return; }
     open = null; await load();
   }
   async function claimAll(): Promise<void> {
@@ -815,7 +820,7 @@
             onOpen={separate => openCorporationGoalPage(g.goalID, separate)} /></div>
         {/each}
         {#each jobs as j (j.project.projectID)}
-          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => openFreelanceJobPage(j)} /></div>
+          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={separate => openFreelanceJobPage(j, separate)} /></div>
         {/each}
       </div>
     {/if}

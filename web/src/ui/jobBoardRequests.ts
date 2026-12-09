@@ -9,7 +9,8 @@ export interface JobBoardRequest { readonly n: number; readonly projectID: strin
   /** open_browse_page(content_tag_id): the browse page filtered to the tag (FilteredPageController.set_content_tags). */
   readonly contentTag?: string; readonly missionAgentID?: number; readonly epicArcID?: number; readonly separateEpicArc?: boolean;
   readonly dailyGoalID?: string; readonly separateDailyGoal?: boolean;
-  readonly corporationGoalID?: string; readonly separateCorporationGoal?: boolean }
+  readonly corporationGoalID?: string; readonly separateCorporationGoal?: boolean;
+  readonly separateFreelanceJob?: boolean }
 const request = createSignal<JobBoardRequest | null>(null);
 let serial = 0;
 export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonlySignal(request);
@@ -18,6 +19,9 @@ export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonly
  * page where asked. */
 export function openJobBoard(projectID: string | null = null, corporationID: number | null = null, page: "browse" | "active" = "browse"): void {
   request.set({ n: ++serial, projectID, corporationID, page });
+}
+export function openFreelanceJob(projectID: string, corporationID: number, separateFreelanceJob = false): void {
+  request.set({ n: ++serial, projectID, corporationID, page: "browse", separateFreelanceJob });
 }
 /** get_job_board_service().open_browse_page(content_tag_id): the browse page with the tag as its filter. */
 export function openJobBoardBrowse(contentTag: string): void {

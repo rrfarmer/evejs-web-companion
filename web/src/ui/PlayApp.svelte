@@ -41,14 +41,17 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, EpicArcsRead, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
   import CorporationGoalPage from "./CorporationGoalPage.svelte";
+  import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
+  import FreelanceJobPage from "./FreelanceJobPage.svelte";
   import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import { locationSolarSystems, relevanceTagType, type SystemParents } from "../bridge/jobBoardTags.ts";
   import { canContributeToCorporationGoal, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
+  import { canManageFreelanceJob, closeFreelanceJob, FREELANCE_BOARD_NOTICES, FREELANCE_CLOSE_BODY, FREELANCE_CLOSE_HEADER, FREELANCE_FEATURE, freelanceJobLocations, freelanceJobProfile, freelanceJobSystem, freelanceJobTags, type FreelanceStationSystems } from "./freelanceOpportunities.ts";
   import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import MissionJobPage from "./MissionJobPage.svelte";
   import { iskWords } from "../bridge/questions.ts";
@@ -78,7 +81,7 @@
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
-  import { bridgeDo, corpTickers, getDscanHologramTypes, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
+  import { bridgeDo, corpTickers, getDscanHologramTypes, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
   import { StarMap } from "../play/starMap.ts";
@@ -142,7 +145,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openEpicArcJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openEpicArcJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -332,11 +335,20 @@
   type CorporationGoalPopup = JobDetailsWindow & { goal: CorporationGoal };
   let corporationGoalPopups = $state<CorporationGoalPopup[]>([]);
   let detachedCorporation = $state.raw<CorporationGoals | null>(null);
-  let detachedCorporationTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
-  let detachedCorporationParents = $state.raw<SystemParents | null>(null);
+  let detachedContributionTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
+  let detachedOpportunityParents = $state.raw<SystemParents | null>(null);
   let detachedCorporationRead: Promise<CorporationGoals | null> | null = null;
   const detachedCorporationOwner = $derived(`${session?.id ?? ""}:${$station?.online?.characterID ?? ""}:${$station?.online?.corporationID ?? ""}`);
   let previousDetachedCorporationOwner = "";
+  type FreelanceJobPopup = JobDetailsWindow & { job: FreelanceJob; notice: string };
+  type DetachedFreelanceBoard = NonNullable<Awaited<ReturnType<AppFlow["freelanceBoard"]>>>;
+  let freelanceJobPopups = $state<FreelanceJobPopup[]>([]);
+  let freelanceDuplicate = $state<FreelanceProject | null>(null);
+  let detachedFreelance = $state.raw<DetachedFreelanceBoard | null>(null);
+  let detachedFreelanceRead: Promise<DetachedFreelanceBoard | null> | null = null;
+  let freelanceStations = $state.raw<FreelanceStationSystems | null>(null);
+  let freelanceCaptionID = $state<number | null>(null);
+  let freelanceCaptionRead: Promise<number | null> | null = null;
   const missionFeatureTitle = "UI/PeopleAndPlaces/AgentMissions";
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
   // contracts.ShowContract (contracts.py 319 to 323): ContractDetailsWindow, a window of its own (windowID
@@ -417,6 +429,8 @@
     for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
     for (const popup of epicArcPopups) closeEpicArcPopup(popup);
     for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
+    for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
+    freelanceDuplicate = null;
     dailyDetailGoals = [];
     dailyDetailMethods = null;
     dailyDetailFeatureTitle = null;
@@ -672,8 +686,8 @@
     for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
     detachedCorporationRead = null;
     detachedCorporation = null;
-    detachedCorporationTags = null;
-    detachedCorporationParents = null;
+    detachedContributionTags = null;
+    detachedOpportunityParents = null;
   });
 
   function readDetachedCorporation(flow: AppFlow): Promise<CorporationGoals | null> {
@@ -707,7 +721,7 @@
     if (existing) { focus(existing); return; }
     const pick = (result: CorporationGoals | null) =>
       result?.active?.find(row => row.goalID === goalID) ?? result?.inactive?.find(row => row.goalID === goalID);
-    const cached = hasDetachedCorporationRecommendations ? pick(detachedCorporation) : undefined;
+    const cached = hasDetachedRelated ? pick(detachedCorporation) : undefined;
     const goal = cached ?? pick(await readDetachedCorporation(flow));
     if (!goal || session?.flow !== flow || detachedCorporationOwner !== owner) return;
     const opened = find();
@@ -716,16 +730,17 @@
     activeWinKey = id;
   }
 
-  const hasDetachedCorporationRecommendations = $derived(corporationGoalPopups.length > 0 || missionDetailsPopups.length > 0 || dailyGoalPopups.length > 0);
+  const hasDetachedRelated = $derived(corporationGoalPopups.length > 0 || missionDetailsPopups.length > 0 ||
+    dailyGoalPopups.length > 0 || freelanceJobPopups.length > 0);
   $effect(() => {
     const flow = session?.flow;
     const owner = detachedCorporationOwner;
-    if (!flow || !$station?.online?.corporationID || !hasDetachedCorporationRecommendations) return;
+    if (!flow || !$station?.online?.corporationID || !hasDetachedRelated) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (!untrack(() => corporationGoalPopups.length)) void readDetachedCorporation(flow);
-    if (!untrack(() => detachedCorporationTags)) {
-      void contributionMethodTags(flow).then(tags => { if (current && owner === detachedCorporationOwner) detachedCorporationTags = tags; });
+    if (!untrack(() => detachedContributionTags)) {
+      void contributionMethodTags(flow).then(tags => { if (current && owner === detachedCorporationOwner) detachedContributionTags = tags; });
     }
     const notices = flow.gatewayNotices;
     let seen = notices.get()?.n;
@@ -739,30 +754,36 @@
     return () => { current = false; clearTimeout(timer); stop(); };
   });
 
-  const corporationOrigin = $derived($flight?.status?.solarSystemID ?? $station?.online?.solarSystemID ?? null);
+  const detachedOpportunitySystem = $derived($flight?.status?.solarSystemID ?? $station?.online?.solarSystemID ?? null);
   const detachedCorporationBrowse = $derived((detachedCorporation?.active ?? []).filter(canContributeToCorporationGoal));
-  const corporationLocations = $derived(detachedCorporationBrowse.flatMap(goal => goal.locations));
+  const detachedOpportunityLocations = $derived([
+    ...detachedCorporationBrowse.flatMap(goal => goal.locations),
+    ...(detachedFreelance?.browse ?? []).flatMap(job => freelanceJobLocations(job, freelanceStations)),
+    ...freelanceJobPopups.flatMap(popup => freelanceJobLocations(popup.job, freelanceStations)),
+  ]);
   $effect(() => {
     const flow = session?.flow;
     const owner = detachedCorporationOwner;
-    if (!flow || corporationLocations.every(id => id === corporationOrigin) || detachedCorporationParents) return;
+    if (!flow || detachedOpportunityLocations.every(id => id === detachedOpportunitySystem) || detachedOpportunityParents) return;
     let current = true;
     void flow.loadStarMap().then(map => {
       if (current && owner === detachedCorporationOwner) {
-        detachedCorporationParents = new Map(map.systems.map(row => [row[0], [row[6], row[5]] as const]));
+        detachedOpportunityParents = new Map(map.systems.map(row => [row[0], [row[6], row[5]] as const]));
       }
     }).catch(() => {});
     return () => { current = false; };
   });
   $effect(() => {
-    if (corporationOrigin === null || !detachedCorporationParents || !corporationLocations.length) return;
-    const systems = locationSolarSystems(corporationLocations, detachedCorporationParents);
-    session?.flow.requestAutopilotJumps(corporationOrigin, systems.slice(0, 500));
+    if (detachedOpportunitySystem === null || !detachedOpportunityParents || !detachedOpportunityLocations.length) return;
+    const systems = locationSolarSystems(detachedOpportunityLocations, detachedOpportunityParents);
+    session?.flow.requestAutopilotJumps(detachedOpportunitySystem, systems.slice(0, 500));
   });
-  const detachedGoalSystem = (goal: CorporationGoal) => corporationGoalSystem(goal, corporationOrigin, detachedCorporationParents,
-    id => id === corporationOrigin ? 0 : $journalNames?.autopilotJumps[`${corporationOrigin}:${id}`] ?? null);
+  const detachedOpportunityJumps = (id: number) => id === detachedOpportunitySystem ? 0 :
+    $journalNames?.autopilotJumps[`${detachedOpportunitySystem}:${id}`] ?? null;
+  const detachedGoalSystem = (goal: CorporationGoal) =>
+    corporationGoalSystem(goal, detachedOpportunitySystem, detachedOpportunityParents, detachedOpportunityJumps);
   const detachedGoalTags = (goal: CorporationGoal) => corporationGoalTags(goal,
-    goal.methodID ? detachedCorporationTags?.get(goal.methodID) ?? [] : []);
+    goal.methodID ? detachedContributionTags?.get(goal.methodID) ?? [] : []);
   const detachedCorporationRelated = $derived({
     entries: detachedCorporationBrowse.map(goal => ({ goal, tags: detachedGoalTags(goal), systemID: detachedGoalSystem(goal) })),
     methods: detachedCorporation?.methods ?? {},
@@ -773,6 +794,120 @@
     const id = popup.goal.methodID ? detachedCorporation?.methods[popup.goal.methodID]?.titleID : null;
     const method = id ? plainText($journalWords?.templates[`#${id}`] ?? "") : "";
     return method ? `${popup.goal.name} - ${method}` : popup.goal.name;
+  }
+
+  const freelanceScope = $derived(`${session?.id ?? ""}:${$station?.online?.characterID ?? ""}:${detachedOpportunitySystem ?? ""}`);
+  let previousFreelanceScope = "";
+  $effect(() => {
+    if (previousFreelanceScope === freelanceScope) return;
+    previousFreelanceScope = freelanceScope;
+    detachedFreelanceRead = null;
+    detachedFreelance = null;
+  });
+
+  function readDetachedFreelance(flow: AppFlow): Promise<DetachedFreelanceBoard | null> {
+    if (session?.flow !== flow) return Promise.resolve(null);
+    if (detachedFreelanceRead) return detachedFreelanceRead;
+    const scope = freelanceScope;
+    const read = flow.freelanceBoard().then(board => {
+      if (board && session?.flow === flow && freelanceScope === scope) {
+        detachedFreelance = board;
+        return board;
+      }
+      return null;
+    }).catch(() => null).finally(() => {
+      if (detachedFreelanceRead === read) detachedFreelanceRead = null;
+    });
+    detachedFreelanceRead = read;
+    return read;
+  }
+
+  $effect(() => {
+    const flow = session?.flow;
+    const scope = freelanceScope;
+    if (!flow || !$station?.online?.characterID || !hasDetachedRelated) return;
+    void readDetachedFreelance(flow);
+    const notices = flow.gatewayNotices;
+    let seen = notices.get()?.n;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = notices.subscribe(notice => {
+      if (!notice || notice.n === seen) return;
+      seen = notice.n;
+      if (!FREELANCE_BOARD_NOTICES.has(notice.typeName)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (scope === freelanceScope) void readDetachedFreelance(flow); }, 100);
+    });
+    return () => { clearTimeout(timer); stop(); };
+  });
+
+  $effect(() => {
+    const flow = session?.flow;
+    const committed = detachedFreelance?.browse.some(job => job.participation === 1 && job.project.deliveryStations.length)
+      || freelanceJobPopups.some(popup => popup.job.participation === 1 && popup.job.project.deliveryStations.length);
+    if (!flow || freelanceStations || !committed) return;
+    let current = true;
+    void loadAgentPlaces().then(places => { if (current) freelanceStations = places?.stations ?? {}; }).catch(() => {});
+    return () => { current = false; };
+  });
+  const detachedFreelanceSystem = (job: FreelanceJob) => freelanceJobSystem(
+    freelanceJobLocations(job, freelanceStations), detachedOpportunitySystem, detachedOpportunityParents, detachedOpportunityJumps,
+  );
+  const detachedFreelanceTags = (job: FreelanceJob) => freelanceJobTags(job,
+    job.project.method ? detachedContributionTags?.get(job.project.method) ?? [] : []);
+  const detachedFreelanceRelated = $derived({
+    entries: (detachedFreelance?.browse ?? []).map(job => ({ job, tags: detachedFreelanceTags(job), systemID: detachedFreelanceSystem(job) })),
+    open: (job: FreelanceJob, separate: boolean) => openFreelanceJob(job.project.projectID, job.corporationID, separate),
+  });
+
+  function closeFreelanceJobPopup(popup: FreelanceJobPopup): void {
+    freelanceJobPopups = freelanceJobPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  async function openSeparateFreelanceJob(flow: AppFlow, projectID: string): Promise<void> {
+    if (session?.flow !== flow) return;
+    const owner = journalOwner;
+    const id = `freelanceJobDetails:${projectID}`;
+    const find = () => freelanceJobPopups.find(window => window.id === id);
+    const focus = (popup: FreelanceJobPopup) => { popup.minimized = false; focusJournal(popup); };
+    const existing = find();
+    if (existing) { focus(existing); return; }
+    const cached = hasDetachedRelated
+      ? detachedFreelance?.browse.find(job => job.project.projectID === projectID) : undefined;
+    const job = cached ?? await flow.freelanceJob(projectID).catch(() => null);
+    if (!job || session?.flow !== flow || journalOwner !== owner) return;
+    const opened = find();
+    if (opened) { focus(opened); return; }
+    freelanceJobPopups = [...freelanceJobPopups, { ...jobDetailsFrame(id), job, notice: "" }];
+    activeWinKey = id;
+    flow.requestWords([FREELANCE_CLOSE_HEADER, FREELANCE_CLOSE_BODY]);
+    freelanceCaptionRead ??= loadContentTags([FREELANCE_FEATURE]).then(tags => tags[FREELANCE_FEATURE]?.title ?? null, () => null);
+    void freelanceCaptionRead.then(title => {
+      if (session?.flow !== flow || title === null) return;
+      freelanceCaptionID = title;
+      flow.requestWords([`#${title}`]);
+    });
+  }
+
+  function freelanceJobCaption(popup: FreelanceJobPopup): string {
+    const feature = plainText($journalWords?.templates[`#${freelanceCaptionID}`] ?? "") || "Freelance Projects";
+    return `${popup.job.project.name} - ${feature}`;
+  }
+
+  async function closeFreelanceFromPopup(popup: FreelanceJobPopup, project: FreelanceProject): Promise<void> {
+    const flow = session?.flow;
+    if (!flow) return;
+    const result = await closeFreelanceJob(flow, project, (label, values = {}) => plainText(formatTemplate(
+      $journalWords?.templates[label] ?? "", values as never, { nameOf: () => "" },
+    )));
+    if (result === "cancelled") return;
+    if (result !== "closed") {
+      flow.requestWords([result.label]);
+      popup.notice = result.label;
+      return;
+    }
+    closeFreelanceJobPopup(popup);
+    await readDetachedFreelance(flow);
   }
 
   $effect(() => {
@@ -1785,6 +1920,9 @@
     } else if (request.separateCorporationGoal && request.corporationGoalID !== undefined) {
       serveJobBoardRequest(request.n);
       if (session) void openSeparateCorporationGoal(session.flow, request.corporationGoalID);
+    } else if (request.separateFreelanceJob && request.projectID !== null) {
+      serveJobBoardRequest(request.n);
+      if (session) void openSeparateFreelanceJob(session.flow, request.projectID);
     } else open("jobBoard");
   }));
   // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
@@ -3767,6 +3905,12 @@
         else toggleJournalMinimize(corporationGoal);
         return true;
       }
+      const freelanceJob = freelanceJobPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (freelanceJob) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeFreelanceJobPopup(freelanceJob); }
+        else toggleJournalMinimize(freelanceJob);
+        return true;
+      }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
       if (bay) {
         if (close) { void playUiEvent("ui_object_close_play"); bayWindows = bayWindows.filter((b) => b !== bay); } else { bay.win.minimized = true; activeWinKey = null; }
@@ -3784,7 +3928,8 @@
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
       const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 ||
-        missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 || corporationGoalPopups.length > 0;
+        missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
+        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
@@ -3793,6 +3938,7 @@
       for (const popup of epicArcPopups) closeEpicArcPopup(popup);
       for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
       for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
+      for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
       closeFittedRestrictions();
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
@@ -6248,7 +6394,7 @@
         onToggleMinimize={() => toggleJournalMinimize(popup)}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
-        <MissionJobPage store={session.store} flow={session.flow} details={popup.details} corporation={detachedCorporationRelated}
+        <MissionJobPage store={session.store} flow={session.flow} details={popup.details} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} />
       </DesktopWindow>
     {/each}
@@ -6272,7 +6418,8 @@
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
         <DailyGoalPage store={session.store} flow={session.flow} goal={popup.goal}
-          tags={dailyGoalTags(popup.goal, dailyDetailMethods)} daily={dailyDetailRelated} corporation={detachedCorporationRelated}
+          tags={dailyGoalTags(popup.goal, dailyDetailMethods)} daily={dailyDetailRelated}
+          corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
           onClaim={goalID => claimDailyFromPopup(popup, goalID)}
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
@@ -6292,7 +6439,7 @@
             <RelatedOpportunities store={session!.store} flow={session!.flow} sourceKey={`corporation_goals:${popup.goal.goalID}`}
               sourceAgentID={null} sourceSystemID={detachedGoalSystem(popup.goal)}
               profile={corporationGoalProfile(detachedGoalTags(popup.goal))} tagType={relevanceTagType}
-              arcs={[]} featureTag={null} corporation={detachedCorporationRelated}
+              arcs={[]} featureTag={null} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
               onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
               onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
               onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
@@ -6300,6 +6447,35 @@
         </CorporationGoalPage>
       </DesktopWindow>
     {/each}
+    {#each freelanceJobPopups as popup (popup.id)}
+      {@const manager = canManageFreelanceJob(popup.job.corporationID, $station?.online?.corporationID, $station?.online?.corpRole)}
+      <DesktopWindow win={popup} title={freelanceJobCaption(popup)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeFreelanceJobPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        <FreelanceJobPage store={session.store} flow={session.flow} projectID={popup.job.project.projectID} initialJob={popup.job}
+          onDuplicate={manager ? project => { freelanceDuplicate = project; } : undefined}
+          onViewParticipants={manager ? project => { session!.flow.requestFreelanceAdminDetails(project.projectID); open("corporation"); } : undefined}
+          onCloseJob={manager ? project => closeFreelanceFromPopup(popup, project) : undefined}
+          onChanged={() => { void readDetachedFreelance(session!.flow); }}>
+          {#snippet related(job)}
+            <RelatedOpportunities store={session!.store} flow={session!.flow} sourceKey={`freelance_projects:${job.project.projectID}`}
+              sourceAgentID={null} sourceSystemID={detachedFreelanceSystem(job)}
+              profile={freelanceJobProfile(detachedFreelanceTags(job))} tagType={relevanceTagType}
+              arcs={[]} featureTag={null} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
+              onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
+              onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
+              onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+          {/snippet}
+        </FreelanceJobPage>
+        {#if popup.notice}<p role="alert">{plainText($journalWords?.templates[popup.notice] ?? "")}</p>{/if}
+      </DesktopWindow>
+    {/each}
+    {#if freelanceDuplicate}
+      <CorporationFreelanceForm store={session.store} flow={session.flow} original={freelanceDuplicate}
+        onClose={made => { freelanceDuplicate = null; if (made) void readDetachedFreelance(session!.flow); }} />
+    {/if}
     {#each journalConversations as popup (popup.id)}
         {@const layout = $journalAgents?.conversationLayouts[popup.agentID]}
         {@const singlePane = layout !== undefined && agentConversationIsSinglePane(layout)}

@@ -31,15 +31,15 @@
   // Untrack, NORMAL, where tracked, else Track, GHOST); a commit tracks the job and a resign untracks it
   // (_on_participation_state_changed), and one that is no longer active is untracked (_on_state_changed). Not here:
   // the closest solar system chip, the fanfare animation.
-  import { onMount, type Snippet } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { showCorporationInfoTab, TAB_FREELANCE_PROJECTS } from "./showInfo.ts";
   import { isFreelanceJobTracked, toggleTrackedFreelanceJob, trackedJobsChanged, trackFreelanceJob, untrackFreelanceJob } from "./jobTracking.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, FreelanceDeliverable, FreelanceJob, FreelanceMethod, FreelanceProject } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
-  let { store, flow, projectID, methods: given, onBack, onDuplicate, onViewParticipants, onCloseJob, onChanged, related }: {
-    store: ClientStore; flow: AppFlow; projectID: string; methods?: readonly FreelanceMethod[]; onBack?: () => void;
+  let { store, flow, projectID, initialJob, methods: given, onBack, onDuplicate, onViewParticipants, onCloseJob, onChanged, related }: {
+    store: ClientStore; flow: AppFlow; projectID: string; initialJob?: FreelanceJob; methods?: readonly FreelanceMethod[]; onBack?: () => void;
     onDuplicate?: (p: FreelanceProject) => void; onViewParticipants?: (p: FreelanceProject) => void; onCloseJob?: (p: FreelanceProject) => Promise<void>;
     onChanged?: () => void; related?: Snippet<[FreelanceJob]>;
   } = $props();
@@ -79,11 +79,14 @@
     if (!given?.length) void flow.freelanceCreation().then((d) => { loaded = d.methods; flow.requestWords(d.methods.flatMap((m) => [m.title, m.description, m.progressDescription, m.rewardDescription, m.delivery?.itemTitle, m.delivery?.itemDescription, m.delivery?.locationTitle, m.delivery?.locationDescription]).filter(Boolean).map((n) => `#${n}`)); }, () => {});
     void flow.certifiedSkillPlans().then((r) => { if (r) careerNames = Object.fromEntries(r.careerPaths.filter((c) => c.nameID !== null).map((c) => [c.careerPathID, c.nameID!])); }, () => {});
   });
-  $effect(() => { void openJob(projectID); });
+  $effect(() => {
+    const id = projectID, initial = initialJob;
+    untrack(() => { void openJob(id, initial); });
+  });
   let job = $state<FreelanceJob | null>(null), jobNotice = $state(""), claimFailed = $state(false), busy = $state(false), missing = $state(false);
-  async function openJob(id: string): Promise<void> {
+  async function openJob(id: string, initial?: FreelanceJob): Promise<void> {
     jobNotice = ""; claimFailed = false;
-    const j = await flow.freelanceJob(id);
+    const j = initial?.project.projectID === id ? initial : await flow.freelanceJob(id);
     if (!j) { missing = true; return; }
     job = j;
     primed = null;
@@ -178,6 +181,7 @@
       const again = await flow.freelanceJob(j.project.projectID);
       if (again && job?.project.projectID === again.project.projectID) job = again;
       await loadDeliverables();
+      onChanged?.();
     } finally { delivering = false; }
   }
   const DRAG = "application/x-freelance-item";
@@ -199,6 +203,7 @@
         const me = store.station.get().online?.characterID ?? null;
         if (again.participation === 1) trackFreelanceJob(me, again.project.projectID); else untrackFreelanceJob(me, again.project.projectID);
       }
+      onChanged?.();
     } finally { busy = false; }
   }
   // svelte-ignore state_referenced_locally
