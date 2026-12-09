@@ -33,7 +33,7 @@
   <div class="character-preview" data-preview-character={characterID}>
     <div class="character-preview-stage">
       {#if appearance.model && (appearance.outfit || appearance.apparel.topouter || appearance.apparel.topmiddle)}
-        <PortraitBaseHead model={appearance.model} bloodlineID={appearance.bloodlineID}
+        <PortraitBaseHead model={appearance.model} bloodlineID={appearance.bloodlineID} characterPreview
           outfit={appearance.outfit ?? appearance.apparel.topouter ?? appearance.apparel.topmiddle} apparel={appearance.apparel}
           robeHood={appearance.robeHood ?? 0}
           waistTuck={appearance.waistTuck}

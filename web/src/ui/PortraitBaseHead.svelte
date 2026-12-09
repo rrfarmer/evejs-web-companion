@@ -17,13 +17,16 @@
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
-  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, hasSkinTones = false, skinColors, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0, apparel, morphs, piercings, iris, makeup, facialHairScale, onOutfitMorphs }: {
+  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false,
+    hasSkinTones = false, skinColors, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
+    apparel, morphs, piercings, iris, makeup, facialHairScale, onOutfitMorphs }: {
     model: "female" | "male";
     backdropUrl?: string;
     backdropIsDds?: boolean;
     bloodlineID?: number | null;
     framing?: PortraitFraming | null;
     fieldOfView?: number;
+    characterPreview?: boolean;
     hasSkinTones?: boolean;
     skinColors?: PortraitSkinTone["colors"];
     hairstyle?: string;
@@ -79,6 +82,19 @@
   let hairBounds = $state.raw<THREE.Box3 | null>(null);
   let viewportAspect = $state(1);
   let yaw = $state(0), pitch = $state(0), zoom = $state(1), pan = $state(0);
+  // CharacterSceneContext / SetupInteriourCamera uses a 0.6 linear zoom with the scene camera's 1:2 eye direction.
+  const previewFov = 0.3;
+  const previewElevation = Math.atan(0.5);
+  const previewZoomPower = 9;
+  const previewFrontClip = 0.1;
+  let previewZoom = $state(0.6 ** (1 / previewZoomPower));
+  let previewPanEye = $state.raw<THREE.Vector3 | null>(null);
+  const fullBodyBounds = $derived.by(() => {
+    if (!headBounds || !outfitBounds) return null;
+    const bounds = headBounds.clone().union(outfitBounds);
+    if (hairBounds) bounds.union(hairBounds);
+    return bounds;
+  });
   let drag: { id: number; x: number; y: number; pan: boolean } | null = null;
   type SkinUniforms = {
     portraitSkinDetail: { value: THREE.Texture };
@@ -783,11 +799,46 @@
     capturePointer(canvas, event.pointerId);
   }
 
+  function previewZoomRange(bounds: THREE.Box3): { near: number; far: number } {
+    const diagonal = Math.max(bounds.getSize(new THREE.Vector3()).length(), 0.3);
+    const near = diagonal + previewFrontClip;
+    const far = Math.max(near, Math.min(diagonal / Math.tan(previewFov * 1.5 / 2), 9));
+    return { near, far };
+  }
+
+  function resumePreviewOrbit(range: { near: number; far: number }): void {
+    if (!previewPanEye) return;
+    const offset = previewPanEye.clone().sub(cameraTarget);
+    yaw = Math.atan2(offset.x, -offset.z);
+    pitch = Math.atan2(offset.y, Math.hypot(offset.x, offset.z)) - previewElevation;
+    if (range.far > range.near) {
+      previewZoom = THREE.MathUtils.clamp((offset.length() - range.near) / (range.far - range.near), 0, 1) **
+        (1 / previewZoomPower);
+    }
+    previewPanEye = null;
+  }
+
   function moveDrag(event: PointerEvent): void {
     if (drag?.id !== event.pointerId) return;
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     drag.x = event.clientX;
     drag.y = event.clientY;
+    if (characterPreview && fullBodyBounds) {
+      if (drag.pan) {
+        const height = fullBodyBounds.max.y - fullBodyBounds.min.y;
+        if (height > 0) {
+          const shift = dy * 0.0006 * camera.position.distanceTo(cameraTarget);
+          pan = THREE.MathUtils.clamp(pan + shift / height, -0.5, 0.5);
+          previewPanEye ??= camera.position.clone();
+        }
+      } else {
+        resumePreviewOrbit(previewZoomRange(fullBodyBounds));
+        yaw = (yaw - dx * previewFov * 0.02) % (2 * Math.PI);
+        pitch = THREE.MathUtils.clamp(pitch + dy * previewFov * 0.01,
+          -previewElevation, Math.PI / 2 - previewElevation - 0.001);
+      }
+      return;
+    }
     if (drag.pan) pan = THREE.MathUtils.clamp(pan + dy / Math.max(1, canvas.clientHeight), -0.5, 0.5);
     else {
       yaw = (yaw - dx * 0.012) % (2 * Math.PI);
@@ -803,6 +854,13 @@
     if (!outfit) return;
     event.preventDefault();
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
+    if (characterPreview && fullBodyBounds) {
+      const range = previewZoomRange(fullBodyBounds);
+      resumePreviewOrbit(range);
+      const minimum = Math.min(0.2 + range.near / range.far, 1);
+      previewZoom = THREE.MathUtils.clamp(previewZoom + THREE.MathUtils.clamp(amount, -250, 250) * 0.00036, minimum, 1);
+      return;
+    }
     zoom = THREE.MathUtils.clamp(zoom * Math.exp(Math.sign(amount) * Math.min(Math.abs(amount), 250) * 0.0015), 0.42, 2.5);
   }
 
@@ -824,21 +882,32 @@
     }
     const center = bounds.getCenter(new THREE.Vector3());
     if (outfit) {
-      if (!outfitBounds) {
+      if (!fullBodyBounds) {
         display = "ready";
         return;
       }
-      const whole = bounds.clone().union(outfitBounds);
-      if (hairBounds) whole.union(hairBounds);
+      const whole = fullBodyBounds;
       const size = whole.getSize(new THREE.Vector3());
       whole.getCenter(cameraTarget);
       cameraTarget.y += size.y * pan;
-      camera.fov = 32;
       camera.aspect = viewportAspect;
-      const distance = Math.max(size.y, Math.max(size.x, size.z) / camera.aspect) /
-        (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.17 * zoom + size.z * 0.5;
-      camera.position.set(cameraTarget.x + Math.sin(yaw) * Math.cos(pitch) * distance,
-        cameraTarget.y + Math.sin(pitch) * distance, cameraTarget.z - Math.cos(yaw) * Math.cos(pitch) * distance);
+      let distance: number;
+      let elevation = pitch;
+      if (characterPreview) {
+        const range = previewZoomRange(whole);
+        distance = THREE.MathUtils.lerp(range.near, range.far, previewZoom ** previewZoomPower);
+        camera.fov = THREE.MathUtils.radToDeg(previewFov * Math.min(1, 1.6 / camera.aspect));
+        camera.near = previewFrontClip;
+        camera.far = 100;
+        elevation += previewElevation;
+      } else {
+        camera.fov = 32;
+        distance = Math.max(size.y, Math.max(size.x, size.z) / camera.aspect) /
+          (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.17 * zoom + size.z * 0.5;
+      }
+      if (characterPreview && previewPanEye) camera.position.copy(previewPanEye);
+      else camera.position.set(cameraTarget.x + Math.sin(yaw) * Math.cos(elevation) * distance,
+        cameraTarget.y + Math.sin(elevation) * distance, cameraTarget.z - Math.cos(yaw) * Math.cos(elevation) * distance);
       camera.lookAt(cameraTarget);
       camera.updateProjectionMatrix();
       active.render(scene, camera);
