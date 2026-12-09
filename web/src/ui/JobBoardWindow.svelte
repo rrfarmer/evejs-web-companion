@@ -40,6 +40,8 @@
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
+  import RelatedOpportunities from "./RelatedOpportunities.svelte";
+  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
   import EpicArcCard from "./EpicArcCard.svelte";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -61,7 +63,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
@@ -95,12 +97,6 @@
   const DAILY_CLAIM_ERROR = "UI/Inflight/JumpThroughError";
   const MTO = "UI/Sovereignty/MercenaryDen/ConfigurationWindow/ActivitiesTitle";
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
-  const DAILY_GOAL_NOTICES = new Set([
-    "eve_public.dailygoal.api.CurrentGoalsNotice",
-    "eve_public.dailygoal.api.ProgressedNotice",
-    "eve_public.dailygoal.api.CompletedNotice",
-    "eve_public.dailygoal.api.RedeemedNotice",
-  ]);
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
     "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
@@ -242,9 +238,12 @@
     if (systems.length) flow.requestAutopilotJumps(hereSystem, systems.slice(0, 500));
   });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
-  // A daily goal's method is its configuration's field (mine_ore); _format_contribution_config names its type (MineOre)
-  const dailyMethod = (field: string | null) => (field ? DAILY_CONTRIBUTION_METHODS[field] ?? field : null);
+  const dailyTags = (goal: DailyGoal) => dailyGoalTags(goal, methodTags);
   $effect(() => {
+    if (!methodTagsAsked) {
+      methodTagsAsked = true;
+      void contributionMethodTags(flow).then(tags => { methodTags = tags; });
+    }
     if (tab !== "browse") return;
     const ids = [...new Set([...contentTagFilter, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
     if (ids.length) void api.loadContentTags(ids).then((got) => {
@@ -252,16 +251,6 @@
       flow.requestWords(Object.values(got).flatMap(tag =>
         [tag?.title, tag?.description].flatMap(id => id ? [`#${id}`] : [])));
     }).catch(() => {});
-    if (!methodTagsAsked) {
-      methodTagsAsked = true;
-      // _BaseContributionMethod._load_authored_data: content_tags = contributionMethods.fsdbinary[method_id].contentTags;
-      // the freelance creation's methods (the gateway's definitions) fill a method the table lacks
-      void Promise.all([api.loadContributionMethods().catch(() => null), flow.freelanceCreation().catch(() => null)]).then(([table, creation]) => {
-        const byMethod = new Map<string, readonly string[]>((creation?.methods ?? []).map((m) => [m.name, m.contentTags]));
-        for (const [key, row] of Object.entries(table ?? {})) if (Array.isArray(row?.contentTags)) byMethod.set(key, row.contentTags);
-        methodTags = byMethod;
-      });
-    }
   });
   $effect(() => {
     if (tab !== "browse") return;
@@ -313,14 +302,13 @@
   $effect(() => {
     if (completedPage && !completed) completedPage = null;
   });
-  const dailyDone = (d: DailyGoal) => d.target > 0 && d.current >= d.target;
-  const dailyExpired = (d: DailyGoal) => d.activeUntilMs !== null && d.activeUntilMs <= Date.now();
-  const dailyCanClaim = (d: DailyGoal) => d.claimable && (!d.omega || $station.cloneGrade !== 0);
+  const dailyCanClaim = (d: DailyGoal) => canClaimDailyGoal(d, $station.cloneGrade);
   const dailyLists = $derived.by(() => {
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
-    return { browse: own.filter((d) => !dailyExpired(d) && (!dailyDone(d) || dailyCanClaim(d))), active: own.filter((d) => d.current > 0 && !dailyDone(d)), unclaimed: daily.filter(dailyCanClaim) };
+    return { browse: own.filter(d => isDailyGoalInBrowse(d, $station.cloneGrade)), active: own.filter(d => d.current > 0 && !dailyGoalDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter((d) => keep(contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method))), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter(d => keep(dailyTags(d), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const relatedDaily = $derived(dailyLists.browse.map(goal => ({ goal, tags: dailyTags(goal) })));
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
   let epic = $state<EpicArcsRead | null>(null), openArc = $state<number | null>(null);
@@ -361,6 +349,10 @@
     return () => { current = false; };
   });
   const dailyOpen = $derived(openDaily === null ? null : daily.find((d) => d.goalID === openDaily) ?? null);
+  const dailyTagType = (id: string): string | null => tagInfo[id]?.type ?? relevanceTagType(id);
+  const dailyProfile = $derived(new Map((dailyOpen ? dailyTags(dailyOpen) : []).map(id => [
+    id, id === DAILY_GOAL_FEATURE ? 15 : contentTagWeight(id, dailyTagType(id)),
+  ])));
   async function refreshDaily(): Promise<void> {
     clearTimeout(dailyRefreshTimer);
     const read = ++dailyRead;
@@ -440,8 +432,21 @@
     await flow.openMissionDetails(agentID);
   }
   function viewArcMission(agentID: number, separate: boolean): void {
-    if (!separate || !openSeparateMission) openArc = null;
+    if (!separate || !openSeparateMission) {
+      openArc = null;
+      openDaily = null;
+    }
     void openMissionPage(agentID, separate);
+  }
+
+  function openDailyGoalPage(goalID: string): void {
+    if (openMission !== null) flow.closeMissionDetails();
+    openDaily = goalID;
+    openMission = null;
+    openArc = null;
+    openGoal = null;
+    openDungeon = null;
+    open = null;
   }
   async function talkToEpicAgent(agentID: number): Promise<void> {
     await flow.openConversation(agentID);
@@ -513,7 +518,7 @@
     const infos = [
       ...shownArcs.map((a) => scored(arcInfo(a), ["feature_epic_arcs"])),
       ...shownMissions.map((m) => scored(missionInfo(m), m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])),
-      ...shownDaily.map((d) => scored(dailyInfo(d), contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method))))),
+      ...shownDaily.map(d => scored(dailyInfo(d), dailyTags(d))),
       ...shownDungeons.map((d) => scored(dungeonInfo(d), (d.data?.contentTags ?? []).map((tag) => tag.id))),
       ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
       ...shownGoals.map((g) => scored(goalInfo(g), contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)))),
@@ -529,7 +534,7 @@
   const shownTagSets = $derived(tab !== "browse" ? [] : [
     ...shownArcs.map(() => ["feature_epic_arcs"]),
     ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
-    ...shownDaily.map((d) => contributionContentTags("feature_daily_goals", d.careerPath, methodTagsOf(dailyMethod(d.method)))),
+    ...shownDaily.map(dailyTags),
     ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
     ...shownOperations.map(operationTags),
     ...shownGoals.map((g) => contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID))),
@@ -561,6 +566,11 @@
     }
     operationID = null;
     openDungeon = r.dungeon ?? null;
+    if (r.dailyGoalID !== undefined) {
+      tab = r.page;
+      openDailyGoalPage(r.dailyGoalID);
+      return;
+    }
     if (r.epicArcID !== undefined) {
       if (openMission !== null) flow.closeMissionDetails();
       tab = r.page;
@@ -654,11 +664,21 @@
       <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
         onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
-      <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)} />
+      <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)}>
+        {#snippet related()}
+          {#key dailyOpen.goalID}
+            <RelatedOpportunities {store} {flow} sourceKey={dailyGoalJobKey(dailyOpen.goalID)} sourceAgentID={null}
+              profile={dailyProfile} tagType={dailyTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
+              daily={relatedDaily} onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission}
+              onTalk={talkToEpicAgent} {onShowSystem} {onShowMapBrowser} />
+          {/key}
+        {/snippet}
+      </DailyGoalPage>
     {:else if goalOpen}
       <div class="jb-goal"><CorporationGoalPage {store} {flow} goal={goalOpen} methods={goals?.methods ?? {}} canAuthor={goals?.canAuthor ?? false} onBack={() => { openGoal = null; }} onClaimed={load} /></div>
     {:else if openMission !== null}
-      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} onBack={() => { openMission = null; }} />
+      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} daily={relatedDaily} onClaimDaily={claimDaily}
+        onBack={() => { openMission = null; }} />
     {:else if open}
       {#if notice}<p class="jb-notice">{word(notice) || notice}</p>{/if}
       {#key open}
@@ -720,7 +740,7 @@
           <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>
         {/each}
         {#each shownDaily as d (d.goalID)}
-          <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d} onOpen={() => { openDaily = d.goalID; open = null; openMission = null; openGoal = null; }} onClaim={() => claimDaily(d.goalID)} /></div>
+          <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d} onOpen={() => openDailyGoalPage(d.goalID)} onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
           <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => { openDungeon = { kind: d.kind, instanceID: d.instanceID }; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; }} /></div>

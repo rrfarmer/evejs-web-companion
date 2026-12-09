@@ -1,0 +1,48 @@
+import { loadContributionMethods } from "../app/api.ts";
+import type { AppFlow, DailyGoal } from "../app/flow.ts";
+import { contributionContentTags, DAILY_CONTRIBUTION_METHODS } from "../bridge/jobBoardTags.ts";
+import { uuidFromBytes } from "../bridge/skillPlans.ts";
+
+export const DAILY_GOAL_FEATURE = "feature_daily_goals";
+export const dailyGoalJobKey = (goalID: string): string => `daily_goals:${uuidFromBytes(goalID) ?? goalID}`;
+export const DAILY_GOAL_NOTICES = new Set([
+  "eve_public.dailygoal.api.CurrentGoalsNotice",
+  "eve_public.dailygoal.api.ProgressedNotice",
+  "eve_public.dailygoal.api.CompletedNotice",
+  "eve_public.dailygoal.api.RedeemedNotice",
+]);
+
+export async function contributionMethodTags(flow: AppFlow): Promise<ReadonlyMap<string, readonly string[]>> {
+  const [table, creation] = await Promise.all([
+    loadContributionMethods().catch(() => null),
+    flow.freelanceCreation().catch(() => null),
+  ]);
+  const tags = new Map<string, readonly string[]>((creation?.methods ?? []).map(method => [method.name, method.contentTags]));
+  for (const [key, row] of Object.entries(table ?? {})) {
+    if (Array.isArray(row?.contentTags)) tags.set(key, row.contentTags);
+  }
+  return tags;
+}
+
+export function dailyGoalTags(goal: DailyGoal, tags: ReadonlyMap<string, readonly string[]> | null): readonly string[] {
+  const method = goal.method ? DAILY_CONTRIBUTION_METHODS[goal.method] ?? goal.method : null;
+  return contributionContentTags(DAILY_GOAL_FEATURE, goal.careerPath, method ? tags?.get(method) ?? [] : []);
+}
+
+export function dailyGoalDone(goal: DailyGoal): boolean {
+  return goal.target > 0 && goal.current >= goal.target;
+}
+
+export function canClaimDailyGoal(goal: DailyGoal, cloneGrade: number | null): boolean {
+  return goal.claimable && (!goal.omega || cloneGrade !== 0);
+}
+
+export function isDailyGoalInBrowse(goal: DailyGoal, cloneGrade: number | null): boolean {
+  return goal.category === "CATEGORY_DAILY" && (goal.activeUntilMs === null || goal.activeUntilMs > Date.now())
+    && (!dailyGoalDone(goal) || canClaimDailyGoal(goal, cloneGrade));
+}
+
+export interface RelatedDailyGoal {
+  readonly goal: DailyGoal;
+  readonly tags: readonly string[];
+}

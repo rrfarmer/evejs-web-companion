@@ -9,7 +9,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, onOpen, onClaim }: { store: ClientStore; flow: AppFlow; goal: DailyGoal; onOpen: () => void; onClaim: () => Promise<void> } = $props();
+  let { store, flow, goal: g, onOpen, onClaim }: { store: ClientStore; flow: AppFlow; goal: DailyGoal; onOpen: () => void; onClaim?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -29,7 +29,11 @@
   let claiming = $state(false);
 </script>
 
-<div class="dg-card" class:done={completed} role="button" tabindex="-1" onclick={onOpen} onkeydown={() => {}}>
+<div class="dg-card" class:done={completed} role="button" tabindex="0" onclick={onOpen} onkeydown={event => {
+  if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  onOpen();
+}}>
   <img class="dg-flair" src={flair} alt="" />
   <div class="dg-top"><img class="dg-air" alt="" src={clientTexture("res:/UI/Texture/classes/SkillPlan/airLogo.png")} /><span>{word("UI/DailyGoals/CardTitle")}</span>
     {#if completed}<span class="dg-check">✔</span>{/if}</div>
@@ -39,7 +43,7 @@
   <div class="dg-bottom">
     {#each g.rewards as r, i (i)}<span>{reward(r)}</span>{/each}
     <span class="dg-gap"></span>
-    {#if g.claimable}<button class="dg-claim" disabled={claiming} onclick={async (e) => { e.stopPropagation(); claiming = true; try { await onClaim(); } finally { claiming = false; } }}>{claiming ? "…" : word("UI/Generic/Claim") || "Claim"}</button>
+    {#if g.claimable && onClaim}<button class="dg-claim" disabled={claiming} onclick={async (e) => { e.stopPropagation(); claiming = true; try { await onClaim?.(); } finally { claiming = false; } }}>{claiming ? "…" : word("UI/Generic/Claim") || "Claim"}</button>
     {:else if !completed && !expired && left}<span class="dg-dim">⏱ {left}</span>{/if}
   </div>
 </div>

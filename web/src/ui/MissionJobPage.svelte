@@ -11,13 +11,14 @@
   import type { AppFlow, EpicArcsRead, SeparateMissionDetails } from "../app/flow.ts";
   import { openAgentMissionJob, openEpicArcJob, openJobBoardBrowse } from "./jobBoardRequests.ts";
   import { loadContentTags } from "../app/api.ts";
-  import { contentTagWeight, PRIMARY_MISSION_FEATURE_TAGS, sortContentTags } from "../bridge/jobBoardTags.ts";
+  import { contentTagWeight, PRIMARY_MISSION_FEATURE_TAGS, relevanceTagType, sortContentTags } from "../bridge/jobBoardTags.ts";
   import { fleetMissionLink, FLEET_MISSION_DRAG_HINT, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import RelatedOpportunities from "./RelatedOpportunities.svelte";
+  import type { RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import { agentActionsLabels as ownerMenuLabels, opportunityAgentActions } from "./opportunityAgentMenu.ts";
   import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
@@ -45,8 +46,9 @@
   import ContactActionDialog from "./ContactActionDialog.svelte";
   import { agentMissionTrackable, isAgentMissionTracked, toggleTrackedAgentMission, trackedJobsChanged } from "./jobTracking.ts";
 
-  let { store, flow, onBack, details, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, onBack, details, daily, onClaimDaily, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; onBack?: () => void; details?: SeparateMissionDetails;
+    daily?: readonly RelatedDailyGoal[]; onClaimDaily?: (goalID: string) => Promise<void>;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
@@ -133,8 +135,7 @@
     if (shift && openSeparate) openSeparate(flow, agentID);
     else openAgentMissionJob(agentID);
   }
-  const missionTagType = (id: string): string | null => tagFacts[id]?.type
-    ?? (id.startsWith("feature_") ? "feature" : id.startsWith("career_path_") ? "career_path" : id.startsWith("activity_") ? "activity" : null);
+  const missionTagType = (id: string): string | null => tagFacts[id]?.type ?? relevanceTagType(id);
   const relatedProfile = $derived(new Map((missionTagIDs ?? ["feature_agent_missions"]).map(id => [
     id, id === "feature_agent_missions" ? 15 : id === "feature_epic_arcs" ? 20 : contentTagWeight(id, missionTagType(id)),
   ])));
@@ -777,7 +778,7 @@
     {#if opportunities && missionDetails}
       {#key `${pageAgentID}:${missionDetails.contentID}:${fleetOwnerID ?? ""}`}
         <RelatedOpportunities {store} {flow} sourceKey={`agent_missions:${pageAgentID}${fleetOwnerID === undefined ? "" : `_${fleetOwnerID}`}`} sourceAgentID={pageAgentID}
-          profile={relatedProfile} tagType={missionTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
+          profile={relatedProfile} tagType={missionTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily} {onClaimDaily}
           onOpenArc={viewEpicArc} onViewMission={viewRelatedMission} onTalk={async id => talkToAgent(id)} {onShowSystem} {onShowMapBrowser} />
       {/key}
     {/if}

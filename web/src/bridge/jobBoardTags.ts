@@ -58,6 +58,14 @@ export function contentTagWeight(tagID: string, tagType: string | null): number 
   return ({ career_path: 10, feature: 8, activity: 5 } as Readonly<Record<string, number>>)[tagType ?? ""] ?? 0;
 }
 
+/** The built-in tag categories that contribute to the native relevance score. */
+export function relevanceTagType(id: string): string | null {
+  if (id.startsWith("feature_")) return "feature";
+  if (id.startsWith("career_path_")) return "career_path";
+  if (id.startsWith("activity_")) return "activity";
+  return null;
+}
+
 /** achievement_system CAREER_PROGRAM_CATEGORIES: each career path tag's career program category. */
 export const CAREER_PROGRAM_CATEGORIES: Readonly<Record<string, string>> = {
   career_path_enforcer: "d8b3800a-6010-52d7-80e1-661e034abcf4", career_path_explorer: "11786b48-9096-5848-aea7-9e285b80f707",

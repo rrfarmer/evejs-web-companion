@@ -1,24 +1,28 @@
 <script lang="ts">
-  import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
+  import type { AppFlow, DailyGoal, EpicArcsRead } from "../app/flow.ts";
   import { loadClientMission } from "../app/api.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { isEpicArcInBrowse, type EpicArcView } from "../bridge/epicArcs.ts";
   import { agentMissionContentTags, isMissionInBrowse, relevanceScore } from "../bridge/jobBoardTags.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { JournalMission } from "../store/types.ts";
+  import DailyGoalCard from "./DailyGoalCard.svelte";
+  import { contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import EpicArcCard from "./EpicArcCard.svelte";
+  import { openDailyGoalJob } from "./jobBoardRequests.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
 
-  let { store, flow, sourceKey, sourceAgentID, profile, tagType, arcs, featureTag, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, sourceKey, sourceAgentID, profile, tagType, arcs, featureTag, daily, onClaimDaily, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; sourceKey: string; sourceAgentID: number | null;
     profile: ReadonlyMap<string, number>; tagType: (id: string) => string | null;
     arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
+    daily?: readonly RelatedDailyGoal[]; onClaimDaily?: (goalID: string) => Promise<void>;
     onOpenArc: (arcID: number, separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void;
     onTalk: (agentID: number) => Promise<void>; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
-  const { agents, names, words, health } = store;
+  const { agents, names, words, health, station } = store;
   const title = "UI/Opportunities/RelatedOpportunities";
   const empty = "UI/Opportunities/NoOpportunitiesFound";
   const previous = "UI/Commands/Previous";
@@ -30,6 +34,33 @@
     : []);
   const tags = new Map<number, Promise<readonly string[]>>();
   let missionCandidates = $state.raw<{ mission: JournalMission; tags: readonly string[] }[]>([]);
+  let fallbackGoals = $state.raw<readonly DailyGoal[]>([]);
+  let fallbackTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
+  const canMatchDaily = $derived([...profile.keys()].some(id => id === DAILY_GOAL_FEATURE || id.startsWith("career_path_") || id.startsWith("activity_")));
+  $effect(() => {
+    if (daily !== undefined || !canMatchDaily || !$station.online) return;
+    let current = true, read = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      const request = ++read;
+      const goals = await flow.dailyGoals().catch(() => null);
+      if (current && request === read && goals) fallbackGoals = goals;
+    };
+    void refresh();
+    void contributionMethodTags(flow).then(tags => { if (current) fallbackTags = tags; });
+    const notices = flow.gatewayNotices;
+    let seen = notices.get()?.n;
+    const stop = notices.subscribe(notice => {
+      if (!notice || notice.n === seen) return;
+      seen = notice.n;
+      if (!DAILY_GOAL_NOTICES.has(notice.typeName)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), 50);
+    });
+    return () => { current = false; clearTimeout(timer); stop(); };
+  });
+  const dailyCandidates = $derived(daily ?? fallbackGoals.filter(goal => isDailyGoalInBrowse(goal, $station.cloneGrade))
+    .map(goal => ({ goal, tags: dailyGoalTags(goal, fallbackTags) })));
   $effect(() => {
     flow.requestWords([title, empty, previous, next]);
     if (canReadMissions && !$agents.journal) void flow.loadJournal().catch(() => {});
@@ -54,8 +85,9 @@
   const systemOf = (agentID: number | null) => agentID === null ? null : $agents.agentSolarSystems[agentID] ?? null;
   const origin = $derived(systemOf(sourceAgentID));
   const candidates = $derived([
-    ...arcs.filter(isEpicArcInBrowse).map(arc => ({ key: `epic_arcs:${arc.epicArcID}`, agentID: arc.activeAgentID, arc, mission: null, tags: ["feature_epic_arcs"] })),
-    ...missionCandidates.map(({ mission, tags }) => ({ key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, arc: null, mission, tags })),
+    ...arcs.filter(isEpicArcInBrowse).map(arc => ({ key: `epic_arcs:${arc.epicArcID}`, agentID: arc.activeAgentID, arc, mission: null, goal: null, tags: ["feature_epic_arcs"] })),
+    ...missionCandidates.map(({ mission, tags }) => ({ key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, arc: null, mission, goal: null, tags })),
+    ...dailyCandidates.map(({ goal, tags }) => ({ key: dailyGoalJobKey(goal.goalID), agentID: null, arc: null, mission: null, goal, tags })),
   ].filter(row => row.tags.some(tag => profile.has(tag))));
   $effect(() => {
     for (const { agentID } of [...candidates, { agentID: sourceAgentID }]) {
@@ -106,6 +138,10 @@
           {:else if row.mission && row.agentID !== null}
             {@const agentID = row.agentID}
             <MissionJobCard {store} {flow} mission={row.mission} onOpen={separate => onViewMission(agentID, separate)} />
+          {:else if row.goal}
+            {@const goal = row.goal}
+            <DailyGoalCard {store} {flow} {goal} onOpen={() => openDailyGoalJob(goal.goalID)}
+              onClaim={onClaimDaily ? () => onClaimDaily(goal.goalID) : undefined} />
           {/if}
         </div>
       {/each}

@@ -5,12 +5,15 @@
   // button where claimable); Operational Intel (DetailsPageOperationalIntelTitle: the help text); the description
   // (DetailsPageDescriptionTitle). Not here: the contribution method's attribute card (its icon and title from the
   // client's method definitions), the aura panel, the completion convenience (PayForCompletion).
+  import type { Snippet } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, DailyGoal } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, onBack, onClaim }: { store: ClientStore; flow: AppFlow; goal: DailyGoal; onBack: () => void; onClaim: () => Promise<void> } = $props();
+  let { store, flow, goal: g, onBack, onClaim, related }: {
+    store: ClientStore; flow: AppFlow; goal: DailyGoal; onBack: () => void; onClaim: () => Promise<void>; related?: Snippet;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -51,6 +54,7 @@
   </div>
   {#if g.helpTextID}<section><h3>{word(D + "DetailsPageOperationalIntelTitle")}</h3><p>{word(`#${g.helpTextID}`)}</p></section>{/if}
   {#if g.descriptionID}<section><h3>{word(D + "DetailsPageDescriptionTitle")}</h3><p>{word(`#${g.descriptionID}`)}</p></section>{/if}
+  {@render related?.()}
 </div>
 
 <style>
