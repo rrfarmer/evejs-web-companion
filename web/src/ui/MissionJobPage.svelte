@@ -156,6 +156,13 @@
     copy: ["/Carbon/UI/Controls/Common/Copy", "Copy"],
   } as const;
   const locationMenu = new ContextMenu();
+  const missionMenuLabels = {
+    agent: ["UI/Agents/Agent", "Agent"],
+    location: ["UI/Common/Location", "Location"],
+    view: ["UI/Opportunities/ViewOpportunity", "View Opportunity"],
+    track: ["UI/Common/Track", "Track"],
+    untrack: ["UI/Common/Untrack", "Untrack"],
+  } as const;
   const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
   const ownerMenuLabels = {
     talk: ["UI/Chat/StartConversationAgent", "Start Conversation"],
@@ -181,8 +188,17 @@
   let ownerContact = $state<(ContactAction & { scope: ContactScope }) | null>(null);
   onDestroy(() => locationMenu.close());
 
-  function menuEntry([path, fallback]: readonly [string, string], run: () => void): ContextEntry {
-    return { path, label: plainText($words.templates[path] ?? fallback), run };
+  function menuWord([path, fallback]: readonly [string, string]): string {
+    return plainText($words.templates[path] ?? "") || fallback;
+  }
+
+  function menuEntry(words: readonly [string, string], run: () => void): ContextEntry {
+    return { path: words[0], label: menuWord(words), run };
+  }
+
+  function ownerInfoEntry(kind: "agent" | "corporation", id: number): ContextEntry {
+    return { ...menuEntry(stationMenuLabels.info, () => showInfo(kind === "agent"
+      ? { kind: "character", characterID: id } : { kind: "corporation", corporationID: id })), info: true };
   }
 
   function talkToAgent(id: number): void {
@@ -253,10 +269,7 @@
     const target = event.currentTarget as HTMLElement;
     const box = target.getBoundingClientRect();
     const mouse = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
-    const entries: (ContextEntry | null)[] = [
-      { ...menuEntry(stationMenuLabels.info, () => showInfo(kind === "agent"
-        ? { kind: "character", characterID: id } : { kind: "corporation", corporationID: id })), info: true },
-    ];
+    const entries = [ownerInfoEntry(kind, id)];
     const copy = textLink ? [null, menuEntry(stationMenuLabels.copy, () => {
       void navigator.clipboard.writeText(`<a href="${url}">${labelEscaped(displayName)}</a>`).catch(() => {});
     })] : [];
@@ -277,18 +290,51 @@
     return portrait ? [portrait, silhouette] : [silhouette];
   }
 
-  function openHeaderSystemMenu(event: MouseEvent | KeyboardEvent, systemID: number): void {
-    event.preventDefault();
-    event.stopPropagation();
-    const target = event.currentTarget as HTMLElement;
-    const bounds = target.getBoundingClientRect();
-    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+  function headerSystemActions(systemID: number): (ContextEntry | null)[] {
     const localized = $names.resolved[`localizedSystem:${systemID}`] ?? undefined;
-    const actions = mapLocationMenu(store, flow, systemID, () => localized ?? headerSystemName, saved => {
+    return mapLocationMenu(store, flow, systemID, () => localized ?? headerSystemName, saved => {
       homeStationID = null;
       bookmark = saved;
     }, onShowSystem, onShowMapBrowser, 5, localized);
-    locationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, actions);
+  }
+
+  function headerMenuAnchor(event: MouseEvent | KeyboardEvent): readonly [number, number] {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0)) return [event.clientX, event.clientY];
+    const bounds = (event.target as HTMLElement).getBoundingClientRect();
+    return [bounds.left, bounds.bottom];
+  }
+
+  function openHeaderSystemMenu(event: MouseEvent | KeyboardEvent, systemID: number): void {
+    locationMenu.open(...headerMenuAnchor(event), headerSystemActions(systemID));
+  }
+
+  function openMissionHeaderMenu(event: MouseEvent | KeyboardEvent, id: number): void {
+    if (!onBack) return;
+    const target = event.currentTarget as HTMLElement;
+    const agent = $names.resolved[`localizedAgent:${id}`];
+    const agentLabel = agent ? agent + "*" : agentName(id);
+    const agentRow = (actions: readonly (ContextEntry | null)[]): ContextEntry => ({
+      label: `${menuWord(missionMenuLabels.agent)}: ${agentLabel}`, hint: agent ? agentName(id) : undefined, sub: actions,
+    });
+    const entries: (ContextEntry | null)[] = [];
+    if (headerSystemID !== null && headerSystemName) {
+      const systemLabel = headerLocalizedSystemName ? headerLocalizedSystemName + "*" : headerSystemName;
+      entries.push({ label: `${menuWord(missionMenuLabels.location)}: ${systemLabel}`,
+        hint: headerLocalizedSystemName ? headerSystemName : undefined, sub: headerSystemActions(headerSystemID) }, null);
+    }
+    entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
+      icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" }, null,
+      menuEntry(missionMenuLabels.view, () => { void run(() => flow.openMissionDetails(id)); }));
+    const mission = trackableMission;
+    if (mission) entries.push({ ...menuEntry(missionTrackWords, () => toggleTrackedAgentMission(characterID, mission)),
+      icon: missionTrackIcon });
+    const info = ownerInfoEntry("agent", id);
+    const update = locationMenu.open(...headerMenuAnchor(event), [agentRow([info]), ...entries]);
+    void agentMenuEntries(id).then(actions => {
+      if (target.isConnected) update([agentRow([info, null, ...actions]), ...entries]);
+    }).catch(() => {});
   }
 
   function openLocationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, text: string, runs: readonly PlaceRun[]): void {
@@ -407,6 +453,10 @@
     void $trackedJobsChanged;
     return trackableMission !== undefined && isAgentMissionTracked(characterID, trackableMission);
   });
+  const missionTrackWords = $derived(missionTracked ? missionMenuLabels.untrack : missionMenuLabels.track);
+  const missionTrackIcon = $derived(missionTracked
+    ? "res:/UI/Texture/eveicon/control_icons/camera_untrack_16px.png"
+    : "res:/UI/Texture/eveicon/system_icons/visibility_16px.png");
   $effect(() => {
     if (!pageOpen) {
       return;
@@ -452,7 +502,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
-      "UI/Common/Track", "UI/Common/Untrack",
+      ...Object.values(missionMenuLabels).map(([path]) => path),
       ...mapLocationMenuWords,
       ...Object.values(headerSystemWords).map(([path]) => path),
       ...Object.values(stationMenuLabels).map(([path]) => path),
@@ -610,40 +660,45 @@
   {@const page = pageShown.page}
   {@const pageAgentID = pageShown.agentID}
   <section class="mission-page">
-    {#if headerSystemID !== null && headerSystemName}
-      {@const systemID = headerSystemID}
-      {@const security = securityOf(systemID)}
-      <button type="button" class="mission-page-system" aria-haspopup="menu"
-        onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: systemID })}
-        oncontextmenu={event => openHeaderSystemMenu(event, systemID)}
-        onkeydown={event => {
-          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openHeaderSystemMenu(event, systemID);
-        }}>
-        {#if headerDistance}<span class="system-distance">{headerDistance}</span>{/if}
-        <span class="system-name" title={headerLocalizedSystemName ? headerSystemName : undefined}>{headerLocalizedSystemName ? headerLocalizedSystemName + "*" : headerSystemName}</span>
-        {#if security !== null}<span class="system-security" style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</span>{/if}
-      </button>
-    {/if}
-    <h2 class="mission-page-title">
-      {page.title ?? "Mission"}
-      {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
-    </h2>
-    <p class="controls">
-      {#if trackableMission}
-        {@const mission = trackableMission}
-        <button type="button" class="mission-page-track" class:tracked={missionTracked} aria-pressed={missionTracked}
-          onclick={() => toggleTrackedAgentMission(characterID, mission)}>
-          <img alt="" src={clientTexture(missionTracked
-            ? "res:/UI/Texture/eveicon/control_icons/camera_untrack_16px.png"
-            : "res:/UI/Texture/eveicon/system_icons/visibility_16px.png")} />
-          {plainText($words.templates[missionTracked ? "UI/Common/Untrack" : "UI/Common/Track"] ?? "") || (missionTracked ? "Untrack" : "Track")}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the header handles a context menu without intercepting primary actions) -->
+    <header class="mission-page-header" role="group" oncontextmenu={event => openMissionHeaderMenu(event, pageAgentID)}
+      onkeydown={event => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMissionHeaderMenu(event, pageAgentID);
+      }}>
+      {#if headerSystemID !== null && headerSystemName}
+        {@const systemID = headerSystemID}
+        {@const security = securityOf(systemID)}
+        <button type="button" class="mission-page-system" aria-haspopup="menu"
+          onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: systemID })}
+          oncontextmenu={event => openHeaderSystemMenu(event, systemID)}
+          onkeydown={event => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openHeaderSystemMenu(event, systemID);
+          }}>
+          {#if headerDistance}<span class="system-distance">{headerDistance}</span>{/if}
+          <span class="system-name" title={headerLocalizedSystemName ? headerSystemName : undefined}>{headerLocalizedSystemName ? headerLocalizedSystemName + "*" : headerSystemName}</span>
+          {#if security !== null}<span class="system-security" style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</span>{/if}
         </button>
       {/if}
-      <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
-        {page.talk ?? "Start conversation"}
-      </button>
-      <button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>
-    </p>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (the heading opens its context menu with Shift+F10) -->
+      <h2 class="mission-page-title" tabindex={onBack ? 0 : undefined}>
+        {page.title ?? "Mission"}
+        {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
+      </h2>
+      <p class="controls">
+        {#if trackableMission}
+          {@const mission = trackableMission}
+          <button type="button" class="mission-page-track" class:tracked={missionTracked} aria-pressed={missionTracked}
+            onclick={() => toggleTrackedAgentMission(characterID, mission)}>
+            <img alt="" src={clientTexture(missionTrackIcon)} />
+            {menuWord(missionTrackWords)}
+          </button>
+        {/if}
+        <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
+          {page.talk ?? "Start conversation"}
+        </button>
+        <button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>
+      </p>
+    </header>
     {#if $words.available === false}
       <p class="note mission-page-wordless">The mission's details are worded with the retail client's own text, which this server has no client to read from.</p>
     {/if}
