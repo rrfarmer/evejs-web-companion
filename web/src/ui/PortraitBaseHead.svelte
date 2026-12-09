@@ -15,6 +15,7 @@
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
   import { compressedSupport, loadDds } from "../three/ddsTexture";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
+  import { bindPortraitIdle, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
   let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false,
@@ -80,6 +81,8 @@
   let headBounds = $state.raw<THREE.Box3 | null>(null);
   let outfitBounds = $state.raw<THREE.Box3 | null>(null);
   let hairBounds = $state.raw<THREE.Box3 | null>(null);
+  let previewIdle = $state.raw<PortraitIdle | null>(null);
+  let previewIdleLoading = $state(false);
   let viewportAspect = $state(1);
   let yaw = $state(0), pitch = $state(0), zoom = $state(1), pan = $state(0);
   // CharacterSceneContext / SetupInteriourCamera uses a 0.6 linear zoom with the scene camera's 1:2 eye direction.
@@ -294,6 +297,62 @@
       canvas.removeEventListener("wheel", wheel);
       renderer?.dispose();
       renderer?.forceContextLoss();
+    };
+  });
+
+  $effect(() => {
+    const gender = model;
+    if (!characterPreview || !renderer) return;
+    const request = new AbortController();
+    previewIdle = null;
+    previewIdleLoading = true;
+    void fetch(`/client-assets/portrait-head/${gender}.pose.json`, { signal: request.signal })
+      .then(async response => response.ok ? await response.json() as PortraitIdle : null)
+      .then(idle => { if (!request.signal.aborted && idle?.duration && idle.speed > 0 && idle.tracks) previewIdle = idle; })
+      .catch(() => null)
+      .finally(() => { if (!request.signal.aborted) previewIdleLoading = false; });
+    return () => request.abort();
+  });
+
+  $effect(() => {
+    const active = renderer;
+    const idle = previewIdle;
+    if (!characterPreview || !active || !idle || !fullBodyBounds || display !== "ready" || outfitDisplay !== "ready" ||
+        (visibleHairstyle && hairDisplay === "loading")) return;
+    const pose = bindPortraitIdle(scene, idle);
+    let frame = 0;
+    let start = 0;
+    let last = 0;
+    let visible = false;
+    const paint = (now: number) => {
+      if (!start) start = now;
+      if (now - last >= 1000 / 24) {
+        last = now;
+        pose((now - start) / 1000);
+        active.render(scene, camera);
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    const update = () => {
+      if (visible && document.visibilityState === "visible") {
+        if (!frame) frame = requestAnimationFrame(paint);
+      } else {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const viewport = new IntersectionObserver(([entry]) => {
+      visible = Boolean(entry?.isIntersecting);
+      update();
+    });
+    pose(0);
+    active.render(scene, camera);
+    viewport.observe(canvas);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      viewport.disconnect();
+      document.removeEventListener("visibilitychange", update);
+      cancelAnimationFrame(frame);
     };
   });
 
@@ -1437,9 +1496,10 @@
   data-portrait-outfit={outfit ? outfitDisplay : undefined}
   onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag} onlostpointercapture={endDrag}
   oncontextmenu={event => { if (outfit) event.preventDefault(); }}
-  hidden={display !== "ready" || (Boolean(outfit) && outfitDisplay !== "ready") || (Boolean(backdropUrl) && backdropDisplay === "loading")} role="img"
+  hidden={display !== "ready" || (Boolean(outfit) && outfitDisplay !== "ready") || previewIdleLoading ||
+    (Boolean(backdropUrl) && backdropDisplay === "loading")} role="img"
   aria-label={outfit ? "Full-body character preview" : (model === "female" ? "Female base head" : "Male base head") + (backdropUrl ? " with selected backdrop" : "")}></canvas>
-{#if outfit && (display !== "ready" || outfitDisplay !== "ready")}
+{#if outfit && (display !== "ready" || outfitDisplay !== "ready" || previewIdleLoading)}
   <p role="status">{display === "unavailable" || outfitDisplay === "unavailable" ? "This character preview could not be displayed." : "Loading character preview…"}</p>
 {:else if display !== "ready"}
   <p role="status">{display === "loading" ? "Loading base head…" : "This base head could not be displayed."}</p>
