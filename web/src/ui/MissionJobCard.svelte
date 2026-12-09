@@ -34,6 +34,7 @@
     flow.loadImageServer();
     flow.requestAgentRecord(agentID);
     flow.requestNames([{ kind: "agent", id: agentID }, { kind: "localizedAgent", id: agentID }]);
+    if (record?.solarSystemID) flow.requestNames([{ kind: "system", id: record.solarSystemID }]);
     const ids = [mission.missionTitleID, record?.divisionNameID ?? null].filter((id): id is number => id !== null && id > 0);
     flow.requestWords(["UI/Agents/AgentEntry/Level", "UI/Agents/StandardMission/ImportantStandingsWarning", "UI/Generic/Expired", FLEET_MISSION_LINK_LABEL, ...ids.map((id) => `#${id}`)]);
   });
@@ -68,7 +69,7 @@
   });
 </script>
 
-<div class="mj-card" role="button" tabindex="-1" draggable={fleetLink !== null}
+<div class="mj-card opportunity-list-entry" role="button" tabindex="0" draggable={fleetLink !== null}
   ondragstart={event => {
     if (fleetLink) startLinkDrag(event, fleetLink.url, fleetLink.text);
     else event.preventDefault();
@@ -77,14 +78,17 @@
   event.preventDefault();
   onOpen(event.shiftKey);
 }}>
-  <div class="mj-top">
-    <span class="mj-dim">{resolvedName($names.resolved, "agent", agentID, "")}</span>
-    <span class="mj-portrait"><img alt="" src={portraitUrl($imageServer, agentID, 64)} />
+  <div class="mj-top opportunity-list-contents">
+    <span class="mj-dim opportunity-list-hide">{resolvedName($names.resolved, "agent", agentID, "")}</span>
+    <span class="mj-portrait opportunity-list-portrait"><img alt="" src={portraitUrl($imageServer, agentID, 64)} />
       {#if expired}<span class="mj-state" title={word("UI/Generic/Expired")}>⌛</span>{/if}</span>
   </div>
-  <div class="mj-title">{title}</div>
-  <div class="mj-sub">{subtitle}</div>
-  <div class="mj-bottom">
+  <div class="mj-title opportunity-list-title">{title}</div>
+  {#if record?.solarSystemID}
+    <div class="mj-list-system opportunity-list-location">{resolvedName($names.resolved, "system", record.solarSystemID, "")}</div>
+  {/if}
+  <div class="mj-sub opportunity-list-detail">{subtitle}</div>
+  <div class="mj-bottom opportunity-list-tail">
     {#if mission.importantMission}<span class="mj-important" title={word("UI/Agents/StandardMission/ImportantStandingsWarning")}>!</span>{/if}
     {#if left}<span class="mj-dim">⏱ {expired ? word("UI/Generic/Expired") : left}</span>{/if}
   </div>
@@ -98,6 +102,7 @@
   .mj-portrait img { width: 40px; height: 40px; border-radius: 50%; }
   .mj-state { position: absolute; right: -4px; bottom: -4px; font-size: 12px; background: rgba(0, 0, 0, 0.6); border-radius: 50%; padding: 1px; color: #d4534f; }
   .mj-title { font-weight: bold; padding-top: 4px; }
+  .mj-list-system { display: none; }
   .mj-sub { flex: 1; font-size: 12px; opacity: 0.75; }
   .mj-bottom { display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding: 2px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); }
   .mj-important { color: #e0913a; font-weight: bold; }

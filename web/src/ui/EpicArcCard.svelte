@@ -56,27 +56,27 @@
 
 <EpicArcContextMenu {store} {flow} {arc} {onTalk} {onViewMission} {onShowSystem} {onShowMapBrowser}>
   {#snippet children(menu)}
-    <div class="ea-card" role="button" tabindex="0" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"}
+    <div class="ea-card opportunity-list-entry" role="button" tabindex="0" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"}
       draggable={!!title} ondragstart={dragArc}
       onclick={event => onOpen(event.shiftKey)} oncontextmenu={menu.open} onkeydown={event => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(event.shiftKey); }
         else menu.key(event);
       }}>
-      {#if look}<img class="ea-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
-      <div class="ea-gradient"></div>
-      {#if look}<img class="ea-logo" alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}
-      <div class="ea-top">
-        {#if featureTag?.icon}<img class="ea-tag" alt="" src={clientTexture(featureTag.icon)} />{/if}
-        <span class="ea-dim">{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
-        {#if arc.state === ARC_STARTED}<span class="ea-gauge" style:--outer={`${ratio * 360}deg`}><span>{Math.floor(ratio * 100)}%</span></span>{/if}
+      {#if look}<img class="ea-bg opportunity-list-hide" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
+      <div class="ea-gradient opportunity-list-hide"></div>
+      {#if look}<img class="ea-logo opportunity-list-hide" alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}
+      <div class="ea-top opportunity-list-contents">
+        {#if featureTag?.icon}<img class="ea-tag opportunity-list-icon" alt="" src={clientTexture(featureTag.icon)} />{/if}
+        <span class="ea-dim opportunity-list-hide">{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
+        {#if arc.state === ARC_STARTED}<span class="ea-gauge opportunity-list-gauge opportunity-list-tail" style:--outer={`${ratio * 360}deg`}><span>{Math.floor(ratio * 100)}%</span></span>{/if}
       </div>
-      {#if systemID !== null}<div class="ea-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", systemID, "")}</div>{/if}
-      <div class="ea-middle">
-        {#if arc.factionID}<div class="ea-sub">{resolvedName($names.resolved, "owner", arc.factionID, "")}</div>{/if}
-        <div class="ea-title">{title}</div>
+      {#if systemID !== null}<div class="ea-system opportunity-list-location">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", systemID, "")}</div>{/if}
+      <div class="ea-middle opportunity-list-contents">
+        {#if arc.factionID}<div class="ea-sub opportunity-list-detail">{resolvedName($names.resolved, "owner", arc.factionID, "")}</div>{/if}
+        <div class="ea-title opportunity-list-title">{title}</div>
       </div>
       {#if state}
-        <div class="ea-state" style:color={state.color}>
+        <div class="ea-state opportunity-list-tail" style:color={state.color}>
           <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/${state.icon}_16px.png`)} /> {state.text}
         </div>
       {/if}

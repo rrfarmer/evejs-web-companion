@@ -28,15 +28,15 @@
   const trackable = $derived(p.state === 1 && job.participation === 1);
 </script>
 
-<div class="jb-card" role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+<div class="jb-card opportunity-list-entry" role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
   onOpen(event.shiftKey);
 }}>
-  <div class="jb-card-top"><span class="jb-dim">{nameAny("owner", job.corporationID)}</span>
-    <span class="jb-gauge" style:--outer={`${Math.min(1, pct) * 360}deg`} style:--inner={`${Math.min(1, mine) * 360}deg`}><span>{Math.floor(pct * 100)}%</span></span></div>
-  <div class="jb-title">{p.name}</div>
-  <div class="jb-bottom">
+  <div class="jb-card-top opportunity-list-contents"><span class="jb-dim opportunity-list-location">{nameAny("owner", job.corporationID)}</span>
+    <span class="jb-gauge opportunity-list-gauge opportunity-list-tail" style:--outer={`${Math.min(1, pct) * 360}deg`} style:--inner={`${Math.min(1, mine) * 360}deg`}><span>{Math.floor(pct * 100)}%</span></span></div>
+  <div class="jb-title opportunity-list-title">{p.name}</div>
+  <div class="jb-bottom opportunity-list-tail">
     {#if claim}<span class="gold">{word("UI/Corporations/Goals/ClaimValue", { rewardValue: isk(job.unredeemed * p.iskPerUnit) })}</span>
     {:else}<span>¤ {isk(left(job))}</span>{/if}
     {#if job.participation === 1}<span class="jb-dim" title={word("UI/Corporations/FreelanceProjects/YouAreAParticipant")}>✔</span>{/if}
@@ -55,6 +55,6 @@
   .jb-gauge span { width: 30px; height: 30px; border-radius: 50%; background: conic-gradient(#d4aa3c var(--inner), #111 0); display: flex; align-items: center; justify-content: center; font-size: 10px; }
   .jb-title { flex: 1; font-weight: bold; padding-top: 6px; }
   .jb-track { all: unset; cursor: pointer; opacity: 0; padding: 0 4px; }
-  .jb-card:hover .jb-track, .jb-track.on { opacity: 1; }
+  .jb-card:hover .jb-track, .jb-card:focus-within .jb-track, .jb-track.on { opacity: 1; }
   .jb-bottom { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 2px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); }
 </style>

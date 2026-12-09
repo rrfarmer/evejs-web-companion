@@ -47,7 +47,7 @@
 <DungeonContextMenu {store} {flow} {job} {onOpen} {onShowSystem} {onShowMapBrowser}>
 {#snippet children(menu)}
 <div class="dj-card-wrap">
-<div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
+<div class="dj-card opportunity-list-entry opportunity-list-with-track" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
   aria-haspopup="menu" oncontextmenu={menu.open}
   draggable={shareable} ondragstart={event => {
     if (!shareable) { event.preventDefault(); return; }
@@ -58,19 +58,19 @@
     event.preventDefault();
     onOpen(event.shiftKey);
   }}>
-  <div class="dj-top">
-    {#if feature?.icon}<img alt="" src={clientTexture(feature.icon)} />{/if}
-    <span class="dj-dim">{feature?.title ? word(`#${feature.title}`) : ""}</span>
+  <div class="dj-top opportunity-list-contents">
+    {#if feature?.icon}<img class="opportunity-list-icon" alt="" src={clientTexture(feature.icon)} />{/if}
+    <span class="dj-dim opportunity-list-hide">{feature?.title ? word(`#${feature.title}`) : ""}</span>
     {#if job.active}
-      <img class="dj-state" title={word("UI/Generic/CurrentLocation")} alt={word("UI/Generic/CurrentLocation")}
+      <img class="dj-state opportunity-list-tail" title={word("UI/Generic/CurrentLocation")} alt={word("UI/Generic/CurrentLocation")}
         src={clientTexture("res:/UI/Texture/eveicon/system_icons/location_16px.png")} />
     {/if}
   </div>
-  <div class="dj-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", job.solarSystemID, "")}{#if job.jumps !== null && job.jumps > 0}<span class="dj-dim"> · {job.jumps} {job.jumps === 1 ? "jump" : "jumps"}</span>{/if}</div>
-  <div class="dj-title">{title}</div>
-  <div class="dj-bottom">{subtitle}</div>
+  <div class="dj-system opportunity-list-location">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", job.solarSystemID, "")}{#if job.jumps !== null && job.jumps > 0}<span class="dj-dim"> · {job.jumps} {job.jumps === 1 ? "jump" : "jumps"}</span>{/if}</div>
+  <div class="dj-title opportunity-list-title">{title}</div>
+  <div class="dj-bottom opportunity-list-detail">{subtitle}</div>
 </div>
-  <div class="dj-track"><DungeonTrackButton {store} {flow} {job} compact /></div>
+  <div class="dj-track opportunity-list-track"><DungeonTrackButton {store} {flow} {job} compact /></div>
 </div>
 {/snippet}
 </DungeonContextMenu>

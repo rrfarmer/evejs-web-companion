@@ -105,7 +105,7 @@
   const DAILY_CLAIM_ERROR = "UI/Inflight/JumpThroughError";
   const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
-  const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
+  const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", "UI/Inventory/List", "UI/Inventory/Icons", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
     "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad", OPPORTUNITY_LINK_LABEL,
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
@@ -146,6 +146,21 @@
     filtersShown = !filtersShown;
     try { localStorage.setItem(FILTERS_SHOWN_KEY, filtersShown ? "1" : "0"); } catch { /* the setting is a convenience */ }
   }
+  const viewSettingKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".opportunities_list_view" : null);
+  const savedListView = $derived.by(() => {
+    try { return viewSettingKey !== null && localStorage.getItem(viewSettingKey) === "1"; }
+    catch { return false; }
+  });
+  let selectedView = $state<{ key: string; list: boolean } | null>(null);
+  const listView = $derived(selectedView && selectedView.key === viewSettingKey ? selectedView.list : savedListView);
+  function toggleListView(): void {
+    const key = viewSettingKey;
+    if (!key) return;
+    const list = !listView;
+    selectedView = { key, list };
+    try { localStorage.setItem(key, list ? "1" : "0"); } catch { /* retain the live choice */ }
+  }
+  const viewLabel = $derived(listView ? word("UI/Inventory/Icons") || "Grid view" : word("UI/Inventory/List") || "List view");
   let methodTags = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
   let missionTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
   const missionTagsAsked = new Set<number>();
@@ -154,11 +169,12 @@
   // _check_keywords against each job's title and system (sortInfo below)
   let keywords = $state.raw<readonly string[]>([]);
   let searchText = $state("");
+  const normalizedKeywords = $derived(keywords.map(keyword => keyword.toLowerCase()));
   const filtering = $derived(tab === "browse" && (contentTagFilter.length > 0 || keywords.length > 0));
   // EpicArcsFeaturePage reads only ProviderType.EPIC_ARCS, including when a mission shares its category tag.
   const keep = (tags: readonly string[], info: JobSortInfo, fromEpicArcs = false) =>
     (browseFeature !== "feature_epic_arcs" || fromEpicArcs) &&
-    (!filtering || checkContentTags(contentTagFilter, tags) && checkKeywords(keywords, info));
+    (!filtering || checkContentTags(contentTagFilter, tags) && checkKeywords(normalizedKeywords, info));
   // PageFilters._search_submitted: a typed title of an available tag adds the tag, any other text a keyword; cleared
   function searchSubmitted(): void {
     const text = searchText;
@@ -828,7 +844,8 @@
           {#if feature?.description}<p>{word(`#${feature.description}`)}</p>{/if}
         </header>
       {/if}
-      {#if tab === "browse"}<div class="jb-filters">
+      {#if tab !== "unclaimed"}<div class="jb-filters">
+        {#if tab === "browse"}
           <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: shownTagSets.length })}</b>
           <input class="jb-search" type="search" list="jb-tag-titles" placeholder={word("UI/Common/Search") || "Search"} bind:value={searchText}
             onkeydown={(e) => { if (e.key === "Enter") searchSubmitted(); }} />
@@ -839,7 +856,11 @@
             <select value={sortBy} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value as JobSort)}>
               {#each JOB_SORTS as s (s)}<option value={s}>{word(SORT_LABELS[s]) || s}</option>{/each}
             </select></label>
-        </div>{/if}
+        {/if}
+        <button class="jb-view-toggle" type="button" title={viewLabel} aria-label={viewLabel} onclick={toggleListView}>
+          <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${listView ? "grid_view" : "details_view"}_16px.png`)} />
+        </button>
+      </div>{/if}
       {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each keywords as keyword (keyword)}<button type="button" class="jb-chip selected" data-keyword={keyword}
           onclick={() => { keywords = keywords.filter((k) => k !== keyword); }}>{keyword} <span aria-hidden="true">×</span></button>{/each}{#each contentTagFilter.filter(tag => tag !== browseFeature) as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
           onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}
@@ -855,7 +876,7 @@
       {/if}
       {#if tab === "browse" && browseFeature === null}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
         onClaimAll={() => void claimDailyRewards(dailyLists.unclaimed)} />{/if}
-      <div class="jb-cards" title={tab === "browse" && visibilityLabel ? word(O + visibilityLabel) : ""}>
+      <div class="jb-cards" class:list-view={listView || tab === "unclaimed"} title={tab === "browse" && visibilityLabel ? word(O + visibilityLabel) : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} {onShowSystem} {onShowMapBrowser} arc={a}
@@ -874,11 +895,11 @@
           <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} {onShowSystem} {onShowMapBrowser} job={d} onOpen={separate => openDungeonPage(d, separate)} /></div>
         {/each}
         {#each shownOperations as operation (operation.id)}
-          <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
+          <div class="jb-mto opportunity-list-entry" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
             <MercenaryOperationContextMenu {store} {flow} {operation} {onShowSystem} {onShowMapBrowser}
               onOpen={separate => openOperation(operation.id, separate)}>
               {#snippet children(menu)}
-            <button type="button" class="jb-mto-open" draggable="true" aria-haspopup="menu" oncontextmenu={menu.open}
+            <button type="button" class="jb-mto-open opportunity-list-main" draggable="true" aria-haspopup="menu" oncontextmenu={menu.open}
               ondragstart={event => dragOpportunityLink(event, mercenaryOpportunityKey(operation.id), operationName(operation), $words.templates[OPPORTUNITY_LINK_LABEL])}
               onclick={event => openOperation(operation.id, event.shiftKey)}
               onkeydown={event => {
@@ -886,8 +907,8 @@
                 event.preventDefault();
                 openOperation(operation.id, true);
               }}>
-              <strong>{operationName(operation)}</strong>
-              <small>{nameAny("system", operation.solarSystemID)} · {operation.started ? word(MTO_STARTED) || "In Progress" : word(MTO_READY) || "Ready to Start"}</small>
+              <strong class="opportunity-list-title">{operationName(operation)}</strong>
+              <small class="mto-summary"><span class="opportunity-list-location">{nameAny("system", operation.solarSystemID)}</span><span class="mto-separator"> · </span><span class="opportunity-list-detail">{operation.started ? word(MTO_STARTED) || "In Progress" : word(MTO_READY) || "Ready to Start"}</span></small>
             </button>
               {/snippet}
             </MercenaryOperationContextMenu>
@@ -935,6 +956,10 @@
   .jb-search { width: 125px; }
   .jb-sort { display: flex; align-items: center; gap: 4px; }
   .jb-sort img { width: 16px; height: 16px; }
+  .jb-view-toggle { display: grid; place-items: center; width: 32px; height: 24px; padding: 0; margin-left: auto;
+    border: 0; background: transparent; color: inherit; cursor: pointer; flex: none; }
+  .jb-view-toggle:hover { background: #ffffff15; }
+  .jb-view-toggle img { width: 16px; height: 16px; }
   .jb-slot { display: flex; flex-direction: column; min-width: 0; }
   .jb-slot > :global(*) { flex: 1; }
   .jb-chip { border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.1); color: inherit; padding: 2px 8px; cursor: pointer; }
@@ -945,4 +970,42 @@
   .jb-season { width: 100%; height: 242px; display: flex; flex-direction: column; align-items: start; justify-content: end; padding: 20px 40px 20px 20px; margin-bottom: 8px; background-size: cover; background-position: center; color: #fff; text-align: left; }
   .jb-season strong { font-size: 24px; }
   .jb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .jb-cards.list-view { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 4px; }
+  .list-view .jb-slot { display: block; }
+  .list-view :global(.opportunity-list-entry) {
+    box-sizing: border-box; display: flex; align-items: center; gap: 8px; height: 46px; min-width: 0;
+    padding: 0 12px 0 16px; border-radius: 0 6px 6px 0;
+    background: linear-gradient(90deg, #0b111d 64%, #15202d 64%); font-size: 13px;
+  }
+  .list-view :global(.opportunity-list-entry:hover) { filter: brightness(1.14); }
+  .list-view :global(.opportunity-list-main) {
+    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0;
+  }
+  .list-view :global(.opportunity-list-contents), .list-view .mto-summary { display: contents; }
+  .list-view :global(.opportunity-list-hide), .list-view .mto-separator { display: none; }
+  .list-view :global(.opportunity-list-icon) { flex: none; width: 16px; height: 16px; }
+  .list-view :global(.opportunity-list-icon.dg-top) { width: auto; }
+  .list-view :global(.opportunity-list-portrait), .list-view :global(.opportunity-list-portrait img) {
+    flex: none; width: 28px; height: 28px;
+  }
+  .list-view :global(.opportunity-list-portrait) { order: 2; }
+  .list-view :global(.mj-list-system) { display: block; }
+  .list-view :global(.opportunity-list-title),
+  .list-view :global(.opportunity-list-location),
+  .list-view :global(.opportunity-list-detail) {
+    min-width: 0; max-width: none; padding: 0; margin: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit;
+  }
+  .list-view :global(.opportunity-list-title) { order: 1; flex: 1; }
+  .list-view :global(.opportunity-list-location) { order: 2; max-width: 24%; }
+  .list-view :global(.opportunity-list-detail) { order: 3; flex: 0 1 35%; }
+  .list-view :global(.opportunity-list-tail) {
+    order: 4; flex: none; max-width: 32%; padding-block: 0; white-space: nowrap; background: transparent;
+  }
+  .list-view :global(.opportunity-list-tail:empty) { display: none; }
+  .list-view :global(.opportunity-list-gauge) { width: 28px; height: 28px; flex: none; margin: 0; }
+  .list-view :global(.opportunity-list-gauge > span) { width: 23px; height: 23px; font-size: 9px; }
+  .list-view :global(.opportunity-list-track) { bottom: auto; top: 50%; transform: translateY(-50%); }
+  .list-view :global(.opportunity-list-with-track) { padding-right: 38px; }
+  .jb-mto.opportunity-list-entry { cursor: pointer; }
 </style>

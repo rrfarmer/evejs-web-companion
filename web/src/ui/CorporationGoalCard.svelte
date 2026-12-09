@@ -48,18 +48,18 @@
   const lineColor = $derived(g.state === 2 ? "#f39058" : g.state === 3 ? "#5fb85f" : g.state === 4 ? "#d4534f" : "var(--theme-focus, #58a6dc)");
 </script>
 
-<div class="cp-card" style:--line={lineColor} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+<div class="cp-card opportunity-list-entry" style:--line={lineColor} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
   onOpen(event.shiftKey);
 }} oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); e.stopPropagation(); onMenu(e); }}>
-  <img class="cp-flair" src={flair(g.careerPath)} alt="" />
-  <div class="cp-card-top">
-    <span class="cp-method" title={g.description}>{methodTitle}</span>
-    <span class="cp-gauge" title={`${Math.round(ratio * 100)}% · ${Math.round(myRatio * 100)}%`} style:--outer={`${Math.min(1, ratio) * 360}deg`} style:--inner={`${Math.min(1, myRatio) * 360}deg`}><span></span></span>
+  <img class="cp-flair opportunity-list-hide" src={flair(g.careerPath)} alt="" />
+  <div class="cp-card-top opportunity-list-contents">
+    <span class="cp-method opportunity-list-detail" title={g.description}>{methodTitle}</span>
+    <span class="cp-gauge opportunity-list-gauge opportunity-list-tail" title={`${Math.round(ratio * 100)}% · ${Math.round(myRatio * 100)}%`} style:--outer={`${Math.min(1, ratio) * 360}deg`} style:--inner={`${Math.min(1, myRatio) * 360}deg`}><span></span></span>
   </div>
-  <div class="cp-card-title">{g.name}</div>
-  <div class="cp-card-bottom">{#if totalIsk}<span>¤ {iskShort(totalIsk)}</span>{/if}
+  <div class="cp-card-title opportunity-list-title">{g.name}</div>
+  <div class="cp-card-bottom opportunity-list-tail">{#if totalIsk}<span>¤ {iskShort(totalIsk)}</span>{/if}
     {#if g.myUnclaimed > 0}<span class="cp-claimable" title={`${word("UI/Common/UnclaimedRewardShort")} ${isk(g.myUnclaimed * (g.amountPerUnit ?? 0))}`}>✚</span>{/if}
     {#if onClone || onViewParticipants}<span class="cp-card-actions">
       {#if onClone}<button title={word(G + "CloneProject")} onclick={(e) => { e.stopPropagation(); onClone?.(); }}>⧉</button>{/if}

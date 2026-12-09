@@ -31,18 +31,18 @@
   let claiming = $state(false);
 </script>
 
-<div class="dg-card" class:done={completed} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+<div class="dg-card opportunity-list-entry" class:done={completed} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
   onOpen(event.shiftKey);
 }}>
-  <img class="dg-flair" src={flair} alt="" />
-  <div class="dg-top"><img class="dg-air" alt="" src={clientTexture("res:/UI/Texture/classes/SkillPlan/airLogo.png")} /><span>{word("UI/DailyGoals/CardTitle")}</span>
+  <img class="dg-flair opportunity-list-hide" src={flair} alt="" />
+  <div class="dg-top opportunity-list-icon"><img class="dg-air" alt="" src={clientTexture("res:/UI/Texture/classes/SkillPlan/airLogo.png")} /><span class="opportunity-list-hide">{word("UI/DailyGoals/CardTitle")}</span>
     {#if completed}<span class="dg-check">✔</span>{/if}</div>
-  <div class="dg-gauge"><span style:width={`${Math.min(1, g.target ? g.current / g.target : 0) * 100}%`}></span></div>
-  <div class="dg-gauge-label" class:done={completed}>{g.current.toLocaleString("en-US")} / {g.target.toLocaleString("en-US")}</div>
-  <div class="dg-title">{g.nameID ? word(`#${g.nameID}`) : ""}</div>
-  <div class="dg-bottom">
+  <div class="dg-gauge opportunity-list-hide"><span style:width={`${Math.min(1, g.target ? g.current / g.target : 0) * 100}%`}></span></div>
+  <div class="dg-gauge-label opportunity-list-location" class:done={completed}>{g.current.toLocaleString("en-US")} / {g.target.toLocaleString("en-US")}</div>
+  <div class="dg-title opportunity-list-title">{g.nameID ? word(`#${g.nameID}`) : ""}</div>
+  <div class="dg-bottom opportunity-list-tail">
     {#each g.rewards as r, i (i)}<span>{reward(r)}</span>{/each}
     <span class="dg-gap"></span>
     {#if g.claimable && onClaim}<button class="dg-claim" disabled={claiming} onclick={async (e) => { e.stopPropagation(); claiming = true; try { await onClaim?.(); } finally { claiming = false; } }}>{claiming ? "…" : word("UI/Generic/Claim") || "Claim"}</button>
