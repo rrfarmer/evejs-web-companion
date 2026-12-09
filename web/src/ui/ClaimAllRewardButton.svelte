@@ -4,9 +4,11 @@
     readonly label: string;
     readonly icon: string | null;
     readonly entries: readonly {
-      kind: "isk" | "lp" | "sp";
+      key: string;
+      kind: "isk" | "lp" | "sp" | "item";
       icon: string;
       amount: number;
+      text?: string;
     }[];
   }
 </script>
@@ -62,10 +64,10 @@
           {#if group.icon}<img alt="" src={clientTexture(group.icon)} />{/if}
           {group.label}
         </div>
-        {#each group.entries as entry (entry.kind)}
-          <div class="reward-summary-value" class:sp={entry.kind === "sp"} data-reward-kind={entry.kind}>
-            <img alt={entry.kind === "isk" ? "ISK" : entry.kind === "sp" ? "SP" : "EverMarks"} src={clientTexture(entry.icon)} />
-            <span>{entry.amount.toLocaleString("en-US")}</span>
+        {#each group.entries as entry (entry.key)}
+          <div class="reward-summary-value" class:sp={entry.kind === "sp"} class:item={entry.kind === "item"} data-reward-kind={entry.kind}>
+            <img alt={entry.kind === "isk" ? "ISK" : entry.kind === "sp" ? "SP" : entry.kind === "lp" ? "EverMarks" : ""} src={entry.icon} />
+            <span>{entry.text ?? entry.amount.toLocaleString("en-US")}</span>
           </div>
         {/each}
       </section>
@@ -83,5 +85,6 @@
   .reward-summary-label { margin-bottom: 2px; font-weight: 600; }
   .reward-summary-value { color: #7ac789; }
   .reward-summary-value.sp { color: #77bae3; }
+  .reward-summary-value.item { color: inherit; }
   img { width: 16px; height: 16px; object-fit: contain; flex: none; }
 </style>

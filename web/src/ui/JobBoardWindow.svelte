@@ -46,7 +46,7 @@
   import OpportunityRewardRow from "./OpportunityRewardRow.svelte";
   import ClaimAllRewardButton, { type RewardSummaryGroup } from "./ClaimAllRewardButton.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
-  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalRewardIcon, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
+  import { canClaimDailyGoal, chooseDailyRewardLocation, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalRewardIcon, dailyGoalTags, hasDailyGoalItems, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
   import EpicArcCard from "./EpicArcCard.svelte";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -108,11 +108,12 @@
   const REWARDS_COUNT = "UI/Achievements/Window/Rewards/RewardsCount";
   const OMEGA_REWARDS_COUNT = "UI/Achievements/Window/Rewards/OmegaLockedRewardsCount";
   const UPGRADE_TO_CLAIM = "UI/CloneState/UpgradeToClaim";
+  const REWARD_ITEM_QUANTITY = "UI/InfoWindow/FittingItemLabelWithQuantity";
   const DAILY_CLAIM_ERROR = "UI/Inflight/JumpThroughError";
   const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", "UI/Inventory/List", "UI/Inventory/Icons", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
-    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad", OPPORTUNITY_LINK_LABEL,
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad", OPPORTUNITY_LINK_LABEL, REWARD_ITEM_QUANTITY, "#722238",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, OMEGA_REWARDS_COUNT, UPGRADE_TO_CLAIM, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -434,9 +435,14 @@
       if (row.kind === "freelance") continue;
       const totals = earned[row.kind];
       for (const reward of rewardDetails(row).rewards) {
-        const existing = totals.get(reward.kind);
-        totals.set(reward.kind, { kind: reward.kind, amount: (existing?.amount ?? 0) + reward.amount,
-          icon: existing?.icon ?? dailyGoalRewardIcon(reward, 16) });
+        const key = reward.kind === "item" ? String(reward.typeID) : reward.kind;
+        const existing = totals.get(key);
+        const amount = (existing?.amount ?? 0) + reward.amount;
+        const itemName = reward.kind === "item" ? nameAny("type", reward.typeID) : "";
+        const text = reward.kind === "item"
+          ? word(REWARD_ITEM_QUANTITY, { quantity: amount, itemName }) || `${amount} × ${itemName}`
+          : undefined;
+        totals.set(key, { key, kind: reward.kind, amount, text, icon: existing?.icon ?? dailyGoalRewardIcon(reward, 16) });
       }
     }
     const group = (id: keyof typeof earned, feature: string, fallback: string): RewardSummaryGroup => ({
@@ -519,9 +525,13 @@
     if (busy || !goals.length) return;
     busy = true;
     notice = "";
+    const pilot = $station.online?.characterID;
     try {
+      const current = await chooseDailyRewardLocation(store, flow, goals.filter(dailyCanClaim));
       for (const goal of goals) {
-        if (dailyCanClaim(goal) && !await flow.redeemDailyGoal(goal.goalID)) notice = DAILY_CLAIM_ERROR;
+        if ($station.online?.characterID !== pilot) return;
+        if (current === null && hasDailyGoalItems(goal)) continue;
+        if (dailyCanClaim(goal) && !await flow.redeemDailyGoal(goal.goalID, current === true)) notice = DAILY_CLAIM_ERROR;
       }
       await refreshDaily();
     } finally { busy = false; }
@@ -891,9 +901,11 @@
     const visit = rewardVisit;
     const pilot = $station.online?.characterID;
     try {
+      const current = await chooseDailyRewardLocation(store, flow, rows.flatMap(row => row.kind === "daily" ? [row.goal] : []));
       for (const row of rows) {
         if ($station.online?.characterID !== pilot) break;
-        const claimed = row.kind === "daily" ? await flow.redeemDailyGoal(row.id)
+        if (row.kind === "daily" && (current === null && hasDailyGoalItems(row.goal) || !dailyCanClaim(row.goal))) continue;
+        const claimed = row.kind === "daily" ? await flow.redeemDailyGoal(row.id, current === true)
           : row.kind === "corporation" ? await flow.redeemCorporationGoalReward(row.id)
           : await flow.freelanceJobAction("redeem", row.id) === null;
         if (!claimed) {

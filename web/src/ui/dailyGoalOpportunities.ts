@@ -2,6 +2,11 @@ import { loadContributionMethods } from "../app/api.ts";
 import type { AppFlow, DailyGoal } from "../app/flow.ts";
 import { contributionContentTags, DAILY_CONTRIBUTION_METHODS } from "../bridge/jobBoardTags.ts";
 import { uuidFromBytes } from "../bridge/skillPlans.ts";
+import { mount, unmount } from "svelte";
+import type { ClientStore } from "../store/clientStore.ts";
+import OpportunityClaimLocation from "./OpportunityClaimLocation.svelte";
+import { clientTexture } from "./skillGroupIcons.ts";
+import { typeIconUrl } from "./typeIcons.ts";
 
 export const DAILY_GOAL_FEATURE = "feature_daily_goals";
 export const dailyGoalJobKey = (goalID: string): string => `daily_goals:${uuidFromBytes(goalID) ?? goalID}`;
@@ -30,13 +35,38 @@ export function dailyGoalTags(goal: DailyGoal, tags: ReadonlyMap<string, readonl
 }
 
 export function dailyGoalRewardIcon(reward: DailyGoal["rewards"][number], size: 16 | 32): string {
+  if (reward.kind === "item") {
+    return reward.typeID === 83639
+      ? clientTexture("res:/UI/Texture/Icons/Inventory/nanocoating_64.png")
+      : typeIconUrl(reward.typeID) ?? "";
+  }
   if (reward.kind === "sp") {
     const thousands = [10, 25, 50, 100, 150, 250, 500, 750].find(value => reward.amount <= value * 1000);
     const name = thousands ? thousands + "k" : "1m";
-    return "res:/UI/Texture/Icons/SkillPoints/" + name + ".png";
+    return clientTexture("res:/UI/Texture/Icons/SkillPoints/" + name + ".png");
   }
   const name = reward.kind === "isk" ? "isk" : "evermark";
-  return "res:/UI/Texture/eveicon/category_icons/" + name + "_" + size + "px.png";
+  return clientTexture("res:/UI/Texture/eveicon/category_icons/" + name + "_" + size + "px.png");
+}
+
+export function hasDailyGoalItems(goal: DailyGoal): boolean {
+  return goal.rewards.some(reward => reward.kind === "item");
+}
+
+export function chooseDailyRewardLocation(store: ClientStore, flow: AppFlow, goals: readonly DailyGoal[]): Promise<boolean | null> {
+  const items = new Map<number, number>();
+  for (const goal of goals) {
+    for (const reward of goal.rewards) {
+      if (reward.kind === "item") items.set(reward.typeID, (items.get(reward.typeID) ?? 0) + reward.amount);
+    }
+  }
+  if (!items.size) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const modal = mount(OpportunityClaimLocation, {
+      target: document.body,
+      props: { store, flow, items, done: (selection: boolean | null) => { void unmount(modal); resolve(selection); } },
+    });
+  });
 }
 
 export function dailyGoalDone(goal: DailyGoal): boolean {

@@ -3,7 +3,7 @@
   import { plainText } from "../bridge/clientWords.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { dailyGoalRewardIcon } from "./dailyGoalOpportunities.ts";
-  import { clientTexture } from "./skillGroupIcons.ts";
+  import { resolvedName } from "../store/names.ts";
   import { remoteImageUrl } from "./ownerImages.ts";
 
   let { store, flow, id, kind, title, rewards, progress, systemName, corporationID, completed, busy, claimed, locked = false, onClaim, onOpen }: {
@@ -13,6 +13,7 @@
     onClaim?: () => Promise<void>; onOpen: (separate: boolean) => void;
   } = $props();
   const words = $derived(store.words);
+  const names = $derived(store.names);
   const label = (path: string, fallback: string) => plainText($words.templates[path] ?? "") || fallback;
   const claim = "UI/Generic/Claim", claimedWord = "UI/Generic/Claimed";
   const isk = "UI/Common/ISK", daily = "UI/DailyGoals/CardTitle";
@@ -43,8 +44,10 @@
   <div class="daily-reward-assets">
     {#each rewards as reward, index (index)}
       <span data-reward-kind={reward.kind} data-reward-amount={reward.amount}>
-        <img alt={unit(reward.kind)} src={clientTexture(dailyGoalRewardIcon(reward, 16))} />
-        {amount(reward.amount)}
+        <img alt={reward.kind === "item" ? resolvedName($names.resolved, "type", reward.typeID, "") : unit(reward.kind)}
+          src={dailyGoalRewardIcon(reward, 16)} />
+        {reward.kind === "item" && (reward.typeID === 83639 || reward.typeID === 83679)
+          ? label("#722238", amount(reward.amount)) : amount(reward.amount)}
       </span>
     {/each}
   </div>

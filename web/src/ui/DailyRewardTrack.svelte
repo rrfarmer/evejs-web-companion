@@ -48,7 +48,7 @@
   type State = "claimed" | "locked" | "default" | "completed";
   const stateOf = (g: DailyGoal, omegaRow: boolean): State => (done(g) && !g.claimable ? "claimed" : omegaRow && !isOmega ? "locked" : !done(g) ? "default" : "completed");
   const STATUS: Partial<Record<State, string>> = { default: D + "notEarned", completed: D + "claimable" };
-  const rewardIcon = (r: DailyGoal["rewards"][number] | undefined) => r ? clientTexture(dailyGoalRewardIcon(r, 32)) : "";
+  const rewardIcon = (r: DailyGoal["rewards"][number] | undefined) => r ? dailyGoalRewardIcon(r, 32) : "";
   const progress = $derived(alpha.at(-1)?.current ?? 0);
   const points = $derived(Array.from({ length: 12 }, (_, i) => (progress > i ? "completed" : progress === i && bonus?.current === 1 ? "active" : "inactive")));
   const expiresMs = $derived(alpha.filter((g) => g.activeUntilMs !== null && g.activeUntilMs > Date.now()).reduce<number | null>((m, g) => (m === null || g.activeUntilMs! < m ? g.activeUntilMs! : m), null));

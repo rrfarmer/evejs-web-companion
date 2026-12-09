@@ -58,7 +58,7 @@
   import { locationSolarSystems, relevanceTagType, type SystemParents } from "../bridge/jobBoardTags.ts";
   import { canContributeToCorporationGoal, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
   import { canManageFreelanceJob, closeFreelanceJob, FREELANCE_BOARD_NOTICES, FREELANCE_CLOSE_BODY, FREELANCE_CLOSE_HEADER, FREELANCE_FEATURE, freelanceJobLocations, freelanceJobProfile, freelanceJobSystem, freelanceJobTags, type FreelanceStationSystems } from "./freelanceOpportunities.ts";
-  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
+  import { canClaimDailyGoal, chooseDailyRewardLocation, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import MissionJobPage from "./MissionJobPage.svelte";
   import { iskWords } from "../bridge/questions.ts";
   import type { Colony, DamageEvent } from "../store/types.ts";
@@ -775,13 +775,16 @@
   });
 
   async function claimDailyFromPopup(popup: DailyGoalPopup, goalID: string): Promise<void> {
-    const flow = session?.flow;
+    const activeSession = session;
+    const flow = activeSession?.flow;
     const goal = dailyDetailGoals.find(row => row.goalID === goalID);
     if (!flow || !goal || !canClaimDailyGoal(goal, $station?.cloneGrade ?? null) || dailyClaims.has(goalID)) return;
     dailyClaims.add(goalID);
     popup.claimFailed = false;
     try {
-      popup.claimFailed = !await flow.redeemDailyGoal(goalID);
+      const destination = await chooseDailyRewardLocation(activeSession.store, flow, [goal]);
+      if (destination === null || activeSession !== session) return;
+      popup.claimFailed = !await flow.redeemDailyGoal(goalID, destination);
       await readDailyDetailGoals(flow);
     } finally {
       dailyClaims.delete(goalID);

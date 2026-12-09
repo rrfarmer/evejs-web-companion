@@ -725,7 +725,9 @@ export interface DailyGoal {
   readonly method: string | null;
   /** The career path (careerConst: 4 explorer, 5 industrialist, 6 enforcer, 7 soldier of fortune), null where none. */
   readonly careerPath: number | null;
-  readonly rewards: readonly ({ readonly kind: "isk" | "sp"; readonly amount: number } | { readonly kind: "lp"; readonly amount: number; readonly corporationID: number | null })[];
+  readonly rewards: readonly ({ readonly kind: "isk" | "sp"; readonly amount: number } |
+    { readonly kind: "lp"; readonly amount: number; readonly corporationID: number | null } |
+    { readonly kind: "item"; readonly amount: number; readonly typeID: number })[];
   readonly target: number; readonly current: number;
   readonly activeUntilMs: number | null;
   readonly omega: boolean; readonly rewardRequiresOmega: boolean;
@@ -4731,7 +4733,7 @@ export interface AppFlow {
   /** careerpath.get_career_path(id)'s nameID and descriptionID for each career path (the client's careerPaths data). */
   careerPathNameIDs(): Promise<Readonly<Record<number, { readonly nameID: number | null; readonly descriptionID: number | null }>>>;
   /** A daily goal's Claim (DailyGoalsMessenger.redeem: RedeemRequest, redeem_current_location false); true when done. */
-  redeemDailyGoal(goalID: string): Promise<boolean>;
+  redeemDailyGoal(goalID: string, redeemAtCurrentLocation?: boolean): Promise<boolean>;
   /** The dropbox's drag source: the pilot's items here - the hangar and the active ship's holds - as DropboxController
    * checks them (owner, flag, type and group, stack, singleton); null where not docked or unread. */
   freelanceDeliverables(): Promise<{ readonly stationID: number | null; readonly structureID: number | null; readonly shipID: number | null; readonly items: readonly FreelanceDeliverable[] } | null>;
@@ -25056,9 +25058,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (unit.isk) rewards.push({ kind: "isk", amount: int(record(record(unit.isk).amount).units) });
         else if (unit.lp) { const lp = record(record(unit.lp).amount); rewards.push({ kind: "lp", amount: int(lp.amount), corporationID: int(record(lp.associated_corporation).sequential) || null }); }
         else if (unit.sp) rewards.push({ kind: "sp", amount: int(record(unit.sp).amount) });
+        else if (unit.item) {
+          const item = record(unit.item), typeID = int(record(item.type).sequential), amount = int(item.amount);
+          if (typeID > 0 && amount > 0) rewards.push({ kind: "item", typeID, amount });
+        }
       }
-      // REWARD_SORT_ORDER: ISK, LP, SP.
-      rewards.sort((x, y) => ["isk", "lp", "sp"].indexOf(x.kind) - ["isk", "lp", "sp"].indexOf(y.kind));
+      const order = ["isk", "lp", "sp", "item"];
+      rewards.sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind));
       const until = record(a.active_until);
       const earnings = Array.isArray(g.earnings) ? g.earnings : [];
       return {
@@ -25073,8 +25079,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         claimable: claimable.has(id) || (rewards.length > 0 && earnings.length > 0 && ((int(a.target) > 0 && int(g.current_progress) >= int(a.target)) || g.paid_completion === true)),
       };
     });
-    const names = out.flatMap((g) => g.rewards.flatMap((r) => (r.kind === "lp" && r.corporationID ? [{ kind: "owner" as const, id: r.corporationID }] : [])));
-    if (names.length) requestNames(names);
+    requestNames(out.flatMap(goal => goal.rewards.flatMap((reward): NameRef[] => {
+      if (reward.kind === "lp" && reward.corporationID) return [{ kind: "owner", id: reward.corporationID }];
+      return reward.kind === "item" ? [{ kind: "type", id: reward.typeID }] : [];
+    })));
     return out;
   }
   let epicArcSourcesHeld: { readonly arcs: readonly EpicArcSource[]; readonly featureTag: EpicArcsRead["featureTag"] } | null = null;
@@ -26809,8 +26817,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       advantage, raceNameIDs,
     };
   }
-  async function redeemDailyGoal(goalID: string): Promise<boolean> {
-    const a = await api.publicGatewayRequest("eve_public.dailygoal.api.RedeemRequest", { goal: { uuid: goalID }, redeem_current_location: false } as unknown as Record<string, JsonValue>, { ...callOptions, confirm: true }).catch(() => null);
+  async function redeemDailyGoal(goalID: string, redeemAtCurrentLocation = false): Promise<boolean> {
+    const a = await api.publicGatewayRequest("eve_public.dailygoal.api.RedeemRequest", { goal: { uuid: goalID }, redeem_current_location: redeemAtCurrentLocation }, { ...callOptions, confirm: true }).catch(() => null);
     return !!a && a.statusCode === 200;
   }
   async function freelanceDeliverables(): Promise<{ readonly stationID: number | null; readonly structureID: number | null; readonly shipID: number | null; readonly items: readonly FreelanceDeliverable[] } | null> {
