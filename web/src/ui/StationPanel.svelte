@@ -395,17 +395,26 @@
     // rec.stacksize: an assembled item's stack is 1 (estPrice = stacksize * average price)
     return { itemID: row.itemID, typeID: row.typeID, stacksize: Math.max(1, row.quantity), singleton: row.blueprintCopy ? 2 : row.singleton ? 1 : 0 };
   }
-  // InvItem's OmegaCloneOverlayIcon: for a pilot not in Omega (IsRestricted), on a type restricted for an alpha clone
-  // (is_restricted_for_alpha) - read once a type for the lobby's hangar rows
+  // InvItem loads the frame for types restricted for Alpha. Only Alpha sees the hover glyph.
   let lobbyOmega = $state.raw<ReadonlyMap<number, boolean>>(new Map());
+  let lobbyOmegaRace = $state<number | null>(null);
   $effect(() => {
-    if (!lobbyHangars || $station.cloneGrade !== CLONE_GRADE_ALPHA) return;
+    const race = $station.online?.raceID ?? null;
+    if (!lobbyHangars || race === null) return;
+    if (lobbyOmegaRace !== race) {
+      lobbyOmegaRace = race;
+      lobbyOmega = new Map();
+    }
     for (const typeID of new Set($inventory.hangar.rows.map((row) => row.typeID))) {
       if (lobbyOmega.has(typeID)) continue;
       lobbyOmega = new Map([...lobbyOmega, [typeID, false]]);
-      void flow.typeRestrictedForAlpha(typeID).then((restricted) => { if (restricted) lobbyOmega = new Map([...lobbyOmega, [typeID, true]]); }).catch(() => {});
+      void flow.typeRestrictedForAlpha(typeID).then((restricted) => {
+        if (restricted && lobbyOmegaRace === race) lobbyOmega = new Map([...lobbyOmega, [typeID, true]]);
+      }).catch(() => {});
     }
   });
+  const showLobbyOmega = (typeID: number) => lobbyHangars && lobbyOmega.get(typeID) === true;
+  const lobbyAlpha = $derived($station.cloneGrade === CLONE_GRADE_ALPHA);
   // ShipItemCard's traits: the hangar ships' info bubble elements' icons (TraitAttributeIcon), read once a type
   let shipTraits = $state.raw<Readonly<Record<number, readonly string[]>>>({});
   $effect(() => {
@@ -1953,7 +1962,7 @@
       <!-- item.py InvItem: LoadIconByTypeID(isCopy=node.isBlueprint and node.isCopy) - a blueprint framed as the client draws one -->
       {#if blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true)}<BlueprintIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} style={blueprintIconStyle(row.categoryID, row.groupID, row.blueprintCopy === true) ?? "original"} />
       {:else}<TypeIcon typeID={row.typeID} name={nameOf(row)} size={groupDisplay === "icons" ? "lg" : "sm"} />{/if}
-      {#if lobbyHangars && $station.cloneGrade === CLONE_GRADE_ALPHA && lobbyOmega.get(row.typeID) === true}<span class="lobby-omega" aria-hidden="true"></span>{/if}
+      {#if groupDisplay !== "list" && showLobbyOmega(row.typeID)}<span class="lobby-omega" class:restricted={lobbyAlpha} aria-hidden="true"></span>{/if}
       <!-- InvItem.AddTag: an unseen item's newItemTagLine, 2 px over the top of its icon (important colour) -->
       {#if $unseenItems.some((u) => u.itemID === row.itemID)}<span class="stn-new-line" aria-hidden="true"></span>{/if}
     </span>
@@ -2484,7 +2493,15 @@
               <!-- the faction logo (factionIcon 96, white 0.05, centred in a 90 x 75 Transform 45 from the right) -->
               {#if shipFactionLogos[ship.typeID]}<img class="lsc-faction" alt="" src={`/client-res/ui/texture/eveicon/faction_logos/${shipFactionLogos[ship.typeID]}_64px.png`} />{/if}
               <!-- hoverBg (bgWhite in black 0.5) and hoverIcon (32 at 0.75: the fitting window icon for the active ship, board for another) over the hull -->
-              <span class="lsc-icon"><TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" /><button type="button" class="lsc-hover" aria-label={nameOf(ship)} tabindex="-1" onclick={() => activateShipRow(ship)}><img alt="" width="32" height="32" src={flying ? "/client-res/ui/texture/windowicons/fitting.png" : "/client-res/ui/texture/eveicon/control_icons/board_32px.png"} /></button></span>
+              <span class="lsc-icon">
+                <TypeIcon typeID={ship.typeID} name={nameOf(ship)} size="md" />
+                {#if showLobbyOmega(ship.typeID)}
+                  <span class="lobby-omega" class:restricted={lobbyAlpha} aria-hidden="true"></span>
+                {/if}
+                {#if !lobbyAlpha || !showLobbyOmega(ship.typeID)}
+                  <button type="button" class="lsc-hover" aria-label={nameOf(ship)} tabindex="-1" onclick={() => activateShipRow(ship)}><img alt="" width="32" height="32" src={flying ? "/client-res/ui/texture/windowicons/fitting.png" : "/client-res/ui/texture/eveicon/control_icons/board_32px.png"} /></button>
+                {/if}
+              </span>
               <!-- CardSelectionFrame: card_outline (9) in THEME_FOCUS, shown hovered or selected -->
               <span class="lsc-outline"></span>
               <span class="lsc-content">
@@ -3124,13 +3141,13 @@
   .lobby-hangars .stn-rows .stn-row:hover { background: none; }
   .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat, rgba(255, 255, 255, 0.05);
     box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
-  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon > :global(*) { clip-path: inset(4px); }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row:hover .stn-cell-icon > :global(:not(.lobby-omega)) { clip-path: inset(4px); }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row:hover { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   /* selected (InvItem.Select): the underlay at 0.4 and, in Icons, the selection frame and the icon padded 4 as hovered; no left border */
   .lobby-hangars .stn-rows .stn-row.picked { background: none; border-left-color: transparent; }
   .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat, rgba(255, 255, 255, 0.05);
     box-shadow: inset 0 0 0 2px var(--theme-accent, rgb(88, 167, 191)); }
-  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon > :global(*) { clip-path: inset(4px); }
+  .lobby-hangars .stn-rows[data-display="icons"] > .stn-row.picked .stn-cell-icon > :global(:not(.lobby-omega)) { clip-path: inset(4px); }
   .lobby-hangars .stn-rows:is([data-display="details"], [data-display="list"]) > .stn-row.picked { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 40%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   /* the lobby Ships view (StationShips) in Icons / Details / List: ShipItemIcon cells 80 across and 115 down (64 + 16, 103 + 12),
      the ship's bracket 16 at the icon's top right (47, 1); the scroll's columns Name 96 (62 in List), Quantity 58, Group 90,
@@ -3145,8 +3162,15 @@
   .lobby-active-hilite::before { content: ""; position: absolute; inset: 0; background: rgb(0, 153, 0); -webkit-mask-box-image: url(/client-res/ui/texture/classes/invitem/bgselected.png) 6 fill / 6px; }
   .lobby-hangars .stn-rows[data-display="icons"] .lobby-active-hilite { inset: -3px -5px; }
   .lobby-bracket { position: absolute; left: 47px; top: 1px; z-index: 1; pointer-events: none; }
-  /* OmegaCloneOverlayIcon's Frame (Omega_Overlay_1_64, corner 6) over the icon at OPACITY_FRAME_IDLE 0.7 */
-  .lobby-omega { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0.7; border: 6px solid transparent; border-image: url(/client-res/ui/texture/classes/clonegrade/omega_overlay_1_64.png) 6 fill / 6px; }
+  .lobby-omega { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0.8; }
+  .lsc-icon .lobby-omega { inset: 2px auto auto 2px; width: 64px; height: 64px; }
+  .lobby-omega::before, .lobby-omega::after { content: ""; position: absolute; inset: 0; transition: opacity 0.3s; }
+  .lobby-omega::before { opacity: 0.7; border: 6px solid transparent; border-image: url(/client-res/ui/texture/classes/clonegrade/omega_overlay_1_64.png) 6 fill / 6px; }
+  .lobby-omega::after { opacity: 0; background: rgba(0, 0, 0, 0.75) url(/client-res/ui/texture/classes/clonegrade/omega_icon.png) center / 40px 40px no-repeat; }
+  .stn-rows[data-display="details"] .lobby-omega { opacity: 1; }
+  .stn-rows[data-display="details"] .lobby-omega::after { background-size: 20px 20px; }
+  :is(.stn-row, .lobby-ship-card):hover .lobby-omega::before,
+  :is(.stn-row, .lobby-ship-card):hover .lobby-omega.restricted::after { opacity: 1; transition-duration: 0.15s; }
   /* the lobby Items view in Details / List: the scroll's ColumnHeaders 24 high (EveLabelSmall white 0.5, 8 in, 4 down) over Name
      (182 in Details, 148 in List - the icon inside it) and Quantity (62); Details rows 42 high (the icon 32 at 5, 5, the name
      EveLabelMedium white 0.75 46 in), List rows 21 high (no icon, the name 12 in); the further columns lie past the window */
