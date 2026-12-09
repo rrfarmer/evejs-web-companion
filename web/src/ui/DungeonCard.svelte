@@ -11,7 +11,7 @@
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, job, onOpen }: { store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: () => void } = $props();
+  let { store, flow, job, onOpen }: { store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -33,11 +33,11 @@
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
 </script>
 
-<div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={onOpen}
+<div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
   onkeydown={(event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    onOpen();
+    onOpen(event.shiftKey);
   }}>
   <div class="dj-top">
     {#if feature?.icon}<img alt="" src={clientTexture(feature.icon)} />{/if}

@@ -177,7 +177,7 @@
             <FreelanceJobCard {store} job={row.job} onOpen={separate => open(row.job, separate)} />
           {:else if row.kind === "dungeon" && dungeons}
             {@const open = dungeons.open}
-            <DungeonCard {store} {flow} job={row.job} onOpen={() => open(row.job)} />
+            <DungeonCard {store} {flow} job={row.job} onOpen={separate => open(row.job, separate)} />
           {/if}
         </div>
       {/each}

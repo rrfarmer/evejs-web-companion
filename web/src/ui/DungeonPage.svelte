@@ -18,7 +18,7 @@
   // contentGroupConst.contentGroupHomefrontSites and contentGroupSignatures.
   const AGENCY_GROUPS = { homefront: 78, signature: 39, combat: 38 } as const;
   let { store, flow, job, onBack, related }: {
-    store: ClientStore; flow: AppFlow; job: DungeonJob; onBack: () => void; related?: Snippet;
+    store: ClientStore; flow: AppFlow; job: DungeonJob; onBack?: () => void; related?: Snippet;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -44,14 +44,14 @@
 </script>
 
 <div class="dp">
-  <div class="dp-top">
-    <button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>
+  {#if onBack || agencyGroup !== null}<div class="dp-top">
+    {#if onBack}<button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>{/if}
     {#if agencyGroup !== null}
       <button class="dp-ghost dp-agency" type="button" title={agencyLabel} aria-label={agencyLabel} onclick={() => { if (agencyGroup !== null) openAgencyGroup(agencyGroup); }}>
         <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
       </button>
     {/if}
-  </div>
+  </div>{/if}
   <header class="dp-head">
     <span class="dp-caption">{#if feature?.icon}<img alt="" src={clientTexture(feature.icon)} />{/if}{feature?.title ? word(`#${feature.title}`) : ""}</span>
     {#if job.kind === "homefront" && job.targetID}<span class="dp-caption">{job.targetID}</span>{/if}

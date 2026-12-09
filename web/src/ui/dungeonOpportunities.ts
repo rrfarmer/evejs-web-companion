@@ -15,7 +15,7 @@ export const DUNGEON_OPPORTUNITIES = Symbol("dungeon opportunities");
 
 export interface RelatedDungeonJobs {
   readonly jobs: readonly DungeonJob[];
-  readonly open: (job: DungeonJob) => void;
+  readonly open: (job: DungeonJob, separate: boolean) => void;
 }
 
 export function dungeonOpportunityKey(job: DungeonJob): string {
@@ -24,6 +24,12 @@ export function dungeonOpportunityKey(job: DungeonJob): string {
 
 export function isDungeonInBrowse(job: DungeonJob): boolean {
   return job.kind !== "signature" && (!("canBrowse" in job) || job.canBrowse);
+}
+
+export function dungeonTitleLabels(job: DungeonJob): readonly [number | null, number | null] {
+  const name = ("nameID" in job ? job.nameID : null) ?? job.data?.nameID ?? null;
+  const feature = job.data?.contentTags.find(tag => tag.type === "feature")?.title ?? null;
+  return [name, feature];
 }
 
 export function dungeonJobTags(job: DungeonJob): readonly string[] {

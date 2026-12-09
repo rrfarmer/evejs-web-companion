@@ -65,7 +65,7 @@
   import FreelanceJobPage from "./FreelanceJobPage.svelte";
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
-  import { dungeonJobID } from "../bridge/dungeonJobs.ts";
+  import { dungeonJobID, type DungeonOpportunityIdentity } from "../bridge/dungeonJobs.ts";
   import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
@@ -486,7 +486,13 @@
     open = job.project.projectID;
   }
 
-  function openDungeonPage(job: DungeonJob): void {
+  const openSeparateDungeon = getContext<((flow: AppFlow, job: DungeonJob) => void) | undefined>("openSeparateDungeon");
+  function openDungeonPage(job: DungeonJob, separate: boolean): void {
+    if (separate && openSeparateDungeon) openSeparateDungeon(flow, job);
+    else showDungeonPage(job);
+  }
+
+  function showDungeonPage(job: DungeonOpportunityIdentity): void {
     if (openMission !== null) flow.closeMissionDetails();
     openDungeon = { kind: job.kind, instanceID: job.instanceID };
     openMission = null;
@@ -613,7 +619,12 @@
       return;
     }
     operationID = null;
-    openDungeon = r.dungeon ?? null;
+    if (r.dungeon) {
+      tab = r.page;
+      showDungeonPage(r.dungeon);
+      return;
+    }
+    openDungeon = null;
     if (r.corporationGoalID !== undefined) {
       tab = r.page;
       openCorporationGoalPage(r.corporationGoalID);
@@ -830,7 +841,7 @@
             onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
-          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => openDungeonPage(d)} /></div>
+          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={separate => openDungeonPage(d, separate)} /></div>
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>

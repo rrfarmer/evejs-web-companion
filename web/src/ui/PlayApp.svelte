@@ -41,9 +41,11 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import type { ActionMessage, CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead, FleetMenuAction, FreelanceJob, FreelanceProject, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
+  import DungeonPage from "./DungeonPage.svelte";
+  import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonOpportunityKey, dungeonTitleLabels, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import DailyGoalPage from "./DailyGoalPage.svelte";
   import CorporationGoalPage from "./CorporationGoalPage.svelte";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
@@ -145,7 +147,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openEpicArcJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -323,6 +325,11 @@
   let missionDetailsPopups = $state<MissionDetailsPopup[]>([]);
   type EpicArcPopup = JobDetailsWindow & { arc: EpicArcView; arcs: EpicArcsRead["arcs"]; featureTag: EpicArcsRead["featureTag"] };
   let epicArcPopups = $state<EpicArcPopup[]>([]);
+  type DungeonPopup = JobDetailsWindow & { job: DungeonJob };
+  let dungeonPopups = $state<DungeonPopup[]>([]);
+  let detachedDungeons = $state.raw<readonly DungeonJob[]>([]);
+  let dungeonRelatedArcs = $state.raw<EpicArcsRead | null>(null);
+  const detachedDungeonBrowse = $derived(detachedDungeons.filter(isDungeonInBrowse));
   type DailyGoalPopup = JobDetailsWindow & { goal: DailyGoal; claimFailed: boolean };
   let dailyGoalPopups = $state<DailyGoalPopup[]>([]);
   let dailyDetailGoals = $state.raw<readonly DailyGoal[]>([]);
@@ -428,9 +435,12 @@
     journalConversations = [];
     for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
     for (const popup of epicArcPopups) closeEpicArcPopup(popup);
+    for (const popup of dungeonPopups) closeDungeonPopup(popup);
     for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
     for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
     freelanceDuplicate = null;
+    detachedDungeons = [];
+    dungeonRelatedArcs = null;
     dailyDetailGoals = [];
     dailyDetailMethods = null;
     dailyDetailFeatureTitle = null;
@@ -587,6 +597,38 @@
   }
   setContext("openSeparateEpicArc", openSeparateEpicArc);
 
+  function closeDungeonPopup(popup: DungeonPopup): void {
+    dungeonPopups = dungeonPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  function openSeparateDungeon(flow: AppFlow, job: DungeonJob): void {
+    if (session?.flow !== flow) return;
+    const id = `dungeonDetails:${dungeonOpportunityKey(job)}`;
+    const existing = dungeonPopups.find(window => window.id === id);
+    if (existing) {
+      existing.minimized = false;
+      focusJournal(existing);
+      return;
+    }
+    dungeonPopups = [...dungeonPopups, { ...jobDetailsFrame(id), job }];
+    activeWinKey = id;
+  }
+  setContext("openSeparateDungeon", openSeparateDungeon);
+  setContext<() => RelatedDungeonJobs>(DUNGEON_OPPORTUNITIES, () => ({
+    jobs: detachedDungeonBrowse,
+    open: (job, separate) => {
+      if (separate && session) openSeparateDungeon(session.flow, job);
+      else openDungeonJob(job, "browse");
+    },
+  }));
+
+  function dungeonCaption(job: DungeonJob): string {
+    const templates = $journalWords?.templates;
+    const titles = dungeonTitleLabels(job).map(id => id === null ? "" : plainText(templates?.[`#${id}`] ?? ""));
+    return titles.filter(Boolean).join(" - ") || plainText(templates?.["UI/Opportunities/WindowTitle"] ?? "") || "Opportunities";
+  }
+
   function closeDailyGoalPopup(popup: DailyGoalPopup): void {
     dailyGoalPopups = dailyGoalPopups.filter(window => window.id !== popup.id);
     if (activeWinKey === popup.id) activeWinKey = null;
@@ -609,6 +651,14 @@
     return goals;
   }
 
+  function loadDailyDetailMetadata(flow: AppFlow) {
+    dailyDetailMetadata ??= Promise.all([
+      contributionMethodTags(flow),
+      loadContentTags([DAILY_GOAL_FEATURE]).then(tags => tags[DAILY_GOAL_FEATURE]?.title ?? null, () => null),
+    ]);
+    return dailyDetailMetadata;
+  }
+
   async function openSeparateDailyGoal(flow: AppFlow, goalID: string): Promise<void> {
     if (session?.flow !== flow) return;
     const owner = journalOwner;
@@ -618,11 +668,7 @@
     const existing = find();
     if (existing) { focus(existing); return; }
 
-    dailyDetailMetadata ??= Promise.all([
-      contributionMethodTags(flow),
-      loadContentTags([DAILY_GOAL_FEATURE]).then(tags => tags[DAILY_GOAL_FEATURE]?.title ?? null, () => null),
-    ]);
-    const [goals, [methods, featureTitle]] = await Promise.all([readDailyDetailGoals(flow), dailyDetailMetadata]);
+    const [goals, [methods, featureTitle]] = await Promise.all([readDailyDetailGoals(flow), loadDailyDetailMetadata(flow)]);
     if (!goals || session?.flow !== flow || journalOwner !== owner) return;
     const goal = goals.find(row => row.goalID === goalID);
     if (!goal) return;
@@ -644,9 +690,9 @@
     const stop = notices.subscribe(notice => {
       if (!notice || notice.n === seen) return;
       seen = notice.n;
-      if (!dailyGoalPopups.length || !DAILY_GOAL_NOTICES.has(notice.typeName)) return;
+      if ((!dailyGoalPopups.length && !dungeonPopups.length) || !DAILY_GOAL_NOTICES.has(notice.typeName)) return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (dailyGoalPopups.length) void readDailyDetailGoals(flow); }, 50);
+      timer = setTimeout(() => { if (dailyGoalPopups.length || dungeonPopups.length) void readDailyDetailGoals(flow); }, 50);
     });
     return () => { clearTimeout(timer); stop(); };
   });
@@ -731,7 +777,39 @@
   }
 
   const hasDetachedRelated = $derived(corporationGoalPopups.length > 0 || missionDetailsPopups.length > 0 ||
-    dailyGoalPopups.length > 0 || freelanceJobPopups.length > 0);
+    dailyGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0);
+  const hasDetachedDungeonCards = $derived(hasDetachedRelated || epicArcPopups.length > 0);
+  const hasDungeonDetails = $derived(dungeonPopups.length > 0);
+  $effect(() => {
+    const flow = session?.flow;
+    const pilot = $station?.online;
+    if (!flow || !pilot || !hasDetachedDungeonCards) return;
+    void $flight?.status?.solarSystemID;
+    void $flight?.status?.docked;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      void flow.dungeonJobs().then(jobs => {
+        if (request !== revision) return;
+        detachedDungeons = jobs;
+        const current = new Map(jobs.map(job => [dungeonOpportunityKey(job), job]));
+        for (const popup of dungeonPopups) {
+          popup.job = current.get(dungeonOpportunityKey(popup.job)) ?? popup.job;
+        }
+      }, () => {});
+    };
+    const stop = flow.agencyAnomaliesChanged.subscribe(refresh);
+    return () => { revision++; stop(); };
+  });
+  $effect(() => {
+    const flow = session?.flow;
+    if (!flow || !$station?.online?.characterID || !hasDungeonDetails) return;
+    let current = true;
+    void flow.epicArcs().then(arcs => { if (current) dungeonRelatedArcs = arcs; }, () => {});
+    void readDailyDetailGoals(flow);
+    void loadDailyDetailMetadata(flow).then(([methods]) => { if (current) dailyDetailMethods = methods; });
+    return () => { current = false; };
+  });
   $effect(() => {
     const flow = session?.flow;
     const owner = detachedCorporationOwner;
@@ -3905,6 +3983,12 @@
         else toggleJournalMinimize(corporationGoal);
         return true;
       }
+      const dungeon = dungeonPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (dungeon) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeDungeonPopup(dungeon); }
+        else toggleJournalMinimize(dungeon);
+        return true;
+      }
       const freelanceJob = freelanceJobPopups.find(window => window.id === activeWinKey && !window.minimized);
       if (freelanceJob) {
         if (close) { void playUiEvent("ui_object_close_play"); closeFreelanceJobPopup(freelanceJob); }
@@ -3929,13 +4013,14 @@
       const guarded = wins.filter(win => closeGuards.has(win.id));
       const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
-        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0;
+        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
       journalConversations = [];
       for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
       for (const popup of epicArcPopups) closeEpicArcPopup(popup);
+      for (const popup of dungeonPopups) closeDungeonPopup(popup);
       for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
       for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
       for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
@@ -6409,6 +6494,26 @@
           onOpenArc={openEpicArcJob}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
           onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+      </DesktopWindow>
+    {/each}
+    {#each dungeonPopups as popup (popup.id)}
+      <DesktopWindow win={popup} title={dungeonCaption(popup.job)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeDungeonPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        <DungeonPage store={session.store} flow={session.flow} job={popup.job}>
+          {#snippet related()}
+            <RelatedOpportunities store={session!.store} flow={session!.flow} sourceKey={dungeonOpportunityKey(popup.job)}
+              sourceAgentID={null} sourceSystemID={popup.job.solarSystemID}
+              profile={dungeonJobProfile(popup.job)} tagType={relevanceTagType}
+              arcs={dungeonRelatedArcs?.arcs ?? []} featureTag={dungeonRelatedArcs?.featureTag ?? null}
+              daily={dailyDetailRelated} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
+              onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
+              onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
+              onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+          {/snippet}
+        </DungeonPage>
       </DesktopWindow>
     {/each}
     {#each dailyGoalPopups as popup (popup.id)}

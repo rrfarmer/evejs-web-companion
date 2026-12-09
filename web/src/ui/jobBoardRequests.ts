@@ -27,8 +27,8 @@ export function openFreelanceJob(projectID: string, corporationID: number, separ
 export function openJobBoardBrowse(contentTag: string): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", contentTag });
 }
-export function openDungeonJob(dungeon: DungeonOpportunityIdentity): void {
-  request.set({ n: ++serial, projectID: null, corporationID: null, page: "active", dungeon });
+export function openDungeonJob(dungeon: DungeonOpportunityIdentity, page: "browse" | "active" = "active"): void {
+  request.set({ n: ++serial, projectID: null, corporationID: null, page, dungeon });
 }
 export function openAgentMissionJob(missionAgentID: number): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", missionAgentID });
