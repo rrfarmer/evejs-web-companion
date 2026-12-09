@@ -8,7 +8,7 @@
 //        [--turret <res path of a turret module's graphic> ...] [--gfx-turrets] [--ammo-colors] [--sof-materials] [--missile <missile typeID> ...]
 //        [--ship-info] (the Ship Info scene, faction backgrounds and light rig, needs --sde)
 //        [--portrait-head <female|male>] (the skinned character-creation base head)
-//        [--portrait-pose] (the full-body preview's starting idle)
+//        [--portrait-pose [--portrait-pose-node <name>]] (the full-body preview's idle and fidget clips)
 //        [--portrait-morph <name>] (one sparse morph from that head)
 //        [--portrait-eyes <style/palette>] (a saved iris layer for that head)
 //        [--portrait-makeup <category/style/palette[~secondary]>] (a saved face layer for that head)
@@ -950,7 +950,27 @@ const portraitBloodlineHead = new Map([
   [11, "caldari_achura"], [12, "gallente_jinmei"], [13, "amarr_khanid"], [14, "minmatar_vherokior"],
 ]);
 
-async function extractPortraitPose(rf, gender, outRoot) {
+// A docked preview uses the graph's default controls rather than the character-creation sculpting controls.
+function portraitTransitionEnabled(transition) {
+  const inversions = transition.InvertConditionals?.columns?.UInt8?.data;
+  const conditions = transition.Conditionals.map(({ Variant }, index) => {
+    const comparison = Variant.scalar_compareToken;
+    if (!comparison) throw new Error("Unsupported full-body preview transition condition");
+    const results = comparison.Compares.filter(part => !part.Disabled).map(part => {
+      const value = part.OutputNodeToken?.parametersToken?.Parameters?.columns?.DefaultValue?.data[part.OutputIdx];
+      if (value === undefined) throw new Error("Missing full-body preview transition control");
+      if (part.Operation === 0) return value < part.ReferenceValue;
+      if (part.Operation === 1) return value > part.ReferenceValue;
+      if (part.Operation === 4) return value === part.ReferenceValue;
+      throw new Error("Unsupported full-body preview transition comparison");
+    });
+    const enabled = comparison.AndConditional ? results.every(Boolean) : results.some(Boolean);
+    return Boolean(inversions?.[index]) ? !enabled : enabled;
+  });
+  return !conditions.length || (transition.AndConditions ? conditions.every(Boolean) : conditions.some(Boolean));
+}
+
+async function extractPortraitPose(rf, gender, outRoot, requestedNode) {
   const directory = "res:/animation/charactercreatorv2";
   const state = `${directory}/gstate/charactercreator_gstate_${gender}_master.gsf`;
   const { root } = await readGranny(rf.read(state), state);
@@ -959,7 +979,11 @@ async function extractPortraitPose(rf, gender, outRoot) {
   const base = graph?.containerToken?.ChildTokens?.find(({ Variant }) =>
     /^base_?animations(?:male)?$/i.test(Variant?.nodeToken?.Name))?.Variant;
   const body = start(base);
-  const idle = start(body)?.anim_sourceToken;
+  const nodeID = node => node?.nodeToken?.Name?.toLowerCase();
+  const first = nodeID(start(body));
+  const nodes = new Map((body?.containerToken?.ChildTokens ?? []).map(({ Variant }) => [nodeID(Variant), Variant]));
+  const node = nodes.get(requestedNode ?? first);
+  const idle = node?.anim_sourceToken;
   const spec = root.AnimationSets?.[0]?.AnimationSpecs?.[idle?.AnimationSlot?.SlotIndex];
   const asset = spec?.SourceReference?.SourceFilename?.replaceAll("\\", "/").toLowerCase();
   const match = /^\.\.\/(female|male)\/granny\/([a-z0-9_]+\.gr2)$/.exec(asset ?? "");
@@ -973,10 +997,21 @@ async function extractPortraitPose(rf, gender, outRoot) {
   if (!clip || !(clip.duration > 0) || !(idle.Speed > 0) || Object.keys(unsupported).length) {
     throw new Error(`${source}: unsupported full-body idle curves`);
   }
-  const dir = path.join(outRoot, "portrait-head");
+  const sequence = requestedNode ? null : Object.fromEntries([...nodes].map(([id, entry]) => {
+    const routes = entry.nodeToken.Transitions.flatMap(({ Variant }) => {
+      const timing = Variant.tr_onloopToken;
+      const edge = Variant.transitionToken;
+      const to = nodeID(edge.EndNode);
+      return timing && nodes.has(to) && portraitTransitionEnabled(edge) ?
+        [{ to, probability: timing.Probability, lookAhead: timing.LookAhead, blend: edge.Duration }] : [];
+    });
+    return [id, routes];
+  }));
+  const dir = path.join(outRoot, "portrait-head", ...(requestedNode ? [gender + ".pose"] : []));
   fs.mkdirSync(dir, { recursive: true });
-  writeExtracted(path.join(dir, gender + ".pose.json"), JSON.stringify({
+  writeExtracted(path.join(dir, (requestedNode ?? gender + ".pose") + ".json"), JSON.stringify({
     state, source, duration: clip.duration, speed: idle.Speed, tracks: clip.tracks,
+    ...(sequence ? { sequence: { start: first, routes: sequence } } : {}),
   }));
 }
 
@@ -1503,6 +1538,11 @@ function parseArgs(argv) {
       if (!["female", "male"].includes(out.portraitHead)) throw new Error("--portrait-head needs female or male");
     }
     else if (a === "--portrait-pose") out.portraitPose = true;
+    else if (a === "--portrait-pose-node") {
+      out.portraitPose = true;
+      out.portraitPoseNode = argv[++i];
+      if (!/^[a-z0-9_]+$/.test(out.portraitPoseNode ?? "")) throw new Error("Invalid full-body preview pose node");
+    }
     else if (a === "--portrait-morph") {
       out.portraitMorph = argv[++i];
       if (!/^[a-z0-9_]+shape$/.test(out.portraitMorph ?? "")) throw new Error("--portrait-morph needs a morph name");
@@ -1839,7 +1879,7 @@ async function main() {
     if (args.portraitBrows) {
       if (args.portraitBloodline === undefined) throw new Error("--portrait-brows needs --portrait-bloodline");
       await extractPortraitBrows(rf, args.portraitHead, args.portraitBloodline, outRoot, args.portraitMorph);
-    } else if (args.portraitPose) await extractPortraitPose(rf, args.portraitHead, outRoot);
+    } else if (args.portraitPose) await extractPortraitPose(rf, args.portraitHead, outRoot, args.portraitPoseNode);
     else if (args.portraitHair) await extractPortraitHair(rf, args.portraitHead, args.portraitHair, outRoot, args.portraitMorph);
     else if (args.portraitMorphCatalog) await extractPortraitMorphCatalog(rf,
       `res:/graphics/character/${args.portraitHead}/paperdoll/head/head_generic/head_generic.gr2`,

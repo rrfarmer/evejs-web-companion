@@ -306,7 +306,7 @@
     const request = new AbortController();
     previewIdle = null;
     previewIdleLoading = true;
-    void fetch(`/client-assets/portrait-head/${gender}.pose.json`, { signal: request.signal })
+    void fetch(`/client-assets/portrait-head/${gender}.pose.json?sequence=1`, { signal: request.signal })
       .then(async response => response.ok ? await response.json() as PortraitIdle : null)
       .then(idle => { if (!request.signal.aborted && idle?.duration && idle.speed > 0 && idle.tracks) previewIdle = idle; })
       .catch(() => null)
@@ -317,18 +317,25 @@
   $effect(() => {
     const active = renderer;
     const idle = previewIdle;
+    const gender = model;
     if (!characterPreview || !active || !idle || !fullBodyBounds || display !== "ready" || outfitDisplay !== "ready" ||
         (visibleHairstyle && hairDisplay === "loading")) return;
-    const pose = bindPortraitIdle(scene, idle);
+    const request = new AbortController();
+    const pose = bindPortraitIdle(scene, idle, async name => {
+      const response = await fetch(`/client-assets/portrait-head/${gender}.pose/${name}.json`, { signal: request.signal });
+      if (!response.ok) return null;
+      const clip = await response.json() as PortraitIdle;
+      return clip.duration > 0 && clip.speed > 0 && clip.tracks ? clip : null;
+    });
     let frame = 0;
-    let start = 0;
+    let elapsed = 0;
     let last = 0;
     let visible = false;
     const paint = (now: number) => {
-      if (!start) start = now;
-      if (now - last >= 1000 / 24) {
+      if (!last || now - last >= 1000 / 24) {
+        if (last) elapsed += now - last;
         last = now;
-        pose((now - start) / 1000);
+        pose.paint(elapsed / 1000);
         active.render(scene, camera);
       }
       frame = requestAnimationFrame(paint);
@@ -339,20 +346,23 @@
       } else {
         cancelAnimationFrame(frame);
         frame = 0;
+        last = 0;
       }
     };
     const viewport = new IntersectionObserver(([entry]) => {
       visible = Boolean(entry?.isIntersecting);
       update();
     });
-    pose(0);
+    pose.paint(0);
     active.render(scene, camera);
     viewport.observe(canvas);
     document.addEventListener("visibilitychange", update);
     return () => {
+      request.abort();
       viewport.disconnect();
       document.removeEventListener("visibilitychange", update);
       cancelAnimationFrame(frame);
+      pose.reset();
     };
   });
 

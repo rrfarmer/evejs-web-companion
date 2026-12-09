@@ -1,4 +1,4 @@
-import { Bone, type Object3D } from "three";
+import { Bone, Quaternion, Vector3, type Object3D } from "three";
 import { sampleGrannyTrack, type GrannyTrack } from "./grannyTrack.ts";
 
 interface PortraitBoneTrack {
@@ -11,34 +11,121 @@ export interface PortraitIdle {
   duration: number;
   speed: number;
   tracks: Record<string, PortraitBoneTrack>;
+  sequence?: { start: string; routes: Record<string, PortraitIdleTransition[]> };
 }
 
-export function bindPortraitIdle(root: Object3D, idle: PortraitIdle): (elapsed: number) => void {
-  const bones = new Map<string, Bone[]>();
+interface PortraitIdleTransition {
+  to: string;
+  probability: number;
+  lookAhead: number;
+  blend: number;
+}
+
+function playIdleSequence(idle: PortraitIdle, load: (name: string) => Promise<PortraitIdle | null>) {
+  const sequence = idle.sequence;
+  const cache = new Map<string, PortraitIdle>();
+  let active = { name: sequence?.start ?? "", clip: idle, start: 0 };
+  cache.set(active.name, idle);
+  let next: { route: PortraitIdleTransition; clip?: PortraitIdle; start?: number } | null | undefined;
+  return (elapsed: number) => {
+    if (next?.clip && next.start !== undefined && elapsed >= next.start + next.route.blend) {
+      active = { name: next.route.to, clip: next.clip, start: next.start };
+      next = undefined;
+    }
+    const duration = active.clip.duration / active.clip.speed;
+    if (next?.start === undefined && elapsed >= active.start + duration) {
+      active.start += Math.floor((elapsed - active.start) / duration) * duration;
+      next = undefined;
+    }
+    if (next === undefined) {
+      const route = sequence?.routes[active.name]?.find(edge => Math.random() < edge.probability);
+      next = route ? { route, clip: cache.get(route.to) } : null;
+      if (next && !next.clip) {
+        const pending = next;
+        void load(pending.route.to).then(clip => {
+          if (clip) {
+            if (cache.size >= 4) {
+              const evict = [...cache.keys()].find(name => name !== sequence?.start && name !== active.name);
+              if (evict) cache.delete(evict);
+            }
+            cache.set(pending.route.to, clip);
+            pending.clip = clip;
+          }
+        }).catch(() => null);
+      }
+    }
+    if (next?.clip && next.start === undefined && elapsed - active.start >= duration - next.route.lookAhead) next.start = elapsed;
+    const target = next?.clip && next.start !== undefined ? {
+      clip: next.clip, time: (elapsed - next.start) * next.clip.speed,
+      mix: next.route.blend > 0 ? Math.min(1, (elapsed - next.start) / next.route.blend) : 1,
+    } : null;
+    const elapsedInClip = (elapsed - active.start) * active.clip.speed;
+    return { clip: active.clip, time: target ? Math.min(elapsedInClip, active.clip.duration) : elapsedInClip % active.clip.duration, target };
+  };
+}
+
+function trackSampler() {
+  const pose = { position: new Vector3(), orientation: new Quaternion(), scale: new Vector3() };
+  const value: number[] = [];
+  return (track: PortraitBoneTrack | undefined, time: number, duration: number) => {
+    if (track?.position) {
+      sampleGrannyTrack(track.position, time, value, duration);
+      pose.position.set(value[0]!, value[1]!, -value[2]!);
+    }
+    if (track?.orientation) {
+      sampleGrannyTrack(track.orientation, time, value, duration);
+      pose.orientation.set(-value[0]!, -value[1]!, value[2]!, value[3]!).normalize();
+    }
+    if (track?.scaleShear) {
+      sampleGrannyTrack(track.scaleShear, time, value, duration);
+      pose.scale.set(value[0]!, value[4]!, value[8]!);
+    }
+    return pose;
+  };
+}
+
+export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
+  load: (name: string) => Promise<PortraitIdle | null>) {
+  type BindPose = { bone: Bone; position: Vector3; orientation: Quaternion; scale: Vector3 };
+  const bones = new Map<string, BindPose[]>();
   root.traverse(node => {
-    if (!(node instanceof Bone) || !idle.tracks[node.name]) return;
+    if (!(node instanceof Bone)) return;
     const copies = bones.get(node.name) ?? [];
-    copies.push(node);
+    copies.push({ bone: node, position: node.position.clone(), orientation: node.quaternion.clone(), scale: node.scale.clone() });
     bones.set(node.name, copies);
   });
-  const tracks = [...bones].map(([name, copies]) => ({ copies, ...idle.tracks[name]! }));
-  const value: number[] = [];
-  return elapsed => {
-    const time = elapsed * idle.speed % idle.duration;
-    for (const { copies, position, orientation, scaleShear } of tracks) {
-      // Reflect the animation's Z axis like the extracted glTF bind matrices.
-      if (position) {
-        sampleGrannyTrack(position, time, value, idle.duration);
-        for (const bone of copies) bone.position.set(value[0]!, value[1]!, -value[2]!);
-      }
-      if (orientation) {
-        sampleGrannyTrack(orientation, time, value, idle.duration);
-        for (const bone of copies) bone.quaternion.set(-value[0]!, -value[1]!, value[2]!, value[3]!).normalize();
-      }
-      if (scaleShear) {
-        sampleGrannyTrack(scaleShear, time, value, idle.duration);
-        for (const bone of copies) bone.scale.set(value[0]!, value[4]!, value[8]!);
+  const rest = [...bones];
+  const play = playIdleSequence(idle, load);
+  const sampleFrom = trackSampler();
+  const sampleTo = trackSampler();
+  const paint = (elapsed: number) => {
+    const { clip, time, target } = play(elapsed);
+    for (const [name, copies] of rest) {
+      const a = clip.tracks[name];
+      const b = target?.clip.tracks[name];
+      const from = sampleFrom(a, time, target ? 0 : clip.duration);
+      const to = target && sampleTo(b, target.time, 0);
+      for (const { bone, position, orientation, scale } of copies) {
+        // The sampler and the extracted glTF bind matrices use the same reflected Z axis.
+        bone.position.copy(a?.position ? from.position : position);
+        bone.quaternion.copy(a?.orientation ? from.orientation : orientation);
+        bone.scale.copy(a?.scaleShear ? from.scale : scale);
+        if (target && to) {
+          bone.position.lerp(b?.position ? to.position : position, target.mix);
+          bone.quaternion.slerp(b?.orientation ? to.orientation : orientation, target.mix);
+          bone.scale.lerp(b?.scaleShear ? to.scale : scale, target.mix);
+        }
       }
     }
   };
+  const reset = () => {
+    for (const [, copies] of rest) {
+      for (const { bone, position, orientation, scale } of copies) {
+        bone.position.copy(position);
+        bone.quaternion.copy(orientation);
+        bone.scale.copy(scale);
+      }
+    }
+  };
+  return { paint, reset };
 }

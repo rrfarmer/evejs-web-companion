@@ -167,7 +167,10 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (portraitHead) return { file: await ensure(rel.slice(1), ["--portrait-head", portraitHead[1]],
     portraitHead[2] === "materials.json" ? '"materialBuild":3' : undefined) };
   const portraitPose = /^\/portrait-head\/(female|male)\.pose\.json$/.exec(rel);
-  if (portraitPose) return { file: await ensure(rel.slice(1), ["--portrait-head", portraitPose[1], "--portrait-pose"]) };
+  if (portraitPose) return { file: await ensure(rel.slice(1), ["--portrait-head", portraitPose[1], "--portrait-pose"],
+    canExtract() ? '"sequence":' : undefined) };
+  const portraitPoseNode = /^\/portrait-head\/(female|male)\.pose\/([a-z0-9_]+)\.json$/.exec(rel);
+  if (portraitPoseNode) return { file: await ensure(rel.slice(1), ["--portrait-head", portraitPoseNode[1], "--portrait-pose-node", portraitPoseNode[2]]) };
   const portraitMorphCatalog = /^\/portrait-head\/(female|male)\.morphs\.json$/.exec(rel);
   if (portraitMorphCatalog) return { file: await ensure(rel.slice(1),
     ["--portrait-head", portraitMorphCatalog[1], "--portrait-morph-catalog"]) };
