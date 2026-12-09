@@ -13,6 +13,7 @@
   import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
+  import DungeonTrackButton from "./DungeonTrackButton.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   let { store, flow, job, onOpen }: { store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -39,6 +40,7 @@
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
 </script>
 
+<div class="dj-card-wrap">
 <div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
   draggable={shareable} ondragstart={event => {
     if (!shareable) { event.preventDefault(); return; }
@@ -61,8 +63,13 @@
   <div class="dj-title">{title}</div>
   <div class="dj-bottom">{subtitle}</div>
 </div>
+  <div class="dj-track"><DungeonTrackButton {store} {flow} {job} compact /></div>
+</div>
 
 <style>
+  .dj-card-wrap { position: relative; }
+  .dj-track { position: absolute; bottom: 8px; right: 8px; }
+  .dj-card-wrap:not(:hover):not(:focus-within) .dj-track :global(button:not(.tracked)) { opacity: 0; }
   .dj-card { position: relative; overflow: hidden; cursor: pointer; height: 150px; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; border-left: 2px solid; background: rgba(0, 0, 0, 0.6); border-radius: 0 8px 8px 0; }
   .dj-top { display: flex; align-items: center; gap: 6px; height: 20px; }
   .dj-top img { width: 16px; height: 16px; }
@@ -70,5 +77,5 @@
   .dj-state { margin-left: auto; color: #57b8d6; }
   .dj-system { margin-top: 8px; font-size: 12px; }
   .dj-title { flex: 1; font-weight: bold; padding-top: 8px; overflow: hidden; }
-  .dj-bottom { font-size: 12px; opacity: 0.8; }
+  .dj-bottom { padding-right: 24px; font-size: 12px; opacity: 0.8; }
 </style>

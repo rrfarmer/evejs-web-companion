@@ -1,4 +1,4 @@
-import type { DungeonJob } from "../app/flow.ts";
+import type { DungeonJob, ObjectiveDungeonJob } from "../app/flow.ts";
 import { contentTagWeight } from "../bridge/jobBoardTags.ts";
 
 export { dungeonOpportunityKey } from "../bridge/dungeonJobs.ts";
@@ -13,6 +13,10 @@ export interface RelatedDungeonJobs {
 export function dungeonLinkTitle(job: DungeonJob, title: string, localSystem: number | null | undefined): string {
   const targetID = "targetID" in job ? job.targetID : null;
   return title && targetID && job.solarSystemID === localSystem ? `${title} [${targetID}]` : title;
+}
+
+export function isObjectiveDungeonJob(job: DungeonJob): job is ObjectiveDungeonJob {
+  return (job.kind === "signature" || job.kind === "combat") && "targetID" in job && job.active;
 }
 
 export function isDungeonInBrowse(job: DungeonJob): boolean {

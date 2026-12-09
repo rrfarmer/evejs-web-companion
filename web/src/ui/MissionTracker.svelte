@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // The client's job board's tracker (InfoPanelJobBoard, "Opportunities"; jobboard agent_missions info_panel_entry.py,
   // AgentMissionInfoPanelEntry): each accepted mission it tracks, which is every one while the pilot has chosen none
   // (AgentMissionsJobProvider._track_all_accepted_missions), by its name; under it its objectives up to the one it is on
@@ -41,11 +42,12 @@
     readDetails: "/client-res/ui/texture/icons/38_16_190.png", dropItemInMissionContainer: "/client-res/ui/texture/shared/brackets/containercargonpc.png",
   };
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow, DungeonOpportunityJob } from "../app/flow.ts";
+  import type { AppFlow, DungeonJob } from "../app/flow.ts";
   import type { JournalMission, MissionSpot } from "../store/types.ts";
   import type { FreelanceJob } from "../app/flow.ts";
   import { isAgentMissionTracked, trackedFreelanceJobs, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs, untrackFreelanceJob } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
+  import { isObjectiveDungeonJob } from "./dungeonOpportunities.ts";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import TrackedMercenaryOperations from "./TrackedMercenaryOperations.svelte";
@@ -105,10 +107,12 @@
     void Promise.all(ids.map((id) => flow.freelanceJob(id).catch(() => null))).then((jobs) => { freelance = jobs.filter((j): j is FreelanceJob => j !== null); });
   });
   const militia = $derived.by(() => { void $trackedJobsChanged; return $station.online?.warFactionID ? null : trackedMilitiaJob(me); });
-  let dungeonJobs = $state<readonly DungeonOpportunityJob[]>([]);
+  let dungeonJobs = $state<readonly DungeonJob[]>([]);
   let expandedDungeon = $state<string | null | undefined>(undefined);
+  let previousTracked = new Set<string>();
+  let previousDungeonPilot: number | null = null;
   const visibleDungeonJobs = $derived(dungeonJobs.filter((job) =>
-    !((job.kind === "signature" || job.kind === "combat") && job.instanceID === $untrackedObjectiveDungeonInstanceID)));
+    !(isObjectiveDungeonJob(job) && job.instanceID === $untrackedObjectiveDungeonInstanceID)));
   const expandedDungeonID = $derived(expandedDungeon === undefined || (expandedDungeon !== null && !visibleDungeonJobs.some((job) => dungeonJobID(job) === expandedDungeon))
     ? (visibleDungeonJobs[0] ? dungeonJobID(visibleDungeonJobs[0]) : null) : expandedDungeon);
   $effect(() => {
@@ -119,18 +123,34 @@
     void solarSystemID;
     void status?.docked;
     void $station.online?.warFactionID;
+    if (me !== previousDungeonPilot) {
+      previousDungeonPilot = me;
+      previousTracked = new Set();
+      expandedDungeon = undefined;
+    }
     const order = new Map(trackedDungeonJobs(me).map((job, i) => [dungeonJobID(job), i]));
+    const added = [...order.keys()].filter(key => !previousTracked.has(key)).at(-1);
+    if (added) expandedDungeon = added;
+    else {
+      const expanded = untrack(() => expandedDungeon);
+      if (expanded && previousTracked.has(expanded) && !order.has(expanded)) expandedDungeon = null;
+    }
+    previousTracked = new Set(order.keys());
     if (!order.size && instanceID === null) { dungeonJobs = []; return; }
     let current = true;
     void Promise.all([
       order.size ? flow.warDungeonJobs(true) : [],
       order.size ? flow.homefrontDungeonJobs(true) : [],
+      order.size ? flow.anomalyDungeonJobs(true) : [],
       instanceID !== null ? flow.activeObjectiveDungeonJob() : null,
-    ]).then(([war, homefront, activeObjective]) => {
+    ]).then(([war, homefront, anomalies, activeObjective]) => {
       if (!current) return;
-      const jobs = [...war, ...homefront].sort((a, b) => (order.get(dungeonJobID(a)) ?? 0) - (order.get(dungeonJobID(b)) ?? 0));
-      if (activeObjective && !dungeonJobs.some((job) => dungeonJobID(job) === dungeonJobID(activeObjective))) expandedDungeon = dungeonJobID(activeObjective);
-      dungeonJobs = activeObjective ? [...jobs, activeObjective] : jobs;
+      const activeID = activeObjective ? dungeonJobID(activeObjective) : null;
+      const jobs: DungeonJob[] = [...war, ...homefront, ...anomalies].filter(job => dungeonJobID(job) !== activeID);
+      if (activeObjective) jobs.push(activeObjective);
+      jobs.sort((a, b) => (order.get(dungeonJobID(a)) ?? order.size) - (order.get(dungeonJobID(b)) ?? order.size));
+      if (activeID && !dungeonJobs.some(job => dungeonJobID(job) === activeID)) expandedDungeon = activeID;
+      dungeonJobs = jobs;
     }, () => {});
     return () => { current = false; };
   });

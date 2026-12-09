@@ -5,7 +5,7 @@
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 import { militiaFactionID, type MilitiaFactionID } from "../bridge/militiaEnlistment.ts";
-import { WAR_DUNGEON_PROVIDERS, dungeonJobID, type TrackedDungeonIdentity, type TrackedDungeonKind, type WarDungeonKind } from "../bridge/dungeonJobs.ts";
+import { ANOMALY_DUNGEON_KINDS, WAR_DUNGEON_PROVIDERS, dungeonJobID, type TrackedDungeonIdentity, type TrackedDungeonKind, type WarDungeonKind } from "../bridge/dungeonJobs.ts";
 import { AGENT_MISSION_STATE } from "../bridge/agents.ts";
 import { filetimeOf } from "../bridge/journalWords.ts";
 import type { JournalMission } from "../store/types.ts";
@@ -132,7 +132,7 @@ function readDungeonJobs(characterID: number, kind: TrackedDungeonKind): Record<
 
 export function trackedDungeonJobs(characterID: number | null): readonly (TrackedDungeonIdentity & { readonly since: number })[] {
   if (!characterID) return [];
-  const kinds: TrackedDungeonKind[] = [...Object.keys(WAR_DUNGEON_PROVIDERS) as WarDungeonKind[], "homefront"];
+  const kinds: TrackedDungeonKind[] = [...Object.keys(WAR_DUNGEON_PROVIDERS) as WarDungeonKind[], "homefront", ...ANOMALY_DUNGEON_KINDS];
   return kinds.flatMap((kind) =>
     Object.entries(readDungeonJobs(characterID, kind)).map(([key, since]) => ({
       kind, instanceID: Number(key.slice(kind.length + 1)), since,

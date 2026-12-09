@@ -71,7 +71,7 @@
       <span class="dp-caption">{subtitle}</span>
     </OpportunitySiteHeader>
   </header>
-  {#if "targetID" in job}<DungeonOpportunity {store} {flow} {job} />{/if}
+  <DungeonOpportunity {store} {flow} {job} />
   {#if d?.descriptionID}<section><h3>{word("UI/Common/Description")}</h3><p>{word(`#${d.descriptionID}`)}</p></section>{/if}
   {#if d?.gameplayDescriptionID || d?.difficulty || enemy || resources.length}
     <section><h3>{word("UI/Dungeons/GameplayDescriptionHeader")}</h3>

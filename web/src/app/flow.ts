@@ -448,7 +448,7 @@ import { removeLaunch } from "../bridge/launchWrites.ts";
 import { readClientStates, readMySecurityStatus } from "../bridge/crimewatchReads.ts";
 import { decodeSecurityStatusHistory, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
 import { INCURSION_TEMPLATE_CLASSES, decodeIncursionReport, decodeInfluence, incursionsOfTaleData, type IncursionData, type IncursionReport } from "../bridge/incursion.ts";
-import { decodeDungeonSites, isCurrentDungeonSite, relevantDungeonSystems, WAR_DUNGEON_PROVIDERS, warDungeonCanBrowse, dungeonJobID, warDungeonProviders, type WarDungeonKind } from "../bridge/dungeonJobs.ts";
+import { ANOMALY_DUNGEON_KINDS, ANOMALY_DUNGEONS, decodeDungeonSites, isCurrentDungeonSite, relevantDungeonSystems, WAR_DUNGEON_PROVIDERS, warDungeonCanBrowse, dungeonJobID, warDungeonProviders, type AnomalyDungeonKind, type WarDungeonKind } from "../bridge/dungeonJobs.ts";
 import { RESOURCE_ORDER, SITE_TRACKERS, agencyFactionWarfareSystems as factionWarfareSystemsForAgency, agencyInsurgencySystems as insurgencySystemsForAgency, agencySiteSystems, insurgencySiteCandidates, signatureSites, trackerSites, type AgencyFactionWarfareFilters, type AgencyFactionWarfareSystem, type AgencyInsurgencyFilters, type AgencyInsurgencySystem, type AgencySite, type AgencySiteFilters, type AgencySiteSystem, type InsurgencyStages, type SiteTrackerKind } from "../bridge/agencySites.ts";
 import { essBeacon, essDetails, essSettings, essSystems, filterEssSystems, type AgencyEssFilters, type AgencyEssSystem, type EssDetails, type EssLocation, type EssSettings, type EssSystem } from "../bridge/agencyEss.ts";
 import { AGENT_FACTIONS, agencyAgents as pickAgencyAgents, standingWithSkillBonus, suggestedCareerAgents, type AgencyAgent, type AgencyAgentFilters, type AgencyCareerAgent, type AgencyStorylineAgent } from "../bridge/agencyAgents.ts";
@@ -756,7 +756,8 @@ export interface ObjectiveDungeonJob extends DungeonTravelDetails {
   readonly active: true;
 }
 export type DungeonOpportunityJob = TravelDungeonJob | ObjectiveDungeonJob;
-export type DungeonJob = (DungeonJobDetails & { readonly kind: "combat" | "ore" | "ice" }) | DungeonOpportunityJob;
+export type AnomalyDungeonJob = DungeonJobDetails & { readonly kind: AnomalyDungeonKind };
+export type DungeonJob = AnomalyDungeonJob | DungeonOpportunityJob;
 
 /** A career goal's reward (careergoals.client reward_definition). */
 export interface CareerReward { readonly kind: "isk" | "sp" | "item"; readonly quantity: number; readonly typeID: number | null; readonly label: string }
@@ -4488,6 +4489,7 @@ export interface AppFlow {
    * not be read gives none.
    */
   dungeonJobs(): Promise<readonly DungeonJob[]>;
+  anomalyDungeonJobs(trackedOnly?: boolean): Promise<readonly AnomalyDungeonJob[]>;
   warDungeonJobs(trackedOnly?: boolean): Promise<readonly WarDungeonJob[]>;
   homefrontDungeonJobs(trackedOnly?: boolean): Promise<readonly HomefrontDungeonJob[]>;
   activeObjectiveDungeonJob(): Promise<ObjectiveDungeonJob | null>;
@@ -25756,7 +25758,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function warDungeonJobs(trackedOnly = false): Promise<readonly WarDungeonJob[]> {
     const pilot = store.station.get().online;
     if (!pilot) return [];
-    const tracked = new Map(trackedDungeonJobs(pilot.characterID).filter((job) => job.kind !== "homefront").map((job) => [dungeonJobID(job), job.since]));
+    const tracked = new Map(trackedDungeonJobs(pilot.characterID).filter(job => job.kind in WAR_DUNGEON_PROVIDERS).map((job) => [dungeonJobID(job), job.since]));
     if (trackedOnly && !tracked.size) return [];
     // The retail providers use fwEnlistmentSvc.GetMyFaction. The selected-pilot
     // summary may omit warfactionid on reconnect, including for NPC militia.
@@ -25854,28 +25856,39 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       jumps: 0, nameID: data.nameID, targetID: null, data };
   }
 
-  async function dungeonJobs(): Promise<readonly DungeonJob[]> {
-    const here = store.station.get().online?.solarSystemID ?? null;
-    askCurrentDungeon();
-    const PROVIDERS = [["combat", "GetCombatAnomalyInstances"], ["ore", "GetOreAnomalyInstances"], ["ice", "GetIceBeltInstances"]] as const;
-    const [answers, jumps, homefront, warSites, activeObjective] = await Promise.all([
-      Promise.all(PROVIDERS.map(([, method]) => bridgeAsk("dungeonInstanceCacheMgr", method, []).catch(() => null))),
-      here ? autopilotDistancesFrom(here).catch(() => null) : Promise.resolve(null),
-      homefrontDungeonJobs(),
-      warDungeonJobs(),
-      activeObjectiveDungeonJob(),
+  async function anomalyDungeonJobs(trackedOnly = false): Promise<readonly AnomalyDungeonJob[]> {
+    const pilot = store.station.get().online;
+    if (!pilot) return [];
+    const here = store.flight.get().status?.solarSystemID ?? pilot.solarSystemID;
+    const saved = trackedOnly ? trackedDungeonJobs(pilot.characterID).filter(job => job.kind in ANOMALY_DUNGEONS) : [];
+    const tracked = new Set(saved.map(dungeonJobID));
+    const kinds = trackedOnly ? ANOMALY_DUNGEON_KINDS.filter(kind => saved.some(job => job.kind === kind)) : ANOMALY_DUNGEON_KINDS;
+    if (!kinds.length) return [];
+    const [answers, jumps] = await Promise.all([
+      Promise.all(kinds.map(kind => bridgeAsk("dungeonInstanceCacheMgr", ANOMALY_DUNGEONS[kind], []).catch(() => null))),
+      here == null ? null : autopilotDistancesFrom(here).catch(() => null),
     ]);
-    const shown: { solarSystemID: number; dungeonID: number; instanceID: number; kind: "combat" | "ore" | "ice" }[] = PROVIDERS.flatMap(([kind], index) => {
+    const inside = currentDungeon.get();
+    const shown = kinds.flatMap((kind, index) => {
       const sites = decodeDungeonSites(answers[index] ?? undefined);
-      return relevantDungeonSystems(sites, here, jumps, 1, 1, 20, []).flatMap((system) => (sites.get(system) ?? []).map((site) => ({ ...site, kind })));
+      return relevantDungeonSystems(sites, here, jumps, 1, 1).flatMap(system => (sites.get(system) ?? []).flatMap(site => {
+        if (trackedOnly && !tracked.has(dungeonJobID({ kind, instanceID: site.instanceID }))) return [];
+        return [{ ...site, kind, jumps: site.solarSystemID === here ? 0 : jumps?.get(site.solarSystemID) ?? null,
+          active: isCurrentDungeonSite(site, here, inside) }];
+      }));
     });
-    const data = await api.loadDungeons([...new Set(shown.map((s) => s.dungeonID))], callOptions).catch(() => null);
-    const factions = [...new Set(Object.values(data ?? {}).map((d) => d?.factionID ?? 0).filter((id) => id > 0))];
-    requestNames([...factions.map((id) => ({ kind: "owner" as const, id })), ...[...new Set(shown.map((s) => s.solarSystemID))].map((id) => ({ kind: "system" as const, id }))]);
-    const resources = [...new Set(Object.values(data ?? {}).flatMap((d) => [...(d?.oreTypes ?? []), ...(d?.iceTypes ?? [])]))];
-    if (resources.length) requestNames(resources.map((id) => ({ kind: "type" as const, id })));
-    const jobs: DungeonJob[] = [...shown.map((s) => ({ ...s, jumps: s.solarSystemID === here ? 0 : jumps?.get(s.solarSystemID) ?? null,
-      data: data?.[String(s.dungeonID)] ?? null, active: currentDungeon.get()?.instanceID === s.instanceID })), ...homefront, ...warSites];
+    const jobs = await addTravelDungeonData(shown);
+    const resources = [...new Set(jobs.flatMap(job => [...(job.data?.oreTypes ?? []), ...(job.data?.iceTypes ?? [])]))];
+    if (resources.length) requestNames(resources.map(id => ({ kind: "type" as const, id })));
+    return jobs;
+  }
+
+  async function dungeonJobs(): Promise<readonly DungeonJob[]> {
+    askCurrentDungeon();
+    const [anomalies, homefront, warSites, activeObjective] = await Promise.all([
+      anomalyDungeonJobs(), homefrontDungeonJobs(), warDungeonJobs(), activeObjectiveDungeonJob(),
+    ]);
+    const jobs: DungeonJob[] = [...anomalies, ...homefront, ...warSites];
     if (activeObjective) {
       const index = jobs.findIndex((job) => job.kind === activeObjective.kind && job.instanceID === activeObjective.instanceID);
       if (index === -1) jobs.push(activeObjective);
@@ -44010,6 +44023,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     epicArcs,
     epicArcsChanged: readonlySignal(epicArcsChanged),
     dungeonJobs,
+    anomalyDungeonJobs,
     warDungeonJobs,
     homefrontDungeonJobs,
     activeObjectiveDungeonJob,

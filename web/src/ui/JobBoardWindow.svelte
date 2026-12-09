@@ -337,7 +337,7 @@
     void $trackedJobsChanged;
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
-  const activeDungeons = $derived(dungeons.filter((d) => d.active || ("targetID" in d && d.kind !== "signature" && trackedDungeonIDs.has(dungeonJobID(d)))));
+  const activeDungeons = $derived(dungeons.filter((d) => d.active || trackedDungeonIDs.has(dungeonJobID(d))));
   const browseDungeons = $derived(dungeons.filter(isDungeonInBrowse));
   const shownDungeons = $derived(tab === "browse" ? browseDungeons.filter(d => keep(dungeonJobTags(d), dungeonInfo(d))) : tab === "active" ? activeDungeons : []);
   const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);

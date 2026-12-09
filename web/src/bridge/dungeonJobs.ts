@@ -24,9 +24,16 @@ export const WAR_DUNGEON_PROVIDERS = {
   pirate_insurgencies: "GetPirateInsurgencyInstances",
 } as const;
 export type WarDungeonKind = keyof typeof WAR_DUNGEON_PROVIDERS;
-export type TrackedDungeonKind = WarDungeonKind | "homefront";
+export const ANOMALY_DUNGEONS = {
+  combat: "GetCombatAnomalyInstances",
+  ore: "GetOreAnomalyInstances",
+  ice: "GetIceBeltInstances",
+} as const;
+export type AnomalyDungeonKind = keyof typeof ANOMALY_DUNGEONS;
+export const ANOMALY_DUNGEON_KINDS = Object.keys(ANOMALY_DUNGEONS) as AnomalyDungeonKind[];
+export type TrackedDungeonKind = AnomalyDungeonKind | WarDungeonKind | "homefront";
 export interface TrackedDungeonIdentity { readonly kind: TrackedDungeonKind; readonly instanceID: number }
-export interface DungeonOpportunityIdentity { readonly kind: TrackedDungeonKind | "signature" | "combat" | "ore" | "ice"; readonly instanceID: number }
+export interface DungeonOpportunityIdentity { readonly kind: TrackedDungeonKind | "signature"; readonly instanceID: number }
 const opportunityProviders = {
   combat: "combat_anomalies",
   ore: "ore_anomalies",

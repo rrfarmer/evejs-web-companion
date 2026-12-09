@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { AppFlow, DungeonOpportunityJob } from "../app/flow.ts";
+  import type { AppFlow, DungeonJob } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
-  import { dungeonTravelAction, dungeonTravelProgress, isCurrentDungeonSite } from "../bridge/dungeonJobs.ts";
+  import { dungeonJobID, dungeonTravelAction, dungeonTravelProgress, isCurrentDungeonSite } from "../bridge/dungeonJobs.ts";
   import type { ShipRestrictions } from "../bridge/dungeonTracking.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
@@ -10,10 +10,11 @@
   import { openDungeonJob } from "./jobBoardRequests.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import DungeonTrackButton from "./DungeonTrackButton.svelte";
+  import { isObjectiveDungeonJob } from "./dungeonOpportunities.ts";
   import DungeonObjectives from "./DungeonObjectives.svelte";
 
   let { store, flow, job, expanded = true, visible = true, onToggle }: {
-    store: ClientStore; flow: AppFlow; job: DungeonOpportunityJob; expanded?: boolean; visible?: boolean; onToggle?: () => void;
+    store: ClientStore; flow: AppFlow; job: DungeonJob; expanded?: boolean; visible?: boolean; onToggle?: () => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -39,10 +40,11 @@
   const inside = $derived(!warping && onCurrentSite);
   const objectiveWarp = $derived(warping && onCurrentSite && job.data?.objectiveEntryRules?.some(rule => rule.duringWarp === true));
   const destination = $derived($waypoints.at(-1) === job.solarSystemID);
-  const nameID = $derived(job.nameID ?? job.data?.nameID);
+  const nameID = $derived(("nameID" in job ? job.nameID : null) ?? job.data?.nameID);
+  const targetID = $derived("targetID" in job ? job.targetID : null);
   const systemName = $derived(resolvedName($names.resolved, "system", job.solarSystemID, ""));
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
-  const action = $derived(dungeonTravelAction({ local, inside, docked, destinationSet: destination, jumps: job.jumps, targetID: job.targetID }));
+  const action = $derived(dungeonTravelAction({ local, inside, docked, destinationSet: destination, jumps: job.jumps, targetID }));
   const actionLabels = { destination: "UI/Inflight/SetDestination", jump: "UI/Inflight/Jump",
     undock: "UI/Neocom/UndockBtn", warp: "UI/Objectives/Titles/WarpToSite" };
   const travelTitle = "UI/Objectives/Titles/TravelToSite";
@@ -58,7 +60,7 @@
   const word = (label: string, args: TemplateArguments = {}) => plainText(formatTemplate($words.templates[label] ?? "", args, {
     nameOf: (kind, id) => resolvedName($names.resolved, kind, id, ""),
   }));
-  const title = $derived((local && job.targetID ? `[${job.targetID}] ` : "") + (nameID ? word(`#${nameID}`) : word("UI/Common/Unknown")));
+  const title = $derived((local && targetID ? `[${targetID}] ` : "") + (nameID ? word(`#${nameID}`) : word("UI/Common/Unknown")));
   const feature = $derived(job.data?.contentTags.find((tag) => tag.type === "feature") ?? null);
   $effect(() => {
     flow.requestWords(["UI/Generic/CurrentLocation", "UI/Opportunities/ViewOpportunity", "UI/Common/Unknown",
@@ -87,14 +89,14 @@
       if (action === "destination") await flow.setDestination(job.solarSystemID);
       else if (action === "jump") await flow.jumpAlongWaypoints(job.solarSystemID);
       else if (action === "undock") await flow.undock();
-      else if (job.targetID) await flow.warpToProbeResult(job.targetID, $warpDistance || 0);
+      else if (targetID) await flow.warpToProbeResult(targetID, $warpDistance || 0);
     } catch (cause) {
       error = panelErrorWords(cause);
     } finally { busy = false; }
   }
 </script>
 
-<article class="dungeon-opportunity" hidden={!visible}>
+<article class="dungeon-opportunity" data-dungeon-job={dungeonJobID(job)} hidden={!visible}>
   {#if onToggle}
     <header>
       <button type="button" class="view" title={word("UI/Opportunities/ViewOpportunity")} aria-label={word("UI/Opportunities/ViewOpportunity")}
@@ -110,7 +112,7 @@
       <button type="button" disabled={busy || warping} onclick={() => void travel()}>{word(warping ? "UI/Inflight/Warping" : actionLabels[action])}</button>
     {/if}
   </div>
-  {#if (inside || objectiveWarp) && onToggle && (job.kind === "signature" || job.kind === "combat")}
+  {#if (inside || objectiveWarp) && onToggle && isObjectiveDungeonJob(job)}
     <div hidden={!expanded}><DungeonObjectives {store} {flow} {job} /></div>
   {:else if expanded && inside && onToggle}
     <p>{word("UI/Generic/CurrentLocation")}</p>
