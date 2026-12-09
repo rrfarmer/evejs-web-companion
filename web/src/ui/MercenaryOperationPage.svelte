@@ -4,20 +4,16 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatInterval, formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { ShipRestrictions } from "../bridge/dungeonTracking.ts";
-  import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import type { MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
-  import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
-  import BookmarkWindow from "./BookmarkWindow.svelte";
-  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
+  import OpportunityLocationControl from "./OpportunityLocationControl.svelte";
   import OpportunityShareButton from "./OpportunityShareButton.svelte";
   import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
   import { MERCENARY_FEATURE, mercenaryOpportunityKey } from "./mercenaryOpportunities.ts";
-  import { showInfo } from "./showInfo.ts";
 
   let { store, flow, operation, name, onBack, onShowSystem, onShowMapBrowser, completed = false, related }: {
     store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; name: string; onBack?: () => void;
@@ -28,7 +24,6 @@
   } = $props();
   const words = $derived(store.words);
   const names = $derived(store.names);
-  const system = $derived(resolvedName($names.resolved, "system", operation.solarSystemID, String(operation.solarSystemID)));
   const dungeonID = $derived(operation.dungeonID);
   let intel = $state.raw<DungeonData | null>(null);
   let restrictions = $state.raw<ShipRestrictions | null>(null);
@@ -36,8 +31,6 @@
   let starting = $state(false);
   let startedHere = $state("");
   let failure = $state<{ id: string; message: string } | null>(null);
-  let bookmark = $state.raw<BookmarkPlace | null>(null);
-  const systemMenu = new ContextMenu();
   const started = $derived(operation.started || operation.id === startedHere);
   const labels = {
     back: ["UI/Commands/Back", "Back"],
@@ -65,11 +58,6 @@
   const description = $derived(message(operation.descriptionID));
   const gameplay = $derived(message(intel?.gameplayDescriptionID));
   const enemy = $derived(intel?.factionID && intel.factionID !== 500021 ? resolvedName($names.resolved, "owner", intel.factionID, "") : "");
-  function openSystemMenu(x: number, y: number) {
-    const id = operation.solarSystemID;
-    const name = system;
-    systemMenu.open(x, y, mapLocationMenu(store, flow, id, () => name, place => { bookmark = place; }, onShowSystem, onShowMapBrowser));
-  }
   async function startOperation() {
     if (starting || started || completed) return;
     const selected = operation;
@@ -97,12 +85,7 @@
   $effect(() => {
     const messages = [intel?.gameplayDescriptionID, intel?.archetypeTitleID, intel?.archetypeDescriptionID]
       .filter((id): id is number => Boolean(id)).map(id => `#${id}`);
-    flow.requestWords([...Object.values(labels).map(([path]) => path), ...mapLocationMenuWords, ...messages]);
-  });
-  $effect(() => {
-    void operation.id;
-    bookmark = null;
-    return () => systemMenu.close();
+    flow.requestWords([...Object.values(labels).map(([path]) => path), ...messages]);
   });
   $effect(() => {
     const timer = setInterval(() => { now = Date.now(); }, 1000);
@@ -110,15 +93,14 @@
   });
 </script>
 
-{#if bookmark}
-  {#key bookmark.itemID}<BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />{/key}
-{/if}
-
 <article class="mto-page" data-operation={operation.id}>
   {#if onBack}<button type="button" class="mto-back" onclick={onBack}>{word("back")}</button>{/if}
   <header>
     <div class="mto-share"><OpportunityShareButton {store} {flow} jobKey={mercenaryOpportunityKey(operation.id)} title={name} /></div>
     <OpportunitySiteHeader {store} {flow} tags={[MERCENARY_FEATURE, ...(intel?.contentTags ?? []).map(tag => tag.id)]}>
+      {#if operation.solarSystemID > 0}
+        <OpportunityLocationControl {store} {flow} systemID={operation.solarSystemID} class="mto-header-system" {onShowSystem} {onShowMapBrowser} />
+      {/if}
       <h2>{name}</h2>
     </OpportunitySiteHeader>
     <div class="mto-header-details">
@@ -155,20 +137,8 @@
     <h4>{word("impacts")}</h4>
     <ul>
       {#if operation.solarSystemID}
-        <li><button type="button" class="mto-system"
-          onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: operation.solarSystemID })}
-          oncontextmenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            openSystemMenu(event.clientX, event.clientY);
-          }}
-          onkeydown={(event) => {
-            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const bounds = event.currentTarget.getBoundingClientRect();
-            openSystemMenu(bounds.left, bounds.bottom);
-          }}>{system}</button></li>
+        <li><OpportunityLocationControl {store} {flow} systemID={operation.solarSystemID} class="mto-system" textLink
+          {onShowSystem} {onShowMapBrowser} /></li>
       {/if}
       <li>{word("development", { impact: operation.developmentImpact })}</li>
       <li>{word("anarchy", { impact: operation.anarchyImpact })}</li>
@@ -196,5 +166,4 @@
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
   ul { list-style: none; padding: 0; }
   li { padding: 5px 8px; background: #ffffff0d; }
-  .mto-system { border: 0; background: none; color: inherit; text-decoration: underline; padding: 0; }
 </style>

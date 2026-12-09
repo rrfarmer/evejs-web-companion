@@ -12,6 +12,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import OpportunityLocationControl from "./OpportunityLocationControl.svelte";
   import OpportunityShareButton from "./OpportunityShareButton.svelte";
   import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
   import { dungeonJobTags, dungeonLinkTitle, dungeonOpportunityKey } from "./dungeonOpportunities.ts";
@@ -20,8 +21,9 @@
 
   // contentGroupConst.contentGroupHomefrontSites and contentGroupSignatures.
   const AGENCY_GROUPS = { homefront: 78, signature: 39, combat: 38 } as const;
-  let { store, flow, job, onBack, related }: {
+  let { store, flow, job, onBack, related, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; job: DungeonJob; onBack?: () => void; related?: Snippet;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -62,9 +64,11 @@
   <header class="dp-head">
     <OpportunitySiteHeader {store} {flow} tags={dungeonJobTags(job)}>
       {#if job.kind === "homefront" && job.targetID}<span class="dp-caption">{job.targetID}</span>{/if}
+      {#if job.solarSystemID > 0}
+        <OpportunityLocationControl {store} {flow} systemID={job.solarSystemID} class="dp-system" {onShowSystem} {onShowMapBrowser} />
+      {/if}
       <h2>{nameID ? word(`#${nameID}`) : ""}</h2>
       <span class="dp-caption">{subtitle}</span>
-      <span class="dp-caption">{resolvedName($names.resolved, "system", job.solarSystemID, "")}</span>
     </OpportunitySiteHeader>
   </header>
   {#if "targetID" in job}<DungeonOpportunity {store} {flow} {job} />{/if}

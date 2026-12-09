@@ -6627,7 +6627,7 @@
         onToggleMinimize={() => toggleJournalMinimize(popup)}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
-        <DungeonPage store={session.store} flow={session.flow} job={popup.job}>
+        <DungeonPage store={session.store} flow={session.flow} job={popup.job} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}>
           {#snippet related()}
             <RelatedOpportunities store={session!.store} flow={session!.flow} sourceKey={dungeonOpportunityKey(popup.job)}
               sourceAgentID={null} sourceSystemID={popup.job.solarSystemID}

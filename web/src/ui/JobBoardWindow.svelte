@@ -768,7 +768,7 @@
       <button type="button" onclick={() => { operationID = null; }}>{word("UI/Commands/Back") || "Back"}</button>
       <p class="jb-hint" role="status">{operations === undefined ? "Loading operation…" : "This operation is unavailable."}</p>
     {:else if dungeonOpen}
-      <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }}>
+      <DungeonPage {store} {flow} {onShowSystem} {onShowMapBrowser} job={dungeonOpen} onBack={() => { openDungeon = null; }}>
         {#snippet related()}
           {#key dungeonOpportunityKey(dungeonOpen)}
             <RelatedOpportunities {store} {flow} sourceKey={dungeonOpportunityKey(dungeonOpen)} sourceAgentID={null}
