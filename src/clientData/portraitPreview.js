@@ -183,6 +183,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       faceStyles.headTattoo = tattoo[1];
       continue;
     }
+    const sleeve = /^tattoo\/(arm(left|right))\/(sleeve(?:0[1-9]|1[0-5]))\/(?:type|types)\/\3_([fm])_\2\.type$/.exec(resourcePath);
+    if (sleeve && sleeve[4] === gender[0] && location.modifierKey === `tattoo/${sleeve[1]}`) {
+      faceStyles[sleeve[1]] = sleeve[3];
+      continue;
+    }
     const augmentation = portraitAugmentationResource(resourcePath);
     if (augmentation) {
       const { category, variant } = augmentation;
@@ -274,6 +279,9 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
   }
   for (const category of Object.values(portraitAugmentationCategories)) {
     if (styles[category]) makeup.push({ asset: `${stem}/makeup/${category}/${styles[category]}.json`, weight: 1, gloss: null });
+  }
+  for (const side of ["armleft", "armright"]) {
+    if (styles[side]) makeup.push({ asset: `${stem}/tattoo/${side}/${styles[side]}.json`, weight: 1, gloss: null });
   }
   if (styles.beard) {
     const painted = styles.beard.startsWith("beard_");

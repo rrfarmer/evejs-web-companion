@@ -1265,7 +1265,7 @@
       const beardTints: { color: THREE.Color; baseline: THREE.Color }[] = [];
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
-        if (selection.tattooPalette || selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
+        if (selection.asset.includes("/tattoo/") || selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
             portraitAugmentationName(selection.asset)) continue;
         if (selection.asset.includes("/makeup/implants/drskull/")) {
           const asset = await fetch(selection.asset)
