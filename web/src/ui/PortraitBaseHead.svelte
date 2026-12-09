@@ -5,6 +5,7 @@
   import type { PortraitFraming } from "../app/flow.ts";
   import type { PortraitApparel, PortraitFrame, PortraitHairTints, PortraitMakeup, PortraitMorph, PortraitSkinTone } from "../app/api.ts";
   import { compositePortraitColorLayer, type PortraitColorLayer } from "../three/portraitMakeup.ts";
+  import { bindPortraitScar, type PortraitScar } from "../three/portraitScar.ts";
   import { compositePortraitImplant, compositePortraitScalpFinish, type PortraitCroppedTexture, type PortraitImplantMaps,
     type PortraitSurfaceFinish } from "../three/portraitImplant.ts";
   import { applyPortraitHairFinish } from "../three/portraitHairFinish.ts";
@@ -55,6 +56,7 @@
   };
   type CroppedMapAsset = { url: string; rect: number[] };
   type FinishAsset = { normal?: CroppedMapAsset; specular?: CroppedMapAsset };
+  type ScarAsset = { twist: CroppedMapAsset; specular: CroppedMapAsset };
   type ColorizedScalpAsset = ColorLayerAsset & { finish?: FinishAsset };
   type ImplantAsset = { implant: true; diffuse: CroppedMapAsset; normal: CroppedMapAsset; specular: CroppedMapAsset };
   let meshHairDisplay = $state<LoadState>("loading");
@@ -913,9 +915,20 @@
         scalpDisplay = layer ? "ready" : "unavailable";
       }
       let brows: [string, PortraitColorLayer] | null = null;
+      let scar: PortraitScar | null = null;
       const beardTints: { color: THREE.Color; baseline: THREE.Color }[] = [];
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
+        if (selection.asset.includes("/makeup/scarring/")) {
+          const asset = await fetch(selection.asset)
+            .then(async response => response.ok ? await response.json() as ScarAsset : null).catch(() => null);
+          if (asset && !retired) {
+            const [twist, specular] = await Promise.all([asset.twist, asset.specular].map(map =>
+              loadCroppedTexture(map, maps, () => retired).catch(() => null)));
+            if (twist && specular) scar = { twist, specular, weight: selection.weight };
+          }
+          continue;
+        }
         const layer = await readColorLayer(selection);
         if (layer) {
           const name = "portraitMakeup" + index;
@@ -1005,13 +1018,14 @@
       if (retired) return;
       const surface = new THREE.MeshStandardMaterial({ map: maps[0]!.texture, normalMap: maps[1]!.texture, roughness: 0.76 });
       const tint = skinUniforms;
-      const skin = tint || faceLayers.length || implant || skinCutout ? surface.clone() : surface;
+      const skin = tint || faceLayers.length || implant || skinCutout || scar ? surface.clone() : surface;
       // The authored head normal packs tangent X in alpha and Y in green.
       // Read the two linear channels without premultiplying the PNG.
       const configure = (material: THREE.MeshStandardMaterial, skinLayer: SkinUniforms | null,
         layers: readonly [string, PortraitColorLayer][] = [], implantMaps: PortraitImplantMaps | null = null,
         finish: PortraitSurfaceFinish = {}, cutout: PortraitCroppedTexture | null = null) => {
         const eyeNormal = material === skin ? eyewearNormal : null;
+        const skinScar = material === skin ? scar : null;
         material.onBeforeCompile = shader => {
           const layeredNormal = archetype ? `headNormal = mix(headNormal,
             texture2D( archetypeNormal, vNormalMapUv ).ag * 2.0 - 1.0, archetypeCoverage);` : "";
@@ -1052,6 +1066,7 @@
           if (implantMaps) compositePortraitImplant(shader, implantMaps);
           for (const [name, layer] of layers) compositePortraitColorLayer(shader, name, layer);
           compositePortraitScalpFinish(shader, finish);
+          if (skinScar) bindPortraitScar(shader, skinScar);
           if (eyeNormal) {
             shader.uniforms.portraitEyewearNormal = { value: eyeNormal.texture };
             shader.uniforms.portraitEyewearNormalRect = { value: eyeNormal.rect };
@@ -1086,6 +1101,7 @@
                vec2 scalpNormalInside = step(vec2(0.0), scalpNormalUv) * step(scalpNormalUv, vec2(1.0));
                vec2 scalpNormal = texture2D(portraitScalpNormal, scalpNormalUv).ag * 2.0 - 1.0;
                headNormal = mix(headNormal, scalpNormal, portraitScalpHairMask * scalpNormalInside.x * scalpNormalInside.y);` : ""}
+               ${skinScar ? "headNormal = clamp(headNormal + portraitScarNormalDelta(vNormalMapUv), -1.0, 1.0);" : ""}
                ${eyeNormal ? `vec2 eyeNormalUv = (vNormalMapUv - portraitEyewearNormalRect.xy) / portraitEyewearNormalRect.zw;
                vec2 eyeNormalInside = step(vec2(0.0), eyeNormalUv) * step(eyeNormalUv, vec2(1.0));
                vec4 eyeNormalSample = texture2D(portraitEyewearNormal, eyeNormalUv);
@@ -1094,7 +1110,7 @@
                vec3 mapN = vec3( headNormal, sqrt( max( 0.0, 1.0 - dot( headNormal, headNormal ) ) ) );`,
             ));
         };
-        material.customProgramCacheKey = () => `portrait:${Boolean(archetype)}:${Boolean(skinLayer)}:${Boolean(implantMaps)}:${Boolean(finish.Normal)}:${Boolean(finish.Specular)}:${Boolean(cutout)}:${eyeNormal ? (eyeNormal.masked ? "masked" : "normal") : ""}:${layers.map(([name, layer]) => `${name}/${Boolean(layer.zones)}/${layer.gloss !== null}`).join(",")}`;
+        material.customProgramCacheKey = () => `portrait:${Boolean(archetype)}:${Boolean(skinLayer)}:${Boolean(implantMaps)}:${Boolean(finish.Normal)}:${Boolean(finish.Specular)}:${Boolean(cutout)}:${Boolean(skinScar)}:${eyeNormal ? (eyeNormal.masked ? "masked" : "normal") : ""}:${layers.map(([name, layer]) => `${name}/${Boolean(layer.zones)}/${layer.gloss !== null}`).join(",")}`;
       };
       configure(surface, null);
       if (skin !== surface) configure(skin, tint, faceLayers, implant, scalpFinish, skinCutout);

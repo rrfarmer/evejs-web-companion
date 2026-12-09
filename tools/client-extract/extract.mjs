@@ -1077,6 +1077,19 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
     throw new Error("Unknown makeup style");
   }
   const folder = `${root}/${style}`;
+  const slot = category === "eyes" ? "eyes" : `makeup/${category}`;
+  const dir = path.join(outRoot, "portrait-head", gender, slot, style);
+  if (category === "scarring") {
+    const map = (suffix) => {
+      const file = `${folder}/comp_head_${suffix}_512.png`;
+      return { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
+    };
+    fs.mkdirSync(dir, { recursive: true });
+    writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
+      style, palette, twist: map("tn"), specular: map("s"),
+    }));
+    return;
+  }
   const bakedBeard = beard && (style === "stubble" || style === "fiveoc");
   const freckles = category === "freckles";
   const source = `${folder}/${bakedBeard || freckles ? "comp_head_d" : "colorize_head_l"}_512.png`;
@@ -1099,8 +1112,6 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   const secondaryColors = secondary && readPalette(secondary);
   const colors = primaryColors && secondaryColors ? [primaryColors[0], ...secondaryColors.slice(1)]
     : primaryColors ?? [[1, 1, 1], [1, 1, 1], [1, 1, 1]];
-  const slot = category === "eyes" ? "eyes" : `makeup/${category}`;
-  const dir = path.join(outRoot, "portrait-head", gender, slot, style);
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
     style, palette, colors, diffuse: copyRes(rf, source, outRoot), diffuseRect: portraitPngRect(rf.read(source)),
@@ -1408,7 +1419,7 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (!/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
+      if (!/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");
       }
     }
