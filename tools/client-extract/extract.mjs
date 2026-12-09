@@ -1419,6 +1419,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const factionJacket = slot === "outer" && /^jacketm?fbr01$/.test(style);
   const militaryJacket = slot === "outer" && /^jacketmil[fm]02$/.test(style);
   const militaryCoat = slot === "outer" && /^jacketmil[fm]01$/.test(style);
+  const businessJacket = slot === "outer" && /^jacketcorpbusiness[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
@@ -1440,7 +1441,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const [, variation, palette] = fields;
   const layers = variation ? [`${folder}/${variation}`, folder] : [folder];
   const definitionsAt = layer => rf.list(layer + "/", /\.black$/i).filter(res => !res.slice(layer.length + 1).includes("/"));
-  const variantDefinitions = (fittedEyewear || footwear || trousers || hoodie || militaryJacket || militaryCoat) && variation
+  const usesVariantMesh = fittedEyewear || footwear || trousers || hoodie || militaryJacket || militaryCoat || businessJacket;
+  const variantDefinitions = usesVariantMesh && variation
     ? definitionsAt(layers[0]) : [];
   const definitions = variantDefinitions.length ? variantDefinitions : definitionsAt(folder);
   const meshes = definitions.flatMap(res => readBlack(rf.read(res), res).meshes ?? []);
@@ -1530,6 +1532,16 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     bodyPartWeights[asset] = 1;
     skinMeshes.push(...opaqueSkin);
   }
+  if (businessJacket && gender === "female") {
+    const asset = await extractBodyPart("sleeveslower", "standard");
+    bodyParts.push(asset);
+    // The female nude lower arm starts at weight two. The jacket hides one layer.
+    bodyPartWeights[asset] = 2;
+    const sleevePath = `${paperDoll}/dependants/sleeveslower/standard/standard.black`;
+    const sleeve = readBlack(rf.read(sleevePath), sleevePath);
+    skinMeshes.push(...(sleeve.meshes ?? []).filter(mesh =>
+      mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name));
+  }
   const amarrRobe = gender === "male" && slot === "outer" && style === "robeam01";
   const hoods = [];
   if (amarrRobe && metadata?.dependantModifiers?.includes("dependants/hood/robeam1###1.0")) {
@@ -1609,7 +1621,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: militaryCoat ? 32 : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
+    outfitBuild: businessJacket ? 34 : militaryCoat ? 32 : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
