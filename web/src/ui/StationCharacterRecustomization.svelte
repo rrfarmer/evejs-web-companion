@@ -38,10 +38,15 @@
   let beardID = $state(0);
   let eyeStyleID = $state(0);
   let eyeColorID = $state(0);
-  const makeupKinds = ["blush", "lipstick"] as const;
+  const makeupKinds = ["blush", "eyeliner", "lipstick"] as const;
   type MakeupKind = typeof makeupKinds[number];
   const noMakeup = () => ({ styleID: 0, colorID: 0, weight: 0, gloss: 0 });
-  const makeupDraft = $state({ blush: noMakeup(), lipstick: noMakeup() });
+  const makeupDraft = $state({ blush: noMakeup(), eyeliner: noMakeup(), lipstick: noMakeup() });
+  const makeupLabels = {
+    blush: { female: "Blush", male: "Cheek Color", label: "Cheek" },
+    eyeliner: { female: "Eyeliner", male: "Lash Thickness", label: "Eyeliner" },
+    lipstick: { female: "Lipstick", male: "Lip Tone", label: "Lip" },
+  };
   let faceRegionID = $state(0);
   let faceEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
   let bodyRegionEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
@@ -223,9 +228,9 @@
       ? { asset: palette.asset, weight, gloss: hasGloss ? gloss : null } : options?.[`${kind}Layer`] ?? null;
     const changed = Boolean(saved && (styleID === 0 || palette) &&
       (styleID !== saved.styleID || colorID !== saved.colorID || weight !== saved.weight || gloss !== saved.gloss));
+    const labels = makeupLabels[kind];
     return { kind, saved, style, palette, layer, hasGloss, changed,
-      title: hasGloss ? (pilotHead === "female" ? "Lipstick" : "Lip Tone") : (pilotHead === "female" ? "Blush" : "Cheek Color"),
-      label: hasGloss ? "Lip" : "Cheek" };
+      title: labels[pilotHead ?? "female"], label: kind === "eyeliner" && pilotHead === "male" ? "Lash" : labels.label };
   }));
   const makeup = $derived([...(facialHair ?? []), ...makeupControls.flatMap(({ layer }) => layer ? [layer] : [])]);
   function chooseMakeupStyle(kind: MakeupKind, styleID: number): void {
@@ -553,14 +558,16 @@
               </select>
             </label>
             {#if style}
-              <label class="appearance-choice">{label} color
-                <select bind:value={makeupDraft[kind].colorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-                  {#if !palette}<option value={makeupDraft[kind].colorID} disabled>Saved color</option>{/if}
-                  {#each style.palettes as choice (choice.id)}
-                    <option value={choice.id}>{choice.name}</option>
-                  {/each}
-                </select>
-              </label>
+              {#if style.palettes.length > 1 || !palette}
+                <label class="appearance-choice">{label} color
+                  <select bind:value={makeupDraft[kind].colorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                    {#if !palette}<option value={makeupDraft[kind].colorID} disabled>Saved color</option>{/if}
+                    {#each style.palettes as choice (choice.id)}
+                      <option value={choice.id}>{choice.name}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
               <label class="appearance-choice">{label} intensity
                 <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].weight} disabled={busy || !palette}
                   oninput={() => { saveStatus = ""; }} />

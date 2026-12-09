@@ -6248,12 +6248,14 @@ export interface PortraitMakeupOptions extends PortraitMakeupSelection {
   readonly styles: readonly PortraitColorStyle[];
 }
 
+export type PortraitMakeupKind = "lipstick" | "blush" | "eyeliner";
+
 export async function loadPortraitHairstyles(options: ApiOptions = {}):
     Promise<{ hairID: number; choices: readonly PortraitHairstyle[]; hairColor: PortraitHairColor;
       hairDarkness: number | null; browStyle: string | null;
       beardID: number; beardStyle: string | null; beards: readonly PortraitHairstyle[];
       colors: { primary: readonly PortraitHairPalette[]; secondary: readonly PortraitHairPalette[] };
-      eyes: PortraitEyes; lipstick: PortraitMakeupOptions; blush: PortraitMakeupOptions }> {
+      eyes: PortraitEyes } & Record<PortraitMakeupKind, PortraitMakeupOptions>> {
   const data = await getJson("/api/bridge/character/hairstyles", options);
   const choices = (Array.isArray(data.choices) ? data.choices : []).flatMap(row =>
     row && Number.isSafeInteger(row.id) && typeof row.name === "string" && typeof row.style === "string" &&
@@ -6285,11 +6287,11 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
     return palettes.length ? [{ id: style.id, name: style.name, palettes }] : [];
   });
   const unit = (input: JsonValue | undefined) => typeof input === "number" && input >= 0 && input <= 1 ? input : 0;
-  const makeup = (kind: "lipstick" | "blush"): PortraitMakeupOptions => {
+  const makeup = (kind: PortraitMakeupKind): PortraitMakeupOptions => {
     const selection = asObject(data[kind]);
     const assetForKind = (asset: JsonValue | undefined) => {
       const match = typeof asset === "string"
-        ? /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(lipstick|blush)\/\2_0[1-5]\/[a-z0-9_]+\.json$/.exec(asset) : null;
+        ? /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(lipstick|blush|eyeliner)\/\2_(?:0[1-9]|10)\/[a-z0-9_]+\.json$/.exec(asset) : null;
       return match?.[2] === kind ? match[0] : null;
     };
     return { styleID: asNumberOrNull(selection?.styleID) ?? 0, colorID: asNumberOrNull(selection?.colorID) ?? 0,
@@ -6303,7 +6305,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
     colors: { primary: palette(colors?.primary), secondary: palette(colors?.secondary) },
     eyes: { styleID: asNumberOrNull(eyes?.styleID) ?? 0, colorID: asNumberOrNull(eyes?.colorID) ?? 0,
       styles: styles(eyes?.styles, portraitIrisAsset) },
-    lipstick: makeup("lipstick"), blush: makeup("blush") };
+    lipstick: makeup("lipstick"), blush: makeup("blush"), eyeliner: makeup("eyeliner") };
 }
 
 export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOptions = {}):
@@ -6373,7 +6375,7 @@ export function supportedSculptRegions(regions: readonly PortraitSculptRegion[],
 export async function savePortrait(draft: { backgroundID: number; fieldOfView: number | null;
     skinTone: { id: number; gender: PortraitHead } | null; hairID: number | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;
-    lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null;
+    lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
     apparelIDs?: Partial<Record<DockedApparelSlot, number>>; robeHood?: number | null; waistTuck?: number | null; bootTuck?: number | null;
     dockedLocationID: number; initialFrame?: PortraitFrame; resculpt?: boolean;
     faceSculpts?: readonly PortraitSculptEdit[]; bodySliders?: Partial<BodySculptSliders> | null;

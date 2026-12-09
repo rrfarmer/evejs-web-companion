@@ -20,7 +20,7 @@ const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFie
 const { createClientTextures } = require("./clientData/clientTextures");
 const { appearanceWithSkinTone, skinToneCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
-const { portraitMakeupCatalog, makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
+const { portraitMakeupKinds, portraitMakeupCatalog, makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
 const { appearanceWithHair, appearanceWithModifier, portraitBeardChoices, portraitHairChoices, portraitHairID,
   portraitModifier, portraitModifierID } = require("./clientData/portraitHair");
@@ -18850,7 +18850,7 @@ async function dockedFaceChoices(call, characterID) {
   const beardLocation = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === "beard")?.[0]);
   const beards = model === "male" && Number.isSafeInteger(beardLocation) ? portraitBeardChoices(resources, race) : [];
   const eyes = portraitEyeCatalog(model, race, resources, locations, colorLocations, colorNames, clientTextures.fileFor);
-  const makeup = Object.fromEntries(["lipstick", "blush"].map(kind =>
+  const makeup = Object.fromEntries(portraitMakeupKinds.map(kind =>
     [kind, portraitMakeupCatalog(kind, model, race, resources, locations, colorLocations, colorNames, clientTextures.fileFor)]));
   return { location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup };
 }
@@ -19034,7 +19034,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   const held = requireHeldBridgeSession(req, res);
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
   const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, hairID = null, hairColor = null,
-    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null,
+    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null,
     shirtID = null, apparelIDs = null, robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19088,7 +19088,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
   }
-  const makeupEdits = Object.entries({ lipstick, blush }).filter(([, selection]) => selection !== null);
+  const makeupEdits = Object.entries({ lipstick, blush, eyeliner }).filter(([, selection]) => selection !== null);
   for (const [kind, selection] of makeupEdits) {
     if (![selection?.styleID, selection?.colorID].every(id => Number.isSafeInteger(id) && id >= 0) ||
         ![selection?.weight, selection?.gloss].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
