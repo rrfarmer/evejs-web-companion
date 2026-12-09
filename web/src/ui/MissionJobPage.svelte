@@ -10,6 +10,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, SeparateMissionDetails } from "../app/flow.ts";
   import { openAgentMissionJob } from "./jobBoardRequests.ts";
+  import { fleetMissionLink, FLEET_MISSION_DRAG_HINT, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -53,6 +54,8 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const station = store.station;
+  // svelte-ignore state_referenced_locally
+  const fleet = store.fleet;
   // svelte-ignore state_referenced_locally
   const flight = store.flight;
   // svelte-ignore state_referenced_locally
@@ -451,6 +454,15 @@
   let pageClock = $state(Date.now());
   const pageOpen = $derived(missionDetails !== null);
   const characterID = $derived($station.online?.characterID ?? null);
+  const fleetLink = $derived.by(() => {
+    const page = pageShown, owner = characterID;
+    if (!opportunities || !$fleet.authoritativeFleetID || !page?.page.title || owner === null) return null;
+    const local = $names.resolved[`localizedAgent:${page.agentID}`];
+    const name = local ? local + "*" : agentName(page.agentID);
+    if (name === "—") return null;
+    return fleetMissionLink(page.agentID, owner, name, page.page.title, $words.templates[FLEET_MISSION_LINK_LABEL]);
+  });
+  const fleetLinkHint = $derived(plainText($words.templates[FLEET_MISSION_DRAG_HINT] ?? "") || "Drag to share this opportunity");
   const trackableMission = $derived.by(() => {
     const { journal } = $agents;
     const held = missionDetails;
@@ -512,6 +524,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
+      FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT,
       ...Object.values(missionMenuLabels).map(([path]) => path),
       ...mapLocationMenuWords,
       ...Object.values(headerSystemWords).map(([path]) => path),
@@ -675,6 +688,13 @@
       onkeydown={event => {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMissionHeaderMenu(event, pageAgentID);
       }}>
+      {#if fleetLink}
+        {@const link = fleetLink}
+        <button type="button" class="mission-fleet-link" draggable="true" aria-label={fleetLinkHint} title={fleetLinkHint}
+          ondragstart={event => startLinkDrag(event, link.url, link.text)}>
+          <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/link_16px.png")} />
+        </button>
+      {/if}
       {#if headerSystemID !== null && headerSystemName}
         {@const systemID = headerSystemID}
         {@const security = securityOf(systemID)}
@@ -778,6 +798,9 @@
 {/if}
 
 <style>
+  .mission-page-header { position: relative; }
+  .mission-fleet-link { float: right; display: grid; place-items: center; width: 22px; min-height: 22px; padding: 0; cursor: grab; }
+  .mission-fleet-link img { width: 16px; height: 16px; pointer-events: none; }
   .mission-page-system { display: inline-flex; align-items: center; gap: .45rem; margin-bottom: .4rem; }
   .mission-page-system .system-distance { opacity: .75; }
   .mission-page-system .system-security { font-variant-numeric: tabular-nums; }

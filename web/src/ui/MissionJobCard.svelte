@@ -12,6 +12,8 @@
   import { questionText } from "../bridge/questions.ts";
   import { resolvedName } from "../store/names.ts";
   import { portraitUrl } from "./ownerImages.ts";
+  import { fleetMissionLink, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
   let { store, flow, mission, onOpen }: { store: ClientStore; flow: AppFlow; mission: JournalMission; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -20,6 +22,10 @@
   // svelte-ignore state_referenced_locally
   const agents = store.agents;
   // svelte-ignore state_referenced_locally
+  const fleet = store.fleet;
+  // svelte-ignore state_referenced_locally
+  const station = store.station;
+  // svelte-ignore state_referenced_locally
   const imageServer = flow.imageServer;
   const agentID = $derived(mission.agentID ?? 0);
   const record = $derived($agents.agentRecords[agentID] ?? null);
@@ -27,9 +33,9 @@
     if (!agentID) return;
     flow.loadImageServer();
     flow.requestAgentRecord(agentID);
-    flow.requestNames([{ kind: "agent", id: agentID }]);
+    flow.requestNames([{ kind: "agent", id: agentID }, { kind: "localizedAgent", id: agentID }]);
     const ids = [mission.missionTitleID, record?.divisionNameID ?? null].filter((id): id is number => id !== null && id > 0);
-    flow.requestWords(["UI/Agents/AgentEntry/Level", "UI/Agents/StandardMission/ImportantStandingsWarning", "UI/Generic/Expired", ...ids.map((id) => `#${id}`)]);
+    flow.requestWords(["UI/Agents/AgentEntry/Level", "UI/Agents/StandardMission/ImportantStandingsWarning", "UI/Generic/Expired", FLEET_MISSION_LINK_LABEL, ...ids.map((id) => `#${id}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const title = $derived.by(() => {
@@ -37,6 +43,13 @@
     const id = mission.missionTitleID;
     if (id === null || id <= 0 || !(`#${id}` in $words.templates)) return "";
     return questionText({ label: null, parameters: null, text: null, messageID: id }, (k, id2) => resolvedName($names.resolved, k, id2, ""), { templates: $words.templates });
+  });
+  const fleetLink = $derived.by(() => {
+    const pilot = $station.online?.characterID;
+    if (!$fleet.authoritativeFleetID || !pilot || !agentID || !title) return null;
+    const local = $names.resolved[`localizedAgent:${agentID}`];
+    const name = local ? local + "*" : resolvedName($names.resolved, "agent", agentID, "");
+    return name ? fleetMissionLink(agentID, pilot, name, title, $words.templates[FLEET_MISSION_LINK_LABEL]) : null;
   });
   const subtitle = $derived.by(() => {
     const division = record?.divisionNameID ? word(`#${record.divisionNameID}`) : "";
@@ -55,7 +68,11 @@
   });
 </script>
 
-<div class="mj-card" role="button" tabindex="-1" style:border-left-color={expired ? "#d4534f" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+<div class="mj-card" role="button" tabindex="-1" draggable={fleetLink !== null}
+  ondragstart={event => {
+    if (fleetLink) startLinkDrag(event, fleetLink.url, fleetLink.text);
+    else event.preventDefault();
+  }} style:border-left-color={expired ? "#d4534f" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
   onOpen(event.shiftKey);
