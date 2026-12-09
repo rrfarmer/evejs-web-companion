@@ -82,6 +82,7 @@
   const url = $derived(backdrop ? `/client-res/portrait-background/${backdrop.id}` : "");
   const initial = $derived(options?.state === 2);
   const resculpt = $derived(options?.state === 1);
+  const canEditBaseSkin = $derived(initial || resculpt);
   const faceRegion = $derived(options?.faceSculpts.find(region => region.id === faceRegionID));
   const faceSculpts = $derived(Object.values(faceEdits));
   const bodySculpts = $derived(Object.values(bodyRegionEdits));
@@ -599,7 +600,7 @@
           {/if}
         {/if}
         {#each skinDetails as { kind, styles, id, index } (kind)}
-          {#if styles.length}
+          {#if canEditBaseSkin && styles.length}
             <label class="appearance-choice">{skinDetailLabels[kind]}
               <input type="range" min="0" max={styles.length} step="1" value={index + 1}
                 aria-valuetext={index >= 0 ? `Style ${index + 1}` : id ? "Saved style" : "None"}
@@ -720,7 +721,7 @@
               oninput={event => { hairDarkness = event.currentTarget.valueAsNumber; saveStatus = ""; }} />
           </label>
         {/if}
-        {#if options.complexions.length}
+        {#if canEditBaseSkin && options.complexions.length}
           <label class="skin-tone">Skin tone
             <select bind:value={complexionID} disabled={busy} onchange={() => { saveStatus = ""; }}>
               {#if !complexion}<option value={complexionID} disabled>{skinToneID ? "Saved skin tone" : "Current complexion"}</option>{/if}
@@ -729,7 +730,7 @@
             {#if complexion}<span class="hair-color-sample" aria-hidden="true"
               style:background-color={`rgb(${complexion.swatch.map(value => value * 255).join(" ")})`}></span>{/if}
           </label>
-        {:else if hasSkinTones}
+        {:else if canEditBaseSkin && hasSkinTones}
           <label class="skin-tone">Skin tone
             <select bind:value={skinToneID} disabled={busy} onchange={() => { saveStatus = ""; }}>
               <option value={0}>Bloodline base</option>

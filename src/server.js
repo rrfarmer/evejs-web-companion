@@ -19164,6 +19164,9 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     if (!full && (faceSculpts.length || bodyEdits.length || bodySculpts.length)) {
       return res.status(409).json({ ok: false, error: "RESCULPT_REQUIRED", message: "Sculpting requires a full resculpt." });
     }
+    if (!full && (skinTone || complexion || agingID !== null || frecklesID !== null || scarringID !== null)) {
+      return res.status(409).json({ ok: false, error: "RESCULPT_REQUIRED", message: "Changing base skin requires a full resculpt." });
+    }
     let appearance = null;
     let skinLocations;
     let hairLocation;
