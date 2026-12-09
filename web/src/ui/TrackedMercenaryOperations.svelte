@@ -5,9 +5,13 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { setMercenaryOperationTracked, trackedJobsChanged, trackedMercenaryOperations } from "./jobTracking.ts";
   import { openMercenaryOperation } from "./jobBoardRequests.ts";
+  import MercenaryOperationContextMenu from "./MercenaryOperationContextMenu.svelte";
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
 
-  let { store, flow, onCount }: { store: ClientStore; flow: AppFlow; onCount: (count: number) => void } = $props();
+  let { store, flow, onCount, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; onCount: (count: number) => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   const station = $derived(store.station);
   const words = $derived(store.words);
   const character = $derived($station.online?.characterID ?? null);
@@ -68,9 +72,14 @@
 
 {#each trackedOperations as operation (operation.id)}
   <article class="mto-tracker-entry" data-operation={operation.id}>
-    <button class="mto-tracker-name" type="button" title={word("view")} onclick={() => openMercenaryOperation(operation.id)}>
-      {nameOf(operation)}
-    </button>
+    <MercenaryOperationContextMenu {store} {flow} {operation} {onShowSystem} {onShowMapBrowser}>
+      {#snippet children(menu)}
+        <button class="mto-tracker-name" type="button" title={word("view")} aria-haspopup="menu"
+          oncontextmenu={menu.open} onkeydown={menu.key} onclick={event => openMercenaryOperation(operation.id, event.shiftKey)}>
+          {nameOf(operation)}
+        </button>
+      {/snippet}
+    </MercenaryOperationContextMenu>
     <small>{word(operation.started ? "started" : "ready")}</small>
     <button class="mto-tracker-untrack" type="button" onclick={() => setMercenaryOperationTracked(character, operation.id, false)}>
       {word("untrack")}

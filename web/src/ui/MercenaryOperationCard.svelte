@@ -6,14 +6,17 @@
   import { OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
   import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
   import { MERCENARY_CATEGORY_LABEL, mercenaryOpportunityKey } from "./mercenaryOpportunities.ts";
+  import MercenaryOperationContextMenu from "./MercenaryOperationContextMenu.svelte";
   import { resolvedName } from "../store/names.ts";
 
-  let { store, flow, operation, name, onOpen }: {
+  let { store, flow, operation, name, onOpen, onShowSystem, onShowMapBrowser }: {
     store: ClientStore;
     flow: AppFlow;
     operation: MercenaryDenActivity;
     name: string;
     onOpen: (separate: boolean) => void;
+    onShowSystem?: (id: number) => void;
+    onShowMapBrowser?: (id: number) => void;
   } = $props();
 
   const category = MERCENARY_CATEGORY_LABEL;
@@ -34,10 +37,12 @@
   });
 </script>
 
-<button type="button" class="mto-related-card" draggable="true"
+<MercenaryOperationContextMenu {store} {flow} {operation} {onOpen} {onShowSystem} {onShowMapBrowser}>
+  {#snippet children(menu)}
+<button type="button" class="mto-related-card" draggable="true" aria-haspopup="menu" oncontextmenu={menu.open}
   ondragstart={event => dragOpportunityLink(event, mercenaryOpportunityKey(operation.id), name, $words.templates[OPPORTUNITY_LINK_LABEL])}
   onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
-  if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
+  if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) { menu.key(event); return; }
   event.preventDefault();
   onOpen(true);
 }}>
@@ -49,6 +54,8 @@
     <time datetime={new Date(operation.expiresAt).toISOString()}>{label(expires, "Expires")} {formatInterval((operation.expiresAt - now) * 10_000)}</time>
   {/if}
 </button>
+  {/snippet}
+</MercenaryOperationContextMenu>
 
 <style>
   button { display: flex; flex-direction: column; gap: 6px; width: 100%; height: 150px; padding: 12px; text-align: left;

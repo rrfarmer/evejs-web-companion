@@ -8,6 +8,7 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
+  import MercenaryOperationContextMenu from "./MercenaryOperationContextMenu.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
   import OpportunityLocationControl from "./OpportunityLocationControl.svelte";
@@ -95,13 +96,16 @@
 
 <article class="mto-page" data-operation={operation.id}>
   {#if onBack}<button type="button" class="mto-back" onclick={onBack}>{word("back")}</button>{/if}
-  <header>
+  <MercenaryOperationContextMenu {store} {flow} {operation} {completed} {onShowSystem} {onShowMapBrowser}>
+    {#snippet children(menu)}
+  <header role="group" oncontextmenu={menu.open}>
     <div class="mto-share"><OpportunityShareButton {store} {flow} jobKey={mercenaryOpportunityKey(operation.id)} title={name} /></div>
     <OpportunitySiteHeader {store} {flow} tags={[MERCENARY_FEATURE, ...(intel?.contentTags ?? []).map(tag => tag.id)]}>
       {#if operation.solarSystemID > 0}
         <OpportunityLocationControl {store} {flow} systemID={operation.solarSystemID} class="mto-header-system" {onShowSystem} {onShowMapBrowser} />
       {/if}
-      <h2>{name}</h2>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (context menu on the title) -->
+      <h2 tabindex="0" onkeydown={menu.key}>{name}</h2>
     </OpportunitySiteHeader>
     <div class="mto-header-details">
       {#if completed}
@@ -122,6 +126,8 @@
     </div>
     {#if !completed && failure?.id === operation.id}<p role="alert">{failure.message}</p>{/if}
   </header>
+    {/snippet}
+  </MercenaryOperationContextMenu>
   {#if description}<section><h3>{word("description")}</h3><p>{description}</p></section>{/if}
   <section class="mto-intel">
     <h3>{word("intel")}</h3>

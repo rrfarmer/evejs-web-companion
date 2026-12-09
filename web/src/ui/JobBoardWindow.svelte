@@ -54,6 +54,7 @@
   import { SITE_FEATURE_VISIBILITY } from "./siteOpportunityFeatures.ts";
   import { OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
   import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
+  import MercenaryOperationContextMenu from "./MercenaryOperationContextMenu.svelte";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
@@ -874,17 +875,22 @@
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
-            <button type="button" class="jb-mto-open" draggable="true"
+            <MercenaryOperationContextMenu {store} {flow} {operation} {onShowSystem} {onShowMapBrowser}
+              onOpen={separate => openOperation(operation.id, separate)}>
+              {#snippet children(menu)}
+            <button type="button" class="jb-mto-open" draggable="true" aria-haspopup="menu" oncontextmenu={menu.open}
               ondragstart={event => dragOpportunityLink(event, mercenaryOpportunityKey(operation.id), operationName(operation), $words.templates[OPPORTUNITY_LINK_LABEL])}
               onclick={event => openOperation(operation.id, event.shiftKey)}
               onkeydown={event => {
-                if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
+                if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) { menu.key(event); return; }
                 event.preventDefault();
                 openOperation(operation.id, true);
               }}>
               <strong>{operationName(operation)}</strong>
               <small>{nameAny("system", operation.solarSystemID)} · {operation.started ? word(MTO_STARTED) || "In Progress" : word(MTO_READY) || "Ready to Start"}</small>
             </button>
+              {/snippet}
+            </MercenaryOperationContextMenu>
             <MercenaryOperationTrackButton {store} {flow} id={operation.id} eligible={!operation.expiresAt || operation.expiresAt > Date.now()} compact />
           </div>
         {/each}

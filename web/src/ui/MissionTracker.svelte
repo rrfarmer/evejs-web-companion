@@ -436,7 +436,7 @@
     </article>
   {/each}
   {#if militia !== null}<MilitiaOpportunity {store} {flow} factionID={militia} />{/if}
-  <TrackedMercenaryOperations {store} {flow} onCount={(count) => { trackedOperationCount = count; }} />
+  <TrackedMercenaryOperations {store} {flow} {onShowSystem} {onShowMapBrowser} onCount={(count) => { trackedOperationCount = count; }} />
   {#each dungeonJobs as job (dungeonJobID(job))}
     {@const key = dungeonJobID(job)}
     <DungeonOpportunity {store} {flow} {job} {onShowSystem} {onShowMapBrowser} visible={visibleDungeonJobs.includes(job)} expanded={expandedDungeonID === key}
