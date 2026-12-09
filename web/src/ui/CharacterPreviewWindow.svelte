@@ -33,11 +33,11 @@
   <div class="character-preview" data-preview-character={characterID}>
     <div class="character-preview-stage">
       {#if appearance.model && (appearance.outfit || appearance.apparel.topouter || appearance.apparel.topmiddle)}
+        <!-- The native saved outfit loader applies the footwear's default fit in Full Body. -->
         <PortraitBaseHead model={appearance.model} bloodlineID={appearance.bloodlineID} characterPreview
           outfit={appearance.outfit ?? appearance.apparel.topouter ?? appearance.apparel.topmiddle} apparel={appearance.apparel}
           robeHood={appearance.robeHood ?? 0}
           waistTuck={appearance.waistTuck}
-          bootTuck={appearance.bootTuck}
           hairstyle={appearance.hairstyle ?? undefined} hairTints={appearance.hairTints} morphs={appearance.morphs}
           piercings={appearance.piercings} iris={appearance.iris ?? undefined} makeup={appearance.makeup} />
       {:else}
