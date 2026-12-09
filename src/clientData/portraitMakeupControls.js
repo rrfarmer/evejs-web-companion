@@ -43,7 +43,29 @@ const portraitMakeupKinds = Object.keys(palettesByCategory);
 
 function isPortraitMakeupResource(path) {
   return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path) ||
+    /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/freckles\/(freckles_0[1-3])\/types\/\2\.type$/.test(path) ||
     /^res:\/graphics\/character\/female\/paperdoll\/makeup\/eyeshadow\/(?:colors\/[a-z0-9_]+\.color|eyeshadow_(?:0[1-9]|10)\/metadata\.yaml)$/.test(path);
+}
+
+function portraitMakeupStyles(kind, model, race, resources, fileFor) {
+  if (!model) return [];
+  const gender = model === "female" ? 0 : 1;
+  const root = `res:/graphics/character/${model}/paperdoll/makeup/${kind}`;
+  return Object.entries(resources ?? {}).flatMap(([id, row]) => {
+    if (row.resGender !== gender || row.typeID != null || row.empireRestrictions?.includes(race)) return [];
+    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow|freckles)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
+    if (match?.[1] !== kind) return [];
+    const style = match[2];
+    const file = fileFor(`${root}/${style}/types/${style}.type`);
+    return file && fs.existsSync(file) ? [{ id: Number(id), style }] : [];
+  }).sort((a, b) => a.style.localeCompare(b.style));
+}
+
+function portraitFrecklesCatalog(model, race, resources, locations, fileFor) {
+  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === "makeup/freckles")?.[0]);
+  const styles = Number.isSafeInteger(location) ? portraitMakeupStyles("freckles", model, race, resources, fileFor)
+    .map(({ id, style }) => ({ id, asset: `/client-assets/portrait-head/${model}/makeup/freckles/${style}/default.json` })) : [];
+  return { location, styles };
 }
 
 function portraitMakeupCatalog(kind, model, race, resources, locations, colorLocations, colorNames, fileFor) {
@@ -65,13 +87,7 @@ function portraitMakeupCatalog(kind, model, race, resources, locations, colorLoc
   // The native palette keeps the default swatch when the authored black triplet is identical.
   const blackAlias = kind === "eyeliner" && model === "female" && ids.has("default")
     ? { from: ids.get("black"), to: ids.get("default") } : null;
-  const gender = model === "female" ? 0 : 1;
-  const stock = Object.entries(resources ?? {}).flatMap(([id, row]) => {
-    if (row.resGender !== gender || row.typeID != null || row.empireRestrictions?.includes(race)) return [];
-    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
-    const style = match?.[2];
-    return match?.[1] === kind && exists(`${root}/${style}/types/${style}.type`) ? [{ id: Number(id), style }] : [];
-  }).sort((a, b) => a.style.localeCompare(b.style));
+  const stock = portraitMakeupStyles(kind, model, race, resources, fileFor);
   const femaleEyeShadow = kind === "eyeshadow" && model === "female";
   const swatches = Object.entries(palettesByCategory[kind][model]).filter(([key]) => ids.has(key) && (femaleEyeShadow
     ? exists(`${root}/colors/${key}.color`) : stock.some(({ style }) => exists(`${root}/${style}/${key}.color`))));
@@ -128,5 +144,5 @@ function makeupSaved(appearance, catalog, selection) {
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
-module.exports = { portraitMakeupKinds, isPortraitMakeupResource, portraitMakeupCatalog, makeupSelection, validMakeupSelection,
+module.exports = { portraitMakeupKinds, isPortraitMakeupResource, portraitMakeupCatalog, portraitFrecklesCatalog, makeupSelection, validMakeupSelection,
   appearanceWithMakeup, makeupSaved };

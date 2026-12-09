@@ -20,7 +20,7 @@ const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFie
 const { createClientTextures } = require("./clientData/clientTextures");
 const { appearanceWithSkinTone, skinToneCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
-const { portraitMakeupKinds, portraitMakeupCatalog, makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
+const { portraitMakeupKinds, portraitMakeupCatalog, portraitFrecklesCatalog, makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
 const { appearanceWithHair, appearanceWithModifier, portraitBeardChoices, portraitHairChoices, portraitHairID,
   portraitModifier, portraitModifierID } = require("./clientData/portraitHair");
@@ -18852,7 +18852,8 @@ async function dockedFaceChoices(call, characterID) {
   const eyes = portraitEyeCatalog(model, race, resources, locations, colorLocations, colorNames, clientTextures.fileFor);
   const makeup = Object.fromEntries(portraitMakeupKinds.map(kind =>
     [kind, portraitMakeupCatalog(kind, model, race, resources, locations, colorLocations, colorNames, clientTextures.fileFor)]));
-  return { location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup };
+  const freckles = portraitFrecklesCatalog(model, race, resources, locations, clientTextures.fileFor);
+  return { location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup, freckles };
 }
 
 async function dockedOwnedApparel(held, webSessionID) {
@@ -18971,7 +18972,7 @@ app.get("/api/bridge/character/hairstyles", requireAuth, async (req, res, next) 
   try {
     const { flight } = await readHeldFlight(held, req.webSessionID);
     if (!flight?.docked) return res.status(409).json({ ok: false, error: "LOCATION_CHANGED" });
-    const [{ location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup }, { result: appearance }] = await Promise.all([
+    const [{ location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup, freckles }, { result: appearance }] = await Promise.all([
       dockedFaceChoices(call, held.characterID), call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
     ]);
     const hairID = portraitHairID(appearance, location);
@@ -18987,6 +18988,7 @@ app.get("/api/bridge/character/hairstyles", requireAuth, async (req, res, next) 
       colors: colorEditable ? colors : { primary: [], secondary: [] },
       eyes: { styleID: portraitModifierID(appearance, eyes.location), colorID: portraitColorID(appearance, eyes.colorSlots),
         styles: eyes.styles },
+      freckles: { styleID: portraitModifierID(appearance, freckles.location), styles: freckles.styles },
       ...Object.fromEntries(Object.entries(makeup).map(([kind, catalog]) =>
         [kind, { ...makeupSelection(appearance, catalog), styles: catalog.styles }])) });
   } catch (error) { next(error); }
@@ -19034,7 +19036,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   const held = requireHeldBridgeSession(req, res);
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
   const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, hairID = null, hairColor = null,
-    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null,
+    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null, frecklesID = null,
     shirtID = null, apparelIDs = null, robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19087,6 +19089,9 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   }
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
+  }
+  if (frecklesID !== null && (!Number.isSafeInteger(frecklesID) || frecklesID < 0)) {
+    return res.status(400).json({ ok: false, error: "INVALID_FRECKLES", message: "Choose an available freckles style." });
   }
   const makeupEdits = Object.entries({ lipstick, blush, eyeliner, eyeshadow }).filter(([, selection]) => selection !== null);
   for (const [kind, selection] of makeupEdits) {
@@ -19144,13 +19149,15 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     let hairColorLocation;
     let beardLocation;
     let eyeLocations;
+    let frecklesLocation;
     const makeupToConfirm = [];
     let hoodLocation;
     let waistLocation;
     let bootLocation;
     let sculptLocations;
     const apparelToConfirm = [];
-    if (full || skinTone || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes || makeupEdits.length ||
+    if (full || skinTone || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes || frecklesID !== null ||
+        makeupEdits.length ||
         requestedApparel.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
       const [{ skinLocations: locations, choices }, { result: current }] = await Promise.all([
         skinTone ? dockedSkinTones(call, held.characterID, skinTone.gender) : { skinLocations: [], choices: [] },
@@ -19183,7 +19190,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
         appearance = appearanceWithBodySculpts(appearance, bodySculpts, sculptLocations);
         if (!appearance) return res.status(400).json({ ok: false, error: "INVALID_BODY_SCULPT", message: "Choose an available body sculpt adjustment." });
       }
-      const faceOptions = hairID !== null || hairColor !== null || beardID !== null || eyes || makeupEdits.length
+      const faceOptions = hairID !== null || hairColor !== null || beardID !== null || eyes || frecklesID !== null || makeupEdits.length
         ? await dockedFaceChoices(call, held.characterID) : null;
       if (hairID !== null) {
         const { location, choices } = faceOptions;
@@ -19237,6 +19244,15 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
           appearance = appearanceWithColorSelection(appearance ?? current, colorSlots, eyes.colorID);
           if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
         }
+      }
+      if (frecklesID !== null) {
+        const { location, styles } = faceOptions.freckles;
+        frecklesLocation = location;
+        if (!Number.isSafeInteger(location) || (frecklesID !== 0 && !styles.some(style => style.id === frecklesID))) {
+          return res.status(400).json({ ok: false, error: "INVALID_FRECKLES", message: "Choose an available freckles style." });
+        }
+        appearance = appearanceWithModifier(appearance ?? current, location, frecklesID, 0);
+        if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
       }
       for (const [kind, selection] of makeupEdits) {
         const catalog = faceOptions.makeup[kind];
@@ -19339,6 +19355,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
             (beardID !== null && portraitModifierID(result, beardLocation) !== beardID) ||
             (eyes && (portraitModifierID(result, eyeLocations.location) !== eyes.styleID ||
               portraitColorID(result, eyeLocations.colorSlots) !== eyes.colorID)) ||
+            (frecklesID !== null && portraitModifierID(result, frecklesLocation) !== frecklesID) ||
             makeupToConfirm.some(([catalog, selection]) => !makeupSaved(result, catalog, selection)) ||
             faceSculpts.some(edit => savedSculpts?.get(edit.locationID)?.[edit.axis]?.value !== edit.value) ||
             bodyEdits.some(([key, value]) => !savedBody || Math.abs(savedBody[key] - value) > 1e-9) ||
