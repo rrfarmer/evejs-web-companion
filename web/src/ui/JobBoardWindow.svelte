@@ -51,6 +51,7 @@
   import DungeonPage from "./DungeonPage.svelte";
   import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonJobTags, dungeonOpportunityKey, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import { MERCENARY_CATEGORY_LABEL, mercenaryOperationName, mercenaryOperationProfile, mercenaryOperationTags, mercenaryOpportunityKey, readMercenaryOperationTags, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
+  import { SITE_FEATURE_VISIBILITY } from "./siteOpportunityFeatures.ts";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
@@ -102,7 +103,7 @@
   const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
-    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -124,7 +125,8 @@
   let contentTagFilter = $state.raw<readonly string[]>([]);
   let browsePrimaryTag: string | null = null;
   let browseFeature = $state<string | null>(null);
-  const visibilityLabel = $derived(browseFeature === "feature_epic_arcs" ? "VisibilityEpicArcs"
+  const visibilityLabel = $derived(browseFeature !== null && SITE_FEATURE_VISIBILITY.has(browseFeature) ? SITE_FEATURE_VISIBILITY.get(browseFeature)
+    : browseFeature === "feature_epic_arcs" ? "VisibilityEpicArcs"
     : browseFeature === "feature_agent_missions" ? "VisibilityAgentMissions" : "VisibilityFreelanceProjects");
   let featureFilters = new Map<string, { tags: readonly string[]; keywords: readonly string[]; search: string }>();
   function leaveBrowseFeature(): void {
@@ -681,7 +683,7 @@
       if (browseFeature !== target) {
         const wasFeature = browseFeature !== null;
         leaveBrowseFeature();
-        if (PRIMARY_MISSION_FEATURE_TAGS.has(target)) {
+        if (PRIMARY_MISSION_FEATURE_TAGS.has(target) || SITE_FEATURE_VISIBILITY.has(target)) {
           const saved = featureFilters.get(target);
           browseFeature = target;
           contentTagFilter = saved?.tags ?? [target];
@@ -850,7 +852,7 @@
       {/if}
       {#if tab === "browse" && browseFeature === null}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
         onClaimAll={() => void claimDailyRewards(dailyLists.unclaimed)} />{/if}
-      <div class="jb-cards" title={tab === "browse" ? word(O + visibilityLabel) : ""}>
+      <div class="jb-cards" title={tab === "browse" && visibilityLabel ? word(O + visibilityLabel) : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} {onShowSystem} {onShowMapBrowser} arc={a}

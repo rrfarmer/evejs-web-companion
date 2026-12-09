@@ -1,5 +1,5 @@
 <script lang="ts">
-  // jobboard features/dungeons/page.DungeonPage (a JobPage): Back; the header (the feature's tag, the dungeon's name,
+  // jobboard features/dungeons/page.DungeonPage (a JobPage): Back; the header (career and content tags, the dungeon's name,
   // the subtitle, the solar system); UI/Common/Description (the dungeon's description); UI/Dungeons/
   // GameplayDescriptionHeader, the operational intel: the gameplay description, then the parameters - the difficulty
   // (UI/Agency/ContentDifficulty: UI/Agency/LevelX, its hint ContentDifficultyTooltip) and the roaming enemies
@@ -12,6 +12,8 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
+  import { dungeonJobTags } from "./dungeonOpportunities.ts";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
@@ -26,11 +28,10 @@
   const names = store.names;
   const d = $derived(job.data);
   const nameID = $derived(("nameID" in job ? job.nameID : null) ?? d?.nameID);
-  const feature = $derived(d?.contentTags.find((t) => t.type === "feature") ?? null);
   const A = "UI/Agency/";
   $effect(() => {
     flow.requestWords(["UI/Commands/Back", "UI/Opportunities/OpenAgency", "UI/Common/Description", "UI/Dungeons/GameplayDescriptionHeader", A + "ContentDifficulty", A + "ContentDifficultyTooltip", A + "LevelX", A + "RoamingEnemies", A + "RoamingEnemiesTooltip", A + "OreTypesInBelt", A + "OreTypesInBeltTooltip",
-      ...[nameID, d?.descriptionID, d?.gameplayDescriptionID, d?.archetypeTitleID, d?.archetypeDescriptionID, feature?.title].filter((x): x is number => typeof x === "number").map((x) => `#${x}`)]);
+      ...[nameID, d?.descriptionID, d?.gameplayDescriptionID, d?.archetypeTitleID, d?.archetypeDescriptionID].filter((x): x is number => typeof x === "number").map((x) => `#${x}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   // appConst.factionUnknown.
@@ -53,11 +54,12 @@
     {/if}
   </div>{/if}
   <header class="dp-head">
-    <span class="dp-caption">{#if feature?.icon}<img alt="" src={clientTexture(feature.icon)} />{/if}{feature?.title ? word(`#${feature.title}`) : ""}</span>
-    {#if job.kind === "homefront" && job.targetID}<span class="dp-caption">{job.targetID}</span>{/if}
-    <h2>{nameID ? word(`#${nameID}`) : ""}</h2>
-    <span class="dp-caption">{subtitle}</span>
-    <span class="dp-caption">{resolvedName($names.resolved, "system", job.solarSystemID, "")}</span>
+    <OpportunitySiteHeader {store} {flow} tags={dungeonJobTags(job)}>
+      {#if job.kind === "homefront" && job.targetID}<span class="dp-caption">{job.targetID}</span>{/if}
+      <h2>{nameID ? word(`#${nameID}`) : ""}</h2>
+      <span class="dp-caption">{subtitle}</span>
+      <span class="dp-caption">{resolvedName($names.resolved, "system", job.solarSystemID, "")}</span>
+    </OpportunitySiteHeader>
   </header>
   {#if "targetID" in job}<DungeonOpportunity {store} {flow} {job} />{/if}
   {#if d?.descriptionID}<section><h3>{word("UI/Common/Description")}</h3><p>{word(`#${d.descriptionID}`)}</p></section>{/if}
@@ -84,7 +86,6 @@
   .dp-ghost { background: none; border: 1px solid rgba(255, 255, 255, 0.2); }
   .dp-head { padding: 16px; background: rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 4px; }
   .dp-caption { opacity: 0.8; display: flex; align-items: center; gap: 4px; }
-  .dp-caption img { width: 16px; height: 16px; }
   .dp-head h2 { margin: 8px 0 0; font-size: 20px; }
   .dp h3 { margin: 12px 0 8px; font-size: 14px; }
   .dp-params { display: flex; gap: 24px; margin-top: 12px; }
