@@ -22,7 +22,8 @@ const { appearanceWithSkinTone, skinToneCatalog, skinToneID } = require("./clien
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
 const { appearanceWithHair, appearanceWithModifier, portraitBeardChoices, portraitHairChoices, portraitHairID,
   portraitModifier, portraitModifierID } = require("./clientData/portraitHair");
-const { apparelSlots, optionalApparelSlots, portraitApparelTucks, portraitApparelChoices } = require("./clientData/portraitApparel");
+const { apparelSlots, optionalApparelSlots, portraitApparelRemovals, portraitApparelEdits, portraitApparelComplete,
+  portraitApparelTucks, portraitApparelChoices } = require("./clientData/portraitApparel");
 const { appearanceWithHairColors, appearanceWithHairDarkness, hairColorCatalog, hairColorLocation, hairColorSelection,
   portraitHairDarkness, portraitHairTints } = require("./clientData/portraitHairColors");
 const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, portraitPreviewMakeup,
@@ -18904,10 +18905,13 @@ app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => 
       dockedApparelChoices(call, held.characterID, readOwnedTypeIDs), call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
     ]);
     const preview = model ? portraitPreviewModifiers(appearance, model, locations, resources) : null;
+    const slotByLocation = new Map(Object.entries(groups).map(([slot, group]) => [group.location, slot]));
+    const removes = id => portraitApparelRemovals(resources?.[id]).map(location => slotByLocation.get(location)).filter(Boolean);
     const slots = Object.fromEntries(Object.entries(groups).map(([slot, { location, choices }]) => {
       const id = portraitModifierID(appearance, location);
       const editable = Number.isSafeInteger(location) && appearanceWithModifier(appearance, location, id) !== null;
-      return [slot, { id, choices: editable ? choices : [] }];
+      return [slot, { id, removes: removes(id),
+        choices: editable ? choices.map(choice => ({ ...choice, removes: removes(choice.id) })) : [] }];
     }));
     const waistLocation = groups.bottomouter.location;
     const legwear = portraitApparelTucks(resources?.[slots.bottomouter.id], model, clientTextures.fileFor);
@@ -19085,7 +19089,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     return res.status(400).json({ ok: false, error: "INVALID_BOOT_TUCK", message: "Choose an available boot tuck position." });
   }
   if (requestedApparel.some(([slot, id]) => !apparelSlots.includes(slot) || !Number.isSafeInteger(id) ||
-    id < 0 || (id === 0 && !optionalApparelSlots.includes(slot)))) {
+    id < 0 || (id === 0 && !optionalApparelSlots.includes(slot) && slot !== "bottomouter" && slot !== "feet"))) {
     return res.status(400).json({ ok: false, error: "INVALID_APPAREL", message: "Choose available apparel." });
   }
   const call = (service, method, args, kwargs = null) => heldTopLevelCall(held, req.webSessionID, service, method, args, kwargs);
@@ -19201,15 +19205,17 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
           if (!Number.isSafeInteger(location) || (id !== 0 && !choices.some(choice => choice.id === id))) {
             return res.status(400).json({ ok: false, error: "INVALID_APPAREL", message: "Choose available apparel." });
           }
+        }
+        const selections = requestedApparel.map(([slot, id]) => [groups[slot].location, id]);
+        for (const [location, id] of portraitApparelEdits(appearance ?? current, selections, resources)) {
           apparelToConfirm.push([location, id]);
-          if (portraitModifierID(current, location) !== id) {
+          if (portraitModifierID(appearance ?? current, location) !== id) {
             appearance = appearanceWithModifier(appearance ?? current, location, id);
             if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
           }
         }
-        if (requestedApparel.some(([slot, id]) => (slot === "outer" || slot === "topouter") && id === 0) &&
-            !["outer", "topouter", "topmiddle"].some(slot => portraitModifierID(appearance ?? current, groups[slot].location))) {
-          return res.status(400).json({ ok: false, error: "MISSING_REQUIRED_CLOTHING", message: "Choose at least one upper garment." });
+        if (apparelToConfirm.length && !portraitApparelComplete(appearance ?? current, groups, resources)) {
+          return res.status(400).json({ ok: false, error: "MISSING_REQUIRED_CLOTHING", message: "Choose a top, legwear and footwear, or a suit that covers them." });
         }
         if (robeHood !== null) {
           hoodLocation = groups.outer.location;

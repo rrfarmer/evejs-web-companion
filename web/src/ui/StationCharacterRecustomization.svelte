@@ -164,8 +164,8 @@
     return group && (group.choices.length || (optional && group.id))
       ? [{ slot, group, optional, choice: group.choices.find(row => row.id === selection[slot]) }] : [];
   }));
-  const apparelIDs = $derived(Object.fromEntries(apparelChoices.flatMap(({ slot, group, optional, choice }) => {
-    const id = optional && selection[slot] === 0 ? 0 : choice?.id;
+  const apparelIDs = $derived(Object.fromEntries(apparelChoices.flatMap(({ slot, group, choice }) => {
+    const id = selection[slot] === 0 ? 0 : choice?.id;
     return id !== undefined && id !== group.id ? [[slot, id]] : [];
   })));
   const apparel = $derived.by(() => {
@@ -173,7 +173,7 @@
     for (const { slot, choice } of apparelChoices) {
       if (slot !== "outer" && choice) layers[slot] = choice.asset;
     }
-    for (const slot of optionalApparelSlots) {
+    for (const slot of dockedApparelSlots) {
       if (slot !== "outer" && selection[slot] === 0) delete layers[slot];
     }
     return layers;
@@ -202,6 +202,23 @@
     hairColorChanged || hairDarknessChanged || beardChanged || hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
+
+  function chooseApparel(slot: typeof dockedApparelSlots[number], id: number): void {
+    const before = { ...selection };
+    if (id) {
+      const removes = apparelChoices.find(row => row.slot === slot)?.group.choices.find(choice => choice.id === id)?.removes ?? [];
+      for (const row of apparelChoices) {
+        const activeRemovals = row.choice?.removes ?? (selection[row.slot] === row.group.id ? row.group.removes : []);
+        if (removes.includes(row.slot) || activeRemovals.includes(slot)) selection[row.slot] = 0;
+      }
+    }
+    selection[slot] = id;
+    const savedClothing = options?.clothing;
+    if (before.outer !== selection.outer) robeHood = selection.outer === savedClothing?.slots.outer.id ? savedClothing.robeHood ?? 0 : 0;
+    if (before.bottomouter !== selection.bottomouter) waistTuck = selection.bottomouter === savedClothing?.slots.bottomouter.id ? savedClothing.waistTuck : 0;
+    if (before.feet !== selection.feet) bootTuck = selection.feet === savedClothing?.slots.feet.id ? savedClothing.bootTuck : 0;
+    saveStatus = "";
+  }
 
   onMount(() => {
     flow.requestWords([eyebrowsLabel, facialHairLabel, beardLabel, ...Object.values(bodyLabels)]);
@@ -260,7 +277,11 @@
       const clothing = options.clothing;
       if (clothing) {
         const slots = { ...clothing.slots };
-        for (const slot of dockedApparelSlots) slots[slot] = { ...slots[slot], id: apparelIDs[slot] ?? slots[slot].id };
+        for (const slot of dockedApparelSlots) {
+          const group = slots[slot];
+          const id = apparelIDs[slot] ?? group.id;
+          slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
+        }
         options = { ...options, clothing: { ...clothing, slots, apparel, outfit: jacket ?? null,
           robeHood: adjustableHood ? robeHood : null, canTuck: legwearCanTuck,
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
@@ -401,13 +422,9 @@
         {/if}
         {#each apparelChoices as { slot, group, optional } (slot)}
           <label class="appearance-choice">{slotLabels[slot]}
-            <select bind:value={selection[slot]} disabled={busy} onchange={event => {
-              if (slot === "outer") robeHood = Number(event.currentTarget.value) === group.id ? options?.clothing?.robeHood ?? 0 : 0;
-              if (slot === "bottomouter") waistTuck = Number(event.currentTarget.value) === group.id ? options?.clothing?.waistTuck ?? 0 : 0;
-              if (slot === "feet") bootTuck = Number(event.currentTarget.value) === group.id ? options?.clothing?.bootTuck ?? 0 : 0;
-              saveStatus = "";
-            }}>
+            <select value={selection[slot]} disabled={busy} onchange={event => chooseApparel(slot, Number(event.currentTarget.value))}>
               {#if optional}<option value={0}>None</option>{/if}
+              {#if !optional && selection[slot] === 0 && group.id}<option value={0} disabled>No selection</option>{/if}
               {#if (!optional || group.id) && !group.choices.some(choice => choice.id === group.id)}
                 <option value={group.id}>{group.id ? "Saved selection" : "No saved selection"}</option>
               {/if}

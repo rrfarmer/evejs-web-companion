@@ -6147,7 +6147,11 @@ export const dockedApparelSlots = ["outer", ...portraitApparelSlots] as const;
 export type DockedApparelSlot = typeof dockedApparelSlots[number];
 
 export interface DockedApparel {
-  readonly slots: Record<DockedApparelSlot, { id: number; choices: readonly { id: number; name: string; asset: string; canTuck?: boolean; canBootTuck?: boolean }[] }>;
+  readonly slots: Record<DockedApparelSlot, {
+    id: number;
+    removes: readonly DockedApparelSlot[];
+    choices: readonly { id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; canTuck?: boolean; canBootTuck?: boolean }[];
+  }>;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6160,16 +6164,18 @@ export interface DockedApparel {
 export async function loadDockedApparel(gender: PortraitHead, options: ApiOptions = {}): Promise<DockedApparel> {
   const data = await getJson("/api/bridge/character/apparel", options);
   const source = asObject(data.slots);
+  const removedSlots = (value: unknown) => dockedApparelSlots.filter(slot => Array.isArray(value) && value.includes(slot));
   function readSlot(slot: DockedApparelSlot): DockedApparel["slots"][DockedApparelSlot] {
     const entry = asObject(source?.[slot]);
     const rows = entry?.choices ?? (slot === "topmiddle" ? data.choices : undefined);
     const choices = (Array.isArray(rows) ? rows : []).flatMap(row => {
       if (!row || !Number.isSafeInteger(row.id) || typeof row.name !== "string" || typeof row.asset !== "string") return [];
       const asset = slot === "outer" ? portraitOutfit(row.asset, gender) : portraitApparelAsset(row.asset, gender, slot);
-      return asset ? [{ id: row.id, name: row.name, asset, ...(row.canTuck === true ? { canTuck: true } : {}),
+      return asset ? [{ id: row.id, name: row.name, asset, removes: removedSlots(row.removes), ...(row.canTuck === true ? { canTuck: true } : {}),
         ...(row.canBootTuck === true ? { canBootTuck: true } : {}) }] : [];
     });
-    return { id: asNumberOrNull(entry?.id ?? (slot === "topmiddle" ? data.shirtID : undefined)) ?? 0, choices };
+    return { id: asNumberOrNull(entry?.id ?? (slot === "topmiddle" ? data.shirtID : undefined)) ?? 0,
+      removes: removedSlots(entry?.removes), choices };
   }
   const slots = { outer: readSlot("outer"), topouter: readSlot("topouter"), topmiddle: readSlot("topmiddle"),
     bottomouter: readSlot("bottomouter"), bottommiddle: readSlot("bottommiddle"), feet: readSlot("feet"), "accessories/glasses": readSlot("accessories/glasses"),

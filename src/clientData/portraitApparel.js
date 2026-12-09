@@ -1,10 +1,12 @@
 "use strict";
 
 const fs = require("node:fs");
-const { paperDollMetadataPath, paperDollHasBootTuck, paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
+const { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollMetadataPath, paperDollHasBootTuck,
+  paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
+const { readModifiers, modifierValues } = require("./portraitHair");
 
 const apparelFamilies = {
-  female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01"],
+  female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01", "explorationsuit_f01"],
     topouter: [],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01"],
     bottommiddle: ["tightsf01"],
@@ -14,7 +16,7 @@ const apparelFamilies = {
       "bootsmilf03", "bootsprtf01", "bootsslf_01", "shoesengf01", "spaceboots01f"],
     "accessories/glasses": ["glasses_pilot_01", "glasses_slick_01", "goggles_01", "glasses_citadel_f01", "glasses_exo_f01", "monocle_01", "monocle_f_t02", "eyeimp01"],
     "accessories/masks": ["mask_f", "mask_cyberpunk_f01"] },
-  male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01"],
+  male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01", "explorationsuit_m01"],
     topouter: ["shirtam01"],
     topmiddle: ["shirtcm01", "shirtgm01", "shirtmm01", "tanktopm01"],
     bottommiddle: [],
@@ -48,9 +50,69 @@ const labCoatStyles = {
   blackred: "Black and red", concordff: "CONCORD", cyan: "Cyan", exo: "Exoplanets Data Analyst",
   green: "Green", orange: "Orange", whitered: "White and red",
 };
+const explorationSuitStyles = {
+  air: "AIR Claim Surveyor", exo: "Exoplanets", igc: "IGC", ore: "ORE", soe: "Sisters of EVE", xv: "XV",
+  caldariorange: "Caldari Orange", japan: "Zakura Zakitsu", min: "Minmatar", w: "White",
+};
+
+function portraitApparelPath(path) {
+  return path?.toLowerCase().replace(`/types/${explorationAuroraTypeVariant}.type`, `/types/${explorationAuroraVariant}.type`);
+}
+
+function portraitApparelRemovals(resource) {
+  return [resource?.clothingRemovesCategory, resource?.clothingRemovesCategory2]
+    .map(Number).filter(location => Number.isSafeInteger(location) && location > 0);
+}
+
+function wornModifiers(appearance) {
+  return new Map((readModifiers(appearance)?.rows ?? []).flatMap(row => {
+    const values = modifierValues(row);
+    return values?.[2] ? [[values[1], values[2]]] : [];
+  }));
+}
+
+function portraitApparelEdits(appearance, selections, resources) {
+  const worn = wornModifiers(appearance);
+  const edits = new Map();
+  function clear(location) {
+    if (worn.delete(location)) edits.set(location, 0);
+  }
+  for (const [location, id] of selections) {
+    if (id) {
+      for (const [otherLocation, otherID] of worn) {
+        if (otherLocation !== location && portraitApparelRemovals(resources?.[otherID]).includes(location)) clear(otherLocation);
+      }
+      worn.set(location, id);
+      edits.set(location, id);
+      for (const removed of portraitApparelRemovals(resources?.[id])) clear(removed);
+    } else {
+      clear(location);
+    }
+  }
+  return edits;
+}
+
+function portraitApparelComplete(appearance, groups, resources) {
+  const covered = new Set();
+  const exceptions = new Set();
+  const worn = wornModifiers(appearance);
+  for (const [location, id] of worn) {
+    const resource = resources?.[id];
+    if (resource?.typeID == null) continue;
+    for (const value of [resource.clothingAlsoCoversCategory, resource.clothingAlsoCoversCategory2]) {
+      if (value) covered.add(Number(value));
+    }
+    if (resource.clothingRuleException) exceptions.add(location);
+  }
+  const has = slot => {
+    const { location } = groups[slot];
+    return covered.has(location) || (worn.has(location) && !exceptions.has(location));
+  };
+  return ["outer", "topouter", "topmiddle"].some(has) && ["bottomouter", "feet"].every(has);
+}
 
 function isPortraitApparelType(path) {
-  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/.exec(path);
+  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/.exec(portraitApparelPath(path));
   return Boolean(match && apparelFamilies[match[1]][match[2]].includes(match[3]));
 }
 
@@ -98,18 +160,20 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
   return Object.entries(resources ?? {}).flatMap(([key, row]) => {
     if (row.resGender !== gender || row.empireRestrictions?.includes(race) ||
         (row.typeID != null && !ownedTypeIDs?.has(row.typeID))) return [];
-    const path = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/i.exec(row.resPath?.toLowerCase());
+    const path = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(portraitApparelPath(row.resPath));
     if (!path || path[1] !== slot || !families.includes(path[2])) return [];
     const [, , family, variant] = path;
-    const file = fileFor(`res:/graphics/character/${model}/paperdoll/${slot}/${family}/types/${variant}.type`);
+    const file = fileFor(`res:/graphics/character/${model}/paperdoll/${row.resPath.toLowerCase()}`);
     if (!file || !fs.existsSync(file)) return [];
     const footwear = slot === "feet" ? footwearNames[family] : null;
     const trousers = slot === "bottomouter" ? trouserNames[family] : null;
     const skirt = slot === "bottomouter" ? skirtNames[family] : null;
     const hoodie = /^hoodie_[fm]01$/.test(family);
     const labCoat = /^labcoat[fm]01$/.test(family);
+    const explorationSuit = /^explorationsuit_[fm]01$/.test(family);
     const spacesuit = family === "spacesuit_top_01" ? "Spacesuit top" : family === "spacesuit_01" ? "Spacesuit trousers" : null;
-    const variantShade = spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
+    const variantShade = explorationSuit ? variant.slice(family.length + 1)
+      : spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
       : glasses || masks || footwear || trousers || skirt
       ? variant.startsWith(family) ? variant.slice(family.length + 1)
         : variant.slice(variant.indexOf("_") + 1).replace(/^01_/, "")
@@ -126,6 +190,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : spacesuit ? `${spacesuit} ${name}`
       : hoodie ? (variant.endsWith("_hq") ? "Capsuleer Elite XIX Hoodie (Hood Up)" : "Capsuleer Day XIX Hoodie (Hood Down)")
       : labCoat ? `Lab coat (${labCoatStyles[variantShade] ?? name})`
+      : explorationSuit ? `Exploration suit (${explorationSuitStyles[variantShade] ?? name})`
       : family === "robeam01" ? `Amarr robe ${name}`
       : /^tanktop[fm]01$/.test(family) ? `Tank top ${name.replace(/^Generic /, "")}`
       : faction ? `${faction} ${name}` : name;
@@ -136,4 +201,4 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
 }
 
 module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitTuckMetadata,
-  portraitApparelTucks, portraitApparelChoices };
+  portraitApparelPath, portraitApparelRemovals, portraitApparelEdits, portraitApparelComplete, portraitApparelTucks, portraitApparelChoices };

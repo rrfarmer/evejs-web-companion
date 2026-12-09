@@ -1,5 +1,9 @@
 import { parse } from "yaml";
 
+// The installed male Aurora type filename contains a space.
+export const explorationAuroraVariant = "explorationsuit_m01_aurora";
+export const explorationAuroraTypeVariant = "explorationsuit_m01_ aurora";
+
 export const paperDollYaml = { customTags: [
   { tag: "tag:yaml.org,2002:python/tuple", collection: "seq" },
   { tag: "tag:yaml.org,2002:python/object:paperDoll.AvatarPartMetaData", collection: "map" },

@@ -3,6 +3,7 @@
 const { readModifiers, modifierValues, portraitHairStyle, portraitBeardStyle } = require("./portraitHair");
 const { readColors, colorRowValues } = require("./portraitSkinTones");
 const { portraitHairDarkness } = require("./portraitHairColors");
+const { portraitApparelPath } = require("./portraitApparel");
 const sculptingRowType = "eve.common.script.paperDoll.paperDollDefinitions.SculptingRow";
 const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 // The installed sculpting-limit files use these maxima for the three body sliders' morphs.
@@ -189,7 +190,7 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       const [, slot, style, variant] = piercing;
       piercings[slot] = `/client-assets/portrait-outfit/${gender}/${slot}/${style}/${variant}.json`;
     }
-    const garment = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(resourcePath);
+    const garment = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(portraitApparelPath(resourcePath));
     if (garment && garment[1] === location.modifierKey) {
       const [, slot, style, variant] = garment;
       if (slot === "bottomouter" && location.variationKey === "dependants/waisttucking" && fields[3] === 1) waistTuck = 1;

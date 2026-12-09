@@ -39,7 +39,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { paperDollYaml, paperDollBootTuck, paperDollMetadataPath, paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
+import { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
+  paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
 import portraitHair from "../../src/clientData/portraitHair.js";
 import { openResFiles, clientBuild, findClient } from "./lib/resfiles.mjs";
 import { childEffectRoots, hullOverlays, readEffectFile, readHullChildren, readHullControllers, readSpriteInstances, readTrafficInstances, readTurretStretch3, usedLocatorSets } from "./lib/children.mjs";
@@ -1330,13 +1331,15 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const skirt = trousers && /^skirtmilf0[12]$/.test(style);
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
   const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
+  const explorationSuit = slot === "outer" && /^explorationsuit_[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
   const stem = slot === "outer" ? `${gender}/${style}` : `${gender}/${slot}/${style}`;
   const paperDoll = `res:/graphics/character/${gender}/paperdoll`;
   const folder = `${paperDoll}/${slot}/${style}`;
-  const typePath = `${folder}/types/${variant}.type`;
+  const typeVariant = variant === explorationAuroraVariant ? explorationAuroraTypeVariant : variant;
+  const typePath = `${folder}/types/${typeVariant}.type`;
   const readYaml = resource => readPaperDollYaml(rf, resource);
   const fields = readYaml(typePath);
   if (!Array.isArray(fields) || fields.length < 3 || fields.length > 4 ||
@@ -1437,7 +1440,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const diffuse = texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
-      ...(hoodie ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
+      ...(hoodie || explorationSuit ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
   const zones = texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
     : [/\/colorize_body_z_512\.png$/i, /\/colorize_body_z_256\.dds$/i, /\/colorize_body_z\.png$/i]);
   const normal = texture([/_n_512\.png$/i, /_n\.png$/i]);
@@ -1501,7 +1504,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22 : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
+    outfitBuild: explorationSuit ? 27 : hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22 : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     zones: zones ? copyRes(rf, zones, outRoot) : null,
