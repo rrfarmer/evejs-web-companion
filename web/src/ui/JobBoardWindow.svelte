@@ -43,7 +43,7 @@
   import { canContributeToCorporationGoal, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
-  import DailyGoalRewardRow from "./DailyGoalRewardRow.svelte";
+  import OpportunityRewardRow from "./OpportunityRewardRow.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
   import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
@@ -381,14 +381,52 @@
     return { browse: own.filter(d => isDailyGoalInBrowse(d, $station.cloneGrade)), active: own.filter(d => d.current > 0 && !dailyGoalDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
   const shownDaily = $derived(tab === "unclaimed" ? [] : dailyLists[tab].filter(d => keep(dailyTags(d), dailyInfo(d))));
-  let claimedDaily = $state.raw<readonly DailyGoal[]>([]);
+  type BoardReward =
+    | { kind: "daily"; id: string; goal: DailyGoal }
+    | { kind: "corporation"; id: string; goal: CorporationGoal }
+    | { kind: "freelance"; id: string; job: FreelanceJob };
+  let claimedRewards = $state.raw<readonly BoardReward[]>([]);
   let rewardVisit = 0;
-  const claimedDailyIDs = $derived(new Set(claimedDaily.map(goal => goal.goalID)));
-  const rewardDaily = $derived.by(() => {
-    const rows = [...dailyLists.unclaimed.filter(goal => !claimedDailyIDs.has(goal.goalID)), ...claimedDaily];
-    return rows.map(goal => ({ goal, title: goal.nameID ? word("#" + goal.nameID) : "" }))
-      .sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
-  });
+  const rewardKey = (row: BoardReward) => row.kind + ":" + row.id;
+  const claimedKeys = $derived(new Set(claimedRewards.map(rewardKey)));
+  const availableRewards = $derived([
+    ...dailyLists.unclaimed.map((goal): BoardReward => ({ kind: "daily", id: goal.goalID, goal })),
+    ...goalLists.unclaimed.map((goal): BoardReward => ({ kind: "corporation", id: goal.goalID, goal })),
+    ...(board?.unclaimed ?? []).map((job): BoardReward => ({ kind: "freelance", id: job.project.projectID, job })),
+  ]);
+  const unclaimedRewards = $derived(tab === "unclaimed" ? availableRewards.filter(row => !claimedKeys.has(rewardKey(row))) : availableRewards);
+
+  function rewardDetails(row: BoardReward): {
+    title: string; rewards: DailyGoal["rewards"]; completed: boolean; state: boolean;
+    progress?: number; systemName?: string; corporationID?: number;
+  } {
+    if (row.kind === "daily") {
+      return { title: row.goal.nameID ? word("#" + row.goal.nameID) : "", rewards: row.goal.rewards, completed: true, state: true };
+    }
+    if (row.kind === "corporation") {
+      const goal = row.goal;
+      return { title: goal.name, rewards: [{ kind: "isk", amount: goal.myUnclaimed * (goal.amountPerUnit ?? 0) }],
+        completed: goal.state === 3, state: goal.state !== 1,
+        progress: goal.state === 1 && goal.desired > 0 ? goal.current / goal.desired : undefined,
+        systemName: systemName(goalSystem(goal)) };
+    }
+    const { project } = row.job;
+    return { title: project.name, rewards: [{ kind: "isk", amount: row.job.unredeemed * project.iskPerUnit }],
+      completed: project.state === 3 || project.current >= project.target, state: project.state !== 1 || project.current >= project.target,
+      progress: project.state === 1 && project.target > 0 ? project.current / project.target : undefined,
+      systemName: systemName(projectSystem(row.job)), corporationID: row.job.corporationID };
+  }
+
+  const rewardRows = $derived([...unclaimedRewards, ...claimedRewards].map(row => ({ row, details: rewardDetails(row) }))
+    .sort((a, b) => Number(b.details.state) - Number(a.details.state)
+      || (a.details.title < b.details.title ? -1 : a.details.title > b.details.title ? 1 : 0)));
+
+  function openReward(row: BoardReward, separate: boolean): void {
+    if (row.kind === "freelance") openFreelanceJobPage(row.job, separate);
+    else if (row.kind === "corporation") openCorporationGoalPage(row.id, separate);
+    else if (separate) openDailyGoalJob(row.id, true);
+    else openDailyGoalPage(row.id);
+  }
   const relatedDaily = $derived(dailyLists.browse.map(goal => ({ goal, tags: dailyTags(goal) })));
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
@@ -442,31 +480,25 @@
       flow.requestWords(rows.flatMap(goal => goal.nameID ? ["#" + goal.nameID] : []));
     }
   }
-  async function redeemDaily(goals: readonly DailyGoal[]): Promise<void> {
-    const visit = rewardVisit;
-    const pilot = $station.online?.characterID;
-    for (const goal of goals) {
-      if (!dailyCanClaim(goal)) continue;
-      if (!await flow.redeemDailyGoal(goal.goalID)) {
-        notice = DAILY_CLAIM_ERROR;
-        continue;
-      }
-      if (tab === "unclaimed" && visit === rewardVisit && pilot === $station.online?.characterID) {
-        claimedDaily = [...claimedDaily, goal];
-      }
-    }
-  }
   async function claimDaily(goalID: string): Promise<void> {
     const goal = dailyLists.unclaimed.find(row => row.goalID === goalID);
-    if (goal && !claimedDailyIDs.has(goalID)) await claimDailyRewards([goal]);
+    if (!goal) return;
+    const row: BoardReward = { kind: "daily", id: goalID, goal };
+    if (tab === "unclaimed") {
+      if (!claimedKeys.has(rewardKey(row))) await claimBoardRewards([row]);
+    } else await claimDailyRewards([goal]);
   }
   // The reward track's Claim All (DailyGoalsFeaturePage._claim_all): every daily goal's claimable reward.
   async function claimDailyRewards(goals: readonly DailyGoal[]): Promise<void> {
     if (busy || !goals.length) return;
     busy = true;
     notice = "";
-    if (tab === "unclaimed") claimedDaily = [];
-    try { await redeemDaily(goals); await refreshDaily(); } finally { busy = false; }
+    try {
+      for (const goal of goals) {
+        if (dailyCanClaim(goal) && !await flow.redeemDailyGoal(goal.goalID)) notice = DAILY_CLAIM_ERROR;
+      }
+      await refreshDaily();
+    } finally { busy = false; }
   }
   let boardRefreshTimer: ReturnType<typeof setTimeout> | undefined, goalsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   async function load(): Promise<void> {
@@ -721,8 +753,7 @@
     return keep(militiaTags(militia), { key: "militia:" + militia, title, systemName: systemName(system), jumps: jumpsTo(system), expiry: null })
       ? militia : null;
   });
-  const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length
-    + dailyLists.unclaimed.filter(goal => tab !== "unclaimed" || !claimedDailyIDs.has(goal.goalID)).length);
+  const unclaimedCount = $derived(unclaimedRewards.length);
   // freelanceprojects util.is_project_manager_for_corporation.
   const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
   let openCorp = $state<number | null>(null), duplicating = $state<FreelanceProject | null>(null), notice = $state("");
@@ -826,17 +857,35 @@
     if (result !== "closed") { flow.requestWords([result.label]); notice = result.label; return; }
     open = null; await load();
   }
-  async function claimAll(): Promise<void> {
-    if (busy || !unclaimedCount) return;
-    const pendingDaily = dailyLists.unclaimed.filter(goal => !claimedDailyIDs.has(goal.goalID));
+  async function claimBoardRewards(rows: readonly BoardReward[]): Promise<void> {
+    if (busy || !rows.length) return;
     busy = true;
     notice = "";
-    claimedDaily = [];
+    claimedRewards = claimedRewards.filter(row => row.kind !== "daily");
+    const visit = rewardVisit;
+    const pilot = $station.online?.characterID;
     try {
-      for (const j of board?.unclaimed ?? []) await flow.freelanceJobAction("redeem", j.project.projectID);
-      for (const g of goalLists.unclaimed) await flow.redeemCorporationGoalReward(g.goalID);
-      await redeemDaily(pendingDaily);
-      await load();
+      for (const row of rows) {
+        if ($station.online?.characterID !== pilot) break;
+        const claimed = row.kind === "daily" ? await flow.redeemDailyGoal(row.id)
+          : row.kind === "corporation" ? await flow.redeemCorporationGoalReward(row.id)
+          : await flow.freelanceJobAction("redeem", row.id) === null;
+        if (!claimed) {
+          notice = DAILY_CLAIM_ERROR;
+          continue;
+        }
+        if (tab === "unclaimed" && visit === rewardVisit && $station.online?.characterID === pilot) {
+          claimedRewards = [...claimedRewards, row];
+        }
+      }
+      if ($station.online?.characterID !== pilot) return;
+      const [jobs, corporation] = await Promise.all([
+        flow.freelanceBoard().catch(() => null), flow.corporationGoals(null).catch(() => null), refreshDaily(),
+      ]);
+      if ($station.online?.characterID === pilot) {
+        if (jobs) board = jobs;
+        if (corporation) goals = corporation;
+      }
     } finally { busy = false; }
   }
 </script>
@@ -864,7 +913,7 @@
     <button class:on={tab === "unclaimed"} onclick={() => {
       if (tab !== "unclaimed") {
         rewardVisit++;
-        claimedDaily = [];
+        claimedRewards = [];
       }
       tab = "unclaimed"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameUnclaimedRewards")}{#if unclaimedCount}<span class="jb-count gold">{unclaimedCount}</span>{/if}</button>
   </div>
@@ -935,7 +984,7 @@
     {:else}
       {#if tab === "unclaimed"}
         <div class="jb-claim"><strong>{word(REWARDS_COUNT, { amount: unclaimedCount }) || `${unclaimedCount} rewards`}</strong>
-          {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimAll()}>{word(O + "ClaimAll")}</button>{/if}
+          {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimBoardRewards(rewardRows.filter(({ row }) => !claimedKeys.has(rewardKey(row))).map(({ row }) => row))}>{word(O + "ClaimAll")}</button>{/if}
         </div>
       {/if}
       {#if tab === "browse" && browseFeature !== null}
@@ -990,7 +1039,8 @@
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
       {/if}
-      {#if shownMilitia === null && !jobs.length && !shownMissions.length && !shownGoals.length && !shownDaily.length && !shownArcs.length && !shownDungeons.length && !shownOperations.length && (tab !== "unclaimed" || !rewardDaily.length)}
+      {#if tab === "unclaimed" ? !rewardRows.length : shownMilitia === null && !jobs.length && !shownMissions.length
+        && !shownGoals.length && !shownDaily.length && !shownArcs.length && !shownDungeons.length && !shownOperations.length}
         {#if tab === "browse"}<div class="jb-empty"><b>{word(N + "NoJobsDiscoveredTitle")}</b><span>{word(N + "NoJobsDiscoveredDescription")}</span></div>
         {:else}<p class="jb-hint">{word(O + "NoOpportunitiesFound")}</p>{/if}
       {/if}
@@ -1009,10 +1059,9 @@
           <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>
         {/each}
         {#if tab === "unclaimed"}
-          {#each rewardDaily as { goal, title } (goal.goalID)}
-            <DailyGoalRewardRow {store} {flow} {goal} {title} {busy} claimed={claimedDailyIDs.has(goal.goalID)}
-              onClaim={() => claimDaily(goal.goalID)}
-              onOpen={separate => separate ? openDailyGoalJob(goal.goalID, true) : openDailyGoalPage(goal.goalID)} />
+          {#each rewardRows as { row, details } (rewardKey(row))}
+            <OpportunityRewardRow {store} {flow} id={row.id} kind={row.kind} {...details} {busy} claimed={claimedKeys.has(rewardKey(row))}
+              onClaim={() => claimBoardRewards([row])} onOpen={separate => openReward(row, separate)} />
           {/each}
         {/if}
         {#each shownDaily as d (d.goalID)}
@@ -1044,13 +1093,15 @@
             <MercenaryOperationTrackButton {store} {flow} id={operation.id} eligible={!operation.expiresAt || operation.expiresAt > Date.now()} compact />
           </div>
         {/each}
+        {#if tab !== "unclaimed"}
         {#each shownGoals as g (g.goalID)}
           <div class="jb-slot" style:order={place(`goal:${g.goalID}`)}><CorporationGoalCard {store} {flow} goal={g} methods={goals?.methods ?? {}}
             onOpen={separate => openCorporationGoalPage(g.goalID, separate)} /></div>
         {/each}
         {#each jobs as j (j.project.projectID)}
-          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={separate => openFreelanceJobPage(j, separate)} /></div>
+          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} onOpen={separate => openFreelanceJobPage(j, separate)} /></div>
         {/each}
+        {/if}
       </div>
     {/if}
   </div>
