@@ -10,6 +10,8 @@
   import type { AppFlow } from "../app/flow.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { plainText } from "../bridge/clientWords.ts";
+  import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { questionMarkup, questionText, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
   import { sessionPlace } from "../bridge/sessionPlace.ts";
@@ -17,6 +19,8 @@
   import { PAGE_WORD_LABELS, missionPage, pageAgentToLocate, pageMessageIDs, pageNameRefs, pageSystemIDs, type MissionPage, type MissionPageInput, type PagePanel, type PageRewards, type PageSteps, type StepState } from "../bridge/missionPage.ts";
   import { filetimeOf } from "../bridge/journalWords.ts";
   import { showInfo } from "./showInfo.ts";
+  import LabelText from "./LabelText.svelte";
+  import { LINK_WORDS, startLinkDrag } from "./linkFollowers.ts";
 
   let { store, flow, onBack }: { store: ClientStore; flow: AppFlow; onBack?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -51,6 +55,7 @@
   const saysName = (kind: NameRef["kind"], id: number): string => resolvedName($names.resolved, kind, id, `${kind} ${id}`);
   const agentName = (agentID: number | null): string => resolvedName($names.resolved, "agent", agentID, "—");
   const hasWords = (key: string): boolean => typeof $words.templates[key] === "string";
+  const showInfoLabel = "UI/Commands/ShowInfo";
   // The client's words name an agent as a character ({[character]agentID.name}); this page keeps agents' names under
   // their own kind.
   const isAgentID = (id: number): boolean => id >= 3_000_000 && id < 4_000_000;
@@ -123,6 +128,7 @@
     const page = missionPage(pageInput, {
       templates: $words.templates,
       nameOf: nameWithAgents,
+      importantItemName: id => missionItemName($names.resolved, id),
       locationID: place.locationID,
       stationID: place.stationID,
       solarSystemID: place.solarSystemID,
@@ -148,6 +154,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
+      showInfoLabel,
       ...numbered.map((id) => `#${id}`),
       ...dungeons.map((message) => message.label ?? (message.messageID === null ? null : `#${message.messageID}`)).filter((key): key is string => key !== null),
     ]);
@@ -160,7 +167,7 @@
     const said = pageMessageIDs(held.record).map(byNumber);
     const refs = [{ kind: "agent" as const, id: held.agentID }, ...pageNameRefs(pageInput), ...wordsNameRefs(said, pageClient(held.agentID, held.contentID))]
       .map((ref) => (ref.kind === "owner" && isAgentID(ref.id) ? { kind: "agent" as const, id: ref.id } : ref));
-    flow.requestNames(refs);
+    flow.requestNames(missionItemNameRefs(refs));
     // The banner about reduced rewards turns on where the agent is, which the client asks the server.
     const agentToLocate = pageAgentToLocate(pageInput);
     if (agentToLocate !== null) {
@@ -206,6 +213,13 @@
                   {run.text}
                 {/if}
               {/each}
+            </span>
+          {:else if step.cargoLink}
+            {@const link = step.cargoLink}
+            <span class="mission-row-text">
+              <button type="button" class="evelink showInfo" title={plainText($words.templates[showInfoLabel] ?? LINK_WORDS[showInfoLabel])}
+                draggable="true" onclick={() => showInfo({ kind: "type", typeID: link.typeID })}
+                ondragstart={event => startLinkDrag(event, `showinfo:${link.typeID}`, step.text)}><LabelText markup={link.markup} inline /></button>
             </span>
           {:else}
             <span class="mission-row-text">{step.text}</span>

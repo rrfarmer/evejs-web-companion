@@ -30,7 +30,8 @@
 // bonus's minutes; "Expired" once it has run out; and the line that says what the bonus is for, as the
 // timer's hint, or as text where there is no timer.
 
-import { formatTemplate, plainText, QUANTITY_AND_ITEM, type TemplateArguments } from "./clientWords.ts";
+import { formatTemplate, plainText, QUANTITY_AND_ITEM, type TemplateArguments, type TypedContext } from "./clientWords.ts";
+import { labelEscaped } from "./labelMarkup.ts";
 import { AGENT_TYPE_CAREER, type AgentRecord } from "./agents.ts";
 import { SECURITY_CLASS, securityClass } from "./systemSecurity.ts";
 import { effectiveStandingWithAgent } from "./effectiveStanding.ts";
@@ -159,6 +160,8 @@ export interface PageStep {
   /** How far away its place is, beside the title: only "this station" and "this solar system" are known here. */
   readonly where: string | null;
   readonly text: string;
+  /** A cargo step links the full quantity and volume to the item's type. */
+  readonly cargoLink?: { readonly typeID: number; readonly markup: string };
   /** The place in runs, its rating coloured and its name a link (wrapLocationRuns); absent where `text` is all there is. */
   readonly place?: readonly PlaceRun[] | null;
 }
@@ -254,6 +257,7 @@ export interface MissionPageInput {
 export interface PageContext {
   readonly templates: Readonly<Record<string, string | null | undefined>>;
   readonly nameOf: (kind: NameKind, id: number) => string;
+  readonly importantItemName?: TypedContext["importantItemName"];
   /** session.locationid, session.stationid and session.solarsystemid2. */
   readonly locationID: number | null;
   readonly stationID: number | null;
@@ -398,9 +402,13 @@ export function pageNameRefs(input: MissionPageInput): Array<{ kind: NameKind; i
 
 /** The page for a mission. */
 export function missionPage(input: MissionPageInput, context: PageContext): MissionPage {
-  const words = (label: string, args: TemplateArguments = {}): string | null => {
+  const markupWords = (label: string, args: TemplateArguments, importantItemName?: TypedContext["importantItemName"]): string | null => {
     const template = context.templates[label];
-    return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: context.nameOf, ...writers })) : null;
+    return typeof template === "string" ? formatTemplate(template, args, { nameOf: context.nameOf, importantItemName, ...writers }) : null;
+  };
+  const words = (label: string, args: TemplateArguments = {}): string | null => {
+    const markup = markupWords(label, args);
+    return markup === null ? null : plainText(markup);
   };
   // The time left is a label's short written interval; a label's interval in any of its forms is the client's.
   const writers = intervalWriters(context.templates);
@@ -495,10 +503,11 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
     if (jumps === undefined) return null;
     return jumps === null ? words(PAGE_LABELS.noRoute) : words(PAGE_LABELS.jumpsAway, { jumps });
   };
-  const cargoText = (cargo: MissionCargo): string => {
-    const text = words(PAGE_LABELS.quantityAndItem, { quantity: cargo.quantity ?? 0, item: cargo.typeID ?? 0 }) ?? "";
+  const cargoMarkup = (cargo: MissionCargo): string => {
+    const text = markupWords(PAGE_LABELS.quantityAndItem, { quantity: cargo.quantity ?? 0, item: cargo.typeID ?? 0 },
+      typeID => context.importantItemName?.(typeID) ?? labelEscaped(context.nameOf("type", typeID))) ?? "";
     const size = cargoVolumeArgument(cargo);
-    return size === null ? text : words(PAGE_LABELS.cargoWithSize, { cargoDescription: text, size }) ?? text;
+    return size === null ? text : markupWords(PAGE_LABELS.cargoWithSize, { cargoDescription: text, size }) ?? text;
   };
   const at = (location: MissionLocation | null): boolean => location !== null && location.locationID !== null && location.locationID === context.locationID;
   const marked = (done: boolean): StepState => (done ? "done" : "open");
@@ -521,7 +530,12 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
       continue;
     }
     const hasCargo = objective.cargo.hasCargo;
-    const cargo: PageStep = { kind: "cargo", state: marked(hasCargo), title: words(PAGE_LABELS.cargo), where: null, text: cargoText(objective.cargo) };
+    const markup = cargoMarkup(objective.cargo);
+    const typeID = objective.cargo.typeID;
+    const cargo: PageStep = {
+      kind: "cargo", state: marked(hasCargo), title: words(PAGE_LABELS.cargo), where: null, text: plainText(markup),
+      ...(typeID && markup ? { cargoLink: { typeID, markup } } : {}),
+    };
     if (objective.kind === "transport") {
       const pickedUp = at(objective.pickup) || hasCargo;
       general.push(cargo, located("pickup", marked(pickedUp), PAGE_LABELS.pickup, objective.pickup), located("dropoff", marked(at(objective.dropoff) && pickedUp), PAGE_LABELS.dropOff, objective.dropoff));
