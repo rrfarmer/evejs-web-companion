@@ -15,6 +15,7 @@
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
+  import { openJobBoardBrowse } from "./jobBoardRequests.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
@@ -65,13 +66,18 @@
       <header class="ep-head" role="group" oncontextmenu={menu.open}>
         {#if look}<img class="ep-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
         <div class="ep-gradient"></div>
-        <span class="ep-caption">{#if featureTag?.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
         {#if systemID !== null}
           <OpportunitySystemChip {store} {flow} {systemID} class="ep-system" onMenu={menu.system} />
         {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the heading opens its context menu) -->
         <h2 tabindex="0" onkeydown={menu.key}>{title}</h2>
         {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
+        {#if featureTag?.title}
+          <button type="button" class="ep-feature" data-content-tag="feature_epic_arcs" onclick={() => openJobBoardBrowse("feature_epic_arcs")}>
+            {#if featureTag.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}
+            {word(`#${featureTag.title}`)}
+          </button>
+        {/if}
       </header>
     {/snippet}
   </EpicArcContextMenu>
@@ -118,7 +124,8 @@
   .ep-bg { position: absolute; right: 0; top: 0; height: 100%; width: auto; pointer-events: none; }
   .ep-gradient { position: absolute; inset: 0; width: 60%; background: linear-gradient(to right, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0)); }
   .ep-caption { position: relative; opacity: 0.8; display: flex; align-items: center; gap: 4px; }
-  .ep-caption img { width: 16px; height: 16px; }
+  .ep-feature { position: relative; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; border-radius: 6px; }
+  .ep-feature img { width: 16px; height: 16px; }
   .ep-head h2 { position: relative; margin: 0; font-size: 20px; }
   .ep-cta { display: flex; gap: 8px; }
   .ep-cta button { display: flex; align-items: center; gap: 6px; }

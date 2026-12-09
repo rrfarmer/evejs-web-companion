@@ -101,7 +101,7 @@
     "eve_public.dailygoal.api.RedeemedNotice",
   ]);
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
-    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -123,6 +123,8 @@
   let contentTagFilter = $state.raw<readonly string[]>([]);
   let browsePrimaryTag: string | null = null;
   let browseFeature = $state<string | null>(null);
+  const visibilityLabel = $derived(browseFeature === "feature_epic_arcs" ? "VisibilityEpicArcs"
+    : browseFeature === "feature_agent_missions" ? "VisibilityAgentMissions" : "VisibilityFreelanceProjects");
   let featureFilters = new Map<string, { tags: readonly string[]; keywords: readonly string[]; search: string }>();
   function leaveBrowseFeature(): void {
     if (browseFeature !== null) {
@@ -147,7 +149,10 @@
   let keywords = $state.raw<readonly string[]>([]);
   let searchText = $state("");
   const filtering = $derived(tab === "browse" && (contentTagFilter.length > 0 || keywords.length > 0));
-  const keep = (tags: readonly string[], info?: JobSortInfo) => !filtering || checkContentTags(contentTagFilter, tags) && (!info || checkKeywords(keywords, info));
+  // EpicArcsFeaturePage reads only ProviderType.EPIC_ARCS, including when a mission shares its category tag.
+  const keep = (tags: readonly string[], info: JobSortInfo, fromEpicArcs = false) =>
+    (browseFeature !== "feature_epic_arcs" || fromEpicArcs) &&
+    (!filtering || checkContentTags(contentTagFilter, tags) && checkKeywords(keywords, info));
   // PageFilters._search_submitted: a typed title of an available tag adds the tag, any other text a keyword; cleared
   function searchSubmitted(): void {
     const text = searchText;
@@ -328,7 +333,7 @@
     const arcs = epic?.arcs ?? [];
     return { browse: arcs.filter((a) => a.state === ARC_AVAILABLE || a.state === ARC_STARTED || a.replayable), active: arcs.filter((a) => a.state === ARC_STARTED) };
   });
-  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter((a) => keep(["feature_epic_arcs"], arcInfo(a))) : tab === "active" ? epicLists.active : []);
+  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter((a) => keep(["feature_epic_arcs"], arcInfo(a), true)) : tab === "active" ? epicLists.active : []);
   const arcOpen = $derived(openArc === null ? null : epic?.arcs.find((a) => a.epicArcID === openArc) ?? null);
   // The dungeons (features/dungeons: the combat anomalies', ore anomalies', ice belts', Homefront operations' and
   // cosmic signatures' providers, DungeonJob; a signature never in Browse): in
@@ -704,7 +709,7 @@
       {/if}
       {#if tab === "browse" && browseFeature === null}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
         onClaimAll={() => void claimDailyRewards(dailyLists.unclaimed)} />{/if}
-      <div class="jb-cards" title={tab === "browse" ? word(O + (browseFeature === "feature_agent_missions" ? "VisibilityAgentMissions" : "VisibilityFreelanceProjects")) : ""}>
+      <div class="jb-cards" title={tab === "browse" ? word(O + visibilityLabel) : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} {onShowSystem} {onShowMapBrowser} arc={a}
