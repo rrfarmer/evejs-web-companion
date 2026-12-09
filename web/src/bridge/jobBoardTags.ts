@@ -113,7 +113,7 @@ export type JobSort = typeof JOB_SORTS[number];
  * keeps the page's own order, util.sort_jobs. A job without jumps known sorts as Infinity (the page has no route for it). */
 export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSort): T[] {
   const cmp = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);
-  const by = (key: (job: T) => readonly (string | number)[], reverse: boolean) => [...jobs].sort((x, y) => {
+  const by = (rows: readonly T[], key: (job: T) => readonly (string | number)[], reverse: boolean) => [...rows].sort((x, y) => {
     const a = key(x), b = key(y);
     for (let i = 0; i < a.length; i++) { const c = cmp(a[i]!, b[i]!); if (c) return reverse ? -c : c; }
     return 0;
@@ -123,14 +123,15 @@ export function sortJobs<T extends JobSortInfo>(jobs: readonly T[], sort: JobSor
   // util.sort_jobs: (jumps, -get_player_relevance_score(), title.lower()) - the page's own order, kept by Relevance
   const relevance = (job: T) => [job.jumps ?? Infinity, -(job.score ?? 0), job.title.toLowerCase()];
   const time = (job: T) => [job.expiry === null ? 1 : 0, job.expiry ?? 0];
+  const ranked = by(jobs, relevance, false);
   switch (sort) {
-    case "name": return by(name, false);
-    case "name_reversed": return by(name, true);
-    case "num_jumps": return by(jumps, false);
-    case "num_jumps_reversed": return by(jumps, true);
-    case "time_remaining": return by(time, false);
-    case "time_remaining_reversed": return by(time, true);
-    default: return by(relevance, false);
+    case "name": return by(ranked, name, false);
+    case "name_reversed": return by(ranked, name, true);
+    case "num_jumps": return by(ranked, jumps, false);
+    case "num_jumps_reversed": return by(ranked, jumps, true);
+    case "time_remaining": return by(ranked, time, false);
+    case "time_remaining_reversed": return by(ranked, time, true);
+    default: return ranked;
   }
 }
 

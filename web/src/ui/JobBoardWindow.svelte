@@ -32,6 +32,7 @@
   // Asked from elsewhere (jobBoardRequests: open_freelance_project from Show Info's Freelance Projects tab, its OpenAIR
   // the browse page) the window shows that job's page, or the browse page.
   import { getContext, onMount, setContext } from "svelte";
+  import JobBoardSortButton from "./JobBoardSortButton.svelte";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
   import { canManageFreelanceJob, closeFreelanceJob, FREELANCE_BOARD_NOTICES, freelanceJobLocations, freelanceJobProfile, freelanceJobSystem, freelanceJobTags, type FreelanceStationSystems } from "./freelanceOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
@@ -185,9 +186,22 @@
     else if (!keywords.includes(text)) keywords = [...keywords, text];
   }
   // job_board_settings.sort_by_setting (BrowseSortBy) and PageFilters._get_sort_menu's radio items
-  const SORT_KEY = "evejs.jobBoard.BrowseSortBy";
-  let sortBy = $state<JobSort>((() => { try { const v = localStorage.getItem(SORT_KEY); return (JOB_SORTS as readonly string[]).includes(v ?? "") ? v as JobSort : "relevance"; } catch { return "relevance"; } })());
-  function setSort(value: JobSort): void { sortBy = value; try { localStorage.setItem(SORT_KEY, value); } catch { /* a convenience */ } }
+  const sortSettingKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".BrowseSortBy" : null);
+  const savedSort = $derived.by((): JobSort => {
+    if (!sortSettingKey) return "relevance";
+    try {
+      const saved = localStorage.getItem(sortSettingKey) ?? localStorage.getItem("evejs.jobBoard.BrowseSortBy");
+      return JOB_SORTS.find(value => value === saved) ?? "relevance";
+    } catch { return "relevance"; }
+  });
+  let selectedSort = $state<{ key: string; value: JobSort } | null>(null);
+  const sortBy = $derived(selectedSort?.key === sortSettingKey ? selectedSort.value : savedSort);
+  function setSort(value: JobSort): void {
+    const key = sortSettingKey;
+    if (!key) return;
+    selectedSort = { key, value };
+    try { localStorage.setItem(key, value); } catch { /* retain the live choice */ }
+  }
   const SORT_LABELS: Readonly<Record<JobSort, string>> = { relevance: O + "DefaultSortName", name: "UI/Common/Name", name_reversed: "UI/Inventory/NameReversed",
     num_jumps: "UI/Corporations/Goals/NumJumps", num_jumps_reversed: "UI/Corporations/Goals/NumJumpsReversed", time_remaining: "UI/Common/TimeRemainingFilter",
     time_remaining_reversed: "UI/Common/TimeRemainingReversedFilter" };
@@ -598,7 +612,7 @@
   // FilteredPage._get_sorted_jobs over every kind's kept jobs: each card's place (CSS order in the grid); Relevance is
   // the page's own order, util.sort_jobs
   const sortOrder = $derived.by(() => {
-    if (tab !== "browse") return new Map<string, number>();
+    if (tab === "unclaimed") return new Map<string, number>();
     const infos = [
       ...shownArcs.map((a) => scored(arcInfo(a), ["feature_epic_arcs"])),
       ...shownMissions.map((m) => scored(missionInfo(m), m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])),
@@ -852,11 +866,13 @@
           <datalist id="jb-tag-titles">{#each availableTags as tag (tag.id)}<option value={tag.title}></option>{/each}</datalist>
           <button type="button" class="jb-filters-toggle" aria-expanded={filtersShown} onclick={toggleFilters}>{word("UI/Generic/Filters") || "Filters"}
             <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${filtersShown ? "caret_up" : "caret_down"}_16px.png`)} /></button>
-          <label class="jb-sort"><img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/bars_sort_ascending_16px.png")} />{word("UI/Common/SortBy") || "Sort By"}
-            <select value={sortBy} onchange={(e) => setSort((e.currentTarget as HTMLSelectElement).value as JobSort)}>
-              {#each JOB_SORTS as s (s)}<option value={s}>{word(SORT_LABELS[s]) || s}</option>{/each}
-            </select></label>
+        {:else}
+          <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: activeCount })}</b>
         {/if}
+        {#key tab}
+          <JobBoardSortButton selected={sortBy} onSelect={setSort} label={word("UI/Common/SortBy") || "Sort By"}
+            labels={SORT_LABELS} {word} />
+        {/key}
         <button class="jb-view-toggle" type="button" title={viewLabel} aria-label={viewLabel} onclick={toggleListView}>
           <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${listView ? "grid_view" : "details_view"}_16px.png`)} />
         </button>
@@ -954,8 +970,6 @@
   .jb-filters-toggle { display: flex; align-items: center; gap: 4px; background: none; border: 0; color: inherit; cursor: pointer; }
   .jb-filters-toggle img { width: 16px; height: 16px; }
   .jb-search { width: 125px; }
-  .jb-sort { display: flex; align-items: center; gap: 4px; }
-  .jb-sort img { width: 16px; height: 16px; }
   .jb-view-toggle { display: grid; place-items: center; width: 32px; height: 24px; padding: 0; margin-left: auto;
     border: 0; background: transparent; color: inherit; cursor: pointer; flex: none; }
   .jb-view-toggle:hover { background: #ffffff15; }

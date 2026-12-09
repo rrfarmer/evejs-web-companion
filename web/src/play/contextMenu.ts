@@ -129,10 +129,41 @@ const tex = (path: string) => clientTexture(path);
 
 export class ContextMenu {
   private readonly panels: HTMLDivElement[] = [];
+  private anchor: HTMLButtonElement | null = null;
   private readonly onDown = (e: MouseEvent) => {
-    if (!this.panels.some((p) => p.contains(e.target as Node))) this.close();
+    const target = e.target as Node;
+    if (!this.anchor?.contains(target) && !this.panels.some(panel => panel.contains(target))) this.close();
   };
-  private readonly onKey = (e: KeyboardEvent) => { if (e.key === "Escape") this.close(); };
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      if (this.anchor) { e.preventDefault(); e.stopPropagation(); }
+      this.close(true);
+      return;
+    }
+    if (!this.anchor) return;
+    const rows = this.focusableRows();
+    const index = rows.indexOf(document.activeElement as HTMLDivElement);
+    if (index === -1) return;
+    const last = rows.length - 1;
+    switch (e.key) {
+      case "ArrowDown": rows[index === last ? 0 : index + 1]?.focus(); break;
+      case "ArrowUp": rows[index === 0 ? last : index - 1]?.focus(); break;
+      case "Home": rows[0]?.focus(); break;
+      case "End": rows[last]?.focus(); break;
+      case "Enter":
+      case " ": rows[index]?.click(); break;
+      case "Tab":
+        this.close(true);
+        return;
+      default: return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  private focusableRows(): HTMLDivElement[] {
+    return [...(this.panels[0]?.querySelectorAll<HTMLDivElement>("[data-entry][tabindex]") ?? [])];
+  }
 
   get isOpen(): boolean { return this.panels.length > 0; }
 
@@ -141,19 +172,31 @@ export class ContextMenu {
     return this.panels[0] ? [...this.panels[0].querySelectorAll<HTMLElement>("[data-entry], [data-divider]")].map((el) => (el.dataset.divider !== undefined ? "---" : el.dataset.entry ?? "")) : [];
   }
 
-  open(x: number, y: number, entries: readonly (ContextEntry | null)[]): (entries: readonly (ContextEntry | null)[]) => void {
+  open(x: number, y: number, entries: readonly (ContextEntry | null)[], anchor?: HTMLButtonElement): (entries: readonly (ContextEntry | null)[]) => void {
     this.close();
+    this.anchor = anchor ?? null;
     const panel = this.panel(entries, 0);
     this.place(panel, x, y);
+    if (anchor) {
+      anchor.setAttribute("aria-expanded", "true");
+      panel.setAttribute("role", "menu");
+      panel.setAttribute("aria-label", anchor.textContent?.trim() ?? "");
+      const rows = this.focusableRows();
+      (rows.find(row => row.getAttribute("aria-checked") === "true") ?? rows[0])?.focus();
+    }
     document.addEventListener("mousedown", this.onDown, true);
     document.addEventListener("keydown", this.onKey, true);
     return updated => {
-      if (this.panels[0] === panel) this.open(x, y, updated);
+      if (this.panels[0] === panel) this.open(x, y, updated, anchor);
     };
   }
 
-  close(): void {
+  close(restoreFocus = false): void {
+    const anchor = this.anchor;
+    this.anchor = null;
+    anchor?.setAttribute("aria-expanded", "false");
     for (const p of this.panels.splice(0)) p.remove();
+    if (restoreFocus) anchor?.focus();
     document.removeEventListener("mousedown", this.onDown, true);
     document.removeEventListener("keydown", this.onKey, true);
   }
@@ -223,6 +266,11 @@ export class ContextMenu {
     row.dataset.entry = entry.label;
     if (entry.pointer) row.dataset.uiPointer = entry.pointer;
     const disabled = !!entry.disabled;
+    if (this.anchor && depth === 0) {
+      row.setAttribute("role", entry.checked === undefined ? "menuitem" : entry.checkbox ? "menuitemcheckbox" : "menuitemradio");
+      if (disabled) row.setAttribute("aria-disabled", "true");
+      else row.tabIndex = -1;
+    }
     // (a check box or radio entry 24 high: MenuEntryViewCheckbox / MenuEntryViewRadioButton, g373)
     const rowH = entry.checked !== undefined ? 24 : ROW;
     Object.assign(row.style, { position: "relative", height: `${rowH}px`, lineHeight: `${rowH}px`,
@@ -270,7 +318,7 @@ export class ContextMenu {
         mark.setAttribute("style", `position:absolute;inset:0;background:rgb(89,166,191);mask:${m};-webkit-mask:${m};`);
         dot.append(mark);
       }
-      if (entry.checkbox) row.setAttribute("aria-checked", String(!!entry.checked));
+      if (entry.checkbox || (this.anchor && depth === 0)) row.setAttribute("aria-checked", String(entry.checked));
       row.append(dot);
     } else if (entry.icon !== null && (entry.icon || actionIcon(entry.path))) {
       const i = document.createElement("img");
@@ -319,7 +367,7 @@ export class ContextMenu {
     row.addEventListener("click", (e) => {
       e.stopPropagation();
       if (disabled || !entry.run) return;
-      this.close();
+      this.close(true);
       entry.run(e);
     });
     return row;
