@@ -19,6 +19,49 @@ export interface PortraitDrSkullFinish {
   specularColor: Vector4;
 }
 
+export interface PortraitBodyPlugFinish {
+  twist: PortraitCroppedTexture;
+  specular: PortraitCroppedTexture;
+  specularColor: Vector4;
+  weight: number;
+}
+
+export function bindPortraitBodyPlugFinish(shader: WebGLProgramParametersWithUniforms, finish: PortraitBodyPlugFinish,
+  uv: "vUv" | "vMapUv"): void {
+  for (const [name, map] of [["Twist", finish.twist], ["Specular", finish.specular]] as const) {
+    const uniform = "portraitBodyPlug" + name;
+    shader.uniforms[uniform] = { value: map.texture };
+    shader.uniforms[uniform + "Rect"] = { value: map.rect };
+  }
+  shader.uniforms.portraitBodyPlugWeight = { value: finish.weight };
+  shader.uniforms.portraitBodyPlugSpecularColor = { value: finish.specularColor };
+  shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>", `
+    #include <map_pars_fragment>
+    uniform sampler2D portraitBodyPlugTwist, portraitBodyPlugSpecular;
+    uniform vec4 portraitBodyPlugTwistRect, portraitBodyPlugSpecularRect, portraitBodyPlugSpecularColor;
+    uniform float portraitBodyPlugWeight;
+    float portraitBodyPlugInside(vec2 uv) {
+      vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+      return inside.x * inside.y;
+    }
+    vec2 portraitBodyPlugNormalDelta(vec2 uv) {
+      vec2 local = (uv - portraitBodyPlugTwistRect.xy) / portraitBodyPlugTwistRect.zw;
+      vec2 twist = texture2D(portraitBodyPlugTwist, local).ra * 2.0 - 1.0;
+      return twist * (portraitBodyPlugWeight * portraitBodyPlugInside(local));
+    }
+  `).replace("#include <roughnessmap_fragment>", `
+    #include <roughnessmap_fragment>
+    vec2 bodyPlugUV = (${uv} - portraitBodyPlugSpecularRect.xy) / portraitBodyPlugSpecularRect.zw;
+    vec4 bodyPlugSpecular = texture2D(portraitBodyPlugSpecular, bodyPlugUV);
+    float bodyPlugCoverage = portraitBodyPlugMask * portraitBodyPlugInside(bodyPlugUV);
+    float bodyPlugGloss = clamp(bodyPlugSpecular.a * portraitBodyPlugSpecularColor.w, 0.0, 1.0);
+    roughnessFactor = mix(roughnessFactor, 1.0 - bodyPlugGloss, bodyPlugCoverage);
+  `).replace("#include <lights_physical_fragment>", `
+    #include <lights_physical_fragment>
+    material.specularColor *= mix(vec3(1.0), bodyPlugSpecular.rgb * portraitBodyPlugSpecularColor.rgb, bodyPlugCoverage);
+  `);
+}
+
 export function bindPortraitDrSkullFinish(shader: WebGLProgramParametersWithUniforms, finish: PortraitDrSkullFinish): void {
   shader.uniforms.portraitDrSkullNormal = { value: finish.normal.texture };
   shader.uniforms.portraitDrSkullNormalRect = { value: finish.normal.rect };

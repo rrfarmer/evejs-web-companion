@@ -1085,12 +1085,16 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
       return { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
     };
     const color = readPaperDollYaml(rf, `${folder}/default.color`);
-    const diffuse = map("colorize_head_l"), zones = map("colorize_head_z");
+    const bodyPlugs = style !== "drskull";
+    const diffuse = map(bodyPlugs ? "colorize_body_l_512" : "colorize_head_l");
+    const zones = map(bodyPlugs ? "colorize_body_z" : "colorize_head_z");
     fs.mkdirSync(dir, { recursive: true });
     writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
       style, palette, colors: color.colors.map(rgb => rgb.slice(0, 3)),
       diffuse: diffuse.url, diffuseRect: diffuse.rect, zones: zones.url, zonesRect: zones.rect,
-      normal: map(`drskull_${gender}_head_n`), specular: map("colorize_head_s"),
+      ...(bodyPlugs
+        ? { twist: map("comp_body_tn_512"), specular: map("comp_body_s_512") }
+        : { normal: map(`drskull_${gender}_head_n`), specular: map("colorize_head_s") }),
       specularColor: color.specularColors[0],
     }));
     return;
@@ -1443,7 +1447,7 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (out.portraitMakeup !== "implants/drskull/default" &&
+      if (!/^implants\/(?:drskull|plugs_0[12])\/default$/.test(out.portraitMakeup ?? "") &&
         !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");
       }

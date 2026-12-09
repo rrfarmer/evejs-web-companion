@@ -170,8 +170,9 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
     if (!location || typeof resource?.resPath !== "string") continue;
     const resourcePath = resource.resPath.toLowerCase()
       .replace(/^res:\/.*\/(?:modular\/(?:female|male)|(?:female|male)\/paperdoll)\//, "");
-    if (location.modifierKey === "makeup/implants" && resourcePath === "makeup/implants/drskull/types/drskull.type") {
-      if (resource.resGender == null || resource.resGender === nativeGender) faceStyles.implants = "drskull";
+    const cosmeticImplant = /^makeup\/implants\/(drskull|plugs_0[12])\/types\/\1\.type$/.exec(resourcePath)?.[1];
+    if (location.modifierKey === "makeup/implants" && cosmeticImplant) {
+      if (resource.resGender == null || resource.resGender === nativeGender) faceStyles.implants = cosmeticImplant;
       continue;
     }
     if (resource.resGender !== nativeGender) continue;
