@@ -21,6 +21,7 @@
   import type { AppFlow, DailyGoal } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
+  import { dailyGoalRewardIcon } from "./dailyGoalOpportunities.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   let { store, flow, goals, busy, hasClaimable, onClaimAll }: {
     store: ClientStore; flow: AppFlow; goals: readonly DailyGoal[]; busy: boolean; hasClaimable: boolean; onClaimAll: () => void;
@@ -47,11 +48,7 @@
   type State = "claimed" | "locked" | "default" | "completed";
   const stateOf = (g: DailyGoal, omegaRow: boolean): State => (done(g) && !g.claimable ? "claimed" : omegaRow && !isOmega ? "locked" : !done(g) ? "default" : "completed");
   const STATUS: Partial<Record<State, string>> = { default: D + "notEarned", completed: D + "claimable" };
-  const rewardIcon = (r: DailyGoal["rewards"][number] | undefined) => {
-    if (!r) return "";
-    if (r.kind === "sp") { const k = [10000, 25000, 50000, 100000, 150000].find((x) => r.amount <= x); return clientTexture(`res:/UI/Texture/Icons/SkillPoints/${k ? `${k / 1000}k` : "250k"}.png`); }
-    return clientTexture(`res:/UI/Texture/eveicon/category_icons/${r.kind === "isk" ? "isk" : "evermark"}_32px.png`);
-  };
+  const rewardIcon = (r: DailyGoal["rewards"][number] | undefined) => r ? clientTexture(dailyGoalRewardIcon(r, 32)) : "";
   const progress = $derived(alpha.at(-1)?.current ?? 0);
   const points = $derived(Array.from({ length: 12 }, (_, i) => (progress > i ? "completed" : progress === i && bonus?.current === 1 ? "active" : "inactive")));
   const expiresMs = $derived(alpha.filter((g) => g.activeUntilMs !== null && g.activeUntilMs > Date.now()).reduce<number | null>((m, g) => (m === null || g.activeUntilMs! < m ? g.activeUntilMs! : m), null));

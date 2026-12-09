@@ -29,6 +29,16 @@ export function dailyGoalTags(goal: DailyGoal, tags: ReadonlyMap<string, readonl
   return contributionContentTags(DAILY_GOAL_FEATURE, goal.careerPath, method ? tags?.get(method) ?? [] : []);
 }
 
+export function dailyGoalRewardIcon(reward: DailyGoal["rewards"][number], size: 16 | 32): string {
+  if (reward.kind === "sp") {
+    const thousands = [10, 25, 50, 100, 150, 250, 500, 750].find(value => reward.amount <= value * 1000);
+    const name = thousands ? thousands + "k" : "1m";
+    return "res:/UI/Texture/Icons/SkillPoints/" + name + ".png";
+  }
+  const name = reward.kind === "isk" ? "isk" : "evermark";
+  return "res:/UI/Texture/eveicon/category_icons/" + name + "_" + size + "px.png";
+}
+
 export function dailyGoalDone(goal: DailyGoal): boolean {
   return goal.target > 0 && goal.current >= goal.target;
 }

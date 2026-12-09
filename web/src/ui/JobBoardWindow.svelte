@@ -43,6 +43,7 @@
   import { canContributeToCorporationGoal, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
+  import DailyGoalRewardRow from "./DailyGoalRewardRow.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
   import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
@@ -379,7 +380,15 @@
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter(d => isDailyGoalInBrowse(d, $station.cloneGrade)), active: own.filter(d => d.current > 0 && !dailyGoalDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "unclaimed" ? dailyLists.unclaimed : dailyLists[tab].filter(d => keep(dailyTags(d), dailyInfo(d))));
+  const shownDaily = $derived(tab === "unclaimed" ? [] : dailyLists[tab].filter(d => keep(dailyTags(d), dailyInfo(d))));
+  let claimedDaily = $state.raw<readonly DailyGoal[]>([]);
+  let rewardVisit = 0;
+  const claimedDailyIDs = $derived(new Set(claimedDaily.map(goal => goal.goalID)));
+  const rewardDaily = $derived.by(() => {
+    const rows = [...dailyLists.unclaimed.filter(goal => !claimedDailyIDs.has(goal.goalID)), ...claimedDaily];
+    return rows.map(goal => ({ goal, title: goal.nameID ? word("#" + goal.nameID) : "" }))
+      .sort((a, b) => a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
+  });
   const relatedDaily = $derived(dailyLists.browse.map(goal => ({ goal, tags: dailyTags(goal) })));
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
@@ -428,22 +437,35 @@
     clearTimeout(dailyRefreshTimer);
     const read = ++dailyRead;
     const rows = await flow.dailyGoals().catch(() => null);
-    if (read === dailyRead && rows) daily = rows;
+    if (read === dailyRead && rows) {
+      daily = rows;
+      flow.requestWords(rows.flatMap(goal => goal.nameID ? ["#" + goal.nameID] : []));
+    }
   }
   async function redeemDaily(goals: readonly DailyGoal[]): Promise<void> {
+    const visit = rewardVisit;
+    const pilot = $station.online?.characterID;
     for (const goal of goals) {
-      if (dailyCanClaim(goal) && !await flow.redeemDailyGoal(goal.goalID)) notice = DAILY_CLAIM_ERROR;
+      if (!dailyCanClaim(goal)) continue;
+      if (!await flow.redeemDailyGoal(goal.goalID)) {
+        notice = DAILY_CLAIM_ERROR;
+        continue;
+      }
+      if (tab === "unclaimed" && visit === rewardVisit && pilot === $station.online?.characterID) {
+        claimedDaily = [...claimedDaily, goal];
+      }
     }
   }
   async function claimDaily(goalID: string): Promise<void> {
     const goal = dailyLists.unclaimed.find(row => row.goalID === goalID);
-    if (goal) await claimDailyRewards([goal]);
+    if (goal && !claimedDailyIDs.has(goalID)) await claimDailyRewards([goal]);
   }
   // The reward track's Claim All (DailyGoalsFeaturePage._claim_all): every daily goal's claimable reward.
   async function claimDailyRewards(goals: readonly DailyGoal[]): Promise<void> {
     if (busy || !goals.length) return;
     busy = true;
     notice = "";
+    if (tab === "unclaimed") claimedDaily = [];
     try { await redeemDaily(goals); await refreshDaily(); } finally { busy = false; }
   }
   let boardRefreshTimer: ReturnType<typeof setTimeout> | undefined, goalsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -699,7 +721,8 @@
     return keep(militiaTags(militia), { key: "militia:" + militia, title, systemName: systemName(system), jumps: jumpsTo(system), expiry: null })
       ? militia : null;
   });
-  const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length + dailyLists.unclaimed.length);
+  const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length
+    + dailyLists.unclaimed.filter(goal => tab !== "unclaimed" || !claimedDailyIDs.has(goal.goalID)).length);
   // freelanceprojects util.is_project_manager_for_corporation.
   const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
   let openCorp = $state<number | null>(null), duplicating = $state<FreelanceProject | null>(null), notice = $state("");
@@ -804,11 +827,15 @@
     open = null; await load();
   }
   async function claimAll(): Promise<void> {
+    if (busy || !unclaimedCount) return;
+    const pendingDaily = dailyLists.unclaimed.filter(goal => !claimedDailyIDs.has(goal.goalID));
     busy = true;
+    notice = "";
+    claimedDaily = [];
     try {
       for (const j of board?.unclaimed ?? []) await flow.freelanceJobAction("redeem", j.project.projectID);
       for (const g of goalLists.unclaimed) await flow.redeemCorporationGoalReward(g.goalID);
-      await redeemDaily(dailyLists.unclaimed);
+      await redeemDaily(pendingDaily);
       await load();
     } finally { busy = false; }
   }
@@ -834,7 +861,12 @@
       }
       tab = "browse"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "WindowTitle")}</button>
     <button class:on={tab === "active"} onclick={() => { tab = "active"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameActive")}{#if activeCount}<span class="jb-count">{activeCount}</span>{/if}</button>
-    <button class:on={tab === "unclaimed"} onclick={() => { tab = "unclaimed"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameUnclaimedRewards")}{#if unclaimedCount}<span class="jb-count gold">{unclaimedCount}</span>{/if}</button>
+    <button class:on={tab === "unclaimed"} onclick={() => {
+      if (tab !== "unclaimed") {
+        rewardVisit++;
+        claimedDaily = [];
+      }
+      tab = "unclaimed"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameUnclaimedRewards")}{#if unclaimedCount}<span class="jb-count gold">{unclaimedCount}</span>{/if}</button>
   </div>
   <div class="jb-body">
     {#if operationOpen}
@@ -901,7 +933,7 @@
     {:else if board === undefined && shownMilitia === null && !shownOperations.length}<p class="jb-hint">…</p>
     {:else if board === null && shownMilitia === null && !shownOperations.length}<p class="jb-hint">{word(O + "FailedToLoad")}</p>
     {:else}
-      {#if tab === "unclaimed" && unclaimedCount}
+      {#if tab === "unclaimed"}
         <div class="jb-claim"><strong>{word(REWARDS_COUNT, { amount: unclaimedCount }) || `${unclaimedCount} rewards`}</strong>
           {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimAll()}>{word(O + "ClaimAll")}</button>{/if}
         </div>
@@ -958,7 +990,7 @@
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
       {/if}
-      {#if shownMilitia === null && !jobs.length && !shownMissions.length && !shownGoals.length && !shownDaily.length && !shownArcs.length && !shownDungeons.length && !shownOperations.length}
+      {#if shownMilitia === null && !jobs.length && !shownMissions.length && !shownGoals.length && !shownDaily.length && !shownArcs.length && !shownDungeons.length && !shownOperations.length && (tab !== "unclaimed" || !rewardDaily.length)}
         {#if tab === "browse"}<div class="jb-empty"><b>{word(N + "NoJobsDiscoveredTitle")}</b><span>{word(N + "NoJobsDiscoveredDescription")}</span></div>
         {:else}<p class="jb-hint">{word(O + "NoOpportunitiesFound")}</p>{/if}
       {/if}
@@ -976,6 +1008,13 @@
         {#each shownMissions as m (m.agentID)}
           <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>
         {/each}
+        {#if tab === "unclaimed"}
+          {#each rewardDaily as { goal, title } (goal.goalID)}
+            <DailyGoalRewardRow {store} {flow} {goal} {title} {busy} claimed={claimedDailyIDs.has(goal.goalID)}
+              onClaim={() => claimDaily(goal.goalID)}
+              onOpen={separate => separate ? openDailyGoalJob(goal.goalID, true) : openDailyGoalPage(goal.goalID)} />
+          {/each}
+        {/if}
         {#each shownDaily as d (d.goalID)}
           <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d}
             onOpen={separate => separate ? openDailyGoalJob(d.goalID, true) : openDailyGoalPage(d.goalID)}
@@ -1054,7 +1093,8 @@
   .jb { position: relative; }
   .jb-notice { color: #d4534f; }
   .jb-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-left: 4px solid var(--theme-focus, #58a6dc); background: rgba(255, 255, 255, 0.04); }
-  .jb-claim { min-height: 32px; display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+  .jb-claim { min-height: 32px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .jb-claim button { min-height: 24px; padding: 0 10px; }
   .jb-season { width: 100%; height: 242px; display: flex; flex-direction: column; align-items: start; justify-content: end; padding: 20px 40px 20px 20px; margin-bottom: 8px; background-size: cover; background-position: center; color: #fff; text-align: left; }
   .jb-season strong { font-size: 24px; }
   .jb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
