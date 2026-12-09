@@ -39,7 +39,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
+import { paperDollOutfitTypeName, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
   paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
 import portraitHair from "../../src/clientData/portraitHair.js";
 import portraitHeadScars from "../../src/clientData/portraitHeadScars.js";
@@ -1415,13 +1415,14 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
   const explorationSuit = slot === "outer" && /^explorationsuit_[fm]01$/.test(style);
   const factionJacket = slot === "outer" && /^jacketm?fbr01$/.test(style);
+  const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
   const stem = slot === "outer" ? `${gender}/${style}` : `${gender}/${slot}/${style}`;
   const paperDoll = `res:/graphics/character/${gender}/paperdoll`;
   const folder = `${paperDoll}/${slot}/${style}`;
-  const typeVariant = variant === explorationAuroraVariant ? explorationAuroraTypeVariant : variant;
+  const typeVariant = paperDollOutfitTypeName(variant);
   const typePath = `${folder}/types/${typeVariant}.type`;
   const readYaml = resource => readPaperDollYaml(rf, resource);
   const fields = readYaml(typePath);
@@ -1520,7 +1521,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const bakedDiffuse = factionJacket && !palette ? texture([/\/comp_body_d\.png$/i]) : null;
+  const bakedDiffuse = printedShirt || (factionJacket && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,

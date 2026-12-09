@@ -1,8 +1,19 @@
 import { parse } from "yaml";
 
-// The installed male Aurora type filename contains a space.
-export const explorationAuroraVariant = "explorationsuit_m01_aurora";
-export const explorationAuroraTypeVariant = "explorationsuit_m01_ aurora";
+// The installed male Aurora outfit and T-shirt type filenames contain a space.
+const outfitTypeNames = new Map([
+  ["explorationsuit_m01_aurora", "explorationsuit_m01_ aurora"],
+  ["tshirtm01_aurora", "tshirtm01_ aurora"],
+]);
+const outfitAliases = new Map(Array.from(outfitTypeNames, ([alias, name]) => [name, alias]));
+
+export function paperDollOutfitTypeName(variant) {
+  return outfitTypeNames.get(variant) ?? variant;
+}
+
+export function canonicalPaperDollOutfitPath(path) {
+  return path?.toLowerCase().replace(/\/types\/([^/]+)\.type$/, (_, name) => `/types/${outfitAliases.get(name) ?? name}.type`);
+}
 
 export const paperDollYaml = { customTags: [
   { tag: "tag:yaml.org,2002:python/tuple", collection: "seq" },

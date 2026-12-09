@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
-const { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollMetadataPath, paperDollHasBootTuck,
+const { canonicalPaperDollOutfitPath, paperDollMetadataPath, paperDollHasBootTuck,
   paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
 const { readModifiers, modifierValues } = require("./portraitHair");
 
@@ -9,7 +9,7 @@ const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
     "explorationsuit_f01", "jacketfbr01"],
     topouter: ["shirtmilf01", "bodysuitau"],
-    topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01"],
+    topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01", "tshirtf01"],
     bottommiddle: ["tightsf01"],
     bottomouter: ["pantsaf01", "pantscf01", "pantsgf01", "pantsmf01", "pantsalf_01", "pantscorpbusinessf01",
       "pantsengf01", "pantsmilf01", "pantsprtf01", "pantsslf_01", "skirtmilf01", "skirtmilf02", "spacesuit_01"],
@@ -20,7 +20,7 @@ const apparelFamilies = {
   male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01",
     "explorationsuit_m01", "jacketmfbr01"],
     topouter: ["shirtam01"],
-    topmiddle: ["shirtcm01", "shirtgm01", "shirtmm01", "tanktopm01"],
+    topmiddle: ["shirtcm01", "shirtgm01", "shirtmm01", "tanktopm01", "tshirtm01"],
     bottommiddle: [],
     bottomouter: ["pantsam01", "pantscm01", "pantsgm01", "pantsmm01", "pantsalm01", "pantsclm01",
       "pantscorpbusinessm01", "pantsengm01", "pantsmilm01", "pantsprtm01"],
@@ -60,7 +60,7 @@ const explorationSuitStyles = {
 };
 
 function portraitApparelPath(path) {
-  return path?.toLowerCase().replace(`/types/${explorationAuroraTypeVariant}.type`, `/types/${explorationAuroraVariant}.type`);
+  return canonicalPaperDollOutfitPath(path);
 }
 
 function portraitApparelRemovals(resource) {
@@ -200,6 +200,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : explorationSuit ? `Exploration suit (${explorationSuitStyles[variantShade] ?? name})`
       : factionJacket ? nameForType?.(row.typeID) || `${model === "female" ? "Gunner" : "Marshal"} jacket (${name})`
       : family === "shirtmilf01" ? nameForType?.(row.typeID) || `Sterling blouse (${name})`
+      : /^tshirt[fm]01$/.test(family) ? nameForType?.(row.typeID) || `T-shirt (${name})`
       : family === "robeam01" ? `Amarr robe ${name}`
       : /^tanktop[fm]01$/.test(family) ? `Tank top ${name.replace(/^Generic /, "")}`
       : faction ? `${faction} ${name}` : name;
