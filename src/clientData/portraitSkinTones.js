@@ -24,7 +24,7 @@ function colorRowValues(row) {
   return row?.type === "objectex2" && fields?.[0]?.value === colorRowType ? fields : null;
 }
 
-function skinToneID(payload, locations) {
+function portraitColorID(payload, locations) {
   for (const row of readColors(payload)?.rows ?? []) {
     const values = colorRowValues(row);
     if (values && locations.includes(values[1])) return values[2];
@@ -32,7 +32,7 @@ function skinToneID(payload, locations) {
   return 0;
 }
 
-function appearanceWithSkinTone(payload, locations, colorID) {
+function appearanceWithColorSelection(payload, locations, colorID) {
   const existing = readColors(payload);
   if (!existing && payload !== null) return null;
   const colors = (existing?.rows ?? []).filter(row => !locations.includes(colorRowValues(row)?.[1]));
@@ -66,4 +66,5 @@ function skinToneCatalog(bloodline, gender, colorNames, fileFor) {
   });
 }
 
-module.exports = { appearanceWithSkinTone, skinToneCatalog, skinToneID, readColors, colorRowValues };
+module.exports = { appearanceWithSkinTone: appearanceWithColorSelection, skinToneCatalog, skinToneID: portraitColorID,
+  portraitColorID, appearanceWithColorSelection, readColors, colorRowValues };

@@ -36,6 +36,8 @@
   let secondaryID = $state(0);
   let hairDarkness = $state<number | null>(null);
   let beardID = $state(0);
+  let eyeStyleID = $state(0);
+  let eyeColorID = $state(0);
   let faceRegionID = $state(0);
   let faceEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
   let bodyRegionEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
@@ -203,11 +205,15 @@
   const bodyRegions = $derived(outfitCatalog?.key === outfitCatalogKey && options
     ? supportedSculptRegions(options.bodyRegions, outfitCatalog.names) : []);
   const bodyRegion = $derived(bodyRegions.find(region => region.id === bodyRegionID) ?? bodyRegions[0]);
+  const eyeStyle = $derived(options?.eyes?.styles.find(style => style.id === eyeStyleID));
+  const eyePalette = $derived(eyeStyle?.palettes.find(palette => palette.id === eyeColorID));
+  const iris = $derived(eyePalette?.asset ?? options?.iris ?? undefined);
+  const eyesChanged = $derived(Boolean(eyePalette && (eyeStyleID !== options?.eyes?.styleID || eyeColorID !== options?.eyes?.colorID)));
   function receiveOutfitMorphs(names: ReadonlySet<string>): void {
     outfitCatalog = { key: outfitCatalogKey, names };
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || hairChanged ||
-    hairColorChanged || hairDarknessChanged || beardChanged || hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
+    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged || hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
 
@@ -246,6 +252,8 @@
       secondaryID = data.hairColor.secondaryID;
       hairDarkness = data.hairDarkness;
       beardID = data.beardID;
+      eyeStyleID = data.eyes?.styleID ?? 0;
+      eyeColorID = data.eyes?.colorID ?? 0;
       for (const slot of dockedApparelSlots) selection[slot] = data.clothing?.slots[slot].id ?? 0;
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
@@ -270,13 +278,14 @@
     }
     const framing = initialFrame ? { ...initialFrame, fieldOfView } :
       options.framing && zoomChanged ? { ...options.framing, fieldOfView } : options.framing;
+    const eyes = eyesChanged ? { styleID: eyeStyleID, colorID: eyeColorID } : null;
     saving = true;
     saveStatus = "";
     try {
       await flow.saveDockedPortrait({ backgroundID, fieldOfView: initialFrame || zoomChanged ? fieldOfView : null,
         skinToneID: skinChanged ? skinToneID : null, hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
-        hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, apparelIDs,
+        hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes, apparelIDs,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -296,7 +305,8 @@
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
       }
       options = { ...options, state: 0, backgroundID, framing, skinToneID, hairID, hairColor: { primaryID, secondaryID },
-        hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs };
+        hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
+        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null };
       faceEdits = {};
       bodyEdits = {};
       bodyRegionEdits = {};
@@ -361,13 +371,13 @@
         {#if showOutfit && pilotHead && outfit}
           <PortraitBaseHead model={pilotHead} bloodlineID={options.bloodlineID} {outfit} {apparel} {bootTuck} waistTuck={adjustableWaist ? waistTuck : 0} robeHood={adjustableHood ? robeHood : 0}
             hairstyle={chosenHair?.style} {hairTints} {hasSkinTones} skinColors={skinTone?.colors}
-            makeup={facialHair} {facialHairScale} {morphs} {piercings}
+            makeup={facialHair} {facialHairScale} {morphs} {piercings} {iris}
             onOutfitMorphs={(initial || resculpt) ? receiveOutfitMorphs : undefined} />
         {:else if pilotHead && backdrop}
           <PortraitBaseHead bind:this={portraitView} model={pilotHead} backdropUrl={url} backdropIsDds={backdrop.isDds}
             bloodlineID={options.bloodlineID} framing={options.framing} {fieldOfView}
             {hasSkinTones} skinColors={skinTone?.colors} hairstyle={chosenHair?.style} {hairTints} {apparel}
-            makeup={facialHair} {facialHairScale} {morphs} {piercings} />
+            makeup={facialHair} {facialHairScale} {morphs} {piercings} {iris} />
         {:else if backdrop?.isDds}
           <PortraitBackdrop {url} />
         {:else if url}
@@ -464,6 +474,31 @@
               <option value={2}>Covered</option>
             </select>
           </label>
+        {/if}
+        {#if options.eyes?.styles.length}
+          <label class="appearance-choice">Eyes
+            <select value={eyeStyleID} disabled={busy} onchange={event => {
+              eyeStyleID = Number(event.currentTarget.value);
+              const palettes = options?.eyes?.styles.find(style => style.id === eyeStyleID)?.palettes;
+              if (!palettes?.some(palette => palette.id === eyeColorID)) eyeColorID = palettes?.[0]?.id ?? 0;
+              saveStatus = "";
+            }}>
+              {#if !eyeStyle}<option value={eyeStyleID} disabled>Saved eyes</option>{/if}
+              {#each options.eyes.styles as style (style.id)}
+                <option value={style.id}>{style.name}</option>
+              {/each}
+            </select>
+          </label>
+          {#if eyeStyle}
+            <label class="appearance-choice">Eye color
+              <select bind:value={eyeColorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                {#if !eyePalette}<option value={eyeColorID} disabled>Saved color</option>{/if}
+                {#each eyeStyle.palettes as palette (palette.id)}
+                  <option value={palette.id}>{palette.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
         {/if}
         {#if pilotHead && options.hairstyles.length}
           <label class="appearance-choice">Hairstyle

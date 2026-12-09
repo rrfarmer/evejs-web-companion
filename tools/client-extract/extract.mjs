@@ -1290,11 +1290,15 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   }
   const bakedBeard = beard && (style === "stubble" || style === "fiveoc");
   const freckles = category === "freckles";
-  const source = `${folder}/${bakedBeard || freckles ? "comp_head_d" : "colorize_head_l"}_512.png`;
+  const eyeMap = suffix => [`${folder}/colorize_head_${suffix}_512.png`, `${folder}/colorize_head_${suffix}.png`]
+    .find(file => rf.has(file));
+  const irisLuminance = category === "eyes" ? eyeMap("l") : null;
+  const source = category === "eyes" && irisLuminance
+    ? irisLuminance : `${folder}/${category === "eyes" || bakedBeard || freckles ? "comp_head_d" : "colorize_head_l"}_512.png`;
   const body = freckles ? `${folder}/comp_body_d_512.png` : null;
   const zone = beard
     ? (bakedBeard ? null : [`${folder}/comp_head_z.png`, `${folder}/colorize_head_z.png`].find(file => rf.has(file)))
-    : freckles ? null : `${folder}/colorize_head_z_512.png`;
+    : category === "eyes" ? (irisLuminance ? eyeMap("z") : null) : freckles ? null : `${folder}/colorize_head_z_512.png`;
   const readPalette = name => {
     const paths = linkedHair && name !== "default" ? [`${paperdoll}/hair/colors/${name}.color`]
       : [`${root}/${style}/${name}.color`, `${root}/colors/${name}.color`];

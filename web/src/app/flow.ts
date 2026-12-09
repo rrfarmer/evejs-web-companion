@@ -2303,6 +2303,8 @@ export interface DockedPortraitOptions {
   readonly beardStyle: string | null;
   readonly beards: readonly api.PortraitHairstyle[];
   readonly hairColors: { primary: readonly api.PortraitHairPalette[]; secondary: readonly api.PortraitHairPalette[] };
+  readonly eyes: api.PortraitEyes | null;
+  readonly iris: string | null;
   readonly clothing: api.DockedApparel | null;
 }
 
@@ -2318,6 +2320,7 @@ interface DockedPortraitDraft {
   readonly hairColor?: api.PortraitHairColor | null;
   readonly hairDarkness?: number | null;
   readonly beardID?: number | null;
+  readonly eyes?: api.PortraitEyeSelection | null;
   readonly apparelIDs?: Partial<Record<api.DockedApparelSlot, number>>;
   readonly robeHood?: number | null;
   readonly initialFrame?: api.PortraitFrame;
@@ -11089,6 +11092,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       beardStyle: hair?.beardStyle ?? null,
       beards: hair?.beards ?? [],
       hairColors: hair?.colors ?? { primary: [], secondary: [] },
+      eyes: hair?.eyes ?? null,
+      iris: savedAppearance?.iris ?? null,
       clothing,
       framing: position && target && fieldOfView !== null && fieldOfView >= 0.2 && fieldOfView <= 1.5 ?
         { position, target, fieldOfView } : null,
