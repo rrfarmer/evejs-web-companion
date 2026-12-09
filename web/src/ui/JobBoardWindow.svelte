@@ -40,8 +40,7 @@
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
-  import RelatedOpportunities from "./RelatedOpportunities.svelte";
-  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
+  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
   import EpicArcCard from "./EpicArcCard.svelte";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -52,7 +51,7 @@
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import { ARC_STARTED, isEpicArcInBrowse } from "../bridge/epicArcs.ts";
   import type { JournalMission } from "../store/types.ts";
-  import { jobBoardRequests, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openDailyGoalJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -63,7 +62,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
@@ -349,10 +348,6 @@
     return () => { current = false; };
   });
   const dailyOpen = $derived(openDaily === null ? null : daily.find((d) => d.goalID === openDaily) ?? null);
-  const dailyTagType = (id: string): string | null => tagInfo[id]?.type ?? relevanceTagType(id);
-  const dailyProfile = $derived(new Map((dailyOpen ? dailyTags(dailyOpen) : []).map(id => [
-    id, id === DAILY_GOAL_FEATURE ? 15 : contentTagWeight(id, dailyTagType(id)),
-  ])));
   async function refreshDaily(): Promise<void> {
     clearTimeout(dailyRefreshTimer);
     const read = ++dailyRead;
@@ -557,7 +552,7 @@
   }
   $effect(() => {
     const r = $jobBoardRequests;
-    if (!r || r.separateEpicArc) return;
+    if (!r || r.separateEpicArc || r.separateDailyGoal) return;
     serveJobBoardRequest(r.n);
     notice = "";
     if (r.mercenaryOperationID) {
@@ -664,16 +659,9 @@
       <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
         onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
-      <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)}>
-        {#snippet related()}
-          {#key dailyOpen.goalID}
-            <RelatedOpportunities {store} {flow} sourceKey={dailyGoalJobKey(dailyOpen.goalID)} sourceAgentID={null}
-              profile={dailyProfile} tagType={dailyTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
-              daily={relatedDaily} onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission}
-              onTalk={talkToEpicAgent} {onShowSystem} {onShowMapBrowser} />
-          {/key}
-        {/snippet}
-      </DailyGoalPage>
+      <DailyGoalPage {store} {flow} goal={dailyOpen} tags={dailyTags(dailyOpen)} daily={relatedDaily} {epic}
+        onBack={() => { openDaily = null; }} onClaim={claimDaily} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
+        {onShowSystem} {onShowMapBrowser} />
     {:else if goalOpen}
       <div class="jb-goal"><CorporationGoalPage {store} {flow} goal={goalOpen} methods={goals?.methods ?? {}} canAuthor={goals?.canAuthor ?? false} onBack={() => { openGoal = null; }} onClaimed={load} /></div>
     {:else if openMission !== null}
@@ -740,7 +728,9 @@
           <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>
         {/each}
         {#each shownDaily as d (d.goalID)}
-          <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d} onOpen={() => openDailyGoalPage(d.goalID)} onClaim={() => claimDaily(d.goalID)} /></div>
+          <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d}
+            onOpen={separate => separate ? openDailyGoalJob(d.goalID, true) : openDailyGoalPage(d.goalID)}
+            onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
           <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => { openDungeon = { kind: d.kind, instanceID: d.instanceID }; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; }} /></div>

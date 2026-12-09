@@ -140,7 +140,7 @@
             <MissionJobCard {store} {flow} mission={row.mission} onOpen={separate => onViewMission(agentID, separate)} />
           {:else if row.goal}
             {@const goal = row.goal}
-            <DailyGoalCard {store} {flow} {goal} onOpen={() => openDailyGoalJob(goal.goalID)}
+            <DailyGoalCard {store} {flow} {goal} onOpen={separate => openDailyGoalJob(goal.goalID, separate)}
               onClaim={onClaimDaily ? () => onClaimDaily(goal.goalID) : undefined} />
           {/if}
         </div>

@@ -9,7 +9,9 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, onOpen, onClaim }: { store: ClientStore; flow: AppFlow; goal: DailyGoal; onOpen: () => void; onClaim?: () => Promise<void> } = $props();
+  let { store, flow, goal: g, onOpen, onClaim }: {
+    store: ClientStore; flow: AppFlow; goal: DailyGoal; onOpen: (separate: boolean) => void; onClaim?: () => Promise<void>;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -29,10 +31,10 @@
   let claiming = $state(false);
 </script>
 
-<div class="dg-card" class:done={completed} role="button" tabindex="0" onclick={onOpen} onkeydown={event => {
+<div class="dg-card" class:done={completed} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
-  onOpen();
+  onOpen(event.shiftKey);
 }}>
   <img class="dg-flair" src={flair} alt="" />
   <div class="dg-top"><img class="dg-air" alt="" src={clientTexture("res:/UI/Texture/classes/SkillPlan/airLogo.png")} /><span>{word("UI/DailyGoals/CardTitle")}</span>

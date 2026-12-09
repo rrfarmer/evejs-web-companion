@@ -41,9 +41,11 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, EpicArcsRead, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import type { ActionMessage, DailyGoal, EpicArcsRead, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
+  import DailyGoalPage from "./DailyGoalPage.svelte";
+  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import MissionJobPage from "./MissionJobPage.svelte";
   import { iskWords } from "../bridge/questions.ts";
   import type { Colony, DamageEvent } from "../store/types.ts";
@@ -72,7 +74,7 @@
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
   import { setSessionToken, withTokenQuery } from "../app/sessionToken.ts";
-  import { bridgeDo, corpTickers, getDscanHologramTypes, loadCharacterCreationState, type CharacterCreationState } from "../app/api.ts";
+  import { bridgeDo, corpTickers, getDscanHologramTypes, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
   import { StarMap } from "../play/starMap.ts";
@@ -314,6 +316,15 @@
   let missionDetailsPopups = $state<MissionDetailsPopup[]>([]);
   type EpicArcPopup = JobDetailsWindow & { arc: EpicArcView; arcs: EpicArcsRead["arcs"]; featureTag: EpicArcsRead["featureTag"] };
   let epicArcPopups = $state<EpicArcPopup[]>([]);
+  type DailyGoalPopup = JobDetailsWindow & { goal: DailyGoal; claimFailed: boolean };
+  let dailyGoalPopups = $state<DailyGoalPopup[]>([]);
+  let dailyDetailGoals = $state.raw<readonly DailyGoal[]>([]);
+  let dailyDetailMethods = $state.raw<ReadonlyMap<string, readonly string[]> | null>(null);
+  let dailyDetailFeatureTitle = $state<number | null>(null);
+  let dailyDetailMetadata: Promise<readonly [ReadonlyMap<string, readonly string[]>, number | null]> | null = null;
+  let dailyDetailRead = 0;
+  const dailyClaims = new Set<string>();
+  const dailyClaimError = "UI/Inflight/JumpThroughError";
   const missionFeatureTitle = "UI/PeopleAndPlaces/AgentMissions";
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
   // contracts.ShowContract (contracts.py 319 to 323): ContractDetailsWindow, a window of its own (windowID
@@ -393,12 +404,24 @@
     journalConversations = [];
     for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
     for (const popup of epicArcPopups) closeEpicArcPopup(popup);
+    for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
+    dailyDetailGoals = [];
+    dailyDetailMethods = null;
+    dailyDetailFeatureTitle = null;
+    dailyDetailMetadata = null;
     fittedRestrictions = null;
     mapBrowserRequest = null;
   });
   function focusJournal(w: JobDetailsWindow): void {
     w.z = topZ() + 1;
     activeWinKey = w.id;
+  }
+  function jobDetailsFrame(id: string): JobDetailsWindow {
+    const desktop = flightDesktopSize();
+    const w = Math.min(730, desktop.w), h = Math.min(880, desktop.h);
+    const size = keptPlace(id) ?? { x: (desktop.w - w) / 2, y: (desktop.h - h) / 2, w, h };
+    return { ...size, id, w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
+      z: topZ() + 1, minimized: false };
   }
   function closeJournal(w: JournalPopupWindow): void {
     journalPopups = journalPopups.filter(item => item.id !== w.id);
@@ -502,12 +525,8 @@
     if (existing) closeMissionDetailsPopup(existing);
     const key = fleetOwnerID === undefined ? agentID : `${agentID}_${fleetOwnerID}`;
     const id = `missionDetails:${key}:${page.contentID ?? ""}`;
-    const desktop = flightDesktopSize();
-    const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
-    const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
     const popup: MissionDetailsPopup = {
-      ...size, id, agentID, fleetOwnerID, w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
-      z: topZ() + 1, minimized: false, serial: 0, details, stop: () => {},
+      ...jobDetailsFrame(id), agentID, fleetOwnerID, serial: 0, details, stop: () => {},
       missionTitle: page.missionTitle, missionTitleID: page.missionTitleID,
     };
     popup.stop = details.page.subscribe(current => {
@@ -537,15 +556,98 @@
     if (!result || !arc || session?.flow !== flow) return;
     const opened = find();
     if (opened) { focus(opened); return; }
-    const desktop = flightDesktopSize();
-    const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
-    const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
-    epicArcPopups = [...epicArcPopups, { ...size, id, arc, arcs: result.arcs, featureTag: result.featureTag,
-      w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
-      z: topZ() + 1, minimized: false }];
+    epicArcPopups = [...epicArcPopups, { ...jobDetailsFrame(id), arc, arcs: result.arcs, featureTag: result.featureTag }];
     activeWinKey = id;
   }
   setContext("openSeparateEpicArc", openSeparateEpicArc);
+
+  function closeDailyGoalPopup(popup: DailyGoalPopup): void {
+    dailyGoalPopups = dailyGoalPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  async function readDailyDetailGoals(flow: AppFlow): Promise<readonly DailyGoal[] | null> {
+    if (session?.flow !== flow) return null;
+    const owner = journalOwner;
+    const read = ++dailyDetailRead;
+    const goals = await flow.dailyGoals().catch(() => null);
+    if (!goals || session?.flow !== flow || journalOwner !== owner) return null;
+    if (read === dailyDetailRead) {
+      dailyDetailGoals = goals;
+      for (const popup of dailyGoalPopups) {
+        const goal = goals.find(row => row.goalID === popup.goal.goalID);
+        if (goal) popup.goal = goal;
+        else closeDailyGoalPopup(popup);
+      }
+    }
+    return goals;
+  }
+
+  async function openSeparateDailyGoal(flow: AppFlow, goalID: string): Promise<void> {
+    if (session?.flow !== flow) return;
+    const owner = journalOwner;
+    const id = `dailyGoalDetails:${goalID}`;
+    const find = () => dailyGoalPopups.find(window => window.id === id);
+    const focus = (popup: DailyGoalPopup) => { popup.minimized = false; focusJournal(popup); };
+    const existing = find();
+    if (existing) { focus(existing); return; }
+
+    dailyDetailMetadata ??= Promise.all([
+      contributionMethodTags(flow),
+      loadContentTags([DAILY_GOAL_FEATURE]).then(tags => tags[DAILY_GOAL_FEATURE]?.title ?? null, () => null),
+    ]);
+    const [goals, [methods, featureTitle]] = await Promise.all([readDailyDetailGoals(flow), dailyDetailMetadata]);
+    if (!goals || session?.flow !== flow || journalOwner !== owner) return;
+    const goal = goals.find(row => row.goalID === goalID);
+    if (!goal) return;
+    const opened = find();
+    if (opened) { focus(opened); return; }
+    dailyDetailMethods = methods;
+    dailyDetailFeatureTitle = featureTitle;
+    dailyGoalPopups = [...dailyGoalPopups, { ...jobDetailsFrame(id), goal, claimFailed: false }];
+    activeWinKey = id;
+    flow.requestWords([dailyClaimError, "UI/DailyGoals/CardTitle", ...[goal.nameID, featureTitle].filter((id): id is number => id !== null).map(id => `#${id}`)]);
+  }
+
+  $effect(() => {
+    const flow = session?.flow;
+    if (!flow) return;
+    const notices = flow.gatewayNotices;
+    let seen = notices.get()?.n;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = notices.subscribe(notice => {
+      if (!notice || notice.n === seen) return;
+      seen = notice.n;
+      if (!dailyGoalPopups.length || !DAILY_GOAL_NOTICES.has(notice.typeName)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { if (dailyGoalPopups.length) void readDailyDetailGoals(flow); }, 50);
+    });
+    return () => { clearTimeout(timer); stop(); };
+  });
+
+  async function claimDailyFromPopup(popup: DailyGoalPopup, goalID: string): Promise<void> {
+    const flow = session?.flow;
+    const goal = dailyDetailGoals.find(row => row.goalID === goalID);
+    if (!flow || !goal || !canClaimDailyGoal(goal, $station?.cloneGrade ?? null) || dailyClaims.has(goalID)) return;
+    dailyClaims.add(goalID);
+    popup.claimFailed = false;
+    try {
+      popup.claimFailed = !await flow.redeemDailyGoal(goalID);
+      await readDailyDetailGoals(flow);
+    } finally {
+      dailyClaims.delete(goalID);
+    }
+  }
+
+  const dailyDetailRelated = $derived(dailyDetailGoals.filter(goal => isDailyGoalInBrowse(goal, $station?.cloneGrade ?? null))
+    .map(goal => ({ goal, tags: dailyGoalTags(goal, dailyDetailMethods) })));
+
+  function dailyGoalCaption(popup: DailyGoalPopup): string {
+    const templates = $journalWords?.templates;
+    const title = plainText(templates?.[`#${popup.goal.nameID}`] ?? "");
+    const feature = plainText(templates?.[`#${dailyDetailFeatureTitle}`] ?? templates?.["UI/DailyGoals/CardTitle"] ?? "") || "AIR Daily Goals";
+    return title ? `${title} - ${feature}` : feature;
+  }
 
   $effect(() => {
     const flow = session?.flow;
@@ -1551,6 +1653,9 @@
     if (request.separateEpicArc && request.epicArcID !== undefined) {
       serveJobBoardRequest(request.n);
       if (session) void openSeparateEpicArc(session.flow, request.epicArcID);
+    } else if (request.separateDailyGoal && request.dailyGoalID !== undefined) {
+      serveJobBoardRequest(request.n);
+      if (session) void openSeparateDailyGoal(session.flow, request.dailyGoalID);
     } else open("jobBoard");
   }));
   // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
@@ -3521,6 +3626,12 @@
         else toggleJournalMinimize(epicArc);
         return true;
       }
+      const dailyGoal = dailyGoalPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (dailyGoal) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeDailyGoalPopup(dailyGoal); }
+        else toggleJournalMinimize(dailyGoal);
+        return true;
+      }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
       if (bay) {
         if (close) { void playUiEvent("ui_object_close_play"); bayWindows = bayWindows.filter((b) => b !== bay); } else { bay.win.minimized = true; activeWinKey = null; }
@@ -3537,13 +3648,15 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 || missionDetailsPopups.length > 0 || epicArcPopups.length > 0;
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 ||
+        missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
       journalConversations = [];
       for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
       for (const popup of epicArcPopups) closeEpicArcPopup(popup);
+      for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
       closeFittedRestrictions();
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
@@ -6014,6 +6127,21 @@
           onOpenArc={openEpicArcJob}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
           onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+      </DesktopWindow>
+    {/each}
+    {#each dailyGoalPopups as popup (popup.id)}
+      <DesktopWindow win={popup} title={dailyGoalCaption(popup)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeDailyGoalPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        <DailyGoalPage store={session.store} flow={session.flow} goal={popup.goal}
+          tags={dailyGoalTags(popup.goal, dailyDetailMethods)} daily={dailyDetailRelated}
+          onClaim={goalID => claimDailyFromPopup(popup, goalID)}
+          onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
+          onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
+          onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+        {#if popup.claimFailed}<p role="alert">{plainText($journalWords?.templates[dailyClaimError] ?? "") || "Unable to claim this reward."}</p>{/if}
       </DesktopWindow>
     {/each}
     {#each journalConversations as popup (popup.id)}

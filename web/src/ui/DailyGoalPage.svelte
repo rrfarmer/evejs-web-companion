@@ -5,19 +5,27 @@
   // button where claimable); Operational Intel (DetailsPageOperationalIntelTitle: the help text); the description
   // (DetailsPageDescriptionTitle). Not here: the contribution method's attribute card (its icon and title from the
   // client's method definitions), the aura panel, the completion convenience (PayForCompletion).
-  import type { Snippet } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow, DailyGoal } from "../app/flow.ts";
+  import type { AppFlow, DailyGoal, EpicArcsRead } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { contentTagWeight, relevanceTagType } from "../bridge/jobBoardTags.ts";
   import { resolvedName } from "../store/names.ts";
+  import { canClaimDailyGoal, DAILY_GOAL_FEATURE, dailyGoalJobKey, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
+  import { openEpicArcJob } from "./jobBoardRequests.ts";
+  import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, onBack, onClaim, related }: {
-    store: ClientStore; flow: AppFlow; goal: DailyGoal; onBack: () => void; onClaim: () => Promise<void>; related?: Snippet;
+  let { store, flow, goal: g, tags, daily, epic, onBack, onClaim, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; goal: DailyGoal; tags: readonly string[]; daily: readonly RelatedDailyGoal[];
+    epic?: EpicArcsRead | null; onBack?: () => void; onClaim: (goalID: string) => Promise<void>;
+    onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
+  // svelte-ignore state_referenced_locally
+  const station = store.station;
   const D = "UI/DailyGoals/";
   $effect(() => {
     flow.requestWords([D + "DetailPageHeader", D + "DetailsPageRewardsTitle", D + "DetailsPageOperationalIntelTitle", D + "DetailsPageDescriptionTitle", "UI/Corporations/Goals/Progress",
@@ -29,6 +37,7 @@
   const ratio = $derived(g.target ? Math.min(1, g.current / g.target) : 0);
   const completed = $derived(g.target > 0 && g.current >= g.target);
   const expired = $derived(g.activeUntilMs !== null && g.activeUntilMs <= Date.now());
+  const profile = $derived(new Map(tags.map(id => [id, id === DAILY_GOAL_FEATURE ? 15 : contentTagWeight(id, relevanceTagType(id))])));
   const left = $derived.by(() => {
     if (g.activeUntilMs === null) return "";
     const m = Math.max(0, Math.floor((g.activeUntilMs - Date.now()) / 60_000));
@@ -38,7 +47,7 @@
 </script>
 
 <div class="dp">
-  <div class="dp-back"><button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button></div>
+  {#if onBack}<div class="dp-back"><button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button></div>{/if}
   <header class="dp-head"><img class="dp-flair" src={flair} alt="" /><span class="dp-caption">{word(D + "DetailPageHeader")}</span>
     <h2>{g.nameID ? word(`#${g.nameID}`) : ""}</h2></header>
   {#if !completed && !expired && left}<p class="dp-dim">⏱ {left}</p>{/if}
@@ -49,12 +58,16 @@
     </section>
     <section><h3>{word(D + "DetailsPageRewardsTitle")}</h3>
       {#each g.rewards as r, i (i)}<div>{r.kind === "isk" ? `${r.amount.toLocaleString("en-US")} ${word("UI/Common/ISK") || "ISK"}` : r.kind === "sp" ? `${r.amount.toLocaleString("en-US")} SP` : `${r.amount.toLocaleString("en-US")} LP${r.kind === "lp" && r.corporationID ? ` · ${resolvedName($names.resolved, "owner", r.corporationID, "")}` : ""}`}</div>{/each}
-      {#if g.claimable}<button class="dp-claim" disabled={claiming} onclick={async () => { claiming = true; try { await onClaim(); } finally { claiming = false; } }}>{claiming ? "…" : word("UI/Generic/Claim") || "Claim"}</button>{/if}
+      {#if canClaimDailyGoal(g, $station.cloneGrade)}<button class="dp-claim" disabled={claiming} onclick={async () => { claiming = true; try { await onClaim(g.goalID); } finally { claiming = false; } }}>{claiming ? "…" : word("UI/Generic/Claim") || "Claim"}</button>{/if}
     </section>
   </div>
   {#if g.helpTextID}<section><h3>{word(D + "DetailsPageOperationalIntelTitle")}</h3><p>{word(`#${g.helpTextID}`)}</p></section>{/if}
   {#if g.descriptionID}<section><h3>{word(D + "DetailsPageDescriptionTitle")}</h3><p>{word(`#${g.descriptionID}`)}</p></section>{/if}
-  {@render related?.()}
+  {#key g.goalID}
+    <RelatedOpportunities {store} {flow} sourceKey={dailyGoalJobKey(g.goalID)} sourceAgentID={null}
+      {profile} tagType={relevanceTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily}
+      onClaimDaily={onClaim} onOpenArc={openEpicArcJob} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser} />
+  {/key}
 </div>
 
 <style>
