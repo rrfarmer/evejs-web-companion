@@ -26483,12 +26483,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // MapFilterMyCorpMembers: map.GetMyExtraMapInfo, each member whose locationID is a solar system (idCheckers.IsSolarSystem)
     if (HEATMAP_MODES[mode]?.corpMembers) {
-      const counts = new Map<number, number>();
+      const bySystem = new Map<number, number[]>();
       for (const row of readRowsetRows(await bridgeAsk("map", "GetMyExtraMapInfo", []))) {
-        const locationID = Number(row.locationID);
-        if (locationID >= 30000000 && locationID <= 39999999) counts.set(locationID, (counts.get(locationID) ?? 0) + 1);
+        const locationID = Number(row.locationID), characterID = Number(row.characterID);
+        if (!Number.isSafeInteger(locationID) || locationID < 30000000 || locationID >= 40000000
+            || !Number.isSafeInteger(characterID) || characterID <= 0) continue;
+        const members = bySystem.get(locationID);
+        if (members) members.push(characterID);
+        else bySystem.set(locationID, [characterID]);
       }
-      return { systems: [...counts].map(([systemID, count]) => ({ systemID, count })), homeSystemID: null };
+      return { systems: [...bySystem].map(([systemID, corporationMemberIDs]) => ({
+        systemID, count: corporationMemberIDs.length, corporationMemberIDs,
+      })), homeSystemID: null };
     }
     // MapFilterMyFleetMembers: fleetSvc.GetFleetComposition (None with no fleet), each member counted in its system
     if (mode === "fleet") {

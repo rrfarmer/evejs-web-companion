@@ -32,6 +32,7 @@ const INTERFERENCE_BAND_WORDS = {
 };
 const DEFAULT_CLONE_NAME = "UI/CharacterSheet/CharacterSheetWindow/JumpCloneScroll/DefaultCloneName";
 const AGENT_HINT = "UI/Map/StarModeHandler/agentCaptionDetails";
+const CORP_MEMBER_COUNT_HINT = "UI/Map/ColorModeHandler/CountCorporationMembers";
 const ORE_VARIANTS_LABEL = "UI/Map/MapPallet/spSectionVariants", ORE_REPROCESSING_LABEL = "UI/Map/MapPallet/spSectionReprocessing";
 const ORE_REPROCESSING_UNIT = "UI/Map/MapPallet/spSectionReprocessingUnit";
 const ORE_PRICE_LABEL = "UI/Map/MapPallet/spPricePerm3";
@@ -1024,6 +1025,11 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
         const name = place.name || word(DEFAULT_CLONE_NAME, `Clone ${identity}`, { identity });
         return `${name} - ${placeName(place)}`;
       }).join("<br>");
+      if (mode === "corpmembers" && row.corporationMemberIDs?.length) {
+        return row.count > 10
+          ? word(CORP_MEMBER_COUNT_HINT, `${row.count} corporation members`, { count: row.count })
+          : row.corporationMemberIDs.map(ownerName).join("<br>");
+      }
       // MapFilterMyAgents hintFunc: each agent's agentCaptionDetails (its division's name, its name, its level), <br> apart
       if (mode === "agents" && row.agents?.length) return row.agents.map((agent) => {
         const known = session.store.names.get().resolved[nameKey("agent", agent.agentID)];
@@ -1172,12 +1178,22 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   select.onchange = () => setMode(select.value as StarMapColorMode);
   const pilotSystem = () => sessionPlace(session.store.flight.get().status, session.store.station.get().online).solarSystemID;
   let current = pilotSystem();
+  let corporationID = session.store.station.get().online?.corporationID;
   map.setPilotSystem(current);
   const onLocation = () => {
     const next = pilotSystem();
-    if (current === next) return;
+    const nextCorporation = session.store.station.get().online?.corporationID;
+    const corporationChanged = corporationID !== nextCorporation;
+    corporationID = nextCorporation;
+    if (current === next && !(corporationChanged && mode === "corpmembers")) return;
     current = next;
     map.setPilotSystem(current);
+    if (corporationChanged && mode === "corpmembers") {
+      map.setColorMode(mode, [], null);
+      heatRange = heatData = null;
+      state = "loading";
+      render();
+    }
     ++request;
     clearTimeout(refreshTimer);
     // MapViewFiltered.OnSessionChanged waits a half second before reading the destination's filters.
@@ -1200,7 +1216,7 @@ export function mountStarMapFilterControls(map: StarMap, session: Session, openL
   session.flow.requestWords([...new Set([...legendItems.flatMap((item) => [item.label, item.then?.label ?? ""]),
     ...Object.values(ENTRY_LEGEND_CAPTIONS).map((caption) => caption?.label ?? "")].filter(Boolean))]);
   session.flow.requestNames([...new Set(legendItems.flatMap((item) => item.owner ? [item.owner] : []))].map((id) => ({ kind: "owner" as const, id })));
-  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE, SOV_GAINED_HINT, SOV_LOST_HINT, SKYHOOK_HINT, SKYHOOK_VULNERABLE, TIME_SHORT_3]);
+  session.flow.requestWords([MAX_FAVORITES, REMOVE_FAVORITE, ADD_FAVORITE, SOV_GAINED_HINT, SOV_LOST_HINT, SKYHOOK_HINT, SKYHOOK_VULNERABLE, TIME_SHORT_3, CORP_MEMBER_COUNT_HINT]);
   session.flow.requestWords([FILTER_SETTINGS_HEADER, FILTER_SETTINGS_RANGE, FILTER_SETTINGS_COLOR_RANGE, FILTER_SETTINGS_SCALING, FILTER_SETTINGS_SIZE,
     FILTER_SETTINGS_CANCEL, FILTER_SETTINGS_APPLY, ...HEATMAP_COLOR_RANGES.map((each) => each.name), ...HEATMAP_SCALINGS.map((each) => each.label)]);
   session.flow.requestWords([SECURITY_PANEL_HEADER, SECURITY_PANEL_DESCRIPTION, SECURITY_RANGE_UNCLASSIFIED, SECURITY_RANGE_MAX_TO_MIN, SECURITY_STARTER_HUB,

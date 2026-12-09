@@ -1091,6 +1091,8 @@ export interface StarMapActivity {
   readonly dungeons?: readonly { readonly name: string; readonly difficulty: number | null }[];
   /** MapFilterMyAgents: each usable agent of the system (its division's name message, its level). */
   readonly agents?: readonly { readonly agentID: number; readonly divisionNameID: number | null; readonly level: number }[];
+  /** MapFilterMyCorpMembers: the pilots named in the system's hint. */
+  readonly corporationMemberIDs?: readonly number[];
 }
 
 const number = (value: unknown) => Number(unwrapLong(value as JsonValue) ?? 0n);
