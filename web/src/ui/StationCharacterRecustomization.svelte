@@ -38,10 +38,10 @@
   let beardID = $state(0);
   let eyeStyleID = $state(0);
   let eyeColorID = $state(0);
-  const skinDetailLabels = { freckles: "Freckles", scarring: "Scarring" };
-  const skinDetailKinds = ["freckles", "scarring"] as const;
+  const skinDetailLabels = { aging: "Aging", freckles: "Freckles", scarring: "Scarring" };
+  const skinDetailKinds = ["aging", "freckles", "scarring"] as const;
   type SkinDetailKind = typeof skinDetailKinds[number];
-  const skinDetailDraft = $state({ freckles: 0, scarring: 0 });
+  const skinDetailDraft = $state({ aging: 0, freckles: 0, scarring: 0 });
   const makeupKinds = ["eyeshadow", "blush", "eyeliner", "lipstick"] as const;
   type MakeupKind = typeof makeupKinds[number];
   const noMakeup = () => ({ styleID: 0, colorID: 0, secondaryID: 0, weight: 0, gloss: 0 });

@@ -6117,7 +6117,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
     const layer = asObject(value);
     const asset = layer?.asset, weight = layer?.weight, gloss = layer?.gloss, primaryScale = layer?.primaryScale;
     return typeof asset === "string" &&
-      (/^\/client-assets\/portrait-head\/(female|male)\/makeup\/(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\2_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?\.json$/.exec(asset)?.[1] === model ||
+      (/^\/client-assets\/portrait-head\/(female|male)\/makeup\/(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\2_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?\.json$/.exec(asset)?.[1] === model ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
         /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/.exec(asset)?.[1] === model) &&
@@ -6251,7 +6251,7 @@ export interface PortraitMakeupOptions extends PortraitMakeupSelection {
 
 export type PortraitMakeupKind = "lipstick" | "blush" | "eyeliner" | "eyeshadow";
 
-export type PortraitSkinDetailKind = "freckles" | "scarring";
+export type PortraitSkinDetailKind = "aging" | "freckles" | "scarring";
 
 export interface PortraitSkinDetail {
   readonly styleID: number;
@@ -6286,7 +6286,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
     const detail = asObject(data[kind]);
     const styles = (Array.isArray(detail?.styles) ? detail.styles : []).flatMap(row =>
       row && Number.isSafeInteger(row.id) && typeof row.asset === "string" &&
-      /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(freckles|scarring)\/\2_0[1-3]\/default\.json$/.exec(row.asset)?.[2] === kind
+      /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(aging|freckles|scarring)\/\2_0[1-3]\/default\.json$/.exec(row.asset)?.[2] === kind
         ? [{ id: row.id, asset: row.asset }] : []);
     return { styleID: asNumberOrNull(detail?.styleID) ?? 0, styles };
   };
@@ -6329,7 +6329,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
     eyes: { styleID: asNumberOrNull(eyes?.styleID) ?? 0, colorID: asNumberOrNull(eyes?.colorID) ?? 0,
       styles: styles(eyes?.styles, portraitIrisAsset) },
     lipstick: makeup("lipstick"), blush: makeup("blush"), eyeliner: makeup("eyeliner"), eyeshadow: makeup("eyeshadow"),
-    freckles: skinDetail("freckles"), scarring: skinDetail("scarring") };
+    aging: skinDetail("aging"), freckles: skinDetail("freckles"), scarring: skinDetail("scarring") };
 }
 
 export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOptions = {}):
@@ -6400,7 +6400,7 @@ export async function savePortrait(draft: { backgroundID: number; fieldOfView: n
     skinTone: { id: number; gender: PortraitHead } | null; hairID: number | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;
     lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
-    eyeshadow?: PortraitMakeupSelection | null; frecklesID?: number | null; scarringID?: number | null;
+    eyeshadow?: PortraitMakeupSelection | null; agingID?: number | null; frecklesID?: number | null; scarringID?: number | null;
     apparelIDs?: Partial<Record<DockedApparelSlot, number>>; robeHood?: number | null; waistTuck?: number | null; bootTuck?: number | null;
     dockedLocationID: number; initialFrame?: PortraitFrame; resculpt?: boolean;
     faceSculpts?: readonly PortraitSculptEdit[]; bodySliders?: Partial<BodySculptSliders> | null;

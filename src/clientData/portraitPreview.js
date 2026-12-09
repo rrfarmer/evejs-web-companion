@@ -10,7 +10,7 @@ const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 const bodySliderShapes = { thin: [0, 0.75], fat: [1, 1], muscular: [2, 0.75] };
 const bodyRegions = new Set(["abs", "chest", "legs", "shoulders", "pelvis", "feet", "neck"]);
 const bodyRegionLimits = { abs_downshape: 0.3, abs_forwardshape: 0.6 };
-const faceLayerOrder = ["eyeshadow", "eyebrows", "scarring", "freckles", "blush", "eyeliner", "lipstick", "eyelashes", "implants"];
+const faceLayerOrder = ["eyeshadow", "eyebrows", "aging", "scarring", "freckles", "blush", "eyeliner", "lipstick", "eyelashes", "implants"];
 
 function previewSculptRows(appearance) {
   const fields = appearance?.type === "object" && appearance.args?.type === "dict" ? appearance.args.entries : null;

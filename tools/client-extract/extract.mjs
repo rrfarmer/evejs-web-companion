@@ -1277,14 +1277,15 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
     }));
     return;
   }
-  if (category === "scarring") {
-    const map = (suffix) => {
-      const file = `${folder}/comp_head_${suffix}_512.png`;
+  if (category === "scarring" || category === "aging") {
+    const map = (part, suffix) => {
+      const file = `${folder}/comp_${part}_${suffix}_512.png`;
       return { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
     };
+    const bodyTwist = category === "aging" && rf.has(`${folder}/comp_body_tn_512.png`) ? map("body", "tn") : null;
     fs.mkdirSync(dir, { recursive: true });
     writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
-      style, palette, twist: map("tn"), specular: map("s"),
+      style, palette, twist: map("head", "tn"), specular: map("head", "s"), ...(bodyTwist ? { bodyTwist } : {}),
     }));
     return;
   }
@@ -1639,7 +1640,7 @@ function parseArgs(argv) {
       out.portraitMakeup = argv[++i];
       if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
         !/^implants\/(?:drskull|plugs_0[12])\/default$/.test(out.portraitMakeup ?? "") &&
-        !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
+        !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");
       }
     }

@@ -19040,7 +19040,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
   const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, hairID = null, hairColor = null,
     hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null,
-    frecklesID = null, scarringID = null,
+    agingID = null, frecklesID = null, scarringID = null,
     shirtID = null, apparelIDs = null, robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19094,7 +19094,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
   }
-  const skinDetailEdits = Object.entries({ freckles: frecklesID, scarring: scarringID }).filter(([, id]) => id !== null);
+  const skinDetailEdits = Object.entries({ aging: agingID, freckles: frecklesID, scarring: scarringID }).filter(([, id]) => id !== null);
   for (const [kind, id] of skinDetailEdits) {
     if (!Number.isSafeInteger(id) || id < 0) {
       return res.status(400).json({ ok: false, error: `INVALID_${kind.toUpperCase()}`, message: `Choose an available ${kind} style.` });
