@@ -19318,7 +19318,7 @@ app.get(/^\/client-res\/portrait-background\/(\d+)$/, async (req, res, next) => 
   } catch (error) { next(error); }
 });
 
-app.get(/^\/client-res\/(ui\/texture\/[A-Za-z0-9_./-]+\.(?:png|jpg|dds)|ui\/inflight\/tactical\/[a-z0-9_]+\.dds|ui\/hud\/[a-z0-9_]+\.png|dx9\/model\/[a-z0-9_./-]+\/icons\/[a-z0-9_-]+_isis\.png|dx9\/model\/worldobject\/planet\/resource_colorramp\.dds)$/, (req, res) => {
+app.get(/^\/client-res\/(ui\/texture\/[A-Za-z0-9_./-]+\.(?:png|jpg|dds)|ui\/netres\/mission_content\/[a-z0-9_]+\.(?:png|jpg)|ui\/inflight\/tactical\/[a-z0-9_]+\.dds|ui\/hud\/[a-z0-9_]+\.png|dx9\/model\/[a-z0-9_./-]+\/icons\/[a-z0-9_-]+_isis\.png|dx9\/model\/worldobject\/planet\/resource_colorramp\.dds)$/, (req, res) => {
   if (/\.dds$/i.test(req.params[0])) {
     const png = clientTextures.pngFor?.(`res:/${req.params[0]}`);
     if (!png) { res.status(404).end(); return; }

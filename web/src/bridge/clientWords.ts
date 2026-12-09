@@ -312,7 +312,7 @@ function applyModifiers(text: string, modifiers: readonly string[]): string {
 
 const withArticle = (name: string): string => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 
-function renderToken(token: TemplateToken, args: TemplateArguments, context: FormatContext): string {
+function renderToken(token: TemplateToken, args: TemplateArguments, context: TypedContext): string {
   const given = args[token.name] ?? (token.name === "player" ? context.playerID ?? undefined : undefined);
   if (given === undefined || given === null) {
     // The client logs a missing argument and shows nothing for it.
@@ -355,6 +355,12 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: For
       if (token.type === "npcorganization" && !token.property) { text = id === null ? "" : String(id); break; }
       const kind = id === null ? null : nameKindOf(token, id);
       const name = id === null || kind === null ? "" : context.nameOf(kind, id);
+      if (id !== null && token.type === "item" && token.property === "quantityName") {
+        const quantity = numberOf(args[token.settings.quantity ?? ""]) ?? numberOf(token.settings.quantity) ?? 1;
+        text = (id === 29 ? context.writeIsk?.(quantity, 2) : null)
+          ?? convertTyped(UE_TYPEIDANDQUANTITY, id, quantity, context);
+        break;
+      }
       // characterPropertyHandler._GetNameWithPossessiveEN_US: the name and "'s" (Overview's DefaultOverviewName)
       text = token.property === "nameWithArticle" && name !== "" ? withArticle(name) : token.property === "nameWithPossessive" && name !== "" ? `${name}'s` : name;
       break;
@@ -395,7 +401,7 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: For
 }
 
 /** A template with its tags filled from `args`. Tags the client would not accept are left as written. */
-export function formatTemplate(template: string, args: TemplateArguments, context: FormatContext): string {
+export function formatTemplate(template: string, args: TemplateArguments, context: TypedContext): string {
   return parseTemplate(template)
     .map((part) => (typeof part === "string" ? part : renderToken(part, args, context)))
     .join("");

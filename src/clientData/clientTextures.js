@@ -19,6 +19,7 @@ const { readResourceIndex } = require("./clientWords");
 const { dds32Png } = require("./dds32Png");
 
 const TEXTURE_PATH = /^res:\/ui\/texture\/[a-z0-9_./-]+\.(?:png|jpg)$/;
+const MISSION_ART_PATH = /^res:\/ui\/netres\/mission_content\/[a-z0-9_]+\.(?:png|jpg)$/;
 const PORTRAIT_BACKDROP = /^res:\/ui\/texture\/charactercreation\/(?:background|backdrops)\/[a-z0-9_-]+\.dds$/;
 // The new HUD's own art (hud/common/hudConst: res:/UI/HUD/background.png, medallion_bg.png, capacitor_00.png, ...).
 const HUD_PATH = /^res:\/ui\/hud\/[a-z0-9_]+\.png$/;
@@ -52,7 +53,7 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
     const asked = String(resPath || "").toLowerCase();
     const skinTone = /^res:\/graphics\/character\/(female|male)\/paperdoll\/skintone\/basic\/[a-z]+_(dark|middark|default|midlight|light)\.color$/.test(asked);
     const hairColor = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/colors\/\d{2}_(a|bc)\.color$/.test(asked);
-    if (!(TEXTURE_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || hairColor || isPortraitApparelType(asked) || isPortraitTuckMetadata(asked) || HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) || UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) || asked.includes("..")) return null;
+    if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || hairColor || isPortraitApparelType(asked) || isPortraitTuckMetadata(asked) || HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) || UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) || asked.includes("..")) return null;
     if (index === null) index = readResourceIndex(readFile(path.join(clientRoot, "tq", "resfileindex.txt"), "utf8"));
     const relative = index.get(asked);
     return relative ? path.join(clientRoot, "ResFiles", relative) : null;
