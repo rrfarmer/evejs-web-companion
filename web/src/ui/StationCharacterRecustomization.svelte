@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { dockedApparelSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
     type BodySculptSliders, type DockedApparelSlot, type PortraitApparel, type PortraitHairTints, type PortraitMakeup,
-    type PortraitSculptEdit } from "../app/api.ts";
+    type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -38,10 +38,10 @@
   let beardID = $state(0);
   let eyeStyleID = $state(0);
   let eyeColorID = $state(0);
-  let lipStyleID = $state(0);
-  let lipColorID = $state(0);
-  let lipWeight = $state(0);
-  let lipGloss = $state(0);
+  const makeupKinds = ["blush", "lipstick"] as const;
+  type MakeupKind = typeof makeupKinds[number];
+  const noMakeup = () => ({ styleID: 0, colorID: 0, weight: 0, gloss: 0 });
+  const makeupDraft = $state({ blush: noMakeup(), lipstick: noMakeup() });
   let faceRegionID = $state(0);
   let faceEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
   let bodyRegionEdits = $state.raw<Record<string, PortraitSculptEdit>>({});
@@ -213,31 +213,35 @@
   const eyePalette = $derived(eyeStyle?.palettes.find(palette => palette.id === eyeColorID));
   const iris = $derived(eyePalette?.asset ?? options?.iris ?? undefined);
   const eyesChanged = $derived(Boolean(eyePalette && (eyeStyleID !== options?.eyes?.styleID || eyeColorID !== options?.eyes?.colorID)));
-  const lipStyle = $derived(options?.lipstick?.styles.find(style => style.id === lipStyleID));
-  const lipPalette = $derived(lipStyle?.palettes.find(palette => palette.id === lipColorID));
-  const lipLayer = $derived<PortraitMakeup | null>(lipStyleID === 0 || lipWeight === 0 ? null
-    : lipPalette ? { asset: lipPalette.asset, weight: lipWeight, gloss: lipGloss } : options?.lipstickLayer ?? null);
-  const makeup = $derived(lipLayer ? [...(facialHair ?? []), lipLayer] : facialHair);
-  const lipstickChanged = $derived(Boolean(options?.lipstick && (lipStyleID === 0 || lipPalette) &&
-    (lipStyleID !== options.lipstick.styleID || lipColorID !== options.lipstick.colorID ||
-      lipWeight !== options.lipstick.weight || lipGloss !== options.lipstick.gloss)));
-  function chooseLipStyle(styleID: number): void {
-    const wasRemoved = lipStyleID === 0;
-    lipStyleID = styleID;
-    if (styleID === 0) {
-      lipColorID = lipWeight = lipGloss = 0;
-    } else {
-      const palettes = options?.lipstick?.styles.find(style => style.id === styleID)?.palettes;
-      if (!palettes?.some(palette => palette.id === lipColorID)) lipColorID = palettes?.[0]?.id ?? 0;
-      if (wasRemoved) lipWeight = lipGloss = 0.5;
-    }
+  const makeupControls = $derived(makeupKinds.map(kind => {
+    const { styleID, colorID, weight, gloss } = makeupDraft[kind];
+    const saved = options?.[kind];
+    const style = saved?.styles.find(choice => choice.id === styleID);
+    const palette = style?.palettes.find(choice => choice.id === colorID);
+    const hasGloss = kind === "lipstick";
+    const layer: PortraitMakeup | null = styleID === 0 || weight === 0 ? null : palette
+      ? { asset: palette.asset, weight, gloss: hasGloss ? gloss : null } : options?.[`${kind}Layer`] ?? null;
+    const changed = Boolean(saved && (styleID === 0 || palette) &&
+      (styleID !== saved.styleID || colorID !== saved.colorID || weight !== saved.weight || gloss !== saved.gloss));
+    return { kind, saved, style, palette, layer, hasGloss, changed,
+      title: hasGloss ? (pilotHead === "female" ? "Lipstick" : "Lip Tone") : (pilotHead === "female" ? "Blush" : "Cheek Color"),
+      label: hasGloss ? "Lip" : "Cheek" };
+  }));
+  const makeup = $derived([...(facialHair ?? []), ...makeupControls.flatMap(({ layer }) => layer ? [layer] : [])]);
+  function chooseMakeupStyle(kind: MakeupKind, styleID: number): void {
+    const current = makeupDraft[kind];
+    const palettes = options?.[kind]?.styles.find(style => style.id === styleID)?.palettes;
+    makeupDraft[kind] = styleID === 0 ? noMakeup() : {
+      styleID, colorID: palettes?.some(color => color.id === current.colorID) ? current.colorID : palettes?.[0]?.id ?? 0,
+      weight: current.styleID ? current.weight : 0.5, gloss: current.styleID ? current.gloss : kind === "lipstick" ? 0.5 : 0,
+    };
     saveStatus = "";
   }
   function receiveOutfitMorphs(names: ReadonlySet<string>): void {
     outfitCatalog = { key: outfitCatalogKey, names };
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || hairChanged ||
-    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged || lipstickChanged ||
+    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged || makeupControls.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
@@ -279,10 +283,10 @@
       beardID = data.beardID;
       eyeStyleID = data.eyes?.styleID ?? 0;
       eyeColorID = data.eyes?.colorID ?? 0;
-      lipStyleID = data.lipstick?.styleID ?? 0;
-      lipColorID = data.lipstick?.colorID ?? 0;
-      lipWeight = data.lipstick?.weight ?? 0;
-      lipGloss = data.lipstick?.gloss ?? 0;
+      for (const kind of makeupKinds) {
+        const { styleID, colorID, weight, gloss } = data[kind] ?? noMakeup();
+        makeupDraft[kind] = { styleID, colorID, weight, gloss };
+      }
       for (const slot of dockedApparelSlots) selection[slot] = data.clothing?.slots[slot].id ?? 0;
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
@@ -308,14 +312,17 @@
     const framing = initialFrame ? { ...initialFrame, fieldOfView } :
       options.framing && zoomChanged ? { ...options.framing, fieldOfView } : options.framing;
     const eyes = eyesChanged ? { styleID: eyeStyleID, colorID: eyeColorID } : null;
-    const lipstick = lipstickChanged ? { styleID: lipStyleID, colorID: lipColorID, weight: lipWeight, gloss: lipGloss } : null;
+    const makeupEdits: Partial<Record<MakeupKind, PortraitMakeupSelection>> = {};
+    for (const { kind, changed } of makeupControls) {
+      if (changed) makeupEdits[kind] = { ...makeupDraft[kind] };
+    }
     saving = true;
     saveStatus = "";
     try {
       await flow.saveDockedPortrait({ backgroundID, fieldOfView: initialFrame || zoomChanged ? fieldOfView : null,
         skinToneID: skinChanged ? skinToneID : null, hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
-        hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes, lipstick, apparelIDs,
+        hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes, ...makeupEdits, apparelIDs,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -336,9 +343,11 @@
       }
       options = { ...options, state: 0, backgroundID, framing, skinToneID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
-        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
-        lipstick: lipstick && options.lipstick ? { ...options.lipstick, ...lipstick } : options.lipstick,
-        lipstickLayer: lipstick ? lipLayer : options.lipstickLayer };
+        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null };
+      for (const { kind, layer } of makeupControls) {
+        const edit = makeupEdits[kind], saved = options[kind];
+        if (edit && saved) options = { ...options, [kind]: { ...saved, ...edit }, [`${kind}Layer`]: layer };
+      }
       faceEdits = {};
       bodyEdits = {};
       bodyRegionEdits = {};
@@ -532,35 +541,39 @@
             </label>
           {/if}
         {/if}
-        {#if pilotHead && options.lipstick?.styles.length}
-          <label class="appearance-choice">{pilotHead === "female" ? "Lipstick" : "Lip Tone"}
-            <select value={lipStyleID} disabled={busy} onchange={event => chooseLipStyle(Number(event.currentTarget.value))}>
-              <option value={0}>None</option>
-              {#if lipStyleID && !lipStyle}<option value={lipStyleID} disabled>Saved lip makeup</option>{/if}
-              {#each options.lipstick.styles as style (style.id)}
-                <option value={style.id}>{style.name}</option>
-              {/each}
-            </select>
-          </label>
-          {#if lipStyle}
-            <label class="appearance-choice">Lip color
-              <select bind:value={lipColorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
-                {#if !lipPalette}<option value={lipColorID} disabled>Saved color</option>{/if}
-                {#each lipStyle.palettes as palette (palette.id)}
-                  <option value={palette.id}>{palette.name}</option>
+        {#each makeupControls as { kind, saved, style, palette, title, label, hasGloss } (kind)}
+          {#if pilotHead && saved?.styles.length}
+            <label class="appearance-choice">{title}
+              <select value={makeupDraft[kind].styleID} disabled={busy} onchange={event => chooseMakeupStyle(kind, Number(event.currentTarget.value))}>
+                <option value={0}>None</option>
+                {#if makeupDraft[kind].styleID && !style}<option value={makeupDraft[kind].styleID} disabled>Saved makeup</option>{/if}
+                {#each saved.styles as choice (choice.id)}
+                  <option value={choice.id}>{choice.name}</option>
                 {/each}
               </select>
             </label>
-            <label class="appearance-choice">Lip intensity
-              <input type="range" min="0" max="1" step="0.01" bind:value={lipWeight} disabled={busy || !lipPalette}
-                oninput={() => { saveStatus = ""; }} />
-            </label>
-            <label class="appearance-choice">Lip gloss
-              <input type="range" min="0" max="1" step="0.01" bind:value={lipGloss} disabled={busy || !lipPalette}
-                oninput={() => { saveStatus = ""; }} />
-            </label>
+            {#if style}
+              <label class="appearance-choice">{label} color
+                <select bind:value={makeupDraft[kind].colorID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+                  {#if !palette}<option value={makeupDraft[kind].colorID} disabled>Saved color</option>{/if}
+                  {#each style.palettes as choice (choice.id)}
+                    <option value={choice.id}>{choice.name}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="appearance-choice">{label} intensity
+                <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].weight} disabled={busy || !palette}
+                  oninput={() => { saveStatus = ""; }} />
+              </label>
+              {#if hasGloss}
+                <label class="appearance-choice">{label} gloss
+                  <input type="range" min="0" max="1" step="0.01" bind:value={makeupDraft[kind].gloss} disabled={busy || !palette}
+                    oninput={() => { saveStatus = ""; }} />
+                </label>
+              {/if}
+            {/if}
           {/if}
-        {/if}
+        {/each}
         {#if pilotHead && options.hairstyles.length}
           <label class="appearance-choice">Hairstyle
             <select bind:value={hairID} disabled={busy} onchange={() => { saveStatus = ""; }}>

@@ -1302,6 +1302,9 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   const readPalette = name => {
     const paths = linkedHair && name !== "default" ? [`${paperdoll}/hair/colors/${name}.color`]
       : [`${root}/${style}/${name}.color`, `${root}/colors/${name}.color`];
+    if (category === "blush") {
+      paths.push(...["blush_01", "blush_02", "blush_03"].map(other => `${root}/${other}/${name}.color`));
+    }
     const file = paths.find(path => rf.has(path));
     const authored = file ? parseYaml(rf.read(file).toString("utf8"), paperDollYaml)?.colors : null;
     const rows = Array.isArray(authored) ? authored.slice(0, 3) : [];

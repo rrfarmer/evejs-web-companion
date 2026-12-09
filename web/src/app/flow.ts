@@ -2305,8 +2305,10 @@ export interface DockedPortraitOptions {
   readonly hairColors: { primary: readonly api.PortraitHairPalette[]; secondary: readonly api.PortraitHairPalette[] };
   readonly eyes: api.PortraitEyes | null;
   readonly iris: string | null;
-  readonly lipstick: api.PortraitLipstick | null;
+  readonly lipstick: api.PortraitMakeupOptions | null;
   readonly lipstickLayer: api.PortraitMakeup | null;
+  readonly blush: api.PortraitMakeupOptions | null;
+  readonly blushLayer: api.PortraitMakeup | null;
   readonly clothing: api.DockedApparel | null;
 }
 
@@ -2323,7 +2325,8 @@ interface DockedPortraitDraft {
   readonly hairDarkness?: number | null;
   readonly beardID?: number | null;
   readonly eyes?: api.PortraitEyeSelection | null;
-  readonly lipstick?: api.PortraitLipstickSelection | null;
+  readonly lipstick?: api.PortraitMakeupSelection | null;
+  readonly blush?: api.PortraitMakeupSelection | null;
   readonly apparelIDs?: Partial<Record<api.DockedApparelSlot, number>>;
   readonly robeHood?: number | null;
   readonly initialFrame?: api.PortraitFrame;
@@ -11099,6 +11102,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       iris: savedAppearance?.iris ?? null,
       lipstick: hair?.lipstick ?? null,
       lipstickLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/lipstick/")) ?? null,
+      blush: hair?.blush ?? null,
+      blushLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/blush/")) ?? null,
       clothing,
       framing: position && target && fieldOfView !== null && fieldOfView >= 0.2 && fieldOfView <= 1.5 ?
         { position, target, fieldOfView } : null,
