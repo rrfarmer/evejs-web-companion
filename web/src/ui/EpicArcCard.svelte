@@ -14,7 +14,7 @@
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, arc, featureTag, onOpen }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onOpen: () => void } = $props();
+  let { store, flow, arc, featureTag, onOpen }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -42,7 +42,7 @@
   const security = $derived(systemID === null ? null : $names.systemSecurity?.[systemID] ?? null);
 </script>
 
-<div class="ea-card" role="button" tabindex="-1" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"} onclick={onOpen} onkeydown={() => {}}>
+<div class="ea-card" role="button" tabindex="-1" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)} onkeydown={() => {}}>
   {#if look}<img class="ea-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
   <div class="ea-gradient"></div>
   {#if look}<img class="ea-logo" alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}

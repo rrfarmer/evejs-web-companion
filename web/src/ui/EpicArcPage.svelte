@@ -14,7 +14,7 @@
   import { openAgencyGroup } from "./agencyRequests.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
-  let { store, flow, arc, featureTag, onBack, onViewMission, onTalk }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onBack: () => void; onViewMission: (agentID: number) => void; onTalk: (agentID: number) => Promise<void> } = $props();
+  let { store, flow, arc, featureTag, onBack, onViewMission, onTalk }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onBack?: () => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -31,7 +31,7 @@
 
 <div class="ep">
   <div class="ep-top">
-    <button class="ep-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>
+    {#if onBack}<button class="ep-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>{/if}
     <button class="ep-ghost ep-agency" title={agencyLabel} aria-label={agencyLabel} onclick={() => openAgencyGroup(EPIC_ARCS_GROUP)}>
       <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
     </button>
@@ -46,7 +46,7 @@
   <div class="ep-cta">
     <!-- EpicArcJob.get_cta_buttons: while active the active mission first, then the conversation. -->
     {#if arc.state === ARC_STARTED && arc.activeAgentID}
-      <button onclick={() => onViewMission(arc.activeAgentID!)}>
+      <button onclick={event => onViewMission(arc.activeAgentID!, event.shiftKey)}>
         <img alt="" src={clientTexture("res:/UI/Texture/eveicon/category_icons/agent_mission_16px.png")} />
         {word("UI/Opportunities/ViewActiveEpicArcMission")}
       </button>

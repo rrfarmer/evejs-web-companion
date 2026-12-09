@@ -41,7 +41,9 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import type { ActionMessage, EpicArcsRead, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import type { EpicArcView } from "../bridge/epicArcs.ts";
+  import EpicArcPage from "./EpicArcPage.svelte";
   import MissionJobPage from "./MissionJobPage.svelte";
   import { iskWords } from "../bridge/questions.ts";
   import type { Colony, DamageEvent } from "../store/types.ts";
@@ -134,7 +136,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -298,7 +300,8 @@
     const { w: dw, h: dh } = flightDesktopSize();
     try { localStorage.setItem(placeKey(win.id), JSON.stringify({ x: win.x, y: win.y, w: win.w, h: win.h, dw, dh })); } catch { /* this visit only */ }
   }
-  type JournalPopupWindow = WindowRect & { id: string; agentID: number; z: number; minimized: boolean; serial: number };
+  type JobDetailsWindow = WindowRect & { id: string; z: number; minimized: boolean };
+  type JournalPopupWindow = JobDetailsWindow & { agentID: number; serial: number };
   let journalPopups = $state<JournalPopupWindow[]>([]);
   let journalConversations = $state<JournalPopupWindow[]>([]);
   type MissionDetailsPopup = JournalPopupWindow & {
@@ -309,6 +312,8 @@
     stop: () => void;
   };
   let missionDetailsPopups = $state<MissionDetailsPopup[]>([]);
+  type EpicArcPopup = JobDetailsWindow & { arc: EpicArcView; featureTag: EpicArcsRead["featureTag"] };
+  let epicArcPopups = $state<EpicArcPopup[]>([]);
   const missionFeatureTitle = "UI/PeopleAndPlaces/AgentMissions";
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
   // contracts.ShowContract (contracts.py 319 to 323): ContractDetailsWindow, a window of its own (windowID
@@ -387,10 +392,11 @@
     journalPopups = [];
     journalConversations = [];
     for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
+    for (const popup of epicArcPopups) closeEpicArcPopup(popup);
     fittedRestrictions = null;
     mapBrowserRequest = null;
   });
-  function focusJournal(w: JournalPopupWindow): void {
+  function focusJournal(w: JobDetailsWindow): void {
     w.z = topZ() + 1;
     activeWinKey = w.id;
   }
@@ -398,7 +404,7 @@
     journalPopups = journalPopups.filter(item => item.id !== w.id);
     if (activeWinKey === w.id) activeWinKey = null;
   }
-  function toggleJournalMinimize(w: JournalPopupWindow): void {
+  function toggleJournalMinimize(w: JobDetailsWindow): void {
     w.minimized = !w.minimized;
     if (!w.minimized) focusJournal(w);
     else if (activeWinKey === w.id) activeWinKey = null;
@@ -470,7 +476,7 @@
     popup.details.close();
   }
 
-  setContext("openSeparateMissionDetails", async (flow: AppFlow, agentID: number, fleetOwnerID?: number) => {
+  async function openSeparateMissionDetails(flow: AppFlow, agentID: number, fleetOwnerID?: number): Promise<void> {
     if (session?.flow !== flow) return;
     const find = () => missionDetailsPopups.find(window => window.agentID === agentID && window.fleetOwnerID === fleetOwnerID);
     if (fleetOwnerID === undefined) {
@@ -510,7 +516,63 @@
     missionDetailsPopups = [...missionDetailsPopups, popup];
     activeWinKey = id;
     flow.requestWords([missionFeatureTitle, ...(page.missionTitleID ? [`#${page.missionTitleID}`] : [])]);
+  }
+  setContext("openSeparateMissionDetails", openSeparateMissionDetails);
+
+  function closeEpicArcPopup(popup: EpicArcPopup): void {
+    epicArcPopups = epicArcPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  setContext("openSeparateEpicArc", async (flow: AppFlow, arcID: number) => {
+    if (session?.flow !== flow) return;
+    const id = `epicArcDetails:${arcID}`;
+    const find = () => epicArcPopups.find(window => window.id === id);
+    const focus = (window: EpicArcPopup) => { window.minimized = false; focusJournal(window); };
+    const existing = find();
+    if (existing) { focus(existing); return; }
+
+    const result = await flow.epicArcs().catch(() => null);
+    const arc = result?.arcs.find(candidate => candidate.epicArcID === arcID);
+    if (!result || !arc || session?.flow !== flow) return;
+    const opened = find();
+    if (opened) { focus(opened); return; }
+    const desktop = flightDesktopSize();
+    const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
+    const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
+    epicArcPopups = [...epicArcPopups, { ...size, id, arc, featureTag: result.featureTag,
+      w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
+      z: topZ() + 1, minimized: false }];
+    activeWinKey = id;
   });
+
+  $effect(() => {
+    const flow = session?.flow;
+    if (!flow) return;
+    let request = 0;
+    let seen = flow.epicArcsChanged.get();
+    const stop = flow.epicArcsChanged.subscribe(next => {
+      if (seen === next) return;
+      seen = next;
+      if (!epicArcPopups.length) return;
+      const revision = ++request;
+      void flow.epicArcs().then(result => {
+        if (!result || request !== revision || session?.flow !== flow) return;
+        for (const popup of epicArcPopups) {
+          const arc = result.arcs.find(candidate => candidate.epicArcID === popup.arc.epicArcID);
+          if (arc) { popup.arc = arc; popup.featureTag = result.featureTag; }
+        }
+      }).catch(() => {});
+    });
+    return () => { request++; stop(); };
+  });
+
+  function epicArcCaption(popup: EpicArcPopup): string {
+    const templates = $journalWords?.templates;
+    const title = plainText(templates?.[`#${popup.arc.nameID}`] ?? "");
+    const feature = plainText(templates?.[`#${popup.featureTag?.title}`] ?? "") || "Epic Arcs";
+    return title ? `${title} - ${feature}` : feature;
+  }
 
   function missionDetailsCaption(popup: MissionDetailsPopup): string {
     const templates = $journalWords?.templates;
@@ -3446,6 +3508,12 @@
         else toggleJournalMinimize(details);
         return true;
       }
+      const epicArc = epicArcPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (epicArc) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeEpicArcPopup(epicArc); }
+        else toggleJournalMinimize(epicArc);
+        return true;
+      }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
       if (bay) {
         if (close) { void playUiEvent("ui_object_close_play"); bayWindows = bayWindows.filter((b) => b !== bay); } else { bay.win.minimized = true; activeWinKey = null; }
@@ -3462,12 +3530,13 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 || missionDetailsPopups.length > 0;
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 || missionDetailsPopups.length > 0 || epicArcPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
       journalConversations = [];
       for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
+      for (const popup of epicArcPopups) closeEpicArcPopup(popup);
       closeFittedRestrictions();
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
@@ -5925,6 +5994,17 @@
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
         <MissionJobPage store={session.store} flow={session.flow} details={popup.details}
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} />
+      </DesktopWindow>
+    {/each}
+    {#each epicArcPopups as popup (popup.id)}
+      <DesktopWindow win={popup} title={epicArcCaption(popup)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeEpicArcPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        <EpicArcPage store={session.store} flow={session.flow} arc={popup.arc} featureTag={popup.featureTag}
+          onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
+          onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
       </DesktopWindow>
     {/each}
     {#each journalConversations as popup (popup.id)}

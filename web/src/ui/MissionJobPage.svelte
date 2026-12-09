@@ -122,6 +122,11 @@
     { characterID: fleetOwnerID }, { nameOf: () => resolvedName($names.resolved, "character", fleetOwnerID, "") },
   )));
   const openSeparate = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openSeparateMissionDetails");
+  const openSeparateArc = getContext<((flow: AppFlow, arcID: number) => void) | undefined>("openSeparateEpicArc");
+  function viewEpicArc(arcID: number, shift: boolean): void {
+    if (shift && openSeparateArc) openSeparateArc(flow, arcID);
+    else openEpicArcJob(arcID);
+  }
   const headerSystemWords = {
     here: ["UI/Generic/CurrentSystem", "Current System"],
     unreachable: ["UI/Generic/NoGateToGateRouteShort", "No Route"],
@@ -388,7 +393,7 @@
       entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
         icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" });
       const arcID = parentArcID;
-      if (arcID !== null) entries.push(menuEntry(epicArcLabel, () => openEpicArcJob(arcID)));
+      if (arcID !== null) entries.push(menuEntry(epicArcLabel, click => viewEpicArc(arcID, click?.shiftKey === true)));
       entries.push(null);
     }
     entries.push(menuEntry(missionMenuLabels.view, click => {
@@ -798,7 +803,7 @@
         {/if}
         {#if parentArcID !== null}
           {@const arcID = parentArcID}
-          <button type="button" class="mission-page-epic-arc" onclick={() => openEpicArcJob(arcID)}>{menuWord(epicArcLabel)}</button>
+          <button type="button" class="mission-page-epic-arc" onclick={event => viewEpicArc(arcID, event.shiftKey)}>{menuWord(epicArcLabel)}</button>
         {/if}
         {#if !details}<button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>{/if}
       </p>
