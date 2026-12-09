@@ -1063,11 +1063,11 @@ function portraitPngRect(buffer) {
   return [...offset, ...scale].map(value => value / 1_000_000);
 }
 
-function extractPortraitAugmentation(rf, gender, key, outRoot) {
+function extractPortraitAugmentation(rf, gender, category, key, outRoot) {
   const [style, typeName] = key.split("/");
-  const root = `res:/graphics/character/${gender}/paperdoll/makeup/augmentations/${style}`;
+  const root = `res:/graphics/character/${gender}/paperdoll/makeup/${category}/${style}`;
   const type = readPaperDollYaml(rf, `${root}/types/${typeName}.type`);
-  if (!Array.isArray(type) || type[0]?.toLowerCase() !== `makeup/augmentations/${style}` ||
+  if (!Array.isArray(type) || typeof type[0] !== "string" || type[0].toLowerCase() !== `makeup/${category}/${style}` ||
       typeof type[1] !== "string" || !/^[a-z0-9_]*$/i.test(type[1])) {
     throw new Error("Unknown portrait augmentation variant");
   }
@@ -1076,20 +1076,26 @@ function extractPortraitAugmentation(rf, gender, key, outRoot) {
   const parts = {};
   for (const part of ["head", "body"]) {
     const maps = {};
-    for (const [role, suffix] of [["diffuse", "d"], ["normal", "n"], ["twist", "tn"], ["specular", "s"]]) {
-      const file = layers.map(folder => `${folder}/comp_${part}_${suffix}.png`).find(file => rf.has(file));
+    const color = category === "bodyaugmentations" ? [`colorize_${part}_l`, `comp_${part}_l`] : [`comp_${part}_d`];
+    for (const [role, names] of [["diffuse", color], ["normal", [`comp_${part}_n`]],
+      ["twist", [`comp_${part}_tn`]], ["specular", [`comp_${part}_s`]]]) {
+      const file = layers.flatMap(folder => names.map(name => `${folder}/${name}.png`)).find(file => rf.has(file));
       if (file) maps[role] = { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
     }
     if (maps.diffuse) parts[part] = maps;
   }
-  const dir = path.join(outRoot, "portrait-head", gender, "makeup", "augmentations", style);
+  const metadata = layers.map(folder => `${folder}/metadata.yaml`).find(file => rf.has(file));
+  const occludes = metadata ? readPaperDollYaml(rf, metadata)?.occludesModifiers : null;
+  const dir = path.join(outRoot, "portrait-head", gender, "makeup", category, style);
   fs.mkdirSync(dir, { recursive: true });
-  writeExtracted(path.join(dir, typeName + ".json"), JSON.stringify({ style, variant, ...parts }));
+  writeExtracted(path.join(dir, typeName + ".json"), JSON.stringify({ style, variant, ...parts,
+    ...(Array.isArray(occludes) && occludes.length ? { occludesModifiers: occludes } : {}),
+  }));
 }
 
 function extractPortraitMakeup(rf, gender, category, key, outRoot) {
-  if (category === "augmentations") {
-    extractPortraitAugmentation(rf, gender, key, outRoot);
+  if (category === "augmentations" || category === "bodyaugmentations") {
+    extractPortraitAugmentation(rf, gender, category, key, outRoot);
     return;
   }
   const [style, palette] = key.split("/");
@@ -1475,7 +1481,7 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (!/^augmentations\/face_(?:01|paint_[fm]01)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
+      if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
         !/^implants\/(?:drskull|plugs_0[12])\/default$/.test(out.portraitMakeup ?? "") &&
         !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");

@@ -5,7 +5,8 @@
   import type { PortraitFraming } from "../app/flow.ts";
   import type { PortraitApparel, PortraitFrame, PortraitHairTints, PortraitMakeup, PortraitMorph, PortraitSkinTone } from "../app/api.ts";
   import { compositePortraitColorLayer, type PortraitColorLayer } from "../three/portraitMakeup.ts";
-  import { augmentationFinishKey, bindPortraitAugmentationFinish, type PortraitAugmentationFinish } from "../three/portraitAugmentation.ts";
+  import { augmentationFinishKey, bindPortraitAugmentationFinish, type PortraitAugmentationFinish,
+    type PortraitAugmentationName } from "../three/portraitAugmentation.ts";
   import { bindPortraitScar, type PortraitScar } from "../three/portraitScar.ts";
   import { bindPortraitBodyPlugFinish, bindPortraitDrSkullFinish, compositePortraitImplant, compositePortraitScalpFinish,
     type PortraitBodyPlugFinish, type PortraitCroppedTexture, type PortraitDrSkullFinish, type PortraitImplantMaps,
@@ -63,6 +64,8 @@
   type DrSkullAsset = ColorLayerAsset & { normal: CroppedMapAsset; specular: CroppedMapAsset; specularColor: number[] };
   type PortraitTextureResource = { texture: THREE.Texture; bitmap?: ImageBitmap };
   type AugmentationPartAsset = { diffuse: CroppedMapAsset; normal?: CroppedMapAsset; twist?: CroppedMapAsset; specular?: CroppedMapAsset };
+  type LoadedAugmentation = { name: PortraitAugmentationName; color: PortraitColorLayer; finish: PortraitAugmentationFinish;
+    occludesModifiers: readonly string[] };
   type ColorizedScalpAsset = ColorLayerAsset & { finish?: FinishAsset };
   type ImplantAsset = { implant: true; diffuse: CroppedMapAsset; normal: CroppedMapAsset; specular: CroppedMapAsset };
   let meshHairDisplay = $state<LoadState>("loading");
@@ -87,6 +90,7 @@
   const freckles = $derived(makeup?.find(layer => layer.asset.includes("/makeup/freckles/")));
   const bodyPlugs = $derived(makeup?.find(layer => layer.asset.includes("/makeup/implants/plugs_")));
   const augmentation = $derived(makeup?.find(layer => layer.asset.includes("/makeup/augmentations/")));
+  const bodyAugmentation = $derived(makeup?.find(layer => layer.asset.includes("/makeup/bodyaugmentations/")));
   let facialHairTints = $state.raw<{ color: THREE.Color; baseline: THREE.Color }[]>([]);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 30);
@@ -212,14 +216,13 @@
   }
 
   async function readAugmentation(selection: PortraitMakeup | undefined, part: "head" | "body",
-    maps: PortraitTextureResource[], retired: () => boolean): Promise<{
-      color: PortraitColorLayer; finish: PortraitAugmentationFinish;
-    } | null> {
+    maps: PortraitTextureResource[], retired: () => boolean): Promise<LoadedAugmentation | null> {
     if (!selection || retired()) return null;
     try {
       const response = await fetch(selection.asset);
       if (!response.ok) return null;
-      const asset = (await response.json() as Partial<Record<"head" | "body", AugmentationPartAsset>>)[part];
+      const manifest: Partial<Record<"head" | "body", AugmentationPartAsset>> & { occludesModifiers?: string[] } = await response.json();
+      const asset = manifest[part];
       if (!asset || retired()) return null;
       const load = (file: CroppedMapAsset | undefined) => file
         ? loadCroppedTexture(file, maps, retired).catch(() => null) : null;
@@ -228,8 +231,11 @@
       ]);
       if (retired()) return null;
       const weight = selection.weight;
-      return { color: { diffuse: detail.texture, diffuseRect: detail.rect, zones: null, colors: [], weight, gloss: null },
-        finish: { normal, twist, specular, weight } };
+      return {
+        name: selection.asset.includes("/makeup/bodyaugmentations/") ? "portraitBodyAugmentation" : "portraitAugmentation",
+        color: { diffuse: detail.texture, diffuseRect: detail.rect, zones: null, colors: [], weight, gloss: null },
+        finish: { normal, twist, specular, weight }, occludesModifiers: manifest.occludesModifiers ?? [],
+      };
     } catch {
       return null;
     }
@@ -380,6 +386,7 @@
     const frecklesSelection = freckles;
     const plugSelection = bodyPlugs;
     const augmentationSelection = augmentation;
+    const bodyAugmentationSelection = bodyAugmentation;
     const publishMorphs = onOutfitMorphs;
     if (!active || !source) return;
     let retired = false;
@@ -422,7 +429,23 @@
     let bodyFreckles: PortraitColorLayer | null = null;
     let plugColor: PortraitColorLayer | null = null;
     let plugFinish: PortraitBodyPlugFinish | null = null;
-    let bodyAugmentation: Awaited<ReturnType<typeof readAugmentation>> = null;
+    let bodyAugmentations: LoadedAugmentation[] = [];
+    const augmentationKey = (layers: LoadedAugmentation[]) =>
+      layers.map(layer => `${layer.name}:${augmentationFinishKey(layer.finish)}`).join(",");
+    const augmentationNormalMap = (layers: LoadedAugmentation[]) =>
+      layers.map(({ finish }) => finish.normal ?? finish.twist).find(Boolean)?.texture ?? null;
+    const augmentationNormals = (layers: LoadedAugmentation[], uv: "vUv" | "vNormalMapUv", coverage: string) =>
+      layers.filter(({ finish }) => finish.normal || finish.twist).map(({ name }) => {
+        const suffix = name[0]!.toUpperCase() + name.slice(1);
+        return `xy = apply${suffix}Normal(xy, ${uv}, ${name}Mask, ${coverage});`;
+      }).join("\n");
+    const bindBodyAugmentations = (shader: Parameters<THREE.MeshStandardMaterial["onBeforeCompile"]>[0],
+      layers: LoadedAugmentation[], uv: "vUv" | "vMapUv", coverage?: string) => {
+      for (const layer of layers) {
+        compositePortraitColorLayer(shader, layer.name, layer.color, false, coverage, uv);
+        bindPortraitAugmentationFinish(shader, layer.finish, uv, layer.name);
+      }
+    };
     const applyBodyNormal = (shader: Parameters<THREE.MeshStandardMaterial["onBeforeCompile"]>[0], baseXY: string, plugDelta = "") => {
       shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
         THREE.ShaderChunk.normal_fragment_maps.replace(
@@ -432,28 +455,23 @@
           vec3 mapN = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));`));
     };
     const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture) => {
-      if (!cutout && !bodyFreckles && !plugColor && !bodyAugmentation) return;
-      if (cutout || plugColor || bodyAugmentation) surface.defines = { ...surface.defines, USE_UV: "" };
-      const finish = bodyAugmentation?.finish;
-      const augmentationNormal = finish?.normal ?? finish?.twist;
+      if (!cutout && !bodyFreckles && !plugColor && !bodyAugmentations.length) return;
+      if (cutout || plugColor || bodyAugmentations.length) surface.defines = { ...surface.defines, USE_UV: "" };
       // Three.js supplies the tangent frame when a normal map is bound. Bare skin starts with a flat normal.
-      surface.normalMap = plugFinish?.twist.texture ?? augmentationNormal?.texture ?? null;
+      surface.normalMap = plugFinish?.twist.texture ?? augmentationNormalMap(bodyAugmentations);
       surface.onBeforeCompile = shader => {
         if (bodyFreckles && surface.map) compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles);
         if (plugColor) compositePortraitColorLayer(shader, "portraitBodyPlug", plugColor, false, undefined, "vUv");
         if (plugFinish) bindPortraitBodyPlugFinish(shader, plugFinish, "vUv");
-        if (bodyAugmentation) {
-          compositePortraitColorLayer(shader, "portraitAugmentation", bodyAugmentation.color, false, undefined, "vUv");
-          bindPortraitAugmentationFinish(shader, bodyAugmentation.finish, "vUv");
-        }
+        bindBodyAugmentations(shader, bodyAugmentations, "vUv");
         if (surface.normalMap) {
           applyBodyNormal(shader, "vec2 xy = vec2(0.0);", `
             ${plugFinish ? "xy = portraitBodyPlugNormalDelta(vUv);" : ""}
-            ${augmentationNormal ? "xy = applyPortraitAugmentationNormal(xy, vUv, portraitAugmentationMask, 1.0);" : ""}`);
+            ${augmentationNormals(bodyAugmentations, "vUv", "1.0")}`);
         }
         if (cutout) applyGarmentCutout(shader, cutout, "vUv");
       };
-      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${Boolean(bodyAugmentation)}:${augmentationFinishKey(finish ?? null)}`;
+      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}`;
     };
     let garmentFit: readonly PortraitMorph[] = [];
     const bodyPartOcclusions = new Map<string, number>();
@@ -493,10 +511,9 @@
       const cropped = Boolean(diffuse && (skinBase || data.diffuseRect));
       const plugs = diffuse && skinBase ? plugColor : null;
       const plugsFinish = plugs ? plugFinish : null;
-      const augment = diffuse && skinBase ? bodyAugmentation : null;
-      const augmentNormal = augment?.finish.normal ?? augment?.finish.twist;
+      const augments = diffuse && skinBase ? bodyAugmentations : [];
       const garment = new THREE.MeshStandardMaterial({ map: diffuse,
-        normalMap: normal ?? plugsFinish?.twist.texture ?? augmentNormal?.texture ?? null,
+        normalMap: normal ?? plugsFinish?.twist.texture ?? augmentationNormalMap(augments),
         roughness: 0.68, side: THREE.DoubleSide });
       garment.onBeforeCompile = shader => {
         if (cropped) {
@@ -551,10 +568,7 @@
         }
         if (plugs) compositePortraitColorLayer(shader, "portraitBodyPlug", plugs, false, "1.0 - shirtAlpha");
         if (plugsFinish) bindPortraitBodyPlugFinish(shader, plugsFinish, "vMapUv");
-        if (augment) {
-          compositePortraitColorLayer(shader, "portraitAugmentation", augment.color, false, "1.0 - shirtAlpha");
-          bindPortraitAugmentationFinish(shader, augment.finish, "vMapUv");
-        }
+        bindBodyAugmentations(shader, augments, "vMapUv", "1.0 - shirtAlpha");
         if (cutout && diffuse) applyGarmentCutout(shader, cutout);
         if (waistMask && diffuse) applyGarmentCutout(shader, waistMask, "vMapUv", "outfitWaistMask");
         if (garment.normalMap) {
@@ -564,10 +578,10 @@
             ` : "vec2 xy = texture2D(normalMap, vNormalMapUv).ag * 2.0 - 1.0;";
           applyBodyNormal(shader, baseXY, `
             ${plugsFinish ? "xy = clamp(xy + (1.0 - shirtAlpha) * portraitBodyPlugNormalDelta(vNormalMapUv), -1.0, 1.0);" : ""}
-            ${augmentNormal ? "xy = applyPortraitAugmentationNormal(xy, vNormalMapUv, portraitAugmentationMask, 1.0 - shirtAlpha);" : ""}`);
+            ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${Boolean(augment)}:${augmentationFinishKey(augment?.finish ?? null)}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
@@ -628,9 +642,12 @@
       }
     };
     void (async () => {
-      bodyAugmentation = await readAugmentation(augmentationSelection, "body", maps, () => retired);
+      const augmentations = await Promise.all([augmentationSelection, bodyAugmentationSelection]
+        .map(selection => readAugmentation(selection, "body", maps, () => retired)));
+      bodyAugmentations = augmentations.filter(layer => layer !== null);
       if (retired) return;
-      if (plugSelection) {
+      const plugPath = `makeup/implants/${plugSelection?.asset.split("/").at(-2)}`;
+      if (plugSelection && !bodyAugmentations.some(layer => layer.occludesModifiers.includes(plugPath))) {
         const asset = await fetch(plugSelection.asset)
           .then(async response => response.ok ? await response.json() as BodyPlugAsset : null).catch(() => null);
         if (asset) {
@@ -1034,7 +1051,7 @@
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
         if (selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
-            selection.asset.includes("/makeup/augmentations/")) continue;
+            selection.asset.includes("/makeup/augmentations/") || selection.asset.includes("/makeup/bodyaugmentations/")) continue;
         if (selection.asset.includes("/makeup/implants/drskull/")) {
           const asset = await fetch(selection.asset)
             .then(async response => response.ok ? await response.json() as DrSkullAsset : null).catch(() => null);

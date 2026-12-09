@@ -182,7 +182,7 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (makeup) return { file: await ensure(rel.slice(1), ["--portrait-head", makeup[1], "--portrait-makeup", makeup[2]]) };
   const implant = /^\/portrait-head\/(female|male)\/makeup\/(implants\/(?:drskull|plugs_0[12])\/default)\.json$/.exec(rel);
   if (implant) return { file: await ensure(rel.slice(1), ["--portrait-head", implant[1], "--portrait-makeup", implant[2]]) };
-  const augmentation = /^\/portrait-head\/(female|male)\/makeup\/(augmentations\/face_(?:01|paint_[fm]01)\/[a-z0-9_ ]+)\.json$/.exec(rel);
+  const augmentation = /^\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/[a-z0-9_ ]+)\.json$/.exec(rel);
   if (augmentation) return { file: await ensure(rel.slice(1), ["--portrait-head", augmentation[1], "--portrait-makeup", augmentation[2]]) };
   const beard = /^\/portrait-head\/male\/makeup\/(beard\/(?:(?:beard_(?:0[1-9]|10))\/hair_(?:default|\d{2}_a)(?:~\d{2}_bc)?|(?:stubble|fiveoc)\/default))\.json$/.exec(rel);
   if (beard) return { file: await ensure(rel.slice(1), ["--portrait-head", "male", "--portrait-makeup", beard[1]]) };
