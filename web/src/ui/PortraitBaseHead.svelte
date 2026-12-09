@@ -16,6 +16,7 @@
   import { applyPortraitHairFinish } from "../three/portraitHairFinish.ts";
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
   import { compressedSupport, loadDds } from "../three/ddsTexture";
+  import { bindPortraitHeadTattoo, loadPortraitHeadTattoo } from "../three/portraitHeadTattoo";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
@@ -1113,6 +1114,7 @@
     let eyelashTexture: THREE.Texture | null = null;
     let eyelashes: THREE.MeshBasicMaterial | null = null;
     const maps: Awaited<ReturnType<typeof loadMap>>[] = [];
+    const tattooTextures: THREE.Texture[] = [];
     headBounds = null;
     skinUniforms = null;
     facialHairTints = [];
@@ -1221,6 +1223,17 @@
       };
       const irisLayer = irisAsset ? await readColorLayer({ asset: irisAsset, weight: 1, gloss: null }) : null;
       const faceLayers: [string, PortraitColorLayer][] = [];
+      const tattooSelection = makeupAssets?.find(layer => layer.tattooPalette);
+      const tattoo = tattooSelection ? await loadPortraitHeadTattoo(tattooSelection).catch(() => null) : null;
+      if (tattoo) {
+        if (retired) {
+          tattoo.texture.dispose();
+          tattoo.mask?.dispose();
+          return;
+        }
+        tattooTextures.push(tattoo.texture);
+        if (tattoo.mask) tattooTextures.push(tattoo.mask);
+      }
       const faceAugmentation = await readAugmentation(makeupAssets?.find(layer => layer.asset.includes("/makeup/augmentations/")),
         "head", maps, () => retired);
       let implant: PortraitImplantMaps | null = null;
@@ -1252,7 +1265,7 @@
       const beardTints: { color: THREE.Color; baseline: THREE.Color }[] = [];
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
-        if (selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
+        if (selection.tattooPalette || selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
             portraitAugmentationName(selection.asset)) continue;
         if (selection.asset.includes("/makeup/implants/drskull/")) {
           const asset = await fetch(selection.asset)
@@ -1381,6 +1394,7 @@
         const skinFinishLayers = material === skin ? skinFinishes : [];
         const skinDrSkull = material === skin ? drSkull : null;
         const augmentationFinish = material === skin ? faceAugmentation?.finish ?? null : null;
+        const headTattoo = material === skin ? tattoo : null;
         material.onBeforeCompile = shader => {
           const layeredNormal = archetype ? `headNormal = mix(headNormal,
             texture2D( archetypeNormal, vNormalMapUv ).ag * 2.0 - 1.0, archetypeCoverage);` : "";
@@ -1419,6 +1433,7 @@
             `);
           }
           if (nativeSkin) bindPortraitComplexion(shader, nativeSkin, complexionColors, "portraitComplexion");
+          if (headTattoo) bindPortraitHeadTattoo(shader, headTattoo);
           if (implantMaps) compositePortraitImplant(shader, implantMaps);
           for (const [name, layer] of layers) compositePortraitColorLayer(shader, name, layer);
           compositePortraitScalpFinish(shader, finish);
@@ -1474,7 +1489,7 @@
                vec3 mapN = vec3( headNormal, sqrt( max( 0.0, 1.0 - dot( headNormal, headNormal ) ) ) );`,
             ));
         };
-        material.customProgramCacheKey = () => `portrait:${Boolean(archetype)}:${Boolean(skinLayer)}:${Boolean(nativeSkin)}:${Boolean(nativeSkin?.specular)}:${Boolean(implantMaps)}:${Boolean(finish.Normal)}:${Boolean(finish.Specular)}:${Boolean(cutout)}:${skinFinishLayers.map(([name]) => name).join(",")}:${Boolean(skinDrSkull)}:${augmentationFinishKey(augmentationFinish)}:${eyeNormal ? (eyeNormal.masked ? "masked" : "normal") : ""}:${layers.map(([name, layer]) => `${name}/${Boolean(layer.zones)}/${layer.gloss !== null}`).join(",")}`;
+        material.customProgramCacheKey = () => `portrait:${Boolean(archetype)}:${Boolean(skinLayer)}:${Boolean(nativeSkin)}:${Boolean(nativeSkin?.specular)}:${Boolean(implantMaps)}:${Boolean(finish.Normal)}:${Boolean(finish.Specular)}:${Boolean(cutout)}:${skinFinishLayers.map(([name]) => name).join(",")}:${Boolean(skinDrSkull)}:${headTattoo ? (headTattoo.mask ? "tattoo-mask" : "tattoo") : ""}:${augmentationFinishKey(augmentationFinish)}:${eyeNormal ? (eyeNormal.masked ? "masked" : "normal") : ""}:${layers.map(([name, layer]) => `${name}/${Boolean(layer.zones)}/${layer.gloss !== null}`).join(",")}`;
       };
       configure(surface, null);
       if (skin !== surface) configure(skin, tint, faceLayers, implant, scalpFinish, skinCutout);
@@ -1561,6 +1576,7 @@
       } else eyelashes?.dispose();
       if (!headwear.parent) release(headwear);
       eyelashTexture?.dispose();
+      for (const texture of tattooTextures) texture.dispose();
       for (const map of maps) {
         map.texture.dispose();
         map.bitmap.close();

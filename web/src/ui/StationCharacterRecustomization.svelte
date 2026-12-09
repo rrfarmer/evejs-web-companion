@@ -279,6 +279,7 @@
     return { slot, saved, id, asset, changed, label: augmentationLabels[slot] };
   }));
   const makeup = $derived([
+    ...(options?.headTattooLayer ? [options.headTattooLayer] : []),
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
     ...augmentations.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),

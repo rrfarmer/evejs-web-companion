@@ -178,6 +178,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       continue;
     }
     if (resource.resGender !== nativeGender) continue;
+    const tattoo = /^tattoo\/head\/((?:tattooface|tattooelab)[a-z0-9_]+)\/types\/\1\.type$/.exec(resourcePath);
+    if (location.modifierKey === "tattoo/head" && tattoo) {
+      faceStyles.headTattoo = tattoo[1];
+      continue;
+    }
     const augmentation = portraitAugmentationResource(resourcePath);
     if (augmentation) {
       const { category, variant } = augmentation;
@@ -233,7 +238,8 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const fields = colorRowValues(row);
     if (!fields) continue;
     const location = locations?.[fields[1]];
-    const category = location?.colorKey === "hair" && (styles.eyebrows || styles.beard) ? "hair"
+    const category = /^(?:paperdoll\/)?tattoo\/head$/.test(location?.colorKey ?? "") ? "headTattoo"
+      : location?.colorKey === "hair" && (styles.eyebrows || styles.beard) ? "hair"
       : /^(?:paperdoll\/)?makeup\/([a-z]+)$/.exec(location?.colorKey ?? "")?.[1];
     if (!category || category === "implants" || !styles[category]) continue;
     const color = names?.[fields[2]]?.colorName;
@@ -258,6 +264,14 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const { palette, ...layer } = selections.get(category) ?? { palette: "default", weight: 1, gloss: null };
     return style && layer.weight > 0 ? [{ asset: `${stem}/makeup/${category}/${style}/${palette}.json`, ...layer }] : [];
   });
+  if (styles.headTattoo) {
+    const { palette, weight, gloss } = selections.get("headTattoo") ?? { palette: "default_a", weight: 1, gloss: null };
+    if (weight > 0) makeup.unshift({
+      asset: `${stem}/tattoo/head/${styles.headTattoo}.json`,
+      tattooPalette: /^(?:default|blue|green|red|white)_a$/.test(palette) ? palette : "default_a",
+      weight, gloss,
+    });
+  }
   for (const category of Object.values(portraitAugmentationCategories)) {
     if (styles[category]) makeup.push({ asset: `${stem}/makeup/${category}/${styles[category]}.json`, weight: 1, gloss: null });
   }
