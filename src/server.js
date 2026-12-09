@@ -22,6 +22,7 @@ const { appearanceWithSkinTone, skinToneCatalog, complexionCatalog, skinToneID, 
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
 const { portraitAugmentationCategories, portraitAugmentationChoices } = require("./clientData/portraitAugmentations");
 const { portraitSleeveSlots, portraitSleeveChoices, portraitSleeveAsset } = require("./clientData/portraitSleeveTattoos");
+const { portraitHeadScarCatalog } = require("./clientData/portraitHeadScars");
 const { portraitMakeupKinds, portraitMakeupPresetKinds, portraitMakeupCatalog, portraitHeadTattooCatalog, portraitMakeupPresetCatalog,
   makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
@@ -18869,6 +18870,7 @@ async function dockedFaceChoices(call, characterID, readTattooOwnership) {
   }
   const presets = Object.fromEntries(portraitMakeupPresetKinds.map(kind =>
     [kind, portraitMakeupPresetCatalog(kind, model, race, resources, locations, colorLocations, clientTextures.fileFor)]));
+  presets.headScar = portraitHeadScarCatalog(model, race, resources, locations, clientTextures.fileFor);
   return { location, choices, colorLocation, colors, model, locations, resources, beardLocation, beards, eyes, makeup, presets };
 }
 
@@ -19078,7 +19080,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
   const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, complexion = null, hairID = null, hairColor = null,
     hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null, headTattoo = null,
-    agingID = null, frecklesID = null, scarringID = null, eyebrowsID = null,
+    agingID = null, frecklesID = null, scarringID = null, eyebrowsID = null, headScarID = null,
     shirtID = null, apparelIDs = null, faceAugmentationID = null, bodyAugmentationID = null,
     leftProstheticID = null, rightProstheticID = null,
     leftArmTattooID = null, rightArmTattooID = null,
@@ -19154,11 +19156,15 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
   }
-  const presetEdits = Object.entries({ aging: agingID, freckles: frecklesID, scarring: scarringID, eyebrows: eyebrowsID })
+  const presetEdits = Object.entries({ aging: agingID, freckles: frecklesID, scarring: scarringID, eyebrows: eyebrowsID, headScar: headScarID })
     .filter(([, id]) => id !== null);
+  const presetRefusal = kind => {
+    const name = kind === "headScar" ? "head scar" : kind;
+    return res.status(400).json({ ok: false, error: `INVALID_${name.replace(" ", "_").toUpperCase()}`, message: `Choose an available ${name} style.` });
+  };
   for (const [kind, id] of presetEdits) {
     if (!Number.isSafeInteger(id) || id < 0) {
-      return res.status(400).json({ ok: false, error: `INVALID_${kind.toUpperCase()}`, message: `Choose an available ${kind} style.` });
+      return presetRefusal(kind);
     }
   }
   const makeupEdits = Object.entries({ lipstick, blush, eyeliner, eyeshadow, headTattoo }).filter(([, selection]) => selection !== null);
@@ -19331,7 +19337,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
       for (const [kind, id] of presetEdits) {
         const { location, styles, colorSlots } = faceOptions.presets[kind];
         if (!Number.isSafeInteger(location) || (id !== 0 && !styles.some(style => style.id === id))) {
-          return res.status(400).json({ ok: false, error: `INVALID_${kind.toUpperCase()}`, message: `Choose an available ${kind} style.` });
+          return presetRefusal(kind);
         }
         appearance = appearanceWithModifier(appearance ?? current, location, id, 0);
         if (appearance && id === 0 && colorSlots.length) appearance = appearanceWithColorSelection(appearance, colorSlots, 0);

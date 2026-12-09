@@ -44,6 +44,7 @@
   const skinDetailKinds = ["aging", "freckles", "scarring"] as const;
   type SkinDetailKind = typeof skinDetailKinds[number];
   const skinDetailDraft = $state({ aging: 0, freckles: 0, scarring: 0 });
+  let headScarID = $state(0);
   const makeupKinds = ["eyeshadow", "blush", "eyeliner", "lipstick", "headTattoo"] as const;
   type MakeupKind = typeof makeupKinds[number];
   const noMakeup = () => ({ styleID: 0, colorID: 0, secondaryID: 0, weight: 0, gloss: 0 });
@@ -276,6 +277,11 @@
       ? { asset: styles[index].asset, weight: 1, gloss: null } : options?.[`${kind}Layer`] ?? null;
     return { kind, styles, id, index, layer, changed: Boolean(saved && id !== saved.styleID) };
   }));
+  const headScarChoice = $derived(options?.headScar?.styles.find(style => style.id === headScarID));
+  const headScarChanged = $derived(Boolean(options?.headScar && headScarID !== options.headScar.styleID));
+  const headScarLayer: PortraitMakeup | null = $derived(headScarChoice
+    ? { asset: headScarChoice.asset, weight: 1, gloss: null }
+    : headScarChanged ? null : options?.headScarLayer ?? null);
   const bodyDetails = $derived(dockedBodyDetailSlots.map(slot => {
     const saved = options?.clothing?.bodyDetails[slot];
     const id = bodyDetailDraft[slot];
@@ -287,7 +293,7 @@
   }));
   const makeup = $derived([
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
-    ...(options?.headScarLayer ? [options.headScarLayer] : []),
+    ...(headScarLayer ? [headScarLayer] : []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
     ...bodyDetails.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),
   ]);
@@ -309,7 +315,7 @@
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || complexionChanged || hairChanged ||
     hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
-    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || bodyDetails.some(control => control.changed) ||
+    headScarChanged || skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || bodyDetails.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
@@ -355,6 +361,7 @@
       eyeStyleID = data.eyes?.styleID ?? 0;
       eyeColorID = data.eyes?.colorID ?? 0;
       for (const kind of skinDetailKinds) skinDetailDraft[kind] = data[kind]?.styleID ?? 0;
+      headScarID = data.headScar?.styleID ?? 0;
       for (const kind of makeupKinds) {
         const { styleID, colorID, secondaryID, weight, gloss } = data[kind] ?? noMakeup();
         makeupDraft[kind] = { styleID, colorID, secondaryID: secondaryID ?? 0, weight, gloss };
@@ -406,6 +413,7 @@
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
         eyebrowsID: eyebrowsChanged ? eyebrowsID : null, ...skinDetailEdits, ...makeupEdits, apparelIDs,
+        headScarID: headScarChanged ? headScarID : null,
         ...bodyDetailEdits,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
@@ -431,6 +439,7 @@
       if (complexionChanged) skinToneID = 0;
       options = { ...options, state: 0, backgroundID, framing, skinToneID, complexionID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
+        headScar: options.headScar ? { ...options.headScar, styleID: headScarID } : null, headScarLayer,
         eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
         eyebrows: options.eyebrows ? { ...options.eyebrows, styleID: eyebrowsID } : null, eyebrowsLayer: eyebrowLayer };
       for (const { kind, layer } of skinDetails) {
@@ -663,6 +672,21 @@
             </label>
           {/if}
         {/each}
+        {#if pilotHead && options.headScar && (options.headScar.styles.length || options.headScar.styleID)}
+          <label class="appearance-choice">Head scar
+            <select value={headScarID} disabled={busy} onchange={event => {
+              headScarID = Number(event.currentTarget.value);
+              showOutfit = false;
+              saveStatus = "";
+            }}>
+              <option value={0}>None</option>
+              {#if headScarID && !headScarChoice}<option value={headScarID} disabled>Saved head scar</option>{/if}
+              {#each options.headScar.styles as style (style.id)}
+                <option value={style.id}>{style.name}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         {#each makeupControls as { kind, saved, style, palette, secondary, title, label, canEdit, hasGloss } (kind)}
           {#if pilotHead && saved?.styles.length}
             <label class="appearance-choice">{title}

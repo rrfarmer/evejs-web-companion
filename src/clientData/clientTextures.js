@@ -5,6 +5,7 @@ const { isPortraitEyeResource } = require("./portraitEyes");
 const { isPortraitMakeupResource } = require("./portraitMakeupControls");
 const { isPortraitAugmentationType } = require("./portraitAugmentations");
 const { isPortraitSleeveType } = require("./portraitSleeveTattoos");
+const { isPortraitHeadScarType } = require("./portraitHeadScars");
 
 // ── The client's own pictures, from the install ───────────────────────────────
 //
@@ -60,7 +61,7 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
     const hairColor = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/colors\/\d{2}_(a|bc)\.color$/.test(asked);
     if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || complexion || hairColor ||
         isPortraitApparelType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) ||
-        isPortraitAugmentationType(asked) || isPortraitSleeveType(asked) || isPortraitTuckMetadata(asked) ||
+        isPortraitAugmentationType(asked) || isPortraitSleeveType(asked) || isPortraitHeadScarType(asked) || isPortraitTuckMetadata(asked) ||
         HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) ||
         UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||
         asked.includes("..")) return null;
