@@ -64,6 +64,8 @@
   let robeHood = $state(0);
   let waistTuck = $state(0);
   let bootTuck = $state(0);
+  let faceAugmentationID = $state(0);
+  const faceAugmentationLabel = "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Augmentations/Face";
   const slotLabels = { outer: "Outerwear", topouter: "Overshirt", topmiddle: "Shirt", bottomouter: "Legwear", feet: "Footwear",
     bottommiddle: "Bottom, extra", "accessories/glasses": "Eyewear", "accessories/masks": "Masks",
     "accessories/earslow": "Lower ear piercing", "accessories/earshigh": "Upper ear piercing",
@@ -264,9 +266,15 @@
       ? { asset: styles[index].asset, weight: 1, gloss: null } : options?.[`${kind}Layer`] ?? null;
     return { kind, styles, id, index, layer, changed: Boolean(saved && id !== saved.styleID) };
   }));
+  const faceAugmentation = $derived(options?.clothing?.faceAugmentation);
+  const pickedFace = $derived(faceAugmentation?.choices.find(choice => choice.id === faceAugmentationID));
+  const faceChanged = $derived(Boolean(faceAugmentation && faceAugmentationID !== faceAugmentation.id));
+  const faceAsset = $derived(pickedFace?.asset ?? (!faceChanged ? faceAugmentation?.asset : null));
   const makeup = $derived([
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
+    ...(faceAsset ? [{ asset: faceAsset, weight: 1, gloss: null }] : []),
+    ...(options?.bodyAugmentationLayer ? [options.bodyAugmentationLayer] : []),
   ]);
   function chooseMakeupStyle(kind: MakeupKind, styleID: number): void {
     const current = makeupDraft[kind];
@@ -284,7 +292,7 @@
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || complexionChanged || hairChanged ||
     hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
-    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) ||
+    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || faceChanged ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
@@ -307,7 +315,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel, ...Object.values(bodyLabels)]);
+    flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel, faceAugmentationLabel, ...Object.values(bodyLabels)]);
     if (characterID !== null) {
       void readCapturePortrait(characterID, 256, null, flow.requestOptions()).then(({ image }) => {
         if (image && currentImage === null) currentImage = `data:${image.contentType};base64,${image.base64}`;
@@ -337,6 +345,7 @@
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
       bootTuck = data.clothing?.bootTuck ?? 0;
+      faceAugmentationID = data.clothing?.faceAugmentation.id ?? 0;
     }).catch(() => { failed = true; });
   });
 
@@ -375,6 +384,7 @@
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
         eyebrowsID: eyebrowsChanged ? eyebrowsID : null, ...skinDetailEdits, ...makeupEdits, apparelIDs,
+        faceAugmentationID: faceChanged ? faceAugmentationID : null,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -389,6 +399,7 @@
           slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
         }
         options = { ...options, clothing: { ...clothing, slots, apparel: { ...apparel, ...piercingApparel }, outfit: jacket ?? null,
+          faceAugmentation: { ...clothing.faceAugmentation, id: faceAugmentationID, asset: faceAsset ?? null },
           robeHood: adjustableHood ? robeHood : null, canTuck: legwearCanTuck,
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
@@ -571,6 +582,17 @@
               <option value={0}>Down</option>
               <option value={1}>Up</option>
               <option value={2}>Covered</option>
+            </select>
+          </label>
+        {/if}
+        {#if faceAugmentation?.choices.length}
+          <label class="appearance-choice" data-face-augmentation>{plainText($words.templates[faceAugmentationLabel] ?? "") || "Face"}
+            <select aria-label="Face augmentation" bind:value={faceAugmentationID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+              <option value={0}>None</option>
+              {#if faceAugmentation.id && !faceAugmentation.choices.some(choice => choice.id === faceAugmentation?.id)}
+                <option value={faceAugmentation.id} disabled>Saved face augmentation</option>
+              {/if}
+              {#each faceAugmentation.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
             </select>
           </label>
         {/if}

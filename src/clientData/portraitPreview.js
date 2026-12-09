@@ -4,6 +4,7 @@ const { readModifiers, modifierValues, portraitHairStyle, portraitBeardStyle } =
 const { readColors, colorRowValues } = require("./portraitSkinTones");
 const { portraitHairDarkness } = require("./portraitHairColors");
 const { portraitApparelPath } = require("./portraitApparel");
+const { portraitAugmentationResource } = require("./portraitAugmentations");
 const sculptingRowType = "eve.common.script.paperDoll.paperDollDefinitions.SculptingRow";
 const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 // The installed sculpting-limit files use these maxima for the three body sliders' morphs.
@@ -177,11 +178,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       continue;
     }
     if (resource.resGender !== nativeGender) continue;
-    const augmentation = /^makeup\/(augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/types\/([a-z0-9_ ]+)\.type$/.exec(resourcePath);
+    const augmentation = portraitAugmentationResource(resourcePath);
     if (augmentation) {
-      const [category, style] = augmentation[1].split("/");
+      const { category, variant } = augmentation;
       if (location.modifierKey === `makeup/${category}`) {
-        faceStyles[category] = `${style}/${encodeURIComponent(augmentation[2])}`;
+        faceStyles[category] = variant;
       }
       continue;
     }
