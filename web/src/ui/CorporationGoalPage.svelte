@@ -7,14 +7,15 @@
   // AvailableToEarn with a limit, TotalEarned), the description, CreatedOn {dateString} with the creator and the
   // corporation. Claim: redeem_reward, the button busy at least 1.5 s, then the opener reads the goals again. Shared by
   // the Corporation window's Projects and the job board window.
+  import type { Snippet } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, CorporationGoal, CorporationGoals } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, methods, canAuthor, onBack, onClaimed }: {
+  let { store, flow, goal: g, methods, canAuthor, onBack, onClaimed, related }: {
     store: ClientStore; flow: AppFlow; goal: CorporationGoal; methods: CorporationGoals["methods"]; canAuthor: boolean;
-    onBack: () => void; onClaimed: () => Promise<void> | void;
+    onBack: () => void; onClaimed: () => Promise<void> | void; related?: Snippet;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -100,6 +101,7 @@
   <section><h3>{word(G + "CreatedOn", { dateString: date(g.created) })}</h3>
     <div class="cp-creator"><span><small>{word(G + "Creator")}</small><b>{nameAny("owner", g.creator)}</b></span><span>{nameAny("owner", $station.online?.corporationID ?? 0)}</span></div>
   </section>
+  {@render related?.()}
 </div>
 
 <style>

@@ -37,6 +37,8 @@
   import MissionJobPage from "./MissionJobPage.svelte";
   import CorporationGoalCard from "./CorporationGoalCard.svelte";
   import CorporationGoalPage from "./CorporationGoalPage.svelte";
+  import RelatedOpportunities from "./RelatedOpportunities.svelte";
+  import { CORPORATION_GOAL_FEATURE, corporationGoalTags } from "./corporationGoalOpportunities.ts";
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
@@ -62,7 +64,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
@@ -202,10 +204,13 @@
   });
   // CorporationGoal.get_closest_solar_system_id (_update_closest_location): the closest of the solar_system parameter's
   // locations (get_closest_solarsystem_in_locations_from), none without one (0.5 jumps)
+  const goalSystem = (g: CorporationGoal): number | null => {
+    if (!g.locations.length || !systemParents) return null;
+    return closestSolarSystem(hereSystem, g.locations, systemParents, (id) => id === hereSystem ? 0 : $names.autopilotJumps?.[`${hereSystem}:${id}`] ?? null);
+  };
   const goalInfo = (g: CorporationGoal): JobSortInfo => {
-    const locations = g.locations ?? [];
-    const system = locations.length && systemParents ? closestSolarSystem(hereSystem, locations, systemParents, (id) => (id === hereSystem ? 0 : $names.autopilotJumps?.[`${hereSystem}:${id}`] ?? null)) : null;
-    return { key: `goal:${g.goalID}`, title: g.name, systemName: systemName(system), jumps: !locations.length ? 0.5 : jumpsTo(system), expiry: g.due ?? null };
+    const system = goalSystem(g);
+    return { key: `goal:${g.goalID}`, title: g.name, systemName: systemName(system), jumps: !g.locations.length ? 0.5 : jumpsTo(system), expiry: g.due ?? null };
   };
   // FreelanceJob.solar_system_id = _update_closest_solar_system: get_closest_solarsystem_in_locations_from(the pilot's
   // system, project.get_location_ids()) - the contribution method's location parameters' systems once committed (the
@@ -225,13 +230,13 @@
     return { key: `job:${j.project.projectID}`, title: j.project.name, systemName: systemName(system), jumps: system === null && !projectLocations(j).length ? 0.5 : jumpsTo(system), expiry: null };
   };
   $effect(() => {
-    if (tab !== "browse" || !(board?.browse.length || goalLists.browse.some((g) => g.locations?.length)) || placesAsked) return;
+    if (!(board?.browse.length || goalLists.browse.some(g => g.locations.length)) || placesAsked) return;
     placesAsked = true;
     void api.loadStarMap().then((map) => { systemParents = new Map(map.systems.map((row) => [row[0], [row[6], row[5]] as const])); }).catch(() => {});
     void api.loadAgentPlaces().then((places) => { stationSystems = places?.stations ?? {}; }).catch(() => {});
   });
   $effect(() => {
-    if (tab !== "browse" || !systemParents || hereSystem === null || (!board && !goalLists.browse.length)) return;
+    if (!systemParents || hereSystem === null || (!board && !goalLists.browse.length)) return;
     const systems = [...(board?.browse ?? []).flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!)),
       ...goalLists.browse.flatMap((g) => locationSolarSystems(g.locations ?? [], systemParents!))];
     if (systems.length) flow.requestAutopilotJumps(hereSystem, systems.slice(0, 500));
@@ -390,8 +395,18 @@
     const all = [...active, ...(goals?.inactive ?? [])];
     return { browse: active.filter(canContribute), active: active.filter((g) => g.myProgress > 0 && canContribute(g)), unclaimed: all.filter((g) => g.myUnclaimed > 0) };
   });
-  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter((g) => keep(contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)), goalInfo(g))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
+  const goalTags = (goal: CorporationGoal) => corporationGoalTags(goal, methodTagsOf(goal.methodID));
+  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter(g => keep(goalTags(g), goalInfo(g))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
   const goalOpen = $derived(openGoal === null ? null : [...(goals?.active ?? []), ...(goals?.inactive ?? [])].find((g) => g.goalID === openGoal) ?? null);
+  const goalTagType = (id: string) => tagInfo[id]?.type ?? relevanceTagType(id);
+  const goalProfile = $derived(new Map((goalOpen ? goalTags(goalOpen) : []).map(id => [
+    id, id === CORPORATION_GOAL_FEATURE ? 15 : contentTagWeight(id, goalTagType(id)),
+  ])));
+  const relatedCorporation = $derived({
+    entries: goalLists.browse.map(goal => ({ goal, tags: goalTags(goal), systemID: goalSystem(goal) })),
+    methods: goals?.methods ?? {},
+    open: openCorporationGoalPage,
+  });
   // svelte-ignore state_referenced_locally
   const agentsStore = store.agents;
   let openMission = $state<number | null>(null);
@@ -430,6 +445,7 @@
     if (!separate || !openSeparateMission) {
       openArc = null;
       openDaily = null;
+      openGoal = null;
     }
     void openMissionPage(agentID, separate);
   }
@@ -440,6 +456,16 @@
     openMission = null;
     openArc = null;
     openGoal = null;
+    openDungeon = null;
+    open = null;
+  }
+
+  function openCorporationGoalPage(goalID: string): void {
+    if (openMission !== null) flow.closeMissionDetails();
+    openGoal = goalID;
+    openMission = null;
+    openDaily = null;
+    openArc = null;
     openDungeon = null;
     open = null;
   }
@@ -516,7 +542,7 @@
       ...shownDaily.map(d => scored(dailyInfo(d), dailyTags(d))),
       ...shownDungeons.map((d) => scored(dungeonInfo(d), (d.data?.contentTags ?? []).map((tag) => tag.id))),
       ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
-      ...shownGoals.map((g) => scored(goalInfo(g), contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID)))),
+      ...shownGoals.map(g => scored(goalInfo(g), goalTags(g))),
       ...jobs.map((j) => scored(projectInfo(j), contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))),
     ];
     return new Map(sortJobs(infos, sortBy).map((info, i) => [info.key, i]));
@@ -532,7 +558,7 @@
     ...shownDaily.map(dailyTags),
     ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
     ...shownOperations.map(operationTags),
-    ...shownGoals.map((g) => contributionContentTags("feature_corporation_projects", g.careerPath, methodTagsOf(g.methodID))),
+    ...shownGoals.map(goalTags),
     ...jobs.map((j) => contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method))),
   ] as readonly (readonly string[])[]);
   const availableTags = $derived(sortContentTags(
@@ -659,13 +685,24 @@
       <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
         onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
-      <DailyGoalPage {store} {flow} goal={dailyOpen} tags={dailyTags(dailyOpen)} daily={relatedDaily} {epic}
+      <DailyGoalPage {store} {flow} goal={dailyOpen} tags={dailyTags(dailyOpen)} daily={relatedDaily} {epic} corporation={relatedCorporation}
         onBack={() => { openDaily = null; }} onClaim={claimDaily} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
         {onShowSystem} {onShowMapBrowser} />
     {:else if goalOpen}
-      <div class="jb-goal"><CorporationGoalPage {store} {flow} goal={goalOpen} methods={goals?.methods ?? {}} canAuthor={goals?.canAuthor ?? false} onBack={() => { openGoal = null; }} onClaimed={load} /></div>
+      <div class="jb-goal"><CorporationGoalPage {store} {flow} goal={goalOpen} methods={goals?.methods ?? {}} canAuthor={goals?.canAuthor ?? false}
+        onBack={() => { openGoal = null; }} onClaimed={load}>
+        {#snippet related()}
+          {#key goalOpen.goalID}
+            <RelatedOpportunities {store} {flow} sourceKey={`corporation_goals:${goalOpen.goalID}`} sourceAgentID={null}
+              sourceSystemID={goalSystem(goalOpen)} profile={goalProfile} tagType={goalTagType}
+              arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation}
+              onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
+              {onShowSystem} {onShowMapBrowser} />
+          {/key}
+        {/snippet}
+      </CorporationGoalPage></div>
     {:else if openMission !== null}
-      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} daily={relatedDaily} onClaimDaily={claimDaily}
+      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} daily={relatedDaily} corporation={relatedCorporation} onClaimDaily={claimDaily}
         onBack={() => { openMission = null; }} />
     {:else if open}
       {#if notice}<p class="jb-notice">{word(notice) || notice}</p>{/if}
@@ -745,7 +782,7 @@
           </div>
         {/each}
         {#each shownGoals as g (g.goalID)}
-          <div class="jb-slot" style:order={place(`goal:${g.goalID}`)}><CorporationGoalCard {store} {flow} goal={g} methods={goals?.methods ?? {}} onOpen={() => { openGoal = g.goalID; open = null; openMission = null; }} /></div>
+          <div class="jb-slot" style:order={place(`goal:${g.goalID}`)}><CorporationGoalCard {store} {flow} goal={g} methods={goals?.methods ?? {}} onOpen={() => openCorporationGoalPage(g.goalID)} /></div>
         {/each}
         {#each jobs as j (j.project.projectID)}
           <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => { open = j.project.projectID; openCorp = j.corporationID; }} /></div>

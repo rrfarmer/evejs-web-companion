@@ -6,17 +6,22 @@
   import { agentMissionContentTags, isMissionInBrowse, relevanceScore } from "../bridge/jobBoardTags.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { JournalMission } from "../store/types.ts";
+  import CorporationGoalCard from "./CorporationGoalCard.svelte";
+  import type { RelatedCorporationGoals } from "./corporationGoalOpportunities.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
   import { contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import EpicArcCard from "./EpicArcCard.svelte";
   import { openDailyGoalJob } from "./jobBoardRequests.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
 
-  let { store, flow, sourceKey, sourceAgentID, profile, tagType, arcs, featureTag, daily, onClaimDaily, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, sourceKey, sourceAgentID, sourceSystemID, profile, tagType, arcs, featureTag, daily, corporation,
+    onClaimDaily, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; sourceKey: string; sourceAgentID: number | null;
+    sourceSystemID?: number | null;
     profile: ReadonlyMap<string, number>; tagType: (id: string) => string | null;
     arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
     daily?: readonly RelatedDailyGoal[]; onClaimDaily?: (goalID: string) => Promise<void>;
+    corporation?: RelatedCorporationGoals;
     onOpenArc: (arcID: number, separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void;
     onTalk: (agentID: number) => Promise<void>; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -83,27 +88,35 @@
   });
 
   const systemOf = (agentID: number | null) => agentID === null ? null : $agents.agentSolarSystems[agentID] ?? null;
-  const origin = $derived(systemOf(sourceAgentID));
+  const origin = $derived(sourceSystemID === undefined ? systemOf(sourceAgentID) : sourceSystemID);
   const candidates = $derived([
-    ...arcs.filter(isEpicArcInBrowse).map(arc => ({ key: `epic_arcs:${arc.epicArcID}`, agentID: arc.activeAgentID, arc, mission: null, goal: null, tags: ["feature_epic_arcs"] })),
-    ...missionCandidates.map(({ mission, tags }) => ({ key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, arc: null, mission, goal: null, tags })),
-    ...dailyCandidates.map(({ goal, tags }) => ({ key: dailyGoalJobKey(goal.goalID), agentID: null, arc: null, mission: null, goal, tags })),
+    ...arcs.filter(isEpicArcInBrowse).map(arc => ({
+      kind: "arc" as const, key: `epic_arcs:${arc.epicArcID}`, agentID: arc.activeAgentID, systemID: systemOf(arc.activeAgentID), arc, tags: ["feature_epic_arcs"],
+    })),
+    ...missionCandidates.map(({ mission, tags }) => ({
+      kind: "mission" as const, key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, systemID: systemOf(mission.agentID), mission, tags,
+    })),
+    ...dailyCandidates.map(({ goal, tags }) => ({
+      kind: "daily" as const, key: dailyGoalJobKey(goal.goalID), agentID: null, systemID: null, goal, tags,
+    })),
+    ...(corporation?.entries ?? []).map(({ goal, tags, systemID }) => ({
+      kind: "corporation" as const, key: `corporation_goals:${goal.goalID}`, agentID: null, systemID, goal, tags,
+    })),
   ].filter(row => row.tags.some(tag => profile.has(tag))));
   $effect(() => {
     for (const { agentID } of [...candidates, { agentID: sourceAgentID }]) {
       if (agentID !== null) flow.requestAgentSolarSystem(agentID);
     }
-    const systems = candidates.map(row => systemOf(row.agentID)).filter((id): id is number => id !== null);
+    const systems = candidates.map(row => row.systemID).filter((id): id is number => id !== null);
     if (origin !== null) flow.requestAutopilotJumps(origin, systems);
   });
 
-  const jumpsFromSource = (agentID: number | null): number | null => {
-    const destination = systemOf(agentID);
+  const jumpsFromSource = (destination: number | null): number | null => {
     if (origin === null || destination === null) return null;
     if (origin === destination) return 0;
     return $names.autopilotJumps[`${origin}:${destination}`] ?? Infinity;
   };
-  const rows = $derived(candidates.map(row => ({ ...row, score: relevanceScore(profile, row.tags, tagType, jumpsFromSource(row.agentID)) }))
+  const rows = $derived(candidates.map(row => ({ ...row, score: relevanceScore(profile, row.tags, tagType, jumpsFromSource(row.systemID)) }))
     .filter(row => row.score > 0).sort((a, b) => b.score - a.score)
     .slice(0, 11).filter(row => row.key !== sourceKey));
 
@@ -131,17 +144,20 @@
       bind:this={track} bind:clientWidth={width} onscroll={event => offset = event.currentTarget.scrollLeft}>
       {#each rows as row (row.key)}
         <div class="ep-related-card" data-opportunity={row.key}>
-          {#if row.arc}
+          {#if row.kind === "arc"}
             {@const related = row.arc}
             <EpicArcCard {store} {flow} arc={related} {featureTag} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser}
               onOpen={separate => onOpenArc(related.epicArcID, separate)} />
-          {:else if row.mission && row.agentID !== null}
+          {:else if row.kind === "mission" && row.agentID !== null}
             {@const agentID = row.agentID}
             <MissionJobCard {store} {flow} mission={row.mission} onOpen={separate => onViewMission(agentID, separate)} />
-          {:else if row.goal}
+          {:else if row.kind === "daily"}
             {@const goal = row.goal}
             <DailyGoalCard {store} {flow} {goal} onOpen={separate => openDailyGoalJob(goal.goalID, separate)}
               onClaim={onClaimDaily ? () => onClaimDaily(goal.goalID) : undefined} />
+          {:else if row.kind === "corporation" && corporation}
+            {@const open = corporation.open}
+            <CorporationGoalCard {store} {flow} goal={row.goal} methods={corporation.methods} onOpen={() => open(row.goal.goalID)} />
           {/if}
         </div>
       {/each}
