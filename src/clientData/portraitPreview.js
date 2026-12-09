@@ -176,6 +176,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       continue;
     }
     if (resource.resGender !== nativeGender) continue;
+    const augmentation = /^makeup\/augmentations\/(face_(?:01|paint_[fm]01))\/types\/([a-z0-9_ ]+)\.type$/.exec(resourcePath);
+    if (location.modifierKey === "makeup/augmentations" && augmentation) {
+      faceStyles.augmentations = `${augmentation[1]}/${encodeURIComponent(augmentation[2])}`;
+      continue;
+    }
     const piercing = /^(accessories\/(?:nose|lips|brow|earslow|earshigh))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(resourcePath);
     if (piercing && piercing[1] === location.modifierKey) {
       const [, slot, style, variant] = piercing;
@@ -246,6 +251,9 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const { palette, ...layer } = selections.get(category) ?? { palette: "default", weight: 1, gloss: null };
     return style && layer.weight > 0 ? [{ asset: `${stem}/makeup/${category}/${style}/${palette}.json`, ...layer }] : [];
   });
+  if (styles.augmentations) {
+    makeup.push({ asset: `${stem}/makeup/augmentations/${styles.augmentations}.json`, weight: 1, gloss: null });
+  }
   if (styles.beard) {
     const painted = styles.beard.startsWith("beard_");
     const base = painted ? "stubble" : styles.beard;

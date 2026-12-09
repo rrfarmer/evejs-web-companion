@@ -6110,7 +6110,8 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
     return typeof asset === "string" &&
       (/^\/client-assets\/portrait-head\/(female|male)\/makeup\/(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\2_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?\.json$/.exec(asset)?.[1] === model ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
-        asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json`) &&
+        asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
+        /^\/client-assets\/portrait-head\/(female|male)\/makeup\/augmentations\/face_(?:01|paint_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/.exec(asset)?.[1] === model) &&
       typeof weight === "number" && weight > 0 && weight <= 1 ?
       [{ asset, weight, gloss: typeof gloss === "number" && gloss >= 0 && gloss <= 1 ? gloss : null,
         ...(typeof primaryScale === "number" && primaryScale >= 0 && primaryScale <= 1 ? { primaryScale } : {}) }] : [];
