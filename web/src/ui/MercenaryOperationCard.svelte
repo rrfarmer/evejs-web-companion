@@ -3,6 +3,7 @@
   import { formatInterval, plainText } from "../bridge/clientWords.ts";
   import type { MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import { MERCENARY_CATEGORY_LABEL } from "./mercenaryOpportunities.ts";
   import { resolvedName } from "../store/names.ts";
 
   let { store, flow, operation, name, onOpen }: {
@@ -10,10 +11,10 @@
     flow: AppFlow;
     operation: MercenaryDenActivity;
     name: string;
-    onOpen: () => void;
+    onOpen: (separate: boolean) => void;
   } = $props();
 
-  const category = "UI/Sovereignty/MercenaryDen/ConfigurationWindow/ActivitiesTitle";
+  const category = MERCENARY_CATEGORY_LABEL;
   const ready = "UI/Agency/MercDen/ReadyToStart";
   const started = "UI/Agency/MercDen/InProgress";
   const expires = "UI/Common/Expires";
@@ -31,7 +32,11 @@
   });
 </script>
 
-<button type="button" class="mto-related-card" onclick={onOpen}>
+<button type="button" class="mto-related-card" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+  if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  onOpen(true);
+}}>
   <span class="feature">{label(category, "Mercenary Tactical Operations")}</span>
   <span>{resolvedName($names.resolved, "system", operation.solarSystemID, "")}</span>
   <strong>{name}</strong>

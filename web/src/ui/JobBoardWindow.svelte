@@ -50,13 +50,13 @@
   import DungeonCard from "./DungeonCard.svelte";
   import DungeonPage from "./DungeonPage.svelte";
   import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonJobTags, dungeonOpportunityKey, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
-  import { MERCENARY_FEATURE, mercenaryOperationProfile, mercenaryOpportunityKey, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
+  import { MERCENARY_CATEGORY_LABEL, mercenaryOperationName, mercenaryOperationProfile, mercenaryOperationTags, mercenaryOpportunityKey, readMercenaryOperationTags, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import { ARC_STARTED, isEpicArcInBrowse } from "../bridge/epicArcs.ts";
   import type { JournalMission } from "../store/types.ts";
-  import { jobBoardRequests, openCorporationGoalJob, openDailyGoalJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openCorporationGoalJob, openDailyGoalJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -99,7 +99,7 @@
   const O = "UI/Opportunities/", N = "UI/Corporations/FreelanceProjects/NoJobs/";
   const REWARDS_COUNT = "UI/Achievements/Window/Rewards/RewardsCount";
   const DAILY_CLAIM_ERROR = "UI/Inflight/JumpThroughError";
-  const MTO = "UI/Sovereignty/MercenaryDen/ConfigurationWindow/ActivitiesTitle";
+  const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
     "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
@@ -270,25 +270,22 @@
     const ids = [...new Set((operations ?? []).map((o) => o.dungeonID))].filter((id) => id > 0 && !operationDungeonsAsked.has(id));
     if (!ids.length) return;
     for (const id of ids) operationDungeonsAsked.add(id);
-    void api.loadDungeons(ids).then((rows) => {
-      const next = new Map(operationDungeonTags);
-      for (const id of ids) next.set(id, (rows?.[String(id)]?.contentTags ?? []).map((tag) => tag.id));
-      operationDungeonTags = next;
-    }).catch(() => {});
+    void readMercenaryOperationTags(ids).then(tags => {
+      operationDungeonTags = new Map([...operationDungeonTags, ...tags]);
+    }).catch(() => { for (const id of ids) operationDungeonsAsked.delete(id); });
   });
-  const operationTags = (o: MercenaryDenActivity) => [MERCENARY_FEATURE, ...(operationDungeonTags.get(o.dungeonID) ?? [])];
+  const operationTags = (o: MercenaryDenActivity) => mercenaryOperationTags(o, operationDungeonTags);
   const relatedOperations = $derived((operations ?? []).map(operation => ({
     operation, name: operationName(operation), tags: operationTags(operation),
   })));
-  setContext<() => RelatedMercenaryOperations>(RELATED_MERCENARY_OPERATIONS, () => ({ entries: relatedOperations, open: showOperation }));
+  setContext<() => RelatedMercenaryOperations>(RELATED_MERCENARY_OPERATIONS, () => ({ entries: relatedOperations, open: openOperation }));
   const tagTitle = (id: string) => { const title = tagInfo[id]?.title; return (title ? word("#" + title) : "") || id; };
   const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter((o) => keep(operationTags(o), operationInfo(o))) : []);
   const completed = $derived(completedPage?.operation.id === operationID && completedPage?.characterID === $station.online?.characterID
     ? completedPage : null);
   const operationOpen = $derived(completed?.operation ?? operations?.find(operation => operation.id === operationID) ?? null);
   function operationName(row: MercenaryDenActivity) {
-    const index = operations?.filter(operation => operation.denID === row.denID).findIndex(operation => operation.id === row.id) ?? 0;
-    return word(`#${row.nameID}`) || `${word(MTO) || "Mercenary Tactical Operations"} ${index + 1}`;
+    return mercenaryOperationName(row, operations ?? [], word);
   }
   $effect(() => {
     const character = $station.online?.characterID ?? null;
@@ -616,6 +613,11 @@
   // freelanceprojects util.is_project_manager_for_corporation.
   const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
   let openCorp = $state<number | null>(null), duplicating = $state<FreelanceProject | null>(null), notice = $state("");
+  function openOperation(id: string, separate: boolean): void {
+    if (separate) openMercenaryOperation(id, true);
+    else showOperation(id);
+  }
+
   function showOperation(id: string) {
     if (openMission !== null) flow.closeMissionDetails();
     operationID = id;
@@ -624,7 +626,7 @@
   }
   $effect(() => {
     const r = $jobBoardRequests;
-    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal || r.separateFreelanceJob) return;
+    if (!r || r.separateEpicArc || r.separateDailyGoal || r.separateCorporationGoal || r.separateFreelanceJob || r.separateMercenaryOperation) return;
     serveJobBoardRequest(r.n);
     notice = "";
     if (r.mercenaryOperationID) {
@@ -868,7 +870,12 @@
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>
-            <button type="button" class="jb-mto-open" onclick={() => showOperation(operation.id)}>
+            <button type="button" class="jb-mto-open" onclick={event => openOperation(operation.id, event.shiftKey)}
+              onkeydown={event => {
+                if (!event.shiftKey || (event.key !== "Enter" && event.key !== " ")) return;
+                event.preventDefault();
+                openOperation(operation.id, true);
+              }}>
               <strong>{operationName(operation)}</strong>
               <small>{nameAny("system", operation.solarSystemID)} · {operation.started ? word(MTO_STARTED) || "In Progress" : word(MTO_READY) || "Ready to Start"}</small>
             </button>

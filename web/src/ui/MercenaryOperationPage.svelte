@@ -14,10 +14,11 @@
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
+  import { MERCENARY_CATEGORY_LABEL } from "./mercenaryOpportunities.ts";
   import { showInfo } from "./showInfo.ts";
 
   let { store, flow, operation, name, onBack, onShowSystem, onShowMapBrowser, completed = false, related }: {
-    store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; name: string; onBack: () => void;
+    store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; name: string; onBack?: () => void;
     onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void;
     completed?: boolean;
@@ -38,7 +39,7 @@
   const started = $derived(operation.started || operation.id === startedHere);
   const labels = {
     back: ["UI/Commands/Back", "Back"],
-    category: ["UI/Sovereignty/MercenaryDen/ConfigurationWindow/ActivitiesTitle", "Mercenary Tactical Operations"],
+    category: [MERCENARY_CATEGORY_LABEL, "Mercenary Tactical Operations"],
     status: ["UI/Agency/MercDen/Status", "Status"],
     ready: ["UI/Agency/MercDen/ReadyToStart", "Ready to Start"],
     started: ["UI/Agency/MercDen/InProgress", "In Progress"],
@@ -113,7 +114,7 @@
 {/if}
 
 <article class="mto-page" data-operation={operation.id}>
-  <button type="button" class="mto-back" onclick={onBack}>{word("back")}</button>
+  {#if onBack}<button type="button" class="mto-back" onclick={onBack}>{word("back")}</button>{/if}
   <header>
     <small>{word("category")}</small>
     <h2>{name}</h2>

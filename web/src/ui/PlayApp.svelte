@@ -45,6 +45,9 @@
   import type { EpicArcView } from "../bridge/epicArcs.ts";
   import EpicArcPage from "./EpicArcPage.svelte";
   import DungeonPage from "./DungeonPage.svelte";
+  import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
+  import { MERCENARY_CATEGORY_LABEL, mercenaryOperationName, mercenaryOperationProfile, mercenaryOperationTags, mercenaryOpportunityKey, readMercenaryOperationTags, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
+  import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
   import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonOpportunityKey, dungeonTitleLabels, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import DailyGoalPage from "./DailyGoalPage.svelte";
   import CorporationGoalPage from "./CorporationGoalPage.svelte";
@@ -147,7 +150,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -327,6 +330,11 @@
   let epicArcPopups = $state<EpicArcPopup[]>([]);
   type DungeonPopup = JobDetailsWindow & { job: DungeonJob };
   let dungeonPopups = $state<DungeonPopup[]>([]);
+  type MercenaryOperationPopup = JobDetailsWindow & { operation: MercenaryDenActivity; completed: boolean; available: boolean };
+  let operationPopups = $state<MercenaryOperationPopup[]>([]);
+  let detachedOperations = $state.raw<readonly MercenaryDenActivity[]>([]);
+  let detachedOperationTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
+  let detachedOperationRead: Promise<readonly MercenaryDenActivity[] | null> | null = null;
   let detachedDungeons = $state.raw<readonly DungeonJob[]>([]);
   let dungeonRelatedArcs = $state.raw<EpicArcsRead | null>(null);
   const detachedDungeonBrowse = $derived(detachedDungeons.filter(isDungeonInBrowse));
@@ -438,6 +446,10 @@
     for (const popup of dungeonPopups) closeDungeonPopup(popup);
     for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
     for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
+    for (const popup of operationPopups) closeMercenaryOperationPopup(popup);
+    detachedOperations = [];
+    detachedOperationTags = new Map();
+    detachedOperationRead = null;
     freelanceDuplicate = null;
     detachedDungeons = [];
     dungeonRelatedArcs = null;
@@ -629,6 +641,60 @@
     return titles.filter(Boolean).join(" - ") || plainText(templates?.["UI/Opportunities/WindowTitle"] ?? "") || "Opportunities";
   }
 
+  function closeMercenaryOperationPopup(popup: MercenaryOperationPopup): void {
+    operationPopups = operationPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+  }
+
+  function readDetachedOperations(flow: AppFlow): Promise<readonly MercenaryDenActivity[] | null> {
+    if (detachedOperationRead) return detachedOperationRead;
+    const owner = journalOwner;
+    const read = flow.loadMercenaryOperations().then(operations => {
+      if (session?.flow !== flow || journalOwner !== owner) return null;
+      detachedOperations = operations;
+      const byID = new Map(operations.map(operation => [operation.id, operation]));
+      for (const popup of operationPopups) {
+        const operation = byID.get(popup.operation.id);
+        popup.available = !!operation;
+        if (operation) popup.operation = operation;
+      }
+      return operations;
+    }).catch(() => null).finally(() => {
+      if (detachedOperationRead === read) detachedOperationRead = null;
+    });
+    detachedOperationRead = read;
+    return read;
+  }
+
+  async function openSeparateMercenaryOperation(flow: AppFlow, operationID: string): Promise<void> {
+    const owner = journalOwner;
+    const id = `mercenaryOperationDetails:${operationID}`;
+    const find = () => operationPopups.find(window => window.id === id);
+    const focus = (popup: MercenaryOperationPopup) => { popup.minimized = false; focusJournal(popup); };
+    const existing = find();
+    if (existing) { focus(existing); return; }
+    const cached = hasDetachedDungeonCards ? detachedOperations.find(operation => operation.id === operationID) : undefined;
+    const operation = cached ?? (await readDetachedOperations(flow))?.find(row => row.id === operationID);
+    if (!operation || session?.flow !== flow || journalOwner !== owner) return;
+    const opened = find();
+    if (opened) { focus(opened); return; }
+    operationPopups = [...operationPopups, { ...jobDetailsFrame(id), operation, completed: false, available: true }];
+    activeWinKey = id;
+  }
+
+  const operationWord = (label: string) => plainText($journalWords?.templates[label] ?? "");
+  const operationName = (operation: MercenaryDenActivity) => mercenaryOperationName(operation, detachedOperations, operationWord);
+  const operationCaption = (operation: MercenaryDenActivity) =>
+    `${operationName(operation)} - ${operationWord(MERCENARY_CATEGORY_LABEL) || "Mercenary Tactical Operations"}`;
+  const operationTags = (operation: MercenaryDenActivity) => mercenaryOperationTags(operation, detachedOperationTags);
+  const detachedOperationEntries = $derived(detachedOperations.map(operation => ({
+    operation, name: operationName(operation), tags: operationTags(operation),
+  })));
+  setContext<() => RelatedMercenaryOperations>(RELATED_MERCENARY_OPERATIONS, () => ({
+    entries: detachedOperationEntries,
+    open: openMercenaryOperation,
+  }));
+
   function closeDailyGoalPopup(popup: DailyGoalPopup): void {
     dailyGoalPopups = dailyGoalPopups.filter(window => window.id !== popup.id);
     if (activeWinKey === popup.id) activeWinKey = null;
@@ -690,9 +756,9 @@
     const stop = notices.subscribe(notice => {
       if (!notice || notice.n === seen) return;
       seen = notice.n;
-      if ((!dailyGoalPopups.length && !dungeonPopups.length) || !DAILY_GOAL_NOTICES.has(notice.typeName)) return;
+      if ((!dailyGoalPopups.length && !hasSiteRecommendations) || !DAILY_GOAL_NOTICES.has(notice.typeName)) return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (dailyGoalPopups.length || dungeonPopups.length) void readDailyDetailGoals(flow); }, 50);
+      timer = setTimeout(() => { if (dailyGoalPopups.length || hasSiteRecommendations) void readDailyDetailGoals(flow); }, 50);
     });
     return () => { clearTimeout(timer); stop(); };
   });
@@ -777,9 +843,44 @@
   }
 
   const hasDetachedRelated = $derived(corporationGoalPopups.length > 0 || missionDetailsPopups.length > 0 ||
-    dailyGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0);
+    dailyGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0);
   const hasDetachedDungeonCards = $derived(hasDetachedRelated || epicArcPopups.length > 0);
-  const hasDungeonDetails = $derived(dungeonPopups.length > 0);
+  const hasSiteRecommendations = $derived(dungeonPopups.length > 0 || operationPopups.length > 0);
+  $effect(() => {
+    const flow = session?.flow;
+    if (!flow || !$station?.online?.characterID || !hasDetachedDungeonCards) return;
+    flow.requestWords([MERCENARY_CATEGORY_LABEL]);
+    void readDetachedOperations(flow);
+    const notices = flow.gatewayNotices;
+    let seen = notices.get()?.n;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const stop = notices.subscribe(notice => {
+      if (!notice || seen === notice.n) return;
+      seen = notice.n;
+      const completedID = completedMercenaryOperationID(notice.typeName, notice.payload);
+      const completed = completedID && operationPopups.find(popup => popup.operation.id === completedID);
+      if (completed) completed.completed = true;
+      if (!mercenaryDenNotice(notice.typeName, notice.payload)?.operations) return;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        await detachedOperationRead;
+        if (active) void readDetachedOperations(flow);
+      }, 50);
+    });
+    return () => { active = false; clearTimeout(timer); stop(); };
+  });
+  const detachedOperationDungeons = $derived([...new Set([
+    ...detachedOperations.map(operation => operation.dungeonID),
+    ...operationPopups.map(popup => popup.operation.dungeonID),
+  ])].filter(id => id > 0).sort((left, right) => left - right).join(","));
+  $effect(() => {
+    if (!hasDetachedDungeonCards || !detachedOperationDungeons) return;
+    const ids = detachedOperationDungeons.split(",").map(Number);
+    let current = true;
+    void readMercenaryOperationTags(ids).then(tags => { if (current) detachedOperationTags = tags; }, () => {});
+    return () => { current = false; };
+  });
   $effect(() => {
     const flow = session?.flow;
     const pilot = $station?.online;
@@ -803,7 +904,7 @@
   });
   $effect(() => {
     const flow = session?.flow;
-    if (!flow || !$station?.online?.characterID || !hasDungeonDetails) return;
+    if (!flow || !$station?.online?.characterID || !hasSiteRecommendations) return;
     let current = true;
     void flow.epicArcs().then(arcs => { if (current) dungeonRelatedArcs = arcs; }, () => {});
     void readDailyDetailGoals(flow);
@@ -2001,6 +2102,9 @@
     } else if (request.separateFreelanceJob && request.projectID !== null) {
       serveJobBoardRequest(request.n);
       if (session) void openSeparateFreelanceJob(session.flow, request.projectID);
+    } else if (request.separateMercenaryOperation && request.mercenaryOperationID !== undefined) {
+      serveJobBoardRequest(request.n);
+      if (session) void openSeparateMercenaryOperation(session.flow, request.mercenaryOperationID);
     } else open("jobBoard");
   }));
   // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
@@ -3983,6 +4087,12 @@
         else toggleJournalMinimize(corporationGoal);
         return true;
       }
+      const operation = operationPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (operation) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeMercenaryOperationPopup(operation); }
+        else toggleJournalMinimize(operation);
+        return true;
+      }
       const dungeon = dungeonPopups.find(window => window.id === activeWinKey && !window.minimized);
       if (dungeon) {
         if (close) { void playUiEvent("ui_object_close_play"); closeDungeonPopup(dungeon); }
@@ -4013,7 +4123,7 @@
       const guarded = wins.filter(win => closeGuards.has(win.id));
       const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
-        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0;
+        corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
@@ -4021,6 +4131,7 @@
       for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
       for (const popup of epicArcPopups) closeEpicArcPopup(popup);
       for (const popup of dungeonPopups) closeDungeonPopup(popup);
+      for (const popup of operationPopups) closeMercenaryOperationPopup(popup);
       for (const popup of dailyGoalPopups) closeDailyGoalPopup(popup);
       for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
       for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
@@ -6514,6 +6625,31 @@
               onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
           {/snippet}
         </DungeonPage>
+      </DesktopWindow>
+    {/each}
+    {#each operationPopups as popup (popup.id)}
+      <DesktopWindow win={popup} title={operationCaption(popup.operation)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeMercenaryOperationPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        {#if popup.available || popup.completed}
+          <MercenaryOperationPage store={session.store} flow={session.flow} operation={popup.operation}
+            name={operationName(popup.operation)} completed={popup.completed} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}>
+            {#snippet related()}
+              <RelatedOpportunities store={session!.store} flow={session!.flow} sourceKey={mercenaryOpportunityKey(popup.operation.id)}
+                sourceAgentID={null} sourceSystemID={popup.operation.solarSystemID}
+                profile={mercenaryOperationProfile(operationTags(popup.operation), relevanceTagType)} tagType={relevanceTagType}
+                arcs={dungeonRelatedArcs?.arcs ?? []} featureTag={dungeonRelatedArcs?.featureTag ?? null}
+                daily={dailyDetailRelated} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
+                onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
+                onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
+                onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+            {/snippet}
+          </MercenaryOperationPage>
+        {:else}
+          <p role="status">This operation is unavailable.</p>
+        {/if}
       </DesktopWindow>
     {/each}
     {#each dailyGoalPopups as popup (popup.id)}

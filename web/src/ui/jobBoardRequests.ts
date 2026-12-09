@@ -10,7 +10,7 @@ export interface JobBoardRequest { readonly n: number; readonly projectID: strin
   readonly contentTag?: string; readonly missionAgentID?: number; readonly epicArcID?: number; readonly separateEpicArc?: boolean;
   readonly dailyGoalID?: string; readonly separateDailyGoal?: boolean;
   readonly corporationGoalID?: string; readonly separateCorporationGoal?: boolean;
-  readonly separateFreelanceJob?: boolean }
+  readonly separateFreelanceJob?: boolean; readonly separateMercenaryOperation?: boolean }
 const request = createSignal<JobBoardRequest | null>(null);
 let serial = 0;
 export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonlySignal(request);
@@ -42,8 +42,8 @@ export function openDailyGoalJob(dailyGoalID: string, separateDailyGoal = false)
 export function openCorporationGoalJob(corporationGoalID: string, separateCorporationGoal = false): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", corporationGoalID, separateCorporationGoal });
 }
-export function openMercenaryOperation(mercenaryOperationID: string): void {
-  request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", mercenaryOperationID });
+export function openMercenaryOperation(mercenaryOperationID: string, separateMercenaryOperation = false): void {
+  request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", mercenaryOperationID, separateMercenaryOperation });
 }
 
 /** The window has taken the request. */

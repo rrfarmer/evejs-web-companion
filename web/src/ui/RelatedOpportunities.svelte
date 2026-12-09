@@ -184,7 +184,7 @@
             <FreelanceJobCard {store} job={row.job} onOpen={separate => open(row.job, separate)} />
           {:else if row.kind === "operation" && operations}
             {@const open = operations.open}
-            <MercenaryOperationCard {store} {flow} operation={row.operation} name={row.name} onOpen={() => open(row.operation.id)} />
+            <MercenaryOperationCard {store} {flow} operation={row.operation} name={row.name} onOpen={separate => open(row.operation.id, separate)} />
           {:else if row.kind === "dungeon" && dungeons}
             {@const open = dungeons.open}
             <DungeonCard {store} {flow} job={row.job} onOpen={separate => open(row.job, separate)} />
