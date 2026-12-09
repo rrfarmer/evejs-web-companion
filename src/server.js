@@ -374,6 +374,7 @@ const auth = options.webAuth || webAuth;
 // player's installed client when there is one (src/clientData/clientWords.js).
 const clientWords = options.clientWords || createClientWords({
   clientRoot: config.clientRoot,
+  language: config.clientLanguage,
   onError: (error) => console.warn(`[client-words] the client's localisation could not be read: ${error && error.message}`),
 });
 // Scanner site names from the server's own site packs, for an install with no
@@ -14041,7 +14042,11 @@ app.post("/api/words", requireAuth, (req, res) => {
   const held = bridgeSessions.get(req.webSessionID);
   if (messageIDs.length && held && !held.selectionReleaseUnverified && isGamePortHandle(held.bridgeSessionID)) {
     try {
-      Object.assign(messages, gamePortPilots?.localizedMessages?.({ userid: held.accountID }, held.bridgeSessionID, messageIDs));
+      const nativeMessages = gamePortPilots?.localizedMessages?.({ userid: held.accountID }, held.bridgeSessionID, messageIDs);
+      for (const [id, text] of Object.entries(nativeMessages ?? {})) {
+        // The embedded native lookup currently loads English only.
+        if (config.clientLanguage === "en-us" || messages[id] == null) messages[id] = text;
+      }
     } catch (error) {
       // A pilot released between the words being queued and their request has only the installed words.
       if (error.code !== "NO_LIVE_SESSION") throw error;

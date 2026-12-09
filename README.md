@@ -317,6 +317,7 @@ EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1
 EVEJS_WEB_GATEWAY_TOKEN=       # optional; only the two Docker-EveJS rows above need one
 EVEJS_ICON_CACHE_DIR=/path/to/evejs-web-poc/data/icon-cache
 EVEJS_CLIENT_ROOT=             # installed EVE Online folder on the host, needed for MCC readiness and other client data
+EVEJS_CLIENT_LANGUAGE=en-us    # installed text resource code, for example de or fr
 EVEJS_NATIVE_CLIENT=auto       # Windows game-port pilots can use the installed client's Python layer; set off for JS paths
 EVEJS_PILOT_TRANSPORT=gameport # where a chosen pilot's session is held: gameport (default) or gateway
 EVEJS_PILOT_TRANSPORT_OVERRIDES= # single accounts, e.g. "alice=gateway,bob=gameport"

@@ -4,6 +4,7 @@ services:
   bff:
     environment:
       EVEJS_CLIENT_ROOT: /srv/eve-client
+      EVEJS_CLIENT_LANGUAGE: ${EVEJS_CLIENT_LANGUAGE:-en-us}
     volumes:
       - type: bind
         source: ${EVEJS_CLIENT_ROOT:?set EVEJS_CLIENT_ROOT to the EVE Online folder on the host}

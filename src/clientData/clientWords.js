@@ -81,6 +81,8 @@ function readResourceIndex(text) {
  *   status()           {available, loaded, labels, worded, messages, everyMessageKept, dialogs, language, error}
  */
 function createClientWords({ clientRoot = null, language = "en-us", readFile = fs.readFileSync, onError = () => {} } = {}) {
+  if (!/^[a-z]{2}(?:-[a-z]{2})?$/.test(language)) throw new TypeError("Invalid installed client language code.");
+  const english = language === "en-us" ? null : createClientWords({ clientRoot, readFile, onError });
   let loaded = null;
   let failure = null;
 
@@ -185,7 +187,7 @@ function createClientWords({ clientRoot = null, language = "en-us", readFile = f
   function message(messageID) {
     if (!available() || !Number.isSafeInteger(messageID) || messageID <= 0) return null;
     const all = loadEvery();
-    return all ? all.get(messageID) ?? null : null;
+    return all?.get(messageID) ?? english?.message(messageID) ?? null;
   }
 
   /** A dialog by its name: {type, suppressable, title, body}, the two texts with their parameters unfilled; or null. */
