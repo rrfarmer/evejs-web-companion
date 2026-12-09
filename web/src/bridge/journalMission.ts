@@ -1,7 +1,22 @@
 import { decodeObjectives, type MissionObjectives } from "./missionObjectives.ts";
+import { labelEscaped } from "./labelMarkup.ts";
 import { argumentsOf, questionMarkup, type ClientWording, type NameOf } from "./questions.ts";
 import { readDictEntry, unwrapLong, type JsonValue } from "./wire.ts";
 import type { QuestionWords } from "../store/types.ts";
+import type { NameRef } from "../store/names.ts";
+
+/** The item property handler's important name in mission text and objective rows. */
+export function missionItemName(names: Readonly<Record<string, string | null>>, typeID: number): string | null {
+  const local = names[`localizedType:${typeID}`];
+  const english = names[`type:${typeID}`];
+  return local && english
+    ? `<localized hint="${labelEscaped(english.replaceAll('"', "'"))}">${labelEscaped(local)}*</localized>`
+    : null;
+}
+
+export function missionItemNameRefs(refs: readonly NameRef[]): NameRef[] {
+  return refs.flatMap(ref => ref.kind === "type" ? [ref, { kind: "localizedType", id: ref.id }] : [ref]);
+}
 
 /** Mission HTML uses RGB font colors. LabelText expects ARGB. */
 export function missionMarkup(text: string): string {

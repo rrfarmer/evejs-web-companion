@@ -52,6 +52,7 @@ export type NameKind =
   | "station"
   | "localizedStation"
   | "localizedAgent"
+  | "localizedType"
   | "structure"
   | "system"
   | "region"

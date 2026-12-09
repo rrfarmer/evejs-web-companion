@@ -3,7 +3,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { loadDungeons, type DungeonData } from "../app/api.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { journalMessageMarkup, journalMessagePhrases, missionMarkup, type JournalMissionDetails } from "../bridge/journalMission.ts";
+  import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup, type JournalMissionDetails } from "../bridge/journalMission.ts";
   import { objectiveSystemIDs } from "../bridge/locationWrapper.ts";
   import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneNameRefs } from "../bridge/missionObjectivePane.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
@@ -117,8 +117,9 @@
   function byNumber(messageID: number): QuestionWords {
     return { label: null, parameters: null, text: null, messageID };
   }
+  const importantItemName = (id: number) => missionItemName($names.resolved, id);
   function speak(value: string | number | null): string {
-    return typeof value === "string" ? value : value === null ? "" : questionMarkup(byNumber(value), nameOf, client) ?? "";
+    return typeof value === "string" ? value : value === null ? "" : questionMarkup(byNumber(value), nameOf, { ...client, importantItemName }) ?? "";
   }
   function messageWords(message: MissionMessage): QuestionWords {
     return { label: message.label, text: message.text, parameters: message.parameters, messageID: message.messageID ?? undefined };
@@ -139,6 +140,7 @@
   const blocks = $derived(detail ? objectivePane(detail.objectives, {
     templates: $words.templates, rich: true, nameOf, locationID: place.locationID,
     localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
+    importantItemName,
     messageText: id => speak(id) || null, say,
     securityOf: id => $names.systemSecurity[id] ?? null,
     ownSecurityStatus: () => $station.ownSecurityStatus,
@@ -172,7 +174,7 @@
     flow.requestWords(wordsLabels(phrases));
     for (const { contentID } of dungeonMessages) if (contentID !== null) flow.requestMissionKeywords(agentID, contentID);
     const references = wordsNameRefs(phrases, client);
-    flow.requestNames([...paneNameRefs(detail.objectives), ...references]);
+    flow.requestNames(missionItemNameRefs([...paneNameRefs(detail.objectives), ...references]));
     flow.requestSystemSecurity(objectiveSystemIDs(detail.objectives));
   });
 </script>

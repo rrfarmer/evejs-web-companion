@@ -31,14 +31,14 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { showInfo, subjectOfShowInfoLink } from "./showInfo.ts";
   import { LINK_WORDS, missionLinkFollower, startLinkDrag } from "./linkFollowers.ts";
-  import { journalMessageMarkup, journalMessagePhrases, missionMarkup } from "../bridge/journalMission.ts";
+  import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup } from "../bridge/journalMission.ts";
   import { INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
   import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneNameRefs, type PaneBlock, type PaneMark } from "../bridge/missionObjectivePane.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { formatWholeIsk } from "./isk.ts";
   import { pyStandingText } from "./standingsList.ts";
-  import { questionText, wordsLabels, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
+  import { questionMarkup, questionText, wordsLabels, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
   import { sessionPlace } from "../bridge/sessionPlace.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { mapLocationMenuWords } from "./mapLocationMenu.ts";
@@ -152,6 +152,10 @@
     };
   });
   const saysName = (kind: NameRef["kind"], id: number): string => resolvedName($names.resolved, kind, id, `${kind} ${id}`);
+  const importantItemName = (id: number) => missionItemName($names.resolved, id);
+  const saysMarkup = $derived(conversation?.contentID != null && conversation.agentSaysWords?.messageID != null
+    ? questionMarkup(conversation.agentSaysWords, saysName, { ...saysClient, importantItemName })
+    : null);
   /** A balance of loyalty points (a bigint-safe decimal string) with its thousands grouped; anything else as it came. */
   const groupedPoints = (points: string): string => (/^-?\d+$/.test(points) ? BigInt(points).toLocaleString("en-US") : points);
   // What the agent says, its markup read as the client's dialogue window reads it: a line break as one, the rest of its
@@ -175,7 +179,7 @@
     }
     const refs = wordsNameRefs(said, saysClient);
     if (refs.length > 0) {
-      flow.requestNames(refs);
+      flow.requestNames(missionItemNameRefs(refs));
     }
   });
 
@@ -430,6 +434,7 @@
       rich: true,
       nameOf: nameWithAgents,
       localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
+      importantItemName,
       // session.locationid: the station (or structure) the pilot is in, or the solar system it is flying in.
       locationID: place.locationID,
       // The mission's name is its message with nothing filled in, as the pane's own GetByMessageID has it.
@@ -549,7 +554,7 @@
     }
     const refs = paneNameRefs(objectives).map((ref) => (ref.kind === "owner" && isAgentID(ref.id) ? { kind: "agent" as const, id: ref.id } : ref));
     if (refs.length > 0) {
-      flow.requestNames(refs);
+      flow.requestNames(missionItemNameRefs(refs));
     }
     flow.requestSystemSecurity(objectiveSystemIDs(objectives));
   });
@@ -738,7 +743,9 @@
     {#if talkTitle}
       <h3 class="mission-title">{talkTitle}</h3>
     {/if}
-    <p class="agent-says" style="white-space: pre-line">{replay?.message ?? saysText}</p>
+    <div class="agent-says" style="white-space: pre-line; margin-block: 1em">
+      {#if replay}{replay.message}{:else if saysMarkup !== null}<LabelText markup={missionMarkup(saysMarkup)} followerOf={objectiveFollower} />{:else}{saysText}{/if}
+    </div>
     {#if replay?.timer}<div class="agent-replay-time"><LabelText markup={replay.timer} /></div>{/if}
     {#if missionTime}
       <p class="note mission-time">{missionTime}</p>

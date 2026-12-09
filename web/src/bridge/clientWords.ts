@@ -354,7 +354,8 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: Typ
       // inside a <url=showinfo:...//{[npcOrganization]ownerID}> link whose words are its .name (529886, 530146).
       if (token.type === "npcorganization" && !token.property) { text = id === null ? "" : String(id); break; }
       const kind = id === null ? null : nameKindOf(token, id);
-      const name = id === null || kind === null ? "" : context.nameOf(kind, id);
+      const name = id === null || kind === null ? ""
+        : (kind === "type" && token.property !== "rawName" ? context.importantItemName?.(id) : null) ?? context.nameOf(kind, id);
       if (id !== null && token.type === "item" && token.property === "quantityName") {
         const quantity = numberOf(args[token.settings.quantity ?? ""]) ?? numberOf(token.settings.quantity) ?? 1;
         text = (id === 29 ? context.writeIsk?.(quantity, 2) : null)
@@ -559,6 +560,7 @@ function dictArguments(value: JsonValue | undefined): Record<string, JsonValue> 
 }
 
 export interface TypedContext extends FormatContext {
+  readonly importantItemName?: (typeID: number) => string | null;
   /** The client's templates by label, for the two the conversion words with. */
   readonly templates?: Readonly<Record<string, string | null | undefined>>;
 }
@@ -614,7 +616,7 @@ export function convertTyped(code: JsonValue | undefined, value: JsonValue | und
       if (typeof template === "string") {
         return formatTemplate(template, { quantity, item: typeID }, context);
       }
-      const name = context.nameOf("type", typeID);
+      const name = context.importantItemName?.(typeID) ?? context.nameOf("type", typeID);
       return quantity === null ? name : `${quantity.toLocaleString("en-US")} × ${name}`;
     }
     case UE_LIST: {

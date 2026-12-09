@@ -50,6 +50,7 @@ export interface ClientWording {
   readonly templates: Readonly<Record<string, string | null>>;
   readonly playerID?: number | null;
   readonly extra?: TemplateArguments;
+  readonly importantItemName?: TypedContext["importantItemName"];
 }
 
 /** How a name is looked up for the words below: the page's name cache, or a stand-in. */
@@ -272,6 +273,7 @@ function wordingContext(client: ClientWording, nameOf: NameOf): TypedContext {
   return {
     nameOf,
     playerID: client.playerID ?? null,
+    importantItemName: client.importantItemName,
     templates: client.templates,
     ...intervalWriters(client.templates),
     // A distance in the client's units and its words for them, where they are to hand (DISTANCE_WORD_LABELS).

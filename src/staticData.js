@@ -1072,7 +1072,7 @@ function fillNpcStationName(template, args) {
   return /[{}]/.test(text) ? null : text.trim() || null;
 }
 
-function getLocalizedNpcName(kind, id, locale, templates) {
+function getLocalizedReferenceName(kind, id, locale, templates) {
   const language = locale.split("-")[0];
   const word = (record) => {
     const value = record?.[language] ?? record?.en;
@@ -1080,6 +1080,9 @@ function getLocalizedNpcName(kind, id, locale, templates) {
   };
   if (kind === "localizedAgent") {
     return getAgentName(id) ? word(buildJsonlIndex("npcCharacters.jsonl").get(id)?.name) : null;
+  }
+  if (kind === "localizedType") {
+    return word(buildJsonlIndex("types.jsonl").get(id)?.name);
   }
 
   const station = buildJsonlIndex("npcStations.jsonl").get(id);
@@ -2772,7 +2775,7 @@ return {
   getSystemPlanets,
   getColonySystems,
   getSystemStations,
-  getLocalizedNpcName,
+  getLocalizedReferenceName,
   NPC_STATION_NAME_LABELS,
   getStationName,
   getStationShortName,

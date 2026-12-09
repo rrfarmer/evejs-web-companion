@@ -17,7 +17,7 @@
 // left out, and the page shows only what it can say.
 //
 
-import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
+import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM, type TypedContext } from "./clientWords.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
 import { INTERVAL_WORD_LABELS, intervalWriters } from "./timeInterval.ts";
 import { LOCATION_WORD_LABELS, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
@@ -144,6 +144,7 @@ export interface PaneContext {
   readonly rich?: boolean;
   readonly nameOf: (kind: NameKind, id: number) => string;
   readonly localizedStation?: (id: number) => string | null;
+  readonly importantItemName?: TypedContext["importantItemName"];
   /** session.locationid: the station the pilot is docked in, or the solar system it is flying in. */
   readonly locationID: number | null;
   /** A mission's name from its message's number, as the client's GetByMessageID gives it; null when it cannot be had. */
@@ -232,7 +233,7 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
   const words = (label: string, args: Record<string, string | number> = {}): string | null => {
     const template = context.templates[label];
     if (typeof template !== "string") return null;
-    const formatted = formatTemplate(template, args, { nameOf: context.nameOf, ...writers });
+    const formatted = formatTemplate(template, args, { nameOf: context.nameOf, importantItemName: context.importantItemName, ...writers });
     return context.rich ? formatted : plainText(formatted);
   };
   const writers = intervalWriters(context.templates);
