@@ -18,7 +18,7 @@
   import { ownerContactMenuEntries, ownerContactMenuWords, type ScopedContactAction } from "./contactAction.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
   import EpicArcChapters from "./EpicArcChapters.svelte";
-  import EpicArcRelated from "./EpicArcRelated.svelte";
+  import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
@@ -27,6 +27,7 @@
   import { showInfo } from "./showInfo.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
+  const relatedProfile = new Map([["feature_epic_arcs", 15]]);
   const FACTION_TYPE = 30;
   const SHOW_INFO = "UI/Commands/ShowInfo";
   const SHOW_TYPE_INFO = "UI/Common/ShowTypeInfo";
@@ -159,7 +160,8 @@
   </div>
   <EpicArcChapters {store} {flow} {arc} {onTalk} />
   {#key arc.epicArcID}
-    <EpicArcRelated {store} {flow} {arc} {arcs} {featureTag} {onOpenArc} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser} />
+    <RelatedOpportunities {store} {flow} sourceKey={`epic_arcs:${arc.epicArcID}`} sourceAgentID={arc.activeAgentID}
+      profile={relatedProfile} tagType={() => "feature"} {arcs} {featureTag} {onOpenArc} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser} />
   {/key}
 </div>
 {#if contact}<ContactActionDialog {store} {flow} action={contact} contactType={contact.scope} done={() => contact = null} />{/if}

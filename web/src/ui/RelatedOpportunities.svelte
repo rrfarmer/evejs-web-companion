@@ -3,13 +3,16 @@
   import { loadClientMission } from "../app/api.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { isEpicArcInBrowse, type EpicArcView } from "../bridge/epicArcs.ts";
-  import { agentMissionContentTags, isMissionInBrowse, jumpScore } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, isMissionInBrowse, relevanceScore } from "../bridge/jobBoardTags.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import type { JournalMission } from "../store/types.ts";
   import EpicArcCard from "./EpicArcCard.svelte";
   import MissionJobCard from "./MissionJobCard.svelte";
 
-  let { store, flow, arc, arcs, featureTag, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
-    store: ClientStore; flow: AppFlow; arc: EpicArcView; arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
+  let { store, flow, sourceKey, sourceAgentID, profile, tagType, arcs, featureTag, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; sourceKey: string; sourceAgentID: number | null;
+    profile: ReadonlyMap<string, number>; tagType: (id: string) => string | null;
+    arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
     onOpenArc: (arcID: number, separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void;
     onTalk: (agentID: number) => Promise<void>; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -25,8 +28,8 @@
   const missions = $derived(canReadMissions && $agents.journal
     ? [...$agents.journal.active, ...$agents.journal.offered].filter(isMissionInBrowse)
     : []);
-  const tags = new Map<number, Promise<boolean>>();
-  let relatedMissions = $state<typeof missions>([]);
+  const tags = new Map<number, Promise<readonly string[]>>();
+  let missionCandidates = $state.raw<{ mission: JournalMission; tags: readonly string[] }[]>([]);
   $effect(() => {
     flow.requestWords([title, empty, previous, next]);
     if (canReadMissions && !$agents.journal) void flow.loadJournal().catch(() => {});
@@ -36,42 +39,41 @@
     let current = true;
     const source = missions;
     void Promise.all(source.map(async mission => {
-      if (mission.missionID === null) return false;
+      if (mission.missionID === null) return { mission, tags: agentMissionContentTags(null) };
       const id = mission.missionID;
-      const matches = tags.get(id) ?? loadClientMission(id)
-        .then(record => agentMissionContentTags(record).includes("feature_epic_arcs"), () => false);
-      tags.set(id, matches);
-      return matches;
-    })).then(matches => {
-      if (current) relatedMissions = source.filter((_, index) => matches[index]);
+      const read = tags.get(id) ?? loadClientMission(id)
+        .then(agentMissionContentTags, () => agentMissionContentTags(null));
+      tags.set(id, read);
+      return { mission, tags: await read };
+    })).then(rows => {
+      if (current) missionCandidates = rows;
     });
     return () => { current = false; };
   });
 
   const systemOf = (agentID: number | null) => agentID === null ? null : $agents.agentSolarSystems[agentID] ?? null;
-  const origin = $derived(systemOf(arc.activeAgentID));
+  const origin = $derived(systemOf(sourceAgentID));
   const candidates = $derived([
-    ...arcs.filter(isEpicArcInBrowse).map(related => ({ key: `epic_arcs:${related.epicArcID}`, agentID: related.activeAgentID, arc: related, mission: null })),
-    ...relatedMissions.map(mission => ({ key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, arc: null, mission })),
-  ]);
+    ...arcs.filter(isEpicArcInBrowse).map(arc => ({ key: `epic_arcs:${arc.epicArcID}`, agentID: arc.activeAgentID, arc, mission: null, tags: ["feature_epic_arcs"] })),
+    ...missionCandidates.map(({ mission, tags }) => ({ key: `agent_missions:${mission.agentID}`, agentID: mission.agentID, arc: null, mission, tags })),
+  ].filter(row => row.tags.some(tag => profile.has(tag))));
   $effect(() => {
-    for (const { agentID } of [ ...candidates, { agentID: arc.activeAgentID } ]) {
+    for (const { agentID } of [...candidates, { agentID: sourceAgentID }]) {
       if (agentID !== null) flow.requestAgentSolarSystem(agentID);
     }
     const systems = candidates.map(row => systemOf(row.agentID)).filter((id): id is number => id !== null);
     if (origin !== null) flow.requestAutopilotJumps(origin, systems);
   });
 
-  // EpicArcJob has only the epic-arcs feature tag. All matching candidates have the same
-  // tag score, so RelatedJobCardSection orders them by the arc's jump score.
-  const rank = (agentID: number | null) => {
+  const jumpsFromSource = (agentID: number | null): number | null => {
     const destination = systemOf(agentID);
-    if (origin === null || destination === null || origin === destination) return jumpScore(0);
-    const jumps = $names.autopilotJumps[`${origin}:${destination}`];
-    return jumps === undefined ? 0 : jumpScore(jumps);
+    if (origin === null || destination === null) return null;
+    if (origin === destination) return 0;
+    return $names.autopilotJumps[`${origin}:${destination}`] ?? Infinity;
   };
-  const rows = $derived(candidates.map(row => ({ ...row, score: rank(row.agentID) }))
-    .sort((a, b) => b.score - a.score).slice(0, 11).filter(row => row.arc?.epicArcID !== arc.epicArcID));
+  const rows = $derived(candidates.map(row => ({ ...row, score: relevanceScore(profile, row.tags, tagType, jumpsFromSource(row.agentID)) }))
+    .filter(row => row.score > 0).sort((a, b) => b.score - a.score)
+    .slice(0, 11).filter(row => row.key !== sourceKey));
 
   const cardWidth = 250, gap = 8;
   let track = $state<HTMLDivElement>();

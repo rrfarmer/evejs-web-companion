@@ -8,15 +8,16 @@
   // (an agent mission's card), where it has the board's Back.
   import { isSessionLost } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow, SeparateMissionDetails } from "../app/flow.ts";
+  import type { AppFlow, EpicArcsRead, SeparateMissionDetails } from "../app/flow.ts";
   import { openAgentMissionJob, openEpicArcJob, openJobBoardBrowse } from "./jobBoardRequests.ts";
   import { loadContentTags } from "../app/api.ts";
-  import { PRIMARY_MISSION_FEATURE_TAGS, sortContentTags } from "../bridge/jobBoardTags.ts";
+  import { contentTagWeight, PRIMARY_MISSION_FEATURE_TAGS, sortContentTags } from "../bridge/jobBoardTags.ts";
   import { fleetMissionLink, FLEET_MISSION_DRAG_HINT, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
+  import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import { agentActionsLabels as ownerMenuLabels, opportunityAgentActions } from "./opportunityAgentMenu.ts";
   import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
@@ -104,16 +105,17 @@
   const epicMissionID = $derived(opportunities && fleetOwnerID === undefined && missionTagIDs?.includes("feature_epic_arcs")
     ? missionDetails?.contentID ?? null : null);
   const epicAgentID = $derived(epicMissionID === null ? null : missionDetails?.agentID ?? null);
-  let parentArcID = $state<number | null>(null);
+  let epic = $state.raw<EpicArcsRead | null>(null);
+  const isEpicMission = $derived(epicMissionID !== null);
+  const parentArcID = $derived(isEpicMission
+    ? epic?.arcs.find(arc => arc.activeMissionID === epicMissionID && arc.activeAgentID === epicAgentID)?.epicArcID ?? null
+    : null);
   $effect(() => {
     void $epicArcChanged;
-    const missionID = epicMissionID, agentID = epicAgentID;
-    parentArcID = null;
-    if (missionID === null || agentID === null) return;
+    if (!missionTagIDs?.includes("feature_epic_arcs")) return;
     let current = true;
     void flow.epicArcs().then(result => {
-      if (!current) return;
-      parentArcID = result?.arcs.find(arc => arc.activeMissionID === missionID && arc.activeAgentID === agentID)?.epicArcID ?? null;
+      if (current && result) epic = result;
     }).catch(() => {});
     return () => { current = false; };
   });
@@ -127,6 +129,15 @@
     if (shift && openSeparateArc) openSeparateArc(flow, arcID);
     else openEpicArcJob(arcID);
   }
+  function viewRelatedMission(agentID: number, shift: boolean): void {
+    if (shift && openSeparate) openSeparate(flow, agentID);
+    else openAgentMissionJob(agentID);
+  }
+  const missionTagType = (id: string): string | null => tagFacts[id]?.type
+    ?? (id.startsWith("feature_") ? "feature" : id.startsWith("career_path_") ? "career_path" : id.startsWith("activity_") ? "activity" : null);
+  const relatedProfile = $derived(new Map((missionTagIDs ?? ["feature_agent_missions"]).map(id => [
+    id, id === "feature_agent_missions" ? 15 : id === "feature_epic_arcs" ? 20 : contentTagWeight(id, missionTagType(id)),
+  ])));
   const headerSystemID = $derived(opportunities && missionDetails
     ? $agents.agentSolarSystems[missionDetails.agentID] ?? null
     : null);
@@ -762,6 +773,13 @@
       <div class="mission-block-text mission-page-extra" style="white-space: pre-line; margin-block: 1em">
         {#if page.extra.markup}<LabelText markup={page.extra.markup} followerOf={briefingFollower} />{:else}{page.extra.text}{/if}
       </div>
+    {/if}
+    {#if opportunities && missionDetails}
+      {#key `${pageAgentID}:${missionDetails.contentID}:${fleetOwnerID ?? ""}`}
+        <RelatedOpportunities {store} {flow} sourceKey={`agent_missions:${pageAgentID}${fleetOwnerID === undefined ? "" : `_${fleetOwnerID}`}`} sourceAgentID={pageAgentID}
+          profile={relatedProfile} tagType={missionTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
+          onOpenArc={viewEpicArc} onViewMission={viewRelatedMission} onTalk={async id => talkToAgent(id)} {onShowSystem} {onShowMapBrowser} />
+      {/key}
     {/if}
   </section>
 {/if}
