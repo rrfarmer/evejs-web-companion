@@ -30,6 +30,9 @@
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
+  import OwnerPicture from "./OwnerPicture.svelte";
+  import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
 
   let { store, flow, onBack, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; onBack?: () => void;
@@ -49,6 +52,10 @@
   const standings = store.standings;
   // svelte-ignore state_referenced_locally
   const skills = store.skills;
+  // svelte-ignore state_referenced_locally
+  const imageServer = flow.imageServer;
+  // svelte-ignore state_referenced_locally
+  const ownerLogos = flow.ownerLogos;
   const place = $derived(sessionPlace($flight.status, $station.online));
   let busy = $state(false);
   let error = $state("");
@@ -87,6 +94,12 @@
     return missionLinkFollower(url, flow, label => plainText($words.templates[label] ?? LINK_WORDS[label] ?? ""), text,
       place.locationID !== null && place.locationID !== place.solarSystemID
         ? { store, menu: locationMenu, onShowSystem, onShowMapBrowser } : undefined);
+  }
+
+  function agentPortraits(id: number): string[] {
+    const portrait = portraitUrl($imageServer, id, 64);
+    const silhouette = clientTexture(portraitDefaultPath(64));
+    return portrait ? [portrait, silhouette] : [silhouette];
   }
 
   function openLocationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, text: string, runs: readonly PlaceRun[]): void {
@@ -250,9 +263,16 @@
     }
     // The names in the steps and the rewards, and those the mission's own text is filled with.
     const said = pageMessageIDs(held.record).map(byNumber);
-    const refs = [{ kind: "agent" as const, id: held.agentID }, ...pageNameRefs(pageInput), ...wordsNameRefs(said, pageClient(held.agentID, held.contentID))]
+    const refs: NameRef[] = [
+      { kind: "agent" as const, id: held.agentID }, { kind: "localizedAgent" as const, id: held.agentID }, { kind: "ownerType" as const, id: held.agentID },
+      ...pageNameRefs(pageInput), ...wordsNameRefs(said, pageClient(held.agentID, held.contentID)),
+    ]
       .map((ref) => (ref.kind === "owner" && isAgentID(ref.id) ? { kind: "agent" as const, id: ref.id } : ref));
+    const corporationID = pageInput.agent?.corporationID;
+    if (corporationID != null) refs.push({ kind: "localizedCorporation", id: corporationID });
     flow.requestNames(missionItemNameRefs(refs));
+    flow.loadImageServer();
+    flow.loadOwnerLogos();
     // The banner about reduced rewards turns on where the agent is, which the client asks the server.
     const agentToLocate = pageAgentToLocate(pageInput);
     if (agentToLocate !== null) {
@@ -273,6 +293,26 @@
   });
   const STEP_MARKS: Readonly<Record<StepState, readonly [string, string]>> = { done: ["✓", "done"], open: ["○", "not yet"], failed: ["✕", "failed"] };
 </script>
+
+{#snippet ownerCard(kind: "agent" | "corporation", id: number, typeID: number, name: string, urls: readonly string[], top: string | null, bottom: string | null, low = false)}
+  {@const local = $names.resolved[`${kind === "agent" ? "localizedAgent" : "localizedCorporation"}:${id}`]}
+  {@const displayName = local ? local + "*" : name}
+  {@const url = `showinfo:${typeID}//${id}`}
+  {@const follower = briefingFollower(url, displayName)}
+  <div class="mission-page-card {kind}">
+    <button type="button" class="mission-owner-image" class:portrait={kind === "agent"} aria-label={displayName}
+      title={displayName} draggable="true" onclick={follower?.follow}
+      ondragstart={event => startLinkDrag(event, url, displayName)}>
+      <OwnerPicture name={displayName} {urls} size={64} />
+    </button>
+    <div class="mission-owner-lines">
+      {#if top}<span class="mission-page-card-line" class:standing={kind === "corporation"} class:low>{top}</span>{/if}
+      <button type="button" class="mission-page-card-name evelink showInfo" title={local ? name : follower?.hint}
+        draggable="true" onclick={follower?.follow} ondragstart={event => startLinkDrag(event, url, displayName)}>{displayName}</button>
+      {#if bottom}<span class="mission-page-card-line minor">{bottom}</span>{/if}
+    </div>
+  </div>
+{/snippet}
 
 {#snippet pageSteps(group: PageSteps)}
   {#if group.steps.length > 0}
@@ -378,18 +418,14 @@
       <p class="note mission-warning">{page.important}</p>
     {/if}
     {#if page.agent}
+      {@const corporationID = pageInput?.agent?.corporationID}
       <div class="mission-page-cards">
-        <div class="mission-page-card agent">
-          {#if page.agent.level}<span class="mission-page-card-line">{page.agent.level}</span>{/if}
-          <strong class="mission-page-card-name">{page.agent.name}</strong>
-          {#if page.agent.division}<span class="mission-page-card-line minor">{page.agent.division}</span>{/if}
-        </div>
-        {#if page.corporation}
-          <div class="mission-page-card corporation">
-            {#if page.corporation.standing}<span class="mission-page-card-line standing" class:low={page.corporation.standingLow}>{page.corporation.standing}</span>{/if}
-            <strong class="mission-page-card-name">{page.corporation.name}</strong>
-            {#if page.corporation.faction}<span class="mission-page-card-line minor">{page.corporation.faction}</span>{/if}
-          </div>
+        {@render ownerCard("agent", pageAgentID, Number($names.resolved["ownerType:" + pageAgentID]) || 1373,
+          page.agent.name, agentPortraits(pageAgentID), page.agent.level, page.agent.division)}
+        {#if page.corporation && corporationID != null}
+          {@const logo = $ownerLogos?.corporations[corporationID]}
+          {@render ownerCard("corporation", corporationID, 2, page.corporation.name, logo ? [clientTexture(logo)] : [],
+            page.corporation.standing, page.corporation.faction, page.corporation.standingLow)}
         {/if}
       </div>
     {/if}
@@ -426,3 +462,12 @@
 {#if homeStationID !== null}
   <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
 {/if}
+
+<style>
+  .mission-page-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; }
+  .mission-page-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.65rem; align-items: center; }
+  .mission-owner-image { display: flex; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .mission-owner-image.portrait { border-radius: 50%; overflow: hidden; }
+  .mission-owner-lines { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+  .mission-owner-lines .mission-page-card-name { text-align: left; white-space: normal; }
+</style>
