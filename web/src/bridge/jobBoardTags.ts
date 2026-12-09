@@ -98,8 +98,7 @@ export function relevanceScore(profile: ReadonlyMap<string, number>, tagIDs: rea
   return score ? score + jumpScore(jumps) : score;
 }
 
-/** BaseJob._check_keywords: every keyword in the lowered title or the lowered system name. The keywords are not
- * lowered (PageFilters._search_submitted adds the text as typed), so a keyword with a capital never matches. */
+/** BaseJob._check_keywords consumes the lowercase keywords supplied by storage.py. */
 export function checkKeywords(keywords: readonly string[], job: Pick<JobSortInfo, "title" | "systemName">): boolean {
   const title = job.title.toLowerCase(), system = job.systemName.toLowerCase();
   return keywords.every((keyword) => title.includes(keyword) || (system !== "" && system.includes(keyword)));

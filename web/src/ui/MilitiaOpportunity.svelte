@@ -1,14 +1,17 @@
 <script lang="ts">
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { MILITIA_FACTIONS, type MilitiaFactionID, type MilitiaOffice } from "../bridge/militiaEnlistment.ts";
+  import { MILITIA_FACTIONS, militiaOpportunityTitleLabel, type MilitiaFactionID, type MilitiaOffice } from "../bridge/militiaEnlistment.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import { untrackMilitiaJob } from "./jobTracking.ts";
   import { openTheatersOfWar } from "./theatersOfWarRequests.ts";
 
-  let { store, flow, factionID }: { store: ClientStore; flow: AppFlow; factionID: MilitiaFactionID } = $props();
+  let { store, flow, factionID, onOffice }: {
+    store: ClientStore; flow: AppFlow; factionID: MilitiaFactionID;
+    onOffice?: (faction: MilitiaFactionID, system: number | null) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const station = store.station;
   // svelte-ignore state_referenced_locally
@@ -25,7 +28,7 @@
   let problem = $state("");
   let docking = $state(false);
   const faction = $derived(MILITIA_FACTIONS[factionID]);
-  const titleLabel = $derived(`UI/FactionWarfare/frontlinesDashboard/CTA${faction.banner}`);
+  const titleLabel = $derived(militiaOpportunityTitleLabel(factionID));
   const arrived = $derived(office != null && $station.online?.stationID === office.stationID);
   const inOfficeSystem = $derived(office != null && $station.online?.solarSystemID === office.systemID && !$station.online?.stationID && !$station.online?.structureID);
   const title = $derived(word(titleLabel, `Enlist with ${resolvedName($names.resolved, "owner", factionID, faction.name)}`));
@@ -44,10 +47,15 @@
     const pilot = $station.online?.characterID;
     const system = $station.online?.solarSystemID;
     office = undefined;
+    onOffice?.(id, null);
     problem = "";
     if (!pilot || !system) return;
     let current = true;
-    void flow.nearestMilitiaOffice(id, true).then((data) => { if (current) office = data; }, (error: unknown) => {
+    void flow.nearestMilitiaOffice(id, true).then((data) => {
+      if (!current) return;
+      office = data;
+      onOffice?.(id, data?.systemID ?? null);
+    }, (error: unknown) => {
       if (!current) return;
       office = null;
       problem = error instanceof Error ? error.message : String(error);

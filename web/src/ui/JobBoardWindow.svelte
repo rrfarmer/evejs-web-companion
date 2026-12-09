@@ -70,6 +70,7 @@
   import { resolvedName } from "../store/names.ts";
   import FreelanceJobPage from "./FreelanceJobPage.svelte";
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
+  import { MILITIA_FACTIONS, militiaIsPirate, militiaOpportunityTitleLabel, type MilitiaFactionID } from "../bridge/militiaEnlistment.ts";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID, type DungeonOpportunityIdentity } from "../bridge/dungeonJobs.ts";
   import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
@@ -170,20 +171,51 @@
   // _check_keywords against each job's title and system (sortInfo below)
   let keywords = $state.raw<readonly string[]>([]);
   let searchText = $state("");
-  const normalizedKeywords = $derived(keywords.map(keyword => keyword.toLowerCase()));
-  const filtering = $derived(tab === "browse" && (contentTagFilter.length > 0 || keywords.length > 0));
+  type BoardFilters = { tags: readonly string[]; keywords: readonly string[] };
+  const emptyFilters: BoardFilters = { tags: [], keywords: [] };
+  const activeFilterKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".opportunities_active_page_filter" : null);
+  const savedActiveFilters = $derived.by((): BoardFilters => {
+    if (!activeFilterKey) return emptyFilters;
+    try {
+      const data: { tags?: unknown; keywords?: unknown } | null = JSON.parse(localStorage.getItem(activeFilterKey) ?? "null");
+      const strings = (values: unknown) => Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
+      return { tags: strings(data?.tags), keywords: strings(data?.keywords) };
+    } catch { return emptyFilters; }
+  });
+  let changedActiveFilters = $state.raw<{ key: string; value: BoardFilters } | null>(null);
+  let activeSearchText = $state("");
+  const activeFilters = $derived(changedActiveFilters?.key === activeFilterKey ? changedActiveFilters.value : savedActiveFilters);
+  const pageFilters = $derived(tab === "active" ? activeFilters : { tags: contentTagFilter, keywords });
+  const normalizedKeywords = $derived(pageFilters.keywords.map(keyword => keyword.toLowerCase()));
+  const filtering = $derived(tab !== "unclaimed" && (pageFilters.tags.length > 0 || pageFilters.keywords.length > 0));
+
+  function setPageFilters(filters: BoardFilters): void {
+    if (tab === "active") {
+      const key = activeFilterKey;
+      if (!key) return;
+      changedActiveFilters = { key, value: filters };
+      try { localStorage.setItem(key, JSON.stringify(filters)); } catch { /* retain the live choice */ }
+    } else {
+      contentTagFilter = filters.tags;
+      keywords = filters.keywords;
+    }
+  }
+  function setSearchText(value: string): void {
+    if (tab === "active") activeSearchText = value;
+    else searchText = value;
+  }
   // EpicArcsFeaturePage reads only ProviderType.EPIC_ARCS, including when a mission shares its category tag.
   const keep = (tags: readonly string[], info: JobSortInfo, fromEpicArcs = false) =>
-    (browseFeature !== "feature_epic_arcs" || fromEpicArcs) &&
-    (!filtering || checkContentTags(contentTagFilter, tags) && checkKeywords(normalizedKeywords, info));
+    (tab !== "browse" || browseFeature !== "feature_epic_arcs" || fromEpicArcs) &&
+    (!filtering || checkContentTags(pageFilters.tags, tags) && checkKeywords(normalizedKeywords, info));
   // PageFilters._search_submitted: a typed title of an available tag adds the tag, any other text a keyword; cleared
   function searchSubmitted(): void {
-    const text = searchText;
-    searchText = "";
+    const text = tab === "active" ? activeSearchText : searchText;
+    setSearchText("");
     if (!text) return;
     const tag = availableTags.find((t) => t.title === text);
-    if (tag) contentTagFilter = [...contentTagFilter, tag.id];
-    else if (!keywords.includes(text)) keywords = [...keywords, text];
+    if (tag) setPageFilters({ ...pageFilters, tags: [...pageFilters.tags, tag.id] });
+    else if (!pageFilters.keywords.includes(text)) setPageFilters({ ...pageFilters, keywords: [...pageFilters.keywords, text] });
   }
   // job_board_settings.sort_by_setting (BrowseSortBy) and PageFilters._get_sort_menu's radio items
   const sortSettingKey = $derived($station.online ? "evejs.play." + $station.online.characterID + ".BrowseSortBy" : null);
@@ -233,9 +265,12 @@
   const operationInfo = (o: MercenaryDenActivity): JobSortInfo => ({ key: `op:${o.id}`, title: operationName(o), systemName: systemName(o.solarSystemID), jumps: jumpsTo(o.solarSystemID), expiry: o.expiresAt ?? null });
   // The systems the browse page's jobs are in: their agents' systems asked, then the jump counts to them
   $effect(() => {
-    if (tab !== "browse") return;
-    for (const m of missions.browse) if (m.agentID) flow.requestAgentSolarSystem(m.agentID);
-    const systems = [...missions.browse.map((m) => agentSystem(m.agentID)), ...epicLists.browse.map((a) => agentSystem(a.activeAgentID)), ...(operations ?? []).map((o) => o.solarSystemID)]
+    if (tab === "unclaimed") return;
+    const missionRows = tab === "active" ? missions.active : missions.browse;
+    const arcs = tab === "active" ? epicLists.active : epicLists.browse;
+    const agentIDs = [...missionRows.map(m => m.agentID), ...arcs.map(a => a.activeAgentID)];
+    for (const id of agentIDs) if (id) flow.requestAgentSolarSystem(id);
+    const systems = [...agentIDs.map(agentSystem), ...(tab === "browse" ? operations ?? [] : []).map(o => o.solarSystemID)]
       .filter((id): id is number => typeof id === "number" && id > 0);
     for (const id of systems) flow.requestNames([{ kind: "system", id }]);
     if (hereSystem !== null && systems.length) flow.requestAutopilotJumps(hereSystem, systems);
@@ -261,15 +296,17 @@
     return { key: `job:${j.project.projectID}`, title: j.project.name, systemName: systemName(system), jumps: system === null && !projectLocations(j).length ? 0.5 : jumpsTo(system), expiry: null };
   };
   $effect(() => {
-    if (!(board?.browse.length || goalLists.browse.some(g => g.locations.length)) || placesAsked) return;
+    if (!(board?.browse.length || board?.active.length || [...goalLists.browse, ...goalLists.active].some(g => g.locations.length)) || placesAsked) return;
     placesAsked = true;
     void flow.loadStarMap().then((map) => { systemParents = new Map(map.systems.map((row) => [row[0], [row[6], row[5]] as const])); }).catch(() => {});
     void api.loadAgentPlaces().then((places) => { stationSystems = places?.stations ?? {}; }).catch(() => {});
   });
   $effect(() => {
-    if (!systemParents || hereSystem === null || (!board && !goalLists.browse.length)) return;
-    const systems = [...(board?.browse ?? []).flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!)),
-      ...goalLists.browse.flatMap((g) => locationSolarSystems(g.locations ?? [], systemParents!))];
+    if (!systemParents || hereSystem === null || tab === "unclaimed") return;
+    const projectRows = board?.[tab] ?? [];
+    const goalRows = goalLists[tab];
+    const systems = [...projectRows.flatMap((j) => locationSolarSystems(projectLocations(j), systemParents!)),
+      ...goalRows.flatMap((g) => locationSolarSystems(g.locations ?? [], systemParents!))];
     if (systems.length) flow.requestAutopilotJumps(hereSystem, systems.slice(0, 500));
   });
   const methodTagsOf = (method: string | null | undefined) => (method && methodTags?.get(method)) || [];
@@ -279,8 +316,8 @@
       methodTagsAsked = true;
       void contributionMethodTags(flow).then(tags => { methodTags = tags; });
     }
-    if (tab !== "browse") return;
-    const ids = [...new Set([...contentTagFilter, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
+    if (tab === "unclaimed") return;
+    const ids = [...new Set([...pageFilters.tags, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
     if (ids.length) void api.loadContentTags(ids).then((got) => {
       tagInfo = { ...tagInfo, ...got };
       flow.requestWords(Object.values(got).flatMap(tag =>
@@ -288,8 +325,8 @@
     }).catch(() => {});
   });
   $effect(() => {
-    if (tab !== "browse") return;
-    for (const m of missions.browse) {
+    if (tab === "unclaimed") return;
+    for (const m of (tab === "active" ? missions.active : missions.browse)) {
       const id = m.missionID;
       if (id === null || missionTagsAsked.has(id)) continue;
       missionTagsAsked.add(id);
@@ -342,7 +379,7 @@
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter(d => isDailyGoalInBrowse(d, $station.cloneGrade)), active: own.filter(d => d.current > 0 && !dailyGoalDone(d)), unclaimed: daily.filter(dailyCanClaim) };
   });
-  const shownDaily = $derived(tab === "browse" ? dailyLists.browse.filter(d => keep(dailyTags(d), dailyInfo(d))) : tab === "active" ? dailyLists.active : dailyLists.unclaimed);
+  const shownDaily = $derived(tab === "unclaimed" ? dailyLists.unclaimed : dailyLists[tab].filter(d => keep(dailyTags(d), dailyInfo(d))));
   const relatedDaily = $derived(dailyLists.browse.map(goal => ({ goal, tags: dailyTags(goal) })));
   // The epic arcs (features/epic_arcs: EpicArcJob): in Browse those available, started or replayable; in Active the
   // started ones. Not trackable, no rewards to claim.
@@ -357,7 +394,7 @@
     const arcs = epic?.arcs ?? [];
     return { browse: arcs.filter(isEpicArcInBrowse), active: arcs.filter((a) => a.state === ARC_STARTED) };
   });
-  const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter((a) => keep(["feature_epic_arcs"], arcInfo(a), true)) : tab === "active" ? epicLists.active : []);
+  const shownArcs = $derived(tab === "unclaimed" ? [] : epicLists[tab].filter(a => keep(["feature_epic_arcs"], arcInfo(a), true)));
   const arcOpen = $derived(openArc === null ? null : epic?.arcs.find((a) => a.epicArcID === openArc) ?? null);
   // The dungeons (features/dungeons: the combat anomalies', ore anomalies', ice belts', Homefront operations' and
   // cosmic signatures' providers, DungeonJob; a signature never in Browse): in
@@ -370,7 +407,8 @@
   });
   const activeDungeons = $derived(dungeons.filter((d) => d.active || trackedDungeonIDs.has(dungeonJobID(d))));
   const browseDungeons = $derived(dungeons.filter(isDungeonInBrowse));
-  const shownDungeons = $derived(tab === "browse" ? browseDungeons.filter(d => keep(dungeonJobTags(d), dungeonInfo(d))) : tab === "active" ? activeDungeons : []);
+  const shownDungeons = $derived(tab === "unclaimed" ? [] : (tab === "active" ? activeDungeons : browseDungeons)
+    .filter(d => keep(dungeonJobTags(d), dungeonInfo(d))));
   const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
   setContext<() => RelatedDungeonJobs>(DUNGEON_OPPORTUNITIES, () => ({ jobs: browseDungeons, open: openDungeonPage }));
   $effect(() => {
@@ -422,7 +460,7 @@
     return { browse: active.filter(canContributeToCorporationGoal), active: active.filter(g => g.myProgress > 0 && canContributeToCorporationGoal(g)), unclaimed: all.filter(g => g.myUnclaimed > 0) };
   });
   const goalTags = (goal: CorporationGoal) => corporationGoalTags(goal, methodTagsOf(goal.methodID));
-  const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter(g => keep(goalTags(g), goalInfo(g))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
+  const shownGoals = $derived(tab === "unclaimed" ? goalLists.unclaimed : goalLists[tab].filter(g => keep(goalTags(g), goalInfo(g))));
   const goalOpen = $derived(openGoal === null ? null : [...(goals?.active ?? []), ...(goals?.inactive ?? [])].find((g) => g.goalID === openGoal) ?? null);
   const relatedTagType = (id: string) => tagInfo[id]?.type ?? relevanceTagType(id);
   const goalProfile = $derived(corporationGoalProfile(goalOpen ? goalTags(goalOpen) : [], relatedTagType));
@@ -447,7 +485,9 @@
     return { browse: all.filter(isMissionInBrowse),
       active: all.filter(m => m.missionState === 2 || isAgentMissionTracked($station.online?.characterID ?? null, m)) };
   });
-  const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [], missionInfo(m))) : tab === "active" ? missions.active : []);
+  const tagsForMission = (mission: JournalMission) => (mission.missionID === null ? undefined : missionTags.get(mission.missionID))
+    ?? ["feature_agent_missions"];
+  const shownMissions = $derived(tab === "unclaimed" ? [] : missions[tab].filter(m => keep(tagsForMission(m), missionInfo(m))));
   const openSeparateMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openSeparateMissionDetails");
   const openSeparateArc = getContext<((flow: AppFlow, arcID: number) => void) | undefined>("openSeparateEpicArc");
   function openArcPage(arcID: number, separate: boolean): void {
@@ -583,7 +623,7 @@
     });
     return () => { stop(); clearTimeout(dailyRefreshTimer); clearTimeout(boardRefreshTimer); clearTimeout(goalsRefreshTimer); ++dailyRead; };
   });
-  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter(j => keep(freelanceTags(j), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
+  const jobs = $derived(board ? (tab === "unclaimed" ? board.unclaimed : board[tab].filter(j => keep(freelanceTags(j), projectInfo(j)))) : []);
   // PlayerRelevanceProfile: settings.char.ui opportunitiesRelevanceProfile (here the page's storage, per character;
   // add_content_tag_scores - OnIndustryJobClient, OnDungeonCompleted - is not ported, so it stays as stored) and
   // _build_profile's career program scores, each career path tag weighted (10) x careerProgramScore
@@ -615,7 +655,7 @@
     if (tab === "unclaimed") return new Map<string, number>();
     const infos = [
       ...shownArcs.map((a) => scored(arcInfo(a), ["feature_epic_arcs"])),
-      ...shownMissions.map((m) => scored(missionInfo(m), m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])),
+      ...shownMissions.map(m => scored(missionInfo(m), tagsForMission(m))),
       ...shownDaily.map(d => scored(dailyInfo(d), dailyTags(d))),
       ...shownDungeons.map(d => scored(dungeonInfo(d), dungeonJobTags(d))),
       ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
@@ -629,9 +669,10 @@
   // get_content_tags_for_jobs of them; PageFilters.set_available_content_tags leaves out the filter's own tags, and
   // with the filters shown each one is an unselected ContentTagChip in sort_content_tags order (its icon only for a
   // primary feature tag - the providers' feature tags), a click adding it to the filter.
-  const shownTagSets = $derived(tab !== "browse" ? [] : [
+  const shownTagSets = $derived(tab === "unclaimed" ? [] : [
+    ...(shownMilitia === null ? [] : [militiaTags(shownMilitia)]),
     ...shownArcs.map(() => ["feature_epic_arcs"]),
-    ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
+    ...shownMissions.map(tagsForMission),
     ...shownDaily.map(dailyTags),
     ...shownDungeons.map(dungeonJobTags),
     ...shownOperations.map(operationTags),
@@ -639,11 +680,25 @@
     ...jobs.map(freelanceTags),
   ] as readonly (readonly string[])[]);
   const availableTags = $derived(sortContentTags(
-    [...new Set(shownTagSets.flat())].filter((id) => !contentTagFilter.includes(id) && tagInfo[id])
+    [...new Set(shownTagSets.flat())].filter((id) => !pageFilters.tags.includes(id) && tagInfo[id])
       .map((id) => ({ id, type: tagInfo[id]?.type ?? null, title: tagTitle(id), icon: tagInfo[id]?.icon ?? null })),
     new Set(Object.keys(tagInfo).filter((id) => tagInfo[id]?.type === "feature"))));
   const activeCount = $derived((board?.active.length ?? 0) + missions.active.length + goalLists.active.length + dailyLists.active.length + epicLists.active.length + activeDungeons.length + (militia === null ? 0 : 1));
-  const shownMilitia = $derived(tab === "active" ? militia : null);
+  const militiaTags = (id: MilitiaFactionID) => [
+    militiaIsPirate(id) ? "feature_pirate_insurgencies" : "feature_factional_warfare", "career_path_soldier_of_fortune",
+  ];
+  let militiaOffice = $state.raw<{ factionID: MilitiaFactionID; systemID: number | null } | null>(null);
+  function onMilitiaOffice(factionID: MilitiaFactionID, systemID: number | null): void {
+    militiaOffice = { factionID, systemID };
+    if (systemID) flow.requestNames([{ kind: "system", id: systemID }]);
+  }
+  const shownMilitia = $derived.by(() => {
+    if (tab !== "active" || militia === null) return null;
+    const title = word(militiaOpportunityTitleLabel(militia)) || "Enlist with " + MILITIA_FACTIONS[militia].name;
+    const system = militiaOffice?.factionID === militia ? militiaOffice.systemID : null;
+    return keep(militiaTags(militia), { key: "militia:" + militia, title, systemName: systemName(system), jumps: jumpsTo(system), expiry: null })
+      ? militia : null;
+  });
   const unclaimedCount = $derived((board?.unclaimed.length ?? 0) + goalLists.unclaimed.length + dailyLists.unclaimed.length);
   // freelanceprojects util.is_project_manager_for_corporation.
   const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
@@ -859,16 +914,13 @@
         </header>
       {/if}
       {#if tab !== "unclaimed"}<div class="jb-filters">
-        {#if tab === "browse"}
           <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: shownTagSets.length })}</b>
-          <input class="jb-search" type="search" list="jb-tag-titles" placeholder={word("UI/Common/Search") || "Search"} bind:value={searchText}
+          <input class="jb-search" type="search" list="jb-tag-titles" placeholder={word("UI/Common/Search") || "Search"}
+            bind:value={() => tab === "active" ? activeSearchText : searchText, setSearchText}
             onkeydown={(e) => { if (e.key === "Enter") searchSubmitted(); }} />
           <datalist id="jb-tag-titles">{#each availableTags as tag (tag.id)}<option value={tag.title}></option>{/each}</datalist>
           <button type="button" class="jb-filters-toggle" aria-expanded={filtersShown} onclick={toggleFilters}>{word("UI/Generic/Filters") || "Filters"}
             <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${filtersShown ? "caret_up" : "caret_down"}_16px.png`)} /></button>
-        {:else}
-          <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: activeCount })}</b>
-        {/if}
         {#key tab}
           <JobBoardSortButton selected={sortBy} onSelect={setSort} label={word("UI/Common/SortBy") || "Sort By"}
             labels={SORT_LABELS} {word} />
@@ -877,11 +929,31 @@
           <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/${listView ? "grid_view" : "details_view"}_16px.png`)} />
         </button>
       </div>{/if}
-      {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each keywords as keyword (keyword)}<button type="button" class="jb-chip selected" data-keyword={keyword}
-          onclick={() => { keywords = keywords.filter((k) => k !== keyword); }}>{keyword} <span aria-hidden="true">×</span></button>{/each}{#each contentTagFilter.filter(tag => tag !== browseFeature) as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
-          onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}
-        {#if filtersShown}{#each availableTags as tag (tag.id)}<button type="button" class="jb-chip" data-available-tag={tag.id}
-          onclick={() => { contentTagFilter = [...contentTagFilter, tag.id]; }}>{#if tag.type === "feature" && tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}{tag.title}</button>{/each}{/if}</div>{/if}
+      {#if tab !== "unclaimed" && (filtering || filtersShown && availableTags.length)}
+        <div class="jb-chips">
+          {#each pageFilters.keywords as keyword (keyword)}
+            <button type="button" class="jb-chip selected" data-keyword={keyword}
+              onclick={() => setPageFilters({ ...pageFilters, keywords: pageFilters.keywords.filter(k => k !== keyword) })}>
+              {keyword} <span aria-hidden="true">×</span>
+            </button>
+          {/each}
+          {#each pageFilters.tags.filter(tag => tab === "active" || tag !== browseFeature) as tag (tag)}
+            <button type="button" class="jb-chip selected" data-content-tag={tag}
+              onclick={() => setPageFilters({ ...pageFilters, tags: pageFilters.tags.filter(t => t !== tag) })}>
+              {#if tagInfo[tag]?.type === "feature" && tagInfo[tag]?.icon}<img alt="" src={clientTexture(tagInfo[tag]!.icon!)} />{/if}
+              {tagTitle(tag)} <span aria-hidden="true">×</span>
+            </button>
+          {/each}
+          {#if filtersShown}
+            {#each availableTags as tag (tag.id)}
+              <button type="button" class="jb-chip" data-available-tag={tag.id}
+                onclick={() => setPageFilters({ ...pageFilters, tags: [...pageFilters.tags, tag.id] })}>
+                {#if tag.type === "feature" && tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}{tag.title}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      {/if}
       {#if tab === "browse" && browseFeature === null && seasonVisible}
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
@@ -893,7 +965,9 @@
       {#if tab === "browse" && browseFeature === null}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
         onClaimAll={() => void claimDailyRewards(dailyLists.unclaimed)} />{/if}
       <div class="jb-cards" class:list-view={listView || tab === "unclaimed"} title={tab === "browse" && visibilityLabel ? word(O + visibilityLabel) : ""}>
-        {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
+        {#if tab === "active" && militia !== null}
+          <div hidden={shownMilitia === null}><MilitiaOpportunity {store} {flow} factionID={militia} onOffice={onMilitiaOffice} /></div>
+        {/if}
         {#each shownArcs as a (a.epicArcID)}
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} {onShowSystem} {onShowMapBrowser} arc={a}
             featureTag={epic?.featureTag ?? null} onOpen={separate => openArcPage(a.epicArcID, separate)}
