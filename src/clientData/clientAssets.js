@@ -205,7 +205,7 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
       ? (scalpMode === "implant" ? '"implant":true' : scalpMode === "only" ? '"finish":' : '"hairMeshBuild":3') : undefined;
     return { file: await ensure(rel.slice(1), ["--portrait-head", hair[1], "--portrait-hair", hair[2]], marker) };
   }
-  const outfit = /^\/portrait-outfit\/((?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks|nose|lips|brow|earslow|earshigh))\/)?[a-z0-9_]+\/[a-z0-9_]+)\.json$/.exec(rel);
+  const outfit = /^\/portrait-outfit\/((?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+)\.json$/.exec(rel);
   if (outfit) {
     const kind = outfit[1];
     const build = /\/jacketm?fbr01\//.test(kind) ? 28 : /\/explorationsuit_[fm]01\//.test(kind) ? 27

@@ -29,8 +29,10 @@ const apparelFamilies = {
     "accessories/glasses": ["glasses_pilot_01", "glasses_slick_01", "goggles_01", "glasses_citadel_m01", "glasses_exo_m01", "monocle_01", "monocle_m_t02", "eyeimp01"],
     "accessories/masks": ["mask_m", "mask_cyberpunk_m01"] },
 };
-const apparelSlots = Object.keys(apparelFamilies.male);
-const optionalApparelSlots = ["outer", "topouter", "accessories/glasses", "bottommiddle", "accessories/masks"];
+const piercingSlots = ["accessories/earslow", "accessories/earshigh", "accessories/nose", "accessories/nostril",
+  "accessories/brow", "accessories/lips", "accessories/chin"];
+const apparelSlots = [...Object.keys(apparelFamilies.male), ...piercingSlots];
+const optionalApparelSlots = ["outer", "topouter", "accessories/glasses", "bottommiddle", "accessories/masks", ...piercingSlots];
 const stockApparelFactions = { a: "Amarr", c: "Caldari", g: "Gallente", m: "Minmatar" };
 const eyewearNames = { glasses_pilot_01: "Pilot", glasses_slick_01: "Slick", goggles_01: "Goggles",
   glasses_citadel_f01: "Citadel", glasses_citadel_m01: "Citadel", glasses_exo_f01: "Exo", glasses_exo_m01: "Exo",
@@ -114,8 +116,8 @@ function portraitApparelComplete(appearance, groups, resources) {
 }
 
 function isPortraitApparelType(path) {
-  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/.exec(portraitApparelPath(path));
-  return Boolean(match && apparelFamilies[match[1]][match[2]].includes(match[3]));
+  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/[a-z]+)\/([a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/.exec(portraitApparelPath(path));
+  return Boolean(match && (piercingSlots.includes(match[2]) || apparelFamilies[match[1]][match[2]]?.includes(match[3])));
 }
 
 function isPortraitTuckMetadata(path) {
@@ -159,11 +161,12 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
   const families = apparelFamilies[model][slot];
   const glasses = slot === "accessories/glasses";
   const masks = slot === "accessories/masks";
+  const piercing = piercingSlots.includes(slot);
   return Object.entries(resources ?? {}).flatMap(([key, row]) => {
     if (row.resGender !== gender || row.empireRestrictions?.includes(race) ||
         (row.typeID != null && !ownedTypeIDs?.has(row.typeID))) return [];
-    const path = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(portraitApparelPath(row.resPath));
-    if (!path || path[1] !== slot || !families.includes(path[2])) return [];
+    const path = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/[a-z]+)\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(portraitApparelPath(row.resPath));
+    if (!path || path[1] !== slot || (!piercing && !families.includes(path[2]))) return [];
     const [, , family, variant] = path;
     const file = fileFor(`res:/graphics/character/${model}/paperdoll/${row.resPath.toLowerCase()}`);
     if (!file || !fs.existsSync(file)) return [];
@@ -175,7 +178,8 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
     const explorationSuit = /^explorationsuit_[fm]01$/.test(family);
     const factionJacket = /^jacketm?fbr01$/.test(family);
     const spacesuit = family === "spacesuit_top_01" ? "Spacesuit top" : family === "spacesuit_01" ? "Spacesuit trousers" : null;
-    const variantShade = explorationSuit ? variant.slice(family.length + 1)
+    const variantShade = piercing ? variant
+      : explorationSuit ? variant.slice(family.length + 1)
       : spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
       : glasses || masks || footwear || trousers || skirt
       ? variant.startsWith(family) ? variant.slice(family.length + 1)

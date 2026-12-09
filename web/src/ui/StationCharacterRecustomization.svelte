@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { dockedApparelSlots, readCapturePortrait, supportedSculptRegions, type BodySculptSliders, type PortraitSculptEdit,
-    type PortraitHairTints, type PortraitMakeup } from "../app/api.ts";
+  import { dockedApparelSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
+    type BodySculptSliders, type DockedApparelSlot, type PortraitApparel, type PortraitHairTints, type PortraitMakeup,
+    type PortraitSculptEdit } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -41,13 +42,17 @@
   let bodyRegionID = $state(0);
   let outfitCatalog = $state.raw<{ key: string; names: ReadonlySet<string> } | null>(null);
   let bodyEdits = $state.raw<Partial<BodySculptSliders>>({});
-  let selection = $state({ outer: 0, topouter: 0, topmiddle: 0, bottomouter: 0, bottommiddle: 0, feet: 0, "accessories/glasses": 0, "accessories/masks": 0 });
+  let selection = $state(Object.fromEntries(dockedApparelSlots.map(slot => [slot, 0])) as Record<DockedApparelSlot, number>);
   let robeHood = $state(0);
   let waistTuck = $state(0);
   let bootTuck = $state(0);
   const slotLabels = { outer: "Outerwear", topouter: "Overshirt", topmiddle: "Shirt", bottomouter: "Legwear", feet: "Footwear",
-    bottommiddle: "Bottom, extra", "accessories/glasses": "Eyewear", "accessories/masks": "Masks" };
-  const optionalApparelSlots = ["outer", "topouter", "bottommiddle", "accessories/glasses", "accessories/masks"] as const;
+    bottommiddle: "Bottom, extra", "accessories/glasses": "Eyewear", "accessories/masks": "Masks",
+    "accessories/earslow": "Lower ear piercing", "accessories/earshigh": "Upper ear piercing",
+    "accessories/nose": "Nose piercing", "accessories/nostril": "Nostril piercing",
+    "accessories/brow": "Brow piercing", "accessories/lips": "Lip piercing", "accessories/chin": "Chin piercing" };
+  const optionalApparelSlots = ["outer", "topouter", "bottommiddle", "accessories/glasses", "accessories/masks", ...portraitPiercingSlots] as const;
+  const clothingSlots = portraitApparelSlots.filter(slot => !portraitPiercingSlots.some(piercing => piercing === slot));
   let showOutfit = $state(false);
   let preview = $state<"backdrop" | "female" | "male">("backdrop");
   let failed = $state(false);
@@ -168,16 +173,19 @@
     const id = selection[slot] === 0 ? 0 : choice?.id;
     return id !== undefined && id !== group.id ? [[slot, id]] : [];
   })));
-  const apparel = $derived.by(() => {
-    const layers = { ...options?.clothing?.apparel };
-    for (const { slot, choice } of apparelChoices) {
-      if (slot !== "outer" && choice) layers[slot] = choice.asset;
-    }
-    for (const slot of dockedApparelSlots) {
-      if (slot !== "outer" && selection[slot] === 0) delete layers[slot];
-    }
-    return layers;
-  });
+  function selectedLayers(slots: readonly (keyof PortraitApparel)[]): PortraitApparel {
+    const clothing = options?.clothing;
+    return Object.fromEntries(slots.flatMap(slot => {
+      const id = selection[slot];
+      const group = clothing?.slots[slot];
+      const asset = group?.choices.find(choice => choice.id === id)?.asset
+        ?? (id === group?.id ? clothing?.apparel[slot] : undefined);
+      return id && asset ? [[slot, asset]] : [];
+    }));
+  }
+  const apparel = $derived(selectedLayers(clothingSlots));
+  const piercingApparel = $derived(selectedLayers(portraitPiercingSlots));
+  const piercings = $derived(Object.values(piercingApparel));
   const jacket = $derived(selection.outer === 0 ? null
     : apparelChoices.find(({ slot }) => slot === "outer")?.choice?.asset ?? options?.clothing?.outfit);
   const adjustableHood = $derived(Boolean(jacket?.startsWith("/client-assets/portrait-outfit/male/robeam01/")));
@@ -282,7 +290,7 @@
           const id = apparelIDs[slot] ?? group.id;
           slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
         }
-        options = { ...options, clothing: { ...clothing, slots, apparel, outfit: jacket ?? null,
+        options = { ...options, clothing: { ...clothing, slots, apparel: { ...apparel, ...piercingApparel }, outfit: jacket ?? null,
           robeHood: adjustableHood ? robeHood : null, canTuck: legwearCanTuck,
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
@@ -353,13 +361,13 @@
         {#if showOutfit && pilotHead && outfit}
           <PortraitBaseHead model={pilotHead} bloodlineID={options.bloodlineID} {outfit} {apparel} {bootTuck} waistTuck={adjustableWaist ? waistTuck : 0} robeHood={adjustableHood ? robeHood : 0}
             hairstyle={chosenHair?.style} {hairTints} {hasSkinTones} skinColors={skinTone?.colors}
-            makeup={facialHair} {facialHairScale} {morphs}
+            makeup={facialHair} {facialHairScale} {morphs} {piercings}
             onOutfitMorphs={(initial || resculpt) ? receiveOutfitMorphs : undefined} />
         {:else if pilotHead && backdrop}
           <PortraitBaseHead bind:this={portraitView} model={pilotHead} backdropUrl={url} backdropIsDds={backdrop.isDds}
             bloodlineID={options.bloodlineID} framing={options.framing} {fieldOfView}
             {hasSkinTones} skinColors={skinTone?.colors} hairstyle={chosenHair?.style} {hairTints} {apparel}
-            makeup={facialHair} {facialHairScale} {morphs} />
+            makeup={facialHair} {facialHairScale} {morphs} {piercings} />
         {:else if backdrop?.isDds}
           <PortraitBackdrop {url} />
         {:else if url}

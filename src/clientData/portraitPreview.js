@@ -185,10 +185,12 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       }
       continue;
     }
-    const piercing = /^(accessories\/(?:nose|lips|brow|earslow|earshigh))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(resourcePath);
+    const piercing = /^(accessories\/(?:nose|nostril|lips|brow|earslow|earshigh|chin))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(resourcePath);
     if (piercing && piercing[1] === location.modifierKey) {
       const [, slot, style, variant] = piercing;
-      piercings[slot] = `/client-assets/portrait-outfit/${gender}/${slot}/${style}/${variant}.json`;
+      const asset = `/client-assets/portrait-outfit/${gender}/${slot}/${style}/${variant}.json`;
+      piercings[slot] = asset;
+      apparel[slot] = asset;
     }
     const garment = /^(outer|topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(portraitApparelPath(resourcePath));
     if (garment && garment[1] === location.modifierKey) {

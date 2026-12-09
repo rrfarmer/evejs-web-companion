@@ -6002,12 +6002,15 @@ export async function loadPortraitBackgrounds(options: ApiOptions = {}): Promise
 }
 
 export type PortraitHead = "female" | "male";
-const portraitApparelSlots = ["topouter", "topmiddle", "bottomouter", "bottommiddle", "feet", "accessories/glasses", "accessories/masks"] as const;
+export const portraitPiercingSlots = ["accessories/earslow", "accessories/earshigh", "accessories/nose",
+  "accessories/nostril", "accessories/brow", "accessories/lips", "accessories/chin"] as const;
+export const portraitApparelSlots = ["topouter", "topmiddle", "bottomouter", "bottommiddle", "feet",
+  "accessories/glasses", "accessories/masks", ...portraitPiercingSlots] as const;
 export type PortraitApparel = Readonly<Partial<Record<typeof portraitApparelSlots[number], string>>>;
 
 function portraitApparelAsset(url: JsonValue | undefined, model: PortraitHead | null, slot: keyof PortraitApparel): string | null {
   const match = typeof url === "string"
-    ? /^\/client-assets\/portrait-outfit\/(female|male)\/(topouter|topmiddle|bottomouter|bottommiddle|feet|accessories\/(?:glasses|masks))\/[a-z0-9_]+\/[a-z0-9_]+\.json$/.exec(url)
+    ? /^\/client-assets\/portrait-outfit\/(female|male)\/(topouter|topmiddle|bottomouter|bottommiddle|feet|accessories\/[a-z]+)\/[a-z0-9_]+\/[a-z0-9_]+\.json$/.exec(url)
     : null;
   return match?.[1] === model && match?.[2] === slot ? match[0] : null;
 }
@@ -6118,7 +6121,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
   });
   const piercings = (Array.isArray(appearance?.piercings) ? appearance.piercings : []).filter((url): url is string =>
     typeof url === "string" &&
-    /^\/client-assets\/portrait-outfit\/(female|male)\/accessories\/(?:nose|lips|brow|earslow|earshigh)\/[a-z0-9_]+\/[a-z0-9_]+\.json$/.exec(url)?.[1] === model);
+    portraitPiercingSlots.some(slot => portraitApparelAsset(url, model, slot) !== null));
   const morphs = (Array.isArray(appearance?.morphs) ? appearance.morphs : []).flatMap((value: JsonValue) => {
     const morph = asObject(value);
     const name = morph?.name, weight = morph?.weight;
@@ -6177,9 +6180,7 @@ export async function loadDockedApparel(gender: PortraitHead, options: ApiOption
     return { id: asNumberOrNull(entry?.id ?? (slot === "topmiddle" ? data.shirtID : undefined)) ?? 0,
       removes: removedSlots(entry?.removes), choices };
   }
-  const slots = { outer: readSlot("outer"), topouter: readSlot("topouter"), topmiddle: readSlot("topmiddle"),
-    bottomouter: readSlot("bottomouter"), bottommiddle: readSlot("bottommiddle"), feet: readSlot("feet"), "accessories/glasses": readSlot("accessories/glasses"),
-    "accessories/masks": readSlot("accessories/masks") };
+  const slots = Object.fromEntries(dockedApparelSlots.map(slot => [slot, readSlot(slot)])) as DockedApparel["slots"];
   return { slots, outfit: portraitOutfit(data.outfit, gender), robeHood: portraitRobeHood(data.robeHood), waistTuck: data.waistTuck === 1 ? 1 : 0,
     canTuck: data.canTuck === true, bootTuck: data.bootTuck === 1 ? 1 : 0, canBootTuck: data.canBootTuck === true,
     apparel: portraitApparel(data.apparel, gender) };
