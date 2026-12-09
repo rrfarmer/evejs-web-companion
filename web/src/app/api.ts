@@ -6116,6 +6116,7 @@ function portraitIrisAsset(value: unknown, model?: PortraitHead | null): string 
 
 const portraitAugmentationPath = /^\/client-assets\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r))\/(?:[a-z0-9_]|%20)+\.json$/;
 const portraitHeadTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/head\/(?:tattooface|tattooelab)[a-z0-9_]+\.json$/;
+const portraitSleeveTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/(armleft|armright)\/sleeve(?:0[1-9]|1[0-5])\.json$/;
 
 export async function loadCharacterPreviewAppearance(characterID: number, options: ApiOptions = {}):
     Promise<CharacterPreviewAppearance | null> {
@@ -6141,7 +6142,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
         portraitAugmentationPath.exec(asset)?.[1] === model || headTattoo ||
-        /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/arm(?:left|right)\/sleeve(?:0[1-9]|1[0-5])\.json$/.exec(asset)?.[1] === model) &&
+        portraitSleeveTattooPath.exec(asset)?.[1] === model) &&
       typeof weight === "number" && weight > 0 && weight <= 1 ?
       [{ asset, weight, gloss: typeof gloss === "number" && gloss >= 0 && gloss <= 1 ? gloss : null,
         ...(typeof primaryScale === "number" && primaryScale >= 0 && primaryScale <= 1 ? { primaryScale } : {}),
@@ -6177,12 +6178,13 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
 
 export const dockedApparelSlots = ["outer", ...portraitApparelSlots] as const;
 export type DockedApparelSlot = typeof dockedApparelSlots[number];
-const dockedAugmentationCategories = {
+const dockedBodyDetailCategories = {
   leftProsthetic: "armleft", rightProsthetic: "armright", faceAugmentation: "augmentations", bodyAugmentation: "bodyaugmentations",
+  leftArmTattoo: "armleft", rightArmTattoo: "armright",
 } as const;
-type DockedAugmentationSlot = keyof typeof dockedAugmentationCategories;
-export const dockedAugmentationSlots = Object.keys(dockedAugmentationCategories) as readonly DockedAugmentationSlot[];
-export type DockedAugmentationEdits = Partial<Record<`${DockedAugmentationSlot}ID`, number | null>>;
+type DockedBodyDetailSlot = keyof typeof dockedBodyDetailCategories;
+export const dockedBodyDetailSlots = Object.keys(dockedBodyDetailCategories) as readonly DockedBodyDetailSlot[];
+export type DockedBodyDetailEdits = Partial<Record<`${DockedBodyDetailSlot}ID`, number | null>>;
 
 export interface DockedApparel {
   readonly slots: Record<DockedApparelSlot, {
@@ -6190,7 +6192,7 @@ export interface DockedApparel {
     removes: readonly DockedApparelSlot[];
     choices: readonly { id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; canTuck?: boolean; canBootTuck?: boolean }[];
   }>;
-  readonly augmentations: Record<DockedAugmentationSlot, DockedAugmentation>;
+  readonly bodyDetails: Record<DockedBodyDetailSlot, DockedBodyDetail>;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6200,7 +6202,7 @@ export interface DockedApparel {
   readonly apparel: PortraitApparel;
 }
 
-interface DockedAugmentation {
+interface DockedBodyDetail {
     id: number;
     asset: string | null;
     choices: readonly { id: number; name: string; asset: string }[];
@@ -6223,11 +6225,17 @@ export async function loadDockedApparel(gender: PortraitHead, options: ApiOption
       removes: removedSlots(entry?.removes), choices };
   }
   const slots = Object.fromEntries(dockedApparelSlots.map(slot => [slot, readSlot(slot)])) as DockedApparel["slots"];
-  function readAugmentation(key: DockedAugmentationSlot): DockedAugmentation {
+  function readBodyDetail(key: DockedBodyDetailSlot): DockedBodyDetail {
     const group = asObject(data[key]);
     const parseAsset = (value: JsonValue | undefined) => {
-      const match = typeof value === "string" ? portraitAugmentationPath.exec(value) : null;
-      return match?.[1] === gender && match[2]!.startsWith(`${dockedAugmentationCategories[key]}/`) ? match[0] : null;
+      if (typeof value !== "string") return null;
+      const category = dockedBodyDetailCategories[key];
+      if (key === "leftArmTattoo" || key === "rightArmTattoo") {
+        const match = portraitSleeveTattooPath.exec(value);
+        return match?.[1] === gender && match[2] === category ? value : null;
+      }
+      const match = portraitAugmentationPath.exec(value);
+      return match?.[1] === gender && match[2]!.startsWith(`${category}/`) ? value : null;
     };
     const choices = (Array.isArray(group?.choices) ? group.choices : []).flatMap(row => {
       const asset = parseAsset(row?.asset);
@@ -6235,8 +6243,8 @@ export async function loadDockedApparel(gender: PortraitHead, options: ApiOption
     });
     return { id: asNumberOrNull(group?.id) ?? 0, asset: parseAsset(group?.asset), choices };
   }
-  const augmentations = Object.fromEntries(dockedAugmentationSlots.map(key => [key, readAugmentation(key)])) as DockedApparel["augmentations"];
-  return { slots, augmentations,
+  const bodyDetails = Object.fromEntries(dockedBodyDetailSlots.map(key => [key, readBodyDetail(key)])) as DockedApparel["bodyDetails"];
+  return { slots, bodyDetails,
     outfit: portraitOutfit(data.outfit, gender), robeHood: portraitRobeHood(data.robeHood), waistTuck: data.waistTuck === 1 ? 1 : 0,
     canTuck: data.canTuck === true, bootTuck: data.bootTuck === 1 ? 1 : 0, canBootTuck: data.canBootTuck === true,
     apparel: portraitApparel(data.apparel, gender) };
@@ -6462,7 +6470,7 @@ export function supportedSculptRegions(regions: readonly PortraitSculptRegion[],
   });
 }
 
-export async function savePortrait(draft: DockedAugmentationEdits & { backgroundID: number; fieldOfView: number | null;
+export async function savePortrait(draft: DockedBodyDetailEdits & { backgroundID: number; fieldOfView: number | null;
     skinTone: { id: number; gender: PortraitHead } | null; hairID: number | null;
     complexion?: { id: number; gender: PortraitHead } | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;

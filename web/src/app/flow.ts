@@ -2324,7 +2324,6 @@ export interface DockedPortraitOptions {
   readonly agingLayer: api.PortraitMakeup | null;
   readonly headTattoo: api.PortraitMakeupOptions | null;
   readonly headTattooLayer: api.PortraitMakeup | null;
-  readonly armTattooLayers: readonly api.PortraitMakeup[];
   readonly clothing: api.DockedApparel | null;
 }
 
@@ -2332,7 +2331,7 @@ export interface PortraitFraming extends api.PortraitFrame {
   readonly fieldOfView: number;
 }
 
-interface DockedPortraitDraft extends api.DockedAugmentationEdits {
+interface DockedPortraitDraft extends api.DockedBodyDetailEdits {
   readonly backgroundID: number;
   readonly fieldOfView: number | null;
   readonly skinToneID: number | null;
@@ -11143,7 +11142,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       agingLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/aging/")) ?? null,
       headTattoo: hair?.headTattoo ?? null,
       headTattooLayer: savedAppearance?.makeup.find(layer => layer.tattooPalette) ?? null,
-      armTattooLayers: savedAppearance?.makeup.filter(layer => layer.asset.includes("/tattoo/arm")) ?? [],
       clothing,
       framing: position && target && fieldOfView !== null && fieldOfView >= 0.2 && fieldOfView <= 1.5 ?
         { position, target, fieldOfView } : null,

@@ -5,6 +5,7 @@ const { readColors, colorRowValues } = require("./portraitSkinTones");
 const { portraitHairDarkness } = require("./portraitHairColors");
 const { portraitApparelPath } = require("./portraitApparel");
 const { portraitAugmentationCategories, portraitAugmentationResource } = require("./portraitAugmentations");
+const { portraitSleeveSlots, portraitSleeveAsset, portraitSleeveStyle } = require("./portraitSleeveTattoos");
 const sculptingRowType = "eve.common.script.paperDoll.paperDollDefinitions.SculptingRow";
 const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 // The installed sculpting-limit files use these maxima for the three body sliders' morphs.
@@ -183,9 +184,11 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       faceStyles.headTattoo = tattoo[1];
       continue;
     }
-    const sleeve = /^tattoo\/(arm(left|right))\/(sleeve(?:0[1-9]|1[0-5]))\/(?:type|types)\/\3_([fm])_\2\.type$/.exec(resourcePath);
-    if (sleeve && sleeve[4] === gender[0] && location.modifierKey === `tattoo/${sleeve[1]}`) {
-      faceStyles[sleeve[1]] = sleeve[3];
+    const sleeveSlot = location.modifierKey === "tattoo/armleft" ? "leftArmTattoo"
+      : location.modifierKey === "tattoo/armright" ? "rightArmTattoo" : null;
+    const sleeve = sleeveSlot && portraitSleeveStyle(resourcePath, gender, portraitSleeveSlots[sleeveSlot]);
+    if (sleeve) {
+      faceStyles[sleeveSlot] = sleeve;
       continue;
     }
     const augmentation = portraitAugmentationResource(resourcePath);
@@ -280,8 +283,8 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
   for (const category of Object.values(portraitAugmentationCategories)) {
     if (styles[category]) makeup.push({ asset: `${stem}/makeup/${category}/${styles[category]}.json`, weight: 1, gloss: null });
   }
-  for (const side of ["armleft", "armright"]) {
-    if (styles[side]) makeup.push({ asset: `${stem}/tattoo/${side}/${styles[side]}.json`, weight: 1, gloss: null });
+  for (const [slot, side] of Object.entries(portraitSleeveSlots)) {
+    if (styles[slot]) makeup.push({ asset: portraitSleeveAsset(gender, side, styles[slot]), weight: 1, gloss: null });
   }
   if (styles.beard) {
     const painted = styles.beard.startsWith("beard_");

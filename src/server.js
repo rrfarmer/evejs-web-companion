@@ -21,6 +21,7 @@ const { createClientTextures } = require("./clientData/clientTextures");
 const { appearanceWithSkinTone, skinToneCatalog, complexionCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
 const { portraitAugmentationCategories, portraitAugmentationChoices } = require("./clientData/portraitAugmentations");
+const { portraitSleeveSlots, portraitSleeveChoices, portraitSleeveAsset } = require("./clientData/portraitSleeveTattoos");
 const { portraitMakeupKinds, portraitMakeupPresetKinds, portraitMakeupCatalog, portraitHeadTattooCatalog, portraitMakeupPresetCatalog,
   makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
@@ -18893,12 +18894,12 @@ async function dockedOwnedApparel(held, webSessionID) {
   return types;
 }
 
-async function dockedApparelChoices(call, characterID, readOwnedTypeIDs, selected = null, requestedAugmentations = []) {
+async function dockedApparelChoices(call, characterID, readOwnedTypeIDs, selected = null, requestedBodyDetails = []) {
   const [{ result: roster }, locations, resources] = await Promise.all([
     call("charUnboundMgr", "GetCharacterSelectionData", []),
     clientBuiltData.table("paperDollModifierLocations"), clientBuiltData.table("paperDollResources"),
   ]);
-  const ownedTypeIDs = readOwnedTypeIDs && (selected === null || requestedAugmentations.some(([, id]) => id > 0) ||
+  const ownedTypeIDs = readOwnedTypeIDs && (selected === null || requestedBodyDetails.some(([, id]) => id > 0) ||
     selected.some(([, id]) => resources?.[id]?.typeID != null))
     ? await readOwnedTypeIDs() : undefined;
   const pilot = roster?.[2]?.items?.find(row => readMailKeyVal(row, "characterID") === characterID);
@@ -18912,14 +18913,18 @@ async function dockedApparelChoices(call, characterID, readOwnedTypeIDs, selecte
         typeID => staticData.getType(typeID)?.name) : [];
     return [slot, { location, choices }];
   }));
-  const augmentations = Object.fromEntries(Object.entries(portraitAugmentationCategories).map(([key, category]) => {
-    const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === `makeup/${category}`)?.[0]);
+  const details = [
+    ...Object.entries(portraitAugmentationCategories).map(([key, category]) => [key, "makeup", category, portraitAugmentationChoices]),
+    ...Object.entries(portraitSleeveSlots).map(([key, side]) => [key, "tattoo", side, portraitSleeveChoices]),
+  ];
+  const bodyDetails = Object.fromEntries(details.map(([key, prefix, category, readChoices]) => {
+    const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === `${prefix}/${category}`)?.[0]);
     const choices = Number.isSafeInteger(location)
-      ? portraitAugmentationChoices(category, resources, model, race, ownedTypeIDs, clientTextures.fileFor, typeID => staticData.getType(typeID)?.name)
+      ? readChoices(category, resources, model, race, ownedTypeIDs, clientTextures.fileFor, typeID => staticData.getType(typeID)?.name)
       : [];
-    return [key, { location, category, choices }];
+    return [key, { location, prefix, category, choices }];
   }));
-  return { model, locations, resources, groups, augmentations };
+  return { model, locations, resources, groups, bodyDetails };
 }
 
 app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => {
@@ -18931,7 +18936,7 @@ app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => 
     if (!flight?.docked) return res.status(409).json({ ok: false, error: "LOCATION_CHANGED" });
     const { result: state } = await call("charMgr", "GetPaperdollState", []);
     const readOwnedTypeIDs = state === 2 ? undefined : () => dockedOwnedApparel(held, req.webSessionID);
-    const [{ model, locations, resources, groups, augmentations }, { result: appearance }] = await Promise.all([
+    const [{ model, locations, resources, groups, bodyDetails }, { result: appearance }] = await Promise.all([
       dockedApparelChoices(call, held.characterID, readOwnedTypeIDs), call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
     ]);
     const preview = model ? portraitPreviewModifiers(appearance, model, locations, resources) : null;
@@ -18947,13 +18952,14 @@ app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => 
     const legwear = portraitApparelTucks(resources?.[slots.bottomouter.id], model, clientTextures.fileFor);
     const canTuck = locations?.[waistLocation]?.variationKey === "dependants/waisttucking" && legwear.canTuck === true;
     const canBootTuck = locations?.[groups.feet.location]?.variationKey === "dependants/boottucking" && legwear.canBootTuck === true;
-    const ownedAugmentations = Object.fromEntries(Object.entries(augmentations).map(([key, { location, category, choices }]) => {
-      const variant = preview?.faceStyles[category];
+    const ownedDetails = Object.fromEntries(Object.entries(bodyDetails).map(([key, { location, prefix, category, choices }]) => {
+      const variant = preview?.faceStyles[prefix === "tattoo" ? key : category];
       return [key, { id: portraitModifierID(appearance, location), choices,
-        asset: variant ? `/client-assets/portrait-head/${model}/makeup/${category}/${variant}.json` : null }];
+        asset: !variant ? null : prefix === "tattoo" ? portraitSleeveAsset(model, category, variant)
+          : `/client-assets/portrait-head/${model}/makeup/${category}/${variant}.json` }];
     }));
     res.json({ ok: true, shirtID: slots.topmiddle.id, choices: slots.topmiddle.choices, slots, canTuck, canBootTuck,
-      ...ownedAugmentations,
+      ...ownedDetails,
       outfit: preview?.outfit ?? null, robeHood: preview?.robeHood ?? null, waistTuck: preview?.waistTuck ?? 0,
       bootTuck: preview?.bootTuck ?? 0, apparel: preview?.apparel ?? {} });
   } catch (error) { next(error); }
@@ -19075,6 +19081,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     agingID = null, frecklesID = null, scarringID = null, eyebrowsID = null,
     shirtID = null, apparelIDs = null, faceAugmentationID = null, bodyAugmentationID = null,
     leftProstheticID = null, rightProstheticID = null,
+    leftArmTattooID = null, rightArmTattooID = null,
     robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19129,18 +19136,20 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (beardID !== null && (!Number.isSafeInteger(beardID) || beardID < 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_BEARD", message: "Choose an available facial hair style." });
   }
-  const requestedAugmentations = Object.entries({
+  const requestedBodyDetails = Object.entries({
     faceAugmentation: faceAugmentationID, bodyAugmentation: bodyAugmentationID,
     leftProsthetic: leftProstheticID, rightProsthetic: rightProstheticID,
+    leftArmTattoo: leftArmTattooID, rightArmTattoo: rightArmTattooID,
   })
     .filter(([, id]) => id !== null);
-  const augmentationRefusal = (key) => {
+  const bodyDetailRefusal = (key) => {
     const name = { faceAugmentation: "face augmentation", bodyAugmentation: "body augmentation",
-      leftProsthetic: "left prosthetic", rightProsthetic: "right prosthetic" }[key];
-    return res.status(400).json({ ok: false, error: `INVALID_${name.replace(" ", "_").toUpperCase()}`, message: `Choose an available ${name}.` });
+      leftProsthetic: "left prosthetic", rightProsthetic: "right prosthetic",
+      leftArmTattoo: "left arm tattoo", rightArmTattoo: "right arm tattoo" }[key];
+    return res.status(400).json({ ok: false, error: `INVALID_${name.replaceAll(" ", "_").toUpperCase()}`, message: `Choose an available ${name}.` });
   };
-  for (const [key, id] of requestedAugmentations) {
-    if (!Number.isSafeInteger(id) || id < 0) return augmentationRefusal(key);
+  for (const [key, id] of requestedBodyDetails) {
+    if (!Number.isSafeInteger(id) || id < 0) return bodyDetailRefusal(key);
   }
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
@@ -19222,7 +19231,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     const apparelToConfirm = [];
     if (full || skinTone || complexion || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes ||
         presetEdits.length || makeupEdits.length ||
-        requestedApparel.length || requestedAugmentations.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
+        requestedApparel.length || requestedBodyDetails.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
       const [{ skinLocations: locations, choices, complexion: nativeComplexion }, { result: current }] = await Promise.all([
         skinTone || complexion ? dockedSkinTones(call, held.characterID, (skinTone ?? complexion).gender) : { skinLocations: [], choices: [] },
         call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
@@ -19338,14 +19347,14 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
         if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
         makeupToConfirm.push([catalog, selection]);
       }
-      if (requestedApparel.length || requestedAugmentations.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
+      if (requestedApparel.length || requestedBodyDetails.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
         const readOwnedTypeIDs = initial ? undefined : () => dockedOwnedApparel(held, req.webSessionID);
-        const { groups, model, locations, resources, augmentations } = await dockedApparelChoices(
-          call, held.characterID, readOwnedTypeIDs, requestedApparel, requestedAugmentations);
-        for (const [key, id] of requestedAugmentations) {
-          const { location, choices } = augmentations[key];
+        const { groups, model, locations, resources, bodyDetails } = await dockedApparelChoices(
+          call, held.characterID, readOwnedTypeIDs, requestedApparel, requestedBodyDetails);
+        for (const [key, id] of requestedBodyDetails) {
+          const { location, choices } = bodyDetails[key];
           if (!Number.isSafeInteger(location) || (id !== 0 && !choices.some(choice => choice.id === id))) {
-            return augmentationRefusal(key);
+            return bodyDetailRefusal(key);
           }
           appearance = appearanceWithModifier(appearance ?? current, location, id, 0);
           if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });

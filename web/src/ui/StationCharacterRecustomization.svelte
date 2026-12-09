@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { dockedApparelSlots, dockedAugmentationSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
+  import { dockedApparelSlots, dockedBodyDetailSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
     type BodySculptSliders, type DockedApparelSlot, type PortraitApparel, type PortraitHairTints, type PortraitMakeup,
-    type DockedAugmentationEdits, type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
+    type DockedBodyDetailEdits, type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -65,13 +65,16 @@
   let robeHood = $state(0);
   let waistTuck = $state(0);
   let bootTuck = $state(0);
-  const augmentationLabels = {
+  const bodyDetailLabels = {
     leftProsthetic: { name: "Left Arm", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Prosthetics/ArmLeft" },
     rightProsthetic: { name: "Right Arm", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Prosthetics/ArmRight" },
     faceAugmentation: { name: "Face", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Augmentations/Face" },
     bodyAugmentation: { name: "Body", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Augmentations/Body" },
+    leftArmTattoo: { name: "Left arm tattoo", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Tattoos/ArmLeft" },
+    rightArmTattoo: { name: "Right arm tattoo", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Tattoos/ArmRight" },
   };
-  const augmentationDraft = $state({ leftProsthetic: 0, rightProsthetic: 0, faceAugmentation: 0, bodyAugmentation: 0 });
+  const bodyDetailDraft = $state({ leftProsthetic: 0, rightProsthetic: 0, faceAugmentation: 0, bodyAugmentation: 0,
+    leftArmTattoo: 0, rightArmTattoo: 0 });
   const slotLabels = { outer: "Outerwear", topouter: "Overshirt", topmiddle: "Shirt", bottomouter: "Legwear", feet: "Footwear",
     bottommiddle: "Bottom, extra", "accessories/glasses": "Eyewear", "accessories/masks": "Masks",
     "accessories/earslow": "Lower ear piercing", "accessories/earshigh": "Upper ear piercing",
@@ -273,18 +276,19 @@
       ? { asset: styles[index].asset, weight: 1, gloss: null } : options?.[`${kind}Layer`] ?? null;
     return { kind, styles, id, index, layer, changed: Boolean(saved && id !== saved.styleID) };
   }));
-  const augmentations = $derived(dockedAugmentationSlots.map(slot => {
-    const saved = options?.clothing?.augmentations[slot];
-    const id = augmentationDraft[slot];
+  const bodyDetails = $derived(dockedBodyDetailSlots.map(slot => {
+    const saved = options?.clothing?.bodyDetails[slot];
+    const id = bodyDetailDraft[slot];
     const changed = Boolean(saved && id !== saved.id);
     const asset = saved?.choices.find(choice => choice.id === id)?.asset ?? (!changed ? saved?.asset ?? null : null);
-    return { slot, saved, id, asset, changed, label: augmentationLabels[slot] };
+    const sleeve = slot === "leftArmTattoo" || slot === "rightArmTattoo";
+    const label = bodyDetailLabels[slot];
+    return { slot, saved, id, asset, changed, label, sleeve, accessibleName: sleeve ? label.name : `${label.name} augmentation` };
   }));
   const makeup = $derived([
     ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
-    ...(options?.armTattooLayers ?? []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
-    ...augmentations.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),
+    ...bodyDetails.flatMap(({ asset }) => asset ? [{ asset, weight: 1, gloss: null }] : []),
   ]);
   function chooseMakeupStyle(kind: MakeupKind, styleID: number): void {
     const current = makeupDraft[kind];
@@ -304,7 +308,7 @@
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || complexionChanged || hairChanged ||
     hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
-    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || augmentations.some(control => control.changed) ||
+    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) || bodyDetails.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
@@ -328,7 +332,7 @@
 
   onMount(() => {
     flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel,
-      ...dockedAugmentationSlots.map(slot => augmentationLabels[slot].key), ...Object.values(bodyLabels)]);
+      ...dockedBodyDetailSlots.map(slot => bodyDetailLabels[slot].key), ...Object.values(bodyLabels)]);
     if (characterID !== null) {
       void readCapturePortrait(characterID, 256, null, flow.requestOptions()).then(({ image }) => {
         if (image && currentImage === null) currentImage = `data:${image.contentType};base64,${image.base64}`;
@@ -358,7 +362,7 @@
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
       bootTuck = data.clothing?.bootTuck ?? 0;
-      for (const slot of dockedAugmentationSlots) augmentationDraft[slot] = data.clothing?.augmentations[slot].id ?? 0;
+      for (const slot of dockedBodyDetailSlots) bodyDetailDraft[slot] = data.clothing?.bodyDetails[slot].id ?? 0;
     }).catch(() => { failed = true; });
   });
 
@@ -388,9 +392,9 @@
     for (const { kind, changed } of makeupControls) {
       if (changed) makeupEdits[kind] = { ...makeupDraft[kind] };
     }
-    const augmentationEdits: DockedAugmentationEdits = {};
-    for (const { slot, id, changed } of augmentations) {
-      if (changed) augmentationEdits[`${slot}ID`] = id;
+    const bodyDetailEdits: DockedBodyDetailEdits = {};
+    for (const { slot, id, changed } of bodyDetails) {
+      if (changed) bodyDetailEdits[`${slot}ID`] = id;
     }
     saving = true;
     saveStatus = "";
@@ -401,7 +405,7 @@
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
         eyebrowsID: eyebrowsChanged ? eyebrowsID : null, ...skinDetailEdits, ...makeupEdits, apparelIDs,
-        ...augmentationEdits,
+        ...bodyDetailEdits,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -409,8 +413,8 @@
         bodySliders: Object.keys(bodyEdits).length ? bodyEdits : null });
       const clothing = options.clothing;
       if (clothing) {
-        const savedAugmentations = { ...clothing.augmentations };
-        for (const { slot, id, asset } of augmentations) savedAugmentations[slot] = { ...clothing.augmentations[slot], id, asset };
+        const savedDetails = { ...clothing.bodyDetails };
+        for (const { slot, id, asset } of bodyDetails) savedDetails[slot] = { ...clothing.bodyDetails[slot], id, asset };
         const slots = { ...clothing.slots };
         for (const slot of dockedApparelSlots) {
           const group = slots[slot];
@@ -418,7 +422,7 @@
           slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
         }
         options = { ...options, clothing: { ...clothing, slots, apparel: { ...apparel, ...piercingApparel }, outfit: jacket ?? null,
-          augmentations: savedAugmentations,
+          bodyDetails: savedDetails,
           robeHood: adjustableHood ? robeHood : null, canTuck: legwearCanTuck,
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
@@ -604,17 +608,17 @@
             </select>
           </label>
         {/if}
-        {#each augmentations as { slot, saved, id, label } (slot)}
-          {#if saved?.choices.length}
+        {#each bodyDetails as { slot, saved, id, label, sleeve, accessibleName } (slot)}
+          {#if saved && (saved.choices.length || (sleeve && saved.id))}
           <label class="appearance-choice">{plainText($words.templates[label.key] ?? "") || label.name}
-            <select aria-label={`${label.name} augmentation`} value={id} disabled={busy} onchange={event => {
-              augmentationDraft[slot] = Number(event.currentTarget.value);
+            <select aria-label={accessibleName} value={id} disabled={busy} onchange={event => {
+              bodyDetailDraft[slot] = Number(event.currentTarget.value);
               if (slot !== "faceAugmentation" && outfit) showOutfit = true;
               saveStatus = "";
             }}>
               <option value={0}>None</option>
               {#if saved.id && !saved.choices.some(choice => choice.id === saved?.id)}
-                <option value={saved.id} disabled>Saved {label.name.toLowerCase()} augmentation</option>
+                <option value={saved.id} disabled>Saved {accessibleName.toLowerCase()}</option>
               {/if}
               {#each saved.choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
             </select>
