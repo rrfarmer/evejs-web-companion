@@ -129,6 +129,7 @@
       templates: $words.templates,
       nameOf: nameWithAgents,
       importantItemName: id => missionItemName($names.resolved, id),
+      localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
       locationID: place.locationID,
       stationID: place.stationID,
       solarSystemID: place.solarSystemID,
@@ -206,7 +207,9 @@
               {#each step.place as run}
                 {#if run.link}
                   {@const link = run.link}
-                  <button type="button" class="linkish" onclick={() => showInfo({ kind: "spaceObject", itemID: link.itemID, typeID: link.typeID })}>{run.text}</button>
+                  <button type="button" class="evelink showInfo" title={link.hint ?? plainText($words.templates[showInfoLabel] ?? LINK_WORDS[showInfoLabel])}
+                    draggable="true" onclick={() => showInfo({ kind: "spaceObject", itemID: link.itemID, typeID: link.typeID })}
+                    ondragstart={event => startLinkDrag(event, link.url ?? `showinfo:${link.typeID}//${link.itemID}`, run.text)}>{run.text}</button>
                 {:else if run.color}
                   <span style:color={run.color}>{run.text}</span>
                 {:else}

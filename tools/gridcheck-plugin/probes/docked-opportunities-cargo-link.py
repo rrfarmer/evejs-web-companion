@@ -1,4 +1,4 @@
-"""Read the rendered cargo link on a live Opportunities mission page."""
+"""Read the rendered cargo and destination links for a live Opportunities mission."""
 import blue
 import localization
 import re
@@ -6,7 +6,7 @@ from agentinteraction.objectivestep import ObjectiveStep
 from carbonui import const as uiconst
 from carbonui.primitives.container import Container
 from evemissions.client.mission import Mission
-from evemissions.client.objectives import CargoObjective
+from evemissions.client.objectives import CargoObjective, DropOffObjective
 from jobboard.client import get_agent_mission_job, get_job_board_service, open_mission
 from jobboard.client.features.agent_missions import AgentMissionsJobProvider
 from jobboard.client.features.agent_missions.page import Objectives
@@ -21,12 +21,27 @@ def descendants(root):
 
 
 def cargo_label(root, offer, surface):
+    reading = None
+    destination = None
     for node in descendants(root):
-        if isinstance(node, ObjectiveStep) and isinstance(node.step, CargoObjective) and node.step.type_id == 1230:
+        if not isinstance(node, ObjectiveStep):
+            continue
+        if isinstance(node.step, CargoObjective) and node.step.type_id == 1230:
             rendered = unicode(node.text_label.text)
-            return dict(pilot=session.charid, station=session.stationid, language=localization.util.GetLanguageID(),
-                        titleID=offer[3], typeID=node.step.type_id, quantity=node.step.quantity, volume=node.step.volume,
-                        surface=surface, url=node.text.url, markup=rendered, text=re.sub(r'<[^>]*>', '', rendered))
+            reading = dict(pilot=session.charid, station=session.stationid, language=localization.util.GetLanguageID(),
+                           titleID=offer[3], typeID=node.step.type_id, quantity=node.step.quantity, volume=node.step.volume,
+                           surface=surface, url=node.text.url, markup=rendered, text=re.sub(r'<[^>]*>', '', rendered))
+        elif isinstance(node.step, DropOffObjective):
+            markup = unicode(node.text_label.text)
+            match = re.search(r'<a\s+href=["\x27]?(showinfo:[^"\x27\s>]+)["\x27]?>(.*?)</a>', markup, re.I | re.S)
+            info = node.step.location
+            if match:
+                destination = dict(markup=markup, url=match.group(1), linkMarkup=match.group(2),
+                                   text=re.sub(r'<[^>]*>', '', match.group(2)), where=unicode(node.title_right),
+                                   locationID=info['locationID'], solarSystemID=info['solarsystemID'], typeID=info['typeID'])
+    if reading is not None and destination is not None:
+        reading['destination'] = destination
+        return reading
     return None
 
 

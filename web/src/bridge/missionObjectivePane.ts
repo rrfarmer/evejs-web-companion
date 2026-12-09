@@ -20,7 +20,7 @@
 import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM, type TemplateArguments, type TypedContext } from "./clientWords.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, cargoVolumeArgument, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
 import { INTERVAL_WORD_LABELS, intervalWriters } from "./timeInterval.ts";
-import { LOCATION_WORD_LABELS, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
+import { LOCATION_WORD_LABELS, missionLocationLink, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
 import { labelEscaped } from "./labelMarkup.ts";
 import type { NameKind } from "../store/names.ts";
 
@@ -263,19 +263,14 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     const localName = ship === null && kind === "station" ? context.localizedStation?.(location.locationID) : null;
     const name = ship ?? (localName ? localName + "*" : plainName);
     if (!context.rich) return wrapLocation(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus);
-    const typeID = location.typeID;
-    const link = typeID === null || !name ? null : { typeID, itemID: location.locationID };
+    const link = name ? missionLocationLink(location) : null;
     const runs = wrapLocationRuns(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus, link);
-    const bookmark = location.bookmark;
-    const agents = bookmark && [bookmark.agentID, bookmark.referringAgentID].filter(id => id !== null).join(",");
-    const suffix = bookmark && location.locationType && /^[a-z.]+$/i.test(location.locationType)
-      ? `//${[...bookmark.coordinates, agents, 0, location.locationType].join("//")}` : "";
     return (runs ?? [{ text: name, link: link ?? undefined }]).map(run => {
       const text = labelEscaped(run.text);
-      if (run.link) {
+      if (run.link && link) {
         const hint = labelEscaped(plainName.replaceAll('"', "'"));
         const linked = localName && hint ? `<localized hint="${hint}">${text}</localized>` : text;
-        return `<url=showinfo:${run.link.typeID}//${run.link.itemID}${suffix}>${linked}</url>`;
+        return `<url=${link.url}>${linked}</url>`;
       }
       const rgb = run.color?.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1);
       const hex = rgb?.map(byte => Number(byte).toString(16).padStart(2, "0")).join("") ?? run.color?.slice(1);

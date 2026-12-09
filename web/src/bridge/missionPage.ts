@@ -36,7 +36,7 @@ import { AGENT_TYPE_CAREER, type AgentRecord } from "./agents.ts";
 import { SECURITY_CLASS, securityClass } from "./systemSecurity.ts";
 import { effectiveStandingWithAgent } from "./effectiveStanding.ts";
 import { BLUE_TIME, INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS, intervalWriters, shortWrittenInterval } from "./timeInterval.ts";
-import { LOCATION_WORD_LABELS, objectiveSystemIDs, wrapLocation, wrapLocationRuns, type PlaceRun } from "./locationWrapper.ts";
+import { LOCATION_WORD_LABELS, missionLocationLink, objectiveSystemIDs, wrapLocationRuns, type PlaceRun } from "./locationWrapper.ts";
 import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, cargoVolumeArgument, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjectives } from "./missionObjectives.ts";
 import type { NameKind } from "../store/names.ts";
 
@@ -258,6 +258,7 @@ export interface PageContext {
   readonly templates: Readonly<Record<string, string | null | undefined>>;
   readonly nameOf: (kind: NameKind, id: number) => string;
   readonly importantItemName?: TypedContext["importantItemName"];
+  readonly localizedStation?: (id: number) => string | null;
   /** session.locationid, session.stationid and session.solarsystemid2. */
   readonly locationID: number | null;
   readonly stationID: number | null;
@@ -376,7 +377,11 @@ export function pageNameRefs(input: MissionPageInput): Array<{ kind: NameKind; i
   const objectives = input.objectives;
   if (objectives === null) return refs;
   const place = (location: MissionLocation | null): void => {
-    if (location?.locationID) refs.push({ kind: placeKind(location.locationID), id: location.locationID });
+    if (location?.locationID) {
+      const kind = placeKind(location.locationID);
+      refs.push({ kind, id: location.locationID });
+      if (kind === "station" && location.shipTypeID === null) refs.push({ kind: "localizedStation", id: location.locationID });
+    }
     if (location?.shipTypeID) refs.push({ kind: "type", id: location.shipTypeID });
   };
   const thing = (typeID: number | null): void => {
@@ -472,19 +477,16 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
   // LocationWrapper: a ship in space to go to is worded by its type; anything else by its own name. Either
   // way with its system's security rating before it, and a warning after it where that is low (or, for an
   // outlaw, where it is not).
-  const placeText = (location: MissionLocation | null): string => {
-    if (location === null || location.locationID === null) return "";
-    const ship = location.shipTypeID === null ? null : words(PAGE_LABELS.itemLocation, { typeID: location.shipTypeID, locationID: location.locationID });
-    const name = ship ?? context.nameOf(placeKind(location.locationID), location.locationID);
-    return wrapLocation(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus);
-  };
-  // The same in runs, the name a link to the place's own information (LocationWrapper's linkdata).
   const placeRuns = (location: MissionLocation | null): readonly PlaceRun[] | null => {
     if (location === null || location.locationID === null) return null;
     const ship = location.shipTypeID === null ? null : words(PAGE_LABELS.itemLocation, { typeID: location.shipTypeID, locationID: location.locationID });
-    const name = ship ?? context.nameOf(placeKind(location.locationID), location.locationID);
-    const link = location.typeID === null ? null : { typeID: location.typeID, itemID: location.locationID };
-    return wrapLocationRuns(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus, link);
+    const kind = placeKind(location.locationID);
+    const plainName = context.nameOf(kind, location.locationID);
+    const localName = ship === null && kind === "station" ? context.localizedStation?.(location.locationID) : null;
+    const name = ship ?? (localName ? localName + "*" : plainName);
+    const link = name ? missionLocationLink(location, localName ? plainName : undefined) : null;
+    return wrapLocationRuns(name, location.solarsystemID, context.templates, context.securityOf, context.ownSecurityStatus, link)
+      ?? [{ text: name, ...(link ? { link } : {}) }];
   };
   // ObjectiveSteps._get_location_info: a station is the pilot's own, or stands for its system; a system is the pilot's own, or so many jumps away.
   const whereText = (location: MissionLocation | null): string | null => {
@@ -511,8 +513,10 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
   };
   const at = (location: MissionLocation | null): boolean => location !== null && location.locationID !== null && location.locationID === context.locationID;
   const marked = (done: boolean): StepState => (done ? "done" : "open");
-  const located = (kind: PageStep["kind"], state: StepState, label: string, location: MissionLocation | null): PageStep =>
-    ({ kind, state, title: words(label), where: whereText(location), text: placeText(location), place: placeRuns(location) });
+  const located = (kind: PageStep["kind"], state: StepState, label: string, location: MissionLocation | null): PageStep => {
+    const place = placeRuns(location);
+    return { kind, state, title: words(label), where: whereText(location), text: place?.map(run => run.text).join("").trim() ?? "", place };
+  };
 
   // mission._build_objective_entries, and ObjectiveSteps for each step's words. The line above a group is its LAST step's.
   const general: PageStep[] = [];

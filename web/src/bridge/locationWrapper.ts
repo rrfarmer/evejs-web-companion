@@ -44,7 +44,24 @@ export function wrapLocation(name: string, solarSystemID: number | null, templat
 export interface PlaceRun {
   readonly text: string;
   readonly color?: string;
-  readonly link?: { readonly typeID: number; readonly itemID: number };
+  readonly link?: PlaceLink;
+}
+
+interface PlaceLink {
+  readonly typeID: number;
+  readonly itemID: number;
+  readonly url?: string;
+  readonly hint?: string;
+}
+
+/** LocationWrapper's Show Info link, including the coordinates when it describes a mission bookmark. */
+export function missionLocationLink(location: MissionLocation, hint?: string): (PlaceLink & { readonly url: string }) | null {
+  const { typeID, locationID: itemID, bookmark, locationType } = location;
+  if (typeID === null || itemID === null) return null;
+  const agents = bookmark && [bookmark.agentID, bookmark.referringAgentID].filter(id => id !== null).join(",");
+  const suffix = bookmark && locationType && /^[a-z.]+$/i.test(locationType)
+    ? `//${[...bookmark.coordinates, agents, 0, locationType].join("//")}` : "";
+  return { typeID, itemID, url: `showinfo:${typeID}//${itemID}${suffix}`, ...(hint ? { hint } : {}) };
 }
 
 /** The client's red for a place's warning (LocationWrapper: '<font color=#E3170D>'). */
@@ -58,7 +75,7 @@ const [RATING_ON, RATING_OFF, NAME_ON, NAME_OFF, WARNING_ON, WARNING_OFF] = ["\u
  * thing the name links to (LocationWrapper's linkdata: the place's type and its own ID), or null for none.
  */
 export function wrapLocationRuns(name: string, solarSystemID: number | null, templates: Templates, securityOf: (solarSystemID: number) => number | null,
-  ownSecurityStatus: () => number | null = () => null, link: { readonly typeID: number; readonly itemID: number } | null = null): readonly PlaceRun[] | null {
+  ownSecurityStatus: () => number | null = () => null, link: PlaceLink | null = null): readonly PlaceRun[] | null {
   const security = solarSystemID === null ? null : securityOf(solarSystemID);
   const wrapper = templates[LOCATION_LABELS.wrapper];
   if (security === null || typeof wrapper !== "string") {
