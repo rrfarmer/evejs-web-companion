@@ -1421,6 +1421,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const militaryCoat = slot === "outer" && /^jacketmil[fm]01$/.test(style);
   const businessJacket = slot === "outer" && /^jacketcorpbusiness[fm]01$/.test(style);
   const pirateJacket = slot === "outer" && /^jacketprt[fm]01$/.test(style);
+  const armorSuit = slot === "outer" && /^armorsuit(?:cf|mm)01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1465,7 +1466,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     return null;
   };
   const palettePath = layers.map(layer => `${layer}/${palette || "default"}.color`).find(file => rf.has(file));
-  const authoredColors = palettePath ? readYaml(palettePath)?.colors : null;
+  const authoredPalette = palettePath ? readYaml(palettePath) : null;
+  const authoredColors = authoredPalette?.colors;
   const colors = Array.isArray(authoredColors) && authoredColors.length >= 3 &&
     authoredColors.slice(0, 3).every(color => Array.isArray(color) && color.length === 4 && color.every(Number.isFinite))
     ? authoredColors.slice(0, 3) : (quafeShirt || engineerShirt) && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
@@ -1477,6 +1479,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const occlusions = metadata?.occludesModifiers;
   const occludes = Array.isArray(occlusions) ? occlusions.filter(value => typeof value === "string") : [];
   if (militaryJacket && dependencies.includes("bottomouter/blank")) occludes.push("bottomouter");
+  if (armorSuit && occludes.includes("topinner")) occludes.push("topmiddle");
   const skinMeshes = spacesuit ? [] : meshes.filter(mesh => mesh.geometryResPath?.toLowerCase() === source &&
     mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
   const surface = slot.startsWith("accessories/") ? meshes.flatMap(mesh => mesh.opaqueAreas ?? [])
@@ -1612,6 +1615,15 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const bootTuck = footwear ? paperDollBootTuck(rf, paperDoll) : null;
   if (skinBase && !diffuse) throw new Error(`${typePath}: no authored garment texture`);
   const rect = filename => filename?.endsWith(".png") ? portraitPngRect(rf.read(filename)) : [0, 0, 1, 1];
+  const patternName = armorSuit && authoredPalette?.pattern;
+  const patternData = authoredPalette?.patternColors;
+  const patternPath = typeof patternName === "string" && /^[a-z0-9_]+$/.test(patternName)
+    ? `res:/graphics/character/patterns/${patternName}_z.dds` : null;
+  const pattern = patternPath && rf.has(patternPath) && Array.isArray(patternData) && patternData.length === 7 &&
+    patternData.slice(0, 6).every(row => Array.isArray(row) && row.length === 4 && row.every(Number.isFinite)) &&
+    Number.isFinite(patternData[6]) ? {
+      url: copyRes(rf, patternPath, outRoot), colors: patternData.slice(0, 5), transform: patternData[5], rotation: patternData[6],
+    } : null;
   let waistTuck = null;
   const waistRules = trousers ? paperDollWaistTuck(rf, paperDoll, metadata) : null;
   if (waistRules) {
@@ -1625,13 +1637,14 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: pirateJacket ? 37 : engineerShirt ? 36 : businessJacket ? 34 : militaryCoat ? 32
+    outfitBuild: armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36 : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
+    ...(pattern ? { pattern } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(surface ? { surface } : {}),
