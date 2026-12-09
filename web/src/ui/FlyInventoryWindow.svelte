@@ -261,7 +261,16 @@
       if (safe && !safe.error && safe.wraps.length && safe.locationID === here && safe.characterID === $stationState.online?.characterID) {
         out.push({ key: "safety", label: word("UI/Inventory/AssetSafety/AssetSafetyDeliveries", "Asset Safety Deliveries"), items: map(safe.wraps.map((w) => w.row)), capacity: null, used: null });
         const oc = inv.container;
-        if (oc && safe.wraps.some((w) => w.row.itemID === oc.itemID)) out.push({ key: `wrap:${oc.itemID}`, label: "", items: map(oc.rows), capacity: oc.capacity?.capacity ?? null, used: oc.capacity?.used ?? null });
+        if (oc && safe.wraps.some((w) => w.row.itemID === oc.itemID)) {
+          if (oc.safety) {
+            for (const division of oc.safety.divisions) {
+              if (division.name === null) continue;
+              out.push({ key: `wrap:${oc.itemID}:${division.divisionID}`, label: division.name, items: map(division.rows), capacity: null, used: null });
+            }
+          } else {
+            out.push({ key: `wrap:${oc.itemID}`, label: "", items: map(oc.rows), capacity: oc.capacity?.capacity ?? null, used: oc.capacity?.used ?? null });
+          }
+        }
       }
       if (inv.structureID && inv.deliveries) out.push({ key: "deliveries", label: word("UI/Inventory/DeliveriesHangar", "Deliveries"), items: map(inv.deliveries.rows.filter((r) => r.ownerID === undefined || r.ownerID === $stationState.online?.characterID)), capacity: null, used: null });
       // TreeDataStationCorp (an office here: GetCorpOfficeAtLocation): a StationCorpHangar per division, named by GetDivisionNames
@@ -323,11 +332,28 @@
   // TreeDataAssetSafety: not force collapsed; its children the wraps (TreeDataInv ASSET_SAFETY_CONTAINER, named by GetWrapNames),
   // SortData by the label lowercased
   let safetyOpen = $state(true);
-  const safetyWraps = $derived(($safetyDeliveries?.wraps ?? []).map((w) => ({ id: w.row.itemID, typeID: w.row.typeID, name: w.name, key: w.name.toLowerCase() })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)));
+  let expandedCorpWrap = $state<number | null>(null);
+  const safetyWraps = $derived(($safetyDeliveries?.wraps ?? []).map((w) => ({
+    id: w.row.itemID, typeID: w.row.typeID, name: w.name, key: w.name.toLowerCase(),
+    corporate: w.row.ownerID === $safetyDeliveries?.corporationID,
+  })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)));
   function pickWrap(id: number): void {
     void playUiEvent("msg_ListEntryClick_play");
+    expandedCorpWrap = null;
     current = `wrap:${id}`;
     if ($inventoryState.container?.itemID !== id) void flow.openContainer(id).catch(() => {});
+  }
+  function toggleCorpWrap(id: number): void {
+    expandedCorpWrap = expandedCorpWrap === id ? null : id;
+    void playUiEvent(expandedCorpWrap === id ? "ui_expand_play" : "ui_collapse_play");
+    if (expandedCorpWrap === id && $inventoryState.container?.itemID !== id) {
+      void flow.openContainer(id).catch(() => {});
+    }
+  }
+  function pickSafetyDivision(id: number, division: number): void {
+    void playUiEvent("msg_ListEntryClick_play");
+    flow.selectSafetyDivision(division);
+    current = `wrap:${id}:${division}`;
   }
   /** The hangar ship whose entry is expanded (its bays read by openShipBays: one ship at a time, store.inventory.openShip). */
   let hangarShipOpen = $state<number | null>(null);
@@ -840,7 +866,7 @@
     });
   }
   const lootable = $derived.by(() => { const id = $inventoryState.container?.itemID; const e = id ? $space.snapshot?.entities.find((x) => x.itemID === id) : null; return e?.kind === "wreck" || e?.kind === "container"; });
-  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.slice(5)) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
+  const placeOf = (key: string) => (key.startsWith("hship:") ? { kind: "hangarShip" as const, shipID: Number(key.split(":")[1]), ...(key.split(":")[2] ? { bay: key.split(":")[2] } : {}) } : key.startsWith("wrap:") ? { kind: "container" as const, itemID: Number(key.split(":")[1]) } : key === "deliveries" ? { kind: "deliveries" as const } : key.startsWith("corp:") ? { kind: "corp" as const, division: Number(key.slice(5)) } : key === "itemHangar" || key === "shipHangar" ? { kind: "hangar" as const } : key === "cargo" ? { kind: "cargo" as const } : key === "container" || key.startsWith("temp:") ? { kind: "container" as const, itemID: store.inventory.get().container?.itemID ?? 0 } : { kind: "shipBay" as const, bay: key });
   /**
    * The drag (InvItem.GetDragData: the selected items where the dragged one is among them) and its drop on a bay in the
    * tree (TreeViewEntryInventory.OnDropData: the items moved into that bay's inventory, invCtrl.AddItems).
@@ -1217,7 +1243,7 @@
   // its items' volumes summed (GetItemVolume), no fill; with one ContainerQuantityAndCapacity, a used of 0 written 0 where the
   // read gave an int (the active ship's, godma) and 0.0 where a float (a hangar ship's GetCapacity)
   const noCapacityKeys = new Set(["itemHangar", "shipHangar", "deliveries", "safety", "corpDeliveries", "capsuleerDeliveries"]);
-  const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key)
+  const capacityText = $derived(!bay ? "" : noCapacityKeys.has(bay.key) || (bay.key.startsWith("wrap:") && $inventoryState.container?.safety != null)
     ? `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${fmt1((bay.items ?? []).reduce((n, i) => n + (i.volume ?? volumes[String(i.typeID)] ?? 0) * i.quantity, 0))} m³`
     : `${secondaryVolume ? `(${fmt1(secondaryVolume)}) ` : ""}${(bay.used ?? 0) === 0 && additionalVolume === 0 && !bay.key.startsWith("hship:") ? "0" : fmt1((bay.used ?? 0) + additionalVolume)}/${bay.capacity === null ? "?" : fmt1(bay.capacity)} m³`);
 </script>
@@ -1294,11 +1320,31 @@
           </div>
           {#if b.key === "safety" && safetyOpen}
             {#each safetyWraps as w, i (w.id)}
-              <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:sel={current === `wrap:${w.id}`} class:endgroup={i === safetyWraps.length - 1} role="treeitem" aria-selected={current === `wrap:${w.id}`} tabindex="-1"
-                data-tree-node={`wrap:${w.id}`} onclick={() => pickWrap(w.id)} onkeydown={() => {}}>
-                <span class="ticon"><TypeIcon typeID={w.typeID} name={w.name} size="sm" /></span>
-                <span class="tlabel">{w.name}</span>
-              </div>
+              {@const opened = expandedCorpWrap === w.id}
+              {#if w.corporate}
+                {@const divisions = opened && $inventoryState.container?.itemID === w.id
+                  ? ($inventoryState.container.safety?.divisions ?? []).filter((division) => division.name !== null) : []}
+                <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub hship" class:endgroup={i === safetyWraps.length - 1 && !divisions.length}
+                  role="treeitem" aria-expanded={opened} tabindex="-1" data-tree-node={`wrap:${w.id}`} onclick={() => toggleCorpWrap(w.id)} onkeydown={() => {}}>
+                  <button type="button" class="exp" data-own-sound class:open={opened} aria-label="Expand" onclick={(e) => { e.stopPropagation(); toggleCorpWrap(w.id); }}></button>
+                  <span class="ticon"><img src={clientTexture("res:/UI/Texture/WindowIcons/corpHangar.png")} alt=""></span>
+                  <span class="tlabel">{w.name}</span>
+                </div>
+                {#each divisions as division, j (division.divisionID)}
+                  {@const key = `wrap:${w.id}:${division.divisionID}`}
+                  <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub2" class:sel={current === key} class:endgroup={i === safetyWraps.length - 1 && j === divisions.length - 1}
+                    role="treeitem" aria-selected={current === key} tabindex="-1" data-tree-node={key} onclick={() => pickSafetyDivision(w.id, division.divisionID)} onkeydown={() => {}}>
+                    <span class="ticon"><img src={clientTexture(division.divisionID === 62 ? "res:/UI/Texture/WindowIcons/corpdeliveries.png" : division.divisionID === 14 ? "res:/UI/Texture/WindowIcons/goalDeliveries.png" : "res:/UI/Texture/WindowIcons/corporation.png")} alt=""></span>
+                    <span class="tlabel">{division.name}</span>
+                  </div>
+                {/each}
+              {:else}
+                <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:sel={current === `wrap:${w.id}`} class:endgroup={i === safetyWraps.length - 1} role="treeitem" aria-selected={current === `wrap:${w.id}`} tabindex="-1"
+                  data-tree-node={`wrap:${w.id}`} onclick={() => pickWrap(w.id)} onkeydown={() => {}}>
+                  <span class="ticon"><TypeIcon typeID={w.typeID} name={w.name} size="sm" /></span>
+                  <span class="tlabel">{w.name}</span>
+                </div>
+              {/if}
             {/each}
           {/if}
           {#if b.key === "shipHangar" && shipsOpen}
