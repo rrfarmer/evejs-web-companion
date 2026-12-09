@@ -536,6 +536,16 @@
     }
     operationID = null;
     openDungeon = r.dungeon ?? null;
+    if (r.epicArcID !== undefined) {
+      if (openMission !== null) flow.closeMissionDetails();
+      tab = r.page;
+      open = null;
+      openMission = null;
+      openGoal = null;
+      openDaily = null;
+      openArc = r.epicArcID;
+      return;
+    }
     if (r.missionAgentID !== undefined) {
       tab = r.page;
       openGoal = null;

@@ -519,6 +519,7 @@ function decodeJournalRow(row: JsonValue): JournalMission {
   //  remoteOfferable, remoteCompletable, contentID]. The name is a message's
   //  number, or text.
   const items = seqItems(row);
+  const expiration = toDecimalString(items[5]);
   return {
     missionState: toNumber(items[0]),
     importantMission: items[1] === true || items[1] === 1,
@@ -526,7 +527,7 @@ function decodeJournalRow(row: JsonValue): JournalMission {
     missionTitleID: typeof items[3] === "string" ? null : toNumber(items[3]),
     missionTitle: typeof items[3] === "string" ? items[3] : null,
     agentID: toNumber(items[4]),
-    expirationTime: toDecimalString(items[5]),
+    expirationTime: expiration === "0" ? null : expiration,
     missionID: toNumber(items[9]),
     remoteCompletable: items[8] === true || items[8] === 1,
     bookmarks: seqItems(items[6]).map(decodeMissionSpot).filter((spot): spot is MissionSpot => spot !== null),

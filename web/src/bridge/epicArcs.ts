@@ -91,6 +91,7 @@ export interface EpicArcView {
   readonly missions: number; readonly missionsCompleted: number;
   /** GetActiveAgent's: the active mission's agent. */
   readonly activeAgentID: number | null;
+  readonly activeMissionID?: number | null;
   /** GetCompleteTime as ms (the last mission's completedDate), null where not complete. */
   readonly completeTimeMs: number | null;
   /** is_replayable: complete, and the restart interval (minutes) gone since. */
@@ -160,7 +161,7 @@ export function epicArcViews(
     views.push({
       epicArcID: arc.epicArcID, nameID: arc.nameID, factionID: arc.factionID, state,
       missions: total, missionsCompleted: isComplete ? total : Math.max(0, activeNum - 1),
-      activeAgentID: activeMission?.agentID || null, completeTimeMs,
+      activeAgentID: activeMission?.agentID || null, activeMissionID: activeMission?.missionID ?? null, completeTimeMs,
       replayable: isComplete && completeTimeMs !== null && (nowMs - completeTimeMs) / 1000 >= (arc.restartInterval ?? 0) * 60,
       chapterIDs, currentChapterID: currentChapterID ?? chapterIDs[0] ?? null,
     });

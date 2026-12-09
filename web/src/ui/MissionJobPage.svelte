@@ -9,7 +9,7 @@
   import { isSessionLost } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, SeparateMissionDetails } from "../app/flow.ts";
-  import { openAgentMissionJob, openJobBoardBrowse } from "./jobBoardRequests.ts";
+  import { openAgentMissionJob, openEpicArcJob, openJobBoardBrowse } from "./jobBoardRequests.ts";
   import { loadContentTags } from "../app/api.ts";
   import { PRIMARY_MISSION_FEATURE_TAGS, sortContentTags } from "../bridge/jobBoardTags.ts";
   import { fleetMissionLink, FLEET_MISSION_DRAG_HINT, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
@@ -99,6 +99,24 @@
   });
   const fleetOwnerID = $derived(missionDetails?.fleetOwnerID);
   const fleetStateLabel = "UI/Opportunities/OtherCharactersOpportunity";
+  const epicArcLabel = ["UI/Opportunities/ViewEpicArc", "View Epic Arc"] as const;
+  const epicArcChanged = flow.epicArcsChanged;
+  const epicMissionID = $derived(opportunities && fleetOwnerID === undefined && missionTagIDs?.includes("feature_epic_arcs")
+    ? missionDetails?.contentID ?? null : null);
+  const epicAgentID = $derived(epicMissionID === null ? null : missionDetails?.agentID ?? null);
+  let parentArcID = $state<number | null>(null);
+  $effect(() => {
+    void $epicArcChanged;
+    const missionID = epicMissionID, agentID = epicAgentID;
+    parentArcID = null;
+    if (missionID === null || agentID === null) return;
+    let current = true;
+    void flow.epicArcs().then(result => {
+      if (!current) return;
+      parentArcID = result?.arcs.find(arc => arc.activeMissionID === missionID && arc.activeAgentID === agentID)?.epicArcID ?? null;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   const fleetOwnerState = $derived(fleetOwnerID === undefined ? "" : plainText(formatTemplate(
     $words.templates[fleetStateLabel] ?? "{characterID}'s Opportunity",
     { characterID: fleetOwnerID }, { nameOf: () => resolvedName($names.resolved, "character", fleetOwnerID, "") },
@@ -366,8 +384,13 @@
         hint: headerLocalizedSystemName ? headerSystemName : undefined, sub: headerSystemActions(headerSystemID) }, null);
     }
     const owner = fleetOwnerID;
-    if (owner === undefined) entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
-      icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" }, null);
+    if (owner === undefined) {
+      entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
+        icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" });
+      const arcID = parentArcID;
+      if (arcID !== null) entries.push(menuEntry(epicArcLabel, () => openEpicArcJob(arcID)));
+      entries.push(null);
+    }
     entries.push(menuEntry(missionMenuLabels.view, click => {
       if (owner !== undefined || (click?.shiftKey && openSeparate)) openSeparate?.(flow, id, owner);
       else if (details) openAgentMissionJob(id);
@@ -558,7 +581,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
-      FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT, fleetStateLabel,
+      FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT, fleetStateLabel, epicArcLabel[0],
       ...Object.values(missionMenuLabels).map(([path]) => path),
       ...mapLocationMenuWords,
       ...Object.values(headerSystemWords).map(([path]) => path),
@@ -772,6 +795,10 @@
           <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
             {page.talk ?? "Start conversation"}
           </button>
+        {/if}
+        {#if parentArcID !== null}
+          {@const arcID = parentArcID}
+          <button type="button" class="mission-page-epic-arc" onclick={() => openEpicArcJob(arcID)}>{menuWord(epicArcLabel)}</button>
         {/if}
         {#if !details}<button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>{/if}
       </p>

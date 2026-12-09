@@ -7,7 +7,7 @@ import type { DungeonOpportunityIdentity } from "../bridge/dungeonJobs.ts";
 
 export interface JobBoardRequest { readonly n: number; readonly projectID: string | null; readonly corporationID: number | null; readonly page: "browse" | "active"; readonly dungeon?: DungeonOpportunityIdentity; readonly mercenaryOperationID?: string;
   /** open_browse_page(content_tag_id): the browse page filtered to the tag (FilteredPageController.set_content_tags). */
-  readonly contentTag?: string; readonly missionAgentID?: number }
+  readonly contentTag?: string; readonly missionAgentID?: number; readonly epicArcID?: number }
 const request = createSignal<JobBoardRequest | null>(null);
 let serial = 0;
 export const jobBoardRequests: ReadableSignal<JobBoardRequest | null> = readonlySignal(request);
@@ -26,6 +26,9 @@ export function openDungeonJob(dungeon: DungeonOpportunityIdentity): void {
 }
 export function openAgentMissionJob(missionAgentID: number): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", missionAgentID });
+}
+export function openEpicArcJob(epicArcID: number): void {
+  request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", epicArcID });
 }
 export function openMercenaryOperation(mercenaryOperationID: string): void {
   request.set({ n: ++serial, projectID: null, corporationID: null, page: "browse", mercenaryOperationID });
