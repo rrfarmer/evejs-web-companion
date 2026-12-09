@@ -40,7 +40,8 @@ def observe():
                 try:
                     prompt.update(key=modal.msgKey, labels=list(labels(modal)),
                                   caption=next(labels(modal.topParent), None),
-                                  body=unicode(modal._message_label.text))
+                                  body=unicode(modal._message_label.text),
+                                  suppress=modal.FindChild('suppressContainer') is not None)
                 finally:
                     modal.SetModalResult(uiconst.ID_NO)
                 return
@@ -49,7 +50,7 @@ def observe():
     uthread2.start_tasklet(answer)
     permitted = undockQuestions.IsOkToUndockWithCrimewatchTimers()
     return dict(pilot=session.charid, dock=dock, system=system_id, security=security,
-                criminal=bool(criminal), engagements=len(engagements), permitted=bool(permitted),
+                criminal=bool(criminal), engagements=sorted(engagements), permitted=bool(permitted),
                 retained=(session.stationid or session.structureid) == dock, prompt=prompt)
 
 
