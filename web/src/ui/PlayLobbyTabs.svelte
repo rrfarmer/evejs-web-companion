@@ -450,7 +450,7 @@
                 <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
                 {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
                 <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
-                <!-- the missionLabel: TOPRIGHT in the text container (6 in from the row's right, 4 down) -->
+                <!-- AgentEntry reserves the mission label's width when laying out the agent name. -->
                 {#if missionStateOf(agentID)}{@const ms = missionStateOf(agentID)!}<span class="agent-mission" data-agent-mission style:color={ms.color}>{ms.text}</span>{/if}
               </span>
               <!-- AgentConversationIcon: a 24 ButtonIcon (eveicon.chat_bubble) at the row's bottom right, DANGER_RED where the agent is
@@ -591,10 +591,13 @@
   .agent-entry .agent-chat.unavailable { background-color: #ff454b; }
   .agent-entry .agent-pic { flex: none; width: 50px; height: 51px; margin-left: 1px; overflow: hidden; }
   .agent-entry .agent-pic :global(img) { width: 50px; height: 51px; object-fit: cover; }
-  .agent-entry .agent-text { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 6px 0; overflow: hidden; }
-  .agent-entry .agent-mission { position: absolute; top: 4px; right: 6px; font-size: 14px; line-height: 18px; height: 14px; white-space: nowrap; }
+  .agent-entry .agent-text { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-rows: 14px;
+    column-gap: 1px; padding: 4px 6px 0; overflow: hidden; }
+  .agent-entry .agent-name { grid-column: 1; grid-row: 1; }
+  .agent-entry .agent-mission { grid-column: 2; grid-row: 1; height: 18px; font-size: 14px; line-height: 18px; white-space: nowrap; }
+  .agent-entry .agent-line { grid-column: 1 / -1; }
   /* (each line 14 high at its own top - 0, 14, 28 - the text container clipping what passes the row: clipChildren) */
-  .agent-entry .agent-name, .agent-entry .agent-line { flex: none; font-size: 14px; line-height: 18px; height: 14px; overflow: visible; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
+  .agent-entry .agent-name, .agent-entry .agent-line { font-size: 14px; line-height: 18px; height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.75); }
   /* userentry.User: the portrait (CENTERLEFT, 32, left 2) and the name (EveLabelLarge, CENTERLEFT) - no corporation line; natively the
      row 244 x 40, the portrait at 20, 458 and the name at 58, 464, 21 high (native-lobby-guests-14601) */
   .guest-row { box-sizing: border-box; align-items: center; justify-content: flex-start; height: 40px; cursor: pointer; padding: 0 4px 0 2px; gap: 6px; }
