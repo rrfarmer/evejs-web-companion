@@ -6,6 +6,7 @@
   // (UI/Agency/RoamingEnemies: the faction where it is one and not factionUnknown, its hint RoamingEnemiesTooltip), the
   // resources (UI/Agency/OreTypesInBelt: the ore or ice types, in the set's order; the types' icons not here);
   // then the archetype's section. Homefront and war jobs use the travel objective chain and tracking controls.
+  import type { Snippet } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, DungeonJob } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -16,7 +17,9 @@
 
   // contentGroupConst.contentGroupHomefrontSites and contentGroupSignatures.
   const AGENCY_GROUPS = { homefront: 78, signature: 39, combat: 38 } as const;
-  let { store, flow, job, onBack }: { store: ClientStore; flow: AppFlow; job: DungeonJob; onBack: () => void } = $props();
+  let { store, flow, job, onBack, related }: {
+    store: ClientStore; flow: AppFlow; job: DungeonJob; onBack: () => void; related?: Snippet;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -70,6 +73,7 @@
     </section>
   {/if}
   {#if d?.archetypeTitleID && d.archetypeDescriptionID}<section><h3>{word(`#${d.archetypeTitleID}`)}</h3><p>{word(`#${d.archetypeDescriptionID}`)}</p></section>{/if}
+  {@render related?.()}
 </div>
 
 <style>

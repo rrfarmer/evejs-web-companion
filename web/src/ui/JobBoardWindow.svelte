@@ -31,7 +31,7 @@
   // holds every daily-goals job with a claimable reward (get_jobs_with_unclaimed_rewards), the bonus and milestones too.
   // Asked from elsewhere (jobBoardRequests: open_freelance_project from Show Info's Freelance Projects tab, its OpenAIR
   // the browse page) the window shows that job's page, or the browse page.
-  import { getContext, onMount } from "svelte";
+  import { getContext, onMount, setContext } from "svelte";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
   import { canManageFreelanceJob, closeFreelanceJob, FREELANCE_BOARD_NOTICES, freelanceJobLocations, freelanceJobProfile, freelanceJobSystem, freelanceJobTags, type FreelanceStationSystems } from "./freelanceOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
@@ -49,6 +49,7 @@
   import EpicArcPage from "./EpicArcPage.svelte";
   import DungeonCard from "./DungeonCard.svelte";
   import DungeonPage from "./DungeonPage.svelte";
+  import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonJobTags, dungeonOpportunityKey, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
@@ -332,8 +333,10 @@
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
   const activeDungeons = $derived(dungeons.filter((d) => d.active || ("targetID" in d && d.kind !== "signature" && trackedDungeonIDs.has(dungeonJobID(d)))));
-  const shownDungeons = $derived(tab === "browse" ? dungeons.filter((d) => d.kind !== "signature" && (!("canBrowse" in d) || d.canBrowse) && keep((d.data?.contentTags ?? []).map((tag) => tag.id), dungeonInfo(d))) : tab === "active" ? activeDungeons : []);
+  const browseDungeons = $derived(dungeons.filter(isDungeonInBrowse));
+  const shownDungeons = $derived(tab === "browse" ? browseDungeons.filter(d => keep(dungeonJobTags(d), dungeonInfo(d))) : tab === "active" ? activeDungeons : []);
   const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
+  setContext<() => RelatedDungeonJobs>(DUNGEON_OPPORTUNITIES, () => ({ jobs: browseDungeons, open: openDungeonPage }));
   $effect(() => {
     void $trackedJobsChanged;
     void $activeDungeon?.instanceID;
@@ -421,6 +424,7 @@
     openMission = null;
     openGoal = null;
     openDaily = null;
+    openDungeon = null;
   }
   async function openMissionPage(agentID: number, separate = false): Promise<void> {
     if (separate && openSeparateMission) {
@@ -429,6 +433,7 @@
     }
     openMission = agentID;
     open = null;
+    openDungeon = null;
     await flow.openMissionDetails(agentID);
   }
   function viewArcMission(agentID: number, separate: boolean): void {
@@ -479,6 +484,17 @@
     notice = "";
     openCorp = job.corporationID;
     open = job.project.projectID;
+  }
+
+  function openDungeonPage(job: DungeonJob): void {
+    if (openMission !== null) flow.closeMissionDetails();
+    openDungeon = { kind: job.kind, instanceID: job.instanceID };
+    openMission = null;
+    openGoal = null;
+    openDaily = null;
+    openArc = null;
+    operationID = null;
+    open = null;
   }
   async function talkToEpicAgent(agentID: number): Promise<void> {
     await flow.openConversation(agentID);
@@ -551,7 +567,7 @@
       ...shownArcs.map((a) => scored(arcInfo(a), ["feature_epic_arcs"])),
       ...shownMissions.map((m) => scored(missionInfo(m), m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [])),
       ...shownDaily.map(d => scored(dailyInfo(d), dailyTags(d))),
-      ...shownDungeons.map((d) => scored(dungeonInfo(d), (d.data?.contentTags ?? []).map((tag) => tag.id))),
+      ...shownDungeons.map(d => scored(dungeonInfo(d), dungeonJobTags(d))),
       ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
       ...shownGoals.map(g => scored(goalInfo(g), goalTags(g))),
       ...jobs.map(j => scored(projectInfo(j), freelanceTags(j))),
@@ -567,7 +583,7 @@
     ...shownArcs.map(() => ["feature_epic_arcs"]),
     ...shownMissions.map((m) => (m.missionID !== null ? missionTags.get(m.missionID) : undefined) ?? []),
     ...shownDaily.map(dailyTags),
-    ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
+    ...shownDungeons.map(dungeonJobTags),
     ...shownOperations.map(operationTags),
     ...shownGoals.map(goalTags),
     ...jobs.map(freelanceTags),
@@ -712,7 +728,17 @@
       <button type="button" onclick={() => { operationID = null; }}>{word("UI/Commands/Back") || "Back"}</button>
       <p class="jb-hint" role="status">{operations === undefined ? "Loading operation…" : "This operation is unavailable."}</p>
     {:else if dungeonOpen}
-      <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }} />
+      <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }}>
+        {#snippet related()}
+          {#key dungeonOpportunityKey(dungeonOpen)}
+            <RelatedOpportunities {store} {flow} sourceKey={dungeonOpportunityKey(dungeonOpen)} sourceAgentID={null}
+              sourceSystemID={dungeonOpen.solarSystemID} profile={dungeonJobProfile(dungeonOpen)} tagType={relatedTagType}
+              arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation} freelance={relatedFreelance}
+              onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
+              {onShowSystem} {onShowMapBrowser} />
+          {/key}
+        {/snippet}
+      </DungeonPage>
     {:else if arcOpen}
       <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
         onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
@@ -804,7 +830,7 @@
             onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
-          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => { openDungeon = { kind: d.kind, instanceID: d.instanceID }; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; }} /></div>
+          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={() => openDungeonPage(d)} /></div>
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>

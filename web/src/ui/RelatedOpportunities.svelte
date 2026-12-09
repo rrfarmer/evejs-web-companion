@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { AppFlow, DailyGoal, EpicArcsRead } from "../app/flow.ts";
   import { loadClientMission } from "../app/api.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -9,6 +10,8 @@
   import CorporationGoalCard from "./CorporationGoalCard.svelte";
   import type { RelatedCorporationGoals } from "./corporationGoalOpportunities.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
+  import DungeonCard from "./DungeonCard.svelte";
+  import { DUNGEON_OPPORTUNITIES, dungeonJobTags, dungeonOpportunityKey, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
   import { contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import EpicArcCard from "./EpicArcCard.svelte";
   import { openDailyGoalJob } from "./jobBoardRequests.ts";
@@ -28,6 +31,8 @@
     onOpenArc: (arcID: number, separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void;
     onTalk: (agentID: number) => Promise<void>; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
+  const readDungeonJobs = getContext<(() => RelatedDungeonJobs) | undefined>(DUNGEON_OPPORTUNITIES);
+  const dungeons = $derived(readDungeonJobs?.());
 
   // svelte-ignore state_referenced_locally
   const { agents, names, words, health, station } = store;
@@ -108,6 +113,9 @@
     ...(freelance?.entries ?? []).map(({ job, tags, systemID }) => ({
       kind: "freelance" as const, key: `freelance_projects:${job.project.projectID}`, agentID: null, systemID, job, tags,
     })),
+    ...(dungeons?.jobs ?? []).map(job => ({
+      kind: "dungeon" as const, key: dungeonOpportunityKey(job), agentID: null, systemID: job.solarSystemID, job, tags: dungeonJobTags(job),
+    })),
   ].filter(row => row.tags.some(tag => profile.has(tag))));
   $effect(() => {
     for (const { agentID } of [...candidates, { agentID: sourceAgentID }]) {
@@ -167,6 +175,9 @@
           {:else if row.kind === "freelance" && freelance}
             {@const open = freelance.open}
             <FreelanceJobCard {store} job={row.job} onOpen={separate => open(row.job, separate)} />
+          {:else if row.kind === "dungeon" && dungeons}
+            {@const open = dungeons.open}
+            <DungeonCard {store} {flow} job={row.job} onOpen={() => open(row.job)} />
           {/if}
         </div>
       {/each}
