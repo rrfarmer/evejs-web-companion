@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { getContext, onDestroy } from "svelte";
   // A mission's page as the client's job board shows it (jobboard features/agent_missions/page.AgentMissionPage over
   // bridge/missionPage.ts): the title and state, Start Conversation and Close, the time left, the important-mission
   // warning, the agent's and corporation's cards, the briefing, the objectives, collateral, granted items, the rewards
@@ -33,6 +33,10 @@
   import OwnerPicture from "./OwnerPicture.svelte";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { labelEscaped } from "../bridge/labelMarkup.ts";
+  import type { ContactScope } from "../bridge/contacts.ts";
+  import type { ContactAction } from "./contactAction.ts";
+  import ContactActionDialog from "./ContactActionDialog.svelte";
 
   let { store, flow, onBack, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; onBack?: () => void;
@@ -86,9 +90,114 @@
     copy: ["/Carbon/UI/Controls/Common/Copy", "Copy"],
   } as const;
   const locationMenu = new ContextMenu();
+  const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
+  const ownerMenuLabels = {
+    talk: ["UI/Chat/StartConversationAgent", "Start Conversation"],
+    addAgent: ["UI/PeopleAndPlaces/AddToAddressbook", "Add to Address Book"],
+    removeAgent: ["UI/PeopleAndPlaces/RemoveFromAddressbook", "Remove from Address Book"],
+  } as const;
+  const contactMenuLabels = {
+    contact: [
+      ["UI/PeopleAndPlaces/AddContact", "Add Contact"], ["UI/PeopleAndPlaces/EditContact", "Edit Contact"],
+      ["UI/PeopleAndPlaces/RemoveContact", "Remove Contact"],
+    ],
+    corpcontact: [
+      ["UI/PeopleAndPlaces/AddCorpContact", "Add Corporation Contact"], ["UI/PeopleAndPlaces/EditCorpContact", "Edit Corporation Contact"],
+      ["UI/PeopleAndPlaces/RemoveCorpContact", "Remove Corporation Contact"],
+    ],
+    alliancecontact: [
+      ["UI/PeopleAndPlaces/AddAllianceContact", "Add Alliance Contact"], ["UI/PeopleAndPlaces/EditAllianceContact", "Edit Alliance Contact"],
+      ["UI/PeopleAndPlaces/RemoveAllianceContact", "Remove Alliance Contact"],
+    ],
+  } as const;
   let bookmark = $state<BookmarkPlace | null>(null);
   let homeStationID = $state<number | null>(null);
+  let ownerContact = $state<(ContactAction & { scope: ContactScope }) | null>(null);
   onDestroy(() => locationMenu.close());
+
+  function menuEntry([path, fallback]: readonly [string, string], run: () => void): ContextEntry {
+    return { path, label: plainText($words.templates[path] ?? fallback), run };
+  }
+
+  function talkToAgent(id: number): void {
+    if (openConversationWindow) openConversationWindow(flow, id);
+    else void run(() => flow.openConversation(id));
+  }
+
+  async function corporationContactEntries(id: number, name: string): Promise<ContextEntry[]> {
+    const online = $station.online;
+    const roles = BigInt(online?.corpRole ?? "0");
+    const scopes: ContactScope[] = ["contact"];
+    if ((roles & (1n | 17179869184n)) !== 0n) {
+      scopes.push("corpcontact");
+      if (online?.allianceID && await flow.saveForAllianceOffered().catch(() => false)) scopes.push("alliancecontact");
+    }
+    const books = await Promise.all(scopes.map(async scope => ({ scope, book: await flow.addressBook(scope).catch(() => null) })));
+    return books.flatMap(({ scope, book }) => {
+      if (!book) return [];
+      const [add, edit, remove] = contactMenuLabels[scope];
+      const exists = book.contacts.some(contact => contact.contactID === id);
+      const manage = menuEntry(exists ? edit : add, () => { ownerContact = { kind: "manage", ownerID: id, name, book, scope }; });
+      return exists ? [manage, menuEntry(remove, () => { ownerContact = { kind: "remove", ownerID: id, name, book, scope }; })] : [manage];
+    });
+  }
+
+  async function agentMenuEntries(id: number): Promise<ContextEntry[]> {
+    const record = $agents.agentRecords[id];
+    const location = record?.stationID ?? record?.solarSystemID ?? null;
+    const entries = [menuEntry(ownerMenuLabels.talk, () => talkToAgent(id))];
+    if (location !== null) {
+      const station = isStation(location);
+      const route = celestialRouteEntries(location, isWaypointPlace(location), place.locationID, flow.waypoints.get());
+      if (route.setDestination) entries.push(menuEntry(stationMenuLabels.destination, () => flow.setDestination(location)));
+      if (route.addWaypoint) entries.push(menuEntry(stationMenuLabels.add, () => flow.addWaypoint(location)));
+      if (route.removeWaypoint) entries.push(menuEntry(stationMenuLabels.remove, () => flow.clearWaypoints(location)));
+      entries.push(menuEntry(stationMenuLabels.save, () => {
+        homeStationID = null;
+        bookmark = {
+          itemID: location, askIfKnown: true,
+          name: () => nameWithAgents(station ? "station" : "system", location),
+          typeName: () => plainText($words.templates[station ? "UI/Common/LocationTypes/Station" : "UI/Common/SolarSystem"] ?? (station ? "Station" : "Solar System")),
+        };
+      }));
+    }
+    const book = await flow.addressBook().catch(() => null);
+    if (book) {
+      const exists = book.agents.some(agent => agent.agentID === id);
+      entries.push(menuEntry(exists ? ownerMenuLabels.removeAgent : ownerMenuLabels.addAgent, () => {
+        void run(async () => {
+          if (!exists) return flow.addAgentToAddressBook(id);
+          if (!await flow.askDialog("RemoveAgents", null, "Remove the selected agent from the address book?")) return;
+          await flow.deleteContacts([id]);
+          const folders = flow.agentFolders();
+          flow.keepAgentFolders({
+            ...folders,
+            folders: folders.folders.map(folder => ({ ...folder, groupItems: folder.groupItems.filter(agentID => agentID !== id) })),
+          });
+        });
+      }));
+    }
+    return entries;
+  }
+
+  function openOwnerMenu(event: MouseEvent | KeyboardEvent, kind: "agent" | "corporation", id: number,
+    url: string, name: string, displayName: string, textLink: boolean): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement;
+    const box = target.getBoundingClientRect();
+    const mouse = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const entries: (ContextEntry | null)[] = [
+      { ...menuEntry(stationMenuLabels.info, () => showInfo(kind === "agent"
+        ? { kind: "character", characterID: id } : { kind: "corporation", corporationID: id })), info: true },
+    ];
+    const copy = textLink ? [null, menuEntry(stationMenuLabels.copy, () => {
+      void navigator.clipboard.writeText(`<a href="${url}">${labelEscaped(displayName)}</a>`).catch(() => {});
+    })] : [];
+    const update = locationMenu.open(mouse ? event.clientX : box.left, mouse ? event.clientY : box.bottom, [...entries, ...copy]);
+    const actions = kind === "agent" ? agentMenuEntries(id) : corporationContactEntries(id, name);
+    void actions.then(rows => { if (target.isConnected) update([...entries, null, ...rows, ...copy]); }).catch(() => {});
+  }
 
   function briefingFollower(url: string, text: string) {
     return missionLinkFollower(url, flow, label => plainText($words.templates[label] ?? LINK_WORDS[label] ?? ""), text,
@@ -253,6 +362,9 @@
       ...PAGE_WORD_LABELS,
       ...mapLocationMenuWords,
       ...Object.values(stationMenuLabels).map(([path]) => path),
+      ...Object.values(ownerMenuLabels).map(([path]) => path),
+      ...Object.values(contactMenuLabels).flatMap(labels => labels.map(([path]) => path)),
+      "UI/Common/LocationTypes/Station",
       ...numbered.map((id) => `#${id}`),
       ...dungeons.map((message) => message.label ?? (message.messageID === null ? null : `#${message.messageID}`)).filter((key): key is string => key !== null),
     ]);
@@ -302,12 +414,16 @@
   <div class="mission-page-card {kind}">
     <button type="button" class="mission-owner-image" class:portrait={kind === "agent"} aria-label={displayName}
       title={displayName} draggable="true" onclick={follower?.follow}
+      oncontextmenu={event => openOwnerMenu(event, kind, id, url, name, displayName, false)}
+      onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOwnerMenu(event, kind, id, url, name, displayName, false); }}
       ondragstart={event => startLinkDrag(event, url, displayName)}>
       <OwnerPicture name={displayName} {urls} size={64} />
     </button>
     <div class="mission-owner-lines">
       {#if top}<span class="mission-page-card-line" class:standing={kind === "corporation"} class:low>{top}</span>{/if}
       <button type="button" class="mission-page-card-name evelink showInfo" title={local ? name : follower?.hint}
+        oncontextmenu={event => openOwnerMenu(event, kind, id, url, name, displayName, true)}
+        onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOwnerMenu(event, kind, id, url, name, displayName, true); }}
         draggable="true" onclick={follower?.follow} ondragstart={event => startLinkDrag(event, url, displayName)}>{displayName}</button>
       {#if bottom}<span class="mission-page-card-line minor">{bottom}</span>{/if}
     </div>
@@ -403,7 +519,7 @@
       {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
     </h2>
     <p class="controls">
-      <button type="button" class="mission-page-talk" disabled={busy} onclick={() => run(() => flow.openConversation(pageAgentID))}>
+      <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
         {page.talk ?? "Start conversation"}
       </button>
       <button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>
@@ -461,6 +577,9 @@
 {/if}
 {#if homeStationID !== null}
   <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
+{/if}
+{#if ownerContact}
+  <ContactActionDialog {store} {flow} action={ownerContact} contactType={ownerContact.scope} done={() => ownerContact = null} />
 {/if}
 
 <style>
