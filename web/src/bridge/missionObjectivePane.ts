@@ -17,8 +17,8 @@
 // left out, and the page shows only what it can say.
 //
 
-import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM, type TypedContext } from "./clientWords.ts";
-import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
+import { formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM, type TemplateArguments, type TypedContext } from "./clientWords.ts";
+import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, cargoVolumeArgument, objectivesHeading, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjective, type MissionObjectives } from "./missionObjectives.ts";
 import { INTERVAL_WORD_LABELS, intervalWriters } from "./timeInterval.ts";
 import { LOCATION_WORD_LABELS, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
 import { labelEscaped } from "./labelMarkup.ts";
@@ -230,7 +230,7 @@ const isCharacter = (id: number): boolean => (id >= 3_000_000 && id < 4_000_000)
  * hand): a pane with no heading would be rows about nothing.
  */
 export function objectivePane(objectives: MissionObjectives, context: PaneContext): PaneBlock[] {
-  const words = (label: string, args: Record<string, string | number> = {}): string | null => {
+  const words = (label: string, args: TemplateArguments = {}): string | null => {
     const template = context.templates[label];
     if (typeof template !== "string") return null;
     const formatted = formatTemplate(template, args, { nameOf: context.nameOf, importantItemName: context.importantItemName, ...writers });
@@ -287,7 +287,8 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     if (cargo === null || cargo.typeID === null) return null;
     const text = words(PANE_LABELS.quantityAndItem, { quantity: cargo.quantity ?? 0, item: cargo.typeID });
     if (text === null) return null;
-    return cargo.volume !== null && cargo.volume > 0 ? words(PANE_LABELS.cargoWithSize, { cargoDescription: text, size: cargo.volume }) ?? text : text;
+    const size = cargoVolumeArgument(cargo);
+    return size === null ? text : words(PANE_LABELS.cargoWithSize, { cargoDescription: text, size }) ?? text;
   };
   const ownerInfo = (id: number | null): PaneRow["info"] => {
     if (!context.rich || !id) return undefined;

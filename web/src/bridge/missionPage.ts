@@ -30,13 +30,13 @@
 // bonus's minutes; "Expired" once it has run out; and the line that says what the bonus is for, as the
 // timer's hint, or as text where there is no timer.
 
-import { formatTemplate, plainText, QUANTITY_AND_ITEM } from "./clientWords.ts";
+import { formatTemplate, plainText, QUANTITY_AND_ITEM, type TemplateArguments } from "./clientWords.ts";
 import { AGENT_TYPE_CAREER, type AgentRecord } from "./agents.ts";
 import { SECURITY_CLASS, securityClass } from "./systemSecurity.ts";
 import { effectiveStandingWithAgent } from "./effectiveStanding.ts";
 import { BLUE_TIME, INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS, intervalWriters, shortWrittenInterval } from "./timeInterval.ts";
 import { LOCATION_WORD_LABELS, objectiveSystemIDs, wrapLocation, wrapLocationRuns, type PlaceRun } from "./locationWrapper.ts";
-import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjectives } from "./missionObjectives.ts";
+import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, cargoVolumeArgument, type MissionCargo, type MissionItem, type MissionLocation, type MissionMessage, type MissionObjectives } from "./missionObjectives.ts";
 import type { NameKind } from "../store/names.ts";
 
 const FOLDER = "UI/Agents/StandardMission/";
@@ -398,7 +398,7 @@ export function pageNameRefs(input: MissionPageInput): Array<{ kind: NameKind; i
 
 /** The page for a mission. */
 export function missionPage(input: MissionPageInput, context: PageContext): MissionPage {
-  const words = (label: string, args: Record<string, string | number> = {}): string | null => {
+  const words = (label: string, args: TemplateArguments = {}): string | null => {
     const template = context.templates[label];
     return typeof template === "string" ? plainText(formatTemplate(template, args, { nameOf: context.nameOf, ...writers })) : null;
   };
@@ -497,7 +497,8 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
   };
   const cargoText = (cargo: MissionCargo): string => {
     const text = words(PAGE_LABELS.quantityAndItem, { quantity: cargo.quantity ?? 0, item: cargo.typeID ?? 0 }) ?? "";
-    return cargo.volume !== null && cargo.volume > 0 ? words(PAGE_LABELS.cargoWithSize, { cargoDescription: text, size: cargo.volume }) ?? text : text;
+    const size = cargoVolumeArgument(cargo);
+    return size === null ? text : words(PAGE_LABELS.cargoWithSize, { cargoDescription: text, size }) ?? text;
   };
   const at = (location: MissionLocation | null): boolean => location !== null && location.locationID !== null && location.locationID === context.locationID;
   const marked = (done: boolean): StepState => (done ? "done" : "open");

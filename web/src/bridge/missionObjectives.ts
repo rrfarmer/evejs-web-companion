@@ -31,7 +31,16 @@ export interface MissionCargo {
   readonly typeID: number | null;
   readonly quantity: number | null;
   readonly volume: number | null;
+  readonly volumeIsReal?: true;
   readonly hasCargo: boolean;
+}
+
+/** Keep the server's integer or real when filling CargoDescriptionWithSize. */
+export function cargoVolumeArgument(cargo: MissionCargo): JsonValue {
+  const { volume } = cargo;
+  if (volume === null || volume <= 0) return null;
+  if (cargo.volumeIsReal) return { type: "float", value: volume };
+  return Number.isSafeInteger(volume) ? { type: "long", value: String(volume) } : volume;
 }
 
 export type MissionObjective =
@@ -179,10 +188,13 @@ function cargo(value: Value): MissionCargo | null {
     return null;
   }
   const hasCargo = read(value, "hasCargo");
+  const volume = read(value, "volume");
   return {
     typeID: integer(read(value, "typeID")),
     quantity: integer(read(value, "quantity")),
-    volume: real(read(value, "volume")),
+    volume: real(volume),
+    ...(typeof volume === "object" && volume !== null && "type" in volume && volume.type === "real"
+      ? { volumeIsReal: true as const } : {}),
     hasCargo: hasCargo === true || hasCargo === 1,
   };
 }
