@@ -6003,6 +6003,7 @@
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
         <EpicArcPage store={session.store} flow={session.flow} arc={popup.arc} featureTag={popup.featureTag}
+          onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
           onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
       </DesktopWindow>

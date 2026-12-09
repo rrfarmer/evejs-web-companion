@@ -638,7 +638,7 @@
     {:else if dungeonOpen}
       <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }} />
     {:else if arcOpen}
-      <EpicArcPage {store} {flow} arc={arcOpen} featureTag={epic?.featureTag ?? null} onBack={() => { openArc = null; }} onViewMission={(agentID, separate) => { if (!separate || !openSeparateMission) openArc = null; void openMissionPage(agentID, separate); }} onTalk={async (agentID) => { await flow.openConversation(agentID); showAgents?.(); }} />
+      <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} featureTag={epic?.featureTag ?? null} onBack={() => { openArc = null; }} onViewMission={(agentID, separate) => { if (!separate || !openSeparateMission) openArc = null; void openMissionPage(agentID, separate); }} onTalk={async (agentID) => { await flow.openConversation(agentID); showAgents?.(); }} />
     {:else if dailyOpen}
       <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)} />
     {:else if goalOpen}

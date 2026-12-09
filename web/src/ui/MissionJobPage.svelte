@@ -16,7 +16,7 @@
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
+  import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { questionMarkup, questionText, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
@@ -127,11 +127,6 @@
     if (shift && openSeparateArc) openSeparateArc(flow, arcID);
     else openEpicArcJob(arcID);
   }
-  const headerSystemWords = {
-    here: ["UI/Generic/CurrentSystem", "Current System"],
-    unreachable: ["UI/Generic/NoGateToGateRouteShort", "No Route"],
-    jumps: ["UI/Common/NumJumps", "{numJumps} Jumps"],
-  } as const;
   const headerSystemID = $derived(opportunities && missionDetails
     ? $agents.agentSolarSystems[missionDetails.agentID] ?? null
     : null);
@@ -139,26 +134,12 @@
     resolvedName($names.resolved, "system", headerSystemID, ""));
   const headerLocalizedSystemName = $derived(headerSystemID === null ? null :
     $names.resolved[`localizedSystem:${headerSystemID}`] ?? null);
-  const headerJumps = $derived(headerSystemID === null || place.solarSystemID === null
-    ? undefined
-    : headerSystemID === place.solarSystemID ? 0 : $names.autopilotJumps[`${place.solarSystemID}:${headerSystemID}`]);
-  const headerDistance = $derived.by(() => {
-    if (headerJumps === undefined) return "";
-    const [key, fallback] = headerJumps === 0 ? headerSystemWords.here : headerJumps === null
-      ? headerSystemWords.unreachable : headerSystemWords.jumps;
-    return plainText(formatTemplate($words.templates[key] ?? fallback, { numJumps: headerJumps ?? 0 }, { nameOf: () => "" }));
-  });
 
   $effect(() => {
     const agentID = missionDetails?.agentID;
     if (opportunities && agentID !== undefined) flow.requestAgentSolarSystem(agentID);
   });
 
-  $effect(() => {
-    if (headerSystemID === null) return;
-    flow.requestNames([{ kind: "system", id: headerSystemID }, { kind: "localizedSystem", id: headerSystemID }]);
-    flow.requestSystemSecurity([headerSystemID]);
-  });
   let busy = $state(false);
   let error = $state("");
   const briefingLimit = 100;
@@ -589,7 +570,6 @@
       FLEET_MISSION_LINK_LABEL, FLEET_MISSION_DRAG_HINT, fleetStateLabel, epicArcLabel[0],
       ...Object.values(missionMenuLabels).map(([path]) => path),
       ...mapLocationMenuWords,
-      ...Object.values(headerSystemWords).map(([path]) => path),
       ...Object.values(stationMenuLabels).map(([path]) => path),
       ...Object.values(ownerMenuLabels).map(([path]) => path),
       ...Object.values(contactMenuLabels).flatMap(labels => labels.map(([path]) => path)),
@@ -630,7 +610,6 @@
     const held = missionDetails;
     if (held !== null && place.solarSystemID !== null) {
       const systems = held.objectives === null ? [] : objectiveSystemIDs(held.objectives);
-      if (headerSystemID !== null && headerSystemID !== place.solarSystemID && !systems.includes(headerSystemID)) systems.push(headerSystemID);
       if (systems.length) flow.requestAutopilotJumps(place.solarSystemID, systems);
     }
   });
@@ -757,19 +736,8 @@
           <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/link_16px.png")} />
         </button>
       {/if}
-      {#if headerSystemID !== null && headerSystemName}
-        {@const systemID = headerSystemID}
-        {@const security = securityOf(systemID)}
-        <button type="button" class="mission-page-system" aria-haspopup="menu"
-          onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: systemID })}
-          oncontextmenu={event => openHeaderSystemMenu(event, systemID)}
-          onkeydown={event => {
-            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openHeaderSystemMenu(event, systemID);
-          }}>
-          {#if headerDistance}<span class="system-distance">{headerDistance}</span>{/if}
-          <span class="system-name" title={headerLocalizedSystemName ? headerSystemName : undefined}>{headerLocalizedSystemName ? headerLocalizedSystemName + "*" : headerSystemName}</span>
-          {#if security !== null}<span class="system-security" style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</span>{/if}
-        </button>
+      {#if headerSystemID !== null}
+        <OpportunitySystemChip {store} {flow} systemID={headerSystemID} class="mission-page-system" onMenu={openHeaderSystemMenu} />
       {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the heading opens its context menu with Shift+F10) -->
       <h2 class="mission-page-title" tabindex={opportunities ? 0 : undefined}>
@@ -883,9 +851,7 @@
   .mission-page-header { position: relative; }
   .mission-fleet-link { float: right; display: grid; place-items: center; width: 22px; min-height: 22px; padding: 0; cursor: grab; }
   .mission-fleet-link img { width: 16px; height: 16px; pointer-events: none; }
-  .mission-page-system { display: inline-flex; align-items: center; gap: .45rem; margin-bottom: .4rem; }
-  .mission-page-system .system-distance { opacity: .75; }
-  .mission-page-system .system-security { font-variant-numeric: tabular-nums; }
+  .mission-page-header :global(.mission-page-system) { margin-bottom: .4rem; }
   .mission-page-track { display: inline-flex; align-items: center; gap: 4px; }
   .mission-page-track:not(.tracked):not(:hover) { background: transparent; }
   .mission-page-track img { width: 16px; height: 16px; }

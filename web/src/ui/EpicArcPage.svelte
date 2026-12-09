@@ -5,25 +5,54 @@
   // (EpicArcChapters: the arc's chapter titles in order, the current one marked). The call to action (get_cta_buttons):
   // UI/Chat/StartConversationAgent with the active agent (agents.OpenDialogueWindow: the conversation, in the Agents window), and while started UI/Opportunities/ViewActiveEpicArcMission
   // (the active mission's page, opened by onViewMission). The top button opens the Agency's Epic Arcs group.
+  import { onDestroy } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
   import { ARC_STARTED, EPIC_ARC_LOOKS, type EpicArcView } from "../bridge/epicArcs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { resolvedName } from "../store/names.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
+  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
-  let { store, flow, arc, featureTag, onBack, onViewMission, onTalk }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onBack?: () => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void> } = $props();
+  let { store, flow, arc, featureTag, onBack, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"];
+    onBack?: () => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
+  // svelte-ignore state_referenced_locally
+  const agents = store.agents;
   const look = $derived(EPIC_ARC_LOOKS[arc.epicArcID] ?? null);
+  const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
+  const locationMenu = new ContextMenu();
+  let bookmark = $state<BookmarkPlace | null>(null);
+  onDestroy(() => locationMenu.close());
   $effect(() => {
-    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", ...(look ? [look.tagLine] : []),
+    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", ...mapLocationMenuWords, ...(look ? [look.tagLine] : []),
       ...[arc.nameID, featureTag?.title ?? null, ...arc.chapterIDs].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
   });
+  $effect(() => {
+    if (arc.activeAgentID) flow.requestAgentSolarSystem(arc.activeAgentID);
+  });
+  function openSystemMenu(event: MouseEvent | KeyboardEvent, id: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const local = $names.resolved[`localizedSystem:${id}`] ?? undefined;
+    const name = () => local ?? resolvedName($names.resolved, "system", id, "");
+    locationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom,
+      mapLocationMenu(store, flow, id, name, saved => bookmark = saved, onShowSystem, onShowMapBrowser, 5, local));
+  }
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open Agency");
   const ratio = $derived(arc.missions ? arc.missionsCompleted / arc.missions : 0);
@@ -40,6 +69,9 @@
     {#if look}<img class="ep-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
     <div class="ep-gradient"></div>
     <span class="ep-caption">{#if featureTag?.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
+    {#if systemID !== null}
+      <OpportunitySystemChip {store} {flow} {systemID} class="ep-system" onMenu={openSystemMenu} />
+    {/if}
     <h2>{arc.nameID ? word(`#${arc.nameID}`) : ""}</h2>
     {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
   </header>
@@ -72,11 +104,13 @@
     </ol>
   {/if}
 </div>
+{#if bookmark}<BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />{/if}
 
 <style>
   .ep { display: flex; flex-direction: column; gap: 8px; }
   .ep-top { display: flex; justify-content: space-between; align-items: center; }
-  .ep-agency { display: grid; place-items: center; padding: 2px; }
+  .ep-agency { display: grid; place-items: center; padding: 2px; margin-left: auto; }
+  .ep-head :global(.ep-system) { position: relative; }
   .ep-agency img, .ep-cta img { width: 16px; height: 16px; }
   .ep-ghost { background: none; border: 1px solid rgba(255, 255, 255, 0.2); }
   .ep-head { position: relative; overflow: hidden; padding: 16px; min-height: 120px; background: #000; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
