@@ -19066,6 +19066,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null,
     agingID = null, frecklesID = null, scarringID = null, eyebrowsID = null,
     shirtID = null, apparelIDs = null, faceAugmentationID = null, bodyAugmentationID = null,
+    leftProstheticID = null, rightProstheticID = null,
     robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19120,11 +19121,15 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (beardID !== null && (!Number.isSafeInteger(beardID) || beardID < 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_BEARD", message: "Choose an available facial hair style." });
   }
-  const requestedAugmentations = [[ "faceAugmentation", faceAugmentationID ], [ "bodyAugmentation", bodyAugmentationID ]]
+  const requestedAugmentations = Object.entries({
+    faceAugmentation: faceAugmentationID, bodyAugmentation: bodyAugmentationID,
+    leftProsthetic: leftProstheticID, rightProsthetic: rightProstheticID,
+  })
     .filter(([, id]) => id !== null);
   const augmentationRefusal = (key) => {
-    const part = key === "faceAugmentation" ? "face" : "body";
-    return res.status(400).json({ ok: false, error: `INVALID_${part.toUpperCase()}_AUGMENTATION`, message: `Choose an available ${part} augmentation.` });
+    const name = { faceAugmentation: "face augmentation", bodyAugmentation: "body augmentation",
+      leftProsthetic: "left prosthetic", rightProsthetic: "right prosthetic" }[key];
+    return res.status(400).json({ ok: false, error: `INVALID_${name.replace(" ", "_").toUpperCase()}`, message: `Choose an available ${name}.` });
   };
   for (const [key, id] of requestedAugmentations) {
     if (!Number.isSafeInteger(id) || id < 0) return augmentationRefusal(key);

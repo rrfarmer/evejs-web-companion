@@ -1209,12 +1209,20 @@ function extractPortraitAugmentation(rf, gender, category, key, outRoot) {
   }
   const variant = type[1].toLowerCase();
   const layers = variant ? [`${root}/${variant}`, root] : [root];
+  const arm = category === "armleft" || category === "armright";
+  const palette = arm && typeof type[2] === "string" && /^[a-z0-9_]+$/i.test(type[2]) ? type[2].toLowerCase() : null;
+  const paletteFile = palette && layers.map(folder => `${folder}/${palette}.color`).find(file => rf.has(file));
+  const colors = paletteFile ? readPaperDollYaml(rf, paletteFile)?.colors?.map(rgb => rgb.slice(0, 3)) : null;
+  if (arm && colors?.length !== 3) throw new Error("Missing prosthetic arm palette");
   const parts = {};
   for (const part of ["head", "body"]) {
     const maps = {};
-    const color = category === "bodyaugmentations" ? [`colorize_${part}_l`, `comp_${part}_l`] : [`comp_${part}_d`];
-    for (const [role, names] of [["diffuse", color], ["normal", [`comp_${part}_n`]],
-      ["twist", [`comp_${part}_tn`]], ["specular", [`comp_${part}_s`]]]) {
+    const color = category === "bodyaugmentations" || arm ? [`colorize_${part}_l`, `comp_${part}_l`] : [`comp_${part}_d`];
+    const specular = arm ? [`comp_${part}_s`, `colorize_${part}_s`] : [`comp_${part}_s`];
+    const roles = [["diffuse", color], ["normal", [`comp_${part}_n`]],
+      ["twist", [`comp_${part}_tn`]], ["specular", specular]];
+    if (arm) roles.push(["zones", [`colorize_${part}_z`]]);
+    for (const [role, names] of roles) {
       const file = layers.flatMap(folder => names.map(name => `${folder}/${name}.png`)).find(file => rf.has(file));
       if (file) maps[role] = { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
     }
@@ -1224,7 +1232,9 @@ function extractPortraitAugmentation(rf, gender, category, key, outRoot) {
   const occludes = metadata ? readPaperDollYaml(rf, metadata)?.occludesModifiers : null;
   const dir = path.join(outRoot, "portrait-head", gender, "makeup", category, style);
   fs.mkdirSync(dir, { recursive: true });
+  if (arm && !parts.body?.zones) throw new Error("Missing prosthetic arm body maps");
   writeExtracted(path.join(dir, typeName + ".json"), JSON.stringify({ style, variant, ...parts,
+    ...(arm ? { modifier: `makeup/${category}/${style}`, colors } : {}),
     ...(Array.isArray(occludes) && occludes.length ? { occludesModifiers: occludes } : {}),
   }));
 }
@@ -1245,7 +1255,7 @@ function extractPortraitComplexion(rf, gender, group, outRoot) {
 }
 
 function extractPortraitMakeup(rf, gender, category, key, outRoot) {
-  if (category === "augmentations" || category === "bodyaugmentations") {
+  if (["augmentations", "bodyaugmentations", "armleft", "armright"].includes(category)) {
     extractPortraitAugmentation(rf, gender, category, key, outRoot);
     return;
   }
@@ -1657,7 +1667,7 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
+      if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
         !/^implants\/(?:drskull|plugs_0[12])\/default$/.test(out.portraitMakeup ?? "") &&
         !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");

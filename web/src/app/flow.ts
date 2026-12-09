@@ -2329,13 +2329,11 @@ export interface PortraitFraming extends api.PortraitFrame {
   readonly fieldOfView: number;
 }
 
-interface DockedPortraitDraft {
+interface DockedPortraitDraft extends api.DockedAugmentationEdits {
   readonly backgroundID: number;
   readonly fieldOfView: number | null;
   readonly skinToneID: number | null;
   readonly complexionID?: number | null;
-  readonly faceAugmentationID?: number | null;
-  readonly bodyAugmentationID?: number | null;
   readonly hairID: number | null;
   readonly hairColor?: api.PortraitHairColor | null;
   readonly hairDarkness?: number | null;

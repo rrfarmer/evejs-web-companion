@@ -1,7 +1,17 @@
 import type { WebGLProgramParametersWithUniforms } from "three";
 import type { PortraitCroppedTexture } from "./portraitImplant.ts";
 
-export type PortraitAugmentationName = "portraitAugmentation" | "portraitBodyAugmentation";
+const augmentationNames: Readonly<Record<string, string>> = {
+  augmentations: "portraitAugmentation",
+  bodyaugmentations: "portraitBodyAugmentation",
+  armleft: "portraitLeftProsthetic",
+  armright: "portraitRightProsthetic",
+};
+
+export function portraitAugmentationName(asset: string): string | undefined {
+  const category = /\/makeup\/([a-z]+)\//.exec(asset)?.[1];
+  return category ? augmentationNames[category] : undefined;
+}
 
 export interface PortraitAugmentationFinish {
   normal: PortraitCroppedTexture | null;
@@ -15,7 +25,7 @@ export function augmentationFinishKey(finish: PortraitAugmentationFinish | null)
 }
 
 export function bindPortraitAugmentationFinish(shader: WebGLProgramParametersWithUniforms, finish: PortraitAugmentationFinish,
-  uv: "vUv" | "vMapUv", name: PortraitAugmentationName = "portraitAugmentation"): void {
+  uv: "vUv" | "vMapUv", name = "portraitAugmentation"): void {
   const maps = [["Normal", finish.normal], ["Twist", finish.twist], ["Specular", finish.specular]] as const;
   let declarations = "";
   for (const [role, map] of maps) {

@@ -4,10 +4,12 @@ const fs = require("node:fs");
 const portraitAugmentationCategories = {
   faceAugmentation: "augmentations",
   bodyAugmentation: "bodyaugmentations",
+  leftProsthetic: "armleft",
+  rightProsthetic: "armright",
 };
 
 function portraitAugmentationResource(resourcePath) {
-  const match = /^makeup\/(augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/types\/([a-z0-9_ ]+)\.type$/.exec(resourcePath);
+  const match = /^makeup\/(augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r)\/types\/([a-z0-9_ ]+)\.type$/.exec(resourcePath);
   if (!match) return null;
   const [category, style] = match[1].split("/");
   return { category, variant: `${style}/${encodeURIComponent(match[2])}` };

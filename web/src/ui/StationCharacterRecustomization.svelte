@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { dockedApparelSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
+  import { dockedApparelSlots, dockedAugmentationSlots, portraitApparelSlots, portraitPiercingSlots, readCapturePortrait, supportedSculptRegions,
     type BodySculptSliders, type DockedApparelSlot, type PortraitApparel, type PortraitHairTints, type PortraitMakeup,
-    type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
+    type DockedAugmentationEdits, type PortraitMakeupSelection, type PortraitSculptEdit } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -64,12 +64,13 @@
   let robeHood = $state(0);
   let waistTuck = $state(0);
   let bootTuck = $state(0);
-  const augmentationSlots = ["faceAugmentation", "bodyAugmentation"] as const;
   const augmentationLabels = {
+    leftProsthetic: { name: "Left Arm", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Prosthetics/ArmLeft" },
+    rightProsthetic: { name: "Right Arm", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Prosthetics/ArmRight" },
     faceAugmentation: { name: "Face", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Augmentations/Face" },
     bodyAugmentation: { name: "Body", key: "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Augmentations/Body" },
   };
-  const augmentationDraft = $state({ faceAugmentation: 0, bodyAugmentation: 0 });
+  const augmentationDraft = $state({ leftProsthetic: 0, rightProsthetic: 0, faceAugmentation: 0, bodyAugmentation: 0 });
   const slotLabels = { outer: "Outerwear", topouter: "Overshirt", topmiddle: "Shirt", bottomouter: "Legwear", feet: "Footwear",
     bottommiddle: "Bottom, extra", "accessories/glasses": "Eyewear", "accessories/masks": "Masks",
     "accessories/earslow": "Lower ear piercing", "accessories/earshigh": "Upper ear piercing",
@@ -270,8 +271,8 @@
       ? { asset: styles[index].asset, weight: 1, gloss: null } : options?.[`${kind}Layer`] ?? null;
     return { kind, styles, id, index, layer, changed: Boolean(saved && id !== saved.styleID) };
   }));
-  const augmentations = $derived(augmentationSlots.map(slot => {
-    const saved = options?.clothing?.[slot];
+  const augmentations = $derived(dockedAugmentationSlots.map(slot => {
+    const saved = options?.clothing?.augmentations[slot];
     const id = augmentationDraft[slot];
     const changed = Boolean(saved && id !== saved.id);
     const asset = saved?.choices.find(choice => choice.id === id)?.asset ?? (!changed ? saved?.asset ?? null : null);
@@ -322,7 +323,7 @@
 
   onMount(() => {
     flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel,
-      ...augmentationSlots.map(slot => augmentationLabels[slot].key), ...Object.values(bodyLabels)]);
+      ...dockedAugmentationSlots.map(slot => augmentationLabels[slot].key), ...Object.values(bodyLabels)]);
     if (characterID !== null) {
       void readCapturePortrait(characterID, 256, null, flow.requestOptions()).then(({ image }) => {
         if (image && currentImage === null) currentImage = `data:${image.contentType};base64,${image.base64}`;
@@ -352,7 +353,7 @@
       robeHood = data.clothing?.robeHood ?? 0;
       waistTuck = data.clothing?.waistTuck ?? 0;
       bootTuck = data.clothing?.bootTuck ?? 0;
-      for (const slot of augmentationSlots) augmentationDraft[slot] = data.clothing?.[slot].id ?? 0;
+      for (const slot of dockedAugmentationSlots) augmentationDraft[slot] = data.clothing?.augmentations[slot].id ?? 0;
     }).catch(() => { failed = true; });
   });
 
@@ -382,7 +383,7 @@
     for (const { kind, changed } of makeupControls) {
       if (changed) makeupEdits[kind] = { ...makeupDraft[kind] };
     }
-    const augmentationEdits: Partial<Record<`${typeof augmentationSlots[number]}ID`, number>> = {};
+    const augmentationEdits: DockedAugmentationEdits = {};
     for (const { slot, id, changed } of augmentations) {
       if (changed) augmentationEdits[`${slot}ID`] = id;
     }
@@ -403,8 +404,8 @@
         bodySliders: Object.keys(bodyEdits).length ? bodyEdits : null });
       const clothing = options.clothing;
       if (clothing) {
-        const savedAugmentations = { faceAugmentation: clothing.faceAugmentation, bodyAugmentation: clothing.bodyAugmentation };
-        for (const { slot, id, asset } of augmentations) savedAugmentations[slot] = { ...clothing[slot], id, asset };
+        const savedAugmentations = { ...clothing.augmentations };
+        for (const { slot, id, asset } of augmentations) savedAugmentations[slot] = { ...clothing.augmentations[slot], id, asset };
         const slots = { ...clothing.slots };
         for (const slot of dockedApparelSlots) {
           const group = slots[slot];
@@ -412,7 +413,7 @@
           slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
         }
         options = { ...options, clothing: { ...clothing, slots, apparel: { ...apparel, ...piercingApparel }, outfit: jacket ?? null,
-          ...savedAugmentations,
+          augmentations: savedAugmentations,
           robeHood: adjustableHood ? robeHood : null, canTuck: legwearCanTuck,
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
@@ -603,7 +604,7 @@
           <label class="appearance-choice">{plainText($words.templates[label.key] ?? "") || label.name}
             <select aria-label={`${label.name} augmentation`} value={id} disabled={busy} onchange={event => {
               augmentationDraft[slot] = Number(event.currentTarget.value);
-              if (slot === "bodyAugmentation" && outfit) showOutfit = true;
+              if (slot !== "faceAugmentation" && outfit) showOutfit = true;
               saveStatus = "";
             }}>
               <option value={0}>None</option>

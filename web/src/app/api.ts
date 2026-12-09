@@ -6113,6 +6113,8 @@ function portraitIrisAsset(value: unknown, model?: PortraitHead | null): string 
   return match && (model === undefined || match[1] === model) ? match[0] : null;
 }
 
+const portraitAugmentationPath = /^\/client-assets\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r))\/(?:[a-z0-9_]|%20)+\.json$/;
+
 export async function loadCharacterPreviewAppearance(characterID: number, options: ApiOptions = {}):
     Promise<CharacterPreviewAppearance | null> {
   const data = await getJson(`/api/bridge/character/${characterID}/preview-appearance`, options);
@@ -6134,7 +6136,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
       (/^\/client-assets\/portrait-head\/(female|male)\/makeup\/(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\2_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?\.json$/.exec(asset)?.[1] === model ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
-        /^\/client-assets\/portrait-head\/(female|male)\/makeup\/(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/.exec(asset)?.[1] === model) &&
+        portraitAugmentationPath.exec(asset)?.[1] === model) &&
       typeof weight === "number" && weight > 0 && weight <= 1 ?
       [{ asset, weight, gloss: typeof gloss === "number" && gloss >= 0 && gloss <= 1 ? gloss : null,
         ...(typeof primaryScale === "number" && primaryScale >= 0 && primaryScale <= 1 ? { primaryScale } : {}) }] : [];
@@ -6168,6 +6170,12 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
 
 export const dockedApparelSlots = ["outer", ...portraitApparelSlots] as const;
 export type DockedApparelSlot = typeof dockedApparelSlots[number];
+const dockedAugmentationCategories = {
+  leftProsthetic: "armleft", rightProsthetic: "armright", faceAugmentation: "augmentations", bodyAugmentation: "bodyaugmentations",
+} as const;
+type DockedAugmentationSlot = keyof typeof dockedAugmentationCategories;
+export const dockedAugmentationSlots = Object.keys(dockedAugmentationCategories) as readonly DockedAugmentationSlot[];
+export type DockedAugmentationEdits = Partial<Record<`${DockedAugmentationSlot}ID`, number | null>>;
 
 export interface DockedApparel {
   readonly slots: Record<DockedApparelSlot, {
@@ -6175,8 +6183,7 @@ export interface DockedApparel {
     removes: readonly DockedApparelSlot[];
     choices: readonly { id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; canTuck?: boolean; canBootTuck?: boolean }[];
   }>;
-  readonly faceAugmentation: DockedAugmentation;
-  readonly bodyAugmentation: DockedAugmentation;
+  readonly augmentations: Record<DockedAugmentationSlot, DockedAugmentation>;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6209,19 +6216,20 @@ export async function loadDockedApparel(gender: PortraitHead, options: ApiOption
       removes: removedSlots(entry?.removes), choices };
   }
   const slots = Object.fromEntries(dockedApparelSlots.map(slot => [slot, readSlot(slot)])) as DockedApparel["slots"];
-  function readAugmentation(key: "faceAugmentation" | "bodyAugmentation"): DockedAugmentation {
+  function readAugmentation(key: DockedAugmentationSlot): DockedAugmentation {
     const group = asObject(data[key]);
-    const path = key === "faceAugmentation"
-      ? /^\/client-assets\/portrait-head\/(female|male)\/makeup\/augmentations\/face_(?:01|paint_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/
-      : /^\/client-assets\/portrait-head\/(female|male)\/makeup\/bodyaugmentations\/bodyaugmentation_[fm]01\/[a-z0-9_]+\.json$/;
-    const parseAsset = (value: JsonValue | undefined) => typeof value === "string" && path.exec(value)?.[1] === gender ? value : null;
+    const parseAsset = (value: JsonValue | undefined) => {
+      const match = typeof value === "string" ? portraitAugmentationPath.exec(value) : null;
+      return match?.[1] === gender && match[2]!.startsWith(`${dockedAugmentationCategories[key]}/`) ? match[0] : null;
+    };
     const choices = (Array.isArray(group?.choices) ? group.choices : []).flatMap(row => {
       const asset = parseAsset(row?.asset);
       return asset && Number.isSafeInteger(row?.id) && typeof row?.name === "string" ? [{ id: row.id, name: row.name, asset }] : [];
     });
     return { id: asNumberOrNull(group?.id) ?? 0, asset: parseAsset(group?.asset), choices };
   }
-  return { slots, faceAugmentation: readAugmentation("faceAugmentation"), bodyAugmentation: readAugmentation("bodyAugmentation"),
+  const augmentations = Object.fromEntries(dockedAugmentationSlots.map(key => [key, readAugmentation(key)])) as DockedApparel["augmentations"];
+  return { slots, augmentations,
     outfit: portraitOutfit(data.outfit, gender), robeHood: portraitRobeHood(data.robeHood), waistTuck: data.waistTuck === 1 ? 1 : 0,
     canTuck: data.canTuck === true, bootTuck: data.bootTuck === 1 ? 1 : 0, canBootTuck: data.canBootTuck === true,
     apparel: portraitApparel(data.apparel, gender) };
@@ -6443,14 +6451,14 @@ export function supportedSculptRegions(regions: readonly PortraitSculptRegion[],
   });
 }
 
-export async function savePortrait(draft: { backgroundID: number; fieldOfView: number | null;
+export async function savePortrait(draft: DockedAugmentationEdits & { backgroundID: number; fieldOfView: number | null;
     skinTone: { id: number; gender: PortraitHead } | null; hairID: number | null;
     complexion?: { id: number; gender: PortraitHead } | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;
     lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
     eyeshadow?: PortraitMakeupSelection | null; agingID?: number | null; frecklesID?: number | null; scarringID?: number | null;
     eyebrowsID?: number | null;
-    apparelIDs?: Partial<Record<DockedApparelSlot, number>>; faceAugmentationID?: number | null; bodyAugmentationID?: number | null;
+    apparelIDs?: Partial<Record<DockedApparelSlot, number>>;
     robeHood?: number | null; waistTuck?: number | null; bootTuck?: number | null;
     dockedLocationID: number; initialFrame?: PortraitFrame; resculpt?: boolean;
     faceSculpts?: readonly PortraitSculptEdit[]; bodySliders?: Partial<BodySculptSliders> | null;

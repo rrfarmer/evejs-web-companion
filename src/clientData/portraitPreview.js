@@ -4,7 +4,7 @@ const { readModifiers, modifierValues, portraitHairStyle, portraitBeardStyle } =
 const { readColors, colorRowValues } = require("./portraitSkinTones");
 const { portraitHairDarkness } = require("./portraitHairColors");
 const { portraitApparelPath } = require("./portraitApparel");
-const { portraitAugmentationResource } = require("./portraitAugmentations");
+const { portraitAugmentationCategories, portraitAugmentationResource } = require("./portraitAugmentations");
 const sculptingRowType = "eve.common.script.paperDoll.paperDollDefinitions.SculptingRow";
 const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 // The installed sculpting-limit files use these maxima for the three body sliders' morphs.
@@ -258,7 +258,7 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const { palette, ...layer } = selections.get(category) ?? { palette: "default", weight: 1, gloss: null };
     return style && layer.weight > 0 ? [{ asset: `${stem}/makeup/${category}/${style}/${palette}.json`, ...layer }] : [];
   });
-  for (const category of ["augmentations", "bodyaugmentations"]) {
+  for (const category of Object.values(portraitAugmentationCategories)) {
     if (styles[category]) makeup.push({ asset: `${stem}/makeup/${category}/${styles[category]}.json`, weight: 1, gloss: null });
   }
   if (styles.beard) {

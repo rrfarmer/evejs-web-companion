@@ -7,8 +7,8 @@
   import { bindPortraitComplexion, updateComplexionColors, type PortraitComplexionAsset,
     type PortraitComplexionTextures } from "../three/portraitComplexion.ts";
   import { compositePortraitColorLayer, type PortraitColorLayer } from "../three/portraitMakeup.ts";
-  import { augmentationFinishKey, bindPortraitAugmentationFinish, type PortraitAugmentationFinish,
-    type PortraitAugmentationName } from "../three/portraitAugmentation.ts";
+  import { augmentationFinishKey, bindPortraitAugmentationFinish, portraitAugmentationName,
+    type PortraitAugmentationFinish } from "../three/portraitAugmentation.ts";
   import { bindPortraitSkinFinish, bindPortraitTwist, type PortraitSkinFinish, type PortraitTwist } from "../three/portraitSkinFinish.ts";
   import { bindPortraitBodyPlugFinish, bindPortraitDrSkullFinish, compositePortraitImplant, compositePortraitScalpFinish,
     type PortraitBodyPlugFinish, type PortraitCroppedTexture, type PortraitDrSkullFinish, type PortraitImplantMaps,
@@ -83,9 +83,10 @@
   type BodyPlugAsset = ColorLayerAsset & SkinFinishAsset & { specularColor: number[] };
   type DrSkullAsset = ColorLayerAsset & { normal: CroppedMapAsset; specular: CroppedMapAsset; specularColor: number[] };
   type PortraitTextureResource = { texture: THREE.Texture; bitmap?: ImageBitmap };
-  type AugmentationPartAsset = { diffuse: CroppedMapAsset; normal?: CroppedMapAsset; twist?: CroppedMapAsset; specular?: CroppedMapAsset };
-  type LoadedAugmentation = { name: PortraitAugmentationName; color: PortraitColorLayer; finish: PortraitAugmentationFinish;
-    occludesModifiers: readonly string[] };
+  type AugmentationPartAsset = { diffuse: CroppedMapAsset; normal?: CroppedMapAsset; twist?: CroppedMapAsset; specular?: CroppedMapAsset;
+    zones?: CroppedMapAsset };
+  type LoadedAugmentation = { name: string; color: PortraitColorLayer; finish: PortraitAugmentationFinish;
+    modifier?: string; occludesModifiers: readonly string[] };
   type ColorizedScalpAsset = ColorLayerAsset & { finish?: FinishAsset };
   type ImplantAsset = { implant: true; diffuse: CroppedMapAsset; normal: CroppedMapAsset; specular: CroppedMapAsset };
   let meshHairDisplay = $state<LoadState>("loading");
@@ -125,8 +126,6 @@
   const freckles = $derived(makeup?.find(layer => layer.asset.includes("/makeup/freckles/")));
   const aging = $derived(makeup?.find(layer => layer.asset.includes("/makeup/aging/")));
   const bodyPlugs = $derived(makeup?.find(layer => layer.asset.includes("/makeup/implants/plugs_")));
-  const augmentation = $derived(makeup?.find(layer => layer.asset.includes("/makeup/augmentations/")));
-  const bodyAugmentation = $derived(makeup?.find(layer => layer.asset.includes("/makeup/bodyaugmentations/")));
   let facialHairTints = $state.raw<{ color: THREE.Color; baseline: THREE.Color }[]>([]);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 30);
@@ -254,22 +253,27 @@
   async function readAugmentation(selection: PortraitMakeup | undefined, part: "head" | "body",
     maps: PortraitTextureResource[], retired: () => boolean): Promise<LoadedAugmentation | null> {
     if (!selection || retired()) return null;
+    const name = portraitAugmentationName(selection.asset);
+    if (!name) return null;
     try {
       const response = await fetch(selection.asset);
       if (!response.ok) return null;
-      const manifest: Partial<Record<"head" | "body", AugmentationPartAsset>> & { occludesModifiers?: string[] } = await response.json();
+      const manifest: Partial<Record<"head" | "body", AugmentationPartAsset>> & {
+        modifier?: string; occludesModifiers?: string[]; colors?: [number, number, number][];
+      } = await response.json();
       const asset = manifest[part];
       if (!asset || retired()) return null;
       const load = (file: CroppedMapAsset | undefined) => file
         ? loadCroppedTexture(file, maps, retired).catch(() => null) : null;
-      const [detail, normal, twist, specular] = await Promise.all([
-        loadCroppedTexture(asset.diffuse, maps, retired, true), load(asset.normal), load(asset.twist), load(asset.specular),
+      const [detail, normal, twist, specular, zones] = await Promise.all([
+        loadCroppedTexture(asset.diffuse, maps, retired, true), load(asset.normal), load(asset.twist), load(asset.specular), load(asset.zones),
       ]);
       if (retired()) return null;
       const weight = selection.weight;
       return {
-        name: selection.asset.includes("/makeup/bodyaugmentations/") ? "portraitBodyAugmentation" : "portraitAugmentation",
-        color: { diffuse: detail.texture, diffuseRect: detail.rect, zones: null, colors: [], weight, gloss: null },
+        name, modifier: manifest.modifier,
+        color: { diffuse: detail.texture, diffuseRect: detail.rect, zones: manifest.colors?.length === 3 ? zones : null,
+          colors: manifest.colors?.map(rgb => new THREE.Color().setRGB(...rgb, THREE.SRGBColorSpace)) ?? [], weight, gloss: null },
         finish: { normal, twist, specular, weight }, occludesModifiers: manifest.occludesModifiers ?? [],
       };
     } catch {
@@ -501,8 +505,7 @@
     const frecklesSelection = freckles;
     const agingSelection = aging;
     const plugSelection = bodyPlugs;
-    const augmentationSelection = augmentation;
-    const bodyAugmentationSelection = bodyAugmentation;
+    const augmentationSelections = makeup?.filter(layer => portraitAugmentationName(layer.asset)) ?? [];
     const publishMorphs = onOutfitMorphs;
     if (!active || !source) return;
     let retired = false;
@@ -549,7 +552,7 @@
     let plugFinish: PortraitBodyPlugFinish | null = null;
     let bodyAugmentations: LoadedAugmentation[] = [];
     const augmentationKey = (layers: LoadedAugmentation[]) =>
-      layers.map(layer => `${layer.name}:${augmentationFinishKey(layer.finish)}`).join(",");
+      layers.map(layer => `${layer.name}:${augmentationFinishKey(layer.finish)}:${Boolean(layer.color.zones)}`).join(",");
     const augmentationNormalMap = (layers: LoadedAugmentation[]) =>
       layers.map(({ finish }) => finish.normal ?? finish.twist).find(Boolean)?.texture ?? null;
     const augmentationNormals = (layers: LoadedAugmentation[], uv: "vUv" | "vNormalMapUv", coverage: string) =>
@@ -768,9 +771,10 @@
       }
     };
     void (async () => {
-      const augmentations = await Promise.all([augmentationSelection, bodyAugmentationSelection]
-        .map(selection => readAugmentation(selection, "body", maps, () => retired)));
-      bodyAugmentations = augmentations.filter(layer => layer !== null);
+      const loaded = (await Promise.all(augmentationSelections
+        .map(selection => readAugmentation(selection, "body", maps, () => retired)))).filter(layer => layer !== null);
+      const occluded = new Set(loaded.flatMap(layer => layer.occludesModifiers));
+      bodyAugmentations = loaded.filter(layer => !layer.modifier || !occluded.has(layer.modifier));
       if (retired) return;
       const plugPath = `makeup/implants/${plugSelection?.asset.split("/").at(-2)}`;
       if (plugSelection && !bodyAugmentations.some(layer => layer.occludesModifiers.includes(plugPath))) {
@@ -1249,7 +1253,7 @@
       for (const [index, selection] of (makeupAssets ?? []).entries()) {
         if (retired) return;
         if (selection.asset.includes("/makeup/implants/plugs_") || selection.asset.includes("/makeup/eyelashes/") ||
-            selection.asset.includes("/makeup/augmentations/") || selection.asset.includes("/makeup/bodyaugmentations/")) continue;
+            portraitAugmentationName(selection.asset)) continue;
         if (selection.asset.includes("/makeup/implants/drskull/")) {
           const asset = await fetch(selection.asset)
             .then(async response => response.ok ? await response.json() as DrSkullAsset : null).catch(() => null);
