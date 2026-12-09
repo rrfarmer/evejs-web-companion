@@ -9,12 +9,14 @@
   import { resolvedName } from "../store/names.ts";
   import { openDungeonJob } from "./jobBoardRequests.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonTrackButton from "./DungeonTrackButton.svelte";
   import { isObjectiveDungeonJob } from "./dungeonOpportunities.ts";
   import DungeonObjectives from "./DungeonObjectives.svelte";
 
-  let { store, flow, job, expanded = true, visible = true, onToggle }: {
+  let { store, flow, job, expanded = true, visible = true, onToggle, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; job: DungeonJob; expanded?: boolean; visible?: boolean; onToggle?: () => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -98,13 +100,17 @@
 
 <article class="dungeon-opportunity" data-dungeon-job={dungeonJobID(job)} hidden={!visible}>
   {#if onToggle}
-    <header>
+    <DungeonContextMenu {store} {flow} {job} {onShowSystem} {onShowMapBrowser} onOpen={separate => openDungeonJob(job, "active", separate)}>
+      {#snippet children(menu)}
+    <header role="group" oncontextmenu={menu.open}>
       <button type="button" class="view" title={word("UI/Opportunities/ViewOpportunity")} aria-label={word("UI/Opportunities/ViewOpportunity")}
         onclick={() => openDungeonJob(job)}>
         <img alt="" src={clientTexture(feature?.icon ?? "res:/UI/Texture/eveicon/system_icons/visibility_16px.png")} />
       </button>
-      <button type="button" class="opportunity-title" aria-expanded={expanded} onclick={onToggle}>{title}</button>
+      <button type="button" class="opportunity-title" aria-expanded={expanded} aria-haspopup="menu" onclick={onToggle} onkeydown={menu.key}>{title}</button>
     </header>
+      {/snippet}
+    </DungeonContextMenu>
   {/if}
   <div class="actions">
     <DungeonTrackButton {store} {flow} {job} />

@@ -424,7 +424,7 @@
 {:else if tab === "routeWindow"}
   <RouteWindow {store} {flow} />
 {:else if tab === "missionTracker"}
-  <MissionTracker {store} {flow} showAgents={() => onOpen?.("agents")} />
+  <MissionTracker {store} {flow} {onShowSystem} {onShowMapBrowser} showAgents={() => onOpen?.("agents")} />
 {:else if tab === "bots"}
   <Bots {store} {flow} />
 {:else if tab === "botBuilder"}

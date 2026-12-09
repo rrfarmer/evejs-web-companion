@@ -55,7 +55,10 @@
 
   // embedded: inside the play view's info panel (PlayInfoPanels.svelte), which draws the caption and is shown only
   // while there is something to track (onCount).
-  let { store, flow, showAgents, embedded = false, onCount }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; embedded?: boolean; onCount?: (n: number) => void } = $props();
+  let { store, flow, showAgents, embedded = false, onCount, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; showAgents?: () => void; embedded?: boolean; onCount?: (n: number) => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
@@ -436,7 +439,7 @@
   <TrackedMercenaryOperations {store} {flow} onCount={(count) => { trackedOperationCount = count; }} />
   {#each dungeonJobs as job (dungeonJobID(job))}
     {@const key = dungeonJobID(job)}
-    <DungeonOpportunity {store} {flow} {job} visible={visibleDungeonJobs.includes(job)} expanded={expandedDungeonID === key}
+    <DungeonOpportunity {store} {flow} {job} {onShowSystem} {onShowMapBrowser} visible={visibleDungeonJobs.includes(job)} expanded={expandedDungeonID === key}
       onToggle={() => { expandedDungeon = expandedDungeonID === key ? null : key; }} />
   {/each}
   {#each freelance as j (j.project.projectID)}

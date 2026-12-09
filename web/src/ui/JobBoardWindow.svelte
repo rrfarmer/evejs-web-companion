@@ -870,7 +870,7 @@
             onClaim={() => claimDaily(d.goalID)} /></div>
         {/each}
         {#each shownDungeons as d (d.kind + ":" + d.instanceID)}
-          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} job={d} onOpen={separate => openDungeonPage(d, separate)} /></div>
+          <div class="jb-slot" style:order={place(`dungeon:${d.kind}:${d.instanceID}`)}><DungeonCard {store} {flow} {onShowSystem} {onShowMapBrowser} job={d} onOpen={separate => openDungeonPage(d, separate)} /></div>
         {/each}
         {#each shownOperations as operation (operation.id)}
           <div class="jb-mto" data-operation={operation.id} style:order={place(`op:${operation.id}`)}>

@@ -1,5 +1,7 @@
-import type { DungeonJob, ObjectiveDungeonJob } from "../app/flow.ts";
+import type { AppFlow, DungeonJob, ObjectiveDungeonJob } from "../app/flow.ts";
 import { contentTagWeight } from "../bridge/jobBoardTags.ts";
+
+import { setDungeonTracked, trackedDungeonJobs } from "./jobTracking.ts";
 
 export { dungeonOpportunityKey } from "../bridge/dungeonJobs.ts";
 
@@ -17,6 +19,20 @@ export function dungeonLinkTitle(job: DungeonJob, title: string, localSystem: nu
 
 export function isObjectiveDungeonJob(job: DungeonJob): job is ObjectiveDungeonJob {
   return (job.kind === "signature" || job.kind === "combat") && "targetID" in job && job.active;
+}
+
+export function isDungeonTracked(characterID: number | null, job: DungeonJob, untrackedObjective: number | null): boolean {
+  return trackedDungeonJobs(characterID).some(row => row.kind === job.kind && row.instanceID === job.instanceID)
+    || isObjectiveDungeonJob(job) && untrackedObjective !== job.instanceID;
+}
+
+export function toggleDungeonTracking(flow: AppFlow, characterID: number, job: DungeonJob): void {
+  const { kind, instanceID } = job;
+  const next = !isDungeonTracked(characterID, job, flow.untrackedObjectiveDungeonInstanceID.get());
+  if (isObjectiveDungeonJob(job)) {
+    flow.setObjectiveDungeonTracked(instanceID, next);
+    if (kind === "combat" && !next) setDungeonTracked(characterID, { kind, instanceID }, false);
+  } else if (kind !== "signature") setDungeonTracked(characterID, { kind, instanceID }, next);
 }
 
 export function isDungeonInBrowse(job: DungeonJob): boolean {

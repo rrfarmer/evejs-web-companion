@@ -13,9 +13,13 @@
   import { dragOpportunityLink } from "./opportunityLinkDrag.ts";
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
+  import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonTrackButton from "./DungeonTrackButton.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, job, onOpen }: { store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: (separate: boolean) => void } = $props();
+  let { store, flow, job, onOpen, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: (separate: boolean) => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -40,14 +44,17 @@
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
 </script>
 
+<DungeonContextMenu {store} {flow} {job} {onOpen} {onShowSystem} {onShowMapBrowser}>
+{#snippet children(menu)}
 <div class="dj-card-wrap">
 <div class="dj-card" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
+  aria-haspopup="menu" oncontextmenu={menu.open}
   draggable={shareable} ondragstart={event => {
     if (!shareable) { event.preventDefault(); return; }
     dragOpportunityLink(event, dungeonOpportunityKey(job), dungeonLinkTitle(job, title, $station.online?.solarSystemID), $words.templates[OPPORTUNITY_LINK_LABEL]);
   }}
   onkeydown={(event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.key !== "Enter" && event.key !== " ") { menu.key(event); return; }
     event.preventDefault();
     onOpen(event.shiftKey);
   }}>
@@ -65,6 +72,8 @@
 </div>
   <div class="dj-track"><DungeonTrackButton {store} {flow} {job} compact /></div>
 </div>
+{/snippet}
+</DungeonContextMenu>
 
 <style>
   .dj-card-wrap { position: relative; }

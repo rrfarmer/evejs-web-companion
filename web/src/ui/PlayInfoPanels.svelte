@@ -27,7 +27,10 @@
   import { ALL_SEARCH_KINDS } from "../app/flow.ts";
   import { SEARCH_RESULT_WORD_LABELS } from "./LocationSearchResults.svelte";
   import { tooltipDue, showLabelShortcutTooltip, hideLabelShortcutTooltip } from "../play/labelShortcutTooltip.ts";
-  let { store, flow, showAgents, openRouteWindow }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void } = $props();
+  let { store, flow, showAgents, openRouteWindow, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; showAgents?: () => void; openRouteWindow?: () => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -219,7 +222,7 @@
       <span class="ip-caption">{caption}</span>
     </div>
     <div class="ip-main" class:hidden={compact}>
-      <MissionTracker {store} {flow} {showAgents} embedded onCount={(n) => { count = n; }} />
+      <MissionTracker {store} {flow} {showAgents} {onShowSystem} {onShowMapBrowser} embedded onCount={(n) => { count = n; }} />
     </div>
   </section>
   <div class:hidden={hidden[25]} class="ip-wrap" style:order={panelOrder(25)}><InfoPanelInsurgency {store} {flow} compact={modes[25] === true} onToggle={() => toggleMode(25)} onAvailable={(on) => setAvailable(25, on)} /></div>

@@ -16,6 +16,7 @@
   import OpportunityShareButton from "./OpportunityShareButton.svelte";
   import OpportunitySiteHeader from "./OpportunitySiteHeader.svelte";
   import { dungeonJobTags, dungeonLinkTitle, dungeonOpportunityKey } from "./dungeonOpportunities.ts";
+  import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
@@ -61,16 +62,21 @@
     {/if}
     </div>
   </div>{/if}
-  <header class="dp-head">
+  <DungeonContextMenu {store} {flow} {job} {onShowSystem} {onShowMapBrowser}>
+    {#snippet children(menu)}
+  <header class="dp-head" role="group" oncontextmenu={menu.open}>
     <OpportunitySiteHeader {store} {flow} tags={dungeonJobTags(job)}>
       {#if job.kind === "homefront" && job.targetID}<span class="dp-caption">{job.targetID}</span>{/if}
       {#if job.solarSystemID > 0}
         <OpportunityLocationControl {store} {flow} systemID={job.solarSystemID} class="dp-system" {onShowSystem} {onShowMapBrowser} />
       {/if}
-      <h2>{nameID ? word(`#${nameID}`) : ""}</h2>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (context menu on the title) -->
+      <h2 tabindex="0" onkeydown={menu.key}>{nameID ? word(`#${nameID}`) : ""}</h2>
       <span class="dp-caption">{subtitle}</span>
     </OpportunitySiteHeader>
   </header>
+    {/snippet}
+  </DungeonContextMenu>
   <DungeonOpportunity {store} {flow} {job} />
   {#if d?.descriptionID}<section><h3>{word("UI/Common/Description")}</h3><p>{word(`#${d.descriptionID}`)}</p></section>{/if}
   {#if d?.gameplayDescriptionID || d?.difficulty || enemy || resources.length}

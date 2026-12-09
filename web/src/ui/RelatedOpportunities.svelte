@@ -187,7 +187,7 @@
             <MercenaryOperationCard {store} {flow} operation={row.operation} name={row.name} onOpen={separate => open(row.operation.id, separate)} />
           {:else if row.kind === "dungeon" && dungeons}
             {@const open = dungeons.open}
-            <DungeonCard {store} {flow} job={row.job} onOpen={separate => open(row.job, separate)} />
+            <DungeonCard {store} {flow} {onShowSystem} {onShowMapBrowser} job={row.job} onOpen={separate => open(row.job, separate)} />
           {/if}
         </div>
       {/each}
