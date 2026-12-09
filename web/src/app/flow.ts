@@ -2298,7 +2298,8 @@ export interface DockedPortraitOptions {
   readonly hairstyles: readonly api.PortraitHairstyle[];
   readonly hairColor: api.PortraitHairColor;
   readonly hairDarkness: number | null;
-  readonly browStyle: string | null;
+  readonly eyebrows: api.PortraitMakeupPreset | null;
+  readonly eyebrowsLayer: api.PortraitMakeup | null;
   readonly beardID: number;
   readonly beardStyle: string | null;
   readonly beards: readonly api.PortraitHairstyle[];
@@ -2313,11 +2314,11 @@ export interface DockedPortraitOptions {
   readonly eyelinerLayer: api.PortraitMakeup | null;
   readonly eyeshadow: api.PortraitMakeupOptions | null;
   readonly eyeshadowLayer: api.PortraitMakeup | null;
-  readonly freckles: api.PortraitSkinDetail | null;
+  readonly freckles: api.PortraitMakeupPreset | null;
   readonly frecklesLayer: api.PortraitMakeup | null;
-  readonly scarring: api.PortraitSkinDetail | null;
+  readonly scarring: api.PortraitMakeupPreset | null;
   readonly scarringLayer: api.PortraitMakeup | null;
-  readonly aging: api.PortraitSkinDetail | null;
+  readonly aging: api.PortraitMakeupPreset | null;
   readonly agingLayer: api.PortraitMakeup | null;
   readonly clothing: api.DockedApparel | null;
 }
@@ -2342,6 +2343,7 @@ interface DockedPortraitDraft {
   readonly frecklesID?: number | null;
   readonly scarringID?: number | null;
   readonly agingID?: number | null;
+  readonly eyebrowsID?: number | null;
   readonly apparelIDs?: Partial<Record<api.DockedApparelSlot, number>>;
   readonly robeHood?: number | null;
   readonly initialFrame?: api.PortraitFrame;
@@ -11108,7 +11110,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       hairstyles: hair?.choices ?? [],
       hairColor: hair?.hairColor ?? { primaryID: 0, secondaryID: 0 },
       hairDarkness: hair?.hairDarkness ?? null,
-      browStyle: hair?.browStyle ?? null,
+      eyebrows: hair?.eyebrows ?? null,
+      eyebrowsLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/eyebrows/")) ?? null,
       beardID: hair?.beardID ?? 0,
       beardStyle: hair?.beardStyle ?? null,
       beards: hair?.beards ?? [],

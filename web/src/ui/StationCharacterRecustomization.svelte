@@ -36,6 +36,7 @@
   let secondaryID = $state(0);
   let hairDarkness = $state<number | null>(null);
   let beardID = $state(0);
+  let eyebrowsID = $state(0);
   let eyeStyleID = $state(0);
   let eyeColorID = $state(0);
   const skinDetailLabels = { aging: "Aging", freckles: "Freckles", scarring: "Scarring" };
@@ -153,23 +154,32 @@
   const beardStyle = $derived(beardID === 0 ? null
     : options?.beards.find(style => style.id === beardID)?.style ?? options?.beardStyle);
   const beardChanged = $derived(Boolean(options?.beards.length && beardID !== options.beardID));
+  const eyebrowStyle = $derived(options?.eyebrows?.styles.find(style => style.id === eyebrowsID));
+  const eyebrowsChanged = $derived(Boolean(options?.eyebrows && eyebrowsID !== options.eyebrows.styleID));
   const facialHairScale = $derived(hairDarkness === null ? undefined : 0.2 + 0.8 * hairDarkness);
+  const hairPalette = $derived(`hair_${primary?.key ?? "default"}${secondary ? `~${secondary.key}` : ""}`);
+  const eyebrowLayer = $derived.by<PortraitMakeup | null>(() => {
+    const saved = options?.eyebrowsLayer ?? null;
+    if (!eyebrowsID) return null;
+    if (!eyebrowStyle || (!eyebrowsChanged && saved && !saved.asset.includes("/hair_") &&
+        !hairChanged && !hairColorChanged && !hairDarknessChanged)) return saved;
+    return { asset: acceptsHairColor ? eyebrowStyle.asset.replace(/default\.json$/, `${hairPalette}.json`) : eyebrowStyle.asset,
+      weight: 1, gloss: null };
+  });
   const facialHair = $derived.by<readonly PortraitMakeup[] | undefined>(() => {
     if (!pilotHead) return;
     const root = `/client-assets/portrait-head/${pilotHead}/makeup`;
-    const palette = `hair_${primary?.key ?? "default"}${secondary ? `~${secondary.key}` : ""}`;
     const layers: PortraitMakeup[] = [];
-    if (options?.browStyle && acceptsHairColor) {
-      layers.push({ asset: `${root}/eyebrows/${options.browStyle}/${palette}.json`, weight: 1, gloss: null });
-    }
+    if (eyebrowLayer) layers.push(eyebrowLayer);
     if (pilotHead === "male" && beardStyle) {
       const painted = beardStyle.startsWith("beard_");
       layers.push({ asset: `${root}/beard/${painted ? "stubble" : beardStyle}/default.json`, weight: 1, gloss: null });
-      if (painted) layers.push({ asset: `${root}/beard/${beardStyle}/${palette}.json`, weight: 1, gloss: null });
+      if (painted) layers.push({ asset: `${root}/beard/${beardStyle}/${hairPalette}.json`, weight: 1, gloss: null });
     }
     return layers.length ? layers : undefined;
   });
   const eyebrowsLabel = "UI/Login/CharacterCreation/AssetMenu/EyebrowsColor";
+  const eyebrowStyleLabel = "UI/Login/CharacterCreation/AssetMenu/ModifierNames/Eyebrows";
   const facialHairLabel = "UI/Login/CharacterCreation/AssetMenu/FacialHairColor";
   const beardLabel = "UI/Login/CharacterCreation/AssetMenu/ModifierNames/FacialHair";
   const bodyLabels = {
@@ -269,7 +279,7 @@
     outfitCatalog = { key: outfitCatalogKey, names };
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || hairChanged ||
-    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged ||
+    hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
     skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
@@ -293,7 +303,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([eyebrowsLabel, facialHairLabel, beardLabel, ...Object.values(bodyLabels)]);
+    flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel, ...Object.values(bodyLabels)]);
     if (characterID !== null) {
       void readCapturePortrait(characterID, 256, null, flow.requestOptions()).then(({ image }) => {
         if (image && currentImage === null) currentImage = `data:${image.contentType};base64,${image.base64}`;
@@ -310,6 +320,7 @@
       secondaryID = data.hairColor.secondaryID;
       hairDarkness = data.hairDarkness;
       beardID = data.beardID;
+      eyebrowsID = data.eyebrows?.styleID ?? 0;
       eyeStyleID = data.eyes?.styleID ?? 0;
       eyeColorID = data.eyes?.colorID ?? 0;
       for (const kind of skinDetailKinds) skinDetailDraft[kind] = data[kind]?.styleID ?? 0;
@@ -357,7 +368,7 @@
         skinToneID: skinChanged ? skinToneID : null, hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
-        ...skinDetailEdits, ...makeupEdits, apparelIDs,
+        eyebrowsID: eyebrowsChanged ? eyebrowsID : null, ...skinDetailEdits, ...makeupEdits, apparelIDs,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -378,7 +389,8 @@
       }
       options = { ...options, state: 0, backgroundID, framing, skinToneID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
-        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null };
+        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
+        eyebrows: options.eyebrows ? { ...options.eyebrows, styleID: eyebrowsID } : null, eyebrowsLayer: eyebrowLayer };
       for (const { kind, layer } of skinDetails) {
         const edit = skinDetailEdits[`${kind}ID`], saved = options[kind];
         if (edit !== undefined && saved) options = { ...options, [kind]: { ...saved, styleID: edit }, [`${kind}Layer`]: layer };
@@ -672,6 +684,17 @@
             </select>
             {#if secondary}<span class="hair-color-sample" aria-hidden="true"
               style:background-color={`rgb(${secondary.colors[1].map(value => value * 255).join(" ")})`}></span>{/if}
+          </label>
+        {/if}
+        {#if options.eyebrows?.styles.length}
+          <label class="appearance-choice">{plainText($words.templates[eyebrowStyleLabel] ?? "") || "Eyebrows"}
+            <select bind:value={eyebrowsID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+              <option value={0}>None</option>
+              {#if eyebrowsID && !eyebrowStyle}<option value={eyebrowsID} disabled>Saved eyebrows</option>{/if}
+              {#each options.eyebrows.styles as style, i (style.id)}
+                <option value={style.id}>Style {i + 1}</option>
+              {/each}
+            </select>
           </label>
         {/if}
         {#if options.beards.length}

@@ -1211,7 +1211,7 @@
         }
         scalpDisplay = layer ? "ready" : "unavailable";
       }
-      let brows: [string, PortraitColorLayer] | null = null;
+      let brows: { name: string; layer: PortraitColorLayer; linked: boolean } | null = null;
       const skinFinishes: [string, PortraitSkinFinish][] = [];
       let drSkull: PortraitDrSkullFinish | null = null;
       const beardTints: { color: THREE.Color; baseline: THREE.Color }[] = [];
@@ -1248,7 +1248,7 @@
         const layer = await readColorLayer(selection);
         if (layer) {
           const name = "portraitMakeup" + index;
-          if (selection.asset.includes("/makeup/eyebrows/")) brows = [name, layer];
+          if (selection.asset.includes("/makeup/eyebrows/")) brows = { name, layer, linked: selection.asset.includes("/hair_") };
           else {
             faceLayers.push([name, layer]);
             const primary = layer.colors[0];
@@ -1473,7 +1473,7 @@
           // The bloodline head supplies this mesh. Its native transparent area uses the eyelash effect.
           let finish: THREE.Material | null = eyelashes;
           if (brows) {
-            const [name, layer] = brows;
+            const { name, layer, linked } = brows;
             const tinted = new THREE.MeshStandardMaterial({ map: layer.diffuse, transparent: true, side: THREE.DoubleSide, depthWrite: false });
             tinted.forceSinglePass = true;
             tinted.onBeforeCompile = shader => {
@@ -1483,7 +1483,7 @@
             tinted.customProgramCacheKey = () => `portrait-brows:${name}`;
             finish = tinted;
             const primary = layer.colors[0];
-            if (primary) beardTints.push({ color: primary, baseline: primary.clone() });
+            if (primary && linked) beardTints.push({ color: primary, baseline: primary.clone() });
           }
           if (finish) applySurface(overlay, finish, new Set(), new Set(), null, finish);
           avatar.add(overlay);

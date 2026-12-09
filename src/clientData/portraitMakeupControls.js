@@ -40,11 +40,11 @@ const eyeshadow = {
 const eyeshadowSecondary = shadowPalettes(["black", "pink", ...eyeshadowOrder.slice(1).filter(key => key !== "pink")], "_bc");
 const palettesByCategory = { lipstick, blush, eyeliner, eyeshadow };
 const portraitMakeupKinds = Object.keys(palettesByCategory);
-const portraitSkinDetailKinds = ["aging", "freckles", "scarring"];
+const portraitMakeupPresetKinds = ["aging", "freckles", "scarring", "eyebrows"];
 
 function isPortraitMakeupResource(path) {
   return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path) ||
-    /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(aging|freckles|scarring)\/(\2_0[1-3])\/types\/\3\.type$/.test(path) ||
+    /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(aging|freckles|scarring|eyebrows)\/(\2_0[1-5])\/types\/\3\.type$/.test(path) ||
     /^res:\/graphics\/character\/female\/paperdoll\/makeup\/eyeshadow\/(?:colors\/[a-z0-9_]+\.color|eyeshadow_(?:0[1-9]|10)\/metadata\.yaml)$/.test(path);
 }
 
@@ -54,7 +54,7 @@ function portraitMakeupStyles(kind, model, race, resources, fileFor) {
   const root = `res:/graphics/character/${model}/paperdoll/makeup/${kind}`;
   return Object.entries(resources ?? {}).flatMap(([id, row]) => {
     if (row.resGender !== gender || row.typeID != null || row.empireRestrictions?.includes(race)) return [];
-    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow|aging|freckles|scarring)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
+    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow|aging|freckles|scarring|eyebrows)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
     if (match?.[1] !== kind) return [];
     const style = match[2];
     const file = fileFor(`${root}/${style}/types/${style}.type`);
@@ -62,20 +62,26 @@ function portraitMakeupStyles(kind, model, race, resources, fileFor) {
   }).sort((a, b) => a.style.localeCompare(b.style));
 }
 
-function portraitSkinDetailCatalog(kind, model, race, resources, locations, fileFor) {
-  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === `makeup/${kind}`)?.[0]);
+function portraitMakeupPresetCatalog(kind, model, race, resources, locations, colorLocations, fileFor) {
+  const category = `makeup/${kind}`;
+  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === category)?.[0]);
+  const colorSlots = makeupColorSlots(colorLocations, category);
   const styles = Number.isSafeInteger(location) ? portraitMakeupStyles(kind, model, race, resources, fileFor)
     .map(({ id, style }) => ({ id, asset: `/client-assets/portrait-head/${model}/makeup/${kind}/${style}/default.json` })) : [];
-  return { location, styles };
+  return { location, styles, colorSlots };
+}
+
+function makeupColorSlots(colorLocations, category) {
+  return Object.entries(colorLocations ?? {}).filter(([, row]) =>
+    row.colorKey === category || row.colorKey === `paperdoll/${category}`)
+    .sort(([, a], [, b]) => Number(b.colorKey === category) - Number(a.colorKey === category))
+    .map(([id]) => Number(id));
 }
 
 function portraitMakeupCatalog(kind, model, race, resources, locations, colorLocations, colorNames, fileFor) {
   const category = `makeup/${kind}`;
   const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === category)?.[0]);
-  const colorSlots = Object.entries(colorLocations ?? {}).filter(([, row]) =>
-    row.colorKey === category || row.colorKey === `paperdoll/${category}`)
-    .sort(([, a], [, b]) => Number(b.colorKey === category) - Number(a.colorKey === category))
-    .map(([id]) => Number(id));
+  const colorSlots = makeupColorSlots(colorLocations, category);
   const hasGloss = Boolean(colorLocations?.[colorSlots[0]]?.hasGloss);
   if (!model || !Number.isSafeInteger(location) || !colorSlots.length) return { location, colorSlots, hasGloss, styles: [] };
 
@@ -145,6 +151,6 @@ function makeupSaved(appearance, catalog, selection) {
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
-module.exports = { portraitMakeupKinds, portraitSkinDetailKinds, isPortraitMakeupResource, portraitMakeupCatalog,
-  portraitSkinDetailCatalog, makeupSelection, validMakeupSelection,
+module.exports = { portraitMakeupKinds, portraitMakeupPresetKinds, isPortraitMakeupResource, portraitMakeupCatalog,
+  portraitMakeupPresetCatalog, makeupSelection, validMakeupSelection,
   appearanceWithMakeup, makeupSaved };
