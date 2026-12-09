@@ -15,7 +15,7 @@ export interface ContextEntry {
   readonly icon?: string | null;
   /** Show Info's own icon (classes/Menu/Icons/info.png on circleBG in FOCUS_BLUE). */
   readonly info?: boolean;
-  readonly run?: () => void;
+  readonly run?: (event?: MouseEvent) => void;
   readonly sub?: readonly (ContextEntry | null)[];
   /** Why it cannot run, shown greyed with this hint (menuEntries.reasonsWhyNotAvailable). */
   readonly disabled?: string | null;
@@ -320,7 +320,7 @@ export class ContextMenu {
       e.stopPropagation();
       if (disabled || !entry.run) return;
       this.close();
-      entry.run();
+      entry.run(e);
     });
     return row;
   }

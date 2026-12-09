@@ -12,7 +12,7 @@
   import { questionText } from "../bridge/questions.ts";
   import { resolvedName } from "../store/names.ts";
   import { portraitUrl } from "./ownerImages.ts";
-  let { store, flow, mission, onOpen }: { store: ClientStore; flow: AppFlow; mission: JournalMission; onOpen: () => void } = $props();
+  let { store, flow, mission, onOpen }: { store: ClientStore; flow: AppFlow; mission: JournalMission; onOpen: (separate: boolean) => void } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -55,7 +55,11 @@
   });
 </script>
 
-<div class="mj-card" role="button" tabindex="-1" style:border-left-color={expired ? "#d4534f" : "var(--theme-focus, #58a6dc)"} onclick={onOpen} onkeydown={() => {}}>
+<div class="mj-card" role="button" tabindex="-1" style:border-left-color={expired ? "#d4534f" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  onOpen(event.shiftKey);
+}}>
   <div class="mj-top">
     <span class="mj-dim">{resolvedName($names.resolved, "agent", agentID, "")}</span>
     <span class="mj-portrait"><img alt="" src={portraitUrl($imageServer, agentID, 64)} />

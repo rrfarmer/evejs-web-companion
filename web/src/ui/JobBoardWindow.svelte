@@ -31,7 +31,7 @@
   // holds every daily-goals job with a claimable reward (get_jobs_with_unclaimed_rewards), the bonus and milestones too.
   // Asked from elsewhere (jobBoardRequests: open_freelance_project from Show Info's Freelance Projects tab, its OpenAIR
   // the browse page) the window shows that job's page, or the browse page.
-  import { onMount } from "svelte";
+  import { getContext, onMount } from "svelte";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
   import MissionJobCard from "./MissionJobCard.svelte";
   import MissionJobPage from "./MissionJobPage.svelte";
@@ -402,7 +402,16 @@
       active: all.filter(m => m.missionState === 2 || isAgentMissionTracked($station.online?.characterID ?? null, m)) };
   });
   const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [], missionInfo(m))) : tab === "active" ? missions.active : []);
-  async function openMissionPage(agentID: number): Promise<void> { openMission = agentID; open = null; await flow.openMissionDetails(agentID); }
+  const openSeparateMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openSeparateMissionDetails");
+  async function openMissionPage(agentID: number, separate = false): Promise<void> {
+    if (separate && openSeparateMission) {
+      openSeparateMission(flow, agentID);
+      return;
+    }
+    openMission = agentID;
+    open = null;
+    await flow.openMissionDetails(agentID);
+  }
   onMount(() => {
     flow.requestWords(LABELS);
     void load();
@@ -517,6 +526,14 @@
     }
     operationID = null;
     openDungeon = r.dungeon ?? null;
+    if (r.missionAgentID !== undefined) {
+      tab = r.page;
+      openGoal = null;
+      openDaily = null;
+      openArc = null;
+      void openMissionPage(r.missionAgentID);
+      return;
+    }
     // open_browse_page(content_tag_id): the browse page's filter becomes the tag (set_page_arguments -> set_filters)
     if (r.contentTag) contentTagFilter = [r.contentTag];
     if (r.projectID) { tab = "browse"; open = r.projectID; openCorp = r.corporationID; } else { tab = r.page; open = null; }
@@ -611,7 +628,7 @@
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} arc={a} featureTag={epic?.featureTag ?? null} onOpen={() => { openArc = a.epicArcID; open = null; openMission = null; openGoal = null; openDaily = null; }} /></div>
         {/each}
         {#each shownMissions as m (m.agentID)}
-          <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={() => void openMissionPage(m.agentID!)} /></div>
+          <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>
         {/each}
         {#each shownDaily as d (d.goalID)}
           <div class="jb-slot" style:order={place(`daily:${d.goalID}`)}><DailyGoalCard {store} {flow} goal={d} onOpen={() => { openDaily = d.goalID; open = null; openMission = null; openGoal = null; }} onClaim={() => claimDaily(d.goalID)} /></div>

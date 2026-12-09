@@ -2339,6 +2339,11 @@ type IndustryBlueprintPreview =
   | { readonly kind: "item"; readonly itemID: number; readonly typeID: number }
   | { readonly kind: "trade"; readonly containerID: number; readonly itemID: number; readonly typeID: number };
 
+export interface SeparateMissionDetails {
+  readonly page: ReadableSignal<MissionPageState | null>;
+  close(): void;
+}
+
 export interface AppFlow {
   infoUsedWith(typeID: number): Promise<readonly TypeUsedWithGroup[]>;
   /** What a plugin's loop flies this pilot with. */
@@ -4128,6 +4133,7 @@ export interface AppFlow {
    * journal.
    */
   openMissionDetails(agentID: number): Promise<void>;
+  openSeparateMissionDetails(agentID: number): SeparateMissionDetails | null;
   /**
    * The mission tracker (missionObjectivesTracker.py; bridge/missionTracker.ts): each accepted mission's objectives as
    * read, by its agent. Read once a window asks for it (refreshMissionTracker), and again as the client's tracker reads
@@ -29572,97 +29578,109 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return notificationFormatsAsked;
   }
 
-  /** The page on show, when it is this agent's. */
-  function missionPageOf(agentID: number): MissionPageState | null {
-    const page = store.agents.get().missionPage;
-    return page !== null && page.agentID === agentID ? page : null;
+  type MissionPageSlot = {
+    read: () => MissionPageState | null;
+    write: (page: MissionPageState | null) => void;
+    revision: number;
+    objectiveRead: number;
+  };
+  const primaryMissionPage: MissionPageSlot = {
+    read: () => store.agents.get().missionPage,
+    write: page => store.apply({ type: "agents/mission-page", page }),
+    revision: 0,
+    objectiveRead: 0,
+  };
+  const missionPages = new Set([primaryMissionPage]);
+
+  function closeMissionPage(slot: MissionPageSlot): void {
+    slot.revision++;
+    if (slot !== primaryMissionPage) missionPages.delete(slot);
+    slot.write(null);
   }
 
-  // AgentMissionJob.update_objective_info: the page's one read of the server, made as it opens and again
-  // whenever its job is marked out of date. A page closed, or opened on another agent, before the answer
-  // came is not written to.
-  async function readMissionPage(agentID: number): Promise<void> {
-    const answer = decodeObjectives((await api.loadMissionObjectives(agentID, callOptions)) ?? undefined);
-    const page = missionPageOf(agentID);
-    if (page !== null) {
-      store.apply({ type: "agents/mission-page", page: { ...page, objectives: pageObjectives(page.objectives, answer, page.contentID) } });
+  // A selection change invalidates both the objective and record reads for that window.
+  async function readMissionPage(slot: MissionPageSlot): Promise<void> {
+    const opening = slot.read();
+    if (opening === null) return;
+    const revision = slot.revision, sequence = ++slot.objectiveRead;
+    const answer = decodeObjectives((await api.loadMissionObjectives(opening.agentID, callOptions)) ?? undefined);
+    const page = slot.read();
+    if (page?.agentID === opening.agentID && page.contentID === opening.contentID &&
+        slot.revision === revision && slot.objectiveRead === sequence) {
+      slot.write({ ...page, objectives: pageObjectives(page.objectives, answer, page.contentID) });
     }
   }
 
   function readOpenMissionPageAgain(): void {
-    const page = store.agents.get().missionPage;
-    if (page !== null) {
-      // A read that fails leaves the page as it was; the next change reads again.
-      void readMissionPage(page.agentID).catch(() => {});
-    }
+    for (const slot of missionPages) void readMissionPage(slot).catch(() => {});
   }
 
-  // AgentMissionsJobProvider.OnAgentMissionChanged, for the job whose page is on show. A change that
-  // names no agent is every agent's.
   function missionPageOnChange(change: MissionChange): void {
-    const page = store.agents.get().missionPage;
-    if (page === null || (change.agentID !== null && change.agentID !== page.agentID)) {
-      return;
-    }
     const what = pageOnMissionChange(change.action);
-    if (what === "close") {
-      store.apply({ type: "agents/mission-page", page: null });
-    } else if (what !== null) {
-      if (what.missionState !== null) {
-        store.apply({ type: "agents/mission-page", page: { ...page, missionState: what.missionState } });
+    if (what === null) return;
+    for (const slot of missionPages) {
+      const page = slot.read();
+      if (page === null || (change.agentID !== null && change.agentID !== page.agentID)) continue;
+      if (what === "close") {
+        closeMissionPage(slot);
+      } else {
+        if (what.missionState !== null) slot.write({ ...page, missionState: what.missionState });
+        void readMissionPage(slot).catch(() => {});
       }
-      readOpenMissionPageAgain();
     }
   }
 
-  async function openMissionDetails(agentID: number): Promise<void> {
+  function initialMissionPage(agentID: number): MissionPageState | null {
     const journal = store.agents.get().journal;
-    const row = journal === null ? undefined : [...journal.active, ...journal.offered].find((mission) => mission.agentID === agentID);
-    if (row === undefined) {
-      return;
-    }
-    const contentID = row.missionID;
-    store.apply({
-      type: "agents/mission-page",
-      page: {
-        agentID,
-        contentID,
-        missionState: row.missionState,
-        important: row.importantMission === true,
-        expirationTime: row.expirationTime,
-        missionTitleID: row.missionTitleID,
-        missionTitle: row.missionTitle ?? null,
-        objectives: null,
-        record: null,
-        // AgentMissionJob._update_objective_info: a mission that is not an offer was accepted when the first of its
-        // bookmarks that says when it was made was made.
-        acceptTime: journal !== null && journal.active.includes(row)
-          ? (() => { const made = (row.bookmarks ?? []).find((spot) => spot.created !== undefined && spot.created !== null)?.created; return made === undefined || made === null ? null : made.toString(); })()
-          : null,
-      },
-    });
-    // The agent's own card, and its corporation's (page.py _construct_agent_section).
+    const row = journal && [...journal.active, ...journal.offered].find(mission => mission.agentID === agentID);
+    if (!row) return null;
+    const acceptedAt = journal?.active.includes(row) ? row.bookmarks?.find(spot => spot.created != null)?.created : null;
+    return {
+      agentID,
+      contentID: row.missionID,
+      missionState: row.missionState,
+      important: row.importantMission === true,
+      expirationTime: row.expirationTime,
+      missionTitleID: row.missionTitleID,
+      missionTitle: row.missionTitle ?? null,
+      objectives: null,
+      record: null,
+      acceptTime: acceptedAt?.toString() ?? null,
+    };
+  }
+
+  async function loadMissionPage(slot: MissionPageSlot, initial: MissionPageState): Promise<void> {
+    const { agentID, contentID } = initial;
+    const revision = ++slot.revision;
+    slot.write(initial);
     requestAgentRecord(agentID);
-    // The corporation's card says the pilot's effective standing with the agent. The client has had the
-    // pilot's standings and skills since it logged in; here they are read if they have not been.
-    if (!store.standings.get().loaded) {
-      void loadStandings().catch(() => {});
-    }
-    if (store.skills.get().skills === null) {
-      void loadSkills().catch(() => {});
-    }
+    if (!store.standings.get().loaded) void loadStandings().catch(() => {});
+    if (store.skills.get().skills === null) void loadSkills().catch(() => {});
     if (contentID !== null) {
-      // What the page words the mission with: its keywords, from its agent (agents.PrimeMessageArguments),
-      // and the client's own record of it. Neither holds the page up.
       requestMissionKeywords(agentID, contentID);
-      void clientMissionRecord(contentID).then((record) => {
-        const page = missionPageOf(agentID);
-        if (page !== null && page.contentID === contentID) {
-          store.apply({ type: "agents/mission-page", page: { ...page, record } });
+      void clientMissionRecord(contentID).then(record => {
+        const page = slot.read();
+        if (slot.revision === revision && page?.agentID === agentID && page.contentID === contentID) {
+          slot.write({ ...page, record });
         }
       });
     }
-    await runAgentAction(() => readMissionPage(agentID));
+    await runAgentAction(() => readMissionPage(slot));
+  }
+
+  async function openMissionDetails(agentID: number): Promise<void> {
+    const initial = initialMissionPage(agentID);
+    if (initial) await loadMissionPage(primaryMissionPage, initial);
+  }
+
+  function openSeparateMissionDetails(agentID: number): SeparateMissionDetails | null {
+    const initial = initialMissionPage(agentID);
+    if (initial === null) return null;
+    const page = createSignal<MissionPageState | null>(null);
+    const slot: MissionPageSlot = { read: page.get, write: page.set, revision: 0, objectiveRead: 0 };
+    missionPages.add(slot);
+    void loadMissionPage(slot, initial).catch(() => {});
+    return { page: readonlySignal(page), close: () => closeMissionPage(slot) };
   }
 
   async function loadBriefing(agentID: number): Promise<void> {
@@ -44229,12 +44247,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     openMissionDetails,
+    openSeparateMissionDetails,
     missionTracker: readonlySignal(missionTrackerSignal),
     refreshMissionTracker,
     waypointSystem: (id) => (id >= 30_000_000 && id < 40_000_000 ? Promise.resolve(id) : waypointSystemOf(id)),
 
     closeMissionDetails() {
-      store.apply({ type: "agents/mission-page", page: null });
+      closeMissionPage(primaryMissionPage);
     },
 
     loadRewards,

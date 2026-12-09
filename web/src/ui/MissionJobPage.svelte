@@ -8,7 +8,8 @@
   // (an agent mission's card), where it has the board's Back.
   import { isSessionLost } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { AppFlow } from "../app/flow.ts";
+  import type { AppFlow, SeparateMissionDetails } from "../app/flow.ts";
+  import { openAgentMissionJob } from "./jobBoardRequests.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -40,8 +41,8 @@
   import ContactActionDialog from "./ContactActionDialog.svelte";
   import { agentMissionTrackable, isAgentMissionTracked, toggleTrackedAgentMission, trackedJobsChanged } from "./jobTracking.ts";
 
-  let { store, flow, onBack, onShowSystem, onShowMapBrowser }: {
-    store: ClientStore; flow: AppFlow; onBack?: () => void;
+  let { store, flow, onBack, details, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; onBack?: () => void; details?: SeparateMissionDetails;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
@@ -63,13 +64,17 @@
   // svelte-ignore state_referenced_locally
   const ownerLogos = flow.ownerLogos;
   const place = $derived(sessionPlace($flight.status, $station.online));
+  const separatePage = $derived(details?.page);
+  const missionDetails = $derived(details ? $separatePage ?? null : $agents.missionPage);
+  const opportunities = $derived(!!onBack || !!details);
+  const openSeparate = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openSeparateMissionDetails");
   const headerSystemWords = {
     here: ["UI/Generic/CurrentSystem", "Current System"],
     unreachable: ["UI/Generic/NoGateToGateRouteShort", "No Route"],
     jumps: ["UI/Common/NumJumps", "{numJumps} Jumps"],
   } as const;
-  const headerSystemID = $derived(onBack && $agents.missionPage
-    ? $agents.agentSolarSystems[$agents.missionPage.agentID] ?? null
+  const headerSystemID = $derived(opportunities && missionDetails
+    ? $agents.agentSolarSystems[missionDetails.agentID] ?? null
     : null);
   const headerSystemName = $derived(headerSystemID === null ? "" :
     resolvedName($names.resolved, "system", headerSystemID, ""));
@@ -86,8 +91,8 @@
   });
 
   $effect(() => {
-    const agentID = $agents.missionPage?.agentID;
-    if (onBack && agentID !== undefined) flow.requestAgentSolarSystem(agentID);
+    const agentID = missionDetails?.agentID;
+    if (opportunities && agentID !== undefined) flow.requestAgentSolarSystem(agentID);
   });
 
   $effect(() => {
@@ -101,18 +106,18 @@
   let briefingBody: HTMLDivElement | undefined = $state();
   let briefingExpanded = $state(false);
   let briefingOverflows = $state(false);
-  const briefingKey = $derived($agents.missionPage
-    ? `${$agents.missionPage.agentID}:${$agents.missionPage.contentID}:${$agents.missionPage.missionState}`
+  const briefingKey = $derived(missionDetails
+    ? `${missionDetails.agentID}:${missionDetails.contentID}:${missionDetails.missionState}`
     : null);
 
   $effect(() => {
-    if (briefingKey === null || !onBack || !briefingBody) return;
+    if (briefingKey === null || !opportunities || !briefingBody) return;
     briefingExpanded = false;
   });
 
   $effect(() => {
     const body = briefingBody;
-    if (!body || !onBack) {
+    if (!body || !opportunities) {
       briefingOverflows = false;
       return;
     }
@@ -124,7 +129,7 @@
   });
 
   function revealFocusedBriefingLink(event: FocusEvent): void {
-    if (!onBack || briefingExpanded || !briefingOverflows || !briefingBody || !(event.target instanceof HTMLElement)) return;
+    if (!opportunities || briefingExpanded || !briefingOverflows || !briefingBody || !(event.target instanceof HTMLElement)) return;
     if (event.target.getBoundingClientRect().bottom > briefingBody.getBoundingClientRect().top + briefingLimit) {
       briefingExpanded = true;
     }
@@ -192,7 +197,7 @@
     return plainText($words.templates[path] ?? "") || fallback;
   }
 
-  function menuEntry(words: readonly [string, string], run: () => void): ContextEntry {
+  function menuEntry(words: readonly [string, string], run: NonNullable<ContextEntry["run"]>): ContextEntry {
     return { path: words[0], label: menuWord(words), run };
   }
 
@@ -311,7 +316,7 @@
   }
 
   function openMissionHeaderMenu(event: MouseEvent | KeyboardEvent, id: number): void {
-    if (!onBack) return;
+    if (!opportunities) return;
     const target = event.currentTarget as HTMLElement;
     const agent = $names.resolved[`localizedAgent:${id}`];
     const agentLabel = agent ? agent + "*" : agentName(id);
@@ -326,7 +331,11 @@
     }
     entries.push({ ...menuEntry(ownerMenuLabels.talk, () => talkToAgent(id)),
       icon: "res:/UI/Texture/eveicon/control_icons/start_conversation_16px.png" }, null,
-      menuEntry(missionMenuLabels.view, () => { void run(() => flow.openMissionDetails(id)); }));
+      menuEntry(missionMenuLabels.view, click => {
+        if (click?.shiftKey && openSeparate) openSeparate(flow, id);
+        else if (details) openAgentMissionJob(id);
+        else void run(() => flow.openMissionDetails(id));
+      }));
     const mission = trackableMission;
     if (mission) entries.push({ ...menuEntry(missionTrackWords, () => toggleTrackedAgentMission(characterID, mission)),
       icon: missionTrackIcon });
@@ -404,7 +413,7 @@
   // The mission's page, which the journal's "Read Details" opens: the client's job board's page of it
   // (bridge/missionPage.ts), in the client's words.
   const pageInput = $derived.by<MissionPageInput | null>(() => {
-    const held = $agents.missionPage;
+    const held = missionDetails;
     return held === null ? null : {
       missionState: held.missionState,
       important: held.important,
@@ -440,11 +449,12 @@
   // The time left runs down while the page is on show. The clock hangs on whether a page is open and on
   // nothing else: anything else the agents' store is told would start its wait again, and it would never strike.
   let pageClock = $state(Date.now());
-  const pageOpen = $derived($agents.missionPage !== null);
+  const pageOpen = $derived(missionDetails !== null);
   const characterID = $derived($station.online?.characterID ?? null);
   const trackableMission = $derived.by(() => {
-    const { journal, missionPage: held } = $agents;
-    if (!onBack || !journal || !held || characterID === null) return undefined;
+    const { journal } = $agents;
+    const held = missionDetails;
+    if (!opportunities || !journal || !held || characterID === null) return undefined;
     return [...journal.active, ...journal.offered].find(mission =>
       mission.agentID === held.agentID && mission.missionID === held.contentID &&
       mission.missionState === held.missionState && agentMissionTrackable(mission, pageClock));
@@ -467,7 +477,7 @@
     return () => clearInterval(ticking);
   });
   const pageShown = $derived.by<{ readonly agentID: number; readonly page: MissionPage } | null>(() => {
-    const held = $agents.missionPage;
+    const held = missionDetails;
     if (held === null || pageInput === null) {
       return null;
     }
@@ -493,7 +503,7 @@
     return { agentID: held.agentID, page };
   });
   $effect(() => {
-    const held = $agents.missionPage;
+    const held = missionDetails;
     if (held === null || pageInput === null) {
       return;
     }
@@ -542,7 +552,7 @@
   const jumpsHeld = $derived($names.autopilotJumps);
   $effect(() => {
     void jumpsHeld;
-    const held = $agents.missionPage;
+    const held = missionDetails;
     if (held !== null && place.solarSystemID !== null) {
       const systems = held.objectives === null ? [] : objectiveSystemIDs(held.objectives);
       if (headerSystemID !== null && headerSystemID !== place.solarSystemID && !systems.includes(headerSystemID)) systems.push(headerSystemID);
@@ -680,7 +690,7 @@
         </button>
       {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the heading opens its context menu with Shift+F10) -->
-      <h2 class="mission-page-title" tabindex={onBack ? 0 : undefined}>
+      <h2 class="mission-page-title" tabindex={opportunities ? 0 : undefined}>
         {page.title ?? "Mission"}
         {#if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
       </h2>
@@ -696,7 +706,7 @@
         <button type="button" class="mission-page-talk" disabled={busy} onclick={() => talkToAgent(pageAgentID)}>
           {page.talk ?? "Start conversation"}
         </button>
-        <button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>
+        {#if !details}<button type="button" class="link mission-page-close" onclick={close}>{onBack ? "Back" : "Close"}</button>{/if}
       </p>
     </header>
     {#if $words.available === false}
@@ -722,13 +732,13 @@
     {/if}
     {#if page.briefing}
       {#if page.briefing.title}<h3 class="mission-block-title">{page.briefing.title}</h3>{/if}
-      <div class="mission-briefing-viewport" class:collapsible={!!onBack}
-        style:max-height={onBack && !briefingExpanded ? briefingLimit + "px" : undefined}>
+      <div class="mission-briefing-viewport" class:collapsible={opportunities}
+        style:max-height={opportunities && !briefingExpanded ? briefingLimit + "px" : undefined}>
         <div class="mission-block-text mission-page-briefing" bind:this={briefingBody} onfocusin={revealFocusedBriefingLink}>
           {#if page.briefing.markup}<LabelText markup={page.briefing.markup} followerOf={briefingFollower} />{:else}{page.briefing.text}{/if}
         </div>
       </div>
-      {#if onBack && briefingOverflows}
+      {#if opportunities && briefingOverflows}
         <button type="button" class="mission-briefing-toggle" class:expanded={briefingExpanded}
           aria-label={page.briefing.title ?? "Mission briefing"} aria-expanded={briefingExpanded}
           onclick={() => { briefingExpanded = !briefingExpanded; }}>

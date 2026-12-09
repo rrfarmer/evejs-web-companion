@@ -41,7 +41,8 @@
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
   import type { CombatMessageIcon } from "../play/combatMessage.ts";
-  import type { ActionMessage, FleetMenuAction, StationServiceRestriction } from "../app/flow.ts";
+  import type { ActionMessage, FleetMenuAction, SeparateMissionDetails, StationServiceRestriction } from "../app/flow.ts";
+  import MissionJobPage from "./MissionJobPage.svelte";
   import { iskWords } from "../bridge/questions.ts";
   import type { Colony, DamageEvent } from "../store/types.ts";
   import { emptyPlanetSurface } from "../bridge/planetDeployment.ts";
@@ -300,6 +301,14 @@
   type JournalPopupWindow = WindowRect & { id: string; agentID: number; z: number; minimized: boolean; serial: number };
   let journalPopups = $state<JournalPopupWindow[]>([]);
   let journalConversations = $state<JournalPopupWindow[]>([]);
+  type MissionDetailsPopup = JournalPopupWindow & {
+    details: SeparateMissionDetails;
+    missionTitle: string | null;
+    missionTitleID: number | null;
+    stop: () => void;
+  };
+  let missionDetailsPopups = $state<MissionDetailsPopup[]>([]);
+  const missionFeatureTitle = "UI/PeopleAndPlaces/AgentMissions";
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
   // contracts.ShowContract (contracts.py 319 to 323): ContractDetailsWindow, a window of its own (windowID
   // 'contractdetails', caption UI/Common/Contract, SetMinSize 520 x 200, one at a time) - open while a contract's details
@@ -376,6 +385,7 @@
     journalOwner = owner;
     journalPopups = [];
     journalConversations = [];
+    for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
     fittedRestrictions = null;
     mapBrowserRequest = null;
   });
@@ -452,6 +462,48 @@
     flow.requestAgentRecord(agentID);
     flow.requestWords([CONVERSATION_CAPTION, CONVERSATION_AGENT_NAME]);
   });
+  function closeMissionDetailsPopup(popup: MissionDetailsPopup): void {
+    popup.stop();
+    missionDetailsPopups = missionDetailsPopups.filter(window => window.id !== popup.id);
+    if (activeWinKey === popup.id) activeWinKey = null;
+    popup.details.close();
+  }
+
+  setContext("openSeparateMissionDetails", (flow: AppFlow, agentID: number) => {
+    if (session?.flow !== flow) return;
+    const existing = missionDetailsPopups.find(window => window.agentID === agentID);
+    if (existing) {
+      existing.minimized = false;
+      focusJournal(existing);
+      return;
+    }
+    const details = flow.openSeparateMissionDetails(agentID);
+    const page = details?.page.get();
+    if (!details || !page) return;
+    const id = `missionDetails:${agentID}:${page.contentID ?? ""}`;
+    const desktop = flightDesktopSize();
+    const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
+    const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
+    const popup: MissionDetailsPopup = {
+      ...size, id, agentID, w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
+      z: topZ() + 1, minimized: false, serial: 0, details, stop: () => {},
+      missionTitle: page.missionTitle, missionTitleID: page.missionTitleID,
+    };
+    popup.stop = details.page.subscribe(current => {
+      if (current === null) closeMissionDetailsPopup(popup);
+    });
+    missionDetailsPopups = [...missionDetailsPopups, popup];
+    activeWinKey = id;
+    flow.requestWords([missionFeatureTitle, ...(page.missionTitleID ? [`#${page.missionTitleID}`] : [])]);
+  });
+
+  function missionDetailsCaption(popup: MissionDetailsPopup): string {
+    const templates = $journalWords?.templates;
+    const title = popup.missionTitle || plainText(templates?.[`#${popup.missionTitleID}`] ?? "");
+    const feature = plainText(templates?.[missionFeatureTitle] ?? "") || "Agent Missions";
+    return title ? `${title} - ${feature}` : feature;
+  }
+
   function conversationCaption(agentID: number): string {
     const name = journalAgentName(agentID);
     const templates = $journalWords?.templates;
@@ -3373,6 +3425,12 @@
         else { fittedRestrictions.minimized = true; activeWinKey = null; }
         return true;
       }
+      const details = missionDetailsPopups.find(window => window.id === activeWinKey && !window.minimized);
+      if (details) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeMissionDetailsPopup(details); }
+        else toggleJournalMinimize(details);
+        return true;
+      }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
       if (bay) {
         if (close) { void playUiEvent("ui_object_close_play"); bayWindows = bayWindows.filter((b) => b !== bay); } else { bay.win.minimized = true; activeWinKey = null; }
@@ -3389,11 +3447,12 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0;
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 || missionDetailsPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
       wins = guarded;
       journalPopups = [];
       journalConversations = [];
+      for (const popup of missionDetailsPopups) closeMissionDetailsPopup(popup);
       closeFittedRestrictions();
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
@@ -5841,6 +5900,16 @@
         <JournalMissionPopup store={session.store} flow={session.flow} agentID={popup.agentID} openSerial={popup.serial}
           onClose={() => closeJournal(popup)} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
           onFittedRestrictions={openFittedRestrictions} />
+      </DesktopWindow>
+    {/each}
+    {#each missionDetailsPopups as popup (popup.id)}
+      <DesktopWindow win={popup} title={missionDetailsCaption(popup)} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={() => closeMissionDetailsPopup(popup)}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
+        <MissionJobPage store={session.store} flow={session.flow} details={popup.details}
+          onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser} />
       </DesktopWindow>
     {/each}
     {#each journalConversations as popup (popup.id)}
