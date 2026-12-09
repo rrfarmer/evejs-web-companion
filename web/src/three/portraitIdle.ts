@@ -158,7 +158,7 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
   const play = playIdleSequence(idle, load);
   const sampleFrom = trackSampler();
   const sampleTo = trackSampler();
-  type LayerName = "expression" | "breathing";
+  type LayerName = "expression" | "breathing" | "eyelids";
   const layers: Partial<Record<LayerName, (elapsed: number) => void>> = {};
   const paint = (elapsed: number) => {
     const { clip, time, target } = play(elapsed);
@@ -181,6 +181,7 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
     }
     layers.expression?.(elapsed);
     layers.breathing?.(elapsed);
+    layers.eyelids?.(elapsed);
   };
   const reset = () => {
     for (const [, copies] of rest) {

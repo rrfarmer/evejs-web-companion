@@ -328,10 +328,14 @@
       return clip.duration > 0 && clip.speed > 0 && clip.tracks ? clip : null;
     });
     for (const name of ["expression", "breathing"] as const) {
-      void fetch(`/client-assets/portrait-head/${gender}.pose/${name}.json`, { signal: request.signal })
-        .then(async response => response.ok ? await response.json() as PortraitAdditiveLayer : null)
+      const revision = name === "expression" ? "?eyelids=1" : "";
+      void fetch(`/client-assets/portrait-head/${gender}.pose/${name}.json${revision}`, { signal: request.signal })
+        .then(async response => response.ok ? await response.json() as PortraitAdditiveLayer & { eyelids?: PortraitAdditiveLayer } : null)
         .then(layer => {
-          if (!request.signal.aborted && layer?.reference && layer.clips?.[layer.start]?.duration > 0) pose.setLayer(name, layer);
+          if (request.signal.aborted || !layer?.reference || !(layer.clips?.[layer.start]?.duration > 0)) return;
+          pose.setLayer(name, layer);
+          const eyelids = layer.eyelids;
+          if (eyelids?.reference && eyelids.clips?.[eyelids.start]?.duration > 0) pose.setLayer("eyelids", eyelids);
         })
         .catch(() => null);
     }

@@ -1013,7 +1013,10 @@ async function portraitAdditiveLayer(graph, readClip, layerName) {
     edge.EdgeName === forward.OutputEdges[amountEdge.OtherNodeEdge]?.EdgeName);
   const amount = controlEdge?.OtherNode?.parametersToken?.Parameters?.columns?.DefaultValue?.data[controlEdge.OtherNodeEdge];
   const mask = input("Mask")?.OtherNode?.mask_sourceToken?.Mask;
-  const { nodes, sequence } = portraitMachine(input("Delta")?.OtherNode);
+  const delta = input("Delta")?.OtherNode;
+  const single = portraitNodeID(delta);
+  const { nodes, sequence } = delta?.anim_sourceToken ?
+    { nodes: new Map([[single, delta]]), sequence: { start: single, routes: {} } } : portraitMachine(delta);
   if (amount === undefined || !mask || !nodes.has(sequence.start)) throw new Error(`Unresolved preview additive layer: ${layerName}`);
   const base = await readClip(input("Base")?.OtherNode);
   const weights = new Map(mask.Weights.map(({ Name, Weight }) => [Name, Weight]));
@@ -1059,9 +1062,11 @@ async function extractPortraitPose(rf, gender, outRoot, requestedNode) {
     requestedNode === "expression" ? "FaceAdditive" : null;
   if (additiveLayer) {
     const layer = await portraitAdditiveLayer(graph, readClip, additiveLayer);
+    const eyelids = requestedNode === "expression" ?
+      await portraitAdditiveLayer(graph, readClip, gender === "female" ? "Additive blend" : "SquintAdditive") : null;
     const file = path.join(outRoot, "portrait-head", gender + ".pose", requestedNode + ".json");
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeExtracted(file, JSON.stringify(layer));
+    writeExtracted(file, JSON.stringify(eyelids ? { ...layer, eyelids } : layer));
     return;
   }
   const base = graph?.containerToken?.ChildTokens?.find(({ Variant }) =>
