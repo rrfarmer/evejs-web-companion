@@ -26,7 +26,7 @@
   import { filetimeOf } from "../bridge/journalWords.ts";
   import { showInfo } from "./showInfo.ts";
   import LabelText from "./LabelText.svelte";
-  import { LINK_WORDS, startLinkDrag } from "./linkFollowers.ts";
+  import { LINK_WORDS, missionLinkFollower, startLinkDrag } from "./linkFollowers.ts";
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
@@ -67,6 +67,7 @@
   const saysName = (kind: NameRef["kind"], id: number): string => resolvedName($names.resolved, kind, id, `${kind} ${id}`);
   const agentName = (agentID: number | null): string => resolvedName($names.resolved, "agent", agentID, "—");
   const hasWords = (key: string): boolean => typeof $words.templates[key] === "string";
+  const importantItemName = (id: number) => missionItemName($names.resolved, id);
   const showInfoLabel = "UI/Commands/ShowInfo";
   const stationMenuLabels = {
     info: [showInfoLabel, "Show Info"],
@@ -81,6 +82,12 @@
   let bookmark = $state<BookmarkPlace | null>(null);
   let homeStationID = $state<number | null>(null);
   onDestroy(() => locationMenu.close());
+
+  function briefingFollower(url: string, text: string) {
+    return missionLinkFollower(url, flow, label => plainText($words.templates[label] ?? LINK_WORDS[label] ?? ""), text,
+      place.locationID !== null && place.locationID !== place.solarSystemID
+        ? { store, menu: locationMenu, onShowSystem, onShowMapBrowser } : undefined);
+  }
 
   function openLocationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, text: string, runs: readonly PlaceRun[]): void {
     const { itemID, typeID } = link;
@@ -168,7 +175,7 @@
   // Everything said about a mission is filled with the mission's keywords and then its agent's own IDs
   // (AgentMissionJob._message_arguments).
   function pageClient(agentID: number, contentID: number | null): ClientWording {
-    const row = $agents.agents.find((agent) => agent.agentID === agentID) ?? null;
+    const row = $agents.agentRecords[agentID] ?? $agents.agents.find((agent) => agent.agentID === agentID) ?? null;
     return {
       templates: $words.templates,
       playerID: $station.online?.characterID ?? null,
@@ -204,7 +211,7 @@
     const page = missionPage(pageInput, {
       templates: $words.templates,
       nameOf: nameWithAgents,
-      importantItemName: id => missionItemName($names.resolved, id),
+      importantItemName,
       localizedStation: id => $names.resolved["localizedStation:" + id] ?? null,
       locationID: place.locationID,
       stationID: place.stationID,
@@ -212,7 +219,7 @@
       now: filetimeOf(pageClock),
       // The mission's name is its message with nothing filled in.
       messageText: (messageID) => (hasWords(`#${messageID}`) ? questionText(byNumber(messageID), nameWithAgents, { templates: $words.templates }) : null),
-      sayOfMission: (messageID) => questionMarkup(byNumber(messageID), nameWithAgents, client),
+      sayOfMission: (messageID) => questionMarkup(byNumber(messageID), nameWithAgents, { ...client, importantItemName }),
       say: (message) => message.text ?? questionMarkup({ label: message.label, parameters: message.parameters, text: null, messageID: message.messageID ?? undefined }, nameWithAgents, pageClient(held.agentID, message.contentID ?? held.contentID)),
       securityOf,
       ownSecurityStatus,
@@ -388,7 +395,9 @@
     {/if}
     {#if page.briefing}
       {#if page.briefing.title}<h3 class="mission-block-title">{page.briefing.title}</h3>{/if}
-      <p class="mission-block-text mission-page-briefing" style="white-space: pre-line">{page.briefing.text}</p>
+      <div class="mission-block-text mission-page-briefing" style="white-space: pre-line; margin-block: 1em">
+        {#if page.briefing.markup}<LabelText markup={page.briefing.markup} followerOf={briefingFollower} />{:else}{page.briefing.text}{/if}
+      </div>
     {/if}
     {#if page.objectives}
       {#if page.objectives.title}<h3 class="mission-block-title">{page.objectives.title}</h3>{/if}
@@ -404,7 +413,9 @@
     {/if}
     {#if page.extra}
       {#if page.extra.title}<h3 class="mission-block-title">{page.extra.title}</h3>{/if}
-      <p class="mission-block-text mission-page-extra" style="white-space: pre-line">{page.extra.text}</p>
+      <div class="mission-block-text mission-page-extra" style="white-space: pre-line; margin-block: 1em">
+        {#if page.extra.markup}<LabelText markup={page.extra.markup} followerOf={briefingFollower} />{:else}{page.extra.text}{/if}
+      </div>
     {/if}
   </section>
 {/if}

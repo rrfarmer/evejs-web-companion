@@ -17,8 +17,7 @@
 // mission needs; the collateral, while it is an offer; what the agent hands over; the rewards and the
 // bonus rewards; a banner about reduced rewards in high security; the extra information.
 //
-// This makes the same page as plain text, in the client's words, read from its install at run time (the
-// words store). What cannot be said is left out.
+// The page uses the installed client's words and retains the original markup for mission descriptions.
 //
 // Not done: "Objectives Complete" as the state (the client
 // has it from its own tracker); a ship's packaged size as cargo; the ship restrictions panel; a
@@ -32,6 +31,7 @@
 
 import { formatTemplate, plainText, QUANTITY_AND_ITEM, type TemplateArguments, type TypedContext } from "./clientWords.ts";
 import { labelEscaped } from "./labelMarkup.ts";
+import { missionMarkup } from "./journalMission.ts";
 import { AGENT_TYPE_CAREER, type AgentRecord } from "./agents.ts";
 import { SECURITY_CLASS, securityClass } from "./systemSecurity.ts";
 import { effectiveStandingWithAgent } from "./effectiveStanding.ts";
@@ -216,7 +216,7 @@ export interface MissionPage {
   /** The two cards, when the client's agents service knows the agent; the second only for an agent with a corporation. */
   readonly agent: PageAgent | null;
   readonly corporation: PageCorporation | null;
-  readonly briefing: { readonly title: string | null; readonly text: string } | null;
+  readonly briefing: MissionTextSection | null;
   /** The steps the client groups first (an agent to see, cargo, pick-up, drop-off), then the dungeons. */
   readonly objectives: { readonly title: string | null; readonly general: PageSteps; readonly extra: PageSteps } | null;
   readonly collateral: PagePanel | null;
@@ -225,9 +225,20 @@ export interface MissionPage {
   readonly bonusRewards: PageRewards | null;
   /** The banner about reduced rewards, in the client's words; null when the client shows none. */
   readonly reducedRewards: string | null;
-  readonly extra: { readonly title: string; readonly text: string } | null;
+  readonly extra: MissionTextSection | null;
   /** The words of the button that opens the agent's window. */
   readonly talk: string | null;
+}
+
+interface MissionTextSection {
+  readonly title: string | null;
+  readonly text: string;
+  readonly markup?: string;
+}
+
+function missionTextSection(title: string | null, markup: string): MissionTextSection | null {
+  const text = plainText(markup);
+  return text.trim() ? { title, text, ...(markup !== text ? { markup } : {}) } : null;
 }
 
 /** What the job is made from: the journal's line, the read, and the client's record. */
@@ -470,10 +481,10 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
   const message = (key: string): string => {
     const messageID = record?.messages[key];
     const said = messageID === undefined ? null : context.sayOfMission(messageID);
-    return said === null ? "" : plainText(fixText(said));
+    return said === null ? "" : missionMarkup(fixText(said));
   };
   const description = offered && record?.messages[PAGE_MESSAGES.offered] !== undefined ? message(PAGE_MESSAGES.offered) : message(PAGE_MESSAGES.briefing);
-  const briefing = description === "" ? null : { title: words(PAGE_LABELS.briefingTitle), text: description };
+  const briefing = missionTextSection(words(PAGE_LABELS.briefingTitle), description);
 
   // LocationWrapper: a ship in space to go to is worded by its type; anything else by its own name. Either
   // way with its system's security rating before it, and a warning after it where that is low (or, for an
@@ -643,7 +654,7 @@ export function missionPage(input: MissionPageInput, context: PageContext): Miss
     rewards: paid && normal.length > 0 ? { title: words(PAGE_LABELS.rewardsTitle), rewards: normal } : null,
     bonusRewards: bonus.length > 0 ? { title: words(PAGE_LABELS.bonusTitle), rewards: bonus, hint: bonusHint, timer: bonusTimer } : null,
     reducedRewards: taxed ? words(PAGE_LABELS.securityTax) : null,
-    extra: extraBody === "" ? null : { title: message(PAGE_MESSAGES.extraHeader), text: extraBody },
+    extra: missionTextSection(plainText(message(PAGE_MESSAGES.extraHeader)), extraBody),
     talk: words(PAGE_LABELS.startConversation),
   };
 }
