@@ -7770,7 +7770,16 @@ app.get("/api/bridge/agents/:agentID/briefing", requireAuth, async (req, res, ne
   }
 });
 
-// The classic Journal popup reads the pilot's own mission through the bound agent.
+function optionalMissionOwner(req, res) {
+  if (req.query.characterID === undefined) return null;
+  const value = req.query.characterID;
+  const characterID = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : 0;
+  if (Number.isSafeInteger(characterID) && characterID > 0) return characterID;
+  res.status(400).json({ ok: false, error: "INVALID_CHARACTER", message: "A positive characterID is required." });
+  return undefined;
+}
+
+// The bound agent checks fleet membership when the request names another pilot.
 app.get("/api/bridge/agents/:agentID/journal-mission", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) return;
@@ -7780,7 +7789,9 @@ app.get("/api/bridge/agents/:agentID/journal-mission", requireAuth, async (req, 
     return;
   }
   try {
-    const { result } = await boundCall(held, req.webSessionID, agentBindSpec(agentID), "GetMissionJournalInfo", [null, null], null);
+    const characterID = optionalMissionOwner(req, res);
+    if (characterID === undefined) return;
+    const { result } = await boundCall(held, req.webSessionID, agentBindSpec(agentID), "GetMissionJournalInfo", [characterID, null], null);
     res.json({ ok: true, mission: result });
   } catch (error) {
     next(error);
@@ -7790,7 +7801,7 @@ app.get("/api/bridge/agents/:agentID/journal-mission", requireAuth, async (req, 
 // A mission's objectives as the retail client's job board reads them when a mission's page opens, which
 // is what the journal's Read Details does (missionentry.py 70, agents.PopupMission, and
 // jobboard/client/features/agent_missions/job.py 411): GetMissionObjectiveInfo on the agent's bound
-// object, with ignoreLocateCheck=True and nothing else. Raw; the browser decodes it.
+// object, with ignoreLocateCheck=True. Fleet links also pass the mission owner as charID.
 app.get("/api/bridge/agents/:agentID/mission-objectives", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held) {
@@ -7802,7 +7813,10 @@ app.get("/api/bridge/agents/:agentID/mission-objectives", requireAuth, async (re
     return;
   }
   try {
-    const outcome = await boundCall(held, req.webSessionID, agentBindSpec(agentID), "GetMissionObjectiveInfo", [], { ignoreLocateCheck: true });
+    const characterID = optionalMissionOwner(req, res);
+    if (characterID === undefined) return;
+    const kwargs = characterID === null ? { ignoreLocateCheck: true } : { charID: characterID, ignoreLocateCheck: true };
+    const outcome = await boundCall(held, req.webSessionID, agentBindSpec(agentID), "GetMissionObjectiveInfo", [], kwargs);
     res.json({ ok: true, agentID, objective: outcome.result, notifications: outcome.notifications });
   } catch (error) {
     next(error);
