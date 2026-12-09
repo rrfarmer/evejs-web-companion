@@ -470,6 +470,7 @@ import {
   decodeCharacterIdentity,
   decodeCloneSummary,
   decodeHomeStationID,
+  decodeHomeStationLocation,
   decodeHomeStationCandidates,
   type HomeStationCandidate,
 } from "../bridge/characterSheet.ts";
@@ -4224,6 +4225,7 @@ export interface AppFlow {
   loadRedeemTokens(): Promise<void>;
   /** The pilot's home station, where Redeem to Home Station delivers (homestation/client/service.py 67); null where it cannot be read. */
   redeemHomeStation(): Promise<number | null>;
+  redeemHomeLocation(): Promise<{ readonly id: number; readonly typeID: number | null } | null>;
   /**
    * Redeem Items' Redeem to Current Station or Redeem to Home Station (redeemItemsContainer.py redeem, 343 to 356): the
    * tokens for the pilot, and then what is left read again. Fails as the call fails.
@@ -29907,10 +29909,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function redeemHomeStation(): Promise<number | null> {
+    return (await redeemHomeLocation())?.id ?? null;
+  }
+
+  async function redeemHomeLocation(): Promise<{ readonly id: number; readonly typeID: number | null } | null> {
     try {
-      const stationID = decodeHomeStationID(await bridgeAsk("home_station", "get_home_station", []));
-      if (stationID !== null) requestNames([{ kind: "station", id: stationID }]);
-      return stationID;
+      const location = decodeHomeStationLocation(await bridgeAsk("home_station", "get_home_station", []));
+      if (location) requestNames([{ kind: isStation(location.id) ? "station" : "structure", id: location.id }]);
+      return location;
     } catch {
       return null;
     }
@@ -44371,6 +44377,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     personalEvermarkDonationEligibility,
     loadRedeemTokens,
     redeemHomeStation,
+    redeemHomeLocation,
     redeemTokens,
 
     loadStandings,

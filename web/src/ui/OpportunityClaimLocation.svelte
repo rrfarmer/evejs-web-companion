@@ -26,27 +26,43 @@
   const word = (key: keyof typeof labels, fallback: string, values: Record<string, unknown> = {}) =>
     plainText(formatTemplate($words.templates[labels[key]] ?? "", values as never, { nameOf: () => "" })) || fallback;
   const placeKind = (id: number) => isStation(id) ? "station" : "structure";
-  const placeName = (id: number) => resolvedName($names.resolved, placeKind(id), id, "");
-  const current = $derived($flight.status?.docked ? $flight.status.stationID ?? $station.online?.structureID ?? null : null);
-  let home = $state<number | null>(null);
+  const placeName = (id: number) => (isStation(id) ? resolvedName($names.resolved, "localizedStation", id, "") : "")
+    || resolvedName($names.resolved, placeKind(id), id, "");
+  const current = $derived($flight.status?.docked ? $flight.status.structureID ?? $flight.status.stationID : null);
+  let home = $state<Awaited<ReturnType<AppFlow["redeemHomeLocation"]>>>(null);
+  let structure = $state<{ id: number; typeID: number | null } | null>(null);
+  const currentType = $derived(current === null ? null
+    : current === $station.station?.stationID ? $station.station.stationTypeID
+    : structure && structure.id === current ? structure.typeID : null);
   let loaded = $state(false);
   let dialog: HTMLDialogElement;
   const rows = $derived([...items].map(([typeID, quantity]) => ({
     typeID, quantity, name: resolvedName($names.resolved, "type", typeID, ""),
   })).sort((a, b) => a.name.localeCompare(b.name)));
   const places = $derived([
-    ...(current === null ? [] : [{ id: current, here: true }]),
-    ...(home === null || home === current ? [] : [{ id: home, here: false }]),
+    ...(current === null ? [] : [{ id: current, typeID: currentType, here: true }]),
+    ...(home === null || home.id === current ? [] : [{ ...home, here: false }]),
   ]);
 
   onMount(() => {
     dialog.showModal();
     flow.requestWords(Object.values(labels));
     flow.requestNames([...items.keys()].map(id => ({ kind: "type", id })));
-    void flow.redeemHomeStation().then(id => { home = id; }, () => {}).finally(() => { loaded = true; });
+    void flow.redeemHomeLocation().then(location => { home = location; }).finally(() => { loaded = true; });
   });
   $effect(() => {
-    flow.requestNames(places.map(({ id }) => ({ kind: placeKind(id), id })));
+    flow.requestNames(places.flatMap(({ id }) => isStation(id)
+      ? [{ kind: "station", id }, { kind: "localizedStation", id }]
+      : [{ kind: "structure", id }]));
+  });
+  $effect(() => {
+    const id = current;
+    if (id === null || isStation(id)) return;
+    let active = true;
+    void flow.structureInfo(id).then(info => {
+      if (active) structure = { id, typeID: info?.typeID ?? null };
+    }, () => {});
+    return () => { active = false; };
   });
 </script>
 
@@ -67,7 +83,7 @@
     {#each places as place (place.id)}
       {@const name = placeName(place.id) || (place.here ? $station.station?.stationName : "") || ""}
       <div class="redeem-row" data-location-id={place.id}>
-        <span class="redeem-icon"><TypeIcon typeID={place.id === $station.station?.stationID ? $station.station.stationTypeID : null} {name} size="md" /></span>
+        <span class="redeem-icon"><TypeIcon typeID={place.typeID} {name} size="md" /></span>
         <div class="place-name"><small>{place.here ? word("current", "Current Location") : word("home", "Home Station")}</small><span>{name}</span></div>
         <button type="button" onclick={() => done(place.here)}>
           {place.here ? word("redeemCurrent", "Redeem to Current Station") : word("redeemHome", "Redeem to Home Station")}

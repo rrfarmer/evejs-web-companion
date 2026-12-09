@@ -31,7 +31,7 @@ def find_reward(window, type_id):
                     return row
 
 
-def measure_claim(window, type_id, destination):
+def measure_claim(window, type_id, current, home, destination):
     row = wait_for(lambda: find_reward(window, type_id), 'earned item %s' % type_id)
     uthread2.start_tasklet(row.OnClaimButton)
     dialog = wait_for(JobBoardClaimLocation.GetIfOpen, 'claim location dialog')
@@ -42,22 +42,24 @@ def measure_claim(window, type_id, destination):
         raise RuntimeError('Expected two distinct destination buttons')
     answer = dict(typeID=type_id, title=unicode(dialog.GetCaption()), width=dialog.width,
                   buttons=[unicode(node.label) for node in buttons],
-                  stations=[unicode(cfg.evelocations.Get(ident).name) for ident in (60012607, 60003760)],
+                  stations=[unicode(cfg.evelocations.Get(ident).name) for ident in (current, home)],
                   destination=destination)
-    button = buttons[0 if destination == 60012607 else 1]
+    button = buttons[0 if destination == current else 1]
     button.OnClick()
     wait_for(lambda: not row.job.has_claimable_rewards, 'committed item redemption')
     return answer
 
 
 def observe():
-    if session.charid != 140000006 or session.stationid != 60012607:
-        raise RuntimeError('Start on the disposable native Arnon reward fixture')
+    current = session.stationid or session.structureid
+    home = 60003760
+    if session.charid != 140000006 or current not in (60012607, 1030000000001):
+        raise RuntimeError('Start on a disposable native item reward fixture')
     window = JobBoardWindow.Open(page_id='unclaimed_rewards')
     try:
-        return dict(pilot=session.charid, station=session.stationid,
-                    current=measure_claim(window, 83679, 60012607),
-                    home=measure_claim(window, 83639, 60003760))
+        return dict(pilot=session.charid, station=current,
+                    current=measure_claim(window, 83679, current, home, current),
+                    home=measure_claim(window, 83639, current, home, home))
     finally:
         dialog = JobBoardClaimLocation.GetIfOpen()
         if dialog:

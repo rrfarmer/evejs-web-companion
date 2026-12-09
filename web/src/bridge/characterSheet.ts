@@ -148,17 +148,23 @@ export function decodeCharacterDescription(
 export function decodeHomeStationID(
   result: JsonValue | null | undefined,
 ): number | null {
+  return decodeHomeStationLocation(result)?.id ?? null;
+}
+
+export function decodeHomeStationLocation(
+  result: JsonValue | null | undefined,
+): { readonly id: number; readonly typeID: number | null } | null {
   // homestation.types.StationData, as the home station service answers: the station is its `id`.
   const station = stationData(result);
   if (station !== null) {
     const id = toInt(station.get("id"));
-    return id > 0 ? id : null;
+    return id > 0 ? { id, typeID: toInt(station.get("type_id")) || null } : null;
   }
   if (!isKeyValValue(result)) {
     return null;
   }
   const stationID = toInt(readKeyVal(result, "stationID"));
-  return stationID > 0 ? stationID : null;
+  return stationID > 0 ? { id: stationID, typeID: toInt(readKeyVal(result, "stationTypeID")) || null } : null;
 }
 
 /**
