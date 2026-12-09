@@ -49,7 +49,7 @@
   import { fmtDist, surfaceDistanceMeters } from "../space/overview.ts";
   import { bracketIcon } from "../play/brackets.ts";
   import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
-  import { divisionLabel } from "../bridge/inventoryShip.ts";
+  import { CORP_PROJECTS_DIVISION, divisionLabel } from "../bridge/inventoryShip.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -166,6 +166,7 @@
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
     "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/CorpDeliveries", "UI/Corporations/DeliverItem/CapsuleerDeliveries", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
+  flow.requestWords(["UI/Inventory/GoalDeliveriesHangar"]);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
     return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args, { nameOf: () => "" })).trim() : own;
@@ -181,9 +182,14 @@
   };
 
   onMount(() => {
-    if (docked) { void flow.loadInventory().catch(() => {}); void flow.loadCorpHangar().catch(() => {}); return; }
+    if (docked) { void flow.loadInventory().catch(() => {}); return; }
     void flow.loadMiningHolds().catch(() => {});
     if (!$drones.loaded) void flow.loadDrones().catch(() => {});
+  });
+  const dockedOfficeLocation = $derived(docked ? ($flightState.status?.structureID ?? $flightState.status?.stationID ??
+    $stationState.online?.structureID ?? $stationState.online?.stationID ?? null) : null);
+  $effect(() => {
+    if (dockedOfficeLocation !== null) void flow.loadCorpHangar().catch(() => {});
   });
 
   // docked, the active ship is the hangar's row of the inventory's activeShipID (its own name where it has one)
@@ -267,7 +273,13 @@
         const def = SHIP_HOLDS.find((h) => h.bayKey === sb.key);
         out.push({ key: sb.key === "cargo" ? `hship:${os.itemID}` : `hship:${os.itemID}:${sb.key}`, label: def ? word(def.label, sb.label) : sb.label, items: sb.items ? map(sb.items) : null, capacity: sb.capacity?.capacity ?? null, used: sb.capacity?.used ?? null });
       }
-      if (inv.corp.available) for (const d of inv.corp.divisions) out.push({ key: `corp:${d.division}`, label: divisionLabel(d.division, d.name), items: map(d.rows), capacity: null, used: null });
+      if (inv.corp.available && inv.corp.dockedLocationID === dockedOfficeLocation) {
+        for (const d of inv.corp.divisions) out.push({
+          key: `corp:${d.division}`,
+          label: d.division === CORP_PROJECTS_DIVISION ? word("UI/Inventory/GoalDeliveriesHangar", "Projects") : divisionLabel(d.division, d.name),
+          items: map(d.rows), capacity: null, used: null,
+        });
+      }
       // inventorysvc: after the corporation's hangars a TreeDataInv of StationCorpDeliveries where HasCorpDeliveryRoles
       // (Accountant, Junior Accountant or Trader) and of CorporationItemDeliveries (CapsuleerDeliveries) where
       // HasCorpProjectManagerRoles (Director or Project Manager); IsItemHere: the corporation's, here
@@ -1333,7 +1345,8 @@
               <div onmouseenter={() => void playUiEvent("ui_button_soft2_play")} class="node sub" class:endgroup={i === corpBays.length - 1} class:sel={current === b.key} class:drop={dropKey === b.key} role="treeitem" aria-selected={current === b.key} tabindex="-1" data-tree-node={b.key}
                 onclick={() => { void playUiEvent("msg_ListEntryClick_play"); current = b.key; }} onkeydown={() => {}}
                 ondragover={dragOver(b.key)} ondragleave={() => (dropKey = null)} ondrop={(e) => void dropOn(b.key, e)}>
-                <span class="ticon"><img src={clientTexture("res:/UI/Texture/WindowIcons/corporation.png")} alt=""></span>
+                <span class="ticon"><img src={clientTexture(b.key === `corp:${CORP_PROJECTS_DIVISION}`
+                  ? "res:/UI/Texture/WindowIcons/goalDeliveries.png" : "res:/UI/Texture/WindowIcons/corporation.png")} alt=""></span>
                 <span class="tlabel">{b.label}</span>
               </div>
             {/each}

@@ -44,6 +44,7 @@
 
 import type { Ask } from "./ask.ts";
 import type { InventoryItemRow, InventoryState } from "../store/types.ts";
+import { CORP_PROJECTS_DIVISION } from "./inventoryShip.ts";
 import type { JsonValue } from "./wire.ts";
 
 /** `of`, for the hangar of where the pilot is docked: invCache.GetInventory(const.containerHangar). */
@@ -121,6 +122,7 @@ export type MovePlace =
  * corpFlagByDivision.get(divisionID)).
  */
 export function corpDivisionFlag(division: number): number {
+  if (division === CORP_PROJECTS_DIVISION) return 184;
   if (!Number.isSafeInteger(division) || division < 1 || division > 7) throw new Error("That is no division of a corporation's hangar.");
   return 114 + division;
 }

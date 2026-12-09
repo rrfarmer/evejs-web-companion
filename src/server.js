@@ -3508,6 +3508,8 @@ const ITEM_FLAG_NONE = 0;
 // reach the browser; it addresses a division by its ordinal and sees its NAME.
 const CORP_DIVISION_FLAG_BASE = 114;
 const CORP_DIVISION_COUNT = 7;
+const CORP_PROJECTS_DIVISION = 15;
+const CORP_PROJECTS_FLAG = 184;
 
 function corpDivisionFlag(division) {
   return CORP_DIVISION_FLAG_BASE + division;
@@ -4393,9 +4395,12 @@ app.get("/api/bridge/inventory/corp", requireAuth, async (req, res, next) => {
     for (let division = 1; division <= CORP_DIVISION_COUNT; division += 1) {
       ordinals.push(division);
     }
+    ordinals.push(CORP_PROJECTS_DIVISION);
     const settledLists = await Promise.allSettled(
       ordinals.map((division) =>
-        boundCall(held, req.webSessionID, spec, "List", [corpDivisionFlag(division)], null),
+        boundCall(held, req.webSessionID, spec, "List", [
+          division === CORP_PROJECTS_DIVISION ? CORP_PROJECTS_FLAG : corpDivisionFlag(division),
+        ], null),
       ),
     );
     for (const settled of settledLists) {
@@ -4416,7 +4421,9 @@ app.get("/api/bridge/inventory/corp", requireAuth, async (req, res, next) => {
           // The player-authored name; the browser falls back to "Division N"
           // when a corporation never renamed it. A flag number is never shown.
           name: divisionNames[division] || null,
-          canTake: (held.corpHangarTakeMask & (1 << (division - 1))) !== 0,
+          canTake: division === CORP_PROJECTS_DIVISION
+            ? (BigInt(held.corpRole ?? 0) & 2n) !== 0n
+            : (held.corpHangarTakeMask & (1 << (division - 1))) !== 0,
           list: settled.status === "fulfilled" ? settled.value.result : null,
           volumes: settled.status === "fulfilled" ? readTypeVolumes(settled.value.result, packagedForVolumes) : {},
           error:

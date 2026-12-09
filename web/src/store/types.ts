@@ -349,6 +349,7 @@ export interface CorpDivisionState {
  */
 export interface CorpHangarState {
   readonly available: boolean;
+  readonly dockedLocationID?: number | null;
   /** Why the hangar is unavailable, when it is. */
   readonly reason: string | null;
   readonly divisions: readonly CorpDivisionState[];

@@ -1373,6 +1373,7 @@ export function createClientStore(): ClientStore {
           corp: {
             ...inventory.get().corp,
             available: event.available,
+            dockedLocationID: event.dockedLocationID,
             reason: event.reason,
             divisions: [...event.divisions],
             loaded: true,

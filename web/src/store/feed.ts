@@ -218,6 +218,7 @@ export type FeedEvent =
   | {
       readonly type: "inventory/corp-loaded";
       readonly available: boolean;
+      readonly dockedLocationID?: number | null;
       readonly reason: string | null;
       readonly divisions: readonly CorpDivisionState[];
     }

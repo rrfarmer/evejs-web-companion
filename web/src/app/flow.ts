@@ -11247,11 +11247,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await loadStationOffices();
   }
 
+  let corpHangarRead = 0;
   async function loadCorpHangar(): Promise<void> {
+    const place = dockedNow();
+    if (place === null) return;
+    const read = ++corpHangarRead;
+    const scope = callOptions.captureRequestGuard!();
+    const stillHere = () => {
+      if (read !== corpHangarRead || dockedNow() !== place) return false;
+      scope();
+      return true;
+    };
     let reads: Awaited<ReturnType<typeof api.loadCorpHangar>>;
     try {
       reads = await api.loadCorpHangar(callOptions);
     } catch (error) {
+      if (!stillHere()) return;
       if (isSessionLost(error)) {
         stopLiveStream();
         store.apply({ type: "character/offline" });
@@ -11260,14 +11271,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       store.apply({
         type: "inventory/corp-loaded",
         available: false,
+        dockedLocationID: place,
         reason: errorWords(error),
         divisions: [],
       });
       return;
     }
+    if (!stillHere()) return;
     store.apply({
       type: "inventory/corp-loaded",
       available: reads.available,
+      dockedLocationID: place,
       reason: reads.reason,
       divisions: reads.divisions.map((division) => ({
         division: division.division,

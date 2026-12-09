@@ -299,6 +299,8 @@ export function canMergeStacks(
  * renamed a division has no name for it, and the fallback is the plain
  * ordinal — NEVER the underlying flag number, which the browser never sees.
  */
+export const CORP_PROJECTS_DIVISION = 15;
+
 export function divisionLabel(division: number, name: string | null): string {
   return name && name.trim() !== "" ? name : `Division ${division}`;
 }

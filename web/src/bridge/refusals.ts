@@ -146,6 +146,10 @@ const SERVER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
     "Construction would exceed your command centre's CPU capacity.",
   CannotAddToColonyPowerUsageExceeded:
     "Construction would overload your command centre's power core.",
+  CannotMoveTypeToGoalDeliveries:
+    "No corporation project at this office needs this item.",
+  CannotMoveQuantityToGoalDeliveries:
+    "This quantity exceeds what the corporation project still needs.",
   CantUpgradeCommandCenterSkillRequired:
     "The command centre upgrade requires a higher level of Command Center Upgrades.",
   // dogma `_throwModuleOnlineUserError` — CRP_ACCESS_DENIED.
