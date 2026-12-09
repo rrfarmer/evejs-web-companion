@@ -1078,10 +1078,12 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   }
   const folder = `${root}/${style}`;
   const bakedBeard = beard && (style === "stubble" || style === "fiveoc");
-  const source = `${folder}/${bakedBeard ? "comp_head_d" : "colorize_head_l"}_512.png`;
+  const freckles = category === "freckles";
+  const source = `${folder}/${bakedBeard || freckles ? "comp_head_d" : "colorize_head_l"}_512.png`;
+  const body = freckles ? `${folder}/comp_body_d_512.png` : null;
   const zone = beard
     ? (bakedBeard ? null : [`${folder}/comp_head_z.png`, `${folder}/colorize_head_z.png`].find(file => rf.has(file)))
-    : `${folder}/colorize_head_z_512.png`;
+    : freckles ? null : `${folder}/colorize_head_z_512.png`;
   const readPalette = name => {
     const paths = linkedHair && name !== "default" ? [`${paperdoll}/hair/colors/${name}.color`]
       : [`${root}/${style}/${name}.color`, `${root}/colors/${name}.color`];
@@ -1102,6 +1104,7 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
     style, palette, colors, diffuse: copyRes(rf, source, outRoot), diffuseRect: portraitPngRect(rf.read(source)),
+    ...(body && rf.has(body) ? { body: { url: copyRes(rf, body, outRoot), rect: portraitPngRect(rf.read(body)) } } : {}),
     ...(zone ? { zones: copyRes(rf, zone, outRoot), zonesRect: portraitPngRect(rf.read(zone)) } : {}),
   }));
 }
@@ -1405,7 +1408,7 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (!/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
+      if (!/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");
       }
     }

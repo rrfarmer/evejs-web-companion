@@ -10,7 +10,7 @@ export interface PortraitColorLayer {
 }
 
 export function compositePortraitColorLayer(shader: WebGLProgramParametersWithUniforms, name: string, layer: PortraitColorLayer,
-  overlay = false): void {
+  overlay = false, coverage?: string): void {
   shader.uniforms[name + "Detail"] = { value: layer.diffuse };
   shader.uniforms[name + "Rect"] = { value: layer.diffuseRect };
   shader.uniforms[name + "Opacity"] = { value: layer.weight };
@@ -38,7 +38,7 @@ export function compositePortraitColorLayer(shader: WebGLProgramParametersWithUn
       vec3 tint = zones.r * ${name}Colors[0] + zones.g * ${name}Colors[1] + zones.b * ${name}Colors[2];
       tint = mix(${name}Colors[0], tint / max(weight, 0.001), clamp(weight, 0.0, 1.0));` : "vec3 tint = vec3(1.0);"}
       float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
-      ${name}Mask = detail.a * inside * ${name}Opacity;
+      ${name}Mask = detail.a * inside * ${name}Opacity${coverage ? ` * (${coverage})` : ""};
       ${overlay ? `diffuseColor.rgb *= detail.rgb * tint;
       diffuseColor.a *= ${name}Mask;` : `diffuseColor.rgb = mix(diffuseColor.rgb, detail.rgb * tint, ${name}Mask);`}
     }

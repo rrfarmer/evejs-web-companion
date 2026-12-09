@@ -51,6 +51,7 @@
     colors: [number, number, number][];
     diffuseRect: number[];
     zonesRect?: number[];
+    body?: CroppedMapAsset;
   };
   type CroppedMapAsset = { url: string; rect: number[] };
   type FinishAsset = { normal?: CroppedMapAsset; specular?: CroppedMapAsset };
@@ -75,6 +76,7 @@
     portraitSkinStrength: { value: number };
   };
   let skinUniforms = $state.raw<SkinUniforms | null>(null);
+  const freckles = $derived(makeup?.find(layer => layer.asset.includes("/makeup/freckles/")));
   let facialHairTints = $state.raw<{ color: THREE.Color; baseline: THREE.Color }[]>([]);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 30);
@@ -328,6 +330,7 @@
     const extra = apparel;
     const gender = model;
     const bodyMorphs = morphs?.filter(morph => morph.body) ?? [];
+    const frecklesSelection = freckles;
     const publishMorphs = onOutfitMorphs;
     if (!active || !source) return;
     let retired = false;
@@ -367,6 +370,16 @@
       return await response.json() as Garment;
     };
     let skin: THREE.MeshStandardMaterial | undefined;
+    let bodyFreckles: PortraitColorLayer | null = null;
+    const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture) => {
+      if (!cutout && !bodyFreckles) return;
+      if (cutout) surface.defines = { ...surface.defines, USE_UV: "" };
+      surface.onBeforeCompile = shader => {
+        if (bodyFreckles && surface.map) compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles);
+        if (cutout) applyGarmentCutout(shader, cutout, "vUv");
+      };
+      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyFreckles && surface.map)}`;
+    };
     let garmentFit: readonly PortraitMorph[] = [];
     const bodyPartOcclusions = new Map<string, number>();
     const loadBodyModel = async (path: string): Promise<THREE.Group | null> => {
@@ -452,6 +465,9 @@
             diffuseColor.rgb *= mix(vec3(1.0), tint / max(coverage, 0.001), clamp(coverage, 0.0, 1.0));
           `);
         }
+        if (bodyFreckles && diffuse && skinBase) {
+          compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles, false, "1.0 - shirtAlpha");
+        }
         if (cutout && diffuse) applyGarmentCutout(shader, cutout);
         if (waistMask && diffuse) applyGarmentCutout(shader, waistMask, "vMapUv", "outfitWaistMask");
         if (normal) shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
@@ -463,7 +479,7 @@
             ` : "vec2 xy = texture2D(normalMap, vNormalMapUv).ag * 2.0 - 1.0;"}
             vec3 mapN = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));`));
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(bodyFreckles && diffuse && skinBase)}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
@@ -510,11 +526,7 @@
         if (name === "LegsShape" && legSurface) node.material = legSurface;
         else if (bareSkin && skin) {
           const surface = skin.clone();
-          if (cutout && (!embeddedLegs || name === "LegsShape")) {
-            surface.defines = { ...surface.defines, USE_UV: "" };
-            surface.onBeforeCompile = shader => applyGarmentCutout(shader, cutout, "vUv");
-            surface.customProgramCacheKey = () => "outfit:skin:cutout";
-          }
+          configureBodySkin(surface, cutout && (!embeddedLegs || name === "LegsShape") ? cutout : undefined);
           node.material = surface;
         } else node.material = garment;
       });
@@ -528,6 +540,16 @@
       }
     };
     void (async () => {
+      if (frecklesSelection) {
+        const layer = await fetch(frecklesSelection.asset)
+          .then(async response => response.ok ? await response.json() as ColorLayerAsset : null).catch(() => null);
+        if (layer?.body && !retired) {
+          const texture = await loadCroppedTexture(layer.body, maps, () => retired, true).catch(() => null);
+          if (texture) bodyFreckles = { diffuse: texture.texture, diffuseRect: texture.rect,
+            zones: null, colors: [], weight: frecklesSelection.weight, gloss: null };
+        }
+        if (retired) return;
+      }
       const outer = await manifest(source);
       const worn = [outer];
       const occludes = new Set(outer.occludes);
@@ -611,7 +633,9 @@
         hands.traverse(node => {
           if (!(node instanceof THREE.Mesh)) return;
           for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
-          node.material = skin!.clone();
+          const surface = skin!.clone();
+          configureBodySkin(surface);
+          node.material = surface;
         });
         body.add(hands);
       }
