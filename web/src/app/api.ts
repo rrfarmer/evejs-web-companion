@@ -6175,11 +6175,8 @@ export interface DockedApparel {
     removes: readonly DockedApparelSlot[];
     choices: readonly { id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; canTuck?: boolean; canBootTuck?: boolean }[];
   }>;
-  readonly faceAugmentation: {
-    id: number;
-    asset: string | null;
-    choices: readonly { id: number; name: string; asset: string }[];
-  };
+  readonly faceAugmentation: DockedAugmentation;
+  readonly bodyAugmentation: DockedAugmentation;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6187,6 +6184,12 @@ export interface DockedApparel {
   readonly bootTuck: number;
   readonly canBootTuck: boolean;
   readonly apparel: PortraitApparel;
+}
+
+interface DockedAugmentation {
+    id: number;
+    asset: string | null;
+    choices: readonly { id: number; name: string; asset: string }[];
 }
 
 export async function loadDockedApparel(gender: PortraitHead, options: ApiOptions = {}): Promise<DockedApparel> {
@@ -6206,14 +6209,19 @@ export async function loadDockedApparel(gender: PortraitHead, options: ApiOption
       removes: removedSlots(entry?.removes), choices };
   }
   const slots = Object.fromEntries(dockedApparelSlots.map(slot => [slot, readSlot(slot)])) as DockedApparel["slots"];
-  const face = asObject(data.faceAugmentation);
-  const faceAsset = (value: JsonValue | undefined) => typeof value === "string" &&
-    /^\/client-assets\/portrait-head\/(female|male)\/makeup\/augmentations\/face_(?:01|paint_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/.exec(value)?.[1] === gender ? value : null;
-  const faceChoices = (Array.isArray(face?.choices) ? face.choices : []).flatMap(row => {
-    const asset = faceAsset(row?.asset);
-    return asset && Number.isSafeInteger(row?.id) && typeof row?.name === "string" ? [{ id: row.id, name: row.name, asset }] : [];
-  });
-  return { slots, faceAugmentation: { id: asNumberOrNull(face?.id) ?? 0, asset: faceAsset(face?.asset), choices: faceChoices },
+  function readAugmentation(key: "faceAugmentation" | "bodyAugmentation"): DockedAugmentation {
+    const group = asObject(data[key]);
+    const path = key === "faceAugmentation"
+      ? /^\/client-assets\/portrait-head\/(female|male)\/makeup\/augmentations\/face_(?:01|paint_[fm]01)\/(?:[a-z0-9_]|%20)+\.json$/
+      : /^\/client-assets\/portrait-head\/(female|male)\/makeup\/bodyaugmentations\/bodyaugmentation_[fm]01\/[a-z0-9_]+\.json$/;
+    const parseAsset = (value: JsonValue | undefined) => typeof value === "string" && path.exec(value)?.[1] === gender ? value : null;
+    const choices = (Array.isArray(group?.choices) ? group.choices : []).flatMap(row => {
+      const asset = parseAsset(row?.asset);
+      return asset && Number.isSafeInteger(row?.id) && typeof row?.name === "string" ? [{ id: row.id, name: row.name, asset }] : [];
+    });
+    return { id: asNumberOrNull(group?.id) ?? 0, asset: parseAsset(group?.asset), choices };
+  }
+  return { slots, faceAugmentation: readAugmentation("faceAugmentation"), bodyAugmentation: readAugmentation("bodyAugmentation"),
     outfit: portraitOutfit(data.outfit, gender), robeHood: portraitRobeHood(data.robeHood), waistTuck: data.waistTuck === 1 ? 1 : 0,
     canTuck: data.canTuck === true, bootTuck: data.bootTuck === 1 ? 1 : 0, canBootTuck: data.canBootTuck === true,
     apparel: portraitApparel(data.apparel, gender) };
@@ -6442,7 +6450,7 @@ export async function savePortrait(draft: { backgroundID: number; fieldOfView: n
     lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
     eyeshadow?: PortraitMakeupSelection | null; agingID?: number | null; frecklesID?: number | null; scarringID?: number | null;
     eyebrowsID?: number | null;
-    apparelIDs?: Partial<Record<DockedApparelSlot, number>>; faceAugmentationID?: number | null;
+    apparelIDs?: Partial<Record<DockedApparelSlot, number>>; faceAugmentationID?: number | null; bodyAugmentationID?: number | null;
     robeHood?: number | null; waistTuck?: number | null; bootTuck?: number | null;
     dockedLocationID: number; initialFrame?: PortraitFrame; resculpt?: boolean;
     faceSculpts?: readonly PortraitSculptEdit[]; bodySliders?: Partial<BodySculptSliders> | null;
