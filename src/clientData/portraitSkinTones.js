@@ -32,13 +32,13 @@ function portraitColorID(payload, locations) {
   return 0;
 }
 
-function appearanceWithColorSelection(payload, locations, colorID, weight = 0, gloss = 0) {
+function appearanceWithColorSelection(payload, locations, colorID, weight = 0, gloss = 0, secondaryID = 0) {
   const existing = readColors(payload);
   if (!existing && payload !== null) return null;
   const colors = (existing?.rows ?? []).filter(row => !locations.includes(colorRowValues(row)?.[1]));
   const realIfNeeded = value => Number.isInteger(value) ? value : { type: "real", value };
   if (colorID) colors.push({ type: "objectex2",
-    header: [[{ type: "token", value: colorRowType }, locations[0], colorID, 0, realIfNeeded(weight), realIfNeeded(gloss)]],
+    header: [[{ type: "token", value: colorRowType }, locations[0], colorID, secondaryID, realIfNeeded(weight), realIfNeeded(gloss)]],
     list: [], dict: [] });
   const entries = existing ? existing.entries.filter(([key]) => key !== "colors") : [
     ["appearance", { type: "objectex2", header: [[{ type: "token", value: "eve.common.script.paperDoll.paperDollDefinitions.AppearanceRow" }, 0]], list: [], dict: [] }],

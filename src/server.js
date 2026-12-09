@@ -19034,7 +19034,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   const held = requireHeldBridgeSession(req, res);
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
   const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, hairID = null, hairColor = null,
-    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null,
+    hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null,
     shirtID = null, apparelIDs = null, robeHood = null, waistTuck = null, bootTuck = null,
     initialFrame = null, resculpt = false, faceSculpts = [], bodySliders = null, bodySculpts = [] } = req.body;
   if (typeof resculpt !== "boolean") {
@@ -19088,9 +19088,9 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (eyes !== null && ![eyes?.styleID, eyes?.colorID].every(id => Number.isSafeInteger(id) && id > 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_EYES", message: "Choose an available eye style and color." });
   }
-  const makeupEdits = Object.entries({ lipstick, blush, eyeliner }).filter(([, selection]) => selection !== null);
+  const makeupEdits = Object.entries({ lipstick, blush, eyeliner, eyeshadow }).filter(([, selection]) => selection !== null);
   for (const [kind, selection] of makeupEdits) {
-    if (![selection?.styleID, selection?.colorID].every(id => Number.isSafeInteger(id) && id >= 0) ||
+    if (![selection?.styleID, selection?.colorID, selection?.secondaryID ?? 0].every(id => Number.isSafeInteger(id) && id >= 0) ||
         ![selection?.weight, selection?.gloss].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
       return res.status(400).json({ ok: false, error: `INVALID_${kind.toUpperCase()}`, message: "Choose available makeup settings." });
     }

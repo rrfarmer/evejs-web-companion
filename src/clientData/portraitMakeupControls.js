@@ -20,11 +20,30 @@ const eyeliner = {
   female: { default: "Black", brown: "Brown", grey: "Grey", white: "White" },
   male: { default: "Default" },
 };
-const palettesByCategory = { lipstick, blush, eyeliner };
+const names = {
+  aqua: "Aqua", black: "Black", bloodred: "Blood red", blue: "Blue", brown: "Brown", coldgray: "Cold gray",
+  gold: "Gold", goldgreen: "Gold green", green: "Green", lightblue: "Light blue", lightgreen: "Light green",
+  mossgreen: "Moss green", navyblue: "Navy blue", olivegreen: "Olive green", orange: "Orange", pink: "Pink",
+  purple: "Purple", red: "Red", rosered: "Rose red", rustred: "Rust red", silver: "Silver", turkish: "Turkish",
+  warmgray: "Warm gray", white: "White", yellow: "Yellow",
+};
+const shadowPalettes = (keys, suffix) => Object.fromEntries(keys.map(key => [key + suffix, names[key]]));
+const eyeshadowOrder = [
+  "black", "bloodred", "brown", "rustred", "navyblue", "red", "mossgreen", "pink", "green", "blue", "olivegreen",
+  "silver", "warmgray", "coldgray", "rosered", "gold", "purple", "turkish", "lightgreen", "goldgreen", "orange",
+  "yellow", "aqua", "lightblue", "white",
+];
+const eyeshadow = {
+  female: shadowPalettes(eyeshadowOrder, "_a"),
+  male: { black: "Black", default: "Default", red: "Red", brown: "Brown" },
+};
+const eyeshadowSecondary = shadowPalettes(["black", "pink", ...eyeshadowOrder.slice(1).filter(key => key !== "pink")], "_bc");
+const palettesByCategory = { lipstick, blush, eyeliner, eyeshadow };
 const portraitMakeupKinds = Object.keys(palettesByCategory);
 
 function isPortraitMakeupResource(path) {
-  return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path);
+  return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path) ||
+    /^res:\/graphics\/character\/female\/paperdoll\/makeup\/eyeshadow\/(?:colors\/[a-z0-9_]+\.color|eyeshadow_(?:0[1-9]|10)\/metadata\.yaml)$/.test(path);
 }
 
 function portraitMakeupCatalog(kind, model, race, resources, locations, colorLocations, colorNames, fileFor) {
@@ -49,17 +68,27 @@ function portraitMakeupCatalog(kind, model, race, resources, locations, colorLoc
   const gender = model === "female" ? 0 : 1;
   const stock = Object.entries(resources ?? {}).flatMap(([id, row]) => {
     if (row.resGender !== gender || row.typeID != null || row.empireRestrictions?.includes(race)) return [];
-    const match = /^makeup\/(lipstick|blush|eyeliner)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
+    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
     const style = match?.[2];
     return match?.[1] === kind && exists(`${root}/${style}/types/${style}.type`) ? [{ id: Number(id), style }] : [];
   }).sort((a, b) => a.style.localeCompare(b.style));
-  const swatches = Object.entries(palettesByCategory[kind][model]).filter(([key]) =>
-    ids.has(key) && stock.some(({ style }) => exists(`${root}/${style}/${key}.color`)));
+  const femaleEyeShadow = kind === "eyeshadow" && model === "female";
+  const swatches = Object.entries(palettesByCategory[kind][model]).filter(([key]) => ids.has(key) && (femaleEyeShadow
+    ? exists(`${root}/colors/${key}.color`) : stock.some(({ style }) => exists(`${root}/${style}/${key}.color`))));
+  const secondary = femaleEyeShadow ? Object.entries(eyeshadowSecondary).flatMap(([key, name]) =>
+    ids.has(key) && exists(`${root}/colors/${key}.color`) ? [{ id: ids.get(key), name, key }] : []) : [];
+  const supportsSecondary = style => {
+    if (!secondary.length) return false;
+    const metadata = fileFor(`${root}/${style}/metadata.yaml`);
+    return !metadata || !fs.existsSync(metadata) ||
+      Number(/^numColorAreas:\s*(\d+)/m.exec(fs.readFileSync(metadata, "utf8"))?.[1] ?? 3) > 1;
+  };
   const styles = swatches.length ? stock.map(({ id, style }) => ({
     id, style, name: `Style ${Number(style.slice(-2))}`,
     palettes: swatches.map(([key, name]) => ({
       id: ids.get(key), name, asset: `/client-assets/portrait-head/${model}/makeup/${kind}/${style}/${key}.json`,
     })),
+    ...(supportsSecondary(style) ? { secondaryPalettes: secondary } : {}),
   })) : [];
   return { location, colorSlots, hasGloss, styles, blackAlias };
 }
@@ -74,24 +103,28 @@ function makeupSelection(appearance, { location, colorSlots, hasGloss, blackAlia
   const canonical = fields && fields[1] === colorSlots[0];
   const colorID = fields?.[2] ?? 0;
   return { styleID, colorID: blackAlias?.from === colorID ? blackAlias.to : colorID,
+    secondaryID: fields?.[3] ?? 0,
     weight: canonical ? unit(fields[4], 1) : styleID ? 1 : 0,
     gloss: hasGloss && styleID ? (canonical ? unit(fields[5], 0.5) : 0.5) : 0 };
 }
 
 function validMakeupSelection(selection, { location, colorSlots, hasGloss, styles }) {
-  return Number.isSafeInteger(location) && colorSlots.length > 0 && (hasGloss || selection.gloss === 0) && (selection.styleID === 0
+  const style = styles.find(style => style.id === selection.styleID);
+  const secondaryID = selection.secondaryID ?? 0;
+  return Number.isSafeInteger(location) && colorSlots.length > 0 && (hasGloss || selection.gloss === 0) &&
+    (secondaryID === 0 || style?.secondaryPalettes?.some(palette => palette.id === secondaryID)) && (selection.styleID === 0
     ? selection.colorID === 0 && selection.weight === 0 && selection.gloss === 0
-    : styles.find(style => style.id === selection.styleID)?.palettes.some(palette => palette.id === selection.colorID));
+    : style?.palettes.some(palette => palette.id === selection.colorID));
 }
 
-function appearanceWithMakeup(appearance, { location, colorSlots }, { styleID, colorID, weight, gloss }) {
+function appearanceWithMakeup(appearance, { location, colorSlots }, { styleID, colorID, weight, gloss, secondaryID = 0 }) {
   const modified = appearanceWithModifier(appearance, location, styleID, 0);
-  return modified && appearanceWithColorSelection(modified, colorSlots, colorID, weight, gloss);
+  return modified && appearanceWithColorSelection(modified, colorSlots, colorID, weight, gloss, secondaryID);
 }
 
 function makeupSaved(appearance, catalog, selection) {
   const saved = makeupSelection(appearance, catalog);
-  return saved.styleID === selection.styleID && saved.colorID === selection.colorID &&
+  return saved.styleID === selection.styleID && saved.colorID === selection.colorID && saved.secondaryID === (selection.secondaryID ?? 0) &&
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
