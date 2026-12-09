@@ -38,7 +38,10 @@
   let beardID = $state(0);
   let eyeStyleID = $state(0);
   let eyeColorID = $state(0);
-  let frecklesID = $state(0);
+  const skinDetailLabels = { freckles: "Freckles", scarring: "Scarring" };
+  const skinDetailKinds = ["freckles", "scarring"] as const;
+  type SkinDetailKind = typeof skinDetailKinds[number];
+  const skinDetailDraft = $state({ freckles: 0, scarring: 0 });
   const makeupKinds = ["eyeshadow", "blush", "eyeliner", "lipstick"] as const;
   type MakeupKind = typeof makeupKinds[number];
   const noMakeup = () => ({ styleID: 0, colorID: 0, secondaryID: 0, weight: 0, gloss: 0 });
@@ -238,13 +241,17 @@
       title: labels[pilotHead ?? "female"], label: pilotHead === "male" && kind === "eyeliner" ? "Lash"
         : pilotHead === "male" && kind === "eyeshadow" ? "Eye detail" : labels.label };
   }));
-  const freckleStyles = $derived(options?.freckles?.styles ?? []);
-  const freckleIndex = $derived(freckleStyles.findIndex(style => style.id === frecklesID));
-  const frecklesLayer = $derived<PortraitMakeup | null>(frecklesID === 0 ? null : freckleIndex >= 0
-    ? { asset: freckleStyles[freckleIndex].asset, weight: 1, gloss: null } : options?.frecklesLayer ?? null);
-  const frecklesChanged = $derived(Boolean(options?.freckles && frecklesID !== options.freckles.styleID));
+  const skinDetails = $derived(skinDetailKinds.map(kind => {
+    const saved = options?.[kind];
+    const styles = saved?.styles ?? [];
+    const id = skinDetailDraft[kind];
+    const index = styles.findIndex(style => style.id === id);
+    const layer: PortraitMakeup | null = id === 0 ? null : index >= 0
+      ? { asset: styles[index].asset, weight: 1, gloss: null } : options?.[`${kind}Layer`] ?? null;
+    return { kind, styles, id, index, layer, changed: Boolean(saved && id !== saved.styleID) };
+  }));
   const makeup = $derived([
-    ...(facialHair ?? []), ...(frecklesLayer ? [frecklesLayer] : []),
+    ...(facialHair ?? []), ...skinDetails.flatMap(({ layer }) => layer ? [layer] : []),
     ...makeupControls.flatMap(({ layer }) => layer ? [layer] : []),
   ]);
   function chooseMakeupStyle(kind: MakeupKind, styleID: number): void {
@@ -262,7 +269,8 @@
     outfitCatalog = { key: outfitCatalogKey, names };
   }
   const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || hairChanged ||
-    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged || frecklesChanged || makeupControls.some(control => control.changed) ||
+    hairColorChanged || hairDarknessChanged || beardChanged || eyesChanged ||
+    skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
@@ -304,7 +312,7 @@
       beardID = data.beardID;
       eyeStyleID = data.eyes?.styleID ?? 0;
       eyeColorID = data.eyes?.colorID ?? 0;
-      frecklesID = data.freckles?.styleID ?? 0;
+      for (const kind of skinDetailKinds) skinDetailDraft[kind] = data[kind]?.styleID ?? 0;
       for (const kind of makeupKinds) {
         const { styleID, colorID, secondaryID, weight, gloss } = data[kind] ?? noMakeup();
         makeupDraft[kind] = { styleID, colorID, secondaryID: secondaryID ?? 0, weight, gloss };
@@ -334,6 +342,10 @@
     const framing = initialFrame ? { ...initialFrame, fieldOfView } :
       options.framing && zoomChanged ? { ...options.framing, fieldOfView } : options.framing;
     const eyes = eyesChanged ? { styleID: eyeStyleID, colorID: eyeColorID } : null;
+    const skinDetailEdits: Partial<Record<`${SkinDetailKind}ID`, number>> = {};
+    for (const { kind, id, changed } of skinDetails) {
+      if (changed) skinDetailEdits[`${kind}ID`] = id;
+    }
     const makeupEdits: Partial<Record<MakeupKind, PortraitMakeupSelection>> = {};
     for (const { kind, changed } of makeupControls) {
       if (changed) makeupEdits[kind] = { ...makeupDraft[kind] };
@@ -345,7 +357,7 @@
         skinToneID: skinChanged ? skinToneID : null, hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
-        frecklesID: frecklesChanged ? frecklesID : null, ...makeupEdits, apparelIDs,
+        ...skinDetailEdits, ...makeupEdits, apparelIDs,
         robeHood: adjustableHood && (hoodChanged || apparelIDs.outer) ? robeHood : null,
         waistTuck: adjustableWaist && (waistChanged || apparelIDs.bottomouter) ? waistTuck : null,
         bootTuck: adjustableBoot && (bootChanged || apparelIDs.feet) ? bootTuck : null,
@@ -366,8 +378,11 @@
       }
       options = { ...options, state: 0, backgroundID, framing, skinToneID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
-        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
-        freckles: options.freckles ? { ...options.freckles, styleID: frecklesID } : null, frecklesLayer };
+        eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null };
+      for (const { kind, layer } of skinDetails) {
+        const edit = skinDetailEdits[`${kind}ID`], saved = options[kind];
+        if (edit !== undefined && saved) options = { ...options, [kind]: { ...saved, styleID: edit }, [`${kind}Layer`]: layer };
+      }
       for (const { kind, layer } of makeupControls) {
         const edit = makeupEdits[kind], saved = options[kind];
         if (edit && saved) options = { ...options, [kind]: { ...saved, ...edit }, [`${kind}Layer`]: layer };
@@ -565,16 +580,18 @@
             </label>
           {/if}
         {/if}
-        {#if freckleStyles.length}
-          <label class="appearance-choice">Freckles
-            <input type="range" min="0" max={freckleStyles.length} step="1" value={freckleIndex + 1}
-              aria-valuetext={freckleIndex >= 0 ? `Style ${freckleIndex + 1}` : frecklesID ? "Saved style" : "None"}
-              disabled={busy} oninput={event => {
-                frecklesID = freckleStyles[event.currentTarget.valueAsNumber - 1]?.id ?? 0;
-                saveStatus = "";
-              }} />
-          </label>
-        {/if}
+        {#each skinDetails as { kind, styles, id, index } (kind)}
+          {#if styles.length}
+            <label class="appearance-choice">{skinDetailLabels[kind]}
+              <input type="range" min="0" max={styles.length} step="1" value={index + 1}
+                aria-valuetext={index >= 0 ? `Style ${index + 1}` : id ? "Saved style" : "None"}
+                disabled={busy} oninput={event => {
+                  skinDetailDraft[kind] = styles[event.currentTarget.valueAsNumber - 1]?.id ?? 0;
+                  saveStatus = "";
+                }} />
+            </label>
+          {/if}
+        {/each}
         {#each makeupControls as { kind, saved, style, palette, secondary, title, label, canEdit, hasGloss } (kind)}
           {#if pilotHead && saved?.styles.length}
             <label class="appearance-choice">{title}

@@ -2313,8 +2313,10 @@ export interface DockedPortraitOptions {
   readonly eyelinerLayer: api.PortraitMakeup | null;
   readonly eyeshadow: api.PortraitMakeupOptions | null;
   readonly eyeshadowLayer: api.PortraitMakeup | null;
-  readonly freckles: api.PortraitFreckles | null;
+  readonly freckles: api.PortraitSkinDetail | null;
   readonly frecklesLayer: api.PortraitMakeup | null;
+  readonly scarring: api.PortraitSkinDetail | null;
+  readonly scarringLayer: api.PortraitMakeup | null;
   readonly clothing: api.DockedApparel | null;
 }
 
@@ -2336,6 +2338,7 @@ interface DockedPortraitDraft {
   readonly eyeliner?: api.PortraitMakeupSelection | null;
   readonly eyeshadow?: api.PortraitMakeupSelection | null;
   readonly frecklesID?: number | null;
+  readonly scarringID?: number | null;
   readonly apparelIDs?: Partial<Record<api.DockedApparelSlot, number>>;
   readonly robeHood?: number | null;
   readonly initialFrame?: api.PortraitFrame;
@@ -11119,6 +11122,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       eyeshadowLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/eyeshadow/")) ?? null,
       freckles: hair?.freckles ?? null,
       frecklesLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/freckles/")) ?? null,
+      scarring: hair?.scarring ?? null,
+      scarringLayer: savedAppearance?.makeup.find(layer => layer.asset.includes("/makeup/scarring/")) ?? null,
       clothing,
       framing: position && target && fieldOfView !== null && fieldOfView >= 0.2 && fieldOfView <= 1.5 ?
         { position, target, fieldOfView } : null,

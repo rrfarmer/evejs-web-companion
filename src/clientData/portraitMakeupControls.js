@@ -40,10 +40,11 @@ const eyeshadow = {
 const eyeshadowSecondary = shadowPalettes(["black", "pink", ...eyeshadowOrder.slice(1).filter(key => key !== "pink")], "_bc");
 const palettesByCategory = { lipstick, blush, eyeliner, eyeshadow };
 const portraitMakeupKinds = Object.keys(palettesByCategory);
+const portraitSkinDetailKinds = ["freckles", "scarring"];
 
 function isPortraitMakeupResource(path) {
   return /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(lipstick|blush|eyeliner|eyeshadow)\/(\2_(?:0[1-9]|10))\/(?:types\/\3\.type|[a-z0-9_]+\.color)$/.test(path) ||
-    /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/freckles\/(freckles_0[1-3])\/types\/\2\.type$/.test(path) ||
+    /^res:\/graphics\/character\/(female|male)\/paperdoll\/makeup\/(freckles|scarring)\/(\2_0[1-3])\/types\/\3\.type$/.test(path) ||
     /^res:\/graphics\/character\/female\/paperdoll\/makeup\/eyeshadow\/(?:colors\/[a-z0-9_]+\.color|eyeshadow_(?:0[1-9]|10)\/metadata\.yaml)$/.test(path);
 }
 
@@ -53,7 +54,7 @@ function portraitMakeupStyles(kind, model, race, resources, fileFor) {
   const root = `res:/graphics/character/${model}/paperdoll/makeup/${kind}`;
   return Object.entries(resources ?? {}).flatMap(([id, row]) => {
     if (row.resGender !== gender || row.typeID != null || row.empireRestrictions?.includes(race)) return [];
-    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow|freckles)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
+    const match = /^makeup\/(lipstick|blush|eyeliner|eyeshadow|freckles|scarring)\/(\1_(?:0[1-9]|10))\/types\/\2\.type$/.exec(row.resPath?.toLowerCase());
     if (match?.[1] !== kind) return [];
     const style = match[2];
     const file = fileFor(`${root}/${style}/types/${style}.type`);
@@ -61,10 +62,10 @@ function portraitMakeupStyles(kind, model, race, resources, fileFor) {
   }).sort((a, b) => a.style.localeCompare(b.style));
 }
 
-function portraitFrecklesCatalog(model, race, resources, locations, fileFor) {
-  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === "makeup/freckles")?.[0]);
-  const styles = Number.isSafeInteger(location) ? portraitMakeupStyles("freckles", model, race, resources, fileFor)
-    .map(({ id, style }) => ({ id, asset: `/client-assets/portrait-head/${model}/makeup/freckles/${style}/default.json` })) : [];
+function portraitSkinDetailCatalog(kind, model, race, resources, locations, fileFor) {
+  const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === `makeup/${kind}`)?.[0]);
+  const styles = Number.isSafeInteger(location) ? portraitMakeupStyles(kind, model, race, resources, fileFor)
+    .map(({ id, style }) => ({ id, asset: `/client-assets/portrait-head/${model}/makeup/${kind}/${style}/default.json` })) : [];
   return { location, styles };
 }
 
@@ -144,5 +145,6 @@ function makeupSaved(appearance, catalog, selection) {
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
-module.exports = { portraitMakeupKinds, isPortraitMakeupResource, portraitMakeupCatalog, portraitFrecklesCatalog, makeupSelection, validMakeupSelection,
+module.exports = { portraitMakeupKinds, portraitSkinDetailKinds, isPortraitMakeupResource, portraitMakeupCatalog,
+  portraitSkinDetailCatalog, makeupSelection, validMakeupSelection,
   appearanceWithMakeup, makeupSaved };
