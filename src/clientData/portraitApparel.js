@@ -6,7 +6,8 @@ const { explorationAuroraVariant, explorationAuroraTypeVariant, paperDollMetadat
 const { readModifiers, modifierValues } = require("./portraitHair");
 
 const apparelFamilies = {
-  female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01", "explorationsuit_f01"],
+  female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
+    "explorationsuit_f01", "jacketfbr01"],
     topouter: [],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01"],
     bottommiddle: ["tightsf01"],
@@ -16,7 +17,8 @@ const apparelFamilies = {
       "bootsmilf03", "bootsprtf01", "bootsslf_01", "shoesengf01", "spaceboots01f"],
     "accessories/glasses": ["glasses_pilot_01", "glasses_slick_01", "goggles_01", "glasses_citadel_f01", "glasses_exo_f01", "monocle_01", "monocle_f_t02", "eyeimp01"],
     "accessories/masks": ["mask_f", "mask_cyberpunk_f01"] },
-  male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01", "explorationsuit_m01"],
+  male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01",
+    "explorationsuit_m01", "jacketmfbr01"],
     topouter: ["shirtam01"],
     topmiddle: ["shirtcm01", "shirtgm01", "shirtmm01", "tanktopm01"],
     bottommiddle: [],
@@ -152,7 +154,7 @@ function portraitApparelTucks(resource, model, fileFor) {
   }
 }
 
-function portraitApparelChoices(resources, model, race, slot, fileFor, ownedTypeIDs) {
+function portraitApparelChoices(resources, model, race, slot, fileFor, ownedTypeIDs, nameForType) {
   const gender = model === "female" ? 0 : 1;
   const families = apparelFamilies[model][slot];
   const glasses = slot === "accessories/glasses";
@@ -171,6 +173,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
     const hoodie = /^hoodie_[fm]01$/.test(family);
     const labCoat = /^labcoat[fm]01$/.test(family);
     const explorationSuit = /^explorationsuit_[fm]01$/.test(family);
+    const factionJacket = /^jacketm?fbr01$/.test(family);
     const spacesuit = family === "spacesuit_top_01" ? "Spacesuit top" : family === "spacesuit_01" ? "Spacesuit trousers" : null;
     const variantShade = explorationSuit ? variant.slice(family.length + 1)
       : spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
@@ -191,6 +194,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : hoodie ? (variant.endsWith("_hq") ? "Capsuleer Elite XIX Hoodie (Hood Up)" : "Capsuleer Day XIX Hoodie (Hood Down)")
       : labCoat ? `Lab coat (${labCoatStyles[variantShade] ?? name})`
       : explorationSuit ? `Exploration suit (${explorationSuitStyles[variantShade] ?? name})`
+      : factionJacket ? nameForType?.(row.typeID) || `${model === "female" ? "Gunner" : "Marshal"} jacket (${name})`
       : family === "robeam01" ? `Amarr robe ${name}`
       : /^tanktop[fm]01$/.test(family) ? `Tank top ${name.replace(/^Generic /, "")}`
       : faction ? `${faction} ${name}` : name;

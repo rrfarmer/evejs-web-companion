@@ -1332,6 +1332,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
   const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
   const explorationSuit = slot === "outer" && /^explorationsuit_[fm]01$/.test(style);
+  const factionJacket = slot === "outer" && /^jacketm?fbr01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
@@ -1437,11 +1438,12 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const diffuse = texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
+  const bakedDiffuse = factionJacket && !palette ? texture([/\/comp_body_d\.png$/i]) : null;
+  const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
       ...(hoodie || explorationSuit ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
-  const zones = texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
+  const zones = bakedDiffuse ? null : texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
     : [/\/colorize_body_z_512\.png$/i, /\/colorize_body_z_256\.dds$/i, /\/colorize_body_z\.png$/i]);
   const normal = texture([/_n_512\.png$/i, /_n\.png$/i]);
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
@@ -1504,8 +1506,9 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: explorationSuit ? 27 : hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22 : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
-    model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors, occludes, skinMeshes,
+    outfitBuild: factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
+      : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
+    model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,

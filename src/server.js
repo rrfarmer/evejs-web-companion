@@ -18886,7 +18886,8 @@ async function dockedApparelChoices(call, characterID, readOwnedTypeIDs, selecte
   const groups = Object.fromEntries(apparelSlots.map(slot => {
     const location = Number(Object.entries(locations ?? {}).find(([, row]) => row.modifierKey === slot)?.[0]);
     const choices = model && Number.isSafeInteger(location)
-      ? portraitApparelChoices(resources, model, race, slot, clientTextures.fileFor, ownedTypeIDs) : [];
+      ? portraitApparelChoices(resources, model, race, slot, clientTextures.fileFor, ownedTypeIDs,
+        typeID => staticData.getType(typeID)?.name) : [];
     return [slot, { location, choices }];
   }));
   return { model, locations, resources, groups };
