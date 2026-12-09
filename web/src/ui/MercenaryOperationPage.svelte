@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { DungeonData } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatInterval, formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -15,11 +16,12 @@
   import MercenaryOperationTravel from "./MercenaryOperationTravel.svelte";
   import { showInfo } from "./showInfo.ts";
 
-  let { store, flow, operation, name, onBack, onShowSystem, onShowMapBrowser, completed = false }: {
+  let { store, flow, operation, name, onBack, onShowSystem, onShowMapBrowser, completed = false, related }: {
     store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; name: string; onBack: () => void;
     onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void;
     completed?: boolean;
+    related?: Snippet;
   } = $props();
   const words = $derived(store.words);
   const names = $derived(store.names);
@@ -172,6 +174,7 @@
   {#if message(intel?.archetypeTitleID) && message(intel?.archetypeDescriptionID)}
     <section><h3>{message(intel?.archetypeTitleID)}</h3><p>{message(intel?.archetypeDescriptionID)}</p></section>
   {/if}
+  {@render related?.()}
 </article>
 
 <style>

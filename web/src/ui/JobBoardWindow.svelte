@@ -50,6 +50,7 @@
   import DungeonCard from "./DungeonCard.svelte";
   import DungeonPage from "./DungeonPage.svelte";
   import { DUNGEON_OPPORTUNITIES, dungeonJobProfile, dungeonJobTags, dungeonOpportunityKey, isDungeonInBrowse, type RelatedDungeonJobs } from "./dungeonOpportunities.ts";
+  import { MERCENARY_FEATURE, mercenaryOperationProfile, mercenaryOpportunityKey, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
@@ -266,7 +267,6 @@
   let operationDungeonTags = $state.raw<ReadonlyMap<number, readonly string[]>>(new Map());
   const operationDungeonsAsked = new Set<number>();
   $effect(() => {
-    if (tab !== "browse") return;
     const ids = [...new Set((operations ?? []).map((o) => o.dungeonID))].filter((id) => id > 0 && !operationDungeonsAsked.has(id));
     if (!ids.length) return;
     for (const id of ids) operationDungeonsAsked.add(id);
@@ -276,7 +276,11 @@
       operationDungeonTags = next;
     }).catch(() => {});
   });
-  const operationTags = (o: MercenaryDenActivity) => ["feature_mercenary_tactical_ops", ...(operationDungeonTags.get(o.dungeonID) ?? [])];
+  const operationTags = (o: MercenaryDenActivity) => [MERCENARY_FEATURE, ...(operationDungeonTags.get(o.dungeonID) ?? [])];
+  const relatedOperations = $derived((operations ?? []).map(operation => ({
+    operation, name: operationName(operation), tags: operationTags(operation),
+  })));
+  setContext<() => RelatedMercenaryOperations>(RELATED_MERCENARY_OPERATIONS, () => ({ entries: relatedOperations, open: showOperation }));
   const tagTitle = (id: string) => { const title = tagInfo[id]?.title; return (title ? word("#" + title) : "") || id; };
   const shownOperations = $derived(tab === "browse" ? (operations ?? []).filter((o) => keep(operationTags(o), operationInfo(o))) : []);
   const completed = $derived(completedPage?.operation.id === operationID && completedPage?.characterID === $station.online?.characterID
@@ -419,6 +423,8 @@
       openSeparateArc(flow, arcID);
       return;
     }
+    if (openMission !== null) flow.closeMissionDetails();
+    operationID = null;
     openArc = arcID;
     open = null;
     openMission = null;
@@ -431,6 +437,10 @@
       openSeparateMission(flow, agentID);
       return;
     }
+    operationID = null;
+    openArc = null;
+    openGoal = null;
+    openDaily = null;
     openMission = agentID;
     open = null;
     openDungeon = null;
@@ -447,6 +457,7 @@
 
   function openDailyGoalPage(goalID: string): void {
     if (openMission !== null) flow.closeMissionDetails();
+    operationID = null;
     openDaily = goalID;
     openMission = null;
     openArc = null;
@@ -461,6 +472,7 @@
       return;
     }
     if (openMission !== null) flow.closeMissionDetails();
+    operationID = null;
     openGoal = goalID;
     openMission = null;
     openDaily = null;
@@ -605,6 +617,7 @@
   const managerOf = (corporationID: number) => canManageFreelanceJob(corporationID, $station.online?.corporationID, $station.online?.corpRole);
   let openCorp = $state<number | null>(null), duplicating = $state<FreelanceProject | null>(null), notice = $state("");
   function showOperation(id: string) {
+    if (openMission !== null) flow.closeMissionDetails();
     operationID = id;
     tab = "browse";
     open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null;
@@ -734,7 +747,17 @@
   <div class="jb-body">
     {#if operationOpen}
       <MercenaryOperationPage {store} {flow} {onShowSystem} {onShowMapBrowser} operation={operationOpen} name={completed?.name ?? operationName(operationOpen)}
-        completed={completed !== null} onBack={() => { operationID = null; }} />
+        completed={completed !== null} onBack={() => { operationID = null; }}>
+        {#snippet related()}
+          {#key operationOpen.id}
+            <RelatedOpportunities {store} {flow} sourceKey={mercenaryOpportunityKey(operationOpen.id)} sourceAgentID={null}
+              sourceSystemID={operationOpen.solarSystemID} profile={mercenaryOperationProfile(operationTags(operationOpen), relatedTagType)} tagType={relatedTagType}
+              arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation} freelance={relatedFreelance}
+              onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
+              {onShowSystem} {onShowMapBrowser} />
+          {/key}
+        {/snippet}
+      </MercenaryOperationPage>
     {:else if operationID !== null}
       <button type="button" onclick={() => { operationID = null; }}>{word("UI/Commands/Back") || "Back"}</button>
       <p class="jb-hint" role="status">{operations === undefined ? "Loading operation…" : "This operation is unavailable."}</p>

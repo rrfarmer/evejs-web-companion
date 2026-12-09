@@ -17,6 +17,8 @@
   import { openDailyGoalJob } from "./jobBoardRequests.ts";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
   import type { RelatedFreelanceJobs } from "./freelanceOpportunities.ts";
+  import MercenaryOperationCard from "./MercenaryOperationCard.svelte";
+  import { mercenaryOpportunityKey, RELATED_MERCENARY_OPERATIONS, type RelatedMercenaryOperations } from "./mercenaryOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
 
   let { store, flow, sourceKey, sourceAgentID, sourceSystemID, profile, tagType, arcs, featureTag, daily, corporation, freelance,
@@ -33,6 +35,8 @@
   } = $props();
   const readDungeonJobs = getContext<(() => RelatedDungeonJobs) | undefined>(DUNGEON_OPPORTUNITIES);
   const dungeons = $derived(readDungeonJobs?.());
+  const readOperations = getContext<(() => RelatedMercenaryOperations) | undefined>(RELATED_MERCENARY_OPERATIONS);
+  const operations = $derived(readOperations?.());
 
   // svelte-ignore state_referenced_locally
   const { agents, names, words, health, station } = store;
@@ -113,6 +117,9 @@
     ...(freelance?.entries ?? []).map(({ job, tags, systemID }) => ({
       kind: "freelance" as const, key: `freelance_projects:${job.project.projectID}`, agentID: null, systemID, job, tags,
     })),
+    ...(operations?.entries ?? []).map(({ operation, name, tags }) => ({
+      kind: "operation" as const, key: mercenaryOpportunityKey(operation.id), agentID: null, systemID: operation.solarSystemID, operation, name, tags,
+    })),
     ...(dungeons?.jobs ?? []).map(job => ({
       kind: "dungeon" as const, key: dungeonOpportunityKey(job), agentID: null, systemID: job.solarSystemID, job, tags: dungeonJobTags(job),
     })),
@@ -175,6 +182,9 @@
           {:else if row.kind === "freelance" && freelance}
             {@const open = freelance.open}
             <FreelanceJobCard {store} job={row.job} onOpen={separate => open(row.job, separate)} />
+          {:else if row.kind === "operation" && operations}
+            {@const open = operations.open}
+            <MercenaryOperationCard {store} {flow} operation={row.operation} name={row.name} onOpen={() => open(row.operation.id)} />
           {:else if row.kind === "dungeon" && dungeons}
             {@const open = dungeons.open}
             <DungeonCard {store} {flow} job={row.job} onOpen={separate => open(row.job, separate)} />
