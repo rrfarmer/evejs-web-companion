@@ -7,6 +7,8 @@ export const explorationAuroraTypeVariant = "explorationsuit_m01_ aurora";
 export const paperDollYaml = { customTags: [
   { tag: "tag:yaml.org,2002:python/tuple", collection: "seq" },
   { tag: "tag:yaml.org,2002:python/object:paperDoll.AvatarPartMetaData", collection: "map" },
+  { tag: "tag:yaml.org,2002:python/object:paperDoll.ProjectedDecal", collection: "map" },
+  { tag: "tag:yaml.org,2002:python/object:eve.client.script.paperDoll.projectedDecals.ProjectedDecal", collection: "map" },
   { tag: "tag:yaml.org,2002:python/unicode", resolve: value => value },
 ] };
 

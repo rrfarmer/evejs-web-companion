@@ -186,6 +186,8 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (morph) return { file: await ensure(rel.slice(1), ["--portrait-head", morph[1], "--portrait-morph", morph[2]]) };
   const eyes = /^\/portrait-head\/(female|male)\/eyes\/(eyes_[a-z0-9_]+\/[a-z0-9_]+)\.json$/.exec(rel);
   if (eyes) return { file: await ensure(rel.slice(1), ["--portrait-head", eyes[1], "--portrait-eyes", eyes[2]]) };
+  const headTattoo = /^\/portrait-head\/(female|male)\/tattoo\/head\/((?:tattooface|tattooelab)[a-z0-9_]+)\.json$/.exec(rel);
+  if (headTattoo) return { file: await ensure(rel.slice(1), ["--portrait-head", headTattoo[1], "--portrait-head-tattoo", headTattoo[2]]) };
   const makeup = /^\/portrait-head\/(female|male)\/makeup\/((blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\3_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?)\.json$/.exec(rel);
   if (makeup) return { file: await ensure(rel.slice(1), ["--portrait-head", makeup[1], "--portrait-makeup", makeup[2]]) };
   const implant = /^\/portrait-head\/(female|male)\/makeup\/(implants\/(?:drskull|plugs_0[12])\/default)\.json$/.exec(rel);

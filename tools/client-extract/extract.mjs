@@ -55,6 +55,7 @@ import { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant, loadSof, buildHull, allMat
 import { hangarLayout } from "./lib/hangarLayout.mjs";
 import { readCelestial } from "./lib/celestial.mjs";
 import { readTurret, ammoColors, TURRET_BUILD } from "./lib/turret.mjs";
+import { headTattooName, readPortraitHeadTattoo } from "./lib/portraitTattoo.mjs";
 import { spawnSync } from "node:child_process";
 import { readMissileModel, groupGraphics, graphicIdsOfType, sdeGraphic } from "./lib/missile.mjs";
 import { readBlack } from "./lib/black.mjs";
@@ -1239,6 +1240,16 @@ function extractPortraitAugmentation(rf, gender, category, key, outRoot) {
   }));
 }
 
+function extractPortraitHeadTattoo(rf, gender, style, outRoot) {
+  const { texture, mask, projection, palettes } = readPortraitHeadTattoo(rf, gender, style);
+  const target = path.join(outRoot, "portrait-head", gender, "tattoo", "head", style + ".json");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  writeExtracted(target, JSON.stringify({
+    texture: copyRes(rf, texture, outRoot), mask: mask ? copyRes(rf, mask, outRoot) : null,
+    projection, palettes,
+  }));
+}
+
 function extractPortraitComplexion(rf, gender, group, outRoot) {
   const root = `res:/graphics/character/${gender}/paperdoll/skintype/${group}`;
   const maps = region => {
@@ -1665,6 +1676,10 @@ function parseArgs(argv) {
       out.portraitComplexion = argv[++i];
       if (!/^(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)$/.test(out.portraitComplexion ?? "")) throw new Error("Unknown complexion family");
     }
+    else if (a === "--portrait-head-tattoo") {
+      out.portraitHeadTattoo = argv[++i];
+      if (!headTattooName.test(out.portraitHeadTattoo ?? "")) throw new Error("Unknown head tattoo");
+    }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
       if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
@@ -2002,6 +2017,7 @@ async function main() {
       `res:/graphics/character/${args.portraitHead}/paperdoll/head/head_generic/head_generic.gr2`, args.portraitMorph,
       path.join(outRoot, "portrait-head", args.portraitHead, "morphs", args.portraitMorph + ".json"));
     else if (args.portraitEyes) extractPortraitMakeup(rf, args.portraitHead, "eyes", args.portraitEyes, outRoot);
+    else if (args.portraitHeadTattoo) extractPortraitHeadTattoo(rf, args.portraitHead, args.portraitHeadTattoo, outRoot);
     else if (args.portraitComplexion) extractPortraitComplexion(rf, args.portraitHead, args.portraitComplexion, outRoot);
     else if (args.portraitMakeup) {
       const [category, ...style] = args.portraitMakeup.split("/");
