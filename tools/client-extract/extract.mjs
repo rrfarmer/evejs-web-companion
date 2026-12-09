@@ -8,7 +8,7 @@
 //        [--turret <res path of a turret module's graphic> ...] [--gfx-turrets] [--ammo-colors] [--sof-materials] [--missile <missile typeID> ...]
 //        [--ship-info] (the Ship Info scene, faction backgrounds and light rig, needs --sde)
 //        [--portrait-head <female|male>] (the skinned character-creation base head)
-//        [--portrait-pose [--portrait-pose-node <name>]] (full-body preview clips and breathing layer)
+//        [--portrait-pose [--portrait-pose-node <name>]] (full-body preview clips and additive layers)
 //        [--portrait-morph <name>] (one sparse morph from that head)
 //        [--portrait-eyes <style/palette>] (a saved iris layer for that head)
 //        [--portrait-makeup <category/style/palette[~secondary]>] (a saved face layer for that head)
@@ -1003,9 +1003,9 @@ async function portraitPoseClip(rf, directory, gender, animationSet, node) {
   return { source, duration: clip.duration, speed: animation.Speed, tracks: clip.tracks };
 }
 
-async function portraitBreathing(graph, readClip) {
+async function portraitAdditiveLayer(graph, readClip, layerName) {
   const layer = graph.containerToken.ChildTokens.find(({ Variant }) =>
-    Variant?.nodeToken?.Name === "BreathingAdditive")?.Variant;
+    Variant?.nodeToken?.Name === layerName)?.Variant;
   const input = name => layer?.nodeToken?.InputEdges?.find(edge => edge.EdgeName === name);
   const amountEdge = input("Amount");
   const forward = amountEdge?.OtherNode?.nodeToken;
@@ -1014,7 +1014,7 @@ async function portraitBreathing(graph, readClip) {
   const amount = controlEdge?.OtherNode?.parametersToken?.Parameters?.columns?.DefaultValue?.data[controlEdge.OtherNodeEdge];
   const mask = input("Mask")?.OtherNode?.mask_sourceToken?.Mask;
   const { nodes, sequence } = portraitMachine(input("Delta")?.OtherNode);
-  if (amount === undefined || !mask || !nodes.has(sequence.start)) throw new Error("Unresolved preview breathing layer");
+  if (amount === undefined || !mask || !nodes.has(sequence.start)) throw new Error(`Unresolved preview additive layer: ${layerName}`);
   const base = await readClip(input("Base")?.OtherNode);
   const weights = new Map(mask.Weights.map(({ Name, Weight }) => [Name, Weight]));
   const reference = {};
@@ -1032,7 +1032,7 @@ async function portraitBreathing(graph, readClip) {
         if (!curve || !neutral) continue;
         const value = neutral.values.slice(0, neutral.width);
         if (neutral.values.some((item, i) => Math.abs(item - value[i % neutral.width]) > 1e-6)) {
-          throw new Error(`${base.source}: moving breathing reference ${bone} ${channel}`);
+          throw new Error(`${base.source}: moving additive reference ${bone} ${channel}`);
         }
         if (curve.values.every((item, i) => Math.abs(item - value[i % curve.width]) <= 1e-6)) continue;
         parts[channel] = curve;
@@ -1055,11 +1055,13 @@ async function extractPortraitPose(rf, gender, outRoot, requestedNode) {
   const { root } = await readGranny(rf.read(state), state);
   const graph = portraitStartNode(root.StateMachine);
   const readClip = node => portraitPoseClip(rf, directory, gender, root.AnimationSets[0], node);
-  if (requestedNode === "breathing") {
-    const breathing = await portraitBreathing(graph, readClip);
-    const file = path.join(outRoot, "portrait-head", gender + ".pose", "breathing.json");
+  const additiveLayer = requestedNode === "breathing" ? "BreathingAdditive" :
+    requestedNode === "expression" ? "FaceAdditive" : null;
+  if (additiveLayer) {
+    const layer = await portraitAdditiveLayer(graph, readClip, additiveLayer);
+    const file = path.join(outRoot, "portrait-head", gender + ".pose", requestedNode + ".json");
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeExtracted(file, JSON.stringify(breathing));
+    writeExtracted(file, JSON.stringify(layer));
     return;
   }
   const base = graph?.containerToken?.ChildTokens?.find(({ Variant }) =>

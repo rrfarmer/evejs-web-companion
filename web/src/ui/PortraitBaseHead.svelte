@@ -15,7 +15,7 @@
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
   import { compressedSupport, loadDds } from "../three/ddsTexture";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
-  import { bindPortraitIdle, type PortraitBreathing, type PortraitIdle } from "../three/portraitIdle.ts";
+  import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
   let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false,
@@ -327,12 +327,14 @@
       const clip = await response.json() as PortraitIdle;
       return clip.duration > 0 && clip.speed > 0 && clip.tracks ? clip : null;
     });
-    void fetch(`/client-assets/portrait-head/${gender}.pose/breathing.json`, { signal: request.signal })
-      .then(async response => response.ok ? await response.json() as PortraitBreathing : null)
-      .then(layer => {
-        if (!request.signal.aborted && layer?.reference && layer.clips?.[layer.start]?.duration > 0) pose.setBreathing(layer);
-      })
-      .catch(() => null);
+    for (const name of ["expression", "breathing"] as const) {
+      void fetch(`/client-assets/portrait-head/${gender}.pose/${name}.json`, { signal: request.signal })
+        .then(async response => response.ok ? await response.json() as PortraitAdditiveLayer : null)
+        .then(layer => {
+          if (!request.signal.aborted && layer?.reference && layer.clips?.[layer.start]?.duration > 0) pose.setLayer(name, layer);
+        })
+        .catch(() => null);
+    }
     let frame = 0;
     let elapsed = 0;
     let last = 0;

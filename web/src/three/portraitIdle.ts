@@ -21,7 +21,7 @@ interface PortraitIdleTransition {
   blend: number;
 }
 
-export interface PortraitBreathing {
+export interface PortraitAdditiveLayer {
   amount: number;
   reference: Record<string, { weight: number; track: PortraitBoneTrack }>;
   start: string;
@@ -40,6 +40,7 @@ function playIdleSequence(idle: PortraitIdle, load: (name: string) => Promise<Po
       next = undefined;
     }
     const duration = active.clip.duration / active.clip.speed;
+    if (next?.clip && next.start === undefined && elapsed - active.start >= duration - next.route.lookAhead) next.start = elapsed;
     if (next?.start === undefined && elapsed >= active.start + duration) {
       active.start += Math.floor((elapsed - active.start) / duration) * duration;
       next = undefined;
@@ -91,7 +92,7 @@ function trackSampler() {
   };
 }
 
-function bindBreathing(layer: PortraitBreathing, bones: ReadonlyMap<string, { bone: Bone }[]>) {
+function bindAdditiveLayer(layer: PortraitAdditiveLayer, bones: ReadonlyMap<string, { bone: Bone }[]>) {
   const sample = trackSampler();
   const incoming = trackSampler();
   const play = playIdleSequence(layer.clips[layer.start]!, async name => layer.clips[name] ?? null);
@@ -157,7 +158,8 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
   const play = playIdleSequence(idle, load);
   const sampleFrom = trackSampler();
   const sampleTo = trackSampler();
-  let breathe: ((elapsed: number) => void) | undefined;
+  type LayerName = "expression" | "breathing";
+  const layers: Partial<Record<LayerName, (elapsed: number) => void>> = {};
   const paint = (elapsed: number) => {
     const { clip, time, target } = play(elapsed);
     for (const [name, copies] of rest) {
@@ -177,7 +179,8 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
         }
       }
     }
-    breathe?.(elapsed);
+    layers.expression?.(elapsed);
+    layers.breathing?.(elapsed);
   };
   const reset = () => {
     for (const [, copies] of rest) {
@@ -188,5 +191,8 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
       }
     }
   };
-  return { paint, reset, setBreathing: (layer: PortraitBreathing) => { breathe = bindBreathing(layer, bones); } };
+  const setLayer = (name: LayerName, layer: PortraitAdditiveLayer) => {
+    layers[name] = bindAdditiveLayer(layer, bones);
+  };
+  return { paint, reset, setLayer };
 }
