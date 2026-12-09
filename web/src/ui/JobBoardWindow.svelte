@@ -547,7 +547,7 @@
   }
   $effect(() => {
     const r = $jobBoardRequests;
-    if (!r) return;
+    if (!r || r.separateEpicArc) return;
     serveJobBoardRequest(r.n);
     notice = "";
     if (r.mercenaryOperationID) {

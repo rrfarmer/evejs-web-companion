@@ -136,7 +136,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests, openAgentMissionJob } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -524,7 +524,7 @@
     if (activeWinKey === popup.id) activeWinKey = null;
   }
 
-  setContext("openSeparateEpicArc", async (flow: AppFlow, arcID: number) => {
+  async function openSeparateEpicArc(flow: AppFlow, arcID: number): Promise<void> {
     if (session?.flow !== flow) return;
     const id = `epicArcDetails:${arcID}`;
     const find = () => epicArcPopups.find(window => window.id === id);
@@ -544,7 +544,8 @@
       w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
       z: topZ() + 1, minimized: false }];
     activeWinKey = id;
-  });
+  }
+  setContext("openSeparateEpicArc", openSeparateEpicArc);
 
   $effect(() => {
     const flow = session?.flow;
@@ -1545,7 +1546,13 @@
 
   // The job board asked for from elsewhere (open_freelance_project, open_browse_page): its window opened, which takes
   // the request.
-  $effect(() => jobBoardRequests.subscribe((request) => { if (request) open("jobBoard"); }));
+  $effect(() => jobBoardRequests.subscribe(request => {
+    if (!request) return;
+    if (request.separateEpicArc && request.epicArcID !== undefined) {
+      serveJobBoardRequest(request.n);
+      if (session) void openSeparateEpicArc(session.flow, request.epicArcID);
+    } else open("jobBoard");
+  }));
   // journal.ShowIncursionTab(open=1), the incursion info panel title link: the Journal window opened
   $effect(() => untrack(() => journalRequests.subscribe((request) => { if (request) open("journal", true); })));
   // The route panel's search (GetResultsInNewWindow): the search results window, which takes the request.

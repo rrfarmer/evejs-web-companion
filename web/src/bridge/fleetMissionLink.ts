@@ -1,16 +1,17 @@
-import { formatTemplate, plainText } from "./clientWords.ts";
-import { labelEscaped } from "./labelMarkup.ts";
+import { opportunityLinkText } from "./opportunityLink.ts";
 
-export const FLEET_MISSION_LINK_LABEL = "UI/Opportunities/ChatLinkLabel";
-export const FLEET_MISSION_LINK_HINT = "UI/Opportunities/ChatLinkHint";
-export const FLEET_MISSION_DRAG_HINT = "UI/Opportunities/LinkButtonHint";
+export {
+  OPPORTUNITY_LINK_LABEL as FLEET_MISSION_LINK_LABEL,
+  OPPORTUNITY_LINK_HINT as FLEET_MISSION_LINK_HINT,
+  OPPORTUNITY_DRAG_HINT as FLEET_MISSION_DRAG_HINT,
+} from "./opportunityLink.ts";
 
 export function fleetMissionLink(agentID: number, characterID: number, agent: string, mission: string, template?: string): {
   url: string; text: string;
 } {
   return {
     url: `fleetmission:${agentID}//${characterID}`,
-    text: plainText(formatTemplate(template || "Mission: {title}", { title: labelEscaped(`${agent} - ${mission}`) }, { nameOf: () => "" })),
+    text: opportunityLinkText(`${agent} - ${mission}`, template || "Mission: {title}"),
   };
 }
 

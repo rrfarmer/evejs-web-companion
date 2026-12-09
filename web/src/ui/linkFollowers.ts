@@ -32,6 +32,8 @@ import { parseAccessGroupUrl, showAccessGroupInfo } from "./accessGroupInfo.ts";
 import { COMBAT_REPORT_LABEL, parseCombatReportUrl } from "../bridge/combatLog.ts";
 import { showContract } from "./contractsSearch.ts";
 import { contractLinkUrl, parseContractUrl } from "../bridge/contractLink.ts";
+import { OPPORTUNITY_LINK_HINT, parseEpicArcLink } from "../bridge/opportunityLink.ts";
+import { openEpicArcJob } from "./jobBoardRequests.ts";
 export { contractLinkUrl };
 
 /**
@@ -77,6 +79,7 @@ export function itemLinksFromDrop(payload: unknown): ItemLink[] {
 
 /** The links' hints, the page's own words where the install's are not to hand. */
 export const LINK_WORDS: Readonly<Record<string, string>> = {
+  [OPPORTUNITY_LINK_HINT]: "View Opportunity",
   "UI/AclBookmarks/ShowAccessListInfo": "Show Access List Info",
   "UI/SkillPlan/SkillPlan": "Skill plan",
   "UI/Commands/ShowInfo": "Show information",
@@ -107,7 +110,7 @@ export function contractLinksFromDrop(payload: unknown): ItemLink[] {
 
 export interface LinkFollower {
   /** Its registry's kind, for its colour (styles.css .evelink.skillPlan, .showInfo, .web, .fitting). */
-  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert";
+  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc";
   readonly hint: string;
   readonly follow: (event?: MouseEvent) => void;
   readonly contextMenu?: (event: MouseEvent | KeyboardEvent) => void;
@@ -150,6 +153,11 @@ export function linkFollowerOf(
   openInventoryFilterLink: ((url: string) => void) | null = null,
 ): LinkFollower | null {
   const scheme = linkScheme(url);
+  if (scheme === "opportunity") {
+    const arcID = parseEpicArcLink(url);
+    return arcID === null ? null : { kind: "epicArc", hint: word(OPPORTUNITY_LINK_HINT),
+      follow: event => openEpicArcJob(arcID, event?.shiftKey === true) };
+  }
   if (scheme === "fleet" && flow.followFleetAdvertLink && parseFleetAdvertUrl(url) !== null) {
     const follow = flow.followFleetAdvertLink;
     return { kind: "fleetAdvert", hint: word("UI/Fleet/ClickToJoinFleet"), follow: () => void follow(url).catch(() => {}) };

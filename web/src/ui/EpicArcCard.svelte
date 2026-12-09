@@ -11,10 +11,12 @@
   import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
   import { ARC_COMPLETE, ARC_STARTED, ARC_UNAVAILABLE, EPIC_ARC_LOOKS, type EpicArcView } from "../bridge/epicArcs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { epicArcLink, OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
+  import { startLinkDrag } from "./linkFollowers.ts";
   let { store, flow, arc, featureTag, onOpen, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"];
     onOpen: (separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
@@ -29,7 +31,7 @@
   const look = $derived(EPIC_ARC_LOOKS[arc.epicArcID] ?? null);
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
   $effect(() => {
-    flow.requestWords(["UI/Agency/EpicArcAvailable", "UI/Menusvc/MenuHints/Unavailable", "UI/Agency/EpicArcComplete", ...[arc.nameID, featureTag?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
+    flow.requestWords(["UI/Agency/EpicArcAvailable", "UI/Menusvc/MenuHints/Unavailable", "UI/Agency/EpicArcComplete", OPPORTUNITY_LINK_LABEL, ...[arc.nameID, featureTag?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
   });
   $effect(() => {
     if (systemID === null) return;
@@ -44,11 +46,18 @@
     : null);
   const ratio = $derived(arc.missions ? arc.missionsCompleted / arc.missions : 0);
   const security = $derived(systemID === null ? null : $names.systemSecurity?.[systemID] ?? null);
+  const title = $derived(arc.nameID ? word(`#${arc.nameID}`) : "");
+  function dragArc(event: DragEvent): void {
+    if (!title) return;
+    const link = epicArcLink(arc.epicArcID, title, $words.templates[OPPORTUNITY_LINK_LABEL]);
+    startLinkDrag(event, link.url, link.text);
+  }
 </script>
 
 <EpicArcContextMenu {store} {flow} {arc} {onTalk} {onViewMission} {onShowSystem} {onShowMapBrowser}>
   {#snippet children(menu)}
     <div class="ea-card" role="button" tabindex="0" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"}
+      draggable={!!title} ondragstart={dragArc}
       onclick={event => onOpen(event.shiftKey)} oncontextmenu={menu.open} onkeydown={event => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(event.shiftKey); }
         else menu.key(event);
@@ -64,7 +73,7 @@
       {#if systemID !== null}<div class="ea-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", systemID, "")}</div>{/if}
       <div class="ea-middle">
         {#if arc.factionID}<div class="ea-sub">{resolvedName($names.resolved, "owner", arc.factionID, "")}</div>{/if}
-        <div class="ea-title">{arc.nameID ? word(`#${arc.nameID}`) : ""}</div>
+        <div class="ea-title">{title}</div>
       </div>
       {#if state}
         <div class="ea-state" style:color={state.color}>

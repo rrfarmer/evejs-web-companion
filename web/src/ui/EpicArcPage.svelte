@@ -9,11 +9,13 @@
   import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
   import { ARC_STARTED, EPIC_ARC_LOOKS, type EpicArcView } from "../bridge/epicArcs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { epicArcLink, OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
   import { resolvedName } from "../store/names.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
   let { store, flow, arc, featureTag, onBack, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
@@ -30,20 +32,33 @@
   const look = $derived(EPIC_ARC_LOOKS[arc.epicArcID] ?? null);
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
   $effect(() => {
-    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", ...(look ? [look.tagLine] : []),
+    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL, ...(look ? [look.tagLine] : []),
       ...[arc.nameID, featureTag?.title ?? null, ...arc.chapterIDs].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open Agency");
+  const title = $derived(arc.nameID ? word(`#${arc.nameID}`) : "");
+  const dragHint = $derived(word(OPPORTUNITY_DRAG_HINT) || "Drag to share this opportunity");
+  function dragArc(event: DragEvent): void {
+    const link = epicArcLink(arc.epicArcID, title, $words.templates[OPPORTUNITY_LINK_LABEL]);
+    startLinkDrag(event, link.url, link.text);
+  }
   const ratio = $derived(arc.missions ? arc.missionsCompleted / arc.missions : 0);
 </script>
 
 <div class="ep">
   <div class="ep-top">
     {#if onBack}<button class="ep-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>{/if}
-    <button class="ep-ghost ep-agency" title={agencyLabel} aria-label={agencyLabel} onclick={() => openAgencyGroup(EPIC_ARCS_GROUP)}>
-      <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
-    </button>
+    <div class="ep-actions">
+      {#if title}
+        <button type="button" class="ep-ghost ep-share" title={dragHint} aria-label={dragHint} draggable="true" ondragstart={dragArc}>
+          <img alt="" draggable="false" src={clientTexture("res:/UI/Texture/eveicon/system_icons/link_16px.png")} />
+        </button>
+      {/if}
+      <button class="ep-ghost ep-agency" title={agencyLabel} aria-label={agencyLabel} onclick={() => openAgencyGroup(EPIC_ARCS_GROUP)}>
+        <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
+      </button>
+    </div>
   </div>
   <EpicArcContextMenu {store} {flow} {arc} {onTalk} {onViewMission} {onShowSystem} {onShowMapBrowser}>
     {#snippet children(menu)}
@@ -55,7 +70,7 @@
           <OpportunitySystemChip {store} {flow} {systemID} class="ep-system" onMenu={menu.system} />
         {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the heading opens its context menu) -->
-        <h2 tabindex="0" onkeydown={menu.key}>{arc.nameID ? word(`#${arc.nameID}`) : ""}</h2>
+        <h2 tabindex="0" onkeydown={menu.key}>{title}</h2>
         {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
       </header>
     {/snippet}
@@ -93,9 +108,11 @@
 <style>
   .ep { display: flex; flex-direction: column; gap: 8px; }
   .ep-top { display: flex; justify-content: space-between; align-items: center; }
-  .ep-agency { display: grid; place-items: center; padding: 2px; margin-left: auto; }
+  .ep-actions { margin-left: auto; display: flex; gap: 4px; }
+  .ep-agency, .ep-share { display: grid; place-items: center; padding: 2px; }
+  .ep-share { cursor: grab; }
   .ep-head :global(.ep-system) { position: relative; }
-  .ep-agency img, .ep-cta img { width: 16px; height: 16px; }
+  .ep-actions img, .ep-cta img { width: 16px; height: 16px; }
   .ep-ghost { background: none; border: 1px solid rgba(255, 255, 255, 0.2); }
   .ep-head { position: relative; overflow: hidden; padding: 16px; min-height: 120px; background: #000; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
   .ep-bg { position: absolute; right: 0; top: 0; height: 100%; width: auto; pointer-events: none; }
