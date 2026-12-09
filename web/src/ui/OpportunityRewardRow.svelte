@@ -6,11 +6,11 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import { remoteImageUrl } from "./ownerImages.ts";
 
-  let { store, flow, id, kind, title, rewards, progress, systemName, corporationID, completed, busy, claimed, onClaim, onOpen }: {
+  let { store, flow, id, kind, title, rewards, progress, systemName, corporationID, completed, busy, claimed, locked = false, onClaim, onOpen }: {
     store: ClientStore; flow: AppFlow; id: string; kind: "daily" | "corporation" | "freelance"; title: string;
     rewards: DailyGoal["rewards"]; progress?: number; systemName?: string; corporationID?: number;
-    completed: boolean; busy: boolean; claimed: boolean;
-    onClaim: () => Promise<void>; onOpen: (separate: boolean) => void;
+    completed: boolean; busy?: boolean; claimed?: boolean; locked?: boolean;
+    onClaim?: () => Promise<void>; onOpen: (separate: boolean) => void;
   } = $props();
   const words = $derived(store.words);
   const label = (path: string, fallback: string) => plainText($words.templates[path] ?? "") || fallback;
@@ -26,7 +26,7 @@
   });
 </script>
 
-<article class="opportunity-reward-row" class:daily-reward-row={kind === "daily"} class:claimed class:completed
+<article class="opportunity-reward-row" class:daily-reward-row={kind === "daily"} class:claimed class:completed class:locked
   data-reward-id={id} data-reward-source={kind} data-daily-reward={kind === "daily" ? id : undefined}>
   {#if corporationLogo}<img class="corporation-logo" src={corporationLogo} alt="" />{/if}
   <button class="daily-reward-title" type="button" title={title}
@@ -48,15 +48,19 @@
       </span>
     {/each}
   </div>
-  <button class="daily-reward-claim" type="button" disabled={busy || claimed} onclick={() => void onClaim()}>
-    {claimed ? label(claimedWord, "Claimed") : label(claim, "Claim")}
-  </button>
+  {#if onClaim && !locked}
+    <button class="daily-reward-claim" type="button" disabled={busy || claimed} onclick={() => void onClaim?.()}>
+      {claimed ? label(claimedWord, "Claimed") : label(claim, "Claim")}
+    </button>
+  {/if}
 </article>
 
 <style>
   .opportunity-reward-row { box-sizing: border-box; min-height: 46px; display: flex; min-width: 0; align-items: center; gap: 8px;
     padding: 0 12px 0 14px; background: #101a27; border-left: 2px solid var(--theme-focus, #58a6dc); border-radius: 0 6px 6px 0; }
   .opportunity-reward-row.completed { border-left-color: #5fb85f; }
+  .opportunity-reward-row.locked { border-left-color: #ffc64a; background: linear-gradient(90deg, #ffc64a19, transparent 75%), #101a27; }
+  .opportunity-reward-row.locked:hover { box-shadow: inset 0 0 0 1px #ffc64a66; }
   .corporation-logo, .reward-progress { width: 24px; height: 24px; flex: none; }
   .reward-progress { border-radius: 50%; background: radial-gradient(circle, #101a27 58%, transparent 63%),
     conic-gradient(var(--theme-focus, #58a6dc) var(--progress), #ffffff25 0); }

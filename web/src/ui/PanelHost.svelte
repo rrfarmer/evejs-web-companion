@@ -370,7 +370,8 @@
 {:else if tab === "searchResults"}
   <LocationSearchWindow {store} {flow} {onShowSystem} {onShowMapBrowser} {onClose} window="panel" />
 {:else if tab === "jobBoard"}
-  <JobBoardWindow {store} {flow} {onShowSystem} {onShowMapBrowser} openCorporation={() => onOpen?.("corporation")} showAgents={() => onOpen?.("agents")} />
+  <JobBoardWindow {store} {flow} {onShowSystem} {onShowMapBrowser} openCorporation={() => onOpen?.("corporation")} showAgents={() => onOpen?.("agents")}
+    openOmegaUpsell={() => onOpen?.("omegaUpsell")} />
 {:else if tab === "journal"}
   <AgentJournal {store} {flow} openAgents={() => onOpen?.("agents")} />
 {:else if tab === "mercenaryDens"}

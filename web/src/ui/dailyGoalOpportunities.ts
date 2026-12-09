@@ -44,7 +44,7 @@ export function dailyGoalDone(goal: DailyGoal): boolean {
 }
 
 export function canClaimDailyGoal(goal: DailyGoal, cloneGrade: number | null): boolean {
-  return goal.claimable && (!goal.omega || cloneGrade !== 0);
+  return goal.claimable && (!goal.rewardRequiresOmega || cloneGrade !== 0);
 }
 
 export function isDailyGoalInBrowse(goal: DailyGoal, cloneGrade: number | null): boolean {

@@ -81,9 +81,9 @@
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
-  let { store, flow, openCorporation, showAgents, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, openCorporation, showAgents, onShowSystem, onShowMapBrowser, openOmegaUpsell }: {
     store: ClientStore; flow: AppFlow; openCorporation?: () => void; showAgents?: () => void; onShowSystem?: (systemID: number) => void;
-    onShowMapBrowser?: (systemID: number) => void;
+    onShowMapBrowser?: (systemID: number) => void; openOmegaUpsell?: () => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -106,12 +106,14 @@
   const militia = $derived.by(() => { void $trackedJobsChanged; return $station.online?.warFactionID ? null : trackedMilitiaJob($station.online?.characterID ?? null); });
   const O = "UI/Opportunities/", N = "UI/Corporations/FreelanceProjects/NoJobs/";
   const REWARDS_COUNT = "UI/Achievements/Window/Rewards/RewardsCount";
+  const OMEGA_REWARDS_COUNT = "UI/Achievements/Window/Rewards/OmegaLockedRewardsCount";
+  const UPGRADE_TO_CLAIM = "UI/CloneState/UpgradeToClaim";
   const DAILY_CLAIM_ERROR = "UI/Inflight/JumpThroughError";
   const MTO = MERCENARY_CATEGORY_LABEL;
   const MTO_READY = "UI/Agency/MercDen/ReadyToStart", MTO_STARTED = "UI/Agency/MercDen/InProgress";
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", "UI/Inventory/List", "UI/Inventory/Icons", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
     "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "VisibilityEpicArcs", ...[...SITE_FEATURE_VISIBILITY.values()].flatMap(label => label ? [O + label] : []), O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad", OPPORTUNITY_LINK_LABEL,
-    N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
+    N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, OMEGA_REWARDS_COUNT, UPGRADE_TO_CLAIM, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
   let tab = $state<"browse" | "active" | "unclaimed">("browse"), open = $state<string | null>(null), busy = $state(false);
@@ -378,6 +380,8 @@
     if (completedPage && !completed) completedPage = null;
   });
   const dailyCanClaim = (d: DailyGoal) => canClaimDailyGoal(d, $station.cloneGrade);
+  const lockedRewards = $derived($station.cloneGrade === 0
+    ? daily.filter(goal => goal.omega && goal.rewardRequiresOmega && goal.claimable) : []);
   const dailyLists = $derived.by(() => {
     const own = daily.filter((d) => d.category === "CATEGORY_DAILY");
     return { browse: own.filter(d => isDailyGoalInBrowse(d, $station.cloneGrade)), active: own.filter(d => d.current > 0 && !dailyGoalDone(d)), unclaimed: daily.filter(dailyCanClaim) };
@@ -1128,6 +1132,24 @@
         {/each}
         {/if}
       </div>
+      {#if tab === "unclaimed" && lockedRewards.length}
+        <section class="jb-omega-rewards" aria-label={word(OMEGA_REWARDS_COUNT, { amount: lockedRewards.length }) || "Omega-locked rewards"}>
+          <header class="jb-omega-header">
+            <strong>{word(OMEGA_REWARDS_COUNT, { amount: lockedRewards.length }) || `${lockedRewards.length} Omega-locked rewards`}</strong>
+            <button type="button" onclick={openOmegaUpsell}>
+              <img alt="" src={clientTexture("res:/UI/Texture/eveicon/service_icons/omega_16px.png")} />
+              {word(UPGRADE_TO_CLAIM) || "Upgrade to Claim"}
+            </button>
+          </header>
+          <div class="jb-cards list-view">
+            {#each lockedRewards as goal (goal.goalID)}
+              {@const row = { kind: "daily" as const, id: goal.goalID, goal }}
+              <OpportunityRewardRow {store} {flow} id={row.id} kind={row.kind} {...rewardDetails(row)} locked
+                onOpen={separate => openReward(row, separate)} />
+            {/each}
+          </div>
+        </section>
+      {/if}
     {/if}
   </div>
   {#if duplicating}<CorporationFreelanceForm {store} {flow} original={duplicating} onClose={(made) => { duplicating = null; if (made) void load(); }} />{/if}
@@ -1170,6 +1192,12 @@
   .jb-notice { color: #d4534f; }
   .jb-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-left: 4px solid var(--theme-focus, #58a6dc); background: rgba(255, 255, 255, 0.04); }
   .jb-claim { min-height: 32px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .jb-omega-rewards { margin-top: 16px; padding-top: 16px; border-top: 1px solid #fff3; }
+  .jb-omega-header { display: flex; min-height: 32px; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .jb-omega-header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jb-omega-header button { display: flex; align-items: center; min-height: 24px; gap: 6px; flex: none; border-color: #ffc64a88; color: #ffc64a; background: #ffc64a24; }
+  .jb-omega-header button:hover { background: #ffc64a3b; }
+  .jb-omega-header img { width: 16px; height: 16px; }
   .jb-season { width: 100%; height: 242px; display: flex; flex-direction: column; align-items: start; justify-content: end; padding: 20px 40px 20px 20px; margin-bottom: 8px; background-size: cover; background-position: center; color: #fff; text-align: left; }
   .jb-season strong { font-size: 24px; }
   .jb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }

@@ -728,7 +728,8 @@ export interface DailyGoal {
   readonly rewards: readonly ({ readonly kind: "isk" | "sp"; readonly amount: number } | { readonly kind: "lp"; readonly amount: number; readonly corporationID: number | null })[];
   readonly target: number; readonly current: number;
   readonly activeUntilMs: number | null;
-  readonly omega: boolean; readonly paidCompletion: boolean; readonly claimable: boolean;
+  readonly omega: boolean; readonly rewardRequiresOmega: boolean;
+  readonly paidCompletion: boolean; readonly claimable: boolean;
 }
 
 /** A dungeon on the job board (features/dungeons DungeonJob): the site, its system and jumps, its dungeon's data. */
@@ -25059,14 +25060,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       // REWARD_SORT_ORDER: ISK, LP, SP.
       rewards.sort((x, y) => ["isk", "lp", "sp"].indexOf(x.kind) - ["isk", "lp", "sp"].indexOf(y.kind));
       const until = record(a.active_until);
+      const earnings = Array.isArray(g.earnings) ? g.earnings : [];
       return {
         goalID: id, nameID: int(record(a.name_message).sequential) || null, descriptionID: int(record(a.description_message).sequential) || null,
         helpTextID: int(record(a.help_text_message).sequential) || null, category: String(a.category ?? "CATEGORY_UNSPECIFIED"),
         method: Object.keys(record(a.contribution_configuration))[0] ?? null, careerPath: CAREERS[String(a.career ?? "")] ?? null, rewards,
         target: int(a.target), current: int(g.current_progress), activeUntilMs: until.seconds !== undefined ? int(until.seconds) * 1000 : null,
-        omega: a.omega === true, paidCompletion: g.paid_completion === true,
+        omega: a.omega === true,
+        rewardRequiresOmega: earnings.length ? record(earnings[0]).omega_required === true : a.omega === true,
+        paidCompletion: g.paid_completion === true,
         // goal.has_unclaimed_rewards: rewards, earnings and completed; or one GetAllWithRewardsRequest lists.
-        claimable: claimable.has(id) || (rewards.length > 0 && Array.isArray(g.earnings) && g.earnings.length > 0 && ((int(a.target) > 0 && int(g.current_progress) >= int(a.target)) || g.paid_completion === true)),
+        claimable: claimable.has(id) || (rewards.length > 0 && earnings.length > 0 && ((int(a.target) > 0 && int(g.current_progress) >= int(a.target)) || g.paid_completion === true)),
       };
     });
     const names = out.flatMap((g) => g.rewards.flatMap((r) => (r.kind === "lp" && r.corporationID ? [{ kind: "owner" as const, id: r.corporationID }] : [])));
