@@ -40,12 +40,13 @@
   import CorporationGoalCard from "./CorporationGoalCard.svelte";
   import CorporationGoalPage from "./CorporationGoalPage.svelte";
   import RelatedOpportunities from "./RelatedOpportunities.svelte";
-  import { canContributeToCorporationGoal, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
+  import { canContributeToCorporationGoal, CORPORATION_GOAL_FEATURE, CORPORATION_GOAL_NOTICES, corporationGoalProfile, corporationGoalSystem, corporationGoalTags } from "./corporationGoalOpportunities.ts";
   import type { CorporationGoal, CorporationGoals, DailyGoal, DungeonJob, EpicArcsRead } from "../app/flow.ts";
   import DailyGoalCard from "./DailyGoalCard.svelte";
   import OpportunityRewardRow from "./OpportunityRewardRow.svelte";
+  import ClaimAllRewardButton, { type RewardSummaryGroup } from "./ClaimAllRewardButton.svelte";
   import DailyGoalPage from "./DailyGoalPage.svelte";
-  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
+  import { canClaimDailyGoal, contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalDone, dailyGoalRewardIcon, dailyGoalTags, isDailyGoalInBrowse } from "./dailyGoalOpportunities.ts";
   import DailyRewardTrack from "./DailyRewardTrack.svelte";
   import EpicArcCard from "./EpicArcCard.svelte";
   import EpicArcPage from "./EpicArcPage.svelte";
@@ -317,8 +318,9 @@
       methodTagsAsked = true;
       void contributionMethodTags(flow).then(tags => { methodTags = tags; });
     }
-    if (tab === "unclaimed") return;
-    const ids = [...new Set([...pageFilters.tags, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
+    const requested = tab === "unclaimed" ? [CORPORATION_GOAL_FEATURE, DAILY_GOAL_FEATURE]
+      : [...pageFilters.tags, ...shownTagSets.flat()];
+    const ids = [...new Set(requested)].filter(id => !(id in tagInfo));
     if (ids.length) void api.loadContentTags(ids).then((got) => {
       tagInfo = { ...tagInfo, ...got };
       flow.requestWords(Object.values(got).flatMap(tag =>
@@ -420,6 +422,26 @@
   const rewardRows = $derived([...unclaimedRewards, ...claimedRewards].map(row => ({ row, details: rewardDetails(row) }))
     .sort((a, b) => Number(b.details.state) - Number(a.details.state)
       || (a.details.title < b.details.title ? -1 : a.details.title > b.details.title ? 1 : 0)));
+
+  const claimSummary = $derived.by((): RewardSummaryGroup[] => {
+    const earned = { corporation: new Map<string, RewardSummaryGroup["entries"][number]>(),
+      daily: new Map<string, RewardSummaryGroup["entries"][number]>() };
+    for (const row of unclaimedRewards) {
+      if (row.kind === "freelance") continue;
+      const totals = earned[row.kind];
+      for (const reward of rewardDetails(row).rewards) {
+        const existing = totals.get(reward.kind);
+        totals.set(reward.kind, { kind: reward.kind, amount: (existing?.amount ?? 0) + reward.amount,
+          icon: existing?.icon ?? dailyGoalRewardIcon(reward, 16) });
+      }
+    }
+    const group = (id: keyof typeof earned, feature: string, fallback: string): RewardSummaryGroup => ({
+      id, label: tagTitle(feature) || fallback, icon: tagInfo[feature]?.icon ?? null,
+      entries: [...earned[id].values()],
+    });
+    return [group("corporation", CORPORATION_GOAL_FEATURE, "Corporation Projects"),
+      group("daily", DAILY_GOAL_FEATURE, "Daily Goals")].filter(row => row.entries.length);
+  });
 
   function openReward(row: BoardReward, separate: boolean): void {
     if (row.kind === "freelance") openFreelanceJobPage(row.job, separate);
@@ -984,7 +1006,10 @@
     {:else}
       {#if tab === "unclaimed"}
         <div class="jb-claim"><strong>{word(REWARDS_COUNT, { amount: unclaimedCount }) || `${unclaimedCount} rewards`}</strong>
-          {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimBoardRewards(rewardRows.filter(({ row }) => !claimedKeys.has(rewardKey(row))).map(({ row }) => row))}>{word(O + "ClaimAll")}</button>{/if}
+          {#if unclaimedCount > 1}
+            <ClaimAllRewardButton label={word(O + "ClaimAll") || "Claim All"} groups={claimSummary} disabled={busy}
+              onClaim={() => claimBoardRewards(rewardRows.filter(({ row }) => !claimedKeys.has(rewardKey(row))).map(({ row }) => row))} />
+          {/if}
         </div>
       {/if}
       {#if tab === "browse" && browseFeature !== null}
@@ -1145,7 +1170,6 @@
   .jb-notice { color: #d4534f; }
   .jb-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-left: 4px solid var(--theme-focus, #58a6dc); background: rgba(255, 255, 255, 0.04); }
   .jb-claim { min-height: 32px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-  .jb-claim button { min-height: 24px; padding: 0 10px; }
   .jb-season { width: 100%; height: 242px; display: flex; flex-direction: column; align-items: start; justify-content: end; padding: 20px 40px 20px 20px; margin-bottom: 8px; background-size: cover; background-position: center; color: #fff; text-align: left; }
   .jb-season strong { font-size: 24px; }
   .jb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
