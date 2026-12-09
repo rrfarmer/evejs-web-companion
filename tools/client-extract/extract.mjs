@@ -1173,13 +1173,15 @@ async function extractPortraitHair(rf, gender, style, outRoot, morph) {
   writeExtracted(path.join(dir, `${style}.json`), JSON.stringify(material));
 }
 
-async function extractPortraitMesh(rf, source, file, name) {
+async function extractPortraitMesh(rf, source, file, name, meshNames) {
   if (fs.existsSync(file)) return;
   const { root } = await readGranny(rf.read(source), source);
   const model = root.Models.find(entry => entry.Skeleton?.Bones?.length && entry.MeshBindings?.length);
   if (!model) throw new Error(`${source}: no skinned character model`);
   const bones = model.Skeleton.Bones;
-  const lods = model.MeshBindings.map(({ Mesh }) => ({ ...meshArrays(Mesh), skin: meshSkinArrays(Mesh, bones) }));
+  const meshes = meshNames ? model.MeshBindings.filter(({ Mesh }) => meshNames.includes(Mesh.Name)) : model.MeshBindings;
+  if (!meshes.length) throw new Error(`${source}: no matching character meshes`);
+  const lods = meshes.map(({ Mesh }) => ({ ...meshArrays(Mesh), skin: meshSkinArrays(Mesh, bones) }));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeExtracted(file, writeGlb({ name, lods, bones, extras: { source } }));
   console.log(`${path.basename(file)}: ${lods.length} meshes, ${bones.length} bones`);
@@ -1416,6 +1418,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const explorationSuit = slot === "outer" && /^explorationsuit_[fm]01$/.test(style);
   const factionJacket = slot === "outer" && /^jacketm?fbr01$/.test(style);
   const militaryJacket = slot === "outer" && /^jacketmil[fm]02$/.test(style);
+  const militaryCoat = slot === "outer" && /^jacketmil[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
@@ -1437,7 +1440,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const [, variation, palette] = fields;
   const layers = variation ? [`${folder}/${variation}`, folder] : [folder];
   const definitionsAt = layer => rf.list(layer + "/", /\.black$/i).filter(res => !res.slice(layer.length + 1).includes("/"));
-  const variantDefinitions = (fittedEyewear || footwear || trousers || hoodie || militaryJacket) && variation
+  const variantDefinitions = (fittedEyewear || footwear || trousers || hoodie || militaryJacket || militaryCoat) && variation
     ? definitionsAt(layers[0]) : [];
   const definitions = variantDefinitions.length ? variantDefinitions : definitionsAt(folder);
   const meshes = definitions.flatMap(res => readBlack(rf.read(res), res).meshes ?? []);
@@ -1515,6 +1518,18 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   } else {
     await extractPortraitMesh(rf, source, path.join(outRoot, "portrait-outfit", model), style);
   }
+  if (militaryCoat && dependencies.includes("dependants/collar/small")) {
+    const stem = `${paperDoll}/dependants/collar/small/small`;
+    const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
+    const opaqueSkin = (collar.meshes ?? []).filter(mesh =>
+      mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
+    const relative = `${gender}/body-parts/collar/small-skin.glb`;
+    await extractPortraitMesh(rf, stem + ".gr2", path.join(outRoot, "portrait-outfit", relative), "collar", opaqueSkin);
+    const asset = `/client-assets/portrait-outfit/${relative}`;
+    bodyParts.push(asset);
+    bodyPartWeights[asset] = 1;
+    skinMeshes.push(...opaqueSkin);
+  }
   const amarrRobe = gender === "male" && slot === "outer" && style === "robeam01";
   const hoods = [];
   if (amarrRobe && metadata?.dependantModifiers?.includes("dependants/hood/robeam1###1.0")) {
@@ -1532,7 +1547,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       ...(hoodie || explorationSuit ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
   const zones = bakedDiffuse ? null : texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
     : [/\/colorize_body_z_512\.png$/i, /\/colorize_body_z_256\.dds$/i, /\/colorize_body_z\.png$/i]);
-  const normal = texture([/_n_512\.png$/i, /_n\.png$/i]);
+  const normal = texture(militaryCoat ? [/\/jacketmil[fm]01_n_512\.png$/i, /\/jacketmil[fm]01_n\.png$/i]
+    : [/_n_512\.png$/i, /_n\.png$/i]);
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png` : null;
   const innerSleeve = bodyCutout ? await extractBodyPart("sleeveslower", "standard") : null;
@@ -1593,7 +1609,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26 : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
+    outfitBuild: militaryCoat ? 32 : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
+      : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
