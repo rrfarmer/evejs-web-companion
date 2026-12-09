@@ -40,8 +40,7 @@
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { labelEscaped } from "../bridge/labelMarkup.ts";
-  import type { ContactScope } from "../bridge/contacts.ts";
-  import type { ContactAction } from "./contactAction.ts";
+  import { ownerContactMenuEntries, ownerContactMenuWords, type ScopedContactAction } from "./contactAction.ts";
   import ContactActionDialog from "./ContactActionDialog.svelte";
   import { agentMissionTrackable, isAgentMissionTracked, toggleTrackedAgentMission, trackedJobsChanged } from "./jobTracking.ts";
 
@@ -210,23 +209,9 @@
     untrack: ["UI/Common/Untrack", "Untrack"],
   } as const;
   const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
-  const contactMenuLabels = {
-    contact: [
-      ["UI/PeopleAndPlaces/AddContact", "Add Contact"], ["UI/PeopleAndPlaces/EditContact", "Edit Contact"],
-      ["UI/PeopleAndPlaces/RemoveContact", "Remove Contact"],
-    ],
-    corpcontact: [
-      ["UI/PeopleAndPlaces/AddCorpContact", "Add Corporation Contact"], ["UI/PeopleAndPlaces/EditCorpContact", "Edit Corporation Contact"],
-      ["UI/PeopleAndPlaces/RemoveCorpContact", "Remove Corporation Contact"],
-    ],
-    alliancecontact: [
-      ["UI/PeopleAndPlaces/AddAllianceContact", "Add Alliance Contact"], ["UI/PeopleAndPlaces/EditAllianceContact", "Edit Alliance Contact"],
-      ["UI/PeopleAndPlaces/RemoveAllianceContact", "Remove Alliance Contact"],
-    ],
-  } as const;
   let bookmark = $state<BookmarkPlace | null>(null);
   let homeStationID = $state<number | null>(null);
-  let ownerContact = $state<(ContactAction & { scope: ContactScope }) | null>(null);
+  let ownerContact = $state<ScopedContactAction | null>(null);
   onDestroy(() => locationMenu.close());
 
   function menuWord([path, fallback]: readonly [string, string]): string {
@@ -245,24 +230,6 @@
   function talkToAgent(id: number): void {
     if (openConversationWindow) openConversationWindow(flow, id);
     else void run(() => flow.openConversation(id));
-  }
-
-  async function corporationContactEntries(id: number, name: string): Promise<ContextEntry[]> {
-    const online = $station.online;
-    const roles = BigInt(online?.corpRole ?? "0");
-    const scopes: ContactScope[] = ["contact"];
-    if ((roles & (1n | 17179869184n)) !== 0n) {
-      scopes.push("corpcontact");
-      if (online?.allianceID && await flow.saveForAllianceOffered().catch(() => false)) scopes.push("alliancecontact");
-    }
-    const books = await Promise.all(scopes.map(async scope => ({ scope, book: await flow.addressBook(scope).catch(() => null) })));
-    return books.flatMap(({ scope, book }) => {
-      if (!book) return [];
-      const [add, edit, remove] = contactMenuLabels[scope];
-      const exists = book.contacts.some(contact => contact.contactID === id);
-      const manage = menuEntry(exists ? edit : add, () => { ownerContact = { kind: "manage", ownerID: id, name, book, scope }; });
-      return exists ? [manage, menuEntry(remove, () => { ownerContact = { kind: "remove", ownerID: id, name, book, scope }; })] : [manage];
-    });
   }
 
   function agentMenuEntries(id: number): Promise<ContextEntry[]> {
@@ -284,7 +251,7 @@
       void navigator.clipboard.writeText(`<a href="${url}">${labelEscaped(displayName)}</a>`).catch(() => {});
     })] : [];
     const update = locationMenu.open(mouse ? event.clientX : box.left, mouse ? event.clientY : box.bottom, [...entries, ...copy]);
-    const actions = kind === "agent" ? agentMenuEntries(id) : corporationContactEntries(id, name);
+    const actions = kind === "agent" ? agentMenuEntries(id) : ownerContactMenuEntries(store, flow, id, name, action => ownerContact = action);
     void actions.then(rows => { if (target.isConnected) update([...entries, null, ...rows, ...copy]); }).catch(() => {});
   }
 
@@ -537,7 +504,7 @@
       ...mapLocationMenuWords,
       ...Object.values(stationMenuLabels).map(([path]) => path),
       ...Object.values(ownerMenuLabels).map(([path]) => path),
-      ...Object.values(contactMenuLabels).flatMap(labels => labels.map(([path]) => path)),
+      ...ownerContactMenuWords,
       "UI/Common/LocationTypes/Station",
       ...numbered.map((id) => `#${id}`),
       ...dungeons.map((message) => message.label ?? (message.messageID === null ? null : `#${message.messageID}`)).filter((key): key is string => key !== null),

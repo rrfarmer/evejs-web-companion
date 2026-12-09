@@ -5,12 +5,17 @@
   // (EpicArcChapters). The call to action (get_cta_buttons):
   // UI/Chat/StartConversationAgent with the active agent (agents.OpenDialogueWindow: the conversation, in the Agents window), and while started UI/Opportunities/ViewActiveEpicArcMission
   // (the active mission's page, opened by onViewMission). The top button opens the Agency's Epic Arcs group.
+  import { onDestroy } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
   import { ARC_STARTED, EPIC_ARC_LOOKS, type EpicArcView } from "../bridge/epicArcs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { labelEscaped } from "../bridge/labelMarkup.ts";
   import { epicArcLink, OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL } from "../bridge/opportunityLink.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { resolvedName } from "../store/names.ts";
+  import ContactActionDialog from "./ContactActionDialog.svelte";
+  import { ownerContactMenuEntries, ownerContactMenuWords, type ScopedContactAction } from "./contactAction.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
   import EpicArcChapters from "./EpicArcChapters.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
@@ -18,8 +23,14 @@
   import { openAgencyGroup } from "./agencyRequests.ts";
   import { openJobBoardBrowse } from "./jobBoardRequests.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
+  import { showInfo } from "./showInfo.ts";
 
   const EPIC_ARCS_GROUP = 33; // contentGroupConst.contentGroupEpicArcs
+  const FACTION_TYPE = 30;
+  const SHOW_INFO = "UI/Commands/ShowInfo";
+  const SHOW_TYPE_INFO = "UI/Common/ShowTypeInfo";
+  const FACTION_LABEL = "UI/Common/Faction";
+  const COPY = "/Carbon/UI/Controls/Common/Copy";
   let { store, flow, arc, featureTag, onBack, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"];
     onBack?: () => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
@@ -34,8 +45,11 @@
   const look = $derived(EPIC_ARC_LOOKS[arc.epicArcID] ?? null);
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
   $effect(() => {
-    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL, ...(look ? [look.tagLine] : []),
+    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", OPPORTUNITY_DRAG_HINT, OPPORTUNITY_LINK_LABEL, SHOW_INFO, SHOW_TYPE_INFO, FACTION_LABEL, COPY, ...ownerContactMenuWords, ...(look ? [look.tagLine] : []),
       ...[arc.nameID, featureTag?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
+  });
+  $effect(() => {
+    if (arc.factionID) flow.requestNames([{ kind: "owner", id: arc.factionID }, { kind: "localizedFaction", id: arc.factionID }]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open Agency");
@@ -44,6 +58,32 @@
   function dragArc(event: DragEvent): void {
     const link = epicArcLink(arc.epicArcID, title, $words.templates[OPPORTUNITY_LINK_LABEL]);
     startLinkDrag(event, link.url, link.text);
+  }
+  const factionLinkMenu = new ContextMenu();
+  let contact = $state<ScopedContactAction | null>(null);
+  const factionName = $derived(arc.factionID ? resolvedName($names.resolved, "owner", arc.factionID, "") : "");
+  const localizedFaction = $derived(arc.factionID ? $names.resolved[`localizedFaction:${arc.factionID}`] : null);
+  const factionDisplay = $derived(localizedFaction ? `${localizedFaction}*` : factionName);
+  const factionGroup = $derived(`${word(FACTION_LABEL) || "Faction"}${localizedFaction ? "*" : ""}`);
+  const factionHint = $derived(word(SHOW_TYPE_INFO, { groupName: factionGroup }) || word(SHOW_INFO) || "Show Info");
+  const factionUrl = (id: number): string => `showinfo:${FACTION_TYPE}//${id}`;
+  onDestroy(() => factionLinkMenu.close());
+  function openFactionInfo(id: number, event?: MouseEvent): void {
+    showInfo({ kind: "faction", factionID: id }, { shift: event?.shiftKey });
+  }
+  function openFactionMenu(event: MouseEvent | KeyboardEvent, id: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement;
+    const bounds = target.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const markup = `<a href="${factionUrl(id)}">${labelEscaped(factionDisplay)}</a>`;
+    const info = { path: SHOW_INFO, label: word(SHOW_INFO) || "Show Info", info: true, run: (click?: MouseEvent) => openFactionInfo(id, click) };
+    const copy = { path: COPY, label: word(COPY) || "Copy", run: () => { void navigator.clipboard.writeText(markup).catch(() => {}); } };
+    const update = factionLinkMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, [info, copy]);
+    void ownerContactMenuEntries(store, flow, id, factionDisplay, action => contact = action).then(entries => {
+      if (target.isConnected && arc.factionID === id) update([info, ...entries, copy]);
+    });
   }
   const ratio = $derived(arc.missions ? arc.missionsCompleted / arc.missions : 0);
 </script>
@@ -72,7 +112,7 @@
         {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the heading opens its context menu) -->
         <h2 tabindex="0" onkeydown={menu.key}>{title}</h2>
-        {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
+        {#if arc.factionID}<span class="ep-caption" title={localizedFaction ? factionName : undefined}>{factionDisplay}</span>{/if}
         {#if featureTag?.title}
           <button type="button" class="ep-feature" data-content-tag="feature_epic_arcs" onclick={() => openJobBoardBrowse("feature_epic_arcs")}>
             {#if featureTag.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}
@@ -103,10 +143,21 @@
       <div class="ep-progress"><span class="ep-gauge" style:--outer={`${ratio * 360}deg`}><span>{Math.floor(ratio * 100)}%</span></span>
         <div><b>{arc.missionsCompleted.toLocaleString("en-US")}/{arc.missions.toLocaleString("en-US")}</b><small>{word("UI/Agents/MissionsCompleted")}</small></div></div>
     {/if}
-    {#if arc.factionID}<div class="ep-faction">{#if look}<img alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}<span>{resolvedName($names.resolved, "owner", arc.factionID, "")}</span></div>{/if}
+    {#if arc.factionID && factionDisplay}
+      {@const id = arc.factionID}
+      <div class="ep-faction">
+        {#if look}<img alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}
+        <button type="button" class="evelink showInfo ep-faction-link" title={factionHint} aria-haspopup="menu" draggable="true"
+          onclick={event => openFactionInfo(id, event)} ondragstart={event => startLinkDrag(event, factionUrl(id), factionDisplay)}
+          oncontextmenu={event => openFactionMenu(event, id)} onkeydown={event => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openFactionMenu(event, id);
+          }}>{factionDisplay}</button>
+      </div>
+    {/if}
   </div>
   <EpicArcChapters {store} {flow} {arc} {onTalk} />
 </div>
+{#if contact}<ContactActionDialog {store} {flow} action={contact} contactType={contact.scope} done={() => contact = null} />{/if}
 
 <style>
   .ep { display: flex; flex-direction: column; gap: 8px; }

@@ -16676,7 +16676,7 @@ app.post("/api/names", requireAuth, async (req, res, next) => {
       let templates;
       for (const key of Object.keys(names)) {
         const [kind, id] = key.split(":");
-        if (!["localizedStation", "localizedAgent", "localizedType", "localizedSystem", "localizedCorporation"].includes(kind)) continue;
+        if (!["localizedStation", "localizedAgent", "localizedType", "localizedSystem", "localizedCorporation", "localizedFaction"].includes(kind)) continue;
         if (kind === "localizedStation") templates ??= clientWords.templates(Object.values(staticData.NPC_STATION_NAME_LABELS));
         names[key] = staticData.getLocalizedReferenceName(kind, Number(id), config.clientLanguage, templates);
       }
