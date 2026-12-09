@@ -11,7 +11,7 @@
   import { resolvedName } from "../store/names.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   let { store, flow, goal: g, methods, onOpen, onMenu, onClone, onViewParticipants }: {
-    store: ClientStore; flow: AppFlow; goal: CorporationGoal; methods: CorporationGoals["methods"]; onOpen: () => void;
+    store: ClientStore; flow: AppFlow; goal: CorporationGoal; methods: CorporationGoals["methods"]; onOpen: (separate: boolean) => void;
     onMenu?: (e: MouseEvent) => void; onClone?: () => void; onViewParticipants?: () => void;
   } = $props();
   // svelte-ignore state_referenced_locally
@@ -48,10 +48,10 @@
   const lineColor = $derived(g.state === 2 ? "#f39058" : g.state === 3 ? "#5fb85f" : g.state === 4 ? "#d4534f" : "var(--theme-focus, #58a6dc)");
 </script>
 
-<div class="cp-card" style:--line={lineColor} role="button" tabindex="0" onclick={onOpen} onkeydown={event => {
+<div class="cp-card" style:--line={lineColor} role="button" tabindex="0" onclick={event => onOpen(event.shiftKey)} onkeydown={event => {
   if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
-  onOpen();
+  onOpen(event.shiftKey);
 }} oncontextmenu={(e) => { if (!onMenu) return; e.preventDefault(); e.stopPropagation(); onMenu(e); }}>
   <img class="cp-flair" src={flair(g.careerPath)} alt="" />
   <div class="cp-card-top">

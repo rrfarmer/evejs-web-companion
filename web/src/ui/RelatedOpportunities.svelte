@@ -157,7 +157,7 @@
               onClaim={onClaimDaily ? () => onClaimDaily(goal.goalID) : undefined} />
           {:else if row.kind === "corporation" && corporation}
             {@const open = corporation.open}
-            <CorporationGoalCard {store} {flow} goal={row.goal} methods={corporation.methods} onOpen={() => open(row.goal.goalID)} />
+            <CorporationGoalCard {store} {flow} goal={row.goal} methods={corporation.methods} onOpen={separate => open(row.goal.goalID, separate)} />
           {/if}
         </div>
       {/each}

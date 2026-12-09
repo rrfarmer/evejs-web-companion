@@ -15,7 +15,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   let { store, flow, goal: g, methods, canAuthor, onBack, onClaimed, related }: {
     store: ClientStore; flow: AppFlow; goal: CorporationGoal; methods: CorporationGoals["methods"]; canAuthor: boolean;
-    onBack: () => void; onClaimed: () => Promise<void> | void; related?: Snippet;
+    onBack?: () => void; onClaimed: () => Promise<void> | void; related?: Snippet;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -59,7 +59,7 @@
   }
 </script>
 
-<div class="cp-overlay-head"><button class="cp-ghost" onclick={onBack}>{word("UI/Commands/Back")}</button></div>
+{#if onBack}<div class="cp-overlay-head"><button class="cp-ghost" onclick={onBack}>{word("UI/Commands/Back")}</button></div>{/if}
 <div class="cp-details">
   <header class="cp-job-head">
     <img class="cp-flair" src={flair(g.careerPath)} alt="" />
