@@ -9,7 +9,7 @@ const sculptAxes = [["down", "up"], ["right", "left"], ["back", "forward"]];
 const bodySliderShapes = { thin: [0, 0.75], fat: [1, 1], muscular: [2, 0.75] };
 const bodyRegions = new Set(["abs", "chest", "legs", "shoulders", "pelvis", "feet", "neck"]);
 const bodyRegionLimits = { abs_downshape: 0.3, abs_forwardshape: 0.6 };
-const faceLayerOrder = ["eyeshadow", "eyebrows", "scarring", "freckles", "blush", "eyeliner", "lipstick", "eyelashes"];
+const faceLayerOrder = ["eyeshadow", "eyebrows", "scarring", "freckles", "blush", "eyeliner", "lipstick", "eyelashes", "implants"];
 
 function previewSculptRows(appearance) {
   const fields = appearance?.type === "object" && appearance.args?.type === "dict" ? appearance.args.entries : null;
@@ -167,9 +167,14 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
     if (!fields) continue;
     const location = locations?.[fields[1]];
     const resource = resources?.[fields[2]];
-    if (!location || resource?.resGender !== nativeGender || typeof resource.resPath !== "string") continue;
+    if (!location || typeof resource?.resPath !== "string") continue;
     const resourcePath = resource.resPath.toLowerCase()
       .replace(/^res:\/.*\/(?:modular\/(?:female|male)|(?:female|male)\/paperdoll)\//, "");
+    if (location.modifierKey === "makeup/implants" && resourcePath === "makeup/implants/drskull/types/drskull.type") {
+      if (resource.resGender == null || resource.resGender === nativeGender) faceStyles.implants = "drskull";
+      continue;
+    }
+    if (resource.resGender !== nativeGender) continue;
     const piercing = /^(accessories\/(?:nose|lips|brow|earslow|earshigh))\/([a-z0-9_]+)\/types\/([a-z0-9_]+)\.type$/.exec(resourcePath);
     if (piercing && piercing[1] === location.modifierKey) {
       const [, slot, style, variant] = piercing;
@@ -217,7 +222,7 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const location = locations?.[fields[1]];
     const category = location?.colorKey === "hair" && (styles.eyebrows || styles.beard) ? "hair"
       : /^(?:paperdoll\/)?makeup\/([a-z]+)$/.exec(location?.colorKey ?? "")?.[1];
-    if (!category || !styles[category]) continue;
+    if (!category || category === "implants" || !styles[category]) continue;
     const color = names?.[fields[2]]?.colorName;
     const palette = typeof color === "string" && /^[a-z0-9_]+$/i.test(color) ? color.toLowerCase() : "default";
     const secondary = location.hasSecondary && fields[3] ? names?.[fields[3]]?.colorName : null;

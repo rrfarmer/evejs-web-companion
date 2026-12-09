@@ -13,6 +13,43 @@ export interface PortraitImplantMaps {
 
 export type PortraitSurfaceFinish = Partial<Pick<PortraitImplantMaps, "Normal" | "Specular">>;
 
+export interface PortraitDrSkullFinish {
+  normal: PortraitCroppedTexture;
+  specular: PortraitCroppedTexture;
+  specularColor: Vector4;
+}
+
+export function bindPortraitDrSkullFinish(shader: WebGLProgramParametersWithUniforms, finish: PortraitDrSkullFinish): void {
+  shader.uniforms.portraitDrSkullNormal = { value: finish.normal.texture };
+  shader.uniforms.portraitDrSkullNormalRect = { value: finish.normal.rect };
+  shader.uniforms.portraitDrSkullSpecular = { value: finish.specular.texture };
+  shader.uniforms.portraitDrSkullSpecularRect = { value: finish.specular.rect };
+  shader.uniforms.portraitDrSkullSpecularColor = { value: finish.specularColor };
+  shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>", `
+    #include <map_pars_fragment>
+    uniform sampler2D portraitDrSkullNormal, portraitDrSkullSpecular;
+    uniform vec4 portraitDrSkullNormalRect, portraitDrSkullSpecularRect;
+    uniform vec4 portraitDrSkullSpecularColor;
+    vec4 samplePortraitDrSkull(sampler2D map, vec4 rect, vec2 uv, out float inside) {
+      vec2 local = (uv - rect.xy) / rect.zw;
+      vec2 bounds = step(vec2(0.0), local) * step(local, vec2(1.0));
+      inside = bounds.x * bounds.y;
+      return texture2D(map, local);
+    }
+  `).replace("#include <roughnessmap_fragment>", `
+    #include <roughnessmap_fragment>
+    float drSkullSpecularInside;
+    vec2 drSkullSpecular = samplePortraitDrSkull(portraitDrSkullSpecular, portraitDrSkullSpecularRect,
+      vMapUv, drSkullSpecularInside).ra;
+    float drSkullSpecularWeight = portraitDrSkullMask * drSkullSpecularInside;
+    float drSkullGloss = clamp(drSkullSpecular.y * portraitDrSkullSpecularColor.w, 0.0, 1.0);
+    roughnessFactor = mix(roughnessFactor, 1.0 - drSkullGloss, drSkullSpecularWeight);
+  `).replace("#include <lights_physical_fragment>", `
+    #include <lights_physical_fragment>
+    material.specularColor *= mix(vec3(1.0), drSkullSpecular.x * portraitDrSkullSpecularColor.rgb, drSkullSpecularWeight);
+  `);
+}
+
 export function compositePortraitScalpFinish(shader: WebGLProgramParametersWithUniforms, maps: PortraitSurfaceFinish): void {
   for (const [role, map] of Object.entries(maps)) {
     const name = "portraitScalp" + role;

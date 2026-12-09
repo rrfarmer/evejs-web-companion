@@ -1079,6 +1079,22 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   const folder = `${root}/${style}`;
   const slot = category === "eyes" ? "eyes" : `makeup/${category}`;
   const dir = path.join(outRoot, "portrait-head", gender, slot, style);
+  if (category === "implants") {
+    const map = name => {
+      const file = `${folder}/${name}.png`;
+      return { url: copyRes(rf, file, outRoot), rect: portraitPngRect(rf.read(file)) };
+    };
+    const color = readPaperDollYaml(rf, `${folder}/default.color`);
+    const diffuse = map("colorize_head_l"), zones = map("colorize_head_z");
+    fs.mkdirSync(dir, { recursive: true });
+    writeExtracted(path.join(dir, palette + ".json"), JSON.stringify({
+      style, palette, colors: color.colors.map(rgb => rgb.slice(0, 3)),
+      diffuse: diffuse.url, diffuseRect: diffuse.rect, zones: zones.url, zonesRect: zones.rect,
+      normal: map(`drskull_${gender}_head_n`), specular: map("colorize_head_s"),
+      specularColor: color.specularColors[0],
+    }));
+    return;
+  }
   if (category === "eyelashes") {
     const file = `${folder}/colorize_head_l_512.png`;
     fs.mkdirSync(dir, { recursive: true });
@@ -1427,7 +1443,8 @@ function parseArgs(argv) {
     }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
-      if (!/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
+      if (out.portraitMakeup !== "implants/drskull/default" &&
+        !/^(?:(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\1_[a-z0-9_]+|beard\/(?:beard_(?:0[1-9]|10)|stubble|fiveoc))\/[a-z0-9_]+(?:~[a-z0-9_]+)?$/.test(out.portraitMakeup ?? "")) {
         throw new Error("--portrait-makeup needs category/style/palette[~secondary]");
       }
     }

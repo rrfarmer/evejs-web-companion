@@ -180,6 +180,8 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (eyes) return { file: await ensure(rel.slice(1), ["--portrait-head", eyes[1], "--portrait-eyes", eyes[2]]) };
   const makeup = /^\/portrait-head\/(female|male)\/makeup\/((blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|scarring|eyelashes)\/\3_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?)\.json$/.exec(rel);
   if (makeup) return { file: await ensure(rel.slice(1), ["--portrait-head", makeup[1], "--portrait-makeup", makeup[2]]) };
+  const implant = /^\/portrait-head\/(female|male)\/makeup\/(implants\/drskull\/default)\.json$/.exec(rel);
+  if (implant) return { file: await ensure(rel.slice(1), ["--portrait-head", implant[1], "--portrait-makeup", implant[2]]) };
   const beard = /^\/portrait-head\/male\/makeup\/(beard\/(?:(?:beard_(?:0[1-9]|10))\/hair_(?:default|\d{2}_a)(?:~\d{2}_bc)?|(?:stubble|fiveoc)\/default))\.json$/.exec(rel);
   if (beard) return { file: await ensure(rel.slice(1), ["--portrait-head", "male", "--portrait-makeup", beard[1]]) };
   const hairFit = /^\/portrait-hair\/(female|male)\/(hair_[a-z0-9_]+)\/morphs\/(pushhair(?:glasses|up)shape)\.json$/.exec(rel);
