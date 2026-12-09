@@ -1416,6 +1416,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const explorationSuit = slot === "outer" && /^explorationsuit_[fm]01$/.test(style);
   const factionJacket = slot === "outer" && /^jacketm?fbr01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
+  const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const sharedFit = footwear || trousers || ["outer", "topouter", "topmiddle", "bottommiddle"].includes(slot);
   const masks = slot === "accessories/masks";
   const headwear = glasses || masks;
@@ -1458,7 +1459,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const authoredColors = palettePath ? readYaml(palettePath)?.colors : null;
   const colors = Array.isArray(authoredColors) && authoredColors.length >= 3 &&
     authoredColors.slice(0, 3).every(color => Array.isArray(color) && color.length === 4 && color.every(Number.isFinite))
-    ? authoredColors.slice(0, 3) : [];
+    ? authoredColors.slice(0, 3) : quafeShirt && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
   const metadataAt = (base, variant) => paperDollMetadataPath(rf, base, variant);
   const metadataPath = sharedFit ? metadataAt(folder, variation)
     : fittedEyewear ? layers.map(layer => `${layer}/metadata.yaml`).find(resource => rf.has(resource)) : `${folder}/metadata.yaml`;
