@@ -21,6 +21,13 @@ interface PortraitIdleTransition {
   blend: number;
 }
 
+export interface PortraitBreathing {
+  amount: number;
+  reference: Record<string, { weight: number; track: PortraitBoneTrack }>;
+  start: string;
+  clips: Record<string, PortraitIdle>;
+}
+
 function playIdleSequence(idle: PortraitIdle, load: (name: string) => Promise<PortraitIdle | null>) {
   const sequence = idle.sequence;
   const cache = new Map<string, PortraitIdle>();
@@ -84,6 +91,58 @@ function trackSampler() {
   };
 }
 
+function bindBreathing(layer: PortraitBreathing, bones: ReadonlyMap<string, { bone: Bone }[]>) {
+  const sample = trackSampler();
+  const incoming = trackSampler();
+  const play = playIdleSequence(layer.clips[layer.start]!, async name => layer.clips[name] ?? null);
+  const channels = Object.entries(layer.reference).flatMap(([name, { weight, track }]) => {
+    const copies = bones.get(name);
+    if (!copies) return [];
+    const reference = sample(track, 0, 0);
+    return [{
+      name, track, copies, weight: weight * layer.amount,
+      position: reference.position.clone(),
+      orientation: reference.orientation.clone(),
+      inverse: reference.orientation.clone().invert(),
+      scale: reference.scale.clone(),
+    }];
+  });
+  const position = new Vector3(), scale = new Vector3(), rotation = new Quaternion();
+  const origin = new Quaternion();
+  return (elapsed: number) => {
+    const { clip, time, target } = play(elapsed);
+    for (const channel of channels) {
+      const { name, track, copies, weight, inverse } = channel;
+      const current = clip.tracks[name];
+      const next = target?.clip.tracks[name];
+      const from = sample(current, time, target ? 0 : clip.duration);
+      const to = target && incoming(next, target.time, 0);
+      if (track.position) {
+        position.copy(current?.position ? from.position : channel.position);
+        if (target && to) position.lerp(next?.position ? to.position : channel.position, target.mix);
+        position.sub(channel.position).multiplyScalar(weight);
+      }
+      if (track.orientation) {
+        rotation.copy(current?.orientation ? from.orientation : channel.orientation);
+        if (target && to) rotation.slerp(next?.orientation ? to.orientation : channel.orientation, target.mix);
+        rotation.premultiply(inverse);
+        origin.identity().slerp(rotation, weight);
+      }
+      if (track.scaleShear) {
+        scale.copy(current?.scaleShear ? from.scale : channel.scale);
+        if (target && to) scale.lerp(next?.scaleShear ? to.scale : channel.scale, target.mix);
+        scale.divide(channel.scale);
+        scale.set(1 + (scale.x - 1) * weight, 1 + (scale.y - 1) * weight, 1 + (scale.z - 1) * weight);
+      }
+      for (const { bone } of copies) {
+        if (track.position) bone.position.add(position);
+        if (track.orientation) bone.quaternion.multiply(origin);
+        if (track.scaleShear) bone.scale.multiply(scale);
+      }
+    }
+  };
+}
+
 export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
   load: (name: string) => Promise<PortraitIdle | null>) {
   type BindPose = { bone: Bone; position: Vector3; orientation: Quaternion; scale: Vector3 };
@@ -98,6 +157,7 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
   const play = playIdleSequence(idle, load);
   const sampleFrom = trackSampler();
   const sampleTo = trackSampler();
+  let breathe: ((elapsed: number) => void) | undefined;
   const paint = (elapsed: number) => {
     const { clip, time, target } = play(elapsed);
     for (const [name, copies] of rest) {
@@ -117,6 +177,7 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
         }
       }
     }
+    breathe?.(elapsed);
   };
   const reset = () => {
     for (const [, copies] of rest) {
@@ -127,5 +188,5 @@ export function bindPortraitIdle(root: Object3D, idle: PortraitIdle,
       }
     }
   };
-  return { paint, reset };
+  return { paint, reset, setBreathing: (layer: PortraitBreathing) => { breathe = bindBreathing(layer, bones); } };
 }

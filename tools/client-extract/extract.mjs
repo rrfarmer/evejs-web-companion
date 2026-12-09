@@ -8,7 +8,7 @@
 //        [--turret <res path of a turret module's graphic> ...] [--gfx-turrets] [--ammo-colors] [--sof-materials] [--missile <missile typeID> ...]
 //        [--ship-info] (the Ship Info scene, faction backgrounds and light rig, needs --sde)
 //        [--portrait-head <female|male>] (the skinned character-creation base head)
-//        [--portrait-pose [--portrait-pose-node <name>]] (the full-body preview's idle and fidget clips)
+//        [--portrait-pose [--portrait-pose-node <name>]] (full-body preview clips and breathing layer)
 //        [--portrait-morph <name>] (one sparse morph from that head)
 //        [--portrait-eyes <style/palette>] (a saved iris layer for that head)
 //        [--portrait-makeup <category/style/palette[~secondary]>] (a saved face layer for that head)
@@ -970,48 +970,110 @@ function portraitTransitionEnabled(transition) {
   return !conditions.length || (transition.AndConditions ? conditions.every(Boolean) : conditions.some(Boolean));
 }
 
+const portraitStartNode = machine =>
+  machine?.containerToken?.ChildTokens?.[machine.state_machineToken?.StartState]?.Variant;
+const portraitNodeID = node => node?.nodeToken?.Name?.toLowerCase();
+
+function portraitMachine(machine) {
+  const nodes = new Map((machine?.containerToken?.ChildTokens ?? []).map(({ Variant }) => [portraitNodeID(Variant), Variant]));
+  const start = portraitNodeID(portraitStartNode(machine));
+  const routes = Object.fromEntries([...nodes].map(([id, entry]) => [id, entry.nodeToken.Transitions.flatMap(({ Variant }) => {
+    const timing = Variant.tr_onloopToken;
+    const edge = Variant.transitionToken;
+    const to = portraitNodeID(edge.EndNode);
+    return timing && nodes.has(to) && portraitTransitionEnabled(edge) ?
+      [{ to, probability: timing.Probability, lookAhead: timing.LookAhead, blend: edge.Duration }] : [];
+  })]));
+  return { nodes, sequence: { start, routes } };
+}
+
+async function portraitPoseClip(rf, directory, gender, animationSet, node) {
+  const animation = node?.anim_sourceToken;
+  const spec = animationSet?.AnimationSpecs?.[animation?.AnimationSlot?.SlotIndex];
+  const asset = spec?.SourceReference?.SourceFilename?.replaceAll("\\", "/").toLowerCase();
+  const match = /^\.\.\/(female|male)\/granny\/([a-z0-9_]+\.gr2)$/.exec(asset ?? "");
+  if (!match || match[1] !== gender) throw new Error("Unresolved full-body preview animation source");
+  const source = `${directory}/${gender}/granny/${match[2]}`;
+  const { root } = await readGranny(rf.read(source), source);
+  const { animations, unsupported } = readAnimations(root);
+  const clip = animations[spec.AnimationIndex];
+  if (!clip || !(clip.duration > 0) || !(animation.Speed > 0) || Object.keys(unsupported).length) {
+    throw new Error(`${source}: unsupported full-body preview curves`);
+  }
+  return { source, duration: clip.duration, speed: animation.Speed, tracks: clip.tracks };
+}
+
+async function portraitBreathing(graph, readClip) {
+  const layer = graph.containerToken.ChildTokens.find(({ Variant }) =>
+    Variant?.nodeToken?.Name === "BreathingAdditive")?.Variant;
+  const input = name => layer?.nodeToken?.InputEdges?.find(edge => edge.EdgeName === name);
+  const amountEdge = input("Amount");
+  const forward = amountEdge?.OtherNode?.nodeToken;
+  const controlEdge = forward?.InputEdges?.find(edge =>
+    edge.EdgeName === forward.OutputEdges[amountEdge.OtherNodeEdge]?.EdgeName);
+  const amount = controlEdge?.OtherNode?.parametersToken?.Parameters?.columns?.DefaultValue?.data[controlEdge.OtherNodeEdge];
+  const mask = input("Mask")?.OtherNode?.mask_sourceToken?.Mask;
+  const { nodes, sequence } = portraitMachine(input("Delta")?.OtherNode);
+  if (amount === undefined || !mask || !nodes.has(sequence.start)) throw new Error("Unresolved preview breathing layer");
+  const base = await readClip(input("Base")?.OtherNode);
+  const weights = new Map(mask.Weights.map(({ Name, Weight }) => [Name, Weight]));
+  const reference = {};
+  const clips = {};
+  for (const [name, node] of nodes) {
+    const clip = await readClip(node);
+    const tracks = {};
+    for (const [bone, track] of Object.entries(clip.tracks)) {
+      const weight = weights.get(bone) ?? mask.DefaultWeight;
+      if (!weight) continue;
+      const parts = {};
+      const anchors = {};
+      for (const [channel, curve] of Object.entries(track)) {
+        const neutral = base.tracks[bone]?.[channel];
+        if (!curve || !neutral) continue;
+        const value = neutral.values.slice(0, neutral.width);
+        if (neutral.values.some((item, i) => Math.abs(item - value[i % neutral.width]) > 1e-6)) {
+          throw new Error(`${base.source}: moving breathing reference ${bone} ${channel}`);
+        }
+        if (curve.values.every((item, i) => Math.abs(item - value[i % curve.width]) <= 1e-6)) continue;
+        parts[channel] = curve;
+        anchors[channel] = { times: [0], values: value, width: neutral.width };
+      }
+      if (!Object.keys(parts).length) continue;
+      tracks[bone] = parts;
+      const entry = reference[bone] ??= { weight, track: {} };
+      Object.assign(entry.track, anchors);
+    }
+    clips[name] = { ...clip, tracks };
+  }
+  clips[sequence.start].sequence = sequence;
+  return { amount, reference, start: sequence.start, clips };
+}
+
 async function extractPortraitPose(rf, gender, outRoot, requestedNode) {
   const directory = "res:/animation/charactercreatorv2";
   const state = `${directory}/gstate/charactercreator_gstate_${gender}_master.gsf`;
   const { root } = await readGranny(rf.read(state), state);
-  const start = machine => machine?.containerToken?.ChildTokens?.[machine.state_machineToken?.StartState]?.Variant;
-  const graph = start(root.StateMachine);
+  const graph = portraitStartNode(root.StateMachine);
+  const readClip = node => portraitPoseClip(rf, directory, gender, root.AnimationSets[0], node);
+  if (requestedNode === "breathing") {
+    const breathing = await portraitBreathing(graph, readClip);
+    const file = path.join(outRoot, "portrait-head", gender + ".pose", "breathing.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeExtracted(file, JSON.stringify(breathing));
+    return;
+  }
   const base = graph?.containerToken?.ChildTokens?.find(({ Variant }) =>
     /^base_?animations(?:male)?$/i.test(Variant?.nodeToken?.Name))?.Variant;
-  const body = start(base);
-  const nodeID = node => node?.nodeToken?.Name?.toLowerCase();
-  const first = nodeID(start(body));
-  const nodes = new Map((body?.containerToken?.ChildTokens ?? []).map(({ Variant }) => [nodeID(Variant), Variant]));
-  const node = nodes.get(requestedNode ?? first);
-  const idle = node?.anim_sourceToken;
-  const spec = root.AnimationSets?.[0]?.AnimationSpecs?.[idle?.AnimationSlot?.SlotIndex];
-  const asset = spec?.SourceReference?.SourceFilename?.replaceAll("\\", "/").toLowerCase();
-  const match = /^\.\.\/(female|male)\/granny\/([a-z0-9_]+\.gr2)$/.exec(asset ?? "");
-  if (!match || match[1] !== gender || !/^fullbody(?:male)?$/i.test(body?.nodeToken?.Name ?? "")) {
+  const body = portraitStartNode(base);
+  if (!/^fullbody(?:male)?$/i.test(body?.nodeToken?.Name ?? "")) {
     throw new Error(`${state}: unresolved full-body starting idle`);
   }
-  const source = `${directory}/${gender}/granny/${match[2]}`;
-  const { root: clipRoot } = await readGranny(rf.read(source), source);
-  const { animations, unsupported } = readAnimations(clipRoot);
-  const clip = animations[spec.AnimationIndex];
-  if (!clip || !(clip.duration > 0) || !(idle.Speed > 0) || Object.keys(unsupported).length) {
-    throw new Error(`${source}: unsupported full-body idle curves`);
-  }
-  const sequence = requestedNode ? null : Object.fromEntries([...nodes].map(([id, entry]) => {
-    const routes = entry.nodeToken.Transitions.flatMap(({ Variant }) => {
-      const timing = Variant.tr_onloopToken;
-      const edge = Variant.transitionToken;
-      const to = nodeID(edge.EndNode);
-      return timing && nodes.has(to) && portraitTransitionEnabled(edge) ?
-        [{ to, probability: timing.Probability, lookAhead: timing.LookAhead, blend: edge.Duration }] : [];
-    });
-    return [id, routes];
-  }));
+  const { nodes, sequence } = portraitMachine(body);
+  const clip = await readClip(nodes.get(requestedNode ?? sequence.start));
   const dir = path.join(outRoot, "portrait-head", ...(requestedNode ? [gender + ".pose"] : []));
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, (requestedNode ?? gender + ".pose") + ".json"), JSON.stringify({
-    state, source, duration: clip.duration, speed: idle.Speed, tracks: clip.tracks,
-    ...(sequence ? { sequence: { start: first, routes: sequence } } : {}),
+    state, ...clip, ...(!requestedNode ? { sequence } : {}),
   }));
 }
 
