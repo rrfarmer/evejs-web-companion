@@ -434,6 +434,14 @@
     open = null;
     await flow.openMissionDetails(agentID);
   }
+  function viewArcMission(agentID: number, separate: boolean): void {
+    if (!separate || !openSeparateMission) openArc = null;
+    void openMissionPage(agentID, separate);
+  }
+  async function talkToEpicAgent(agentID: number): Promise<void> {
+    await flow.openConversation(agentID);
+    showAgents?.();
+  }
   onMount(() => {
     flow.requestWords(LABELS);
     void load();
@@ -638,7 +646,8 @@
     {:else if dungeonOpen}
       <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }} />
     {:else if arcOpen}
-      <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} featureTag={epic?.featureTag ?? null} onBack={() => { openArc = null; }} onViewMission={(agentID, separate) => { if (!separate || !openSeparateMission) openArc = null; void openMissionPage(agentID, separate); }} onTalk={async (agentID) => { await flow.openConversation(agentID); showAgents?.(); }} />
+      <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} featureTag={epic?.featureTag ?? null}
+        onBack={() => { openArc = null; }} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
       <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)} />
     {:else if goalOpen}
@@ -698,7 +707,9 @@
       <div class="jb-cards" title={tab === "browse" ? word(O + (browseFeature === "feature_agent_missions" ? "VisibilityAgentMissions" : "VisibilityFreelanceProjects")) : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
-          <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} arc={a} featureTag={epic?.featureTag ?? null} onOpen={separate => openArcPage(a.epicArcID, separate)} /></div>
+          <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} {onShowSystem} {onShowMapBrowser} arc={a}
+            featureTag={epic?.featureTag ?? null} onOpen={separate => openArcPage(a.epicArcID, separate)}
+            onViewMission={viewArcMission} onTalk={talkToEpicAgent} /></div>
         {/each}
         {#each shownMissions as m (m.agentID)}
           <div class="jb-slot" style:order={place(`mission:${m.agentID}`)}><MissionJobCard {store} {flow} mission={m} onOpen={separate => void openMissionPage(m.agentID!, separate)} /></div>

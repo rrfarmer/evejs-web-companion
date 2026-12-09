@@ -14,7 +14,12 @@
   import { resolvedName } from "../store/names.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, arc, featureTag, onOpen }: { store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"]; onOpen: (separate: boolean) => void } = $props();
+  import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
+  let { store, flow, arc, featureTag, onOpen, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"];
+    onOpen: (separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -25,7 +30,6 @@
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
   $effect(() => {
     flow.requestWords(["UI/Agency/EpicArcAvailable", "UI/Menusvc/MenuHints/Unavailable", "UI/Agency/EpicArcComplete", ...[arc.nameID, featureTag?.title ?? null].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
-    if (arc.activeAgentID) flow.requestAgentSolarSystem(arc.activeAgentID);
   });
   $effect(() => {
     if (systemID === null) return;
@@ -42,26 +46,34 @@
   const security = $derived(systemID === null ? null : $names.systemSecurity?.[systemID] ?? null);
 </script>
 
-<div class="ea-card" role="button" tabindex="-1" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)} onkeydown={() => {}}>
-  {#if look}<img class="ea-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
-  <div class="ea-gradient"></div>
-  {#if look}<img class="ea-logo" alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}
-  <div class="ea-top">
-    {#if featureTag?.icon}<img class="ea-tag" alt="" src={clientTexture(featureTag.icon)} />{/if}
-    <span class="ea-dim">{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
-    {#if arc.state === ARC_STARTED}<span class="ea-gauge" style:--outer={`${ratio * 360}deg`}><span>{Math.floor(ratio * 100)}%</span></span>{/if}
-  </div>
-  {#if systemID !== null}<div class="ea-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", systemID, "")}</div>{/if}
-  <div class="ea-middle">
-    {#if arc.factionID}<div class="ea-sub">{resolvedName($names.resolved, "owner", arc.factionID, "")}</div>{/if}
-    <div class="ea-title">{arc.nameID ? word(`#${arc.nameID}`) : ""}</div>
-  </div>
-  {#if state}
-    <div class="ea-state" style:color={state.color}>
-      <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/${state.icon}_16px.png`)} /> {state.text}
+<EpicArcContextMenu {store} {flow} {arc} {onTalk} {onViewMission} {onShowSystem} {onShowMapBrowser}>
+  {#snippet children(menu)}
+    <div class="ea-card" role="button" tabindex="0" style:border-left-color={state?.color ?? "var(--theme-focus, #58a6dc)"}
+      onclick={event => onOpen(event.shiftKey)} oncontextmenu={menu.open} onkeydown={event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(event.shiftKey); }
+        else menu.key(event);
+      }}>
+      {#if look}<img class="ea-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
+      <div class="ea-gradient"></div>
+      {#if look}<img class="ea-logo" alt="" src={clientTexture(`res:/UI/Texture/eveicon/faction_logos/${look.logo}_64px.png`)} />{/if}
+      <div class="ea-top">
+        {#if featureTag?.icon}<img class="ea-tag" alt="" src={clientTexture(featureTag.icon)} />{/if}
+        <span class="ea-dim">{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
+        {#if arc.state === ARC_STARTED}<span class="ea-gauge" style:--outer={`${ratio * 360}deg`}><span>{Math.floor(ratio * 100)}%</span></span>{/if}
+      </div>
+      {#if systemID !== null}<div class="ea-system">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", systemID, "")}</div>{/if}
+      <div class="ea-middle">
+        {#if arc.factionID}<div class="ea-sub">{resolvedName($names.resolved, "owner", arc.factionID, "")}</div>{/if}
+        <div class="ea-title">{arc.nameID ? word(`#${arc.nameID}`) : ""}</div>
+      </div>
+      {#if state}
+        <div class="ea-state" style:color={state.color}>
+          <img alt="" src={clientTexture(`res:/UI/Texture/eveicon/${state.icon}_16px.png`)} /> {state.text}
+        </div>
+      {/if}
     </div>
-  {/if}
-</div>
+  {/snippet}
+</EpicArcContextMenu>
 
 <style>
   .ea-card { position: relative; overflow: hidden; cursor: pointer; height: 176px; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; border-left: 2px solid; background: #000; border-radius: 0 8px 8px 0; grid-column: 1 / -1; }

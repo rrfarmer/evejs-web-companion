@@ -5,17 +5,13 @@
   // (EpicArcChapters: the arc's chapter titles in order, the current one marked). The call to action (get_cta_buttons):
   // UI/Chat/StartConversationAgent with the active agent (agents.OpenDialogueWindow: the conversation, in the Agents window), and while started UI/Opportunities/ViewActiveEpicArcMission
   // (the active mission's page, opened by onViewMission). The top button opens the Agency's Epic Arcs group.
-  import { onDestroy } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, EpicArcsRead } from "../app/flow.ts";
   import { ARC_STARTED, EPIC_ARC_LOOKS, type EpicArcView } from "../bridge/epicArcs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import type { BookmarkPlace } from "../bridge/locationsList.ts";
-  import { ContextMenu } from "../play/contextMenu.ts";
   import { resolvedName } from "../store/names.ts";
-  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
-  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
@@ -33,26 +29,10 @@
   const agents = store.agents;
   const look = $derived(EPIC_ARC_LOOKS[arc.epicArcID] ?? null);
   const systemID = $derived(arc.activeAgentID ? $agents.agentSolarSystems[arc.activeAgentID] ?? null : null);
-  const locationMenu = new ContextMenu();
-  let bookmark = $state<BookmarkPlace | null>(null);
-  onDestroy(() => locationMenu.close());
   $effect(() => {
-    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", ...mapLocationMenuWords, ...(look ? [look.tagLine] : []),
+    flow.requestWords(["UI/Commands/Back", "UI/Agents/MissionsCompleted", "UI/Chat/StartConversationAgent", "UI/Opportunities/ViewActiveEpicArcMission", "UI/Opportunities/OpenAgency", ...(look ? [look.tagLine] : []),
       ...[arc.nameID, featureTag?.title ?? null, ...arc.chapterIDs].filter((x): x is number => x !== null).map((x) => `#${x}`)]);
   });
-  $effect(() => {
-    if (arc.activeAgentID) flow.requestAgentSolarSystem(arc.activeAgentID);
-  });
-  function openSystemMenu(event: MouseEvent | KeyboardEvent, id: number): void {
-    event.preventDefault();
-    event.stopPropagation();
-    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
-    const local = $names.resolved[`localizedSystem:${id}`] ?? undefined;
-    const name = () => local ?? resolvedName($names.resolved, "system", id, "");
-    locationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom,
-      mapLocationMenu(store, flow, id, name, saved => bookmark = saved, onShowSystem, onShowMapBrowser, 5, local));
-  }
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open Agency");
   const ratio = $derived(arc.missions ? arc.missionsCompleted / arc.missions : 0);
@@ -65,16 +45,21 @@
       <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
     </button>
   </div>
-  <header class="ep-head">
-    {#if look}<img class="ep-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
-    <div class="ep-gradient"></div>
-    <span class="ep-caption">{#if featureTag?.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
-    {#if systemID !== null}
-      <OpportunitySystemChip {store} {flow} {systemID} class="ep-system" onMenu={openSystemMenu} />
-    {/if}
-    <h2>{arc.nameID ? word(`#${arc.nameID}`) : ""}</h2>
-    {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
-  </header>
+  <EpicArcContextMenu {store} {flow} {arc} {onTalk} {onViewMission} {onShowSystem} {onShowMapBrowser}>
+    {#snippet children(menu)}
+      <header class="ep-head" role="group" oncontextmenu={menu.open}>
+        {#if look}<img class="ep-bg" alt="" src={clientTexture(`res:/UI/Texture/classes/Opportunities/${look.background}.png`)} />{/if}
+        <div class="ep-gradient"></div>
+        <span class="ep-caption">{#if featureTag?.icon}<img alt="" src={clientTexture(featureTag.icon)} />{/if}{featureTag?.title ? word(`#${featureTag.title}`) : ""}</span>
+        {#if systemID !== null}
+          <OpportunitySystemChip {store} {flow} {systemID} class="ep-system" onMenu={menu.system} />
+        {/if}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the heading opens its context menu) -->
+        <h2 tabindex="0" onkeydown={menu.key}>{arc.nameID ? word(`#${arc.nameID}`) : ""}</h2>
+        {#if arc.factionID}<span class="ep-caption">{resolvedName($names.resolved, "owner", arc.factionID, "")}</span>{/if}
+      </header>
+    {/snippet}
+  </EpicArcContextMenu>
   <div class="ep-cta">
     <!-- EpicArcJob.get_cta_buttons: while active the active mission first, then the conversation. -->
     {#if arc.state === ARC_STARTED && arc.activeAgentID}
@@ -104,7 +89,6 @@
     </ol>
   {/if}
 </div>
-{#if bookmark}<BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />{/if}
 
 <style>
   .ep { display: flex; flex-direction: column; gap: 8px; }

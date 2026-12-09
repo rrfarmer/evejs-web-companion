@@ -17,6 +17,7 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
+  import { agentActionsLabels as ownerMenuLabels, opportunityAgentActions } from "./opportunityAgentMenu.ts";
   import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { questionMarkup, questionText, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
@@ -209,11 +210,6 @@
     untrack: ["UI/Common/Untrack", "Untrack"],
   } as const;
   const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
-  const ownerMenuLabels = {
-    talk: ["UI/Chat/StartConversationAgent", "Start Conversation"],
-    addAgent: ["UI/PeopleAndPlaces/AddToAddressbook", "Add to Address Book"],
-    removeAgent: ["UI/PeopleAndPlaces/RemoveFromAddressbook", "Remove from Address Book"],
-  } as const;
   const contactMenuLabels = {
     contact: [
       ["UI/PeopleAndPlaces/AddContact", "Add Contact"], ["UI/PeopleAndPlaces/EditContact", "Edit Contact"],
@@ -269,42 +265,11 @@
     });
   }
 
-  async function agentMenuEntries(id: number): Promise<ContextEntry[]> {
-    const record = $agents.agentRecords[id];
-    const location = record?.stationID ?? record?.solarSystemID ?? null;
-    const entries = [menuEntry(ownerMenuLabels.talk, () => talkToAgent(id))];
-    if (location !== null) {
-      const station = isStation(location);
-      const route = celestialRouteEntries(location, isWaypointPlace(location), place.locationID, flow.waypoints.get());
-      if (route.setDestination) entries.push(menuEntry(stationMenuLabels.destination, () => flow.setDestination(location)));
-      if (route.addWaypoint) entries.push(menuEntry(stationMenuLabels.add, () => flow.addWaypoint(location)));
-      if (route.removeWaypoint) entries.push(menuEntry(stationMenuLabels.remove, () => flow.clearWaypoints(location)));
-      entries.push(menuEntry(stationMenuLabels.save, () => {
-        homeStationID = null;
-        bookmark = {
-          itemID: location, askIfKnown: true,
-          name: () => nameWithAgents(station ? "station" : "system", location),
-          typeName: () => plainText($words.templates[station ? "UI/Common/LocationTypes/Station" : "UI/Common/SolarSystem"] ?? (station ? "Station" : "Solar System")),
-        };
-      }));
-    }
-    const book = await flow.addressBook().catch(() => null);
-    if (book) {
-      const exists = book.agents.some(agent => agent.agentID === id);
-      entries.push(menuEntry(exists ? ownerMenuLabels.removeAgent : ownerMenuLabels.addAgent, () => {
-        void run(async () => {
-          if (!exists) return flow.addAgentToAddressBook(id);
-          if (!await flow.askDialog("RemoveAgents", null, "Remove the selected agent from the address book?")) return;
-          await flow.deleteContacts([id]);
-          const folders = flow.agentFolders();
-          flow.keepAgentFolders({
-            ...folders,
-            folders: folders.folders.map(folder => ({ ...folder, groupItems: folder.groupItems.filter(agentID => agentID !== id) })),
-          });
-        });
-      }));
-    }
-    return entries;
+  function agentMenuEntries(id: number): Promise<ContextEntry[]> {
+    return opportunityAgentActions(store, flow, id, () => talkToAgent(id), saved => {
+      homeStationID = null;
+      bookmark = saved;
+    }, run);
   }
 
   function openOwnerMenu(event: MouseEvent | KeyboardEvent, kind: "agent" | "corporation", id: number,
