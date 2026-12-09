@@ -61,7 +61,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
@@ -101,7 +101,7 @@
     "eve_public.dailygoal.api.RedeemedNotice",
   ]);
   const LABELS = [O + "OpportunitiesAmount", "UI/Generic/Filters", "UI/Common/Search", "UI/Common/SortBy", O + "DefaultSortName", "UI/Common/Name", "UI/Inventory/NameReversed",
-    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
+    "UI/Corporations/Goals/NumJumps", "UI/Corporations/Goals/NumJumpsReversed", "UI/Common/TimeRemainingFilter", "UI/Common/TimeRemainingReversedFilter", O + "WindowTitle", O + "TabNameActive", O + "TabNameUnclaimedRewards", O + "VisibilityFreelanceProjects", O + "VisibilityAgentMissions", O + "NoOpportunitiesFound", O + "ClaimAll", O + "FailedToLoad",
     N + "NoJobsDiscoveredTitle", N + "NoJobsDiscoveredDescription", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureHeader", "UI/Corporations/FreelanceProjects/Dialogs/ConfirmClosureBody", "UI/Corporations/FreelanceProjects/YouAreAParticipant", "UI/Corporations/Goals/ClaimValue", "UI/Common/ISK", "UI/Common/Track", "UI/Common/Untrack", REWARDS_COUNT, DAILY_CLAIM_ERROR, MTO, MTO_READY, MTO_STARTED, "#1056273", "#1056274"];
   const nameAny = (k: Parameters<typeof resolvedName>[1], id: number) => resolvedName($names.resolved, k, id, "");
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: nameAny }));
@@ -121,7 +121,16 @@
   // it), each job kept by check_content_tags against its kind's _get_content_tag_ids (bridge/jobBoardTags.ts). A filter
   // chip per tag (PageFilters._update_filter_chips: ContentTagChip selected, its click removes the tag).
   let contentTagFilter = $state.raw<readonly string[]>([]);
-  let tagInfo = $state.raw<Readonly<Record<string, { readonly title: number | null; readonly type: string | null; readonly icon: string | null } | null>>>({});
+  let browsePrimaryTag: string | null = null;
+  let browseFeature = $state<string | null>(null);
+  let featureFilters = new Map<string, { tags: readonly string[]; keywords: readonly string[]; search: string }>();
+  function leaveBrowseFeature(): void {
+    if (browseFeature !== null) {
+      featureFilters.set(browseFeature, { tags: contentTagFilter, keywords, search: searchText });
+      browseFeature = null;
+    }
+  }
+  let tagInfo = $state.raw<Readonly<Record<string, api.ContentTagFacts | null>>>({});
   // PageFilters._toggle_filters: settings.char.ui opportunitiesFiltersExpanded (default False)
   const FILTERS_SHOWN_KEY = "evejs.jobBoard.opportunitiesFiltersExpanded";
   let filtersShown = $state((() => { try { return localStorage.getItem(FILTERS_SHOWN_KEY) === "1"; } catch { return false; } })());
@@ -234,7 +243,8 @@
     const ids = [...new Set([...contentTagFilter, ...shownTagSets.flat()])].filter((id) => !(id in tagInfo));
     if (ids.length) void api.loadContentTags(ids).then((got) => {
       tagInfo = { ...tagInfo, ...got };
-      flow.requestWords(Object.values(got).flatMap((tag) => tag?.title ? ["#" + tag.title] : []));
+      flow.requestWords(Object.values(got).flatMap(tag =>
+        [tag?.title, tag?.description].flatMap(id => id ? [`#${id}`] : [])));
     }).catch(() => {});
     if (!methodTagsAsked) {
       methodTagsAsked = true;
@@ -535,7 +545,33 @@
       return;
     }
     // open_browse_page(content_tag_id): the browse page's filter becomes the tag (set_page_arguments -> set_filters)
-    if (r.contentTag) contentTagFilter = [r.contentTag];
+    if (r.contentTag) {
+      if (openMission !== null) flow.closeMissionDetails();
+      open = null;
+      openMission = null;
+      openGoal = null;
+      openDaily = null;
+      openArc = null;
+      tab = "browse";
+      const target = r.contentTag;
+      if (browseFeature !== target) {
+        const wasFeature = browseFeature !== null;
+        leaveBrowseFeature();
+        if (PRIMARY_MISSION_FEATURE_TAGS.has(target)) {
+          const saved = featureFilters.get(target);
+          browseFeature = target;
+          contentTagFilter = saved?.tags ?? [target];
+          keywords = saved?.keywords ?? [];
+          searchText = saved?.search ?? "";
+        } else if (wasFeature || browsePrimaryTag !== target) {
+          browsePrimaryTag = target;
+          contentTagFilter = [target];
+          keywords = [];
+          searchText = "";
+        }
+      }
+      return;
+    }
     if (r.projectID) { tab = "browse"; open = r.projectID; openCorp = r.corporationID; } else { tab = r.page; open = null; }
   });
   async function closeJob(p: FreelanceProject): Promise<void> {
@@ -558,7 +594,15 @@
 
 <div class="jb">
   <div class="jb-tabs">
-    <button class:on={tab === "browse"} onclick={() => { tab = "browse"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "WindowTitle")}</button>
+    <button class:on={tab === "browse"} onclick={() => {
+      if (browseFeature !== null) {
+        leaveBrowseFeature();
+        browsePrimaryTag = null;
+        contentTagFilter = [];
+        keywords = [];
+        searchText = "";
+      }
+      tab = "browse"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "WindowTitle")}</button>
     <button class:on={tab === "active"} onclick={() => { tab = "active"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameActive")}{#if activeCount}<span class="jb-count">{activeCount}</span>{/if}</button>
     <button class:on={tab === "unclaimed"} onclick={() => { tab = "unclaimed"; open = null; openMission = null; openGoal = null; openDaily = null; openArc = null; openDungeon = null; operationID = null; }}>{word(O + "TabNameUnclaimedRewards")}{#if unclaimedCount}<span class="jb-count gold">{unclaimedCount}</span>{/if}</button>
   </div>
@@ -595,6 +639,13 @@
           {#if unclaimedCount > 1}<button disabled={busy} onclick={() => void claimAll()}>{word(O + "ClaimAll")}</button>{/if}
         </div>
       {/if}
+      {#if tab === "browse" && browseFeature !== null}
+        {@const feature = tagInfo[browseFeature]}
+        <header class="jb-feature-heading" data-feature-tag={browseFeature}>
+          <h2>{#if feature?.icon}<img alt="" src={clientTexture(feature.icon)} />{/if}{tagTitle(browseFeature)}</h2>
+          {#if feature?.description}<p>{word(`#${feature.description}`)}</p>{/if}
+        </header>
+      {/if}
       {#if tab === "browse"}<div class="jb-filters">
           <b class="jb-amount">{word(O + "OpportunitiesAmount", { amount: shownTagSets.length })}</b>
           <input class="jb-search" type="search" list="jb-tag-titles" placeholder={word("UI/Common/Search") || "Search"} bind:value={searchText}
@@ -608,11 +659,11 @@
             </select></label>
         </div>{/if}
       {#if tab === "browse" && (filtering || filtersShown && availableTags.length)}<div class="jb-chips">{#each keywords as keyword (keyword)}<button type="button" class="jb-chip selected" data-keyword={keyword}
-          onclick={() => { keywords = keywords.filter((k) => k !== keyword); }}>{keyword} <span aria-hidden="true">×</span></button>{/each}{#each contentTagFilter as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
+          onclick={() => { keywords = keywords.filter((k) => k !== keyword); }}>{keyword} <span aria-hidden="true">×</span></button>{/each}{#each contentTagFilter.filter(tag => tag !== browseFeature) as tag (tag)}<button type="button" class="jb-chip selected" data-content-tag={tag}
           onclick={() => { contentTagFilter = contentTagFilter.filter((t) => t !== tag); }}>{tagTitle(tag)} <span aria-hidden="true">×</span></button>{/each}
         {#if filtersShown}{#each availableTags as tag (tag.id)}<button type="button" class="jb-chip" data-available-tag={tag.id}
           onclick={() => { contentTagFilter = [...contentTagFilter, tag.id]; }}>{#if tag.type === "feature" && tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}{tag.title}</button>{/each}{/if}</div>{/if}
-      {#if tab === "browse" && seasonVisible}
+      {#if tab === "browse" && browseFeature === null && seasonVisible}
         <button class="jb-season" type="button" style:background-image={`linear-gradient(transparent, #000b), url('${clientTexture("res:/UI/Texture/classes/Opportunities/CH26_Air-Opportunities-Window_700x242.png")}')`}
           onclick={() => openAgencyGroup(34)}><strong>{word("#1056273")}</strong><span>{word("#1056274")}</span></button>
       {/if}
@@ -620,9 +671,9 @@
         {#if tab === "browse"}<div class="jb-empty"><b>{word(N + "NoJobsDiscoveredTitle")}</b><span>{word(N + "NoJobsDiscoveredDescription")}</span></div>
         {:else}<p class="jb-hint">{word(O + "NoOpportunitiesFound")}</p>{/if}
       {/if}
-      {#if tab === "browse"}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
+      {#if tab === "browse" && browseFeature === null}<DailyRewardTrack {store} {flow} goals={daily} {busy} hasClaimable={dailyLists.unclaimed.length > 0}
         onClaimAll={() => void claimDailyRewards(dailyLists.unclaimed)} />{/if}
-      <div class="jb-cards" title={tab === "browse" ? word(O + "VisibilityFreelanceProjects") : ""}>
+      <div class="jb-cards" title={tab === "browse" ? word(O + (browseFeature === "feature_agent_missions" ? "VisibilityAgentMissions" : "VisibilityFreelanceProjects")) : ""}>
         {#if shownMilitia !== null}<MilitiaOpportunity {store} {flow} factionID={shownMilitia} />{/if}
         {#each shownArcs as a (a.epicArcID)}
           <div class="jb-slot" style:order={place(arcInfo(a).key)}><EpicArcCard {store} {flow} arc={a} featureTag={epic?.featureTag ?? null} onOpen={() => { openArc = a.epicArcID; open = null; openMission = null; openGoal = null; openDaily = null; }} /></div>
@@ -658,6 +709,10 @@
 </div>
 
 <style>
+  .jb-feature-heading { margin: 12px 0 18px; }
+  .jb-feature-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .jb-feature-heading img { width: 16px; height: 16px; }
+  .jb-feature-heading p { max-width: 400px; margin: 8px 0 0; }
   .jb { display: flex; flex-direction: column; height: 100%; }
   .jb-tabs { display: flex; gap: 2px; padding: 4px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); flex: none; }
   .jb-tabs button { all: unset; cursor: pointer; padding: 4px 12px; opacity: 0.7; }

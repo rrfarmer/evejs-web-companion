@@ -15010,7 +15010,10 @@ app.get("/api/client-data/content-tags", requireAuth, async (req, res, next) => 
     const out = {};
     for (const id of wanted) {
       const tag = tags && tags[id];
-      out[id] = tag ? { title: tag.title ?? null, type: tag.contentTagType ?? null, icon: eveiconTexture(tag.icon) } : null;
+      out[id] = tag ? {
+      title: tag.title ?? null, description: tag.description ?? null,
+      type: tag.contentTagType ?? null, icon: eveiconTexture(tag.icon),
+    } : null;
     }
     res.json({ ok: true, available: tags !== null, tags: out });
   } catch (error) { next(error); }

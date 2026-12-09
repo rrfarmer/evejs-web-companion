@@ -9,7 +9,9 @@
   import { isSessionLost } from "../app/flow.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, SeparateMissionDetails } from "../app/flow.ts";
-  import { openAgentMissionJob } from "./jobBoardRequests.ts";
+  import { openAgentMissionJob, openJobBoardBrowse } from "./jobBoardRequests.ts";
+  import { loadContentTags } from "../app/api.ts";
+  import { PRIMARY_MISSION_FEATURE_TAGS, sortContentTags } from "../bridge/jobBoardTags.ts";
   import { fleetMissionLink, FLEET_MISSION_DRAG_HINT, FLEET_MISSION_LINK_LABEL } from "../bridge/fleetMissionLink.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -70,6 +72,31 @@
   const separatePage = $derived(details?.page);
   const missionDetails = $derived(details ? $separatePage ?? null : $agents.missionPage);
   const opportunities = $derived(!!onBack || !!details);
+  const missionTagIDs = $derived(opportunities ? missionDetails?.record?.contentTagIDs : undefined);
+  let tagFacts = $state.raw<Awaited<ReturnType<typeof loadContentTags>>>({});
+  const missionTags = $derived.by(() => {
+    const tags = (missionTagIDs ?? []).flatMap(id => {
+      const fact = tagFacts[id];
+      const title = fact?.title ? plainText($words.templates[`#${fact.title}`] ?? "") : "";
+      return fact && title ? [{ id, title, type: fact.type, icon: PRIMARY_MISSION_FEATURE_TAGS.has(id) ? fact.icon : null }] : [];
+    });
+    const important = new Set([
+      tags.find(tag => tag.type === "feature")?.id,
+      tags.find(tag => tag.type === "career_path")?.id,
+    ].filter((id): id is string => id !== undefined));
+    return sortContentTags(tags, important);
+  });
+  $effect(() => {
+    const ids = missionTagIDs;
+    if (!ids?.length) return;
+    let current = true;
+    void loadContentTags(ids).then(facts => {
+      if (!current) return;
+      tagFacts = facts;
+      flow.requestWords(Object.values(facts).flatMap(tag => tag?.title ? [`#${tag.title}`] : []));
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   const fleetOwnerID = $derived(missionDetails?.fleetOwnerID);
   const fleetStateLabel = "UI/Opportunities/OtherCharactersOpportunity";
   const fleetOwnerState = $derived(fleetOwnerID === undefined ? "" : plainText(formatTemplate(
@@ -722,6 +749,16 @@
         {#if fleetOwnerState}<span class="mission-page-state offered" data-mission-owner={fleetOwnerID}>{fleetOwnerState}</span>
         {:else if page.state?.text}<span class="mission-page-state {page.state.kind}">{page.state.text}</span>{/if}
       </h2>
+      {#if missionTags.length}
+        <div class="mission-content-tags">
+          {#each missionTags as tag (tag.id)}
+            <button type="button" class="mission-content-tag" data-content-tag={tag.id} onclick={() => openJobBoardBrowse(tag.id)}>
+              {#if tag.icon}<img alt="" src={clientTexture(tag.icon)} />{/if}
+              {tag.title}
+            </button>
+          {/each}
+        </div>
+      {/if}
       <p class="controls">
         {#if trackableMission}
           {@const mission = trackableMission}
@@ -808,6 +845,9 @@
 {/if}
 
 <style>
+  .mission-content-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mission-content-tag { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; border-radius: 6px; }
+  .mission-content-tag img { width: 16px; height: 16px; }
   .mission-page-header { position: relative; }
   .mission-fleet-link { float: right; display: grid; place-items: center; width: 22px; min-height: 22px; padding: 0; cursor: grab; }
   .mission-fleet-link img { width: 16px; height: 16px; pointer-events: none; }

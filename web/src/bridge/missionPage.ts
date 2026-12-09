@@ -31,6 +31,7 @@
 
 import { formatTemplate, plainText, QUANTITY_AND_ITEM, type TemplateArguments, type TypedContext } from "./clientWords.ts";
 import { labelEscaped } from "./labelMarkup.ts";
+import { agentMissionContentTags } from "./jobBoardTags.ts";
 import { missionMarkup } from "./journalMission.ts";
 import { AGENT_TYPE_CAREER, type AgentRecord } from "./agents.ts";
 import { SECURITY_CLASS, securityClass } from "./systemSecurity.ts";
@@ -121,6 +122,7 @@ export const PAGE_MESSAGES = Object.freeze({
 
 /** The client's own record of a mission, as much of it as the page reads. */
 export interface ClientMission {
+  readonly contentTagIDs?: readonly string[];
   readonly nameID: number | null;
   /** Message IDs by the record's own keys ("messages.mission.briefing"). */
   readonly messages: Readonly<Record<string, number>>;
@@ -139,7 +141,7 @@ export function decodeClientMission(value: unknown): ClientMission | null {
     }
   }
   const nameID = typeof record.nameID === "number" && Number.isSafeInteger(record.nameID) && record.nameID > 0 ? record.nameID : null;
-  return { nameID, messages };
+  return { nameID, messages, contentTagIDs: [...new Set(agentMissionContentTags(value))] };
 }
 
 /** The message IDs of a record that the page words, for asking the words store. */

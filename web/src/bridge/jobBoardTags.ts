@@ -179,6 +179,8 @@ export function checkContentTags(filters: readonly string[], tagIDs: readonly st
   return filters.every((tag) => tagIDs.includes(tag));
 }
 
+export const PRIMARY_MISSION_FEATURE_TAGS: ReadonlySet<string> = new Set(["feature_agent_missions", "feature_epic_arcs"]);
+
 /** AgentMissionJob._get_content_tag_ids from the client's mission record (contentTags, contentTemplate). */
 export function agentMissionContentTags(record: unknown): readonly string[] {
   const row = record && typeof record === "object" && !Array.isArray(record) ? record as Record<string, unknown> : {};
