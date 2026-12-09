@@ -6056,6 +6056,7 @@ export interface PortraitMakeup {
 export interface CharacterPreviewAppearance {
   readonly model: PortraitHead | null;
   readonly bloodlineID: number | null;
+  readonly complexion: PortraitComplexion | null;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6072,6 +6073,19 @@ export interface CharacterPreviewAppearance {
 function portraitRGB(value: JsonValue | undefined): RGB | undefined {
   return Array.isArray(value) && value.length === 3 &&
     value.every(channel => typeof channel === "number" && channel >= 0 && channel <= 1) ? value as unknown as RGB : undefined;
+}
+
+function portraitComplexion(value: JsonValue | undefined, model: PortraitHead | null): PortraitComplexion | null {
+  const row = asObject(value);
+  const id = asNumberOrNull(row?.id), name = row?.name, asset = row?.asset;
+  const swatch = portraitRGB(row?.swatch);
+  const palette = row?.colors;
+  if (id === null || !Number.isSafeInteger(id) || id <= 0 || typeof name !== "string" || !swatch ||
+      typeof asset !== "string" || !model ||
+      /^\/client-assets\/portrait-head\/(female|male)\/complexion\/(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)\.json$/.exec(asset)?.[1] !== model ||
+      !Array.isArray(palette) || palette.length !== 3) return null;
+  const a = portraitRGB(palette[0]), b = portraitRGB(palette[1]), c = portraitRGB(palette[2]);
+  return a && b && c ? { id, name, asset, swatch, colors: [a, b, c] } : null;
 }
 
 function portraitApparel(value: JsonValue | undefined, model: PortraitHead | null): PortraitApparel {
@@ -6137,6 +6151,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
   });
   return {
     model, bloodlineID: asNumberOrNull(appearance?.bloodlineID),
+    complexion: portraitComplexion(appearance?.complexion, model),
     outfit: portraitOutfit(outfit, model),
     robeHood: portraitRobeHood(appearance?.robeHood),
     waistTuck: appearance?.waistTuck === 1 ? 1 : 0,
@@ -6200,6 +6215,11 @@ export interface PortraitSkinTone {
   readonly id: number;
   readonly name: string;
   readonly colors: readonly [RGB, RGB, RGB];
+}
+
+export interface PortraitComplexion extends PortraitSkinTone {
+  readonly swatch: RGB;
+  readonly asset: string;
 }
 
 export interface PortraitHairstyle {
@@ -6334,7 +6354,7 @@ export async function loadPortraitHairstyles(options: ApiOptions = {}):
 }
 
 export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOptions = {}):
-    Promise<{ skinToneID: number; choices: readonly PortraitSkinTone[] }> {
+    Promise<{ skinToneID: number; choices: readonly PortraitSkinTone[]; complexionID: number; complexions: readonly PortraitComplexion[] }> {
   const data = await getJson(`/api/bridge/character/skin-tones?gender=${gender}`, options);
   const choices = (Array.isArray(data.choices) ? data.choices : []).flatMap(row => {
     if (!row || !Number.isSafeInteger(row.id) || typeof row.name !== "string" ||
@@ -6342,7 +6362,12 @@ export async function loadPortraitSkinTones(gender: PortraitHead, options: ApiOp
           Array.isArray(rgb) && rgb.length === 3 && rgb.every((value: unknown) => typeof value === "number" && Number.isFinite(value)))) return [];
     return [row as PortraitSkinTone];
   });
-  return { skinToneID: asNumberOrNull(data.skinToneID) ?? 0, choices };
+  const complexions = (Array.isArray(data.complexions) ? data.complexions : []).flatMap(value => {
+    const palette = portraitComplexion(value, gender);
+    return palette ? [palette] : [];
+  });
+  return { skinToneID: asNumberOrNull(data.skinToneID) ?? 0, choices,
+    complexionID: asNumberOrNull(data.complexionID) ?? 0, complexions };
 }
 
 export async function activateResculptCertificate(itemID: number, dockedLocationID: number, options: ApiOptions = {}): Promise<void> {
@@ -6399,6 +6424,7 @@ export function supportedSculptRegions(regions: readonly PortraitSculptRegion[],
 
 export async function savePortrait(draft: { backgroundID: number; fieldOfView: number | null;
     skinTone: { id: number; gender: PortraitHead } | null; hairID: number | null;
+    complexion?: { id: number; gender: PortraitHead } | null;
     hairColor?: PortraitHairColor | null; hairDarkness?: number | null; beardID?: number | null; eyes?: PortraitEyeSelection | null;
     lipstick?: PortraitMakeupSelection | null; blush?: PortraitMakeupSelection | null; eyeliner?: PortraitMakeupSelection | null;
     eyeshadow?: PortraitMakeupSelection | null; agingID?: number | null; frecklesID?: number | null; scarringID?: number | null;

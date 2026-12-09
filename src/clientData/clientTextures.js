@@ -54,8 +54,9 @@ function createClientTextures({ clientRoot = null, readFile = fs.readFileSync } 
     if (!clientRoot) return null;
     const asked = String(resPath || "").toLowerCase();
     const skinTone = /^res:\/graphics\/character\/(female|male)\/paperdoll\/skintone\/basic\/[a-z]+_(dark|middark|default|midlight|light)\.color$/.test(asked);
+    const complexion = /^res:\/graphics\/character\/(female|male)\/paperdoll\/skintype\/(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)\/(?:c(?:[1-9]|1[0-4])\.color|types\/skintype_[fm]_[a-z]+_(?:0[1-9]|1[0-4])\.type)$/.test(asked);
     const hairColor = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/colors\/\d{2}_(a|bc)\.color$/.test(asked);
-    if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || hairColor ||
+    if (!(TEXTURE_PATH.test(asked) || MISSION_ART_PATH.test(asked) || PORTRAIT_BACKDROP.test(asked) || skinTone || complexion || hairColor ||
         isPortraitApparelType(asked) || isPortraitEyeResource(asked) || isPortraitMakeupResource(asked) || isPortraitTuckMetadata(asked) ||
         HUD_PATH.test(asked) || RENDER_PATH.test(asked) || HOLO_PATH.test(asked) || FACTION_FONT_PATH.test(asked) ||
         UI_FONT_PATH.test(asked) || LOADING_WHEEL_PATH.test(asked) || SHIP_PATTERN_MASK.test(asked) || asked === PLANET_RESOURCE_PATTERN) ||

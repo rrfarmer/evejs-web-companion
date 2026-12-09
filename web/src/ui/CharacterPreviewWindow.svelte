@@ -35,6 +35,7 @@
       {#if appearance.model && (appearance.outfit || appearance.apparel.topouter || appearance.apparel.topmiddle)}
         <!-- The native saved outfit loader applies the footwear's default fit in Full Body. -->
         <PortraitBaseHead model={appearance.model} bloodlineID={appearance.bloodlineID} characterPreview
+          complexion={appearance.complexion ?? undefined}
           outfit={appearance.outfit ?? appearance.apparel.topouter ?? appearance.apparel.topmiddle} apparel={appearance.apparel}
           robeHood={appearance.robeHood ?? 0}
           waistTuck={appearance.waistTuck}

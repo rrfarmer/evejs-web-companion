@@ -2294,6 +2294,8 @@ export interface DockedPortraitOptions {
   readonly bodySculpt: api.BodySculptControls | null;
   readonly skinToneID: number;
   readonly skinTones: readonly api.PortraitSkinTone[];
+  readonly complexionID: number;
+  readonly complexions: readonly api.PortraitComplexion[];
   readonly hairID: number;
   readonly hairstyles: readonly api.PortraitHairstyle[];
   readonly hairColor: api.PortraitHairColor;
@@ -2331,6 +2333,7 @@ interface DockedPortraitDraft {
   readonly backgroundID: number;
   readonly fieldOfView: number | null;
   readonly skinToneID: number | null;
+  readonly complexionID?: number | null;
   readonly hairID: number | null;
   readonly hairColor?: api.PortraitHairColor | null;
   readonly hairDarkness?: number | null;
@@ -11106,6 +11109,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       backgrounds,
       skinToneID: skin?.skinToneID ?? 0,
       skinTones: skin?.choices ?? [],
+      complexionID: skin?.complexionID ?? 0,
+      complexions: skin?.complexions ?? [],
       hairID: hair?.hairID ?? 0,
       hairstyles: hair?.choices ?? [],
       hairColor: hair?.hairColor ?? { primaryID: 0, secondaryID: 0 },
@@ -11157,13 +11162,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await refreshOpenPlaces();
   }
 
-  async function saveDockedPortrait({ skinToneID, ...draft }: DockedPortraitDraft): Promise<void> {
+  async function saveDockedPortrait({ skinToneID, complexionID = null, ...draft }: DockedPortraitDraft): Promise<void> {
     const location = dockedNow();
     if (location === null) throw new Error("Dock to edit your portrait.");
     const gender = portraitHeadFor(store.station.get().online?.characterID);
-    if (skinToneID !== null && gender === null) throw new Error("The pilot’s head is unavailable.");
+    if ((skinToneID !== null || complexionID !== null) && gender === null) throw new Error("The pilot’s head is unavailable.");
     const skinTone = skinToneID === null || gender === null ? null : { id: skinToneID, gender };
-    await api.savePortrait({ ...draft, skinTone, dockedLocationID: location }, callOptions);
+    const complexion = complexionID === null || gender === null ? null : { id: complexionID, gender };
+    await api.savePortrait({ ...draft, skinTone, complexion, dockedLocationID: location }, callOptions);
   }
 
   async function publishDockedPortraitImage(jpeg: string): Promise<void> {

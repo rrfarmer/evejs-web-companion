@@ -1229,6 +1229,21 @@ function extractPortraitAugmentation(rf, gender, category, key, outRoot) {
   }));
 }
 
+function extractPortraitComplexion(rf, gender, group, outRoot) {
+  const root = `res:/graphics/character/${gender}/paperdoll/skintype/${group}`;
+  const maps = region => {
+    const specular = rf.list(`${root}/`, new RegExp(`_${gender}_${region}_s_512\\.png$`))[0];
+    return {
+      detail: copyRes(rf, `${root}/colorize_${region}_l_512.png`, outRoot),
+      zones: copyRes(rf, `${root}/colorize_${region}_z_512.png`, outRoot),
+      specular: specular ? copyRes(rf, specular, outRoot) : null,
+    };
+  };
+  const dir = path.join(outRoot, "portrait-head", gender, "complexion");
+  fs.mkdirSync(dir, { recursive: true });
+  writeExtracted(path.join(dir, group + ".json"), JSON.stringify({ head: maps("head"), body: maps("body") }));
+}
+
 function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   if (category === "augmentations" || category === "bodyaugmentations") {
     extractPortraitAugmentation(rf, gender, category, key, outRoot);
@@ -1636,6 +1651,10 @@ function parseArgs(argv) {
       out.portraitEyes = argv[++i];
       if (!/^eyes_[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitEyes ?? "")) throw new Error("--portrait-eyes needs style/palette");
     }
+    else if (a === "--portrait-complexion") {
+      out.portraitComplexion = argv[++i];
+      if (!/^(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)$/.test(out.portraitComplexion ?? "")) throw new Error("Unknown complexion family");
+    }
     else if (a === "--portrait-makeup") {
       out.portraitMakeup = argv[++i];
       if (!/^(?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01)\/[a-z0-9_ ]+$/.test(out.portraitMakeup ?? "") &&
@@ -1973,6 +1992,7 @@ async function main() {
       `res:/graphics/character/${args.portraitHead}/paperdoll/head/head_generic/head_generic.gr2`, args.portraitMorph,
       path.join(outRoot, "portrait-head", args.portraitHead, "morphs", args.portraitMorph + ".json"));
     else if (args.portraitEyes) extractPortraitMakeup(rf, args.portraitHead, "eyes", args.portraitEyes, outRoot);
+    else if (args.portraitComplexion) extractPortraitComplexion(rf, args.portraitHead, args.portraitComplexion, outRoot);
     else if (args.portraitMakeup) {
       const [category, ...style] = args.portraitMakeup.split("/");
       extractPortraitMakeup(rf, args.portraitHead, category, style.join("/"), outRoot);

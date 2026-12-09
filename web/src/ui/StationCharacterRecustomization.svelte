@@ -31,6 +31,7 @@
   let selected = $state<number | undefined>();
   let fieldOfView = $state(0.3);
   let skinToneID = $state(0);
+  let complexionID = $state(0);
   let hairID = $state(0);
   let primaryID = $state(0);
   let secondaryID = $state(0);
@@ -140,6 +141,8 @@
   const reviewPortrait = $derived(needsFrame && showOutfit);
   const zoomChanged = $derived(Boolean(pilotHead && options?.framing && fieldOfView !== options.framing.fieldOfView));
   const skinTone = $derived(options?.skinTones.find(tone => tone.id === skinToneID));
+  const complexion = $derived(options?.complexions.find(tone => tone.id === complexionID));
+  const complexionChanged = $derived(Boolean(complexion && complexionID !== options?.complexionID));
   const hasSkinTones = $derived(Boolean(pilotHead && options?.skinTones.length));
   const skinChanged = $derived(hasSkinTones && skinToneID !== options?.skinToneID);
   const chosenHair = $derived(options?.hairstyles.find(style => style.id === hairID));
@@ -278,7 +281,7 @@
   function receiveOutfitMorphs(names: ReadonlySet<string>): void {
     outfitCatalog = { key: outfitCatalogKey, names };
   }
-  const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || hairChanged ||
+  const hasChanges = $derived(initial || selected !== options?.backgroundID || zoomChanged || skinChanged || complexionChanged || hairChanged ||
     hairColorChanged || hairDarknessChanged || beardChanged || eyebrowsChanged || eyesChanged ||
     skinDetails.some(control => control.changed) || makeupControls.some(control => control.changed) ||
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
@@ -315,6 +318,7 @@
       selected = data.backgrounds.find(entry => entry.id === data.backgroundID)?.id ?? data.backgrounds[0]?.id;
       fieldOfView = data.framing?.fieldOfView ?? 0.3;
       skinToneID = data.skinToneID;
+      complexionID = data.complexionID;
       hairID = data.hairID;
       primaryID = data.hairColor.primaryID;
       secondaryID = data.hairColor.secondaryID;
@@ -365,7 +369,8 @@
     saveStatus = "";
     try {
       await flow.saveDockedPortrait({ backgroundID, fieldOfView: initialFrame || zoomChanged ? fieldOfView : null,
-        skinToneID: skinChanged ? skinToneID : null, hairID: hairChanged ? hairID : null,
+        skinToneID: skinChanged && !complexionChanged ? skinToneID : null, complexionID: complexionChanged ? complexionID : null,
+        hairID: hairChanged ? hairID : null,
         hairColor: hairColorChanged ? { primaryID, secondaryID } : null,
         hairDarkness: hairDarknessChanged ? hairDarkness : null, beardID: beardChanged ? beardID : null, eyes,
         eyebrowsID: eyebrowsChanged ? eyebrowsID : null, ...skinDetailEdits, ...makeupEdits, apparelIDs,
@@ -387,7 +392,8 @@
           waistTuck: adjustableWaist ? waistTuck : apparelIDs.bottomouter ? 0 : clothing.waistTuck,
           canBootTuck: legwearCanBootTuck, bootTuck: adjustableBoot ? bootTuck : apparelIDs.feet ? 0 : clothing.bootTuck } };
       }
-      options = { ...options, state: 0, backgroundID, framing, skinToneID, hairID, hairColor: { primaryID, secondaryID },
+      if (complexionChanged) skinToneID = 0;
+      options = { ...options, state: 0, backgroundID, framing, skinToneID, complexionID, hairID, hairColor: { primaryID, secondaryID },
         hairDarkness, beardID, beardStyle: beardStyle ?? null, morphs: savedMorphs,
         eyes: eyes && options.eyes ? { ...options.eyes, ...eyes } : options.eyes, iris: iris ?? null,
         eyebrows: options.eyebrows ? { ...options.eyebrows, styleID: eyebrowsID } : null, eyebrowsLayer: eyebrowLayer };
@@ -462,13 +468,13 @@
       <div class="image" class:outfit-preview={showOutfit}>
         {#if showOutfit && pilotHead && outfit}
           <PortraitBaseHead model={pilotHead} bloodlineID={options.bloodlineID} {outfit} {apparel} {bootTuck} waistTuck={adjustableWaist ? waistTuck : 0} robeHood={adjustableHood ? robeHood : 0}
-            hairstyle={chosenHair?.style} {hairTints} {hasSkinTones} skinColors={skinTone?.colors}
+            hairstyle={chosenHair?.style} {hairTints} {hasSkinTones} skinColors={skinTone?.colors} {complexion}
             {makeup} {facialHairScale} {morphs} {piercings} {iris}
             onOutfitMorphs={(initial || resculpt) ? receiveOutfitMorphs : undefined} />
         {:else if pilotHead && backdrop}
           <PortraitBaseHead bind:this={portraitView} model={pilotHead} backdropUrl={url} backdropIsDds={backdrop.isDds}
             bloodlineID={options.bloodlineID} framing={options.framing} {fieldOfView}
-            {hasSkinTones} skinColors={skinTone?.colors} hairstyle={chosenHair?.style} {hairTints} {apparel}
+            {hasSkinTones} skinColors={skinTone?.colors} {complexion} hairstyle={chosenHair?.style} {hairTints} {apparel}
             {makeup} {facialHairScale} {morphs} {piercings} {iris} />
         {:else if backdrop?.isDds}
           <PortraitBackdrop {url} />
@@ -714,7 +720,16 @@
               oninput={event => { hairDarkness = event.currentTarget.valueAsNumber; saveStatus = ""; }} />
           </label>
         {/if}
-        {#if hasSkinTones}
+        {#if options.complexions.length}
+          <label class="skin-tone">Skin tone
+            <select bind:value={complexionID} disabled={busy} onchange={() => { saveStatus = ""; }}>
+              {#if !complexion}<option value={complexionID} disabled>{skinToneID ? "Saved skin tone" : "Current complexion"}</option>{/if}
+              {#each options.complexions as tone (tone.id)}<option value={tone.id}>{tone.name}</option>{/each}
+            </select>
+            {#if complexion}<span class="hair-color-sample" aria-hidden="true"
+              style:background-color={`rgb(${complexion.swatch.map(value => value * 255).join(" ")})`}></span>{/if}
+          </label>
+        {:else if hasSkinTones}
           <label class="skin-tone">Skin tone
             <select bind:value={skinToneID} disabled={busy} onchange={() => { saveStatus = ""; }}>
               <option value={0}>Bloodline base</option>

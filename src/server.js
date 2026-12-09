@@ -18,7 +18,7 @@ const { createServerSiteNames } = require("./serverSiteNames");
 const { createClientWords } = require("./clientData/clientWords");
 const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations } = require("./clientData/achievementDefinitions");
 const { createClientTextures } = require("./clientData/clientTextures");
-const { appearanceWithSkinTone, skinToneCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
+const { appearanceWithSkinTone, skinToneCatalog, complexionCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
 const { portraitMakeupKinds, portraitMakeupPresetKinds, portraitMakeupCatalog, portraitMakeupPresetCatalog,
   makeupSelection, validMakeupSelection, appearanceWithMakeup, makeupSaved } = require("./clientData/portraitMakeupControls");
@@ -18803,15 +18803,21 @@ function portraitBackdrop(row) {
 }
 
 async function dockedSkinTones(call, characterID, gender) {
-  const [{ result: publicInfo }, locations, colorNames] = await Promise.all([
-    call("charMgr", "GetPublicInfo3", [characterID]),
+  const [{ result: publicInfo }, locations, colorNames, modifierLocations, resources] = await Promise.all([
+    call("charMgr", "GetPublicInfo", [characterID]),
     clientBuiltData.table("paperDollColorLocations"),
     clientBuiltData.table("paperDollColorNames"),
+    clientBuiltData.table("paperDollModifierLocations"),
+    clientBuiltData.table("paperDollResources"),
   ]);
-  const bloodline = publicInfo?.list?.[0]?.fields?.bloodlineID;
+  const bloodline = readMailKeyVal(publicInfo, "bloodlineID");
+  const pilotGender = readMailKeyVal(publicInfo, "gender");
+  const pilotModel = pilotGender === 0 || pilotGender === false ? "female" : pilotGender === 1 || pilotGender === true ? "male" : null;
   const skinLocations = Object.entries(locations ?? {}).filter(([, row]) =>
     row.colorKey === "skintone" || row.colorKey === "paperdoll/skintone").map(([id]) => Number(id));
-  return { skinLocations, choices: skinToneCatalog(bloodline, gender, colorNames, clientTextures.fileFor) };
+  const complexion = complexionCatalog(bloodline, pilotModel === gender ? gender : null,
+    readMailKeyVal(publicInfo, "raceID"), resources, modifierLocations, clientTextures.fileFor);
+  return { skinLocations, choices: skinToneCatalog(bloodline, gender, colorNames, clientTextures.fileFor), complexion };
 }
 
 app.get("/api/bridge/character/skin-tones", requireAuth, async (req, res, next) => {
@@ -18823,14 +18829,15 @@ app.get("/api/bridge/character/skin-tones", requireAuth, async (req, res, next) 
   try {
     const { flight } = await readHeldFlight(held, req.webSessionID);
     if (!flight?.docked) return res.status(409).json({ ok: false, error: "LOCATION_CHANGED" });
-    const [{ skinLocations, choices }, { result: appearance }] = await Promise.all([
+    const [{ skinLocations, choices, complexion }, { result: appearance }] = await Promise.all([
       dockedSkinTones(call, held.characterID, gender),
       call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
     ]);
     const id = skinToneID(appearance, skinLocations);
     const editable = skinLocations.length > 0 && (id === 0 || choices.some(choice => choice.id === id)) &&
       appearanceWithSkinTone(appearance ?? null, skinLocations, id) !== null;
-    res.json({ ok: true, skinToneID: id, choices: editable ? choices : [] });
+    res.json({ ok: true, skinToneID: id, choices: editable ? choices : [],
+      complexionID: portraitModifierID(appearance, complexion.location), complexions: complexion.styles });
   } catch (error) { next(error); }
 });
 
@@ -18958,8 +18965,10 @@ app.get("/api/bridge/character/:characterID/preview-appearance", requireAuth, as
     const [colorLocations, colorNames] = Object.keys(faceStyles).length ? await Promise.all([
       clientBuiltData.table("paperDollColorLocations"), clientBuiltData.table("paperDollColorNames"),
     ]) : [];
+    const skin = complexionCatalog(bloodlineID, model, readMailKeyVal(publicInfo, "raceID"), resources, locations, clientTextures.fileFor);
+    const complexion = skin.styles.find(style => style.id === portraitModifierID(appearance, skin.location)) ?? null;
     return res.json({ ok: true, appearance: {
-      model, bloodlineID: strictPositiveID(bloodlineID),
+      model, bloodlineID: strictPositiveID(bloodlineID), complexion,
       morphs: portraitPreviewMorphs(sculpts, sculptLocations),
       hairTints: modifiers.hairstyle ? portraitHairTints(appearance, model, colorLocations, colorNames, clientTextures.fileFor) : null,
       ...modifiers, ...portraitPreviewMakeup(appearance, model, faceStyles, colorLocations, colorNames),
@@ -19038,7 +19047,7 @@ app.post("/api/bridge/character/resculpt-certificate", requireAuth, async (req, 
 app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) => {
   const held = requireHeldBridgeSession(req, res);
   if (!held || !requireWriteConfirmation(req, res, "Use Save portrait to confirm your changes.")) return;
-  const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, hairID = null, hairColor = null,
+  const { backgroundID, fieldOfView = null, dockedLocationID, skinTone = null, complexion = null, hairID = null, hairColor = null,
     hairDarkness = null, beardID = null, eyes = null, lipstick = null, blush = null, eyeliner = null, eyeshadow = null,
     agingID = null, frecklesID = null, scarringID = null, eyebrowsID = null,
     shirtID = null, apparelIDs = null, robeHood = null, waistTuck = null, bootTuck = null,
@@ -19078,6 +19087,10 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
   if (skinTone !== null && (!Number.isSafeInteger(skinTone?.id) || skinTone.id < 0 ||
       (skinTone.gender !== "female" && skinTone.gender !== "male"))) {
     return res.status(400).json({ ok: false, error: "INVALID_SKIN_TONE", message: "Choose an available skin tone." });
+  }
+  if (complexion !== null && (skinTone !== null || !Number.isSafeInteger(complexion?.id) || complexion.id <= 0 ||
+      !["female", "male"].includes(complexion?.gender))) {
+    return res.status(400).json({ ok: false, error: "INVALID_COMPLEXION", message: "Choose an available complexion." });
   }
   if (hairID !== null && (!Number.isSafeInteger(hairID) || hairID < 0)) {
     return res.status(400).json({ ok: false, error: "INVALID_HAIRSTYLE", message: "Choose an available hairstyle." });
@@ -19158,17 +19171,18 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     let beardLocation;
     let eyeLocations;
     const presetsToConfirm = [];
+    let complexionLocation;
     const makeupToConfirm = [];
     let hoodLocation;
     let waistLocation;
     let bootLocation;
     let sculptLocations;
     const apparelToConfirm = [];
-    if (full || skinTone || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes ||
+    if (full || skinTone || complexion || hairID !== null || hairColor !== null || hairDarkness !== null || beardID !== null || eyes ||
         presetEdits.length || makeupEdits.length ||
         requestedApparel.length || robeHood !== null || waistTuck !== null || bootTuck !== null) {
-      const [{ skinLocations: locations, choices }, { result: current }] = await Promise.all([
-        skinTone ? dockedSkinTones(call, held.characterID, skinTone.gender) : { skinLocations: [], choices: [] },
+      const [{ skinLocations: locations, choices, complexion: nativeComplexion }, { result: current }] = await Promise.all([
+        skinTone || complexion ? dockedSkinTones(call, held.characterID, (skinTone ?? complexion).gender) : { skinLocations: [], choices: [] },
         call("paperDollServer", "GetMyPaperDollData", [held.characterID]),
       ]);
       skinLocations = locations;
@@ -19181,6 +19195,15 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
       if (resculpt) appearance = current;
       if (initial || (skinTone && skinToneID(current, skinLocations) !== wantedTone)) {
         appearance = appearanceWithSkinTone(current ?? null, skinLocations, wantedTone);
+        if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
+      }
+      if (complexion) {
+        if (!nativeComplexion.styles.some(style => style.id === complexion.id)) {
+          return res.status(400).json({ ok: false, error: "INVALID_COMPLEXION", message: "Choose an available complexion." });
+        }
+        complexionLocation = nativeComplexion.location;
+        const withoutLegacyTone = appearanceWithSkinTone(appearance ?? current, skinLocations, 0);
+        appearance = withoutLegacyTone && appearanceWithModifier(withoutLegacyTone, complexionLocation, complexion.id, 0);
         if (!appearance) return res.status(409).json({ ok: false, error: "APPEARANCE_UNAVAILABLE", message: "This pilot’s saved appearance cannot be edited here." });
       }
       if (faceSculpts.length || bodyEdits.length || bodySculpts.length) {
@@ -19359,6 +19382,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
         const savedRegions = bodySculpts.length ? new Map(bodySculptControls(result, sculptLocations)
           .map(control => [control.id, control.axes])) : null;
         if (result == null || (skinTone && skinToneID(result, skinLocations) !== skinTone.id) ||
+            (complexion && (portraitModifierID(result, complexionLocation) !== complexion.id || skinToneID(result, skinLocations) !== 0)) ||
             (hairID !== null && portraitHairID(result, hairLocation) !== hairID) ||
             (hairDarkness !== null && portraitHairDarkness(result) !== hairDarkness) ||
             (beardID !== null && portraitModifierID(result, beardLocation) !== beardID) ||
