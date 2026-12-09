@@ -11,13 +11,15 @@
   import { contentTagWeight, relevanceTagType } from "../bridge/jobBoardTags.ts";
   import { resolvedName } from "../store/names.ts";
   import type { RelatedCorporationGoals } from "./corporationGoalOpportunities.ts";
+  import type { RelatedFreelanceJobs } from "./freelanceOpportunities.ts";
   import { canClaimDailyGoal, DAILY_GOAL_FEATURE, dailyGoalJobKey, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import { openEpicArcJob } from "./jobBoardRequests.ts";
   import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
-  let { store, flow, goal: g, tags, daily, epic, corporation, onBack, onClaim, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, goal: g, tags, daily, epic, corporation, freelance, onBack, onClaim, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; goal: DailyGoal; tags: readonly string[]; daily: readonly RelatedDailyGoal[];
-    epic?: EpicArcsRead | null; corporation?: RelatedCorporationGoals; onBack?: () => void; onClaim: (goalID: string) => Promise<void>;
+    epic?: EpicArcsRead | null; corporation?: RelatedCorporationGoals; freelance?: RelatedFreelanceJobs;
+    onBack?: () => void; onClaim: (goalID: string) => Promise<void>;
     onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -66,7 +68,7 @@
   {#if g.descriptionID}<section><h3>{word(D + "DetailsPageDescriptionTitle")}</h3><p>{word(`#${g.descriptionID}`)}</p></section>{/if}
   {#key g.goalID}
     <RelatedOpportunities {store} {flow} sourceKey={dailyGoalJobKey(g.goalID)} sourceAgentID={null}
-      {profile} tagType={relevanceTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily} {corporation}
+      {profile} tagType={relevanceTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily} {corporation} {freelance}
       onClaimDaily={onClaim} onOpenArc={openEpicArcJob} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser} />
   {/key}
 </div>

@@ -28,7 +28,11 @@
   const trackable = $derived(p.state === 1 && job.participation === 1);
 </script>
 
-<div class="jb-card" role="button" tabindex="-1" onclick={onOpen} onkeydown={() => {}}>
+<div class="jb-card" role="button" tabindex="0" onclick={onOpen} onkeydown={event => {
+  if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  onOpen();
+}}>
   <div class="jb-card-top"><span class="jb-dim">{nameAny("owner", job.corporationID)}</span>
     <span class="jb-gauge" style:--outer={`${Math.min(1, pct) * 360}deg`} style:--inner={`${Math.min(1, mine) * 360}deg`}><span>{Math.floor(pct * 100)}%</span></span></div>
   <div class="jb-title">{p.name}</div>

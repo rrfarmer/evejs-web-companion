@@ -12,9 +12,11 @@
   import { contributionMethodTags, DAILY_GOAL_FEATURE, DAILY_GOAL_NOTICES, dailyGoalJobKey, dailyGoalTags, isDailyGoalInBrowse, type RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import EpicArcCard from "./EpicArcCard.svelte";
   import { openDailyGoalJob } from "./jobBoardRequests.ts";
+  import FreelanceJobCard from "./FreelanceJobCard.svelte";
+  import type { RelatedFreelanceJobs } from "./freelanceOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
 
-  let { store, flow, sourceKey, sourceAgentID, sourceSystemID, profile, tagType, arcs, featureTag, daily, corporation,
+  let { store, flow, sourceKey, sourceAgentID, sourceSystemID, profile, tagType, arcs, featureTag, daily, corporation, freelance,
     onClaimDaily, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; sourceKey: string; sourceAgentID: number | null;
     sourceSystemID?: number | null;
@@ -22,6 +24,7 @@
     arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
     daily?: readonly RelatedDailyGoal[]; onClaimDaily?: (goalID: string) => Promise<void>;
     corporation?: RelatedCorporationGoals;
+    freelance?: RelatedFreelanceJobs;
     onOpenArc: (arcID: number, separate: boolean) => void; onViewMission: (agentID: number, separate: boolean) => void;
     onTalk: (agentID: number) => Promise<void>; onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -102,6 +105,9 @@
     ...(corporation?.entries ?? []).map(({ goal, tags, systemID }) => ({
       kind: "corporation" as const, key: `corporation_goals:${goal.goalID}`, agentID: null, systemID, goal, tags,
     })),
+    ...(freelance?.entries ?? []).map(({ job, tags, systemID }) => ({
+      kind: "freelance" as const, key: `freelance_projects:${job.project.projectID}`, agentID: null, systemID, job, tags,
+    })),
   ].filter(row => row.tags.some(tag => profile.has(tag))));
   $effect(() => {
     for (const { agentID } of [...candidates, { agentID: sourceAgentID }]) {
@@ -158,6 +164,9 @@
           {:else if row.kind === "corporation" && corporation}
             {@const open = corporation.open}
             <CorporationGoalCard {store} {flow} goal={row.goal} methods={corporation.methods} onOpen={separate => open(row.goal.goalID, separate)} />
+          {:else if row.kind === "freelance" && freelance}
+            {@const open = freelance.open}
+            <FreelanceJobCard {store} job={row.job} onOpen={() => open(row.job)} />
           {/if}
         </div>
       {/each}

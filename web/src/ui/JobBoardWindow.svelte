@@ -33,6 +33,7 @@
   // the browse page) the window shows that job's page, or the browse page.
   import { getContext, onMount } from "svelte";
   import FreelanceJobCard from "./FreelanceJobCard.svelte";
+  import { freelanceJobProfile, freelanceJobTags } from "./freelanceOpportunities.ts";
   import MissionJobCard from "./MissionJobCard.svelte";
   import MissionJobPage from "./MissionJobPage.svelte";
   import CorporationGoalCard from "./CorporationGoalCard.svelte";
@@ -64,7 +65,7 @@
   import MilitiaOpportunity from "./MilitiaOpportunity.svelte";
   import { isAgentMissionTracked, trackedJobsChanged, trackedMilitiaJob, trackedDungeonJobs } from "./jobTracking.ts";
   import { dungeonJobID } from "../bridge/dungeonJobs.ts";
-  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
+  import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, JOB_SORTS, relevanceScore, relevanceTagType, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
   import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
@@ -391,12 +392,17 @@
   const goalTags = (goal: CorporationGoal) => corporationGoalTags(goal, methodTagsOf(goal.methodID));
   const shownGoals = $derived(tab === "browse" ? goalLists.browse.filter(g => keep(goalTags(g), goalInfo(g))) : tab === "active" ? goalLists.active : goalLists.unclaimed);
   const goalOpen = $derived(openGoal === null ? null : [...(goals?.active ?? []), ...(goals?.inactive ?? [])].find((g) => g.goalID === openGoal) ?? null);
-  const goalTagType = (id: string) => tagInfo[id]?.type ?? relevanceTagType(id);
-  const goalProfile = $derived(corporationGoalProfile(goalOpen ? goalTags(goalOpen) : [], goalTagType));
+  const relatedTagType = (id: string) => tagInfo[id]?.type ?? relevanceTagType(id);
+  const goalProfile = $derived(corporationGoalProfile(goalOpen ? goalTags(goalOpen) : [], relatedTagType));
   const relatedCorporation = $derived({
     entries: goalLists.browse.map(goal => ({ goal, tags: goalTags(goal), systemID: goalSystem(goal) })),
     methods: goals?.methods ?? {},
     open: openCorporationGoalPage,
+  });
+  const freelanceTags = (job: FreelanceJob) => freelanceJobTags(job, methodTagsOf(job.project.method));
+  const relatedFreelance = $derived({
+    entries: (board?.browse ?? []).map(job => ({ job, tags: freelanceTags(job), systemID: projectSystem(job) })),
+    open: openFreelanceJobPage,
   });
   // svelte-ignore state_referenced_locally
   const agentsStore = store.agents;
@@ -464,6 +470,19 @@
     openDungeon = null;
     open = null;
   }
+
+  function openFreelanceJobPage(job: FreelanceJob): void {
+    if (openMission !== null) flow.closeMissionDetails();
+    openMission = null;
+    openGoal = null;
+    openDaily = null;
+    openArc = null;
+    openDungeon = null;
+    operationID = null;
+    notice = "";
+    openCorp = job.corporationID;
+    open = job.project.projectID;
+  }
   async function talkToEpicAgent(agentID: number): Promise<void> {
     await flow.openConversation(agentID);
     showAgents?.();
@@ -501,7 +520,7 @@
     });
     return () => { stop(); clearTimeout(dailyRefreshTimer); clearTimeout(boardRefreshTimer); clearTimeout(goalsRefreshTimer); ++dailyRead; };
   });
-  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter((j) => keep(contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
+  const jobs = $derived(board ? (tab === "browse" ? board.browse.filter(j => keep(freelanceTags(j), projectInfo(j))) : tab === "active" ? board.active : board.unclaimed) : []);
   // PlayerRelevanceProfile: settings.char.ui opportunitiesRelevanceProfile (here the page's storage, per character;
   // add_content_tag_scores - OnIndustryJobClient, OnDungeonCompleted - is not ported, so it stays as stored) and
   // _build_profile's career program scores, each career path tag weighted (10) x careerProgramScore
@@ -538,7 +557,7 @@
       ...shownDungeons.map((d) => scored(dungeonInfo(d), (d.data?.contentTags ?? []).map((tag) => tag.id))),
       ...shownOperations.map((o) => scored(operationInfo(o), operationTags(o))),
       ...shownGoals.map(g => scored(goalInfo(g), goalTags(g))),
-      ...jobs.map((j) => scored(projectInfo(j), contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method)))),
+      ...jobs.map(j => scored(projectInfo(j), freelanceTags(j))),
     ];
     return new Map(sortJobs(infos, sortBy).map((info, i) => [info.key, i]));
   });
@@ -554,7 +573,7 @@
     ...shownDungeons.map((d) => (d.data?.contentTags ?? []).map((tag) => tag.id)),
     ...shownOperations.map(operationTags),
     ...shownGoals.map(goalTags),
-    ...jobs.map((j) => contributionContentTags("feature_freelance_projects", j.project.careerPath, methodTagsOf(j.project.method))),
+    ...jobs.map(freelanceTags),
   ] as readonly (readonly string[])[]);
   const availableTags = $derived(sortContentTags(
     [...new Set(shownTagSets.flat())].filter((id) => !contentTagFilter.includes(id) && tagInfo[id])
@@ -658,6 +677,14 @@
   }
 </script>
 
+{#snippet freelanceRelatedPage(job: FreelanceJob)}
+  <RelatedOpportunities {store} {flow} sourceKey={`freelance_projects:${job.project.projectID}`} sourceAgentID={null}
+    sourceSystemID={projectSystem(job)} profile={freelanceJobProfile(freelanceTags(job), relatedTagType)} tagType={relatedTagType}
+    arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation} freelance={relatedFreelance}
+    onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
+    {onShowSystem} {onShowMapBrowser} />
+{/snippet}
+
 <div class="jb">
   <div class="jb-tabs">
     <button class:on={tab === "browse"} onclick={() => {
@@ -685,7 +712,8 @@
       <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
         onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
-      <DailyGoalPage {store} {flow} goal={dailyOpen} tags={dailyTags(dailyOpen)} daily={relatedDaily} {epic} corporation={relatedCorporation}
+      <DailyGoalPage {store} {flow} goal={dailyOpen} tags={dailyTags(dailyOpen)} daily={relatedDaily} {epic}
+        corporation={relatedCorporation} freelance={relatedFreelance}
         onBack={() => { openDaily = null; }} onClaim={claimDaily} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
         {onShowSystem} {onShowMapBrowser} />
     {:else if goalOpen}
@@ -694,23 +722,24 @@
         {#snippet related()}
           {#key goalOpen.goalID}
             <RelatedOpportunities {store} {flow} sourceKey={`corporation_goals:${goalOpen.goalID}`} sourceAgentID={null}
-              sourceSystemID={goalSystem(goalOpen)} profile={goalProfile} tagType={goalTagType}
-              arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation}
+              sourceSystemID={goalSystem(goalOpen)} profile={goalProfile} tagType={relatedTagType}
+              arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} daily={relatedDaily} corporation={relatedCorporation} freelance={relatedFreelance}
               onClaimDaily={claimDaily} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent}
               {onShowSystem} {onShowMapBrowser} />
           {/key}
         {/snippet}
       </CorporationGoalPage></div>
     {:else if openMission !== null}
-      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} daily={relatedDaily} corporation={relatedCorporation} onClaimDaily={claimDaily}
+      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} daily={relatedDaily} corporation={relatedCorporation}
+        freelance={relatedFreelance} onClaimDaily={claimDaily}
         onBack={() => { openMission = null; }} />
     {:else if open}
       {#if notice}<p class="jb-notice">{word(notice) || notice}</p>{/if}
       {#key open}
         {#if openCorp !== null && managerOf(openCorp)}
-          <FreelanceJobPage {store} {flow} projectID={open} onBack={() => { open = null; notice = ""; void load(); }} onDuplicate={(p) => { duplicating = p; }}
+          <FreelanceJobPage {store} {flow} projectID={open} related={freelanceRelatedPage} onBack={() => { open = null; notice = ""; void load(); }} onDuplicate={(p) => { duplicating = p; }}
             onViewParticipants={(p) => { flow.requestFreelanceAdminDetails(p.projectID); openCorporation?.(); }} onCloseJob={closeJob} />
-        {:else}<FreelanceJobPage {store} {flow} projectID={open} onBack={() => { open = null; notice = ""; void load(); }} />{/if}
+        {:else}<FreelanceJobPage {store} {flow} projectID={open} related={freelanceRelatedPage} onBack={() => { open = null; notice = ""; void load(); }} />{/if}
       {/key}
     {:else if board === undefined && shownMilitia === null && !shownOperations.length}<p class="jb-hint">…</p>
     {:else if board === null && shownMilitia === null && !shownOperations.length}<p class="jb-hint">{word(O + "FailedToLoad")}</p>
@@ -786,7 +815,7 @@
             onOpen={separate => openCorporationGoalPage(g.goalID, separate)} /></div>
         {/each}
         {#each jobs as j (j.project.projectID)}
-          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => { open = j.project.projectID; openCorp = j.corporationID; }} /></div>
+          <div class="jb-slot" style:order={place(`job:${j.project.projectID}`)}><FreelanceJobCard {store} job={j} claim={tab === "unclaimed"} onOpen={() => openFreelanceJobPage(j)} /></div>
         {/each}
       </div>
     {/if}

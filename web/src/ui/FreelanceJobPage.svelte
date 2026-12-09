@@ -31,17 +31,17 @@
   // Untrack, NORMAL, where tracked, else Track, GHOST); a commit tracks the job and a resign untracks it
   // (_on_participation_state_changed), and one that is no longer active is untracked (_on_state_changed). Not here:
   // the closest solar system chip, the fanfare animation.
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { showCorporationInfoTab, TAB_FREELANCE_PROJECTS } from "./showInfo.ts";
   import { isFreelanceJobTracked, toggleTrackedFreelanceJob, trackedJobsChanged, trackFreelanceJob, untrackFreelanceJob } from "./jobTracking.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, FreelanceDeliverable, FreelanceJob, FreelanceMethod, FreelanceProject } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
-  let { store, flow, projectID, methods: given, onBack, onDuplicate, onViewParticipants, onCloseJob, onChanged }: {
+  let { store, flow, projectID, methods: given, onBack, onDuplicate, onViewParticipants, onCloseJob, onChanged, related }: {
     store: ClientStore; flow: AppFlow; projectID: string; methods?: readonly FreelanceMethod[]; onBack?: () => void;
     onDuplicate?: (p: FreelanceProject) => void; onViewParticipants?: (p: FreelanceProject) => void; onCloseJob?: (p: FreelanceProject) => Promise<void>;
-    onChanged?: () => void;
+    onChanged?: () => void; related?: Snippet<[FreelanceJob]>;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -291,6 +291,7 @@
       {#if p.description}<section><h3>{word("UI/Common/Description")}</h3><p>{p.description}</p></section>{/if}
       <section><h3>{word(G + "CreatedOn", { dateString: date(p.created) })}</h3>
         <div class="fp-strip"><span><small>{word(G + "Creator")}</small> {nameAny("owner", p.creator)}</span><span>{nameAny("owner", j.corporationID)}</span></div></section>
+      {@render related?.(j)}
     </div>
   {/if}
 

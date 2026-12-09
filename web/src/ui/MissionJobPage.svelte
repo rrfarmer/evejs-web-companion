@@ -19,6 +19,7 @@
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import RelatedOpportunities from "./RelatedOpportunities.svelte";
   import type { RelatedCorporationGoals } from "./corporationGoalOpportunities.ts";
+  import type { RelatedFreelanceJobs } from "./freelanceOpportunities.ts";
   import type { RelatedDailyGoal } from "./dailyGoalOpportunities.ts";
   import { agentActionsLabels as ownerMenuLabels, opportunityAgentActions } from "./opportunityAgentMenu.ts";
   import { missionItemName, missionItemNameRefs } from "../bridge/journalMission.ts";
@@ -47,9 +48,10 @@
   import ContactActionDialog from "./ContactActionDialog.svelte";
   import { agentMissionTrackable, isAgentMissionTracked, toggleTrackedAgentMission, trackedJobsChanged } from "./jobTracking.ts";
 
-  let { store, flow, onBack, details, daily, corporation, onClaimDaily, onShowSystem, onShowMapBrowser }: {
+  let { store, flow, onBack, details, daily, corporation, freelance, onClaimDaily, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; onBack?: () => void; details?: SeparateMissionDetails;
-    daily?: readonly RelatedDailyGoal[]; corporation?: RelatedCorporationGoals; onClaimDaily?: (goalID: string) => Promise<void>;
+    daily?: readonly RelatedDailyGoal[]; corporation?: RelatedCorporationGoals; freelance?: RelatedFreelanceJobs;
+    onClaimDaily?: (goalID: string) => Promise<void>;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
@@ -779,7 +781,7 @@
     {#if opportunities && missionDetails}
       {#key `${pageAgentID}:${missionDetails.contentID}:${fleetOwnerID ?? ""}`}
         <RelatedOpportunities {store} {flow} sourceKey={`agent_missions:${pageAgentID}${fleetOwnerID === undefined ? "" : `_${fleetOwnerID}`}`} sourceAgentID={pageAgentID}
-          profile={relatedProfile} tagType={missionTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily} {corporation} {onClaimDaily}
+          profile={relatedProfile} tagType={missionTagType} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null} {daily} {corporation} {freelance} {onClaimDaily}
           onOpenArc={viewEpicArc} onViewMission={viewRelatedMission} onTalk={async id => talkToAgent(id)} {onShowSystem} {onShowMapBrowser} />
       {/key}
     {/if}
