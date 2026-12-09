@@ -561,7 +561,7 @@
     {:else if goalOpen}
       <div class="jb-goal"><CorporationGoalPage {store} {flow} goal={goalOpen} methods={goals?.methods ?? {}} canAuthor={goals?.canAuthor ?? false} onBack={() => { openGoal = null; }} onClaimed={load} /></div>
     {:else if openMission !== null}
-      <MissionJobPage {store} {flow} onBack={() => { openMission = null; }} />
+      <MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} onBack={() => { openMission = null; }} />
     {:else if open}
       {#if notice}<p class="jb-notice">{word(notice) || notice}</p>{/if}
       {#key open}

@@ -381,6 +381,7 @@ export function pageNameRefs(input: MissionPageInput): Array<{ kind: NameKind; i
       const kind = placeKind(location.locationID);
       refs.push({ kind, id: location.locationID });
       if (kind === "station" && location.shipTypeID === null) refs.push({ kind: "localizedStation", id: location.locationID });
+      if (kind === "system") refs.push({ kind: "localizedSystem", id: location.locationID });
     }
     if (location?.shipTypeID) refs.push({ kind: "type", id: location.shipTypeID });
   };

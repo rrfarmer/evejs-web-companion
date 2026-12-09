@@ -23,7 +23,7 @@ import { parseOverviewPresetUrl } from "../bridge/overviewProfileLink.ts";
 import { parseHelpPointerUrl } from "../bridge/helpPointerLink.ts";
 import { parseShipSkinrDesignUrl, parseShipSkinrListingUrl } from "../bridge/shipSkinrListingLink.ts";
 import { hyperNetOfferLinkText, hyperNetOfferUrl, parseHyperNetOfferUrl } from "../bridge/hyperNetOfferLink.ts";
-import { dungeonBookmarkSystem, linkScheme, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+import { missionBookmarkSystem, linkScheme, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
 import type { ContextMenu } from "../play/contextMenu.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import { mapLocationMenu } from "./mapLocationMenu.ts";
@@ -123,7 +123,7 @@ export function missionLinkFollower(url: string, flow: AppFlow, word: (label: st
       follow: () => showInfo({ kind: "spaceObject", typeID, itemID }) };
   }
   const follower = linkFollowerOf(url, flow, null, word, text);
-  const system = bookmark ? dungeonBookmarkSystem(url) : null;
+  const system = bookmark ? missionBookmarkSystem(url) : null;
   if (!bookmark || system === null || !follower) return follower;
   return { ...follower, contextMenu: event => {
     event.preventDefault();

@@ -956,7 +956,7 @@
 {/if}
 
 {#if !standalone}
-<MissionJobPage {store} {flow} />
+<MissionJobPage {store} {flow} {onShowSystem} {onShowMapBrowser} />
 
 {#if $rewards.loaded}
   <section>

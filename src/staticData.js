@@ -1084,6 +1084,9 @@ function getLocalizedReferenceName(kind, id, locale, templates) {
   if (kind === "localizedType") {
     return word(buildJsonlIndex("types.jsonl").get(id)?.name);
   }
+  if (kind === "localizedSystem") {
+    return word(buildJsonlIndex("mapSolarSystems.jsonl").get(id)?.name);
+  }
 
   const station = buildJsonlIndex("npcStations.jsonl").get(id);
   if (!station) return null;

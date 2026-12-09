@@ -356,7 +356,7 @@
 {:else if tab === "assets"}
   <PersonalAssets {store} {flow} />
 {:else if tab === "agents"}
-  <AgentsMissions {store} {flow} />
+  <AgentsMissions {store} {flow} {onShowSystem} {onShowMapBrowser} />
 {:else if tab === "paintTool"}
   <PaintToolWindow {store} {flow} {onClose} />
 {:else if tab === "shipSkinr"}

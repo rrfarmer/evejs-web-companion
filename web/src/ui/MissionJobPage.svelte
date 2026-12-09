@@ -19,6 +19,7 @@
   import { locationClipboardText, objectiveSystemIDs, type PlaceRun } from "../bridge/locationWrapper.ts";
   import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import { isStation } from "../bridge/placeChanges.ts";
+  import { missionBookmarkSystem } from "../bridge/showInfoLink.ts";
   import { celestialRouteEntries, isDeprecatedStationType, isWaypointPlace } from "../nav/waypoints.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { PAGE_WORD_LABELS, missionPage, pageAgentToLocate, pageMessageIDs, pageNameRefs, pageSystemIDs, type MissionPage, type MissionPageInput, type PagePanel, type PageRewards, type PageSteps, type StepState } from "../bridge/missionPage.ts";
@@ -28,8 +29,12 @@
   import { LINK_WORDS, startLinkDrag } from "./linkFollowers.ts";
   import BookmarkWindow from "./BookmarkWindow.svelte";
   import HomeStationPanel from "./HomeStationPanel.svelte";
+  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
 
-  let { store, flow, onBack }: { store: ClientStore; flow: AppFlow; onBack?: () => void } = $props();
+  let { store, flow, onBack, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; onBack?: () => void;
+    onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const agents = store.agents;
   // svelte-ignore state_referenced_locally
@@ -72,23 +77,36 @@
     home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
     copy: ["/Carbon/UI/Controls/Common/Copy", "Copy"],
   } as const;
-  const stationMenu = new ContextMenu();
+  const locationMenu = new ContextMenu();
   let bookmark = $state<BookmarkPlace | null>(null);
   let homeStationID = $state<number | null>(null);
-  onDestroy(() => stationMenu.close());
+  onDestroy(() => locationMenu.close());
 
-  function openStationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, runs: readonly PlaceRun[]): void {
-    if (!isStation(link.itemID)) return;
+  function openLocationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, text: string, runs: readonly PlaceRun[]): void {
+    const { itemID, typeID } = link;
+    if (typeID !== 5 && !isStation(itemID)) return;
     event.preventDefault();
     event.stopPropagation();
-    const { itemID, typeID } = link;
     const target = event.currentTarget as HTMLElement;
     const bounds = target.getBoundingClientRect();
     const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const x = pointer ? event.clientX : bounds.left;
+    const y = pointer ? event.clientY : bounds.bottom;
     const entry = (key: keyof typeof stationMenuLabels, run: () => void): ContextEntry => {
       const [path, fallback] = stationMenuLabels[key];
       return { path, label: plainText($words.templates[path] ?? fallback), run };
     };
+    const copy = entry("copy", () => { void navigator.clipboard.writeText(locationClipboardText(runs)).catch(() => {}); });
+    if (typeID === 5) {
+      const missionBookmark = link.url ? missionBookmarkSystem(link.url) !== null : false;
+      const systemName = $names.resolved["localizedSystem:" + itemID] ?? undefined;
+      const actions = mapLocationMenu(store, flow, itemID, () => systemName ?? text, missionBookmark ? null : saved => {
+        homeStationID = null;
+        bookmark = saved;
+      }, onShowSystem, onShowMapBrowser, 5, systemName);
+      locationMenu.open(x, y, [...actions, null, copy]);
+      return;
+    }
     const route = celestialRouteEntries(itemID, isWaypointPlace(itemID), place.solarSystemID, flow.waypoints.get());
     const deprecated = isDeprecatedStationType(typeID);
     const entries: (ContextEntry | null)[] = [
@@ -106,8 +124,7 @@
         typeName: () => nameWithAgents("type", typeID),
       };
     }));
-    const copy = entry("copy", () => { void navigator.clipboard.writeText(locationClipboardText(runs)).catch(() => {}); });
-    const update = stationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, [...entries, null, copy]);
+    const update = locationMenu.open(x, y, [...entries, null, copy]);
     if (!deprecated && place.stationID !== null) {
       void flow.marketOrderLocation(itemID, 0).then(location => {
         if (location?.kind !== "station" || location.triglavian || !target.isConnected) return;
@@ -214,6 +231,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
+      ...mapLocationMenuWords,
       ...Object.values(stationMenuLabels).map(([path]) => path),
       ...numbered.map((id) => `#${id}`),
       ...dungeons.map((message) => message.label ?? (message.messageID === null ? null : `#${message.messageID}`)).filter((key): key is string => key !== null),
@@ -267,9 +285,9 @@
                 {#if run.link}
                   {@const link = run.link}
                   <button type="button" class="evelink showInfo" title={link.hint ?? plainText($words.templates[showInfoLabel] ?? LINK_WORDS[showInfoLabel])}
-                    draggable="true" onclick={() => showInfo({ kind: "spaceObject", itemID: link.itemID, typeID: link.typeID })}
-                    oncontextmenu={event => openStationMenu(event, link, step.place ?? [])}
-                    onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openStationMenu(event, link, step.place ?? []); }}
+                    draggable="true" onclick={() => showInfo({ kind: link.typeID === 5 ? "mapLocation" : "spaceObject", itemID: link.itemID, typeID: link.typeID })}
+                    oncontextmenu={event => openLocationMenu(event, link, run.text, step.place ?? [])}
+                    onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openLocationMenu(event, link, run.text, step.place ?? []); }}
                     ondragstart={event => startLinkDrag(event, link.url ?? `showinfo:${link.typeID}//${link.itemID}`, run.text)}>{run.text}</button>
                 {:else if run.color}
                   <span style:color={run.color}>{run.text}</span>

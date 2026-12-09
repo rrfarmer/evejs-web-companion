@@ -31,11 +31,12 @@ export function mapLocationMenu(
   store: ClientStore, flow: AppFlow, id: number, locationName: () => string,
   onBookmark: ((place: BookmarkPlace) => void) | null, onShowSystem?: (id: number) => void,
   onShowMapBrowser?: (id: number) => void, typeID: 3 | 4 | 5 = 5,
+  importantSystemName?: string,
 ): (ContextEntry | null)[] {
   const templates = store.words.get().templates;
-  const word = (key: keyof typeof labels, args: Record<string, string | number> = {}) => {
+  const word = (key: keyof typeof labels, args: Record<string, string | number> = {}, nameOf = locationName) => {
     const [path, fallback] = labels[key];
-    return plainText(formatTemplate(templates[path] ?? fallback, args, { nameOf: locationName }));
+    return plainText(formatTemplate(templates[path] ?? fallback, args, { nameOf }));
   };
   const entry = (key: keyof typeof labels, run: () => void, args?: Record<string, string | number>): ContextEntry =>
     ({ path: labels[key][0], label: word(key, args), run });
@@ -65,12 +66,17 @@ export function mapLocationMenu(
   if (typeID !== 3 && isAvoidablePlace(id)) {
     entries.push(null);
     if (onShowSystem) entries.push(entry("map", () => onShowSystem(id)));
-    if (onShowMapBrowser) entries.push(entry("mapBrowser", () => onShowMapBrowser(id), { locationType }));
+    const mapLocationType = importantSystemName ? locationType + "*" : locationType;
+    const hint = importantSystemName ? labels.system[1] : undefined;
+    if (onShowMapBrowser) entries.push({ ...entry("mapBrowser", () => onShowMapBrowser(id), { locationType: mapLocationType }), hint });
     const avoiding = avoidanceItems(flow.autopilotSettings()).includes(id);
-    entries.push(entry(avoiding ? "stopAvoiding" : "avoid", () => {
-      if (avoiding) flow.stopAvoidingLocation(id);
-      else flow.avoidLocation(id);
-    }, { locationType, theLocation: id }));
+    const avoidKey = avoiding ? "stopAvoiding" : "avoid";
+    entries.push({
+      path: labels[avoidKey][0], hint,
+      label: word(avoidKey, { locationType: mapLocationType, theLocation: id },
+        importantSystemName ? () => importantSystemName + "*" : locationName),
+      run: () => { if (avoiding) flow.stopAvoidingLocation(id); else flow.avoidLocation(id); },
+    });
   }
   if (onBookmark && travel) entries.push(null, travel);
   return entries;
