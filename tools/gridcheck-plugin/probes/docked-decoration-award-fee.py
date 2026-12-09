@@ -1,5 +1,6 @@
 """Observe the installed medal fee callbacks with projected server replies."""
 import types
+import localization
 from carbonui import uiconst
 from eve.common.lib import appConst
 from eve.client.script.ui.services.medals import Medals
@@ -58,11 +59,26 @@ def observe(refusal, answer):
     return {'calls': server.calls, 'prompts': prompts}
 
 
+def journal_reference(entry_type_id):
+    row = sm.GetService('account').GetRefTypeKeyByID(entry_type_id)
+    if row is None:
+        return {'id': entry_type_id, 'listed': False}
+    message_id = getattr(row, 'entryTypeNameID', None)
+    label = localization.GetByMessageID(message_id) if message_id else row.entryTypeName
+    return {'id': entry_type_id, 'listed': True, 'messageID': message_id,
+            'journalMessageID': getattr(row, 'entryJournalMessageID', None), 'label': unicode(label or '')}
+
+
 result = {
     'station': session.stationid,
     'pilot': session.charid,
     'costInput': cost,
     'confirmationKeys': confirmation_keys,
+    'selectedCorporationWallet': getattr(session, 'corpAccountKey', None),
+    'journalReferences': {
+        'creation': journal_reference(appConst.refMedalCreation),
+        'issuing': journal_reference(appConst.refMedalIssuing),
+    },
     'declined': observe(confirmation_key, uiconst.ID_NO),
     'confirmed': observe(confirmation_key, uiconst.ID_YES),
     'insufficient': observe('NotEnoughMoney', uiconst.ID_OK),
