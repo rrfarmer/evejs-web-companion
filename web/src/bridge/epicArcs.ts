@@ -18,6 +18,10 @@ import type { JsonValue } from "./wire.ts";
 
 /** epicArcConst. */
 export const ARC_STARTED = 1, ARC_AVAILABLE = 2, ARC_UNAVAILABLE = 3, ARC_COMPLETE = 4;
+
+export function isEpicArcInBrowse(arc: EpicArcView): boolean {
+  return arc.state === ARC_AVAILABLE || arc.state === ARC_STARTED || arc.replayable;
+}
 export type EpicArcState = typeof ARC_STARTED | typeof ARC_AVAILABLE | typeof ARC_UNAVAILABLE | typeof ARC_COMPLETE;
 
 /** epicArcConst's tables by arc: the tag line, the hero card's picture, the faction's logo (eveicon). */

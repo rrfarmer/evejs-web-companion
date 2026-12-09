@@ -48,7 +48,7 @@
   import MercenaryOperationPage from "./MercenaryOperationPage.svelte";
   import MercenaryOperationTrackButton from "./MercenaryOperationTrackButton.svelte";
   import { completedMercenaryOperationID, mercenaryDenNotice, type MercenaryDenActivity } from "../bridge/mercenaryDens.ts";
-  import { ARC_AVAILABLE, ARC_STARTED } from "../bridge/epicArcs.ts";
+  import { ARC_STARTED, isEpicArcInBrowse } from "../bridge/epicArcs.ts";
   import type { JournalMission } from "../store/types.ts";
   import { jobBoardRequests, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
@@ -64,6 +64,7 @@
   import { agentMissionContentTags, PRIMARY_MISSION_FEATURE_TAGS, CAREER_PROGRAM_CATEGORIES, closestSolarSystem, locationSolarSystems, type SystemParents, careerProgramScore, checkContentTags, checkKeywords, contentTagWeight, contributionContentTags, DAILY_CONTRIBUTION_METHODS, JOB_SORTS, relevanceScore, sortContentTags, sortJobs, type JobSort, type JobSortInfo } from "../bridge/jobBoardTags.ts";
   import * as api from "../app/api.ts";
   import { relevanceProfileRevision, storedRelevanceProfile } from "./jobBoardRelevanceProfile.ts";
+  import { isMissionInBrowse } from "../bridge/jobBoardTags.ts";
   import CorporationFreelanceForm from "./CorporationFreelanceForm.svelte";
   import type { FreelanceProject } from "../app/flow.ts";
   let { store, flow, openCorporation, showAgents, onShowSystem, onShowMapBrowser }: {
@@ -331,7 +332,7 @@
   });
   const epicLists = $derived.by(() => {
     const arcs = epic?.arcs ?? [];
-    return { browse: arcs.filter((a) => a.state === ARC_AVAILABLE || a.state === ARC_STARTED || a.replayable), active: arcs.filter((a) => a.state === ARC_STARTED) };
+    return { browse: arcs.filter(isEpicArcInBrowse), active: arcs.filter((a) => a.state === ARC_STARTED) };
   });
   const shownArcs = $derived(tab === "browse" ? epicLists.browse.filter((a) => keep(["feature_epic_arcs"], arcInfo(a), true)) : tab === "active" ? epicLists.active : []);
   const arcOpen = $derived(openArc === null ? null : epic?.arcs.find((a) => a.epicArcID === openArc) ?? null);
@@ -407,13 +408,12 @@
   // svelte-ignore state_referenced_locally
   const agentsStore = store.agents;
   let openMission = $state<number | null>(null);
-  const missionExpired = (m: JournalMission) => !!m.expirationTime && /^\d+$/.test(m.expirationTime) && BigInt(m.expirationTime) <= BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
   const missions = $derived.by(() => {
     void $trackedJobsChanged;
     const j = $agentsStore.journal;
     if (!missionsAvailable || !j) return { browse: [] as JournalMission[], active: [] as JournalMission[] };
     const all = [...j.active, ...j.offered].filter((m) => m.agentID !== null);
-    return { browse: all.filter((m) => (m.missionState === 1 || m.missionState === 2) && !missionExpired(m)),
+    return { browse: all.filter(isMissionInBrowse),
       active: all.filter(m => m.missionState === 2 || isAgentMissionTracked($station.online?.characterID ?? null, m)) };
   });
   const shownMissions = $derived(tab === "browse" ? missions.browse.filter((m) => keep(m.missionID !== null ? missionTags.get(m.missionID) ?? [] : [], missionInfo(m))) : tab === "active" ? missions.active : []);
@@ -651,8 +651,8 @@
     {:else if dungeonOpen}
       <DungeonPage {store} {flow} job={dungeonOpen} onBack={() => { openDungeon = null; }} />
     {:else if arcOpen}
-      <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} featureTag={epic?.featureTag ?? null}
-        onBack={() => { openArc = null; }} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
+      <EpicArcPage {store} {flow} {onShowSystem} {onShowMapBrowser} arc={arcOpen} arcs={epic?.arcs ?? []} featureTag={epic?.featureTag ?? null}
+        onBack={() => { openArc = null; }} onOpenArc={openArcPage} onViewMission={viewArcMission} onTalk={talkToEpicAgent} />
     {:else if dailyOpen}
       <DailyGoalPage {store} {flow} goal={dailyOpen} onBack={() => { openDaily = null; }} onClaim={() => claimDaily(dailyOpen!.goalID)} />
     {:else if goalOpen}

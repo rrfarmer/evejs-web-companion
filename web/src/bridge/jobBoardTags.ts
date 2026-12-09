@@ -189,6 +189,12 @@ export function agentMissionContentTags(record: unknown): readonly string[] {
   return ["feature_agent_missions", ...(own.length ? own : CONTENT_TAGS_BY_AGENT_MISSION_TEMPLATE[template] ?? [])];
 }
 
+export function isMissionInBrowse(mission: Pick<import("../store/types.ts").JournalMission, "agentID" | "missionState" | "expirationTime">): boolean {
+  if (mission.agentID === null || (mission.missionState !== 1 && mission.missionState !== 2)) return false;
+  const expiry = mission.expirationTime;
+  return !expiry || !/^\d+$/.test(expiry) || BigInt(expiry) > BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
+}
+
 /** The contribution-method kinds (freelance projects, corporation projects, daily goals): the feature tag, the career
  * path's tag and the method's own tags but the career ones. */
 export function contributionContentTags(feature: string, careerPath: number | null, methodTags: readonly string[]): readonly string[] {

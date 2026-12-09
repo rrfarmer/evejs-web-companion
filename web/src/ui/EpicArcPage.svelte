@@ -18,6 +18,7 @@
   import { ownerContactMenuEntries, ownerContactMenuWords, type ScopedContactAction } from "./contactAction.ts";
   import EpicArcContextMenu from "./EpicArcContextMenu.svelte";
   import EpicArcChapters from "./EpicArcChapters.svelte";
+  import EpicArcRelated from "./EpicArcRelated.svelte";
   import OpportunitySystemChip from "./OpportunitySystemChip.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
@@ -31,8 +32,9 @@
   const SHOW_TYPE_INFO = "UI/Common/ShowTypeInfo";
   const FACTION_LABEL = "UI/Common/Faction";
   const COPY = "/Carbon/UI/Controls/Common/Copy";
-  let { store, flow, arc, featureTag, onBack, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
-    store: ClientStore; flow: AppFlow; arc: EpicArcView; featureTag: EpicArcsRead["featureTag"];
+  let { store, flow, arc, arcs, featureTag, onBack, onOpenArc, onViewMission, onTalk, onShowSystem, onShowMapBrowser }: {
+    store: ClientStore; flow: AppFlow; arc: EpicArcView; arcs: readonly EpicArcView[]; featureTag: EpicArcsRead["featureTag"];
+    onOpenArc: (arcID: number, separate: boolean) => void;
     onBack?: () => void; onViewMission: (agentID: number, separate: boolean) => void; onTalk: (agentID: number) => Promise<void>;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
@@ -156,6 +158,9 @@
     {/if}
   </div>
   <EpicArcChapters {store} {flow} {arc} {onTalk} />
+  {#key arc.epicArcID}
+    <EpicArcRelated {store} {flow} {arc} {arcs} {featureTag} {onOpenArc} {onViewMission} {onTalk} {onShowSystem} {onShowMapBrowser} />
+  {/key}
 </div>
 {#if contact}<ContactActionDialog {store} {flow} action={contact} contactType={contact.scope} done={() => contact = null} />{/if}
 

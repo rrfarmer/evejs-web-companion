@@ -136,7 +136,7 @@
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
-  import { jobBoardRequests, openAgentMissionJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
+  import { jobBoardRequests, openAgentMissionJob, openEpicArcJob, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
@@ -312,7 +312,7 @@
     stop: () => void;
   };
   let missionDetailsPopups = $state<MissionDetailsPopup[]>([]);
-  type EpicArcPopup = JobDetailsWindow & { arc: EpicArcView; featureTag: EpicArcsRead["featureTag"] };
+  type EpicArcPopup = JobDetailsWindow & { arc: EpicArcView; arcs: EpicArcsRead["arcs"]; featureTag: EpicArcsRead["featureTag"] };
   let epicArcPopups = $state<EpicArcPopup[]>([]);
   const missionFeatureTitle = "UI/PeopleAndPlaces/AgentMissions";
   const FITTED_RESTRICTIONS_WINDOW = "type_list_window";
@@ -540,7 +540,7 @@
     const desktop = flightDesktopSize();
     const width = Math.min(730, desktop.w), height = Math.min(880, desktop.h);
     const size = keptPlace(id) ?? { x: (desktop.w - width) / 2, y: (desktop.h - height) / 2, w: width, h: height };
-    epicArcPopups = [...epicArcPopups, { ...size, id, arc, featureTag: result.featureTag,
+    epicArcPopups = [...epicArcPopups, { ...size, id, arc, arcs: result.arcs, featureTag: result.featureTag,
       w: Math.min(desktop.w, Math.max(500, size.w)), h: Math.min(desktop.h, Math.max(500, size.h)),
       z: topZ() + 1, minimized: false }];
     activeWinKey = id;
@@ -561,7 +561,7 @@
         if (!result || request !== revision || session?.flow !== flow) return;
         for (const popup of epicArcPopups) {
           const arc = result.arcs.find(candidate => candidate.epicArcID === popup.arc.epicArcID);
-          if (arc) { popup.arc = arc; popup.featureTag = result.featureTag; }
+          if (arc) { popup.arc = arc; popup.arcs = result.arcs; popup.featureTag = result.featureTag; }
         }
       }).catch(() => {});
     });
@@ -6009,8 +6009,9 @@
         onToggleMinimize={() => toggleJournalMinimize(popup)}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={500} minHeight={500}>
-        <EpicArcPage store={session.store} flow={session.flow} arc={popup.arc} featureTag={popup.featureTag}
+        <EpicArcPage store={session.store} flow={session.flow} arc={popup.arc} arcs={popup.arcs} featureTag={popup.featureTag}
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
+          onOpenArc={openEpicArcJob}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
           onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
       </DesktopWindow>
