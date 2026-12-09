@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   // A mission's page as the client's job board shows it (jobboard features/agent_missions/page.AgentMissionPage over
   // bridge/missionPage.ts): the title and state, Start Conversation and Close, the time left, the important-mission
   // warning, the agent's and corporation's cards, the briefing, the objectives, collateral, granted items, the rewards
@@ -15,12 +16,18 @@
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { questionMarkup, questionText, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
   import { sessionPlace } from "../bridge/sessionPlace.ts";
-  import { objectiveSystemIDs } from "../bridge/locationWrapper.ts";
+  import { locationClipboardText, objectiveSystemIDs, type PlaceRun } from "../bridge/locationWrapper.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import { isStation } from "../bridge/placeChanges.ts";
+  import { celestialRouteEntries, isDeprecatedStationType, isWaypointPlace } from "../nav/waypoints.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { PAGE_WORD_LABELS, missionPage, pageAgentToLocate, pageMessageIDs, pageNameRefs, pageSystemIDs, type MissionPage, type MissionPageInput, type PagePanel, type PageRewards, type PageSteps, type StepState } from "../bridge/missionPage.ts";
   import { filetimeOf } from "../bridge/journalWords.ts";
   import { showInfo } from "./showInfo.ts";
   import LabelText from "./LabelText.svelte";
   import { LINK_WORDS, startLinkDrag } from "./linkFollowers.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
 
   let { store, flow, onBack }: { store: ClientStore; flow: AppFlow; onBack?: () => void } = $props();
   // svelte-ignore state_referenced_locally
@@ -56,6 +63,58 @@
   const agentName = (agentID: number | null): string => resolvedName($names.resolved, "agent", agentID, "—");
   const hasWords = (key: string): boolean => typeof $words.templates[key] === "string";
   const showInfoLabel = "UI/Commands/ShowInfo";
+  const stationMenuLabels = {
+    info: [showInfoLabel, "Show Info"],
+    destination: ["UI/Inflight/SetDestination", "Set Destination"],
+    add: ["UI/Inflight/AddWaypoint", "Add Waypoint"],
+    remove: ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
+    save: ["UI/Inflight/BookmarkLocation", "Save Location…"],
+    home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
+    copy: ["/Carbon/UI/Controls/Common/Copy", "Copy"],
+  } as const;
+  const stationMenu = new ContextMenu();
+  let bookmark = $state<BookmarkPlace | null>(null);
+  let homeStationID = $state<number | null>(null);
+  onDestroy(() => stationMenu.close());
+
+  function openStationMenu(event: MouseEvent | KeyboardEvent, link: NonNullable<PlaceRun["link"]>, runs: readonly PlaceRun[]): void {
+    if (!isStation(link.itemID)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { itemID, typeID } = link;
+    const target = event.currentTarget as HTMLElement;
+    const bounds = target.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const entry = (key: keyof typeof stationMenuLabels, run: () => void): ContextEntry => {
+      const [path, fallback] = stationMenuLabels[key];
+      return { path, label: plainText($words.templates[path] ?? fallback), run };
+    };
+    const route = celestialRouteEntries(itemID, isWaypointPlace(itemID), place.solarSystemID, flow.waypoints.get());
+    const deprecated = isDeprecatedStationType(typeID);
+    const entries: (ContextEntry | null)[] = [
+      { ...entry("info", () => showInfo({ kind: "spaceObject", itemID, typeID })), info: true }, null,
+    ];
+    if (route.setDestination) entries.push(entry("destination", () => flow.setDestination(itemID)));
+    if (route.addWaypoint) entries.push(entry("add", () => flow.addWaypoint(itemID)));
+    if (route.removeWaypoint) entries.push(entry("remove", () => flow.clearWaypoints(itemID)));
+    if (!deprecated) entries.push(entry("save", () => {
+      homeStationID = null;
+      flow.requestNames([{ kind: "type", id: typeID }]);
+      bookmark = {
+        itemID, askIfKnown: true,
+        name: () => $names.resolved["localizedStation:" + itemID] ?? nameWithAgents("station", itemID),
+        typeName: () => nameWithAgents("type", typeID),
+      };
+    }));
+    const copy = entry("copy", () => { void navigator.clipboard.writeText(locationClipboardText(runs)).catch(() => {}); });
+    const update = stationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, [...entries, null, copy]);
+    if (!deprecated && place.stationID !== null) {
+      void flow.marketOrderLocation(itemID, 0).then(location => {
+        if (location?.kind !== "station" || location.triglavian || !target.isConnected) return;
+        update([...entries, null, entry("home", () => { bookmark = null; homeStationID = itemID; }), null, copy]);
+      }).catch(() => {});
+    }
+  }
   // The client's words name an agent as a character ({[character]agentID.name}); this page keeps agents' names under
   // their own kind.
   const isAgentID = (id: number): boolean => id >= 3_000_000 && id < 4_000_000;
@@ -155,7 +214,7 @@
     const numbered = [...pageMessageIDs(held.record), ...(held.missionTitleID !== null && held.missionTitleID > 0 ? [held.missionTitleID] : []), ...(divisionNameID === null ? [] : [divisionNameID])];
     flow.requestWords([
       ...PAGE_WORD_LABELS,
-      showInfoLabel,
+      ...Object.values(stationMenuLabels).map(([path]) => path),
       ...numbered.map((id) => `#${id}`),
       ...dungeons.map((message) => message.label ?? (message.messageID === null ? null : `#${message.messageID}`)).filter((key): key is string => key !== null),
     ]);
@@ -209,6 +268,8 @@
                   {@const link = run.link}
                   <button type="button" class="evelink showInfo" title={link.hint ?? plainText($words.templates[showInfoLabel] ?? LINK_WORDS[showInfoLabel])}
                     draggable="true" onclick={() => showInfo({ kind: "spaceObject", itemID: link.itemID, typeID: link.typeID })}
+                    oncontextmenu={event => openStationMenu(event, link, step.place ?? [])}
+                    onkeydown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openStationMenu(event, link, step.place ?? []); }}
                     ondragstart={event => startLinkDrag(event, link.url ?? `showinfo:${link.typeID}//${link.itemID}`, run.text)}>{run.text}</button>
                 {:else if run.color}
                   <span style:color={run.color}>{run.text}</span>
@@ -330,3 +391,9 @@
   </section>
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => bookmark = null} />
+{/if}
+{#if homeStationID !== null}
+  <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => homeStationID = null} />
+{/if}

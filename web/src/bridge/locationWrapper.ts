@@ -12,6 +12,7 @@
 // Not done: the icon for a system whose security the server has changed, and the class that change makes.
 
 import { formatTemplate, plainText } from "./clientWords.ts";
+import { labelEscaped } from "./labelMarkup.ts";
 import type { MissionLocation, MissionObjectives } from "./missionObjectives.ts";
 import { isLowSecOrLower, securityStatusColor, shownSecurity } from "./systemSecurity.ts";
 
@@ -62,6 +63,17 @@ export function missionLocationLink(location: MissionLocation, hint?: string): (
   const suffix = bookmark && locationType && /^[a-z.]+$/i.test(locationType)
     ? `//${[...bookmark.coordinates, agents, 0, locationType].join("//")}` : "";
   return { typeID, itemID, url: `showinfo:${typeID}//${itemID}${suffix}`, ...(hint ? { hint } : {}) };
+}
+
+/** The native label's Copy keeps the location URL and color while dropping localized tooltip tags. */
+export function locationClipboardText(runs: readonly PlaceRun[]): string {
+  return runs.map(run => {
+    const text = labelEscaped(run.text);
+    if (run.link?.url) return `<a href="${run.link.url}">${text}</a>`;
+    const rgb = run.color?.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1);
+    const hex = rgb?.map(byte => Number(byte).toString(16).padStart(2, "0")).join("") ?? run.color?.slice(1);
+    return hex ? `<font color=0xFF${hex.toUpperCase()}>${text}</font>` : text;
+  }).join("");
 }
 
 /** The client's red for a place's warning (LocationWrapper: '<font color=#E3170D>'). */

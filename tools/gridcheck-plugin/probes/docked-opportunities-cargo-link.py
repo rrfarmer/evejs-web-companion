@@ -4,6 +4,7 @@ import localization
 import re
 from agentinteraction.objectivestep import ObjectiveStep
 from carbonui import const as uiconst
+from carbonui.control.contextMenu.menuDataFactory import CreateMenuDataFromRawTuples
 from carbonui.primitives.container import Container
 from evemissions.client.mission import Mission
 from evemissions.client.objectives import CargoObjective, DropOffObjective
@@ -18,6 +19,20 @@ def descendants(root):
         yield child
         for descendant in descendants(child):
             yield descendant
+
+
+def destination_menu(label, url, hint):
+    previous_url = label._mouseOverUrl
+    previous_hint = label.hint
+    try:
+        label._mouseOverUrl = url
+        label.hint = hint
+        menu = CreateMenuDataFromRawTuples(label.GetMenu())
+        return [dict(path=entry.GetLabelPath(), text=unicode(entry.GetText())) if entry else None
+                for entry in menu.GetEntries()] if menu else []
+    finally:
+        label._mouseOverUrl = previous_url
+        label.hint = previous_hint
 
 
 def cargo_label(root, offer, surface):
@@ -36,9 +51,11 @@ def cargo_label(root, offer, surface):
             match = re.search(r'<a\s+href=["\x27]?(showinfo:[^"\x27\s>]+)["\x27]?>(.*?)</a>', markup, re.I | re.S)
             info = node.step.location
             if match:
+                hint = re.search(r'<localized hint="([^"]+)">', match.group(2))
                 destination = dict(markup=markup, url=match.group(1), linkMarkup=match.group(2),
                                    text=re.sub(r'<[^>]*>', '', match.group(2)), where=unicode(node.title_right),
-                                   locationID=info['locationID'], solarSystemID=info['solarsystemID'], typeID=info['typeID'])
+                                   locationID=info['locationID'], solarSystemID=info['solarsystemID'], typeID=info['typeID'],
+                                   menu=destination_menu(node.text_label, match.group(1), hint.group(1) if hint else None))
     if reading is not None and destination is not None:
         reading['destination'] = destination
         return reading
