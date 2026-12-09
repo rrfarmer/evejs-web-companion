@@ -46,6 +46,12 @@
   let typed = $state<Record<string, string>>({});
   let suppressTicked = $state<Record<string, boolean>>({});
 
+  const answerLabels = {
+    yes: "UI/Common/Buttons/Yes",
+    no: "UI/Common/Buttons/No",
+    ok: "UI/Common/Buttons/OK",
+    cancel: "UI/Common/Buttons/Cancel",
+  } as const;
   const typeKey = (dialog: string): string => `dialog:${dialog}/type`;
 
   // The client's text for the questions' labels, and the names their words are about (a skill, a datacore,
@@ -56,6 +62,8 @@
     const kept = $live.questions.some((question) => questionKeeping(question) !== null);
     const asked = [
       ...labels,
+      ...($live.questions.some((question) => question.kind === "yesNo") ? [answerLabels.yes, answerLabels.no] : []),
+      ...($live.questions.some((question) => question.kind !== "yesNo") ? [answerLabels.ok, answerLabels.cancel] : []),
       ...dialogs.flatMap((dialog) => [typeKey(dialog), suppressableKey(dialog), suppressKey(dialog)]),
       ...(dialogs.length > 0 ? Object.keys(OWN_DIALOG_TITLES) : []),
       ...(kept ? [DO_NOT_ASK_AGAIN_LABEL, SUPPRESSION_SHOW_MESSAGE, SUPPRESSION_SHOW_MESSAGE_REMEMBER] : []),
@@ -180,9 +188,9 @@
       </span>
       <span class="answers">
         <button type="button" disabled={answering !== null}
-          onclick={() => void answer(question, { confirmed: true, index: picked[question.id] ?? 0 })}>OK</button>
+          onclick={() => void answer(question, { confirmed: true, index: picked[question.id] ?? 0 })}>{wordOf(answerLabels.ok, "OK")}</button>
         <button type="button" disabled={answering !== null}
-          onclick={() => void answer(question, { confirmed: false, index: picked[question.id] ?? 0 })}>Cancel</button>
+          onclick={() => void answer(question, { confirmed: false, index: picked[question.id] ?? 0 })}>{wordOf(answerLabels.cancel, "Cancel")}</button>
       </span>
     {:else if question.kind === "quantity" && question.quantity}
       <input
@@ -201,13 +209,13 @@
       </span>
       <span class="answers">
         <button type="button" disabled={answering !== null || typedNumber(question) === null}
-          onclick={() => void answer(question, typedNumber(question))}>OK</button>
-        <button type="button" disabled={answering !== null} onclick={() => void answer(question, null)}>Cancel</button>
+          onclick={() => void answer(question, typedNumber(question))}>{wordOf(answerLabels.ok, "OK")}</button>
+        <button type="button" disabled={answering !== null} onclick={() => void answer(question, null)}>{wordOf(answerLabels.cancel, "Cancel")}</button>
       </span>
     {:else}
       <span class="answers">
-        <button type="button" disabled={answering !== null} onclick={() => void answer(question, true)}>Yes</button>
-        <button type="button" disabled={answering !== null} onclick={() => void answer(question, false)}>No</button>
+        <button type="button" disabled={answering !== null} onclick={() => void answer(question, true)}>{wordOf(answerLabels.yes, "Yes")}</button>
+        <button type="button" disabled={answering !== null} onclick={() => void answer(question, false)}>{wordOf(answerLabels.no, "No")}</button>
       </span>
     {/if}
     {#if error}

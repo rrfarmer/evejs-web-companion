@@ -34,12 +34,15 @@ def observe(fixture_remove_agent, dismiss_fixture=False):
             modal = uicore.registry.GetModalWindow()
             if modal:
                 caption = unicode(modal.GetCaption())
+                names = ('yes_dialog_button', 'no_dialog_button')
+                buttons = [modal.FindChild(name) for name in names]
+                labels = [unicode(button.label) for button in buttons if button]
                 modal.SetModalResult(answer)
                 for _ in xrange(40):
                     if not agents.isExecutingAgentAction:
                         break
                     blue.pyos.synchro.SleepWallclock(100)
-                return caption
+                return dict(caption=caption, labels=labels)
             blue.pyos.synchro.SleepWallclock(100)
         raise RuntimeError('The native Decline prompt did not open')
 
