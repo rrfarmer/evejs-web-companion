@@ -8,7 +8,7 @@ const { readModifiers, modifierValues } = require("./portraitHair");
 const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
     "explorationsuit_f01", "jacketfbr01"],
-    topouter: [],
+    topouter: ["shirtmilf01", "bodysuitau"],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01"],
     bottommiddle: ["tightsf01"],
     bottomouter: ["pantsaf01", "pantscf01", "pantsgf01", "pantsmf01", "pantsalf_01", "pantscorpbusinessf01",
@@ -195,6 +195,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : labCoat ? `Lab coat (${labCoatStyles[variantShade] ?? name})`
       : explorationSuit ? `Exploration suit (${explorationSuitStyles[variantShade] ?? name})`
       : factionJacket ? nameForType?.(row.typeID) || `${model === "female" ? "Gunner" : "Marshal"} jacket (${name})`
+      : family === "shirtmilf01" ? nameForType?.(row.typeID) || `Sterling blouse (${name})`
       : family === "robeam01" ? `Amarr robe ${name}`
       : /^tanktop[fm]01$/.test(family) ? `Tank top ${name.replace(/^Generic /, "")}`
       : faction ? `${faction} ${name}` : name;

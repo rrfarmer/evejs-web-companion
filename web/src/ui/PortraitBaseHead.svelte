@@ -775,11 +775,7 @@
       if (!outer.skinBase) {
         for (const slot of ["topouter", "topmiddle"] as const) {
           const url = extra?.[slot];
-          if (occludes.has(slot) || source === url) continue;
-          if (!url) {
-            if (slot === "topmiddle") throw new Error("This outfit requires an additional top layer");
-            continue;
-          }
+          if (!url || occludes.has(slot) || source === url) continue;
           const layer = await manifest(url);
           worn.unshift(layer);
           for (const name of layer.occludes) occludes.add(name);
