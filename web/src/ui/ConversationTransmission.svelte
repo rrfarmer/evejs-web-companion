@@ -4,9 +4,9 @@
   import LabelText from "./LabelText.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { speaker, line, closeLabel, portrait, close, caption, action, error, footerControls }: {
+  let { speaker, line, closeLabel, portrait, close, caption, action, error, bodyFooter, footerControls }: {
     speaker: string; line: string; closeLabel: string; portrait: string | null; close: () => void;
-    caption?: string; action?: { label: string; run: () => void; disabled?: boolean }; error?: string | null;
+    caption?: string; action?: { label: string; run: () => void; disabled?: boolean }; error?: string | null; bodyFooter?: Snippet;
     footerControls?: Snippet;
   } = $props();
 
@@ -17,7 +17,7 @@
   {#if portrait}<img alt="" src={clientTexture(portrait)} />{/if}
   <div class="content">
     <header>{#if caption}<small>{caption}</small>{/if}{speaker}</header>
-    <div class="line"><LabelText markup={line} /></div>
+    <div class="line"><LabelText markup={line} />{#if bodyFooter}{@render bodyFooter()}{/if}</div>
     {#if error}<p role="status">{error}</p>{/if}
     <footer>
       {#if footerControls}{@render footerControls()}{/if}

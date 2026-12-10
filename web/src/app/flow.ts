@@ -769,9 +769,11 @@ interface SourceExpeditionNotice {
   readonly characterID: number;
   readonly nameID: number;
   readonly transmissionID: number;
+  readonly hasPathStep?: boolean;
 }
 
 export interface EscalationDungeonJob extends DungeonTravelDetails {
+  readonly hasPathStep?: boolean;
   readonly kind: "escalation";
   readonly transmissionID: number | null;
   readonly expiryTime: bigint;
@@ -25763,6 +25765,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return promise;
   }
 
+  function hasExpeditionPathStep(value: JsonValue | undefined): boolean {
+    return value === true || Boolean(unwrapLong(value ?? null));
+  }
+
   function queueExpeditionRefresh(instanceID: number | null): void {
     const characterID = store.station.get().online?.characterID ?? null;
     if (characterID === null) return;
@@ -25789,7 +25795,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           if (!wanted.has(job.instanceID)) continue;
           const previous = shownExpeditionNotices.get(job.instanceID);
           if (previous?.transmissionID === job.transmissionID && previous.nameID === job.nameID &&
-              previous.solarSystemID === job.solarSystemID && previous.dungeonID === job.dungeonID) continue;
+              previous.solarSystemID === job.solarSystemID && previous.dungeonID === job.dungeonID &&
+              previous.hasPathStep === job.hasPathStep) continue;
           if (!previous) setDungeonTracked(characterID, job, true);
           shownExpeditionNotices.set(job.instanceID, job);
           notices.set(job.instanceID, { ...job, characterID });
@@ -25804,7 +25811,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             const nameID = Number(unwrapLong(readRowField(source, "dungeonNameID") ?? readKeyVal(source, "dungeonNameID") ?? null) ?? 0);
             const transmissionID = Number(unwrapLong(row.journalEntryTemplateID ?? null) ?? 0);
             if (Number.isSafeInteger(nameID) && nameID > 0 && Number.isSafeInteger(transmissionID) && transmissionID > 0) {
-              notices.set(instance, { kind: "source", characterID, nameID, transmissionID });
+              notices.set(instance, { kind: "source", characterID, nameID, transmissionID,
+                hasPathStep: hasExpeditionPathStep(row.pathStep) });
             }
           }
         }
@@ -26244,6 +26252,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (!active && expiryTime < now) return [];
       return [{ ...site, kind: "escalation" as const, active, expiryTime, targetID: null,
         nameID: id(field(dest, "dungeonNameID")), transmissionID: id(row.journalEntryTemplateID),
+        hasPathStep: hasExpeditionPathStep(row.pathStep),
         jumps: solarSystemID === here ? 0 : jumps?.get(solarSystemID) ?? null }];
     });
     const jobs = await addTravelDungeonData(rows);

@@ -5,13 +5,14 @@
   import { resolvedName } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import ConversationTransmission from "./ConversationTransmission.svelte";
+  import { ESCALATIONS_GROUP_ID, openAgencyGroup } from "./agencyRequests.ts";
 
   let { session, expedition }: { session: Session; expedition: ExpeditionNotice } = $props();
   const words = $derived(session.store.words), names = $derived(session.store.names);
   const station = $derived(session.store.station);
   const flight = $derived(session.store.flight);
   const fleetState = $derived(session.store.fleet);
-  const labels = { caption: "UI/Common/Expeditions", close: "UI/Generic/Close", route: "UI/Inflight/SetDestination",
+  const labels = { agency: "UI/Agency/OpenAgencyForDetails", caption: "UI/Common/Expeditions", close: "UI/Generic/Close", route: "UI/Inflight/SetDestination",
     broadcast: "UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo",
     undock: "UI/Neocom/UndockBtn", warp: "UI/Commands/WarpTo", suppress: "UI/Common/SuppressionShowAgain",
     fleetTitle: "UI/Journal/JournalWindow/Dungeons/DungeonName",
@@ -21,6 +22,7 @@
   const fleet = $derived(expedition.kind === "fleet" ? expedition : null);
   const source = $derived(expedition.kind === "source" ? expedition : null);
   const nameID = $derived(source?.nameID ?? owned?.nameID ?? owned?.data?.nameID ?? null);
+  const showAgency = $derived(owned?.hasPathStep || source?.hasPathStep);
   const sender = $derived(fleet ? resolvedName($names.resolved, "owner", fleet.senderID, "") : "");
   const word = (label: string, fallback: string) => plainText($words.templates[label] ?? "") || fallback;
   const body = $derived(expedition.transmissionID === null ? "" : $words.templates[`#${expedition.transmissionID}`] ?? "");
@@ -76,12 +78,19 @@
 {#if text && $station.online?.characterID === expedition.characterID}
   <ConversationTransmission speaker={text.speaker} line={text.line} portrait={null}
     caption={word(labels.caption, "Expeditions")} closeLabel={word(labels.close, "Close")} {error}
+    bodyFooter={showAgency ? agencyLink : undefined}
     close={() => session.flow.closeExpeditionTransmission(suppress)} footerControls={fleet || source ? suppression : undefined}
     action={action !== null ? {
       label: word(labels[action], fallback[action]), run: () => void travel(),
       disabled: busy || !speaker || !line || (action === "warp" && $flight.status?.shipMode === "WARP"),
     } : undefined} />
 {/if}
+
+{#snippet agencyLink()}
+  <button type="button" class="evelink" onclick={() => openAgencyGroup(ESCALATIONS_GROUP_ID)}>
+    {word(labels.agency, "Open The Agency For Details")}
+  </button>
+{/snippet}
 
 {#snippet suppression()}
   <label class="transmission-suppress"><input type="checkbox" bind:checked={suppress} />

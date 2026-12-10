@@ -25,7 +25,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { AGENCY_GROUPS, AGENCY_TAB_ORDER, AGENCY_WORMHOLE_GROUPS, agencyPath, type AgencyGroup } from "./agencyContentGroups.ts";
-  import { agencyRequests, serveAgencyRequest } from "./agencyRequests.ts";
+  import { agencyRequests, ESCALATIONS_GROUP_ID as ESCALATIONS, serveAgencyRequest } from "./agencyRequests.ts";
   import { agencyCardPointerName, agencyTabPointerName } from "../play/uiPointerCatalog.ts";
   import AgentFinder from "./AgentFinder.svelte";
   import AgencyAgentsPage from "./AgencyAgentsPage.svelte";
@@ -74,7 +74,7 @@
   const station = store.station;
   // svelte-ignore state_referenced_locally
   const anomaliesChanged = flow.agencyAnomaliesChanged;
-  const HOME = 1, AGENT_FINDER = 28, CAREER_AGENTS = 21, STORYLINE_AGENTS = 51, COMBAT_ANOMALIES = 38, ORE_ANOMALIES = 48, ICE_BELTS = 41, COSMIC_SIGNATURES = 39, EPIC_ARCS = 33, ESCALATIONS = 45, INCURSIONS = 72, INCURSION = 50, PLANETARY_PRODUCTION = 42, MERC_DENS = 85, COLONY_RESOURCES = 84, FLEET_UP = 67, CAMPAIGNS = 89, PROJECT_DISCOVERY = 52, PHASED_FIELDS = 87, TRIGLAVIAN_SPACE = 63, TRIGLAVIAN_FILAMENTS = 64, ASTEROID_BELTS = 40, PIRATE_STRONGHOLDS = 73, ABYSSAL_DEADSPACE = 37, ABYSSAL_FILAMENTS = 44, FLEET_UP_REGISTER = 68, FW_GUIDE = 90, ZARZAKH = 83, INSURGENCY_GUIDE = 82, HOMEFRONT = 78, HERALDRY = 71, CORP = 62, SEASONS = 34;
+  const HOME = 1, AGENT_FINDER = 28, CAREER_AGENTS = 21, STORYLINE_AGENTS = 51, COMBAT_ANOMALIES = 38, ORE_ANOMALIES = 48, ICE_BELTS = 41, COSMIC_SIGNATURES = 39, EPIC_ARCS = 33, INCURSIONS = 72, INCURSION = 50, PLANETARY_PRODUCTION = 42, MERC_DENS = 85, COLONY_RESOURCES = 84, FLEET_UP = 67, CAMPAIGNS = 89, PROJECT_DISCOVERY = 52, PHASED_FIELDS = 87, TRIGLAVIAN_SPACE = 63, TRIGLAVIAN_FILAMENTS = 64, ASTEROID_BELTS = 40, PIRATE_STRONGHOLDS = 73, ABYSSAL_DEADSPACE = 37, ABYSSAL_FILAMENTS = 44, FLEET_UP_REGISTER = 68, FW_GUIDE = 90, ZARZAKH = 83, INSURGENCY_GUIDE = 82, HOMEFRONT = 78, HERALDRY = 71, CORP = 62, SEASONS = 34;
   const HOME_LEFT = [11, 12, 13, 14];
   const FW_SYSTEMS = 46;
   const INSURGENCY_SYSTEMS = 79;

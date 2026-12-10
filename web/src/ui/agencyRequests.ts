@@ -3,6 +3,8 @@
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 
+export const ESCALATIONS_GROUP_ID = 45;
+
 export interface AgencyRequest { readonly n: number; readonly contentGroupID: number }
 const request = createSignal<AgencyRequest | null>(null);
 let serial = 0;
