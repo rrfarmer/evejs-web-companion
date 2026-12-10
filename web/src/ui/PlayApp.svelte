@@ -83,7 +83,7 @@
   import NotificationFeed from "./NotificationFeed.svelte";
   import CrimewatchTimers from "./CrimewatchTimers.svelte";
   import { get as storeGet } from "svelte/store";
-  import { isListValue, readDictPairs, readRowField } from "../bridge/wire.ts";
+  import { isListValue, readDictPairs, readRowField, unwrapLong } from "../bridge/wire.ts";
   import { trackStorage, itemChanged as badgeItemChanged, unseenItems, inventoryWindowsOpen } from "../play/inventoryBadging.ts";
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
@@ -2933,9 +2933,11 @@
   });
   // mailSvc.OnMailSent -> OnNewMailReceived: neocom.Blink('mail', UI/Neocom/Blink/NewMailReceived) for a mail that is
   // not the pilot's own (the live client words it "New mail received"). Subscribed untracked (the callback runs at once).
+  const escalationBlinkLabel = "UI/Neocom/Blink/NewEscalationMissionAvailable";
   $effect(() => {
     const s = session;
     if (!s) return;
+    s.flow.requestWords([escalationBlinkLabel]);
     return untrack(() => {
       const seen = new WeakSet<object>();
       let first = true;
@@ -2943,7 +2945,14 @@
         for (const n of l.notifications) {
           if (seen.has(n)) continue;
           seen.add(n);
-          if (first || n.method !== "OnMailSent" || !Array.isArray(n.args)) continue;
+          if (first || !Array.isArray(n.args)) continue;
+          if (n.method === "OnEscalatingPathMessage" && (unwrapLong(n.args[0]) ?? 0n) > 0n &&
+              stage === "game" && s.store.station.get().online) {
+            const hint = plainText(s.store.words.get().templates[escalationBlinkLabel] ?? "") || "New Escalation mission available";
+            neocomInst?.blink("agency", hint);
+            view?.neocomBlink("agency", hint);
+          }
+          if (n.method !== "OnMailSent") continue;
           const sender = Number(n.args[1]);
           if (sender === s.store.station.get().online?.characterID) continue;
           const hint = plainText(s.store.words.get().templates["UI/Neocom/Blink/NewMailReceived"] ?? "") || "New mail received";
