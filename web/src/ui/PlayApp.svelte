@@ -107,8 +107,8 @@
   let provingGroundsFilament = $state<number | null>(null);
   setContext("provingGroundsFilament", () => provingGroundsFilament);
   setContext("openProvingGroundsForFilament", (typeID: number) => {
-    provingGroundsFilament = typeID;
     open("pvpFilamentEvents");
+    provingGroundsFilament = typeID;
   });
   // ... and the fitting window's ship in the middle of its ring (play/fittingScene.ts), its own scene a window
   setContext("fittingShipScene", (host: HTMLElement) => new FittingShipScene(host));
@@ -3462,6 +3462,7 @@
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
     if (tab === "newEdenStore") storeCategoryRequest = null;
+    if (tab === "pvpFilamentEvents" && !wins.some(win => win.id === tab)) provingGroundsFilament = null;
     if (tab === "reprocessing" && (!docked || !reprocessingAvailable)) return;
     if (tab === "insurance" && (!docked || !insuranceAvailable)) return;
     if (tab === "repairShop" && !visibleRepairShop) return;

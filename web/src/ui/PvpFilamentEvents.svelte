@@ -184,7 +184,18 @@
   });
   $effect(() => {
     const filamentTypeID = selectedFilament?.() ?? null;
-    untrack(() => void load(filamentTypeID));
+    untrack(() => {
+      if (filamentTypeID !== null && event?.filamentTypeID === filamentTypeID) return;
+      if (event) {
+        unsubscribeStandings?.();
+        unsubscribeStandings = undefined;
+        event = null;
+        results = emptyProvingGroundsResults;
+        displayed = null;
+        itemMenu.close();
+      }
+      void load(filamentTypeID);
+    });
   });
 </script>
 
