@@ -5,7 +5,7 @@
   import { capturePointer, releasePointer } from "./pointerCapture.ts";
   import type { ShipEmblemImages } from "../bridge/shipEmblems.ts";
 
-  let { typeID, factionID, active, expanded, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, onProjectorGesture, skinMaterialSetID, emblems, spaceEntity = false, turret = false, retainModelView = false, onModelDiameter }: {
+  let { typeID, factionID, active, expanded, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, onProjectorGesture, skinMaterialSetID, emblems, spaceEntity = false, turret = false, retainModelView = false, modularDna, onModelDiameter }: {
     typeID: number; factionID: number | null | undefined; active: boolean; expanded: boolean;
     coatings?: readonly (string | null)[];
     patterns?: readonly ShipSkinrPatternPreview[];
@@ -18,6 +18,7 @@
     spaceEntity?: boolean;
     turret?: boolean;
     retainModelView?: boolean;
+    modularDna?: string;
     onModelDiameter?: (typeID: number, diameter: number | null) => void;
   } = $props();
   const keyboardHelp = $props.id();
@@ -105,7 +106,7 @@
     if (!view || faction === undefined) return;
     let current = true;
     if (spaceEntity || untrack(() => load) !== "shown") load = "waiting";
-    void view.show(id, faction, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, skinMaterialSetID, retainModelView, turret).then(shown => {
+    void view.show(id, faction, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, skinMaterialSetID, retainModelView, turret, modularDna).then(shown => {
       if (!current) return;
       load = shown ? "shown" : "unavailable";
       onModelDiameter?.(id, shown ? view.modelDiameter() : null);

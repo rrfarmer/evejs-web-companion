@@ -4,6 +4,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+  import { modularPreviewDna, modularPreviewHull } from "../bridge/modularPreview.ts";
   import type { ShipSkinrDesign } from "../bridge/shipSkinr.ts";
   import { isTurretPreviewGroup, resolveTypePreview, type PreviewSkin } from "../bridge/typePreview.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
@@ -61,6 +62,17 @@
   const pilot = $derived($station.online?.characterID);
   let sequenced = $state.raw<{ hex: string; design: ShipSkinrDesign; pilot: number | undefined } | null>(null);
   const selectedDesign = $derived(sequenced?.design.shipTypeID === typeID && sequenced.pilot === pilot ? sequenced : null);
+  const modularHull = $derived(modularPreviewHull(typeID));
+  let subsystems = $state<{ typeID: number; selected: number[] } | null>(null);
+  const selectedSubsystems = $derived(subsystems?.typeID === typeID
+    ? subsystems.selected : modularHull?.groups.map(options => options[0]!.typeID) ?? []);
+  const modularDna = $derived(modularHull && material === null && !selectedDesign
+    ? modularPreviewDna(modularHull, selectedSubsystems) : undefined);
+  $effect(() => {
+    if (!modularHull) return;
+    flow.requestNames(modularHull.groups.flatMap(options => options.map(option => ({ kind: "type", id: option.typeID }))));
+    flow.requestNames(modularHull.groups.map(options => ({ kind: "typeGroup", id: options[0]!.typeID })));
+  });
   let paint = $state.raw<Awaited<ReturnType<typeof shipSkinrPreviewPaint>> | null>(null);
   const withRace = "UI/Preview/ShipSubLabel";
   const withoutRace = "UI/Preview/ShipSubLabelNoRace";
@@ -222,6 +234,7 @@
         }
         materialChoice = undefined;
         sequenced = null;
+        subsystems = null;
         apparel = target.garment ? { typeID: target.typeID, garment: target.garment, descriptionID: facts?.descriptionID ?? null } : null;
         onPreviewType(target.typeID, target.skin);
       }
@@ -235,7 +248,7 @@
 <DesktopWindow win={{ id: "previewWnd", ...fittedRect, z, minimized }} {title} {minWidth} {minHeight} {maxWidth} {maxHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
   <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}
-    data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined}>
+    data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined} data-preview-dna={modularDna}>
     {#if ship && panelsExpanded}
       <TypePreviewSkins {store} {flow} {typeID} shipName={name} selected={material} selectedDesign={selectedDesign?.hex} {openParagonHub}
         pick={choice => { sequenced = null; materialChoice = choice; }}
@@ -256,6 +269,24 @@
           }}>{name}</button></h2>
       {/if}
       {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
+      {#if modularHull && modularDna}
+        <div class="preview-subsystems" role="group" aria-label="Pick Subsystems">
+          {#each modularHull.groups as options, groupIndex (options[0]!.typeID)}
+            <label>
+              <span>{resolvedName($names.resolved, "typeGroup", options[0]!.typeID, "") ||
+                ["Defensive Subsystem", "Offensive Subsystem", "Propulsion Subsystem", "Core Subsystem"][groupIndex]}</span>
+              <select value={selectedSubsystems[groupIndex]} onchange={event => {
+                const choice = Number(event.currentTarget.value);
+                subsystems = { typeID, selected: selectedSubsystems.map((id, index) => index === groupIndex ? choice : id) };
+              }}>
+                {#each options as option (option.typeID)}
+                  <option value={option.typeID}>{resolvedName($names.resolved, "type", option.typeID, "") || option.typeID}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </div>
+      {/if}
       <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
         {#if ship}<button type="button" class="preview-skins-toggle" aria-label="SKINs" aria-expanded={panelsExpanded}
           onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
@@ -266,7 +297,7 @@
         {:else}
           <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
             blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
-            skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView
+            skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView {modularDna}
             onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
         {/if}
       </div>
@@ -281,6 +312,9 @@
   .type-preview h2 { margin: 0; font-size: 17px; font-weight: 500; }
   .type-preview-title { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
   .type-preview-subtitle { margin: 0; color: #cdd2d7; font-size: 12px; }
+  .preview-subsystems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; margin: 6px 4px 0; }
+  .preview-subsystems label { display: grid; gap: 2px; color: #cdd2d7; font-size: 12px; }
+  .preview-subsystems select { min-width: 0; width: 100%; padding: 3px; color: inherit; background: #131b27; border: 1px solid #34455d; }
   .type-preview-stage { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
   .apparel-description { max-height: 28%; overflow: auto; white-space: pre-line; margin: 8px 4px 4px; }
   .preview-skins-toggle { position: absolute; z-index: 1; top: 50%; inset-inline-start: 0; transform: translateY(-50%); width: 20px; height: 80px; padding: 0; }

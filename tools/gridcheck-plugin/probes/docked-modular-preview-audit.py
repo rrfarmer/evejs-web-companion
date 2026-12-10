@@ -5,6 +5,7 @@ from eve.client.script.ui.shared.info.shipInfoWindow import ShipInfoWindow
 from eve.client.script.ui.shared.preview import PreviewWnd, gfxutils
 from eve.client.script.ui.station.assembleModularShip import AssembleShip
 from eve.common.lib import appConst as const
+from utillib import KeyVal
 
 
 def wait_for(read, description):
@@ -59,8 +60,9 @@ def observe():
                           radius=info_model.boundingSphereRadius,
                           picker=AssembleShip.GetIfOpen('PreviewSubSystems') is not None)
             info.Close()
-            wnd = PreviewWnd.Open(typeID=type_id)
-            wnd._PreviewType(type_id, None, None, False)
+            wnd = preview.PreviewType(35832, animate=False)
+            wait_for(lambda: current_scene(wnd, 35832, {}), 'Astrahus Preview')
+            wnd.OnDropData(None, [KeyVal(typeID=type_id)])
             chooser = wait_for(lambda: AssembleShip.GetIfOpen('PreviewSubSystems'), evetypes.GetName(type_id) + ' subsystem picker')
             wait_for(lambda: chooser.ship.typeID == type_id, evetypes.GetName(type_id))
             selected = chooser.getSubSystems()
@@ -77,11 +79,21 @@ def observe():
             first_group = catalogue[0]
             variant[first_group['groupID']] = next(option['typeID'] for option in first_group['options']
                                                    if option['typeID'] != first_group['selected'])
+            alternative = variant[first_group['groupID']]
+            entry = wait_for(lambda: next((node.panel for node in chooser.scroll.GetNodes()
+                                            if node.itemID == alternative and node.panel is not None), None),
+                             'alternate subsystem row')
+            chooser.ClickEntry(entry)
+            clicked = chooser.getSubSystems()
+            switched_info = wait_for(lambda: ship_info(type_id), 'Ship Info after subsystem selection')
+            click_updated_preview = current_scene(wnd, type_id, variant) is not None
+            switched_info.Close()
             wnd._PreviewType(type_id, variant, None, False)
             wait_for(lambda: current_scene(wnd, type_id, variant), 'alternate modular scene')
             alternate_model = describe_model(current_scene(wnd, type_id, variant), type_id, variant)
             rows.append(dict(typeID=type_id, name=evetypes.GetName(type_id), groups=catalogue, shipInfo=routed,
                              defaultModel=default_model, alternateModel=alternate_model,
+                             clickSelected=clicked.items(), clickUpdatedPreview=click_updated_preview,
                              alternateSelected=chooser.getSubSystems().items()))
         control = PreviewWnd.GetIfOpen()
         control._PreviewType(587, None, None, False)

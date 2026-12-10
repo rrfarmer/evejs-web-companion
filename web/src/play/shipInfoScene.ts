@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { loadDds } from "../three/ddsTexture.ts";
 import { effectObject, startEffect, type SofChildNode } from "../three/hullChildren.ts";
-import { setControllerVariable, setDirtLevel, setThrust, typeModel, typeSkinModel, updateSkinrProjection } from "../three/hullModel.ts";
+import { dnaModel, setControllerVariable, setDirtLevel, setThrust, typeModel, typeSkinModel, updateSkinrProjection } from "../three/hullModel.ts";
 import { disposeShipSkinrMaterials, shipSkinrPreviewModel } from "../three/shipSkinrModel.ts";
 import type { ShipSkinrBlendMode, ShipSkinrPatternPreview } from "../bridge/shipSkinrPatterns.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
@@ -204,16 +204,16 @@ export class ShipInfoScene {
   async show(typeID: number, factionID: number | null, coatings: readonly (string | null)[] = [],
     patterns: readonly ShipSkinrPatternPreview[] = [], blendMode: ShipSkinrBlendMode = 1,
     darkhullChannel?: number, clearedTechCoating = false, skinMaterialSetID: number | null = null, retainModelView = false,
-    turret = false): Promise<boolean> {
+    turret = false, modularDna?: string): Promise<boolean> {
     const request = ++this.serial;
-    const variant = JSON.stringify([typeID, turret, factionID, skinMaterialSetID, coatings, darkhullChannel, clearedTechCoating, patterns.map(({ layer, material }) =>
+    const variant = JSON.stringify([typeID, turret, modularDna, factionID, skinMaterialSetID, coatings, darkhullChannel, clearedTechCoating, patterns.map(({ layer, material }) =>
       [layer.texture, layer.projectionU, layer.projectionV, material])]);
     if (this.model && variant === this.variant) {
       if (patterns.length) updateSkinrProjection(this.model, patterns.map(({ layer }) => layer), blendMode);
       return true;
     }
     const custom = coatings.some(Boolean) || patterns.length > 0 || darkhullChannel !== undefined;
-    const modelRead = turret ? turretPreviewModel(typeID)
+    const modelRead = modularDna ? dnaModel(modularDna) : turret ? turretPreviewModel(typeID)
       : custom ? shipSkinrPreviewModel(typeID, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating)
       : skinMaterialSetID ? typeSkinModel(typeID, skinMaterialSetID) : typeModel(typeID);
     const lighting = turret ? this.turretLighting ??= this.loadTurretLighting() : this.ready;
@@ -226,6 +226,7 @@ export class ShipInfoScene {
     const keepView = retainModelView && this.model?.userData.typeID === typeID;
     this.removeModel();
     if (!model) return false;
+    if (modularDna) model.userData.typeID = typeID;
     this.isTurret = turret;
     this.setLighting(turret, art);
     const data = model.userData as {
