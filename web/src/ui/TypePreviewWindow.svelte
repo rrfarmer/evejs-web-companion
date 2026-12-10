@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { getRaceNameIDs, loadApparelPreview, type ApparelPreview } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -21,13 +21,14 @@
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
 
-  let { store, flow, typeID, skin, rect, z, title, minimized, desktopWidth, desktopHeight, focused,
-    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType, openParagonHub }: {
-    store: ClientStore; flow: AppFlow; typeID: number; skin: PreviewSkin | null; rect: WindowRect; z: number;
+  let { store, flow, typeID, skin, opening, rect, z, title, minimized, desktopWidth, desktopHeight, focused,
+    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType, onApparelPreview, openParagonHub }: {
+    store: ClientStore; flow: AppFlow; typeID: number; skin: PreviewSkin | null; opening: number; rect: WindowRect; z: number;
     title: string; minimized: boolean; desktopWidth: number; desktopHeight: number; focused: boolean;
     onFocus: () => void; onClose: () => void; onToggleMinimize?: () => void; onGeometryCommit: () => void;
     onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
     onPreviewType: (typeID: number, skin?: PreviewSkin) => void;
+    onApparelPreview: () => void;
     openParagonHub?: (typeID: number) => void;
   } = $props();
   const names = $derived(store.names);
@@ -39,6 +40,10 @@
   let turret = $state(false);
   let apparel = $state.raw<{ typeID: number; garment: ApparelPreview | null; descriptionID: number | null } | null>(null);
   const apparelPreview = $derived(apparel?.typeID === typeID);
+  $effect(() => {
+    void opening;
+    if (apparelPreview) untrack(() => onApparelPreview());
+  });
   const minWidth = $derived(Math.min(desktopWidth, apparelPreview ? 320 : 660));
   const minHeight = $derived(Math.min(desktopHeight, apparelPreview ? 470 : 320));
   const maxWidth = $derived(apparelPreview ? Math.min(desktopWidth, 800) : Infinity);
@@ -211,7 +216,10 @@
       const target = await resolveTypePreview(next, facts, { ...flow.requestOptions(), signal: request.signal }).catch(() => null);
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (target) {
-        if (target.typeID === current && target.garment && target.garment.asset === garment?.asset) return;
+        if (target.typeID === current && target.garment && target.garment.asset === garment?.asset) {
+          onPreviewType(target.typeID, target.skin);
+          return;
+        }
         materialChoice = undefined;
         sequenced = null;
         apparel = target.garment ? { typeID: target.typeID, garment: target.garment, descriptionID: facts?.descriptionID ?? null } : null;

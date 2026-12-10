@@ -43,7 +43,7 @@
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number; minimized: boolean } | null>(null);
   let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number; minimized: boolean } | null>(null);
   let typePreview = $state.raw<{
-    typeID: number; skin: PreviewSkin | null;
+    typeID: number; skin: PreviewSkin | null; opening: number;
     rect: WindowRect; z: number; minimized: boolean;
   } | null>(null);
   export function closeFullBodyPreview(): void {
@@ -243,7 +243,7 @@
     const w = Math.min(width, 660), h = Math.min(height, 480);
     const rect = typePreview?.rect ?? registeredPlace(typePreviewID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
     flow.requestWords([typePreviewCaption]);
-    typePreview = { typeID, skin, rect, z: host.topZ() + 1, minimized: false };
+    typePreview = { typeID, skin, opening: (typePreview?.opening ?? 0) + 1, rect, z: host.topZ() + 1, minimized: false };
   }
 
   function setTypePreviewMinimized(minimized: boolean): void {
@@ -329,8 +329,9 @@
       {/key}
     {/if}
     {#if typePreview}
-      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} skin={typePreview.skin} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
-        onPreviewType={showTypePreview}
+      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} skin={typePreview.skin} opening={typePreview.opening}
+        rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle} onPreviewType={showTypePreview}
+        onApparelPreview={() => host?.closeTab?.("characterSheet")}
         openParagonHub={host.openParagonHub}
         minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
         onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}
