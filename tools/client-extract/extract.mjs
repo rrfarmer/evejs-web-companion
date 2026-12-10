@@ -101,7 +101,7 @@ export function hullPath(rf, spec) {
  * Copy the scene's authored cube maps under the stable names used by the asset route.
  * Wormhole scene files reference a separate *_cube resource stem.
  */
-export function extractScene(rf, scenePath, outRoot) {
+export async function extractScene(rf, scenePath, outRoot) {
   const stem = scenePath.toLowerCase().replace(/\.(red|black)$/, "");
   const black = stem + ".black";
   let scene = null;
@@ -131,8 +131,11 @@ export function extractScene(rf, scenePath, outRoot) {
     const mount = readBlack(rf.read(carrier), carrier);
     const turretLocators = mount.locators.filter(({ name }) => name.endsWith("1a"))
       .map(({ name, transform }) => ({ name, transform: transform ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }));
+    const carrierEffect = readEffectFile(rf, carrier, root => ({ type: "EveTransform", children: root.children }));
+    if (!carrierEffect?.root) throw new Error(`${carrier}: missing turret Preview carrier effect`);
+    await copyChildGraphAssets(rf, [carrierEffect.root], outRoot);
     writeExtracted(path.join(outRoot, "turretPreviewScene.json"), JSON.stringify({ ...out, turretLocators,
-      sunDirection: scene.sunDirection, ambientColor: scene.ambientColor }));
+      carrier: carrierEffect.root, sunDirection: scene.sunDirection, ambientColor: scene.ambientColor }));
   }
   return out;
 }
@@ -2188,7 +2191,7 @@ async function main() {
   for (const c of args.celestials) console.log(`${c} -> ${path.relative(outRoot, extractCelestial(rf, c, outRoot))}`);
   for (const t of args.turrets) console.log(`${t} -> ${path.relative(outRoot, await extractTurret(rf, t, outRoot))}`);
   for (const gr2 of args.skeletons) console.log(`${gr2}: ${(await extractHullSkeleton(rf, gr2, outRoot)) ?? "no skeleton (one bone or no animations)"}`);
-  for (const scene of args.scenes) console.log(`${scene}: ${Object.keys(extractScene(rf, scene, outRoot)).join(", ")}`);
+  for (const scene of args.scenes) console.log(`${scene}: ${Object.keys(await extractScene(rf, scene, outRoot)).join(", ")}`);
   for (const id of args.wormholeNebulas) {
     if (!sde) throw new Error("--wormhole-nebula needs matching graphic records");
     console.log(`wormhole nebula ${id}: ${extractWormholeNebula(rf, sde, id, outRoot)}`);

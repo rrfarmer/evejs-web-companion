@@ -23,6 +23,7 @@ interface TurretPreviewAssets {
   nebula?: string;
   reflection?: string;
   turretLocators: HullTurretData["turretLocators"];
+  carrier?: SofChildNode;
   sunDirection: number[];
   ambientColor: number[];
 }
@@ -74,6 +75,7 @@ export class ShipInfoScene {
   private reflection: THREE.WebGLRenderTarget | null = null;
   private turretReflection: THREE.WebGLRenderTarget | null = null;
   private turretBackdrop: THREE.CubeTexture | null = null;
+  private turretCarrier: THREE.Object3D | null = null;
   private turretLighting: Promise<void> | null = null;
   private isTurret = false;
   private model: THREE.Object3D | null = null;
@@ -155,14 +157,23 @@ export class ShipInfoScene {
   private async loadTurretLighting(): Promise<void> {
     const art = await getTurretAssets();
     if (!art || this.closed) return;
-    const [backdrop, reflection] = await Promise.all([art.nebula, art.reflection].map(url =>
-      url ? loadDds(url).catch(() => null) : null));
+    const [backdrop, reflection, carrier] = await Promise.all([
+      art.nebula ? loadDds(art.nebula).catch(() => null) : null,
+      art.reflection ? loadDds(art.reflection).catch(() => null) : null,
+      art.carrier ? effectObject(art.carrier, {}).catch(() => null) : null,
+    ]);
     if (this.closed) {
       backdrop?.dispose();
       reflection?.dispose();
       return;
     }
     this.turretBackdrop = backdrop as unknown as THREE.CubeTexture | null;
+    this.turretCarrier = carrier;
+    if (carrier) {
+      carrier.name = "TurretFittingShip";
+      carrier.visible = false;
+      this.scene.add(carrier);
+    }
     if (!reflection) return;
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     try { this.turretReflection = pmrem.fromCubemap(reflection as unknown as THREE.CubeTexture); }
@@ -178,6 +189,7 @@ export class ShipInfoScene {
     this.scene.environment = (turret ? this.turretReflection : this.reflection)?.texture ?? null;
     this.scene.background = (turret && this.turretBackdrop) || new THREE.Color(0x000000);
     if (this.background) this.background.visible = !turret;
+    if (this.turretCarrier) this.turretCarrier.visible = turret;
   }
 
   async show(typeID: number, factionID: number | null, coatings: readonly (string | null)[] = [],
@@ -217,6 +229,7 @@ export class ShipInfoScene {
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const origin = data.locatorSets?.camera_look_at?.[0] ?? data.shapeEllipsoid?.center;
     model.position.sub(origin ? new THREE.Vector3(origin[0], origin[1], -origin[2]!) : sphere.center);
+    if (turret && this.turretCarrier) this.turretCarrier.position.copy(model.position);
     this.modelRadius = data.boundingSphere?.[3] || sphere.radius;
     const radius = this.radius = this.modelRadius + 1;
     const size = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
