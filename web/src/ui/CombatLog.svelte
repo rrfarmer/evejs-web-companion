@@ -10,9 +10,12 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { CHARACTER_SHEET_POINTERS } from "../play/uiPointer.ts";
+  import { techLevelIcon } from "../play/techLevelIcon.ts";
+  import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { typePictureUrl } from "./typeIcons.ts";
   import { showInfo } from "./showInfo.ts";
   import LabelText from "./LabelText.svelte";
   import { startLinkDrag } from "./linkFollowers.ts";
@@ -55,6 +58,7 @@
   let loadedAt = $state(0n);
   let map = $state.raw<Awaited<ReturnType<AppFlow["loadStarMap"]>> | null>(null);
   let hashes = $state.raw<ReadonlyMap<number, string>>(new Map());
+  let shipMeta = $state.raw(new Map<number, number | null>());
   let corporationShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
   let allianceShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
   const pageSize = 25;
@@ -159,15 +163,24 @@
         if (answer.some(row => row.solarSystemID !== null)) {
           void flow.loadStarMap().then(read => { if (sequence === current) map = read; }).catch(() => {});
         }
+        const hullIDs = new Set<number>();
         const corporationIDs = new Set<number>();
         const allianceIDs = new Set<number>();
         for (const row of answer) {
+          if (row.victimShipTypeID !== null && !shipMeta.has(row.victimShipTypeID)) hullIDs.add(row.victimShipTypeID);
           const loss = lossOf(row);
           const corporationID = loss ? row.finalCorporationID : row.victimCorporationID;
           const allianceID = loss ? row.finalAllianceID : row.victimAllianceID;
           if (corporationID !== null) corporationIDs.add(corporationID);
           if (allianceID !== null) allianceIDs.add(allianceID);
         }
+        if (hullIDs.size) void flow.typeFacts([...hullIDs]).then(facts => {
+          if (sequence === current && facts) {
+            const known = new Map(shipMeta);
+            for (const [typeID, fact] of facts) known.set(typeID, fact?.metaGroupID ?? null);
+            shipMeta = known;
+          }
+        }).catch(() => {});
         const options = flow.requestOptions();
         if (corporationIDs.size) void corpTickers([...corporationIDs], false, options).then(({ tickers }) => {
           if (sequence === current) corporationShortNames = { ...corporationShortNames, ...tickers };
@@ -263,9 +276,16 @@
   {:else}
     {#each shown as row (row.killID)}
       {@const loss = lossOf(row)}
+      {@const hullID = row.victimShipTypeID}
+      {@const badge = hullID === null ? null : techLevelIcon(shipMeta.get(hullID))}
       <div class="kill-entry" data-combat-report={row.killID} role="group" draggable={hashes.has(row.killID)}
         ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
-        {#if row.victimShipTypeID}<TypeIcon typeID={row.victimShipTypeID} name={type(row.victimShipTypeID)} size="md" />{/if}
+        <span class="kill-icon">
+          {#if hullID !== null}
+            <TypeIcon typeID={hullID} name={type(hullID)} size="md" imageUrl={typePictureUrl(hullID)} />
+            {#if badge}<img class="ship-badge" src={clientTexture(badge.path)} alt="" title={badge.hint} />{/if}
+          {/if}
+        </span>
         <span class="lines">
           <button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}><LabelText markup={headline(row, loss)} /></button>
           <span><LabelText markup={affiliations(row, loss)} /></span>
@@ -301,8 +321,13 @@
   .combat-options { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }
   .combat-options input[type="search"] { width: 150px; }
   .condensed { grid-column: 1 / -1; }
-  .kill-entry { display: flex; gap: 6px; min-height: 46px; padding: 2px 0; border-bottom: 1px solid var(--color-line); }
-  .lines { display: flex; flex-direction: column; min-width: 0; }
+  .kill-entry { display: flex; gap: 4px; min-height: 46px; padding: 2px 0; }
+  .kill-icon { flex: 0 0 42px; height: 42px; position: relative; }
+  .kill-icon::after { content: ""; position: absolute; inset: 0; border: 1px solid rgba(102, 102, 102, 0.5); pointer-events: none; }
+  .kill-icon > :global(.type-icon) { width: 100%; height: 100%; }
+  .ship-badge { position: absolute; top: 1px; left: 1px; width: 16px; height: 16px; }
+  .lines { display: grid; grid-template-rows: repeat(3, 14px); min-width: 0; line-height: 14px; }
+  .lines > * { min-height: 0; overflow: hidden; white-space: nowrap; }
   .lines button, td button { background: none; border: 0; padding: 0; color: inherit; text-align: left; }
   .lines button:hover, td button:hover { text-decoration: underline; }
   table { width: 100%; border-collapse: collapse; }
