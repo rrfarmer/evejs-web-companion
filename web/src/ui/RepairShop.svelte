@@ -13,7 +13,7 @@
   import DesktopWindow from "./DesktopWindow.svelte";
   import TypeIcon from "./TypeIcon.svelte";
 
-  let { store, flow, shop }: { store: ClientStore; flow: AppFlow; shop: AssetRepairShop } = $props();
+  let { store, flow, shop, embedded = false }: { store: ClientStore; flow: AppFlow; shop: AssetRepairShop; embedded?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -50,6 +50,7 @@
   let win = $state({ x: 0, y: 0, w: 400, h: 300, z: 1, minimized: false });
   onMount(() => {
     flow.requestWords(Object.values(LABELS));
+    if (embedded) return;
     win.w = Math.min(400, window.innerWidth);
     win.h = Math.min(300, window.innerHeight);
     win.x = Math.floor((window.innerWidth - win.w) / 2);
@@ -138,61 +139,69 @@
   }
 </script>
 
-<div class="repair-shop-layer">
-  <DesktopWindow {win} title={word(LABELS.title, "Repair Shop")} focused={true} onFocus={() => {}}
-    onClose={() => flow.closeAssetRepair(shop.n)} onMove={(x, y) => { win.x = x; win.y = y; }}
-    minWidth={350} minHeight={270} onResizeRect={(rect) => { win = { ...win, ...rect }; }}>
-    <div class="repair-shop" data-window="repairshop" data-view={shop.list.kind} aria-busy={shop.busy}>
-      {#if shop.list.kind === "quote"}
-        <div class="repair-summary">
-          <span>{word(LABELS.average, `Average damage ${average.toFixed(1)}%`, { damage: average })}</span>
-          <span>{total === null ? "Repair cost unavailable" : word(LABELS.total, `Repair cost ${isk(total)}`, { isk: Math.ceil(total) })}</span>
-        </div>
-      {/if}
-      {#if shop.error}<div class="repair-status" role="status">{shop.error}</div>{/if}
-      <div class="repair-rows" class:quotes={shop.list.kind === "quote"} role="group" aria-label={word(LABELS.title, "Repair Shop")}>
-        <div class="repair-head">
-          <span>{word(LABELS.type, "Type")}</span>
-          {#if shop.list.kind === "quote"}<span>{word(LABELS.damage, "Damage")}</span><span>{word(LABELS.cost, "Cost")}</span>{/if}
-        </div>
-        {#each rows as row (row.itemID)}
-          {@const name = rowName(row)}
-          <button type="button" class="repair-row" data-item-id={row.itemID} aria-pressed={picked.has(row.itemID)} disabled={shop.busy}
-            onclick={(event) => select(row.itemID, event)} ondblclick={() => quote(selected.map(item => item.itemID))}
-            oncontextmenu={(event) => openRowMenu(event, row)}>
-            <span class="repair-type">{#if row.typeID !== null}<TypeIcon typeID={row.typeID} {name} size="sm" />{/if}<span title={name}>{name}</span></span>
-            {#if "damage" in row}
-              <span>{damageText(row)}</span>
-              <span>{row.cost === null ? "—" : word(LABELS.lineCost, isk(Math.ceil(row.cost)), { isk: Math.ceil(row.cost) })}</span>
-            {/if}
-          </button>
-        {:else}
-          {#if !shop.error}<p class="repair-status">{shop.busy ? "Loading…" : word(LABELS.empty, "There is nothing to repair.",
-            { repairShop: word(LABELS.facilities, "Repair Facilities") })}</p>{/if}
-        {/each}
+{#snippet contents()}
+  <div class="repair-shop" data-window="repairshop" data-view={shop.list.kind} aria-busy={shop.busy}>
+    {#if shop.list.kind === "quote"}
+      <div class="repair-summary">
+        <span>{word(LABELS.average, `Average damage ${average.toFixed(1)}%`, { damage: average })}</span>
+        <span>{total === null ? "Repair cost unavailable" : word(LABELS.total, `Repair cost ${isk(total)}`, { isk: Math.ceil(total) })}</span>
       </div>
-      <div class="repair-actions">
-        {#if shop.list.kind === "pick"}
-          <button type="button" disabled={shop.busy || selected.length === 0} onclick={() => quote(selected.map(row => row.itemID))}>
-            {word(LABELS.repair, "Repair Item")}
-          </button>
-        {:else}
-          <button type="button" disabled={shop.busy} onclick={() => void flow.openAssetRepair().catch(() => {})}>
-            {word(LABELS.pick, "Pick New Item")}
-          </button>
-          <!-- DisplayRepairQuote hides Repair Item in the quote view (a part is repaired by its menu's Repair or a double
-               click); Repair All shows only where the quote has damage. -->
-          {#if anyDamage}
-            <button type="button" disabled={shop.busy || total === null}
-              onclick={() => void flow.repairAssetParts(shop.n, parts.map(part => part.itemID)).catch(() => {})}>
-              {word(LABELS.all, "Repair All")}
-            </button>
+    {/if}
+    {#if shop.error}<div class="repair-status" role="status">{shop.error}</div>{/if}
+    <div class="repair-rows" class:quotes={shop.list.kind === "quote"} role="group" aria-label={word(LABELS.title, "Repair Shop")}>
+      <div class="repair-head">
+        <span>{word(LABELS.type, "Type")}</span>
+        {#if shop.list.kind === "quote"}<span>{word(LABELS.damage, "Damage")}</span><span>{word(LABELS.cost, "Cost")}</span>{/if}
+      </div>
+      {#each rows as row (row.itemID)}
+        {@const name = rowName(row)}
+        <button type="button" class="repair-row" data-item-id={row.itemID} aria-pressed={picked.has(row.itemID)} disabled={shop.busy}
+          onclick={(event) => select(row.itemID, event)} ondblclick={() => quote(selected.map(item => item.itemID))}
+          oncontextmenu={(event) => openRowMenu(event, row)}>
+          <span class="repair-type">{#if row.typeID !== null}<TypeIcon typeID={row.typeID} {name} size="sm" />{/if}<span title={name}>{name}</span></span>
+          {#if "damage" in row}
+            <span>{damageText(row)}</span>
+            <span>{row.cost === null ? "—" : word(LABELS.lineCost, isk(Math.ceil(row.cost)), { isk: Math.ceil(row.cost) })}</span>
           {/if}
-        {/if}
-      </div>
+        </button>
+      {:else}
+        {#if !shop.error}<p class="repair-status">{shop.busy ? "Loading…" : word(LABELS.empty, "There is nothing to repair.",
+          { repairShop: word(LABELS.facilities, "Repair Facilities") })}</p>{/if}
+      {/each}
     </div>
-  </DesktopWindow>
-</div>
+    <div class="repair-actions">
+      {#if shop.list.kind === "pick"}
+        <button type="button" disabled={shop.busy || selected.length === 0} onclick={() => quote(selected.map(row => row.itemID))}>
+          {word(LABELS.repair, "Repair Item")}
+        </button>
+      {:else}
+        <button type="button" disabled={shop.busy} onclick={() => void flow.openAssetRepair().catch(() => {})}>
+          {word(LABELS.pick, "Pick New Item")}
+        </button>
+        <!-- DisplayRepairQuote hides Repair Item in the quote view (a part is repaired by its menu's Repair or a double
+             click); Repair All shows only where the quote has damage. -->
+        {#if anyDamage}
+          <button type="button" disabled={shop.busy || total === null}
+            onclick={() => void flow.repairAssetParts(shop.n, parts.map(part => part.itemID)).catch(() => {})}>
+            {word(LABELS.all, "Repair All")}
+          </button>
+        {/if}
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+{#if embedded}
+  {@render contents()}
+{:else}
+  <div class="repair-shop-layer">
+    <DesktopWindow {win} title={word(LABELS.title, "Repair Shop")} focused={true} onFocus={() => {}}
+      onClose={() => flow.closeAssetRepair(shop.n)} onMove={(x, y) => { win.x = x; win.y = y; }}
+      minWidth={350} minHeight={270} onResizeRect={(rect) => { win = { ...win, ...rect }; }}>
+      {@render contents()}
+    </DesktopWindow>
+  </div>
+{/if}
 
 <style>
   .repair-shop-layer { position: fixed; inset: 0; z-index: 44; pointer-events: none; }

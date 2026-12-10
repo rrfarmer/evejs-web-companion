@@ -85,8 +85,8 @@
   import type { InfoWindowHost } from "./infoWindowHost.ts";
   import { allianceLogoUrl, portraitUrl, portraitDefaultPath } from "./ownerImages.ts";
 
-  let { session, inFront, windowHost, onOpenIndustry }: {
-    session: Session; inFront: boolean; windowHost: InfoWindowHost | null; onOpenIndustry: () => void;
+  let { session, inFront, windowHost, onOpenIndustry, showRepairShop = true }: {
+    session: Session; inFront: boolean; windowHost: InfoWindowHost | null; onOpenIndustry: () => void; showRepairShop?: boolean;
   } = $props();
   const academyTravel = $derived(session.flow.academyTravelConversation);
   const observatoryConversation = $derived(session.flow.observatoryConversation);
@@ -1478,7 +1478,7 @@
   </div>
 {/if}
 
-{#if $repairShop && inFront}
+{#if showRepairShop && $repairShop && inFront}
   <RepairShop store={session.store} {flow} shop={$repairShop} />
 {/if}
 

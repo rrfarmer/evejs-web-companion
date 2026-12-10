@@ -127,6 +127,7 @@
   import Toasts from "./Toasts.svelte";
   import ServerQuestion from "./ServerQuestion.svelte";
   import ClientDialogs from "./ClientDialogs.svelte";
+  import RepairShop from "./RepairShop.svelte";
   import PointerOverlay from "./PointerOverlay.svelte";
   import SharedPointerGuide from "./SharedPointerGuide.svelte";
   import ChatInvitations from "./ChatInvitations.svelte";
@@ -1365,6 +1366,7 @@
         void playUiEvent("ind_windowClosed");
         void session?.flow.industryWindowClosed();
       }
+      if (id === "repairShop") closeRepairShop();
       wins = closeWindow(wins, id);
     };
     const guard = closeGuards.get(id);
@@ -1410,6 +1412,30 @@
   });
   const flight = $derived(session?.store.flight);
   const station = $derived(session?.store.station);
+  const repairShop = $derived(session?.flow.assetRepairShop);
+  const visibleRepairShop = $derived.by(() => {
+    const shop = $repairShop;
+    const online = $station?.online;
+    const status = $flight?.status;
+    const location = status ? (status.docked ? status.structureID ?? status.stationID : null) : online?.structureID ?? online?.stationID;
+    return stage === "game" && shop && shop.pilotID === online?.characterID && shop.stationID === location ? shop : null;
+  });
+  const repairShopRequest = $derived(visibleRepairShop?.n);
+  function closeRepairShop(): void {
+    const shop = session?.flow.assetRepairShop.get();
+    if (shop) session?.flow.closeAssetRepair(shop.n);
+  }
+  $effect(() => {
+    const request = repairShopRequest;
+    untrack(() => {
+      if (request !== undefined) {
+        open("repairShop");
+      } else if (wins.some(win => win.id === "repairShop")) {
+        if ($repairShop?.pilotID === $station?.online?.characterID) closeRepairShop();
+        wins = closeWindow(wins, "repairShop");
+      }
+    });
+  });
   const characterSheetPreference = $derived($station?.online && session
     ? `evejs.user.${session.store.session.get().accountID ?? "local"}.characterSheetExpanded` : null);
   let characterSheetExpanded = $state(true);
@@ -2236,11 +2262,9 @@
       blockWhenUnavailable: true, select: () => toggleAppWindow("reprocessing") },
     { label: "Repair Shop", icon: "repairshop", available: repairShopAvailable, upwell: repairShopAvailable, blockWhenUnavailable: true,
       upwellLabel: dockedViewWord("UI/Station/Repairshop", "Repairshop"),
-      // OpenRepairshop: RepairShopWindow.ToggleOpenClose - closed where it is open.
       select: () => {
-        const shop = session?.flow.assetRepairShop.get();
-        if (shop) { session?.flow.closeAssetRepair(shop.n); return; }
-        void session?.flow.openAssetRepair().catch(() => {});
+        if (visibleRepairShop) toggleAppWindow("repairShop");
+        else void session?.flow.openAssetRepair().catch(() => {});
       } },
     { label: "Clone Bay", icon: "cloneBay", available: medicalAvailable, upwell: structureServiceIDs?.includes(6) === true,
       upwellLabel: dockedViewWord("UI/Medical/Medical", "Clone Bay"),
@@ -3185,6 +3209,7 @@
     characterRecustomization: { w: 610, h: 442 },
   };
   const FLIGHT_MINIMUMS: Partial<Record<TabID, { w: number; h: number }>> = {
+    repairShop: { w: 350, h: 270 },
     // ListWindow.ShowList's minw 340 / minh 400 (both search windows natively 340 x 400, docked-search-windows-place.py)
     locationSearch: { w: 340, h: 400 }, searchResults: { w: 340, h: 400 },
     journal: { w: 465, h: 300 },
@@ -3245,6 +3270,11 @@
    * (chat/client/util.py: 450 / 360 / 260 wide from 1680 / 1200 px, 350 / 320 / 260 high from 1200 / 960 px).
    */
   function flyPlace(tab: TabID): { x: number; y: number; w: number; h: number } | null {
+    if (tab === "repairShop") {
+      const desktop = flightDesktopSize();
+      const w = Math.min(400, desktop.w), h = Math.min(300, desktop.h);
+      return { x: Math.floor((desktop.w - w) / 2), y: Math.floor((desktop.h - h) / 2), w, h };
+    }
     // the two search windows (ListWindow addressBookSearch / mySearch): one opened while the other is open 11 px right and down of it
     // (natively 1152, 656 then 1163, 667 - docked-search-windows-place.py, 14539)
     if (tab === "locationSearch" || tab === "searchResults") {
@@ -3355,6 +3385,7 @@
     if (tab === "newEdenStore") storeCategoryRequest = null;
     if (tab === "reprocessing" && (!docked || !reprocessingAvailable)) return;
     if (tab === "insurance" && (!docked || !insuranceAvailable)) return;
+    if (tab === "repairShop" && !visibleRepairShop) return;
     if (tab === "lpStore" && (!docked || !lpStoreAvailable)) return;
     if (tab === "securityOffice" && (!docked || !securityOfficeAvailable)) return;
     if (tab === "characterRecustomization" && !docked) return;
@@ -3503,6 +3534,7 @@
     accessGroups: "UI/Structures/AccessGroups/GroupWndName",
     createContract: "UI/Inventory/ItemActions/CreateContract",
     theatersOfWar: "UI/TheatersOfWar/TheatersOfWarCaption",
+    repairShop: "UI/Station/Repair/RepairShopHeader",
     academyShips: ACADEMY_TITLE,
     shipTree: SHIP_TREE_CAPTION,
     // InventoryPrimary's caption (OpenInventory's label): "Inventory"
@@ -4163,6 +4195,7 @@
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
         corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
+      closeRepairShop();
       wins = guarded;
       journalPopups = [];
       journalConversations = [];
@@ -6824,6 +6857,8 @@
             <!-- the Neocom's Inventory in the client's layout: in space the active ship's (ActiveShipCargo), docked InventoryPrimary's
                  tree with the station's hangars -->
             {#key docked}<FlyInventoryWindow store={session.store} flow={session.flow} {docked} />{/key}
+          {:else if win.id === "repairShop"}
+            {#if visibleRepairShop}<RepairShop store={session.store} flow={session.flow} shop={visibleRepairShop} embedded />{/if}
           {:else}
             <PanelHost store={session.store} flow={session.flow} tab={win.id} chatUnread={win.id === "chat" ? chatUnread : undefined} onIndustryBrowserCollapse={win.id === "industry" ? industryBrowserCollapse : undefined}
               onFleetBroadcast={sendFleetBarBroadcast} {fleetRosterFlat}
@@ -6872,7 +6907,7 @@
       word={(label, own) => { const t = session?.store.words.get().templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
       onAbort={() => void session?.flow.abortSafeLogoff().catch(() => {})} onQuitChange={(q) => { safeLogoffQuitting = q; }} />
   {/if}
-  <ErrorBoundary name="Client dialogs"><ClientDialogs {session} inFront={true} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
+  <ErrorBoundary name="Client dialogs"><ClientDialogs {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}
     <ErrorBoundary name="Chat invitations"><ChatInvitations {session} inFront={true} /></ErrorBoundary>
     <ErrorBoundary name="Direct trades">

@@ -19,6 +19,7 @@ export type CoreTabID =
   | "mining"
   | "reprocessing"
   | "insurance"
+  | "repairShop"
   | "lpStore"
   | "securityOffice"
   | "characterRecustomization"
@@ -219,6 +220,7 @@ export const TABS: readonly CoreTabDef[] = [
   { id: "mining", label: "Mining", where: "both" },
   { id: "reprocessing", label: "Reprocessing Plant", where: "docked", launchable: false },
   { id: "insurance", label: "Insurance", where: "docked", launchable: false },
+  { id: "repairShop", label: "Repair Shop", where: "docked", launchable: false },
   { id: "lpStore", label: "Loyalty Point Store", where: "docked", launchable: false },
   { id: "securityOffice", label: "Security Office", where: "docked", launchable: false },
   { id: "characterRecustomization", label: "Character Recustomization", where: "docked", launchable: false },

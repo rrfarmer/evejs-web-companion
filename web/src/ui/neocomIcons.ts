@@ -43,6 +43,7 @@ export const NEOCOM_GLYPHS: Readonly<Record<CoreTabID, NeocomGlyph>> = {
   mining: ["M3 3l7 7", "M11 12l4-3 6 2-1 7-7 1z"],
   reprocessing: ["M4 6h10l-3-3", "M20 18H10l3 3", "M14 6l-3 3", "M10 18l3-3"],
   insurance: ["M12 3l7 3v6c0 4-4 7-7 9-3-2-7-5-7-9V6z", "m9 12 2 2 4-4"],
+  repairShop: ["M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z", "M8 12h8m-4-4v8"],
   securityOffice: ["M12 3l7 3v6c0 4-4 7-7 9-3-2-7-5-7-9V6z", "M12 8v8m-4-4h8"],
   characterRecustomization: ["M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z", "M5 20c0-4 3-7 7-7s7 3 7 7"],
   lpStore: ["M12 3l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.7-5.3 2.7 1-5.8-4.2-4.1 5.9-.9z"],
