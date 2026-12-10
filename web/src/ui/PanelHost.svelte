@@ -402,7 +402,7 @@
     {#key stationID}<StationSecurityOffice {store} {flow} {stationID} />{/key}
   {/if}
 {:else if tab === "characterRecustomization" && isDocked}
-  {#key $stationSlice.online?.characterID}<StationCharacterRecustomization {store} {flow} />{/key}
+  {#key $stationSlice.online?.characterID}<StationCharacterRecustomization {store} {flow} {registerBeforeClose} />{/key}
 {:else if tab === "lpStore" && isDocked}
   {@const stationID = $stationSlice.online?.stationID}
   {@const structureID = $stationSlice.online?.structureID}

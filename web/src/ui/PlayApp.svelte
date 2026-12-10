@@ -1377,7 +1377,7 @@
     void guard().then(allowed => {
       if (allowed && session === owner && closeGuards.get(id) === guard) close();
     }).catch(cause => notify({
-      kind: "danger", title: id === "structureBrowser" ? "Close Structure Browser" : "Close Ship SKINR",
+      kind: "danger", title: `Close ${tabLabel(id)}`,
       detail: cause instanceof Error ? cause.message : String(cause),
     }));
   }
@@ -6939,7 +6939,7 @@
               onOpenStructureProfile={openStructureProfile} {structureProfileRequest}
               onStructureProfileRequestTaken={() => (structureProfileRequest = null)}
               {openParagonHub} {paragonHubRequest} onParagonHubRequestTaken={() => (paragonHubRequest = null)}
-              registerBeforeClose={win.id === "structureBrowser" || win.id === "shipSkinr" ?
+              registerBeforeClose={win.id === "structureBrowser" || win.id === "shipSkinr" || win.id === "characterRecustomization" ?
                 guard => registerPlayWindowClose(win.id, guard) : undefined}
               {upwellLpIssuer}
               {inventoryVaultRequested}

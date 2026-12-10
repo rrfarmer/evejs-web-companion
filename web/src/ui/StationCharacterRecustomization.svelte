@@ -12,7 +12,9 @@
   import PortraitBackdrop from "./PortraitBackdrop.svelte";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
 
-  let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  let { store, flow, registerBeforeClose }: { store: ClientStore; flow: AppFlow;
+    registerBeforeClose?: (guard: () => Promise<boolean>) => () => void;
+  } = $props();
   const station = $derived(store.station);
   const characters = $derived(store.character);
   const words = $derived(store.words);
@@ -329,6 +331,14 @@
     hoodChanged || waistChanged || bootChanged || faceSculpts.length > 0 ||
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
+  let pendingClose: Promise<boolean> | null = null;
+  function confirmClose(): Promise<boolean> {
+    if (busy) return Promise.resolve(false);
+    pendingClose ??= flow.askDialog("AskCancelCharCustomization", null,
+      "Do you want to exit character customization? Unsaved changes will be lost.").finally(() => { pendingClose = null; });
+    return pendingClose;
+  }
+  $effect(() => registerBeforeClose?.(confirmClose));
 
   function readDraft() {
     return {
