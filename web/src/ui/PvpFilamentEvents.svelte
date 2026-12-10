@@ -13,6 +13,7 @@
   import type { LiveNotification } from "../store/types.ts";
   import { resolvedName } from "../store/names.ts";
   import LabelText from "./LabelText.svelte";
+  import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { showMarketDetails } from "./marketDetails.ts";
   import { showInfo } from "./showInfo.ts";
   import TypeIcon from "./TypeIcon.svelte";
@@ -24,11 +25,18 @@
   const names = $derived(store.names);
   const live = $derived(store.live);
   const station = $derived(store.station);
+  const imageServer = $derived(flow.imageServer);
   const prefix = "UI/PVPFilament/EventWindow/";
   const eventDateLabel = "/Carbon/UI/Common/DateTime/DateLongNone";
   const icon = clientTexture("res:/UI/Texture/WindowIcons/provingGrounds.png");
   const helpIcon = clientTexture("res:/UI/Texture/Shared/DarkStyle/buttonIconQuestion.png");
+  const leaderboardArt = clientTexture("res:/UI/Texture/classes/ProvingGrounds/leaderboard_card_border.png");
   const hintID = $props.id();
+
+  function portraitFallback(image: HTMLImageElement, size: number) {
+    const fallback = clientTexture(portraitDefaultPath(size));
+    if (image.getAttribute("src") !== fallback) image.src = fallback;
+  }
   const shipSkinCategory = 91;
   let shownHint = $state<string | null>(null);
   const fields = ["rank", "wins", "losses", "draws"] as const;
@@ -244,18 +252,38 @@
       </article>
       <aside>
         <h3>{word("YourStatistics", "Your Statistics")}</h3>
-        <p>{$station.online?.characterName ?? ""}</p>
-        <dl>
-          {#each fields as key, index (key)}
-            <div><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.rank > 0
-              ? (key === "rank" ? results.rank : eventInteger(readDictEntry(results.statistics, key))).toLocaleString() : "–"}</dd></div>
-          {/each}
-        </dl>
+        {#if $station.online}
+          {@const pilot = $station.online}
+          <div class="personal-results">
+            <button type="button" class="personal-portrait" aria-label={pilot.characterName}
+              onclick={() => showInfo({ kind: "character", characterID: pilot.characterID })}>
+              {@render portrait(pilot.characterID, 72)}
+            </button>
+            <div class="personal-details">
+              <div class="personal-name">{pilot.characterName}</div>
+              <dl>
+                {#each fields as key, index (key)}
+                  <div class={key}><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.rank > 0
+                    ? (key === "rank" ? results.rank : eventInteger(readDictEntry(results.statistics, key))).toLocaleString() : "-"}</dd></div>
+                {/each}
+              </dl>
+            </div>
+          </div>
+        {/if}
         <h3>{word("Leaderboard", "Leaderboard")}</h3>
         {#if leaderboard?.length}
           <ol>
             {#each leaderboard as row (row.characterID)}
-              <li><span>{row.rank}</span><button type="button" onclick={() => showInfo({ kind: "character", characterID: row.characterID })}>{pilotName(row.characterID)}</button><span>{winsLabel(row.wins)}</span></li>
+              <li>
+                <button type="button" class="standing" class:podium={row.rank <= 3}
+                  style:background-image={'url("' + leaderboardArt + '")'}
+                  onclick={() => showInfo({ kind: "character", characterID: row.characterID })}>
+                  {@render portrait(row.characterID, 32)}
+                  <span class="standing-name">{pilotName(row.characterID)}</span>
+                  <span class="standing-rank">{row.rank}</span>
+                  <span class="standing-wins">{winsLabel(row.wins)}</span>
+                </button>
+              </li>
             {/each}
           </ol>
         {:else if loading}
@@ -271,6 +299,12 @@
     <div class="inactive"><img src={icon} width="64" height="64" alt="" /><h2>{word("InactiveWindow", "No event is currently active.")}</h2></div>
   {/if}
 </section>
+
+{#snippet portrait(characterID: number, size: number)}
+  <img class="pilot-portrait" width={size} height={size} alt=""
+    src={portraitUrl($imageServer, characterID, size) ?? clientTexture(portraitDefaultPath(size))}
+    onerror={event => portraitFallback(event.currentTarget, size)} />
+{/snippet}
 
 {#snippet help(key: string, title: string, messageID: number, showLabel = true)}
   <div class="event-hint" onpointerenter={() => shownHint = key}
@@ -319,10 +353,27 @@
   .hint-button { display: grid; place-items: center; width: 27px; height: 27px; min-height: 0; padding: 0; cursor: help; }
   .hint-popover { position: absolute; right: 0; bottom: 100%; z-index: 6; width: min(350px, 65vw);
     max-height: 220px; overflow: auto; padding: 8px; border: 1px solid #53636f; background: #14191f; color: #ebeff2; }
-  dl { display: flex; gap: 8px; flex-wrap: wrap; }
-  dl div { min-width: 48px; text-align: center; padding: 6px; background: rgb(255 255 255 / 0.06); }
-  dd { margin: 4px 0 0; }
-  ol { list-style: none; padding: 0; }
-  li { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  .personal-results { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+  .personal-portrait { flex: none; width: 72px; height: 72px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .pilot-portrait { display: block; object-fit: cover; }
+  .personal-details { min-width: 0; }
+  .personal-name { margin-bottom: 8px; font-size: 14px; }
+  dl { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
+  dl div { width: 62px; height: 48px; text-align: center; background: rgb(255 255 255 / 0.05); }
+  dt, dd { display: grid; place-items: center; margin: 0; }
+  dt { height: 16px; background: rgb(255 255 255 / 0.25); }
+  dd { height: 32px; }
+  .wins dt { background: rgb(13% 59% 33% / 0.25); }
+  .losses dt { background: rgb(87% 10% 14% / 0.25); }
+  .draws dt { background: rgb(100% 70% 0% / 0.25); }
+  ol { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
+  .standing { --row-frame: rgb(255 255 255 / 0.07); display: grid; grid-template-columns: 32px minmax(0, 1fr) auto minmax(52px, auto);
+    gap: 8px; align-items: center; width: 100%; height: 48px; min-height: 0; box-sizing: border-box;
+    padding: 8px; border: 0; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--row-frame);
+    background-color: transparent; background-size: 100% 100%; cursor: pointer; text-align: left; }
+  .standing.podium { --row-frame: rgb(83% 69% 22% / 0.2); }
+  .standing:hover { background-color: rgb(255 255 255 / 0.1); }
+  .standing-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .standing-rank, .standing-wins { text-align: center; }
   @media (max-width: 690px) { .event-layout { grid-template-columns: 1fr; } }
 </style>
