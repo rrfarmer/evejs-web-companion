@@ -870,6 +870,8 @@
         else if (bareSkin && skin) {
           const surface = skin.clone();
           if (data.skinDecals?.includes(name)) {
+            // The collar's shiny skin decals use the native double-sided skin effect.
+            surface.side = THREE.DoubleSide;
             surface.alphaTest = 0.5;
             surface.depthWrite = false;
             node.renderOrder = 1;

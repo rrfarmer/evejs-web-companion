@@ -1,4 +1,4 @@
-"""Measure the opaque and decal areas of the native small collar on the Perimeter fixture."""
+"""Measure the native small collar and jacket render areas on the Perimeter fixture."""
 
 import blue
 from eve.client.script.ui.shared.preview import PreviewCharacterWnd
@@ -25,38 +25,43 @@ def measure():
             context.character.Update()
             context.character.WaitForUpdate()
 
-        def measure_collar():
-            collar = next((layer for layer in manager.GetModifiersAsList(showHidden=True)
-                           if layer.respath == 'dependants/collar/small'), None)
-            if collar is None:
+        def measure_areas(path):
+            modifier = next((layer for layer in manager.GetModifiersAsList(showHidden=True)
+                             if layer.respath == path), None)
+            if modifier is None:
                 return []
             rendered = list(context.character.visualModel.meshes)
             records = []
-            for mesh in collar.meshes:
+            for mesh in modifier.meshes:
                 geometry = mesh.geometry
                 count = geometry.GetMeshCount() if geometry and geometry.isGood else 0
                 if not 0 <= mesh.meshIndex < count:
                     continue
-                for kind, areas in (('opaque', mesh.opaqueAreas), ('decal', mesh.decalAreas)):
+                for kind, areas in (('opaque', mesh.opaqueAreas), ('decal', mesh.decalAreas),
+                                    ('transparent', mesh.transparentAreas)):
                     for area in areas:
                         fx = area.effect
+                        if fx is None:
+                            continue
                         params = {param.name: param.value for param in fx.parameters
                                   if param.name in ('DecalClip', 'TransformUV0', 'CutMaskInfluence', 'Material2LibraryID')}
                         textures = sorted(resource.name for resource in fx.resources)
                         records.append(dict(area=area.name, kind=kind, meshIndex=mesh.meshIndex, areaIndex=area.index,
                                             areas=geometry.GetMeshAreaCount(mesh.meshIndex), rendered=mesh in rendered,
-                                            source=mesh.geometryResPath, effect=fx.name, params=params, textures=textures))
+                                            source=mesh.geometryResPath, effect=fx.name, effectPath=fx.effectFilePath,
+                                            params=params, textures=textures))
             return records
 
         service.ApplyItemToDoll(pilot, 'outer', None, removeFirst=True, doUpdate=False)
         update()
-        without = measure_collar()
+        collar = 'dependants/collar/small'
+        without = measure_areas(collar)
         samples = []
         for style in (14962, 14969):
             row = cfg.paperdollResources.Get(style)
             service.ApplyTypeToDoll(pilot, row.resPath, doUpdate=False)
             update()
-            samples.append(dict(style=style, collar=measure_collar()))
+            samples.append(dict(style=style, collar=measure_areas(collar), jacket=measure_areas('outer/jacketclm01')))
             service.ApplyItemToDoll(pilot, 'outer', None, removeFirst=True, doUpdate=False)
             update()
         return dict(pilot=pilot, station=session.stationid, without=without, samples=samples)
