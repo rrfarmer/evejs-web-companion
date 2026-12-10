@@ -99,7 +99,7 @@ export function combatReportDetails(row: CombatLogReport) {
     shipTypeID: number(node, "s"),
     weaponTypeID: number(node, "w"),
     damage: number(node, "d"),
-    security: node.getAttribute("t") ?? "",
+    security: node.getAttribute("t") ?? "0.0",
     final: false,
   }));
   // The blob holds the other damage entries. The final blow has its own wire fields.

@@ -53,7 +53,7 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
   const word = (label: string, fallback: string) => plainText(words[label] || fallback);
   const unknown = word("UI/Common/Unknown", "Unknown");
   const mail = (label: string, fallback: string, values: Record<string, JsonValue>) =>
-    formatTemplate(words[mailPath + label] || fallback, values, { nameOf: name });
+    formatTemplate(words[mailPath + label] || fallback, values, { nameOf: name, literalNumericArguments: ["security"] });
   const { attackers, itemRoots } = combatReportDetails(row);
   const sec = row.solarSystemID ? names.systemSecurity[row.solarSystemID] ?? null : null;
   const header = mail(row.victimCharacterID ? "KillMailHeaderWithShip" : "KillMailHeaderWithStructure",
@@ -71,7 +71,8 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
     : each.final ? "KillMailMPCAttackerWithFinalBlow" : "KillMailNPCAttacker",
     `Name: {attacker}${each.final ? " (laid the final blow)" : ""}<br>Corp: {corporation}<br>Ship: {ship}<br>Weapon: {weapon}<br>Damage Done: {damage}<br><br>`, {
       attacker: (each.characterID ? owner(each.characterID) : type(each.shipTypeID)) || unknown,
-      security: each.security, corporation: owner(each.corporationID) || unknown,
+      security: each.final && row.finalSecurityStatus !== null ? { type: "float", value: Number(each.security) || 0 } : each.security,
+      corporation: owner(each.corporationID) || unknown,
       alliance: owner(each.allianceID) || none, faction: owner(each.factionID) || none,
       ship: type(each.shipTypeID) || unknown, weapon: type(each.weaponTypeID) || unknown,
       owner: owner(each.corporationID) || unknown, damage: Math.max(0, each.damage),

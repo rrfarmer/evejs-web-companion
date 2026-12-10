@@ -69,6 +69,8 @@ export interface FormatContext {
    * isk. Null, or without it, such a tag is written as a plain number.
    */
   readonly writeIsk?: (amount: number, decimalPlaces: number) => string | null;
+  /** Named numeric arguments whose string values are already formatted by the caller. */
+  readonly literalNumericArguments?: readonly string[];
 }
 
 /** A message's arguments by name: what the server sent with the label, and what the client adds. */
@@ -331,8 +333,11 @@ function renderToken(token: TemplateToken, args: TemplateArguments, context: Typ
       // through its python27.dll: Legend's {[numeric]legend, decimalPlaces=0} with "0.00 ISK" gave "0.00 ISK", with
       // 10.0 "10") - warReportKillGroups passes FmtISK's text. (A string of digits is the page's own way of giving a
       // number, read below.)
-      if (typeof given === "string" && numberOf(given) === null) { text = given; break; }
       const value = numberOf(given);
+      if (typeof given === "string" && (value === null || context.literalNumericArguments?.includes(token.name))) {
+        text = given;
+        break;
+      }
       const places = (fallback: number): number => {
         const said = Number(token.settings.decimalPlaces ?? fallback);
         return Number.isInteger(said) && said >= 0 ? said : fallback;
