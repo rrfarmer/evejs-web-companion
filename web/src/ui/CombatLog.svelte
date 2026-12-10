@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { allianceTickers, corpTickers } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -20,6 +20,7 @@
   import { showInfo } from "./showInfo.ts";
   import LabelText from "./LabelText.svelte";
   import { startLinkDrag } from "./linkFollowers.ts";
+  import { capturePointer, releasePointer } from "./pointerCapture.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   const words = $derived(store.words), names = $derived(store.names), station = $derived(store.station);
@@ -41,6 +42,8 @@
   const word = (label: string, fallback: string) => plainText($words.templates[label] || fallback);
   const sortSetting = $derived(flow.scrollSortPreference("charsheet_kills"));
   const sortPreference = $derived(sortSetting.value);
+  const widthsSetting = $derived(flow.scrollWidthsPreference("charsheet_kills"));
+  const widthPreference = $derived(widthsSetting.value);
   const columnTitles = $derived(fields.map(field => word("UI/Common/" + field, field)));
   const sortColumn = $derived(Math.max(0, columnTitles.indexOf($sortPreference.by ?? "")));
   const menu = new ContextMenu();
@@ -56,6 +59,13 @@
   let cursor: number | null = null;
   let pageCeilings: number[] = [];
   let list: HTMLDivElement | undefined = $state();
+  let table: HTMLTableElement | undefined = $state();
+  let autoWidths = $state<number[]>([]);
+  const minColumnWidth = 24;
+  const columnWidths = $derived(columnTitles.map((title, index) =>
+    $widthPreference[title] ?? autoWidths[index] ?? 80));
+  let resizing = $state<{ index: number; pointer: number; start: number; edge: number;
+    left: number; width: number; guide: number } | null>(null);
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let loading = $state(false);
   let error = $state("");
@@ -137,6 +147,60 @@
     ] }));
     return sortScrollRows(entries, entry => entry.cells.join("<t>"), sortColumn, $sortPreference.reversed);
   });
+
+  function measureColumns(): number[] {
+    if (!table) return autoWidths;
+    const range = document.createRange();
+    const widthOf = (element: Element) => {
+      range.selectNodeContents(element);
+      return Math.ceil(range.getBoundingClientRect().width) + 16;
+    };
+    const measured = [...table.querySelectorAll("thead .column-title")].map(label => Math.max(32, widthOf(label)));
+    for (const row of table.tBodies[0]?.rows ?? []) {
+      [...row.cells].forEach((cell, index) => {
+        const label = cell.querySelector(".column-text");
+        if (label) measured[index] = Math.max(measured[index] ?? 32, widthOf(label));
+      });
+    }
+    autoWidths = measured;
+    return measured;
+  }
+  $effect(() => {
+    if (table && condensedRows.length && columnTitles.length) untrack(measureColumns);
+  });
+  function fitColumn(index: number) {
+    const width = measureColumns()[index];
+    if (width !== undefined) widthsSetting.set(columnTitles[index]!, width);
+  }
+
+  function startResize(event: PointerEvent, index: number) {
+    if (event.button !== 0 || !list || !table) return;
+    event.preventDefault();
+    const handle = event.currentTarget as HTMLButtonElement;
+    const cell = handle.closest("th")!.getBoundingClientRect();
+    capturePointer(handle, event.pointerId);
+    resizing = { index, pointer: event.pointerId, start: event.clientX, edge: cell.right, left: cell.left,
+      width: cell.width, guide: cell.right - table.getBoundingClientRect().left };
+  }
+  function moveResize(event: PointerEvent) {
+    if (!resizing || resizing.pointer !== event.pointerId || !list || !table) return;
+    const { edge, start, left, index } = resizing;
+    // The first native header has no overlap. Its four-pixel half handle adds to the minimum.
+    const minimum = minColumnWidth + (index === 0 ? 4 : 0);
+    const right = Math.max(left + minimum, list.getBoundingClientRect().right - minColumnWidth);
+    const target = Math.max(left + minimum, Math.min(right, edge + event.clientX - start + 2));
+    resizing.width = target - left;
+    resizing.guide = target - table.getBoundingClientRect().left;
+  }
+  function endResize(event: PointerEvent, cancelled = false) {
+    if (!resizing || resizing.pointer !== event.pointerId) return;
+    if (!cancelled && event.clientX !== resizing.start) {
+      moveResize(event);
+      widthsSetting.set(columnTitles[resizing.index]!, Math.round(resizing.width));
+    }
+    resizing = null;
+    releasePointer(event.currentTarget as HTMLButtonElement, event.pointerId);
+  }
 
   function changeSort(index: number) {
     sortSetting.set(columnTitles[index]!, index === sortColumn && !$sortPreference.reversed);
@@ -222,6 +286,7 @@
       ...["Days", "RightNow"].map(key => agePath + key), ...Object.keys(missing).map(key => tabPath + key),
       ...["CondensedCombatLog", "NoKillsFound", "NoLossesFound", "ViewMore", "ViewPrevious"].map(key => tabPath + key)]);
     void load();
+    void document.fonts.ready.then(() => { if (table) measureColumns(); });
     return () => { sequence++; clearTimeout(filterTimer); menu.close(); };
   });
 
@@ -282,24 +347,35 @@
   {#if loading && rows === null}<p role="status">Loading combat log…</p>
   {:else if !shown.length && !error}<p>{mode === "kills" ? word(tabPath + "NoKillsFound", "No kills found") : word(tabPath + "NoLossesFound", "No losses found")}</p>
   {:else if condensed}
-    <table>
+    <div class="condensed-table">
+    <table bind:this={table} style:width={columnWidths.reduce((total, width) => total + width, 0) + "px"}>
+      <colgroup>{#each columnWidths as width}<col style:width={width + "px"} />{/each}</colgroup>
       <thead><tr>{#each columnTitles as title, index}
         <th scope="col" aria-sort={sortColumn === index ? $sortPreference.reversed ? "descending" : "ascending" : undefined}>
-          <button type="button" onclick={() => changeSort(index)}>{title}{#if sortColumn === index}
-            <span aria-hidden="true">{$sortPreference.reversed ? "▼" : "▲"}</span>
-          {/if}</button>
+          <button type="button" class="column-sort"
+            onclick={event => { if (event.detail < 2) changeSort(index); }} ondblclick={() => fitColumn(index)}>
+            <span class="column-title">{title}</span>{#if sortColumn === index}
+              <span class="sort-arrow" aria-hidden="true">{$sortPreference.reversed ? "▼" : "▲"}</span>
+            {/if}
+          </button>
+          <button type="button" class="column-resize" aria-label={"Resize " + title}
+            onpointerdown={event => startResize(event, index)} onpointermove={moveResize} onpointerup={endResize}
+            onpointercancel={event => endResize(event, true)} onlostpointercapture={event => endResize(event, true)}
+            onclick={event => { if (event.detail === 0) fitColumn(index); }} ondblclick={() => fitColumn(index)}></button>
         </th>
       {/each}</tr></thead>
       <tbody>{#each condensedRows as { row, cells } (row.killID)}
         <tr data-combat-report={row.killID} draggable={hashes.has(row.killID)}
           ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
           {#each cells as cell, index}
-            <td>{#if index === 2}<button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{cell}</button>
-            {:else}{cell}{/if}</td>
+            <td>{#if index === 2}<button type="button" class="column-text" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{cell}</button>
+            {:else}<span class="column-text">{cell}</span>{/if}</td>
           {/each}
         </tr>
       {/each}</tbody>
     </table>
+    {#if resizing}<div class="column-guide" style:left={resizing.guide + "px"}></div>{/if}
+    </div>
   {:else}
     {#each shown as row (row.killID)}
       {@const loss = lossOf(row)}
@@ -357,10 +433,18 @@
   .lines > * { min-height: 0; overflow: hidden; white-space: nowrap; }
   .lines button, td button { background: none; border: 0; padding: 0; color: inherit; text-align: left; }
   .lines button:hover, td button:hover { text-decoration: underline; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 4px; border-bottom: 1px solid var(--color-line); }
+  .condensed-table { position: relative; min-height: 100%; }
+  table { table-layout: fixed; border-collapse: collapse; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-line); white-space: nowrap; }
+  th { position: relative; }
+  td { overflow: hidden; text-overflow: ellipsis; }
   th button { border: 0; background: none; color: inherit; font: inherit; padding: 0; text-align: left; }
-  th button span { padding-inline-start: 4px; font-size: 9px; }
+  .column-sort { display: flex; align-items: center; width: 100%; }
+  .column-title, td button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .sort-arrow { flex: none; margin-left: 4px; font-size: 9px; }
+  .column-resize { position: absolute; right: -4px; top: 0; width: 8px; height: 100%; min-height: 0; z-index: 1; cursor: col-resize; touch-action: none; }
+  .column-resize:hover, .column-resize:focus-visible { background: var(--color-line); }
+  .column-guide { position: absolute; inset-block: 0; z-index: 2; width: 2px; background: var(--color-muted); pointer-events: none; }
   .pages { flex: none; display: flex; align-items: center; padding: 0 4px 4px; }
   .pages .next { margin-left: auto; }
   .pages button { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; }
