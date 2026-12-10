@@ -2248,7 +2248,7 @@
   const lobbyServices = $derived([
     { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => toggleAppWindow("securityOffice") },
     { label: "Loyalty Point Store", icon: "lpstore", available: lpStoreAvailable, upwell: structureServiceIDs?.includes(11) === true,
-      upwellLabel: dockedViewWord("UI/Station/LPStore", "LP Store"), blockWhenUnavailable: true, select: () => open("lpStore") },
+      upwellLabel: dockedViewWord("UI/Station/LPStore", "LP Store"), blockWhenUnavailable: true, select: () => toggleAppWindow("lpStore") },
     { label: "Insurance", icon: "insurance", available: insuranceAvailable, upwell: insuranceAvailable,
       blockWhenUnavailable: true, select: () => toggleAppWindow("insurance") },
     { label: "Militia Office", icon: "factionalwarfare", available: militiaOfficeAvailable,
@@ -3545,6 +3545,7 @@
     theatersOfWar: "UI/TheatersOfWar/TheatersOfWarCaption",
     repairShop: "UI/Station/Repair/RepairShopHeader",
     securityOffice: "UI/SecurityOffice/StationServiceName",
+    lpStore: "Tooltips/StationServices/LPStore",
     academyShips: ACADEMY_TITLE,
     shipTree: SHIP_TREE_CAPTION,
     // InventoryPrimary's caption (OpenInventory's label): "Inventory"
