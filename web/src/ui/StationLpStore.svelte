@@ -290,7 +290,7 @@
   });
 </script>
 
-<div class="lp-store" data-window="lpstore" aria-busy={busy}>
+<div class="lp-store" data-window="lpstore" data-lp-issuer={issuerID} aria-busy={busy}>
   <header class="store-head">
     <button type="button" class="corp-logo" aria-label={corpName} title={corpName} onclick={() => showInfo({ kind: "corporation", corporationID: issuerID })}>
       {#if logo.kind === "corp" && $corpLogoLibrary}<CorpLogo library={$corpLogoLibrary} logo={logo.l} name={corpName} />

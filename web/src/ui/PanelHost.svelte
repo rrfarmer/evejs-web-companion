@@ -64,7 +64,8 @@
   import StationInsurance from "./StationInsurance.svelte";
   import StationSecurityOffice from "./StationSecurityOffice.svelte";
   import StationCharacterRecustomization from "./StationCharacterRecustomization.svelte";
-  import StationLpStore from "./StationLpStore.svelte";
+  import StationLpStores from "./StationLpStores.svelte";
+  import { npcStationLpIssuers } from "../bridge/stationLpStore.ts";
   import DronesPanel from "./DronesPanel.svelte";
   import ShotsPanel from "./ShotsPanel.svelte";
   import EquipmentPanel from "./EquipmentPanel.svelte";
@@ -406,9 +407,9 @@
   {@const stationID = $stationSlice.online?.stationID}
   {@const structureID = $stationSlice.online?.structureID}
   {@const placeID = structureID ?? stationID}
-  {@const issuerID = structureID ? upwellLpIssuer : $stationSlice.bits?.ownerID}
-  {#if placeID && issuerID}
-    {#key placeID}<StationLpStore {store} {flow} {placeID} {issuerID} stationID={stationID ?? null} />{/key}
+  {@const issuers = structureID ? (upwellLpIssuer === null ? [] : [upwellLpIssuer]) : npcStationLpIssuers($stationSlice.station, stationID)}
+  {#if placeID && issuers.length}
+    {#key placeID}<StationLpStores {store} {flow} {placeID} {issuers} stationID={stationID ?? null} />{/key}
   {/if}
 {:else if tab === "drones"}
   <DronesPanel {store} {flow} />

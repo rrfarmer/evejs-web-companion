@@ -510,7 +510,7 @@ import { decodeRecipeClosure } from "../../../plugins/industry-manager/lib/indus
 import { repairTargets, type RepairQuotePart, type RepairQuoteRow } from "../bridge/repairQuotes.ts";
 import { isRepairableItem, payRepairShop, quoteRepairs, repairItemsAtShop, repairQuoted, stationOffersRepair } from "../bridge/repairShop.ts";
 import { insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
-import { decodeStationLpOffers, type StationLpOffer, type StationLpStore } from "../bridge/stationLpStore.ts";
+import { decodeStationLpOffers, npcStationLpIssuers, type StationLpOffer, type StationLpStore } from "../bridge/stationLpStore.ts";
 import { CONCORD_LP_ISSUER, decodeConcordLpRates } from "../bridge/concordLp.ts";
 import { ACTIVE_LP_FOB_STATES, PIRATE_LP_STORES, RESOURCE_WAR_LP_ISSUERS, resourceWarLpStations, type WalletLpStoreLocation } from "../bridge/walletLpStores.ts";
 import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, decodeJumpClones, jumpCloneLocationKind, type CloneJumpQuote, type CloneJumpWarning, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
@@ -10475,8 +10475,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const station = store.station.get();
       const local = station.online?.structureID === placeID
         ? isNpcCorporation(issuerID) && knownStructures.get(placeID)?.ownerID === issuerID && station.structureServiceIDs?.includes(11)
-        : station.online?.stationID === placeID && station.bits?.ownerID === issuerID &&
-          station.station?.stationID === placeID && station.station.serviceIDs?.includes(25);
+        : !station.online?.structureID && station.online?.stationID === placeID &&
+          npcStationLpIssuers(station.station, placeID).includes(issuerID);
       if (identity == null || identity !== station.online?.characterID || dockedNow() !== placeID || !local) {
         throw new Error("The pilot is no longer at this Loyalty Point Store.");
       }

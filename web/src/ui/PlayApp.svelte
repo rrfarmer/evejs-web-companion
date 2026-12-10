@@ -171,6 +171,7 @@
   import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
   import type { WindowRect } from "./windowResize.ts";
   import { hasSecurityOffice } from "../bridge/securityOffice.ts";
+  import { npcStationLpIssuers } from "../bridge/stationLpStore.ts";
   import { tabLabel, deriveDocked, type TabID } from "./tabs.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { canReceiveCorporationWealth } from "../bridge/corporationWealth.ts";
@@ -2217,9 +2218,8 @@
   const upwellLpIssuer = $derived(dockedStructureID !== null && dockedHangarStructure?.id === dockedStructureID &&
     dockedHangarStructure.ownerID !== null && isNpcCorporation(dockedHangarStructure.ownerID) &&
     structureServiceIDs?.includes(11) ? dockedHangarStructure.ownerID : null);
-  const lpStoreAvailable = $derived(upwellLpIssuer !== null || (!$station?.online?.structureID && $station?.online?.stationID != null &&
-    $station.station?.stationID === $station.online.stationID && $station.station.serviceIDs?.includes(25) === true &&
-    ($station.bits?.ownerID ?? 0) > 0));
+  const lpStoreAvailable = $derived(upwellLpIssuer !== null || (!$station?.online?.structureID &&
+    npcStationLpIssuers($station?.station, $station?.online?.stationID).length > 0));
   const securityOfficeAvailable = $derived(stationServiceIDs?.includes(27) === true &&
     hasSecurityOffice($station?.station?.ownerID ?? null, $station?.station?.security ?? null));
   // LobbyWnd.LoadServiceButtons uses stationServiceConst in reverse display order.
