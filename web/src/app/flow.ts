@@ -7854,6 +7854,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   function pilotSelected(characterID: number, result: Pick<api.SelectResult, "character" | "station"> & { readonly droneRecoveryCheckID: string | null }): void {
     cameraTaskReporter.reset();
     resetExpeditionNotifications();
+    expeditionJobsSnapshot = null;
     // accountsvc.ProcessSessionChange: another character, and what the account service kept was the last one's.
     walletReads.forget();
     personalWalletSignal.set(null);
@@ -25782,6 +25783,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const expeditionsChanged = createSignal(0);
   const expeditionTransmission = createSignal<ExpeditionNotice | null>(null);
   let expeditionRead: { characterID: number; promise: Promise<JsonValue | null>; expires: number } | null = null;
+  let expeditionJobsSnapshot: {
+    readonly characterID: number;
+    readonly rows: readonly Omit<EscalationDungeonJob, "data">[];
+  } | null = null;
   let expeditionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let expeditionNoticePilot: number | null = null;
   let expeditionNoticeRevision = 0;
@@ -26294,8 +26299,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       .filter(job => job.kind === "escalation").map(job => job.instanceID)) : null;
     if (tracked?.size === 0) return [];
     const here = store.flight.get().status?.solarSystemID ?? pilot.solarSystemID;
+    const read = readExpeditions(pilot.characterID);
+    const snapshotRead = expeditionRead;
     const [answer, jumps] = await Promise.all([
-      readExpeditions(pilot.characterID),
+      read,
       here == null ? null : autopilotDistancesFrom(here).catch(() => null),
     ]);
     if (answer === null || store.station.get().online?.characterID !== pilot.characterID) return [];
@@ -26306,6 +26313,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const n = Number(unwrapLong(value ?? null));
       return Number.isSafeInteger(n) && n > 0 ? n : null;
     };
+    const reportedInstances = new Set<number>();
     const rows = readRowsetRows(unwrapCachedResult(answer)).flatMap((row) => {
       const dest = row.destDungeon;
       if (!dest || (typeof dest === "object" && "type" in dest && dest.type === "none")) return [];
@@ -26314,7 +26322,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const solarSystemID = id(field(row.dungeon, "solarSystemID"));
       const expiryTime = unwrapLong(row.expiryTime ?? null);
       if (dungeonID === null || instanceID === null || solarSystemID === null || expiryTime === null) return [];
-      if (tracked && !tracked.has(instanceID)) return [];
+      reportedInstances.add(instanceID);
       const site = { dungeonID, instanceID, solarSystemID };
       const active = isCurrentDungeonSite(site, here, inside);
       if (!active && expiryTime < now) return [];
@@ -26323,8 +26331,21 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         hasPathStep: hasExpeditionPathStep(row.pathStep),
         jumps: solarSystemID === here ? 0 : jumps?.get(solarSystemID) ?? null }];
     });
-    const jobs = await addTravelDungeonData(rows);
-    return store.station.get().online?.characterID === pilot.characterID ? jobs : [];
+    // The native Opportunities provider keeps the current expedition when a Journal refresh omits it.
+    const previous = expeditionJobsSnapshot?.characterID === pilot.characterID ? expeditionJobsSnapshot.rows : [];
+    const retained = previous.find(site => isCurrentDungeonSite(site, here, inside) &&
+      !rows.some(row => row.instanceID === site.instanceID));
+    const available = retained ? [...rows, { ...retained, active: true }] : rows;
+    if (expeditionRead === snapshotRead) {
+      expeditionJobsSnapshot = { characterID: pilot.characterID, rows: available };
+      for (const job of previous) {
+        if (job.instanceID !== retained?.instanceID && !reportedInstances.has(job.instanceID)) setDungeonTracked(pilot.characterID, job, false);
+      }
+    }
+    const jobs = await addTravelDungeonData(tracked ? available.filter(row => tracked.has(row.instanceID)) : available);
+    if (store.station.get().online?.characterID !== pilot.characterID) return [];
+    return retained ? jobs.filter(job => job.instanceID !== retained.instanceID ||
+      isCurrentDungeonSite(job, store.flight.get().status?.solarSystemID ?? pilot.solarSystemID, currentDungeon.get())) : jobs;
   }
 
   async function dungeonJobs(): Promise<readonly DungeonJob[]> {
