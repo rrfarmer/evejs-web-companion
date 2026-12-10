@@ -24,7 +24,7 @@
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
-  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false,
+  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false, apparelFocus,
     hasSkinTones = false, skinColors, complexion, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
     apparel, morphs, piercings, iris, makeup, facialHairScale, onOutfitMorphs }: {
     model: "female" | "male";
@@ -35,6 +35,7 @@
     fieldOfView?: number;
     characterPreview?: boolean;
     suspended?: boolean;
+    apparelFocus?: string;
     hasSkinTones?: boolean;
     skinColors?: PortraitSkinTone["colors"];
     complexion?: PortraitComplexion;
@@ -112,6 +113,7 @@
   let outfitDisplay = $state<"loading" | "ready" | "unavailable">("loading");
   let headBounds = $state.raw<THREE.Box3 | null>(null);
   let outfitBounds = $state.raw<THREE.Box3 | null>(null);
+  let apparelBounds = $state.raw<THREE.Box3 | null>(null);
   let hairBounds = $state.raw<THREE.Box3 | null>(null);
   let previewIdle = $state.raw<PortraitIdle | null>(null);
   let previewIdleLoading = $state(false);
@@ -126,6 +128,7 @@
   let previewPanEye = $state.raw<THREE.Vector3 | null>(null);
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
+    if (apparelFocus) return apparelFocus.includes("/accessories/") ? headBounds : apparelBounds ?? outfitBounds;
     const bounds = headBounds.clone().union(outfitBounds);
     if (hairBounds) bounds.union(hairBounds);
     return bounds;
@@ -527,6 +530,7 @@
   $effect(() => {
     const active = renderer;
     const source = outfit;
+    const focus = apparelFocus;
     const hood = robeHood;
     const tucked = waistTuck === 1;
     const outsideBoots = bootTuck === 1;
@@ -560,10 +564,12 @@
     };
     outfitDisplay = "loading";
     outfitBounds = null;
+    apparelBounds = null;
     type TuckRules = { source: string; occludes: string[] };
     type WaistTuck = TuckRules & { model?: string; mask?: CroppedMapAsset };
     type GarmentPattern = { url: string; colors: [number, number, number, number][]; transform: number[]; rotation: number };
     type Garment = {
+      previewFocus?: boolean;
       model: string; diffuse: string | null; zones: string | null; normal: string | null;
       diffuseOverlay?: CroppedMapAsset;
       pattern?: GarmentPattern;
@@ -583,9 +589,10 @@
     const manifest = async (url: string): Promise<Garment> => {
       const response = await fetch(url);
       if (!response.ok) throw new Error("Outfit unavailable");
-      return await response.json() as Garment;
+      return { ...await response.json() as Garment, previewFocus: url === focus };
     };
     let skin: THREE.MeshStandardMaterial | undefined;
+    let focusObject: THREE.Object3D | null = null;
     let bodyComplexion: PortraitComplexionTextures | null = null;
     let baseBodySkin: PortraitComplexionTextures | null = null;
     let bodyFreckles: PortraitColorLayer | null = null;
@@ -855,6 +862,7 @@
       const object = await loadBodyModel(data.model);
       if (!object) return;
       group.add(object);
+      if (data.previewFocus) focusObject = object;
       const hoodMesh = data.hoods?.[hood];
       const parts = new Set([...(data.bodyParts ?? []), ...(hoodMesh ? [hoodMesh] : [])].filter(path => {
         const [part, file] = path.split("/").slice(-2);
@@ -1080,6 +1088,7 @@
       }
       body.updateMatrixWorld(true);
       outfitBounds = new THREE.Box3().setFromObject(body, true);
+      if (focusObject) apparelBounds = new THREE.Box3().setFromObject(focusObject, true);
       scene.add(body);
       outfitDisplay = "ready";
       if (publishMorphs) {

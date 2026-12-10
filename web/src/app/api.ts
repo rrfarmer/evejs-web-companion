@@ -6197,6 +6197,22 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
 
 export const dockedApparelSlots = ["outer", ...portraitApparelSlots] as const;
 export type DockedApparelSlot = typeof dockedApparelSlots[number];
+
+export interface ApparelPreview {
+  model: PortraitHead;
+  slot: DockedApparelSlot;
+  asset: string;
+}
+
+export async function loadApparelPreview(typeID: number, options: ApiOptions): Promise<ApparelPreview | null> {
+  const { garment } = await getJson(`/api/bridge/character/apparel-preview/${typeID}`, options);
+  const row = asObject(garment);
+  const model = row?.model;
+  const slot = dockedApparelSlots.find(value => value === row?.slot);
+  if ((model !== "female" && model !== "male") || !slot) return null;
+  const asset = slot === "outer" ? portraitOutfit(row?.asset, model) : portraitApparelAsset(row?.asset, model, slot);
+  return asset ? { model, slot, asset } : null;
+}
 const dockedBodyDetailCategories = {
   leftProsthetic: "armleft", rightProsthetic: "armright", faceAugmentation: "augmentations", bodyAugmentation: "bodyaugmentations",
   leftArmTattoo: "armleft", rightArmTattoo: "armright",

@@ -29,7 +29,7 @@ const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
 const { appearanceWithHair, appearanceWithModifier, portraitBeardChoices, portraitHairChoices, portraitHairID,
   portraitModifier, portraitModifierID } = require("./clientData/portraitHair");
 const { apparelSlots, optionalApparelSlots, portraitApparelRemovals, portraitApparelCoverage, portraitApparelEdits, portraitApparelComplete,
-  portraitApparelTucks, portraitApparelChoices } = require("./clientData/portraitApparel");
+  portraitApparelTucks, portraitApparelChoices, portraitApparelPreview } = require("./clientData/portraitApparel");
 const { appearanceWithHairColors, appearanceWithHairDarkness, hairColorCatalog, hairColorLocation, hairColorSelection,
   portraitHairDarkness, portraitHairTints } = require("./clientData/portraitHairColors");
 const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, portraitPreviewMakeup,
@@ -18968,6 +18968,15 @@ app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => 
       ...ownedDetails,
       outfit: preview?.outfit ?? null, robeHood: preview?.robeHood ?? null, waistTuck: preview?.waistTuck ?? 0,
       bootTuck: preview?.bootTuck ?? 0, apparel: preview?.apparel ?? {} });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/bridge/character/apparel-preview/:typeID", requireAuth, async (req, res, next) => {
+  try {
+    const typeID = Number(req.params.typeID);
+    const garment = Number.isSafeInteger(typeID) && typeID > 0
+      ? portraitApparelPreview(await clientBuiltData.table("paperDollResources"), typeID, clientTextures.fileFor) : null;
+    res.json({ ok: true, garment });
   } catch (error) { next(error); }
 });
 

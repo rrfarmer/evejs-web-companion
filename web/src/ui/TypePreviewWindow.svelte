@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { getRaceNameIDs } from "../app/api.ts";
+  import { getRaceNameIDs, loadApparelPreview, type ApparelPreview } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { hasPreviewGraphic, isCombatReportSpacePreview } from "../bridge/combatReportBreakdown.ts";
@@ -16,6 +16,7 @@
   import { resolvedName } from "../store/names.ts";
   import type { shipSkinrPreviewPaint } from "../three/shipSkinrModel.ts";
   import DesktopWindow from "./DesktopWindow.svelte";
+  import ApparelTypePreview from "./ApparelTypePreview.svelte";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
   import TypePreviewSkins from "./TypePreviewSkins.svelte";
@@ -40,6 +41,10 @@
   let panelsExpanded = $state(true);
   let ship = $state(false);
   let turret = $state(false);
+  let apparel = $state.raw<{ typeID: number; garment: ApparelPreview | null; descriptionID: number | null } | null>(null);
+  const garment = $derived(apparel?.typeID === typeID ? apparel.garment : null);
+  const description = $derived(garment && apparel?.descriptionID
+    ? plainText($words.templates[`#${apparel.descriptionID}`] ?? "") : "");
   let materialChoice = $state<number | null | undefined>(undefined);
   const material = $derived(materialChoice === undefined ? skin?.materialSetID ?? null : materialChoice);
   const pilot = $derived($station.online?.characterID);
@@ -64,6 +69,7 @@
   const groupName = $derived(resolvedName($names.resolved, "typeGroup", typeID, ""));
   const raceName = $derived(race?.typeID === typeID && race.nameID ? $words.templates[`#${race.nameID}`] : null);
   const subtitle = $derived.by(() => {
+    if (apparel?.typeID === typeID) return "";
     if (model?.typeID !== typeID || model.diameter === null || !groupName || race?.typeID !== typeID) return "";
     const includeRace = raceName && !turret;
     const key = includeRace ? withRace : withoutRace;
@@ -87,6 +93,15 @@
       if (signal.aborted) return;
       ship = ship || facts?.get(id)?.categoryID === 6;
       turret = isTurretPreviewGroup(facts?.get(id)?.groupID ?? null);
+      if (facts?.get(id)?.categoryID === 30) {
+        const descriptionID = facts.get(id)?.descriptionID ?? null;
+        if (descriptionID) flow.requestWords([`#${descriptionID}`]);
+        if (apparel?.typeID === id) return;
+        const currentGarment = await loadApparelPreview(id, { ...flow.requestOptions(), signal }).catch(() => null);
+        if (signal.aborted) return;
+        apparel = { typeID: id, garment: currentGarment, descriptionID };
+        return;
+      }
       const raceID = facts?.get(id)?.raceID;
       const raceNames = raceID ? await getRaceNameIDs({ signal }).catch(() => null) : null;
       if (signal.aborted) return;
@@ -187,16 +202,23 @@
       const license = facts?.categoryID === 91 ? (await loadSkinLicenseTypes().catch(() => null))?.get(next) : null;
       const materialSetID = license?.materialSetID;
       const hull = license ? license.hulls[0] : next;
+      const apparelDrop = facts?.categoryID === 30;
       const supported = license ? typeof materialSetID === "number" && materialSetID > 0 :
-        facts && (facts.categoryID === 6 || isTurretPreviewGroup(facts.groupID) ||
+        facts && (facts.categoryID === 6 || apparelDrop || isTurretPreviewGroup(facts.groupID) ||
           isCombatReportSpacePreview(facts.categoryID, facts.groupID));
-      const available = supported && hull !== undefined && (isTurretPreviewGroup(facts?.groupID ?? null)
-        ? await import("../three/turretModel.ts").then(({ turretModelInfo }) => turretModelInfo(hull)).catch(() => null)
-        : await hasPreviewGraphic(hull, request.signal).catch(() => false));
+      const previewGarment = apparelDrop ? await loadApparelPreview(next, {
+        ...flow.requestOptions(), signal: request.signal,
+      }).catch(() => null) : null;
+      const available = supported && hull !== undefined && (apparelDrop
+        ? previewGarment !== null
+        : isTurretPreviewGroup(facts?.groupID ?? null)
+          ? await import("../three/turretModel.ts").then(({ turretModelInfo }) => turretModelInfo(hull)).catch(() => null)
+          : await hasPreviewGraphic(hull, request.signal).catch(() => false));
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (available && hull !== undefined) {
         materialChoice = undefined;
         sequenced = null;
+        apparel = previewGarment ? { typeID: hull, garment: previewGarment, descriptionID: facts?.descriptionID ?? null } : null;
         onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
       }
       else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
@@ -233,11 +255,18 @@
       <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
         {#if ship}<button type="button" class="preview-skins-toggle" aria-label="SKINs" aria-expanded={panelsExpanded}
           onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
-        <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
-          blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
-          skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView
-          onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
+        {#if garment}
+          <ApparelTypePreview {garment} suspended={minimized} />
+        {:else if apparel?.typeID === typeID}
+          <p role="status">This apparel preview could not be displayed.</p>
+        {:else}
+          <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
+            blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
+            skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView
+            onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
+        {/if}
       </div>
+      {#if description}<p class="apparel-description">{description}</p>{/if}
     </div>
   </div>
 </DesktopWindow>
@@ -249,5 +278,6 @@
   .type-preview-title { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
   .type-preview-subtitle { margin: 0; color: #cdd2d7; font-size: 12px; }
   .type-preview-stage { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
+  .apparel-description { max-height: 28%; overflow: auto; white-space: pre-line; margin: 8px 4px 4px; }
   .preview-skins-toggle { position: absolute; z-index: 1; top: 50%; inset-inline-start: 0; transform: translateY(-50%); width: 20px; height: 80px; padding: 0; }
 </style>

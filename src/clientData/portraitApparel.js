@@ -126,6 +126,21 @@ function isPortraitApparelType(path) {
   return Boolean(match && (piercingSlots.includes(match[2]) || apparelFamilies[match[1]][match[2]]?.includes(match[3])));
 }
 
+function portraitApparelPreview(resources, typeID, fileFor) {
+  const matches = Object.values(resources ?? {}).filter(row => row.typeID === typeID);
+  const row = matches.find(resource => resource.resGender == null) ?? matches[0];
+  if (!row) return null;
+  const model = row.resGender === 1 ? "male" : "female";
+  const path = portraitApparelPath(row.resPath);
+  const source = `res:/graphics/character/${model}/paperdoll/${path}`;
+  if (!isPortraitApparelType(source)) return null;
+  const file = fileFor(source);
+  if (!file || !fs.existsSync(file)) return null;
+  const [, slot, style, variant] = /^(.*)\/([^/]+)\/types\/([^/]+)\.type$/.exec(path);
+  const folder = slot === "outer" ? style : `${slot}/${style}`;
+  return { model, slot, asset: `/client-assets/portrait-outfit/${model}/${folder}/${variant}.json` };
+}
+
 function isPortraitTuckMetadata(path) {
   const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/bottomouter\/([a-z0-9_]+)(?:\/[a-z0-9_]+)?\/metadata\.yaml$/.exec(path);
   return Boolean(match && apparelFamilies[match[1]].bottomouter.includes(match[2])) ||
@@ -238,4 +253,4 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
 
 module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitTuckMetadata,
   portraitApparelPath, portraitApparelRemovals, portraitApparelCoverage, portraitApparelEdits, portraitApparelComplete,
-  portraitApparelTucks, portraitApparelChoices };
+  portraitApparelTucks, portraitApparelChoices, portraitApparelPreview };
