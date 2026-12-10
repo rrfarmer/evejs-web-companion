@@ -6,9 +6,10 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { isWaypointPlace } from "../nav/waypoints.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import DungeonObjectives from "./DungeonObjectives.svelte";
 
-  let { store, flow, operation, started }: {
-    store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; started: boolean;
+  let { store, flow, operation, started, objectiveChainID }: {
+    store: ClientStore; flow: AppFlow; operation: MercenaryDenActivity; started: boolean; objectiveChainID?: number | null;
   } = $props();
   const flight = $derived(store.flight);
   const space = $derived(store.space);
@@ -19,6 +20,19 @@
   const activeDungeon = $derived(flow.activeDungeon);
   const solarSystemID = $derived(operation.solarSystemID);
   const inside = $derived($activeDungeon?.activityID === operation.id);
+  let loadedChain = $state.raw<{ dungeonID: number; chainID: number | null } | null>(null);
+  const chainID = $derived(objectiveChainID === undefined
+    ? (loadedChain?.dungeonID === operation.dungeonID ? loadedChain.chainID : null)
+    : objectiveChainID);
+  $effect(() => {
+    const dungeonID = operation.dungeonID;
+    if (objectiveChainID !== undefined || !inside || !dungeonID) return;
+    let current = true;
+    void flow.loadMercenaryOperationIntel(dungeonID).then(intel => {
+      if (current) loadedChain = { dungeonID, chainID: intel?.objectiveChainID ?? null };
+    }, () => {});
+    return () => { current = false; };
+  });
   let expired = $state(false);
   const here = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
   const docked = $derived($flight.status?.docked ?? Boolean($station.online?.stationID || $station.online?.structureID));
@@ -76,7 +90,12 @@
   }
 </script>
 
-{#if action}
+{#if inside && chainID && !expired}
+  <div class="mto-room-objectives">
+    <DungeonObjectives {store} {flow}
+      job={{ kind: "mercenary", activityID: operation.id, solarSystemID, objectiveChainID: chainID }} />
+  </div>
+{:else if action}
   <div class="mto-travel">
     {#if jumps && jumps > 0}<small>{word("jumps", { numJumps: jumps })}</small>{/if}
     <button class="mto-travel-action" type="button" disabled={busy || warping} onclick={() => void travel()}>{word(action)}</button>
@@ -86,5 +105,6 @@
 
 <style>
   .mto-travel { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .mto-room-objectives { flex-basis: 100%; }
   small { color: #b8c3cc; }
 </style>

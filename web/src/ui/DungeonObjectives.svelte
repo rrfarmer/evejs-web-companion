@@ -4,7 +4,7 @@
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
   import { ObjectiveChain, type AbyssObjectiveRow } from "../bridge/abyssObjectives.ts";
   import { dungeonEntryObjectives, dungeonEntryObjectivesToRestart, dungeonObjectiveContext, SHIP_RESTRICTIONS_LABELS,
-    winterNexusDeposited, winterNexusEntryObjectives, type CurrentDungeon } from "../bridge/dungeonTracking.ts";
+    winterNexusDeposited, winterNexusEntryObjectives, type CurrentDungeon, type DungeonEntryRule } from "../bridge/dungeonTracking.ts";
   import { isSceneBlind } from "../bridge/space.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { holdToOpen } from "../play/radialMenu.ts";
@@ -15,7 +15,16 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import DungeonShipRestrictionsTask from "./DungeonShipRestrictionsTask.svelte";
 
-  let { store, flow, job }: { store: ClientStore; flow: AppFlow; job: ObjectiveDungeonJob | EscalationDungeonJob } = $props();
+  type MercenaryDungeonJob = {
+    kind: "mercenary"; activityID: string; solarSystemID: number; objectiveChainID: number;
+  };
+  const mercenaryEntryRules: readonly DungeonEntryRule[] = [
+    { listKey: null, objectiveKey: "activate_gate", lobby: true },
+    { listKey: null, objectiveKey: "wave_progression" },
+  ];
+  let { store, flow, job }: {
+    store: ClientStore; flow: AppFlow; job: ObjectiveDungeonJob | EscalationDungeonJob | MercenaryDungeonJob;
+  } = $props();
   // svelte-ignore state_referenced_locally
   const { flight, space, station, names, words, skills, standings, inventory } = store;
   // svelte-ignore state_referenced_locally
@@ -29,12 +38,15 @@
   const getSimNow = getContext<() => number | null>("flightSimNow");
   let chain = $state.raw<ObjectiveChain | null>(null);
   let rows = $state.raw<readonly AbyssObjectiveRow[]>([]);
-  const chainID = $derived(job.data?.objectiveChainID ?? null);
+  const chainID = $derived(job.kind === "mercenary" ? job.objectiveChainID : job.data?.objectiveChainID ?? null);
   const jobKind = $derived(job.kind);
   const pilotID = $derived($station.online?.characterID ?? null);
-  const instanceID = $derived($activeDungeon?.instanceID === job.instanceID ? job.instanceID : null);
-  const entryRules = $derived(job.data?.objectiveEntryRules ?? []);
-  const winterRules = $derived(job.data?.winterNexusObjectives);
+  const matchedDungeon = $derived(job.kind === "mercenary"
+    ? ($activeDungeon?.activityID === job.activityID ? $activeDungeon : null)
+    : ($activeDungeon?.instanceID === job.instanceID ? $activeDungeon : null));
+  const instanceKey = $derived(matchedDungeon?.activityID ?? matchedDungeon?.instanceID ?? null);
+  const entryRules = $derived(job.kind === "mercenary" ? mercenaryEntryRules : job.data?.objectiveEntryRules ?? []);
+  const winterRules = $derived(job.kind === "mercenary" ? undefined : job.data?.winterNexusObjectives);
   const winterRestartMs = $derived(winterRules?.restartHackMs ?? 0);
   const winterGrid = $derived.by(() => {
     const snapshot = $space.snapshot;
@@ -65,7 +77,7 @@
     rows = [];
     entryObjectives = [];
     previousDungeon = null;
-    if (!chainID || !pilotID || instanceID === null) return;
+    if (!chainID || !pilotID || instanceKey === null) return;
     let current = true;
     if (jobKind === "combat" || jobKind === "escalation") {
       flow.loadCorporationFactions();
@@ -74,10 +86,10 @@
     }
     void flow.readObjectiveChain(chainID).then((data) => {
       if (!current || !data) return;
-      const dungeon = $activeDungeon;
-      if (!dungeon || dungeon.instanceID !== instanceID) return;
+      const dungeon = matchedDungeon;
+      if (!dungeon) return;
       const objectives = new ObjectiveChain(data, dungeonObjectiveContext(dungeon), pilotID);
-      objectives.start([]);
+      if (jobKind !== "mercenary") objectives.start([]);
       chain = objectives;
     });
     flow.startSpacePolling();
@@ -85,11 +97,11 @@
   });
 
   $effect(() => {
-    if (winterRestartMs > 0 && instanceID !== null) void flow.loadInventory().catch(() => {});
+    if (winterRestartMs > 0 && instanceKey !== null) void flow.loadInventory().catch(() => {});
   });
 
   $effect(() => {
-    const wait = winterRestartMs > 0 && instanceID !== null && winterDeposit && winterGrid === "landed";
+    const wait = winterRestartMs > 0 && instanceKey !== null && winterDeposit && winterGrid === "landed";
     delayingWinterHack = wait;
     if (!wait) return;
     const timer = setTimeout(() => { delayingWinterHack = false; }, winterRestartMs);
@@ -98,7 +110,7 @@
 
   $effect(() => {
     const snapshot = $space.snapshot;
-    const dungeon = $activeDungeon;
+    const dungeon = matchedDungeon;
     if (!chain || !dungeon || snapshot?.solarSystemID !== job.solarSystemID) return;
     if ($objectivesClosed) {
       for (const key of entryObjectives) chain.stopObjective(key);
@@ -111,9 +123,12 @@
     chain.observe(snapshot.entities, getSimNow?.() ?? snapshot.sampledAtMs, npcStanding);
     const hasDevice = !!winterRules && $inventory.activeShipID === snapshot.shipID && $inventory.cargo.error === null &&
       $inventory.cargo.rows.some((row) => row.typeID === winterRules.cargoTypeID && row.quantity > 0);
-    const wanted = winterRules
+    const warping = (snapshot.ship?.mode ?? $flight.status?.shipMode) === "WARP" ||
+      (jobKind === "mercenary" && !!snapshot.ship?.warp);
+    const waitingForRoom = jobKind === "mercenary" && (!dungeon.roomID || typeof dungeon.values?.lobby_room_id !== "number");
+    const wanted = waitingForRoom ? [] : winterRules
       ? winterNexusEntryObjectives(dungeon, winterRules, winterGrid, hasDevice, delayingWinterHack, entryObjectives)
-      : dungeonEntryObjectives(dungeon, entryRules, (snapshot.ship?.mode ?? $flight.status?.shipMode) === "WARP");
+      : dungeonEntryObjectives(dungeon, entryRules, warping);
     const restart = dungeonEntryObjectivesToRestart(previousDungeon, dungeon, entryRules);
     for (const key of entryObjectives) if (!wanted.includes(key) || restart.includes(key)) chain.stopObjective(key);
     previousDungeon = dungeon;
@@ -227,7 +242,7 @@
     {/each}
   </div>
 {:else}
-  <p>{word(location)}</p>
+  {#if jobKind !== "mercenary"}<p>{word(location)}</p>{/if}
 {/each}
 
 <div class="target-menu" popover="auto" bind:this={menu} aria-label="Target actions">
