@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import type { MapLocationInfo, TypeMetaFacts } from "../app/api.ts";
+  import { bridgeAsk, type MapLocationInfo, type TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { characterAffiliationOf } from "../bridge/characterInfo.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { CombatLogReport } from "../bridge/combatLog.ts";
   import { combatReportBreakdown, hasPreviewGraphic, isCombatReportSpacePreview, KILL_REPORT_PATH, type CombatReportAttacker, type CombatReportItemLine } from "../bridge/combatReportBreakdown.ts";
@@ -35,6 +36,8 @@
   const saveWord = $derived(word("SaveFitting", "Save Fitting"));
   const simulateWord = $derived(say("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fitting"));
   const buyWord = $derived(say("UI/Market/MarketQuote/BuyAll", "Buy All"));
+  const noAllianceLabel = "UI/PeopleAndPlaces/OwnerNotInAnyAlliance";
+  const noAllianceArt = "/client-assets/shipBannerLayouts/defaultalliance.dds";
   let hull = $state<"ship" | "capsule" | null>(null);
   let canPreviewSpaceType = $state(false);
   let victimBadge = $state<ReturnType<typeof techLevelIcon>>(null);
@@ -75,6 +78,48 @@
   const privateLocation = $derived.by(() => {
     const range = Math.floor((report.solarSystemID ?? 0) / 1_000_000);
     return range === 32 || range === 34 || range === 36;
+  });
+  let supplierAffiliation = $state.raw<{ supplier: number; corporationID: number | null; allianceID: number | null } | null>(null);
+  const supplierCorp = $derived(supplierAffiliation?.supplier === report.killRightSupplied ? supplierAffiliation?.corporationID ?? null : null);
+  const supplierAlliance = $derived(supplierAffiliation?.supplier === report.killRightSupplied ? supplierAffiliation?.allianceID ?? null : null);
+  let noAllianceImage = $state<HTMLCanvasElement>();
+  $effect(() => {
+    const canvas = noAllianceImage;
+    if (!canvas) return;
+    let active = true;
+    void import("../three/ddsTexture.ts").then(async ({ loadDds, decodeBcVolume }) => {
+      const texture = await loadDds(noAllianceArt);
+      try {
+        const level = texture.mipmaps[0];
+        const context = active ? canvas.getContext("2d") : null;
+        if (!level || !context || !(level.data instanceof Uint8Array)) return;
+        const { width, height } = level;
+        canvas.width = width;
+        canvas.height = height;
+        const image = context.createImageData(width, height);
+        image.data.set(decodeBcVolume(level.data, width, height, 1, true));
+        context.putImageData(image, 0, 0);
+      } finally {
+        texture.dispose();
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  });
+  $effect(() => {
+    const supplier = report.killRightSupplied;
+    supplierAffiliation = null;
+    if (!supplier) return;
+    let active = true;
+    flow.requestWords([noAllianceLabel]);
+    flow.requestNames([{ kind: "owner", id: supplier }]);
+    void bridgeAsk(flow.requestOptions())("corpRegistry", "GetInfoWindowDataForChar", [supplier]).then(result => {
+      if (!active) return;
+      const { corporationID, allianceID } = characterAffiliationOf(result);
+      supplierAffiliation = { supplier, corporationID, allianceID };
+      flow.requestNames([corporationID, allianceID].flatMap(id => id ? [{ kind: "owner", id }] : []));
+      if (corporationID) flow.requestCorpLogos([corporationID]);
+    }).catch(() => {});
+    return () => { active = false; };
   });
 
   let location = $state.raw<MapLocationInfo | null>(null);
@@ -388,11 +433,34 @@
         {@const id = report.killRightSupplied}
         <div class="killed-on-behalf">
           <h3>{word("KilledOnBehalf", "Killed on behalf of")}</h3>
-          <button type="button" class="report-image-link" aria-label={owner(id)}
-            onclick={event => showInfo({ kind: "character", characterID: id }, { shift: event.shiftKey })}>
-            <OwnerPicture name={owner(id)} urls={portrait(id, 64)} size={64} />
-          </button>
-          {@render reportLink({ kind: "character", characterID: id }, owner(id))}
+          <div class="supplier-card">
+            <button type="button" class="report-image-link supplier-portrait" aria-label={owner(id)}
+              title={[id, supplierCorp, supplierAlliance].filter(value => value !== null).map(owner).join("\n")}
+              onclick={event => showInfo({ kind: "character", characterID: id }, { shift: event.shiftKey })}>
+              <OwnerPicture name={owner(id)} urls={portrait(id, 64)} size={64} />
+            </button>
+            {#if supplierCorp}
+              <div class="supplier-logos">
+                <button type="button" class="report-image-link" aria-label={owner(supplierCorp)} title={owner(supplierCorp)}
+                  onclick={event => showInfo(corporation(supplierCorp!), { shift: event.shiftKey })}>{@render corpPicture(supplierCorp, 32)}</button>
+                {#if supplierAlliance}
+                  {@const logo = allianceLogoUrl($imageServer, supplierAlliance)}
+                  <button type="button" class="report-image-link" aria-label={owner(supplierAlliance)} title={owner(supplierAlliance)}
+                    onclick={event => showInfo({ kind: "alliance", allianceID: supplierAlliance! }, { shift: event.shiftKey })}>
+                    <OwnerPicture name={owner(supplierAlliance)} urls={logo ? [logo] : []} size={32} />
+                  </button>
+                {:else}
+                  <canvas class="supplier-no-alliance" bind:this={noAllianceImage} data-texture={noAllianceArt}
+                    title={say(noAllianceLabel, "{corpName} is not in any alliance.", { corpName: owner(supplierCorp) })}></canvas>
+                {/if}
+              </div>
+            {/if}
+            <div class="supplier-names">
+              {@render reportLink({ kind: "character", characterID: id }, owner(id))}
+              {#if supplierCorp}{@render reportLink(corporation(supplierCorp), owner(supplierCorp))}{/if}
+              {#if supplierAlliance}{@render reportLink({ kind: "alliance", allianceID: supplierAlliance }, owner(supplierAlliance))}{/if}
+            </div>
+          </div>
         </div>
       {/if}
       <h3 class="party-count">{word("InvolvedParties", "Involved Parties ({parties})", { parties: breakdown.parties })}</h3>
@@ -500,6 +568,10 @@
   .involved { display: flex; flex-direction: column; overflow: auto; scrollbar-width: thin; }
   .fitting-breakdown { display: flex; flex-direction: column; min-height: 0; }
   .final-blow, .top-damage, .killed-on-behalf { margin: 10px 0; }
+  .supplier-card { display: flex; align-items: center; min-height: 64px; background: #bc343420; }
+  .supplier-logos { display: grid; flex: none; width: 32px; }
+  .supplier-no-alliance { width: 32px; height: 32px; opacity: .3; }
+  .supplier-names { display: grid; justify-items: start; gap: 2px; padding-inline: 6px; min-width: 0; }
   .attacker { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
   .attacker-equipment { display: flex; flex-direction: column; width: 32px; flex: none; }
   .attacker-type { position: relative; background-size: cover; }

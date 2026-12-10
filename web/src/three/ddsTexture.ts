@@ -298,7 +298,7 @@ function bc3Alpha(src: Uint8Array, o: number, out: Uint8Array, stride: number, x
 }
 
 /** A block-compressed (DXT1 / DXT5) surface of `depth` slices, top level only, decoded to RGBA8. */
-function decodeBcVolume(src: Uint8Array, w: number, h: number, depth: number, dxt5: boolean): Uint8Array {
+export function decodeBcVolume(src: Uint8Array, w: number, h: number, depth: number, dxt5: boolean): Uint8Array {
   const out = new Uint8Array(w * h * depth * 4);
   const bw = Math.max(1, Math.ceil(w / 4)), bh = Math.max(1, Math.ceil(h / 4));
   const blockBytes = dxt5 ? 16 : 8;
