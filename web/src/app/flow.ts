@@ -4238,7 +4238,7 @@ export interface AppFlow {
    * The journal (the fourth Step-12 read) refreshes via loadJournal.
    */
   loadRewards(): Promise<void>;
-  walletLoyaltyLocations(issuers: readonly number[]): Promise<ReadonlyMap<number, WalletLpStoreLocation>>;
+  walletLoyaltyLocations(issuers: readonly number[], factionID: number): Promise<ReadonlyMap<number, WalletLpStoreLocation>>;
   npcCorporationStations(corporationID: number): Promise<readonly { stationID: number; systemID: number; jumps: number | null }[]>;
   /**
    * R50 — the Wallet + Corp Wallet tabs: the personal ISK balance and the
@@ -30251,23 +30251,24 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return rows;
   }
 
-  async function walletLoyaltyLocations(issuers: readonly number[]) {
-    const wanted = new Set(issuers);
+  async function walletLoyaltyLocations(issuers: readonly number[], factionID: number) {
     const pilot = store.station.get().online;
     const flight = store.flight.get().status;
     const systemID = flight?.solarSystemID ?? pilot?.solarSystemID;
     const docked = dockedNow();
+    const places = agentPlacesHeld ?? await api.loadAgentPlaces(callOptions);
+    if (!places) throw new Error("Loyalty point store locations could not be read.");
+    agentPlacesHeld ??= places;
+    const wanted = new Set(issuers.filter(issuer => factionID === 0 || places.factions[issuer] === factionID));
+    const hasResourceWar = [...wanted].some(issuer => RESOURCE_WAR_LP_ISSUERS.has(issuer));
     const pirates = PIRATE_LP_STORES.filter(row => wanted.has(row.issuerID));
-    const [places, distances, resourceWar, campaigns] = await Promise.all([
-      agentPlacesHeld ?? api.loadAgentPlaces(callOptions),
+    const [distances, resourceWar, campaigns] = await Promise.all([
       systemID ? loadRouteGraph().then(graph => distancesFrom(graph, systemID)) : new Map<number, number>(),
-      systemID && issuers.some(issuer => RESOURCE_WAR_LP_ISSUERS.has(issuer))
+      systemID && hasResourceWar
         ? bridgeAsk("RWManager", "get_closest_rw_stations", [systemID]).then(resourceWarLpStations).catch(() => null) : null,
       pirates.length
         ? bridgeAsk("insurgencySolarsystem", "GetAllVisibleCampaigns", []).then(insurgencyCampaigns).catch(() => null) : null,
     ]);
-    if (!places) throw new Error("Loyalty point store locations could not be read.");
-    agentPlacesHeld ??= places;
     const closest = new Map<number, { stationID: number; jumps: number; fob: WalletLpStoreLocation["fob"] }>();
     function consider(issuer: number | null, stationID: number, stationSystem: number, fob: WalletLpStoreLocation["fob"] = null) {
       if (issuer === null || !wanted.has(issuer) || RESOURCE_WAR_LP_ISSUERS.has(issuer)) return;
@@ -30291,11 +30292,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         });
       }
     }
-    return new Map([...wanted].map(issuer => [issuer, {
+    return new Map(issuers.map(issuer => [issuer, {
       factionID: places.factions[issuer] ?? null,
-      stationID: RESOURCE_WAR_LP_ISSUERS.has(issuer) ? resourceWar?.get(issuer) ?? null : closest.get(issuer)?.stationID ?? null,
+      stationID: !wanted.has(issuer) ? null
+        : RESOURCE_WAR_LP_ISSUERS.has(issuer) ? resourceWar?.get(issuer) ?? null : closest.get(issuer)?.stationID ?? null,
       fob: closest.get(issuer)?.fob ?? null,
-      unavailable: RESOURCE_WAR_LP_ISSUERS.has(issuer) ? resourceWar === null : pirates.some(row => row.issuerID === issuer) && campaigns === null,
+      unavailable: wanted.has(issuer) && (RESOURCE_WAR_LP_ISSUERS.has(issuer) ? resourceWar === null
+        : pirates.some(row => row.issuerID === issuer) && campaigns === null),
     }]));
   }
 

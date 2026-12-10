@@ -58,12 +58,13 @@
   const sortColumn = $derived(Math.max(0, headers.indexOf($sortPreference.by ?? "")));
   const funded = $derived((balances ?? []).filter(row => Number(row.loyaltyPoints) > 0));
   type Locations = Awaited<ReturnType<AppFlow["walletLoyaltyLocations"]>>;
-  let locationRead = $state.raw<{ at: number; balances: readonly WalletLPBalance[]; rows: Locations } | null>(null);
+  let faction = $state(0);
+  let locationRead = $state.raw<{ at: number; faction: number; balances: readonly WalletLPBalance[]; rows: Locations } | null>(null);
   let findingLocations = $state(false);
-  const locations = $derived(!findingLocations && locationRead?.at === location && locationRead?.balances === funded ? locationRead.rows : null);
+  const locations = $derived(!findingLocations && locationRead?.at === location && locationRead?.faction === faction &&
+    locationRead?.balances === funded ? locationRead.rows : null);
   let placesError = $state("");
   let stationError = $state("");
-  let faction = $state(0);
   const factions = $derived([...new Set([...locationRead?.rows.values() ?? []].flatMap(row => row.factionID === null ? [] : [row.factionID]))]
     .sort((a, b) => name("faction", a).localeCompare(name("faction", b))));
   const filtered = $derived(faction === 0 ? funded : funded.filter(row => locationRead?.rows.get(row.issuerCorpID)?.factionID === faction));
@@ -241,6 +242,7 @@
     const balanceRows = funded;
     const issuers = balanceRows.map(row => row.issuerCorpID);
     const at = location;
+    const selectedFaction = faction;
     menuRevision++;
     contextMenu.close();
     menu = null;
@@ -254,9 +256,9 @@
     findingLocations = true;
     flow.requestNames(issuers.map(id => ({ kind: "corporation", id })));
     let current = true;
-    void flow.walletLoyaltyLocations(issuers).then(latest => {
+    void flow.walletLoyaltyLocations(issuers, selectedFaction).then(latest => {
       if (!current) return;
-      locationRead = { at, balances: balanceRows, rows: latest };
+      locationRead = { at, faction: selectedFaction, balances: balanceRows, rows: latest };
       findingLocations = false;
       const refs: NameRef[] = [];
       for (const row of latest.values()) {
