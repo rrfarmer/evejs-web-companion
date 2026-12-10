@@ -239,7 +239,7 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
       : /\/jacketm?fbr01\//.test(kind) ? 28 : /\/explorationsuit_[fm]01\//.test(kind) ? 27
       : /\/hoodie_[fm]01\//.test(kind) ? 26 : kind.includes("/feet/") ? 25 : kind.includes("/bottomouter/") ? 24 : kind.includes("/topmiddle/") ? 22
       : kind.includes("/spacesuit_top_01/") ? 20 : /\/(?:topinner|topunderwear|bottomunderwear)\//.test(kind) ? 4 : !kind.includes("/accessories/") ? 19
-      : /\/accessories\/glasses\/(?:monocle_|eyeimp01\/)/.test(kind) ? 12 : kind.includes("/accessories/masks/") ? 10
+      : /\/accessories\/glasses\/(?:monocle_|eyeimp01\/)/.test(kind) ? 12 : kind.includes("/accessories/masks/") ? 11
       : kind.includes("/accessories/glasses/") ? 8 : 4;
     const marker = build > 4 && !canExtract() ? undefined : `"outfitBuild":${build}`;
     return { file: await ensure(rel.slice(1), ["--portrait-outfit", outfit[1]], marker) };

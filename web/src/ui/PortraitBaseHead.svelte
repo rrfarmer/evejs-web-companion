@@ -1551,6 +1551,7 @@
           const response = await fetch(url);
           if (!response.ok) continue;
           const data = await response.json() as { model: string; diffuse: string | null; zones: string | null; normal?: string | null;
+            maskSpecular?: string;
             colors: [number, number, number, number][]; lensAreas?: number[]; opaqueLensAreas?: number[];
             skinCutout?: CroppedMapAsset; headDiffuse?: CroppedMapAsset; headZones?: CroppedMapAsset;
             headNormal?: CroppedMapAsset & { masked: boolean }; headMorphs?: string[]; headSurface?: boolean };
@@ -1564,6 +1565,8 @@
           const diffuse = await texture(data.diffuse, true);
           const zones = await texture(data.zones, false);
           const normal = url === mask ? await texture(data.normal ?? null, false).catch(() => null) : null;
+          const specular = url === mask && diffuse && data.maskSpecular
+            ? await texture(data.maskSpecular, false).catch(() => null) : null;
           if (retired) return;
           piece = (await loader.loadAsync(data.model)).scene;
           if (!retired && sculpts?.length) await applyPortraitMorphs(piece, data.model.replace(/\.glb$/, ""), sculpts, () => retired);
@@ -1576,16 +1579,30 @@
               color: dyed ? 0xffffff : colors[0] ?? (diffuse ? 0xffffff : 0x343434),
               metalness: 0.35, roughness: 0.36 });
             if (dyed) applyOutfitPalette(frame, zones, colors);
-            if (normal) {
+            if (normal || specular) {
               const paletteShader = frame.onBeforeCompile;
               frame.onBeforeCompile = (shader, renderer) => {
                 paletteShader.call(frame, shader, renderer);
-                shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
+                if (normal) shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
                   THREE.ShaderChunk.normal_fragment_maps.replace(
                     "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
                     "vec2 xy = texture2D( normalMap, vNormalMapUv ).ag * 2.0 - 1.0; vec3 mapN = vec3( xy, sqrt( max( 0.0, 1.0 - dot( xy, xy ) ) ) );"));
+                if (specular) {
+                  shader.uniforms.portraitMaskSpecular = { value: specular };
+                  shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>", `
+                    #include <map_pars_fragment>
+                    uniform sampler2D portraitMaskSpecular;
+                  `).replace("#include <roughnessmap_fragment>", `
+                    #include <roughnessmap_fragment>
+                    vec4 maskFinish = texture2D(portraitMaskSpecular, vMapUv);
+                    roughnessFactor *= 1.0 - maskFinish.a;
+                  `).replace("#include <lights_physical_fragment>", `
+                    #include <lights_physical_fragment>
+                    material.specularColor *= maskFinish.rgb;
+                  `);
+                }
               };
-              frame.customProgramCacheKey = () => `portrait-mask:${Boolean(dyed)}`;
+              frame.customProgramCacheKey = () => `portrait-mask:${Boolean(dyed)}:${Boolean(normal)}:${Boolean(specular)}`;
             }
             const color = colors[2] ?? new THREE.Color(0x2b3037);
             const opaqueLens = Boolean(data.opaqueLensAreas?.length);
