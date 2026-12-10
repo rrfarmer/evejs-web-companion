@@ -1422,6 +1422,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const businessJacket = slot === "outer" && /^jacketcorpbusiness[fm]01$/.test(style);
   const pirateJacket = slot === "outer" && /^jacketprt[fm]01$/.test(style);
   const armorSuit = slot === "outer" && /^armorsuit(?:cf|mm)01$/.test(style);
+  const vanguardSuit = slot === "outer" && /^vanguard[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1432,9 +1433,10 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const paperDoll = `res:/graphics/character/${gender}/paperdoll`;
   const folder = `${paperDoll}/${slot}/${style}`;
   const typeVariant = paperDollOutfitTypeName(variant);
-  const typePath = `${folder}/types/${typeVariant}.type`;
+  const attachedVanguardMask = masks && style === `mask_big_${gender[0]}` && variant === "default";
+  const typePath = attachedVanguardMask ? null : `${folder}/types/${typeVariant}.type`;
   const readYaml = resource => readPaperDollYaml(rf, resource);
-  const fields = readYaml(typePath);
+  const fields = attachedVanguardMask ? [`${slot}/${style}`, "", "default"] : readYaml(typePath);
   if (!Array.isArray(fields) || fields.length < 3 || fields.length > 4 ||
     (fields.length === 4 && !Array.isArray(fields[3])) ||
     typeof fields[0] !== "string" || fields[0].toLowerCase() !== `${slot}/${style}` ||
@@ -1444,7 +1446,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const [, variation, palette] = fields;
   const layers = variation ? [`${folder}/${variation}`, folder] : [folder];
   const definitionsAt = layer => rf.list(layer + "/", /\.black$/i).filter(res => !res.slice(layer.length + 1).includes("/"));
-  const usesVariantMesh = fittedEyewear || footwear || trousers || hoodie || militaryJacket || militaryCoat || businessJacket || pirateJacket;
+  const usesVariantMesh = fittedEyewear || footwear || trousers || hoodie || militaryJacket || militaryCoat ||
+    businessJacket || pirateJacket || vanguardSuit;
   const variantDefinitions = usesVariantMesh && variation
     ? definitionsAt(layers[0]) : [];
   const definitions = variantDefinitions.length ? variantDefinitions : definitionsAt(folder);
@@ -1479,7 +1482,10 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const occlusions = metadata?.occludesModifiers;
   const occludes = Array.isArray(occlusions) ? occlusions.filter(value => typeof value === "string") : [];
   if (militaryJacket && dependencies.includes("bottomouter/blank")) occludes.push("bottomouter");
-  if (armorSuit && occludes.includes("topinner")) occludes.push("topmiddle");
+  if ((armorSuit || vanguardSuit) && occludes.includes("topinner")) occludes.push("topmiddle");
+  const vanguardMaskPath = `accessories/masks/mask_big_${gender[0]}`;
+  const attachedMask = vanguardSuit && dependencies.some(dependency => dependency.toLowerCase() === vanguardMaskPath)
+    ? `/client-assets/portrait-outfit/${gender}/${vanguardMaskPath}/default.json` : null;
   const skinMeshes = spacesuit ? [] : meshes.filter(mesh => mesh.geometryResPath?.toLowerCase() === source &&
     mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
   const surface = slot.startsWith("accessories/") ? meshes.flatMap(mesh => mesh.opaqueAreas ?? [])
@@ -1557,7 +1563,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const bakedDiffuse = printedShirt || ((factionJacket || militaryJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
+  const bakedDiffuse = vanguardSuit ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
+    : printedShirt || ((factionJacket || militaryJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i]) : null;
   const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
@@ -1637,7 +1644,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36 : businessJacket ? 34 : militaryCoat ? 32
+    outfitBuild: vanguardSuit || attachedVanguardMask ? 39 : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
+      : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
@@ -1645,6 +1653,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
     ...(pattern ? { pattern } : {}),
+    ...(attachedMask ? { attachedMask } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(surface ? { surface } : {}),

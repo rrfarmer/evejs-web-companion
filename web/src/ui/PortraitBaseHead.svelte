@@ -64,8 +64,14 @@
     return detail && zones ? { detail, zones, specular } : null;
   }
   const hasEyewearHairFit = $derived(/\/(?:glasses_(?:pilot|slick)_01|goggles_01)\//.test(apparel?.["accessories/glasses"] ?? ""));
-  let outfitHairFit = $state.raw<{ source: string; weight: number; occluded: boolean } | null>(null);
+  let outfitHairFit = $state.raw<{
+    source: string; weight: number; occluded: boolean; hideHead: boolean; hideBeard: boolean; attachedMask?: string;
+  } | null>(null);
   const currentHairFit = $derived(outfitHairFit?.source === outfit ? outfitHairFit : null);
+  const outfitHeadHidden = $derived(currentHairFit?.hideHead ?? false);
+  const outfitBeardHidden = $derived(currentHairFit?.hideBeard ?? false);
+  const outfitMask = $derived(currentHairFit?.attachedMask);
+  let portraitHeadGroup = $state.raw<THREE.Group | null>(null);
   const visibleHairstyle = $derived(outfit && (robeHood > 0 || currentHairFit?.occluded) ? undefined : hairstyle);
   const hairLift = $derived(currentHairFit?.weight ?? 0);
   let canvas: HTMLCanvasElement;
@@ -540,6 +546,7 @@
       model: string; diffuse: string | null; zones: string | null; normal: string | null;
       diffuseOverlay?: CroppedMapAsset;
       pattern?: GarmentPattern;
+      attachedMask?: string;
       colors: [number, number, number, number][]; occludes: string[]; skinMeshes: string[];
       skinBase?: string; bodyParts?: string[]; bodyPartWeights?: Record<string, number>; hoods?: string[];
       trouserFit?: readonly PortraitMorph[]; outfitFit?: readonly PortraitMorph[];
@@ -930,6 +937,7 @@
       outfitHairFit = {
         source, weight: resolvedFit.find(morph => morph.name === "pushhairupshape")?.weight ?? 0,
         occluded: occludes.has("hair"),
+        hideHead: occludes.has("head"), hideBeard: occludes.has("beard"), attachedMask: outer.attachedMask,
       };
       garmentFit = resolvedFit.filter(morph => morph.name !== "pushhairupshape" && morph.weight !== 0);
       for (const rule of [...worn.flatMap(layer => layer.occludes), ...tuckRules]) {
@@ -1159,17 +1167,27 @@
   });
 
   $effect(() => {
+    const head = portraitHeadGroup;
+    const hidden = outfitHeadHidden;
+    if (head) {
+      head.visible = !hidden;
+      renderer?.render(scene, camera);
+    }
+  });
+
+  $effect(() => {
     const active = renderer;
     const name = model;
     const bloodline = bloodlineID;
     const withSkin = hasSkinTones;
     const skinAsset = complexionAsset;
     const sculpts = morphs;
-    const jewelry = piercings;
+    const attachedMask = outfitMask;
+    const jewelry = attachedMask ? piercings?.filter(url => !/\/accessories\/(?:chin|lips|nose)\//.test(url)) : piercings;
     const glasses = apparel?.["accessories/glasses"];
-    const mask = apparel?.["accessories/masks"];
+    const mask = attachedMask ?? apparel?.["accessories/masks"];
     const irisAsset = iris;
-    const makeupAssets = makeup;
+    const makeupAssets = outfitBeardHidden ? makeup?.filter(layer => !layer.asset.includes("/makeup/beard/")) : makeup;
     const scalp = scalpAsset;
     if (!active) return;
     let retired = false;
@@ -1389,7 +1407,7 @@
         try {
           const response = await fetch(url);
           if (!response.ok) continue;
-          const data = await response.json() as { model: string; diffuse: string | null; zones: string | null;
+          const data = await response.json() as { model: string; diffuse: string | null; zones: string | null; normal?: string | null;
             colors: [number, number, number, number][]; lensAreas?: number[]; opaqueLensAreas?: number[];
             skinCutout?: CroppedMapAsset; headDiffuse?: CroppedMapAsset; headZones?: CroppedMapAsset;
             headNormal?: CroppedMapAsset & { masked: boolean }; headMorphs?: string[]; headSurface?: boolean };
@@ -1402,6 +1420,7 @@
           };
           const diffuse = await texture(data.diffuse, true);
           const zones = await texture(data.zones, false);
+          const normal = url === attachedMask ? await texture(data.normal ?? null, false) : null;
           if (retired) return;
           piece = (await loader.loadAsync(data.model)).scene;
           if (!retired && sculpts?.length) await applyPortraitMorphs(piece, data.model.replace(/\.glb$/, ""), sculpts, () => retired);
@@ -1410,9 +1429,21 @@
           else {
             const colors = data.colors.map(([r, g, b]) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace));
             const dyed = diffuse && zones && colors.length === 3;
-            const frame = new THREE.MeshStandardMaterial({ map: diffuse, color: dyed ? 0xffffff : colors[0] ?? (diffuse ? 0xffffff : 0x343434),
+            const frame = new THREE.MeshStandardMaterial({ map: diffuse, normalMap: normal,
+              color: dyed ? 0xffffff : colors[0] ?? (diffuse ? 0xffffff : 0x343434),
               metalness: 0.35, roughness: 0.36 });
             if (dyed) applyOutfitPalette(frame, zones, colors);
+            if (normal) {
+              const paletteShader = frame.onBeforeCompile;
+              frame.onBeforeCompile = (shader, renderer) => {
+                paletteShader.call(frame, shader, renderer);
+                shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>",
+                  THREE.ShaderChunk.normal_fragment_maps.replace(
+                    "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
+                    "vec2 xy = texture2D( normalMap, vNormalMapUv ).ag * 2.0 - 1.0; vec3 mapN = vec3( xy, sqrt( max( 0.0, 1.0 - dot( xy, xy ) ) ) );"));
+              };
+              frame.customProgramCacheKey = () => `portrait-attached-mask:${Boolean(dyed)}`;
+            }
             const color = colors[2] ?? new THREE.Color(0x2b3037);
             const opaqueLens = Boolean(data.opaqueLensAreas?.length);
             const lensAreas = data.opaqueLensAreas ?? data.lensAreas;
@@ -1638,6 +1669,7 @@
       }
       avatar.add(headwear);
       scene.add(avatar);
+      portraitHeadGroup = avatar;
       avatar.updateMatrixWorld(true);
       facialHairTints = beardTints;
       headBounds = new THREE.Box3().setFromObject(avatar, true);
@@ -1647,6 +1679,7 @@
     return () => {
       retired = true;
       if (head) {
+        if (portraitHeadGroup === head) portraitHeadGroup = null;
         scene.remove(head);
         release(head);
       } else eyelashes?.dispose();
