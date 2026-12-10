@@ -2,16 +2,20 @@
   import { onDestroy } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { plainText } from "../bridge/clientWords.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import { CONCORD_LP_ISSUER } from "../bridge/concordLp.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { resolveDestination } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { celestialRouteEntries, isDeprecatedStationType, isWaypointPlace } from "../nav/waypoints.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { WalletLPBalance } from "../store/types.ts";
   import { resolvedName, type NameKind, type NameRef } from "../store/names.ts";
   import { showInfo } from "./showInfo.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import HomeStationPanel from "./HomeStationPanel.svelte";
   import ConcordLpExchange from "./ConcordLpExchange.svelte";
 
   let { store, flow, balances, error, refresh, corporate = false }: {
@@ -40,6 +44,11 @@
     actions: ["UI/Common/Actions", "Actions"],
     fob: ["UI/TheatersOfWar/InsurgencyPirateFob", "Pirate FOB"],
     unavailable: ["UI/Generic/Unavailable", "Unavailable"],
+    destination: ["UI/Inflight/SetDestination", "Set Destination"],
+    waypoint: ["UI/Inflight/AddWaypoint", "Add Waypoint"],
+    removeWaypoint: ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
+    home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
+    bookmark: ["UI/Inflight/BookmarkLocation", "Save Location"],
   } as const;
   const word = (key: keyof typeof labels) => plainText($words.templates[labels[key][0]] ?? "") || labels[key][1];
   const name = (kind: NameKind, id: number) => resolvedName($names.resolved, kind, id, "");
@@ -59,8 +68,11 @@
   let rates = $state.raw<ReadonlyMap<number, number> | null>(null);
   let rateError = $state("");
   let menu = $state<number | null>(null);
-  const issuerMenu = new ContextMenu();
-  onDestroy(() => issuerMenu.close());
+  const contextMenu = new ContextMenu();
+  let menuRevision = 0;
+  let bookmark = $state.raw<BookmarkPlace | null>(null);
+  let homeStationID = $state<number | null>(null);
+  onDestroy(() => { menuRevision++; contextMenu.close(); });
   let exchange = $state<number | null>(null);
   const exchangeRate = $derived(exchange === null ? 0 : rates?.get(exchange) ?? 0);
   const exchangeTarget = $derived(Number(funded.find(row => row.issuerCorpID === exchange)?.loyaltyPoints ?? "0"));
@@ -71,16 +83,17 @@
 
   function openIssuerMenu(event: MouseEvent | KeyboardEvent, issuerID: number, canExchange: boolean) {
     if (corporate) return;
+    menuRevision++;
     event.preventDefault();
     menu = null;
     const entries: ContextEntry[] = [{ label: word("info"), info: true, run: () => showIssuer(issuerID) }];
     if (canExchange) entries.push({ label: word("exchange"), run: () => { exchange = issuerID; } });
     if (event instanceof MouseEvent) {
-      issuerMenu.open(event.clientX, event.clientY, entries);
+      contextMenu.open(event.clientX, event.clientY, entries);
     } else {
       const anchor = event.currentTarget as HTMLButtonElement;
       const bounds = anchor.getBoundingClientRect();
-      issuerMenu.open(bounds.left, bounds.bottom, entries, anchor);
+      contextMenu.open(bounds.left, bounds.bottom, entries, anchor);
     }
   }
 
@@ -130,6 +143,65 @@
   function dragStore(event: DragEvent, stationID: number, typeID: number | undefined, text: string) {
     if (typeID !== undefined) startLinkDrag(event, `showinfo:${typeID}//${stationID}`, text);
   }
+
+  const homeStationReads = new Map<number, Promise<boolean>>();
+  function homeStationAvailable(stationID: number): Promise<boolean> {
+    let read = homeStationReads.get(stationID);
+    if (!read) {
+      read = flow.marketOrderLocation(stationID, 0).then(place => {
+        if (!place) homeStationReads.delete(stationID);
+        return place?.kind === "station" && !place.triglavian;
+      }).catch(() => {
+        homeStationReads.delete(stationID);
+        return false;
+      });
+      homeStationReads.set(stationID, read);
+    }
+    return read;
+  }
+
+  async function stationMenu(event: MouseEvent | KeyboardEvent, stationID: number, displayName: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const anchor = event.currentTarget as HTMLButtonElement;
+    const bounds = anchor.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const revision = ++menuRevision;
+    contextMenu.close();
+    menu = null;
+    stationError = "";
+    const [details, homeAvailable] = await Promise.allSettled([
+      stationLink(stationID), homeStationAvailable(stationID),
+    ]);
+    if (revision !== menuRevision || !anchor.isConnected) return;
+    if (details.status === "rejected") {
+      stationError = panelErrorWords(details.reason);
+      return;
+    }
+    const { typeID } = details.value;
+    const waypoints = flow.waypoints.get();
+    const here = $flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null;
+    const route = celestialRouteEntries(stationID, isWaypointPlace(stationID), here, waypoints);
+    const restricted = isDeprecatedStationType(typeID);
+    const entries: ContextEntry[] = [];
+    const action = (key: keyof typeof labels, run: () => void) => entries.push({ label: word(key), path: labels[key][0], run });
+    if (route.setDestination) action("destination", () => flow.setDestination(stationID));
+    if (route.addWaypoint) action("waypoint", () => flow.addWaypoint(stationID));
+    if (route.removeWaypoint) action("removeWaypoint", () => flow.clearWaypoints(stationID));
+    if (!restricted && homeAvailable.status === "fulfilled" && homeAvailable.value) {
+      action("home", () => { bookmark = null; homeStationID = stationID; });
+    }
+    if (!restricted) action("bookmark", () => {
+      homeStationID = null;
+      flow.requestNames([{ kind: "type", id: typeID }]);
+      bookmark = { itemID: stationID, name: () => displayName,
+        typeName: () => name("type", typeID) || "Station", askIfKnown: true };
+    });
+    entries.push({ label: word("info"), path: labels.info[0], info: true,
+      run: () => showInfo({ kind: "spaceObject", itemID: stationID, typeID }) });
+    contextMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, entries, anchor);
+  }
+
 
   async function openStation(stationID: number) {
     stationError = "";
@@ -232,7 +304,11 @@
               {:else if nearest !== null}
                 {@const link = stationLinks.get(nearest)}
                 {@const text = name("station", nearest) || link?.name || "Station"}
-                <button type="button" class="evelink" draggable={link !== undefined}
+                <button type="button" class="evelink" aria-haspopup="menu" draggable={link !== undefined}
+                  oncontextmenu={event => void stationMenu(event, nearest, text)}
+                  onkeydown={event => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) void stationMenu(event, nearest, text);
+                  }}
                   ondragstart={event => dragStore(event, nearest, link?.typeID, text)}
                   onclick={() => void openStation(nearest)}>
                   {text}
@@ -248,6 +324,12 @@
     </table>
   {/if}
 </section>
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => (bookmark = null)} />
+{/if}
+{#if homeStationID !== null}
+  <HomeStationPanel {store} {flow} targetStationID={homeStationID} onClose={() => (homeStationID = null)} />
+{/if}
 {#if exchange !== null && npcStation != null && exchangeRate > 0}
   <ConcordLpExchange {store} {flow} stationID={npcStation} issuerID={exchange} rate={exchangeRate}
     source={concord} target={exchangeTarget} close={() => (exchange = null)} exchanged={refresh} />
