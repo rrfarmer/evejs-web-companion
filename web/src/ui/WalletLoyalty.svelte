@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { plainText } from "../bridge/clientWords.ts";
   import { CONCORD_LP_ISSUER } from "../bridge/concordLp.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { resolveDestination } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { WalletLPBalance } from "../store/types.ts";
   import { resolvedName, type NameKind, type NameRef } from "../store/names.ts";
@@ -31,6 +33,7 @@
     all: ["UI/Wallet/WalletWindow/AllFactions", "All Factions"],
     empty: ["UI/Journal/JournalWindow/Agents/NoLP", "No loyalty points"],
     none: ["UI/Common/None", "None"],
+    info: ["UI/Commands/ShowInfo", "Show Info"],
     exchange: ["UI/Journal/JournalWindow/Agents/ConvertConcordLoyaltyPoints", "Convert CONCORD loyalty points to…"],
     actions: ["UI/Common/Actions", "Actions"],
     fob: ["UI/TheatersOfWar/InsurgencyPirateFob", "Pirate FOB"],
@@ -54,9 +57,30 @@
   let rates = $state.raw<ReadonlyMap<number, number> | null>(null);
   let rateError = $state("");
   let menu = $state<number | null>(null);
+  const issuerMenu = new ContextMenu();
+  onDestroy(() => issuerMenu.close());
   let exchange = $state<number | null>(null);
   const exchangeRate = $derived(exchange === null ? 0 : rates?.get(exchange) ?? 0);
   const exchangeTarget = $derived(Number(funded.find(row => row.issuerCorpID === exchange)?.loyaltyPoints ?? "0"));
+
+  function showIssuer(corporationID: number) {
+    showInfo({ kind: "corporation", corporationID });
+  }
+
+  function openIssuerMenu(event: MouseEvent | KeyboardEvent, issuerID: number, canExchange: boolean) {
+    if (corporate) return;
+    event.preventDefault();
+    menu = null;
+    const entries: ContextEntry[] = [{ label: word("info"), info: true, run: () => showIssuer(issuerID) }];
+    if (canExchange) entries.push({ label: word("exchange"), run: () => { exchange = issuerID; } });
+    if (event instanceof MouseEvent) {
+      issuerMenu.open(event.clientX, event.clientY, entries);
+    } else {
+      const anchor = event.currentTarget as HTMLButtonElement;
+      const bounds = anchor.getBoundingClientRect();
+      issuerMenu.open(bounds.left, bounds.bottom, entries, anchor);
+    }
+  }
 
   $effect(() => {
     if (corporate || npcStation == null || concord <= 0) return;
@@ -141,13 +165,19 @@
           {@const place = locations?.get(row.issuerCorpID)}
           {@const nearest = place?.stationID ?? null}
           {@const canExchange = !corporate && npcStation != null && concord > 0 && (rates?.get(row.issuerCorpID) ?? 0) > 0}
-          <tr data-lp-issuer={row.issuerCorpID}>
+          <tr data-lp-issuer={row.issuerCorpID}
+            oncontextmenu={(event) => openIssuerMenu(event, row.issuerCorpID, canExchange)}>
             <td>
               <div class="loyalty-row-actions" role="group" aria-label={name("corporation", row.issuerCorpID) || word("corporation")}
-                oncontextmenu={(event) => { if (canExchange) { event.preventDefault(); menu = row.issuerCorpID; } }}
                 onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) menu = null; }}>
                 <button type="button" class="evelink"
-                  onclick={() => showInfo({ kind: "corporation", corporationID: row.issuerCorpID })}>{name("corporation", row.issuerCorpID) || "Corporation"}</button>
+                  aria-haspopup={corporate ? undefined : "menu"}
+                  onkeydown={(event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      openIssuerMenu(event, row.issuerCorpID, canExchange);
+                    }
+                  }}
+                  onclick={() => showIssuer(row.issuerCorpID)}>{name("corporation", row.issuerCorpID) || "Corporation"}</button>
                 {#if canExchange}
                   <button type="button" class="loyalty-actions" aria-label={word("actions")} aria-expanded={menu === row.issuerCorpID}
                     onkeydown={(event) => { if (event.key === "Escape") menu = null; }}
