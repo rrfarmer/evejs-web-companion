@@ -7,9 +7,7 @@
   import { combatReportBreakdown, isCombatReportSpacePreview, KILL_REPORT_PATH, type CombatReportAttacker, type CombatReportItemLine } from "../bridge/combatReportBreakdown.ts";
   import { combatReportDate } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
-  import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
-  import { assetSearchTextForType } from "../bridge/assetSearch.ts";
-  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { shownSecurity } from "../bridge/systemSecurity.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -18,12 +16,9 @@
   import OwnerPicture from "./OwnerPicture.svelte";
   import TypeIcon from "./TypeIcon.svelte";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
-  import { findInPersonalAssets } from "./assetsSearch.ts";
-  import { findInContracts } from "./contractsSearch.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
-  import { showMarketDetails } from "./marketDetails.ts";
   import { showInfo, type InfoSubject } from "./showInfo.ts";
-  import { compareType } from "./typeCompare.ts";
+  import { typeItemMenuEntries } from "./typeItemMenu.ts";
   import { allianceLogoUrl, portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
 
@@ -49,8 +44,6 @@
   let selected = $state.raw<ReadonlySet<CombatReportItemLine>>(new Set());
   let selectionAnchor: CombatReportItemLine | null = null;
   const itemLines = $derived(breakdown.sections.flatMap(section => section.lines));
-  // Menusvc sends these types through CelestialMenu even without an item ID.
-  const celestialCategories = new Set([2, 23, 3, 6, 11, 18, 25, 22, 40, 65, 87, 46]);
   const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 0 });
   const say = (path: string, fallback: string, values: Record<string, JsonValue> = {}) =>
     plainText(formatTemplate($words.templates[path] || fallback, values, { nameOf: name }));
@@ -160,26 +153,13 @@
     itemMenu.close();
     const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
     if (request !== menuRequest) return;
-    const category = facts?.categoryID ?? 0;
-    const celestial = celestialCategories.has(category);
-    const option = (path: string, fallback: string, run: () => void): ContextEntry =>
-      ({ path, label: say(path, fallback), run });
-    const entries: ContextEntry[] = [
-      { ...option("UI/Commands/ShowInfo", "Show Info", () => info(typeID, event)), info: true },
-    ];
-    if (category === 9 || category === 34) entries.push(option("UI/Industry/ViewInIndustry", "View in Industry", () => {
-      flow.requestIndustryBlueprintPreview(typeID, category !== 34);
-      onOpenIndustry();
-    }));
-    if (facts?.marketGroupID != null && (!celestial || facts.published)) entries.push(
-      option("UI/Inventory/ItemActions/ViewTypesMarketDetails", "View Market Details", () => showMarketDetails(typeID)));
-    if (facts?.published) entries.push(
-      option("UI/Inventory/ItemActions/FindInContracts", "Find in Contracts", () => findInContracts(typeID)),
-      option("UI/Inventory/ItemActions/FindPersonalAssets", "Find in Personal Assets", () => {
-        findInPersonalAssets(assetSearchTextForType(say("UI/Inventory/AssetSearch/KeywordTypeExact", "typeexact"), typeName(typeID)));
-      }));
-    if (celestial ? facts?.published : COMPARE_CATEGORIES.includes(category)) entries.push(
-      option("UI/Compare/CompareButton", "Compare", () => compareType(typeID)));
+    const entries = typeItemMenuEntries(typeID, typeName(typeID), facts, say, {
+      infoShift: event.shiftKey,
+      showBlueprint: category => {
+        flow.requestIndustryBlueprintPreview(typeID, category !== 34);
+        onOpenIndustry();
+      },
+    });
     itemMenu.open(x, y, entries);
   }
 
