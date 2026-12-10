@@ -1421,6 +1421,7 @@
     let eyelashes: THREE.MeshBasicMaterial | null = null;
     const maps: Awaited<ReturnType<typeof loadMap>>[] = [];
     const tattooTextures: THREE.Texture[] = [];
+    let maskReflection: THREE.Texture | null = null;
     headBounds = null;
     accessoryBounds = null;
     skinUniforms = null;
@@ -1664,7 +1665,7 @@
           const response = await fetch(url);
           if (!response.ok) continue;
           const data = await response.json() as { model: string; diffuse: string | null; zones: string | null; normal?: string | null;
-            maskSpecular?: string;
+            maskSpecular?: string; maskReflection?: string;
             colors: [number, number, number, number][]; lensAreas?: number[]; opaqueLensAreas?: number[];
             skinCutout?: CroppedMapAsset; headDiffuse?: CroppedMapAsset; headZones?: CroppedMapAsset;
             headNormal?: CroppedMapAsset & { masked: boolean }; headMorphs?: string[]; headSurface?: boolean };
@@ -1680,6 +1681,11 @@
           const normal = url === mask ? await texture(data.normal ?? null, false).catch(() => null) : null;
           const specular = url === mask && diffuse && data.maskSpecular
             ? await texture(data.maskSpecular, false).catch(() => null) : null;
+          if (url === mask && data.maskReflection) {
+            const reflection = await loadDds(data.maskReflection).catch(() => null);
+            if (reflection && (retired || reflection.mapping !== THREE.CubeReflectionMapping)) reflection.dispose();
+            else maskReflection = reflection;
+          }
           if (retired) return;
           piece = (await loader.loadAsync(data.model)).scene;
           if (!retired && sculpts?.length) await applyPortraitMorphs(piece, data.model.replace(/\.glb$/, ""), sculpts, () => retired);
@@ -1689,6 +1695,7 @@
             const colors = data.colors.map(([r, g, b]) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace));
             const dyed = diffuse && zones && colors.length === 3;
             const frame = new THREE.MeshStandardMaterial({ map: diffuse, normalMap: normal,
+              envMap: url === mask ? maskReflection : null,
               color: dyed ? 0xffffff : colors[0] ?? (diffuse ? 0xffffff : 0x343434),
               metalness: 0.35, roughness: 0.36 });
             if (dyed) applyOutfitPalette(frame, zones, colors);
@@ -1966,6 +1973,7 @@
       } else eyelashes?.dispose();
       if (!headwear.parent) release(headwear);
       eyelashTexture?.dispose();
+      maskReflection?.dispose();
       for (const texture of tattooTextures) texture.dispose();
       for (const map of maps) {
         map.texture.dispose();

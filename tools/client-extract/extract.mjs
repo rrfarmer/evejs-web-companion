@@ -1700,6 +1700,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     : mannequinLayer ? [/_n\.png$/i] : [/_n_512\.png$/i, /_n\.png$/i]);
   const robeSpecular = foundationRobe ? texture([/\/comp_body_s\.png$/i]) : null;
   const maskSpecular = masks && !attachedVanguardMask ? texture([/_s_512\.png$/i, /_s\.png$/i]) : null;
+  const clothingReflection = "res:/texture/global/genericreflection_cube.dds";
+  const maskReflection = maskSpecular && rf.has(clothingReflection) ? clothingReflection : null;
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
     : caldariJacket || formalMilitaryJacket || militiaJacket || shortJacket || classicCoat || dwOutfit || foundationRobe
@@ -1791,7 +1793,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
-      : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 11 : glasses ? 8 : 4,
+      : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 13 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
     ...(skinDecals.length ? { skinDecals } : {}),
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
@@ -1801,6 +1803,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(maskSpecular ? { maskSpecular: copyRes(rf, maskSpecular, outRoot) } : {}),
+    ...(maskReflection ? { maskReflection: copyRes(rf, maskReflection, outRoot) } : {}),
     ...(robeSpecular && authoredPalette?.specularColors?.length === 3 ? { garmentSpecular: {
       url: copyRes(rf, robeSpecular, outRoot), rect: rect(robeSpecular), colors: authoredPalette.specularColors,
     } } : {}),
