@@ -25,7 +25,7 @@ const celestialCategories = new Set([2, 23, 3, 6, 11, 18, 25, 22, 40, 65, 87, 46
 export function typeItemMenuEntries(
   typeID: number, typeName: string, facts: TypeMetaFacts | null,
   say: (path: string, fallback: string) => string,
-  options: { showBlueprint?: (categoryID: number) => void; infoShift?: boolean } = {},
+  options: { showBlueprint?: (categoryID: number) => void; infoShift?: boolean; includeAssets?: boolean } = {},
 ): ContextEntry[] {
   const category = facts?.categoryID ?? 0;
   const celestial = celestialCategories.has(category);
@@ -44,10 +44,12 @@ export function typeItemMenuEntries(
   if (facts?.marketGroupID != null && (!celestial || facts.published)) {
     entries.push(option("market", () => showMarketDetails(typeID)));
   }
-  if (facts?.published) entries.push(
-    option("contracts", () => findInContracts(typeID)),
-    option("assets", () => findInPersonalAssets(assetSearchTextForType(say(...labels.exact), typeName))),
-  );
+  if (facts?.published) {
+    entries.push(option("contracts", () => findInContracts(typeID)));
+    if (options.includeAssets !== false) {
+      entries.push(option("assets", () => findInPersonalAssets(assetSearchTextForType(say(...labels.exact), typeName))));
+    }
+  }
   if (celestial ? facts?.published : COMPARE_CATEGORIES.includes(category)) {
     entries.push(option("compare", () => compareType(typeID)));
   }

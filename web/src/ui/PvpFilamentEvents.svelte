@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { bridgeAsk } from "../app/api.ts";
+  import { bridgeAsk, type TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { activePvpEvents, eventDate, eventInteger, pvpEventOf, type PvPEvent } from "../bridge/pvpFilamentEvents.ts";
   import { isListValue, readDictEntry } from "../bridge/wire.ts";
+  import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { LiveNotification } from "../store/types.ts";
@@ -14,6 +16,8 @@
   import { showMarketDetails } from "./marketDetails.ts";
   import { showInfo } from "./showInfo.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { startLinkDrag } from "./linkFollowers.ts";
+  import { typeItemMenuEntries, TYPE_ITEM_MENU_WORDS } from "./typeItemMenu.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   const words = $derived(store.words);
@@ -25,6 +29,7 @@
   const icon = clientTexture("res:/UI/Texture/WindowIcons/provingGrounds.png");
   const helpIcon = clientTexture("res:/UI/Texture/Shared/DarkStyle/buttonIconQuestion.png");
   const hintID = $props.id();
+  const shipSkinCategory = 91;
   let shownHint = $state<string | null>(null);
   const fields = ["rank", "wins", "losses", "draws"] as const;
   const labels = ["Rank", "Wins", "Losses", "Draws"];
@@ -35,12 +40,59 @@
   let loading = $state(false);
   let error = $state("");
   let readStarted = $state(0);
+  const rewardMenu = new ContextMenu();
+  const quantityPrefixes = ["Thousand", "Million", "Billion", "Trillion"].map(unit => "UI/Util/UnitPrefix" + unit + "Short");
+  let rewardFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
+  let rewardPictures = $state.raw<ReadonlyMap<number, string>>(new Map());
+  const rewardColumns = $derived(event ? Math.ceil(event.rewards.length / Math.max(1, Math.ceil(event.rewards.length / 5))) : 0);
 
   const typeName = (id: number) => resolvedName($names.resolved, "type", id, "Filament");
   const pilotName = (id: number) => resolvedName($names.resolved, "character", id, "Pilot");
   const markup = (key: string) => formatTemplate($words.templates[key] ?? "", {}, { nameOf: (_, id) => typeName(id) });
   const word = (key: string, fallback: string) => plainText(markup(prefix + key)) || fallback;
   const eventTitle = $derived(event ? plainText(markup(`#${event.nameID}`)) || typeName(event.filamentTypeID) : "");
+
+  function shortQuantity(amount: number): string {
+    const rounded = Number(amount.toPrecision(3));
+    const unit = Math.min(quantityPrefixes.length, Math.floor(Math.log10(rounded) / 3));
+    const quantity = (rounded / 1000 ** unit).toLocaleString($words.language || undefined, { maximumFractionDigits: 2 });
+    return quantity + (unit === 0 ? "" : plainText(markup(quantityPrefixes[unit - 1]!)) || ["K", "M", "B", "T"][unit - 1]);
+  }
+
+  function rewardTitle(typeID: number): string {
+    const descriptionID = rewardFacts.get(typeID)?.descriptionID;
+    const description = descriptionID ? plainText(markup("#" + descriptionID)) : "";
+    return description ? typeName(typeID) + "\n" + description : typeName(typeID);
+  }
+
+  function openRewardMenu(event: MouseEvent | KeyboardEvent, typeID: number) {
+    event.preventDefault();
+    const anchor = event.currentTarget as HTMLElement;
+    const rect = anchor.getBoundingClientRect();
+    const facts = rewardFacts.get(typeID) ?? null;
+    rewardMenu.open(event instanceof MouseEvent ? event.clientX : rect.left,
+      event instanceof MouseEvent ? event.clientY : rect.bottom,
+      typeItemMenuEntries(typeID, typeName(typeID), facts,
+        (path, fallback) => plainText($words.templates[path] || fallback),
+        { includeAssets: facts?.categoryID !== shipSkinCategory }), anchor);
+  }
+
+  $effect(() => {
+    if (!active || !event?.rewards.length) return;
+    let current = true;
+    void flow.typeFacts(event.rewards.map(reward => reward.typeID)).then(async facts => {
+      if (!current || !facts) return;
+      rewardFacts = facts;
+      flow.requestWords([...facts.values()].flatMap(fact => fact?.descriptionID ? ["#" + fact.descriptionID] : []));
+      const skins = [...facts].filter(([, fact]) => fact?.categoryID === shipSkinCategory).map(([typeID]) => typeID);
+      if (!skins.length) return;
+      const catalog = await loadSkinLicenseTypes().catch(() => null);
+      if (!current) return;
+      rewardPictures = new Map(skins.map(id => [id,
+        clientTexture("res:/UI/Texture/classes/skins/icons/" + (catalog?.get(id)?.materialID ?? "default") + ".png")]));
+    }).catch(() => {});
+    return () => { current = false; };
+  });
 
   function activeEventDate(date: Date): string {
     const template = $words.templates[eventDateLabel] ?? '{[formattedtime]datetime, format="%Y.%m.%d"}';
@@ -130,9 +182,10 @@
   }
 
   onMount(() => {
-    flow.requestWords([eventDateLabel, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
+    flow.requestWords([eventDateLabel, ...quantityPrefixes, ...TYPE_ITEM_MENU_WORDS, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
       "Rank", "Wins", "Losses", "Draws", "NumWins", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
     void load();
+    return () => rewardMenu.close();
   });
 </script>
 
@@ -152,11 +205,24 @@
           <div class="event-description"><LabelText markup={markup(`#${event.descriptionID}`)} /></div>
           <section class="event-rewards">
             <h4>{word("Rewards", "Rewards")}</h4>
-            {#each event.rewards as item (item.typeID)}
-              <button type="button" onclick={() => showInfo({ kind: "type", typeID: item.typeID })}>
-                <TypeIcon typeID={item.typeID} name={typeName(item.typeID)} />{item.amount.toLocaleString()} × {typeName(item.typeID)}
-              </button>
-            {/each}
+            <div class="reward-tiles" style:max-width={Math.max(0, rewardColumns * 82 - 30) + "px"}>
+              {#each event.rewards as item (item.typeID)}
+                <button type="button" class="reward-tile" data-reward-type={item.typeID} draggable="true"
+                  title={rewardTitle(item.typeID)}
+                  aria-label={typeName(item.typeID) + (item.amount > 1 ? ", " + item.amount.toLocaleString() : "")}
+                  onclick={() => showInfo({ kind: "type", typeID: item.typeID })}
+                  ondragstart={event => startLinkDrag(event, "showinfo:" + item.typeID, typeName(item.typeID))}
+                  oncontextmenu={event => openRewardMenu(event, item.typeID)}
+                  onkeydown={event => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openRewardMenu(event, item.typeID);
+                  }}>
+                  <span class="reward-picture">
+                    <TypeIcon typeID={item.typeID} name={typeName(item.typeID)} imageUrl={rewardPictures.get(item.typeID)} />
+                    {#if item.amount > 1}<span class="reward-quantity">{shortQuantity(item.amount)}</span>{/if}
+                  </span>
+                </button>
+              {/each}
+            </div>
             {#if event.rewardsHintID}
               <div class="rewards-hint">{@render help("Rewards", word("Rewards", "Rewards"), event.rewardsHintID, false)}</div>
             {/if}
@@ -237,7 +303,15 @@
   .event-main.past { display: grid; align-content: center; justify-items: center; text-align: center; min-height: 380px; }
   .event-layout h2, .event-layout h3, h4 { margin: 6px 0; }
   .event-rewards, .event-filament { margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
-  .event-rewards button, .event-filament p { display: inline-flex; gap: 8px; align-items: center; }
+  .event-filament p { display: inline-flex; gap: 8px; align-items: center; }
+  .reward-tiles { display: grid; grid-template-columns: repeat(auto-fit, 52px); justify-content: center;
+    gap: 24px 30px; margin-inline: auto; }
+  .reward-tile { display: grid; place-items: center; width: 52px; height: 52px; min-height: 0;
+    padding: 0; background: rgb(255 255 255 / 0.05); cursor: pointer; }
+  .reward-picture { display: block; width: 40px; height: 40px; position: relative; }
+  .reward-picture > :global(.type-icon) { width: 100%; height: 100%; }
+  .reward-quantity { position: absolute; right: 0; bottom: 0; font-size: 11px; font-weight: bold;
+    padding-inline: 3px; background: rgb(0 0 0 / 0.6); }
   .event-rewards { position: relative; padding-right: 33px; }
   .rewards-hint { position: absolute; right: 0; top: 4px; }
   .filament-hints { display: flex; justify-content: end; gap: 12px; flex-wrap: wrap; }
