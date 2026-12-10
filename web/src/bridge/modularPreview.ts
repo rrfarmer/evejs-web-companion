@@ -45,3 +45,12 @@ export function modularPreviewModel(hull: ModularHull, selected: readonly number
     combination: parts.map(part => part.at(-1)).join(""),
   };
 }
+
+export function fittedModularDna(typeID: number | null, subsystemTypeIDs: readonly number[]): string | undefined {
+  if (typeID === null) return undefined;
+  const hull = modularPreviewHull(typeID);
+  if (!hull) return undefined;
+  const selected = hull.groups.map(options => options.find(option => subsystemTypeIDs.includes(option.typeID))?.typeID);
+  if (!selected.every(id => id !== undefined)) return undefined;
+  return modularPreviewModel(hull, selected).dna;
+}

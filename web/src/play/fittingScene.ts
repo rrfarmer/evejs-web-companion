@@ -23,7 +23,7 @@
 // Not yet: the simulated ship's hologram look (ApplyIsisEffect) and scan grid.
 
 import * as THREE from "three";
-import { typeModel, setThrust } from "../three/hullModel.ts";
+import { dnaModel, typeModel, setThrust } from "../three/hullModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { loadDds } from "../three/ddsTexture.ts";
@@ -48,6 +48,8 @@ export class FittingShipScene {
   private readonly holder = new THREE.Group();
   private readonly resize: ResizeObserver;
   private shown: number | null = null;
+  private shownDna: string | undefined;
+  private modelRequest = 0;
   private closed = false;
   /** The camera: yaw, pitch (from above), distance; the nearest and farthest; the entry's start. */
   private yaw = 1.2 * Math.PI;
@@ -126,16 +128,21 @@ export class FittingShipScene {
     } catch { /* a cube this GPU cannot take: the plain black stays */ }
   }
 
-  /** Show a hull type (null: none); again only on a change. A new one plays the entry (ReloadShipWhenChangingShips). */
-  async show(typeID: number | null): Promise<void> {
-    if (typeID === this.shown) return;
+  /** A new hull plays the entry. A subsystem change on the same hull keeps the camera orientation. */
+  async show(typeID: number | null, dna?: string): Promise<void> {
+    const changedType = typeID !== this.shown;
+    if (!changedType && dna === this.shownDna) return;
+    const request = ++this.modelRequest;
     this.shown = typeID;
+    this.shownDna = dna;
     this.holder.clear();
     this.model = null;
     this.turretSets = [];
     if (typeID === null) return;
-    const model = await typeModel(typeID).catch(() => null);
-    if (!model || this.closed || this.shown !== typeID) return;
+    const combined = dna ? await dnaModel(dna).catch(() => null) : null;
+    if (this.closed || this.modelRequest !== request) return;
+    const model = combined ?? await typeModel(typeID).catch(() => null);
+    if (!model || this.closed || this.modelRequest !== request) return;
     setThrust(model, 0);
     const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
     model.position.sub(sphere.center);
@@ -145,10 +152,12 @@ export class FittingShipScene {
     const rad = sphere.radius + sphere.center.length();
     this.nearest = rad + NEAR;
     this.farthest = Math.min(FAR - rad, (rad / Math.tan(FOV / 2)) * 2);
-    this.distance = this.nearest + (this.nearest / (this.farthest - this.nearest)) * (this.farthest - this.nearest);
+    if (changedType || this.distance < this.nearest || this.distance > this.farthest) {
+      this.distance = 2 * this.nearest;
+    }
     this.camera.near = Math.max(NEAR, rad * 0.01);
     this.camera.updateProjectionMatrix();
-    this.entry = { at: performance.now(), distance: this.distance };
+    this.entry = changedType ? { at: performance.now(), distance: this.distance } : null;
   }
 
   /** The fitted turrets (high and medium slots, slot = the place in the rack + 1), again only when they change. */

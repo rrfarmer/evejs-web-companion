@@ -1,5 +1,7 @@
 <script lang="ts">
   import { FITTING_POINTERS } from "../play/uiPointer.ts";
+  import type { FittingShipScene } from "../play/fittingScene.ts";
+  import { fittedModularDna } from "../bridge/modularPreview.ts";
   // The fitting window, modelled on EVE's own (goals R12 + R21): the active ship
   // inside a circular ring with its slots as SOCKETS on arcs around it, a slim
   // toolbar down the left, the ship's readings in a COLLAPSIBLE panel down the
@@ -253,17 +255,21 @@
   const retail = getContext("retailChrome") === true;
   /** The play page's ship view for the ring's middle (play/fittingScene.ts), where it gives one. */
   type ShipTurretFit = { typeID: number; slot: number; count: number; moduleID: number; online: boolean };
-  const shipSceneOf = getContext<((host: HTMLElement) => { show(typeID: number | null): Promise<void>; setFit(fits: readonly ShipTurretFit[]): void; close(): void }) | undefined>("fittingShipScene");
+  type ShipSceneArgs = { typeID: number | null; dna: string | undefined; fits: ShipTurretFit[] };
+  const shipSceneOf = getContext<((host: HTMLElement) => FittingShipScene) | undefined>("fittingShipScene");
   /** UpdateHardpoints (not while simulating): the high and medium slots' modules, slot = the place in the rack + 1. */
   const shipTurretFits = $derived.by<ShipTurretFit[]>(() => simulation ? [] : shownSlots
     .filter((s) => s.module && (s.family === "high" || s.family === "mid"))
     .map((s) => ({ typeID: s.module!.typeID, slot: s.index + 1, count: 1, moduleID: s.module!.itemID, online: s.module!.online })));
-  function shipScene(host: HTMLElement, arg: { typeID: number | null; fits: ShipTurretFit[] }) {
+  function shipScene(host: HTMLElement, arg: ShipSceneArgs) {
     const view = shipSceneOf!(host);
-    void view.show(arg.typeID);
-    view.setFit(arg.fits);
+    function update(next: ShipSceneArgs) {
+      void view.show(next.typeID, next.dna);
+      view.setFit(next.fits);
+    }
+    update(arg);
     return {
-      update: (next: { typeID: number | null; fits: ShipTurretFit[] }) => { void view.show(next.typeID); view.setFit(next.fits); },
+      update,
       destroy: () => view.close(),
     };
   }
@@ -1713,6 +1719,8 @@
   }
   /** The hull the ring shows: the simulated one while simulating, with its fitting's name or SimulatedShipName. */
   const ringTypeID = $derived.by(() => (simulation ? simulation.shipTypeID : activeShipTypeID));
+  const ringDna = $derived(fittedModularDna(ringTypeID, shownSlots.flatMap(slot =>
+    slot.family === "subsystem" && slot.module ? [slot.module.typeID] : [])));
   const ringName = $derived.by(() => {
     if (!simulation) return activeShipName;
     if (simulation.name) return simulation.name;
@@ -3782,7 +3790,7 @@
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dropSlot = null;
               }} ondrop={dropOnFittingStage}>
               {#if retail}
-                {#if shipSceneOf}<div class="fit-ship-scene" use:shipScene={{ typeID: ringTypeID, fits: shipTurretFits }}></div>{/if}
+                {#if shipSceneOf}<div class="fit-ship-scene" use:shipScene={{ typeID: ringTypeID, dna: ringDna, fits: shipTurretFits }}></div>{/if}
                 <!-- fittingLayout.py's base, bottom up: fittingbase (black 0.86), fittingbase_basecircle (the theme's UI
                      base colour), [fittingbase_dotproduct - a DOT-lit sprite - and the three gauges], fittingbase_overlay
                      (white 0.39) -->
