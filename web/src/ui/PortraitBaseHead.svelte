@@ -129,8 +129,9 @@
   let previewPanEye = $state.raw<THREE.Vector3 | null>(null);
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
-    if (apparelFocus) {
-      return /\/(?:accessories|tattoo\/head)\//.test(apparelFocus) ? headBounds : apparelBounds ?? outfitBounds;
+    if (apparelFocus && !apparelFocus.includes("/makeup/bodyaugmentations/")) {
+      return /\/(?:accessories|tattoo\/head|makeup\/augmentations)\//.test(apparelFocus)
+        ? headBounds : apparelBounds ?? outfitBounds;
     }
     const bounds = headBounds.clone().union(outfitBounds);
     if (hairBounds) bounds.union(hairBounds);
@@ -541,7 +542,7 @@
     const active = renderer;
     const source = outfit;
     const focus = apparelFocus;
-    const focusSleeves = Boolean(focus && portraitArmTattooPath.test(focus));
+    const focusSleeves = Boolean(focus && (portraitArmTattooPath.test(focus) || /\/makeup\/arm(?:left|right)\//.test(focus)));
     const hood = robeHood;
     const tucked = waistTuck === 1;
     const outsideBoots = bootTuck === 1;

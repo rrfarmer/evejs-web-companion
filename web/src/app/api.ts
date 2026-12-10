@@ -6197,10 +6197,11 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
 
 export const dockedApparelSlots = ["outer", ...portraitApparelSlots] as const;
 export type DockedApparelSlot = typeof dockedApparelSlots[number];
+const apparelAugmentationSlots = ["makeup/augmentations", "makeup/bodyaugmentations", "makeup/armleft", "makeup/armright"] as const;
 
 export interface ApparelPreview {
   model: PortraitHead;
-  slot: DockedApparelSlot | "tattoo/head" | "tattoo/armleft" | "tattoo/armright";
+  slot: DockedApparelSlot | "tattoo/head" | "tattoo/armleft" | "tattoo/armright" | typeof apparelAugmentationSlots[number];
   asset: string;
 }
 
@@ -6218,6 +6219,13 @@ export async function loadApparelPreview(typeID: number, options: ApiOptions): P
     const asset = row.asset;
     const match = typeof asset === "string" ? portraitSleeveTattooPath.exec(asset) : null;
     return match?.[1] === model && row.slot === `tattoo/${match[2]}` ? { model, slot: row.slot, asset: match[0] } : null;
+  }
+  const augmentation = apparelAugmentationSlots.find(slot => slot === row?.slot);
+  if (augmentation) {
+    const asset = row?.asset;
+    const match = typeof asset === "string" ? portraitAugmentationPath.exec(asset) : null;
+    return match?.[1] === model && augmentation === `makeup/${match[2]?.split("/")[0]}`
+      ? { model, slot: augmentation, asset: match[0] } : null;
   }
   const slot = dockedApparelSlots.find(value => value === row?.slot);
   if (!slot) return null;
