@@ -4432,6 +4432,7 @@ export interface TypeMetaFacts {
   readonly descriptionID: number | null;
   readonly groupID: number | null;
   readonly categoryID: number | null;
+  readonly raceID?: number | null;
   readonly volume?: number | null;
   readonly mass?: number | null;
   /** A cargo container's capacity (cfg.IsCargoContainer's groups), as industryCommon.CheckLocationCapacity reads it. */
@@ -4499,6 +4500,7 @@ export async function getTypeMeta(typeIDs: readonly number[], options: ApiOption
       descriptionID: numberOrNull(row.descriptionID),
       groupID: numberOrNull(row.groupID),
       categoryID: numberOrNull(row.categoryID),
+      raceID: numberOrNull(row.raceID),
       ...(row.groupID === 9 ? { volume: numberOrNull(row.volume), mass: numberOrNull(row.mass) } : {}),
       ...([12, 340, 448, 649].includes(Number(row.groupID)) ? { capacity: numberOrNull(row.capacity) } : {}),
     });

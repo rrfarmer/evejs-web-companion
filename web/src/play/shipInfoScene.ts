@@ -55,6 +55,7 @@ export class ShipInfoScene {
   private near = 10;
   private far = 100;
   private radius = 1;
+  private modelRadius = 0;
   private arrived = 0;
   private drag: { x: number; y: number } | null = null;
 
@@ -147,7 +148,8 @@ export class ShipInfoScene {
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const origin = data.locatorSets?.camera_look_at?.[0] ?? data.shapeEllipsoid?.center;
     model.position.sub(origin ? new THREE.Vector3(origin[0], origin[1], -origin[2]!) : sphere.center);
-    const radius = this.radius = (data.boundingSphere?.[3] || sphere.radius) + 1;
+    this.modelRadius = data.boundingSphere?.[3] || sphere.radius;
+    const radius = this.radius = this.modelRadius + 1;
     const size = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
     const axes = data.shapeEllipsoid?.radius;
     this.axes = axes?.length === 3 && axes.every(x => x > 0) ? [axes[0]!, axes[1]!, axes[2]!] : [size.x, size.y, size.z];
@@ -175,6 +177,10 @@ export class ShipInfoScene {
     if (this.expanded === expanded) return;
     this.expanded = expanded;
     this.resetView();
+  }
+
+  modelDiameter(): number | null {
+    return this.model ? this.modelRadius * 2 : null;
   }
 
   setEmblems(images: ShipEmblemImages): void {

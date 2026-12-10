@@ -16215,6 +16215,7 @@ app.get("/api/client-data/type-meta", requireAuth, async (req, res, next) => {
           // evetypes.GetDescriptionID: the message the type's description is (GetDescription words it).
           descriptionID: whole(type.descriptionID),
           groupID: whole(type.groupID),
+          raceID: strictPositiveID(type.raceID),
           categoryID: whole(type.effectiveSource ? type.categoryID : groupCategories?.[whole(type.groupID)]),
           ...(whole(type.groupID) === 9 ? { volume: type.volume ?? null, mass: type.mass ?? null } : {}),
           // cfg.IsCargoContainer's groups (cargo, secure, audit log, freight): the capacity industryCommon.CheckLocationCapacity reads.
