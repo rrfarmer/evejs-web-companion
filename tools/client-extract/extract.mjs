@@ -1432,6 +1432,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const classicCoat = slot === "outer" && style === "jacketclm01";
   const scarf = slot === "outer" && /^scarf[fm]01$/.test(style);
   const dwOutfit = slot === "outer" && /^outfitdw_[fm]01$/.test(style);
+  const drifterCostume = slot === "outer" && /^costumej[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1461,7 +1462,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ? definitionsAt(layers[0]) : [];
   const definitions = variantDefinitions.length ? variantDefinitions : definitionsAt(folder);
   const meshes = definitions.flatMap(res => readBlack(rf.read(res), res).meshes ?? []);
-  const sources = new Set(meshes.map(mesh => mesh.geometryResPath?.toLowerCase())
+  const geometryPath = mesh => mesh.geometryResPath?.replaceAll("\\", "/").toLowerCase();
+  const sources = new Set(meshes.map(geometryPath)
     .filter(resource => resource?.startsWith(folder + "/") && resource.endsWith(".gr2")));
   const textureOnlyTop = slot === "topmiddle" && sources.size === 0;
   const textureOnlyLegs = slot === "bottommiddle" && sources.size === 0;
@@ -1492,11 +1494,11 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const occludes = Array.isArray(occlusions) ? occlusions.filter(value => typeof value === "string") : [];
   if (militiaJacket && occludes.includes("hands/hands_nude") && !occludes.includes("hands")) occludes.push("hands");
   if (militaryJacket && dependencies.includes("bottomouter/blank")) occludes.push("bottomouter");
-  if ((armorSuit || vanguardSuit) && occludes.includes("topinner")) occludes.push("topmiddle");
+  if ((armorSuit || vanguardSuit || drifterCostume) && occludes.includes("topinner")) occludes.push("topmiddle");
   const vanguardMaskPath = `accessories/masks/mask_big_${gender[0]}`;
   const attachedMask = vanguardSuit && dependencies.some(dependency => dependency.toLowerCase() === vanguardMaskPath)
     ? `/client-assets/portrait-outfit/${gender}/${vanguardMaskPath}/default.json` : null;
-  const skinMeshes = spacesuit ? [] : meshes.filter(mesh => mesh.geometryResPath?.toLowerCase() === source &&
+  const skinMeshes = spacesuit ? [] : meshes.filter(mesh => geometryPath(mesh) === source &&
     mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
   const bareLegs = longJacket && gender === "female" ? `${gender}/legs.glb` : null;
   const legGeometry = `${paperDoll}/bottominner/legs_nude/legs_nude.gr2`;
@@ -1671,7 +1673,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: dwOutfit ? 50 : scarf ? 49 : classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46
+    outfitBuild: drifterCostume ? 51 : dwOutfit ? 50 : scarf ? 49 : classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46
       : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
