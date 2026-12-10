@@ -61,6 +61,7 @@
   let page = $state(0);
   let cursor: number | null = null;
   let pageCeilings: number[] = [];
+  let failedPage = $state<{ offset: number | null; index: number } | null>(null);
   let list: HTMLDivElement | undefined = $state();
   let table: HTMLTableElement | undefined = $state();
   let autoWidths = $state<number[]>([]);
@@ -229,6 +230,8 @@
   }
   function resetPages() {
     pageCeilings = [];
+    cursor = null;
+    page = 0;
     rows = null;
     void load();
   }
@@ -237,12 +240,11 @@
     filterTimer = undefined;
     const query = filter;
     requestedFilter = query;
-    cursor = offset;
-    page = index;
     const scrollRange = list ? list.scrollHeight - list.clientHeight : 0;
     const scrollProportion = list && scrollRange > 0 ? list.scrollTop / scrollRange : 0;
     const current = ++sequence;
     loading = true;
+    failedPage = null;
     error = "";
     try {
       const answer = await flow.personalCombatLog(mode, offset);
@@ -253,6 +255,8 @@
       if (answer.length && pageCeilings[index] === undefined) {
         pageCeilings[index] = Math.max(...answer.map(row => row.killID)) + 1;
       }
+      cursor = offset;
+      page = index;
       appliedFilter = query;
       rows = answer;
       void tick().then(() => {
@@ -290,7 +294,12 @@
       }
       void Promise.all(answer.map(async row => [row.killID, await combatReportHash(row)] as const))
         .then(result => { if (sequence === current) hashes = new Map(result); }).catch(() => {});
-    } catch (cause) { if (sequence === current) { error = panelErrorWords(cause); rows = []; } }
+    } catch (cause) {
+      if (sequence === current) {
+        error = panelErrorWords(cause);
+        failedPage = { offset, index };
+      }
+    }
     finally { if (sequence === current) loading = false; }
   }
   onMount(() => {
@@ -366,6 +375,10 @@
   </div>
   <div class="combat-list" bind:this={list}>
   {#if error}<p role="alert">{error}</p>{/if}
+  {#if failedPage}
+    {@const retry = failedPage}
+    <button type="button" class="retry-page" onclick={() => void load(retry.offset, retry.index)}>Retry</button>
+  {/if}
   {#if loading && rows === null}<p role="status">Loading combat log…</p>
   {:else if !shown.length && !error}<p>{mode === "kills" ? word(tabPath + "NoKillsFound", "No kills found") : word(tabPath + "NoLossesFound", "No losses found")}</p>
   {:else if condensed}
