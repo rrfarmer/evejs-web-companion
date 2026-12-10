@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { plainText } from "../bridge/clientWords.ts";
   import { CONCORD_LP_ISSUER } from "../bridge/concordLp.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -10,6 +11,7 @@
   import type { WalletLPBalance } from "../store/types.ts";
   import { resolvedName, type NameKind, type NameRef } from "../store/names.ts";
   import { showInfo } from "./showInfo.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
   import ConcordLpExchange from "./ConcordLpExchange.svelte";
 
   let { store, flow, balances, error, refresh, corporate = false }: {
@@ -98,12 +100,41 @@
     }
   });
 
+  type StationLink = { typeID: number; name: string | null };
+  const stationLinks = new SvelteMap<number, StationLink>();
+  const stationReads = new Map<number, Promise<StationLink>>();
+  function stationLink(stationID: number): Promise<StationLink> {
+    let read = stationReads.get(stationID);
+    if (!read) {
+      read = resolveDestination(stationID, flow.requestOptions()).then(place => {
+        if (place.stationTypeID === null) throw new Error("The station's type could not be read.");
+        const link = { typeID: place.stationTypeID, name: place.stationName };
+        stationLinks.set(stationID, link);
+        return link;
+      }).catch(cause => {
+        stationReads.delete(stationID);
+        throw cause;
+      });
+      stationReads.set(stationID, read);
+    }
+    return read;
+  }
+
+  $effect(() => {
+    for (const row of shown) {
+      const place = locations?.get(row.issuerCorpID);
+      if (place?.stationID != null && !place.fob) void stationLink(place.stationID).catch(() => {});
+    }
+  });
+
+  function dragStore(event: DragEvent, stationID: number, typeID: number | undefined, text: string) {
+    if (typeID !== undefined) startLinkDrag(event, `showinfo:${typeID}//${stationID}`, text);
+  }
+
   async function openStation(stationID: number) {
     stationError = "";
     try {
-      const place = await resolveDestination(stationID, flow.requestOptions());
-      if (place.stationTypeID === null) throw new Error("The station's type could not be read.");
-      showInfo({ kind: "spaceObject", itemID: stationID, typeID: place.stationTypeID });
+      showInfo({ kind: "spaceObject", itemID: stationID, typeID: (await stationLink(stationID)).typeID });
     } catch (cause) {
       stationError = cause instanceof Error ? cause.message : String(cause);
     }
@@ -199,8 +230,12 @@
                   {name("structure", nearest) || [name("system", fob.systemID), word("fob")].filter(Boolean).join(" · ")}
                 </button>
               {:else if nearest !== null}
-                <button type="button" class="evelink" onclick={() => void openStation(nearest)}>
-                  {name("station", nearest) || "Station"}
+                {@const link = stationLinks.get(nearest)}
+                {@const text = name("station", nearest) || link?.name || "Station"}
+                <button type="button" class="evelink" draggable={link !== undefined}
+                  ondragstart={event => dragStore(event, nearest, link?.typeID, text)}
+                  onclick={() => void openStation(nearest)}>
+                  {text}
                 </button>
               {:else if place?.unavailable}{word("unavailable")}
               {:else if locations !== null}{word("none")}{:else}—{/if}
