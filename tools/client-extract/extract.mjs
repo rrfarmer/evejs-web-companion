@@ -1426,6 +1426,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const longJacket = slot === "outer" && /^jacketal(?:f_|m)01$/.test(style);
   const caldariJacket = slot === "outer" && /^jacketc[fm]01_r$/.test(style);
   const formalMilitaryJacket = slot === "outer" && /^jacketformalmil[fm]01$/.test(style);
+  const militiaJacket = slot === "outer" && /^jacket(?:ag|cm)[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1484,6 +1485,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const dependencies = metadata?.dependantModifiers ?? [];
   const occlusions = metadata?.occludesModifiers;
   const occludes = Array.isArray(occlusions) ? occlusions.filter(value => typeof value === "string") : [];
+  if (militiaJacket && occludes.includes("hands/hands_nude") && !occludes.includes("hands")) occludes.push("hands");
   if (militaryJacket && dependencies.includes("bottomouter/blank")) occludes.push("bottomouter");
   if ((armorSuit || vanguardSuit) && occludes.includes("topinner")) occludes.push("topmiddle");
   const vanguardMaskPath = `accessories/masks/mask_big_${gender[0]}`;
@@ -1536,7 +1538,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     await extractPortraitMesh(rf, source, path.join(outRoot, "portrait-outfit", model), style);
   }
   if (bareLegs) await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", bareLegs), "legs");
-  if (militaryCoat && dependencies.includes("dependants/collar/small")) {
+  if ((militaryCoat || militiaJacket) && dependencies.includes("dependants/collar/small")) {
     const stem = `${paperDoll}/dependants/collar/small/small`;
     const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
     const opaqueSkin = (collar.meshes ?? []).filter(mesh =>
@@ -1568,7 +1570,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const bakedDiffuse = vanguardSuit || caldariJacket || formalMilitaryJacket ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
+  const bakedDiffuse = vanguardSuit || caldariJacket || formalMilitaryJacket || militiaJacket
+    ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : printedShirt || ((factionJacket || militaryJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i]) : null;
@@ -1582,7 +1585,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     : [/_n_512\.png$/i, /_n\.png$/i]);
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
-    : caldariJacket || formalMilitaryJacket ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
+    : caldariJacket || formalMilitaryJacket || militiaJacket ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
   const innerSleeve = style === "spacesuit_top_01" ? await extractBodyPart("sleeveslower", "standard") : null;
   const bareUpperBody = [];
   if (formalMilitaryJacket) {
@@ -1661,7 +1664,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: formalMilitaryJacket ? 44 : caldariJacket ? 42 : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
+    outfitBuild: militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
+      : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
