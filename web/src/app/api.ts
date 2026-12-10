@@ -6201,7 +6201,7 @@ const apparelAugmentationSlots = ["makeup/augmentations", "makeup/bodyaugmentati
 
 export interface ApparelPreview {
   model: PortraitHead;
-  slot: DockedApparelSlot | "tattoo/head" | "tattoo/armleft" | "tattoo/armright" | typeof apparelAugmentationSlots[number];
+  slot: DockedApparelSlot | "hair/headwear" | "tattoo/head" | "tattoo/armleft" | "tattoo/armright" | typeof apparelAugmentationSlots[number];
   asset: string;
 }
 
@@ -6210,6 +6210,12 @@ export async function loadApparelPreview(typeID: number, options: ApiOptions): P
   const row = asObject(garment);
   const model = row?.model;
   if (model !== "female" && model !== "male") return null;
+  if (row?.slot === "hair/headwear") {
+    const asset = row.asset;
+    const headwear = /^\/client-assets\/portrait-outfit\/(female|male)\/hair\/headwear_(?:cap|beret)_([fm])01\/[a-z0-9_]+\.json$/;
+    const match = typeof asset === "string" ? headwear.exec(asset) : null;
+    return match?.[1] === model && match[2] === model[0] ? { model, slot: row.slot, asset: match[0] } : null;
+  }
   if (row?.slot === "tattoo/head") {
     const asset = row.asset;
     return typeof asset === "string" && portraitHeadTattooPath.exec(asset)?.[1] === model

@@ -129,6 +129,11 @@ function isPortraitApparelType(path) {
   return Boolean(match && (piercingSlots.includes(match[2]) || apparelFamilies[match[1]][match[2]]?.includes(match[3])));
 }
 
+function isPortraitPreviewHeadwearType(path) {
+  return /^res:\/graphics\/character\/(?:female\/paperdoll\/hair\/headwear_(?:cap|beret)_f01|male\/paperdoll\/hair\/headwear_(?:cap|beret)_m01)\/types\/[a-z0-9_]+\.type$/
+    .test(portraitApparelPath(path));
+}
+
 function portraitApparelPreview(resources, typeID, fileFor) {
   const matches = Object.values(resources ?? {}).filter(row => row.typeID === typeID);
   const row = matches.find(resource => resource.resGender == null) ?? matches[0];
@@ -140,11 +145,16 @@ function portraitApparelPreview(resources, typeID, fileFor) {
   const side = /^tattoo\/(armleft|armright)\//.exec(path)?.[1];
   const sleeve = side && portraitSleeveStyle(path, model, side);
   const augmentation = portraitAugmentationResource(path);
-  if (!tattoo && !sleeve && !augmentation && !isPortraitApparelType(source)) return null;
+  const headwear = isPortraitPreviewHeadwearType(source);
+  if (!tattoo && !sleeve && !augmentation && !headwear && !isPortraitApparelType(source)) return null;
   const file = fileFor(source);
   if (!file || !fs.existsSync(file)) return null;
   if (tattoo) return { model, slot: "tattoo/head", asset: `/client-assets/portrait-head/${model}/tattoo/head/${tattoo}.json` };
   if (sleeve) return { model, slot: `tattoo/${side}`, asset: portraitSleeveAsset(model, side, sleeve) };
+  if (headwear) {
+    const [, style, variant] = /^hair\/([^/]+)\/types\/([^/]+)\.type$/.exec(path);
+    return { model, slot: "hair/headwear", asset: `/client-assets/portrait-outfit/${model}/hair/${style}/${variant}.json` };
+  }
   if (augmentation) {
     const slot = `makeup/${augmentation.category}`;
     return { model, slot, asset: `/client-assets/portrait-head/${model}/${slot}/${augmentation.variant}.json` };
@@ -264,6 +274,6 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
   });
 }
 
-module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitTuckMetadata,
+module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitPreviewHeadwearType, isPortraitTuckMetadata,
   portraitApparelPath, portraitApparelRemovals, portraitApparelCoverage, portraitApparelEdits, portraitApparelComplete,
   portraitApparelTucks, portraitApparelChoices, portraitApparelPreview };
