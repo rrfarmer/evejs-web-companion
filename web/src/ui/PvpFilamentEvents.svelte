@@ -1,16 +1,15 @@
 <script lang="ts">
-  import { getContext, onMount, untrack } from "svelte";
+  import { getContext, onMount } from "svelte";
   import { bridgeAsk, type TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { emptyProvingGroundsResults, provingGroundsStandings, type ProvingGroundsStatistics } from "../app/pvpFilamentStandings.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { activePvpEvents, eventDate, eventInteger, pvpEventOf, type PvPEvent } from "../bridge/pvpFilamentEvents.ts";
-  import { isListValue, readDictEntry } from "../bridge/wire.ts";
+  import { activePvpEvents, eventDate, pvpEventOf, type PvPEvent } from "../bridge/pvpFilamentEvents.ts";
   import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
-  import type { LiveNotification } from "../store/types.ts";
   import { resolvedName } from "../store/names.ts";
   import LabelText from "./LabelText.svelte";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
@@ -24,7 +23,6 @@
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
   const words = $derived(store.words);
   const names = $derived(store.names);
-  const live = $derived(store.live);
   const station = $derived(store.station);
   const imageServer = $derived(flow.imageServer);
   const openOwnerMenu = getContext<((event: MouseEvent | KeyboardEvent, id: number) => void) | undefined>("characterOwnerMenu");
@@ -52,7 +50,6 @@
   let active = $state(false);
   let loading = $state(false);
   let error = $state("");
-  let readStarted = $state(0);
   const itemMenu = new ContextMenu();
   const quantityPrefixes = ["Thousand", "Million", "Billion", "Trillion"].map(unit => "UI/Util/UnitPrefix" + unit + "Short");
   let itemFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
@@ -119,79 +116,10 @@
     }, { nameOf: () => "" }));
   }
 
-  type Standing = { characterID: number; rank: number; wins: number };
-  type Statistics = Record<(typeof fields)[number], number>;
-  type Results = { statistics: Statistics | null; displayed: Statistics | null; leaderboard: Standing[] | null };
-  const emptyResults: Results = { statistics: null, displayed: null, leaderboard: null };
-  let results = $state.raw<Results>(emptyResults);
-  let consumed = new WeakSet<LiveNotification>();
-  let leaderboardPending = false;
-  const leaderboardLimit = 100;
-
-  function refreshLeaderboard(current: PvPEvent): void {
-    leaderboardPending = true;
-    const started = readStarted;
-    void bridgeAsk(flow.requestOptions())("pvpFilamentMgr", "GetLeaderboard", [current.matchTypeID, current.scheduleID])
-      .catch(cause => {
-        if (event !== current || readStarted !== started) return;
-        leaderboardPending = false;
-        error = cause instanceof Error ? cause.message : "The leaderboard could not be read.";
-      });
-  }
-  $effect(() => {
-    const current = event;
-    if (!current || !readStarted) return;
-    const characterID = $station.online?.characterID;
-    const previous = untrack(() => results);
-    let { statistics, displayed, leaderboard } = previous;
-    let refresh = false;
-    for (const notice of $live.notifications) {
-      if (notice.receivedAtMs < readStarted || consumed.has(notice) ||
-          (notice.method !== "OnPVPFilamentsCharacterStatistics" && notice.method !== "OnPVPFilamentsLeaderboard")) continue;
-      const payload = notice.args[0];
-      if (eventInteger(readDictEntry(payload, "matchTypeID")) !== current.matchTypeID ||
-          eventInteger(readDictEntry(payload, "scheduleID")) !== current.scheduleID) continue;
-      consumed.add(notice);
-      if (notice.method === "OnPVPFilamentsCharacterStatistics") {
-        const data = readDictEntry(payload, "statistics");
-        if (data == null) continue;
-        const priorRank = statistics?.rank ?? Infinity;
-        statistics = {
-          rank: eventInteger(readDictEntry(data, "rank")),
-          wins: eventInteger(readDictEntry(data, "wins")),
-          losses: eventInteger(readDictEntry(data, "losses")),
-          draws: eventInteger(readDictEntry(data, "draws")),
-        };
-        // Keep the last rendered cards when CharacterStatistics receives an unranked snapshot.
-        if (statistics.rank > 0) {
-          displayed = statistics;
-          if (!leaderboardPending && priorRank !== statistics.rank &&
-              Math.min(priorRank, statistics.rank) <= leaderboardLimit) refresh = true;
-        }
-        continue;
-      }
-      const entries = readDictEntry(payload, "entries");
-      if (!isListValue(entries)) continue;
-      leaderboardPending = false;
-      refresh = false;
-      leaderboard = [];
-      for (const row of entries.items) {
-        const pilot = eventInteger(readDictEntry(row, "character_id"));
-        const place = eventInteger(readDictEntry(row, "rank"));
-        if (!pilot || !place) continue;
-        if (statistics && pilot === characterID) {
-          statistics = { ...statistics, rank: place };
-          displayed = statistics;
-        }
-        if (place <= leaderboardLimit) leaderboard.push({ characterID: pilot, rank: place, wins: eventInteger(readDictEntry(row, "wins")) });
-      }
-    }
-    // Keep the result on screen after its notifications leave the bounded event history.
-    if (statistics !== previous.statistics || displayed !== previous.displayed || leaderboard !== previous.leaderboard) {
-      results = { statistics, displayed, leaderboard };
-    }
-    if (refresh) untrack(() => refreshLeaderboard(current));
-  });
+  let results = $state.raw(emptyProvingGroundsResults);
+  let displayed = $state.raw<ProvingGroundsStatistics | null>(null);
+  let unsubscribeStandings: (() => void) | undefined;
+  let closed = false;
   const leaderboard = $derived(results.leaderboard);
 
   function winsLabel(wins: number): string {
@@ -207,8 +135,6 @@
   async function load() {
     if (loading) return;
     loading = true;
-    readStarted = 0;
-    leaderboardPending = false;
     error = "";
     shownHint = null;
     try {
@@ -216,21 +142,25 @@
       const activeEvent = activePvpEvents(await ask("pvpFilamentMgr", "GetActiveEvents", []))[0];
       const chosen = activeEvent ?? pvpEventOf(await ask("pvpFilamentMgr", "GetMostRecentEvent", []));
       active = activeEvent !== undefined;
+      if (event?.matchTypeID !== chosen?.matchTypeID || event?.scheduleID !== chosen?.scheduleID) {
+        unsubscribeStandings?.();
+        unsubscribeStandings = undefined;
+        results = emptyProvingGroundsResults;
+        displayed = null;
+      }
       event = chosen;
       next = chosen && !active ? eventDate(await ask("pvpFilamentMgr", "GetNextEventDate", [])) : null;
       if (!chosen) return;
       flow.requestNames([chosen.filamentTypeID, ...chosen.rewards.map(item => item.typeID)].map(id => ({ kind: "type", id })));
       flow.requestWords([chosen.nameID, chosen.descriptionID, chosen.rulesID, chosen.restrictionsID, chosen.rewardsHintID]
         .filter(Boolean).map(id => `#${id}`));
-      const args = [chosen.matchTypeID, chosen.scheduleID];
-      consumed = new WeakSet();
-      results = emptyResults;
-      leaderboardPending = true;
-      readStarted = Date.now();
-      await ask("pvpFilamentMgr", "GetCharacterStatistics", args);
-      await ask("pvpFilamentMgr", "GetLeaderboard", args);
+      if (closed) return;
+      unsubscribeStandings?.();
+      unsubscribeStandings = provingGroundsStandings(flow, store, chosen).subscribe(value => {
+        results = value;
+        if (value.statistics && value.statistics.rank > 0) displayed = value.statistics;
+      });
     } catch (cause) {
-      leaderboardPending = false;
       error = cause instanceof Error ? cause.message : "The event could not be read.";
     } finally {
       loading = false;
@@ -241,13 +171,17 @@
     flow.requestWords([eventDateLabel, ...quantityPrefixes, ...TYPE_ITEM_MENU_WORDS, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
       "Rank", "Wins", "Losses", "Draws", "NumWins", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
     void load();
-    return () => itemMenu.close();
+    return () => {
+      closed = true;
+      unsubscribeStandings?.();
+      itemMenu.close();
+    };
   });
 </script>
 
 <section class="pvp-events" aria-label="The Proving Grounds">
-  {#if error}
-    <p role="alert">{error}</p>
+  {#if error || results.error}
+    <p role="alert">{error || results.error}</p>
     <button type="button" onclick={load}>Retry</button>
   {/if}
   {#if event}
@@ -318,7 +252,7 @@
               <div class="personal-name">{pilot.characterName}</div>
               <dl>
                 {#each fields as key, index (key)}
-                  <div class={key}><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.displayed?.[key].toLocaleString() ?? "-"}</dd></div>
+                  <div class={key}><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{displayed?.[key].toLocaleString() ?? "-"}</dd></div>
                 {/each}
               </dl>
             </div>
