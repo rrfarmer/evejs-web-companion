@@ -19,6 +19,8 @@
   import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
   import ExpeditionTimeRemaining from "./ExpeditionTimeRemaining.svelte";
+  import LabelText from "./LabelText.svelte";
+  import { linkFollowerOf } from "./linkFollowers.ts";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
   // contentGroupConst.contentGroupHomefrontSites and contentGroupSignatures.
@@ -35,10 +37,34 @@
   const d = $derived(job.data);
   const nameID = $derived(("nameID" in job ? job.nameID : null) ?? d?.nameID);
   const transmission = $derived(job.kind === "escalation" ? job.transmissionID : null);
+  const briefingID = $props.id();
+  const briefingLimit = 100;
+  const briefingTitle = $derived(word("UI/Common/Expeditions") || "Expeditions");
+  const briefingKey = $derived(transmission === null ? null : `${job.instanceID}:${transmission}`);
+  let briefingBody: HTMLDivElement | undefined = $state();
+  let briefingExpanded = $state(false);
+  let briefingOverflows = $state(false);
+  $effect(() => {
+    if (briefingKey !== null) briefingExpanded = false;
+  });
+  $effect(() => {
+    const body = briefingBody;
+    if (!body) return;
+    const measure = () => { briefingOverflows = body.getBoundingClientRect().height > briefingLimit; };
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    measure();
+    return () => observer.disconnect();
+  });
+  function revealBriefingLink(event: FocusEvent) {
+    if (briefingExpanded || !briefingOverflows || !briefingBody || !(event.target instanceof HTMLElement)) return;
+    if (event.target.getBoundingClientRect().bottom > briefingBody.getBoundingClientRect().top + briefingLimit) briefingExpanded = true;
+  }
   const shareable = $derived(job.kind !== "signature" && job.kind !== "escalation");
   const A = "UI/Agency/";
   $effect(() => {
     flow.requestWords(["UI/Commands/Back", "UI/Opportunities/OpenAgency", "UI/Common/Description", "UI/Common/Expeditions", "UI/Dungeons/GameplayDescriptionHeader", A + "ContentDifficulty", A + "ContentDifficultyTooltip", A + "LevelX", A + "RoamingEnemies", A + "RoamingEnemiesTooltip", A + "OreTypesInBelt", A + "OreTypesInBeltTooltip",
+      ...(transmission === null ? [] : ["UI/Common/Expand", "UI/Common/Collapse"]),
       ...[nameID, transmission, d?.descriptionID, d?.gameplayDescriptionID, d?.archetypeTitleID, d?.archetypeDescriptionID].filter((x): x is number => typeof x === "number").map((x) => `#${x}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
@@ -82,7 +108,24 @@
   </DungeonContextMenu>
   <DungeonOpportunity {store} {flow} {job} />
   {#if job.kind === "escalation"}<ExpeditionTimeRemaining {store} {flow} expiryTime={job.expiryTime} />{/if}
-  {#if transmission !== null}<section data-expedition-transmission={transmission}><h3>{word("UI/Common/Expeditions") || "Expeditions"}</h3><p>{word(`#${transmission}`)}</p></section>{/if}
+  {#if transmission !== null}
+    <section data-expedition-transmission={transmission}>
+      <h3>{briefingTitle}</h3>
+      <div class="dp-briefing-viewport" id={briefingID} style:max-height={briefingExpanded ? undefined : briefingLimit + "px"}>
+        <div class="dp-briefing-body" bind:this={briefingBody} onfocusin={revealBriefingLink}>
+          <LabelText markup={$words.templates[`#${transmission}`] ?? ""}
+            followerOf={(url, text) => linkFollowerOf(url, flow, null, word, text)} />
+        </div>
+      </div>
+      {#if briefingOverflows}
+        <button class="dp-briefing-toggle" type="button" aria-controls={briefingID} aria-expanded={briefingExpanded}
+          aria-label={(briefingExpanded ? word("UI/Common/Collapse") || "Collapse" : word("UI/Common/Expand") || "Expand") + " " + briefingTitle}
+          onclick={() => { briefingExpanded = !briefingExpanded; }}>
+          <img width="16" height="16" alt="" src={clientTexture(`res:/UI/Texture/eveicon/system_icons/chevron_${briefingExpanded ? "up" : "down"}_double_16px.png`)} />
+        </button>
+      {/if}
+    </section>
+  {/if}
   {#if d?.descriptionID}<section><h3>{word("UI/Common/Description")}</h3><p>{word(`#${d.descriptionID}`)}</p></section>{/if}
   {#if d?.gameplayDescriptionID || d?.difficulty || enemy || resources.length}
     <section><h3>{word("UI/Dungeons/GameplayDescriptionHeader")}</h3>
@@ -110,6 +153,10 @@
   .dp-caption { opacity: 0.8; display: flex; align-items: center; gap: 4px; }
   .dp-head h2 { margin: 8px 0 0; font-size: 20px; }
   .dp h3 { margin: 12px 0 8px; font-size: 14px; }
+  .dp-briefing-viewport { overflow: hidden; }
+  .dp-briefing-toggle { display: flex; align-items: center; gap: 8px; width: 100%; height: 20px; margin-top: 4px; padding: 0; border: 0; background: none; color: inherit; opacity: .75; }
+  .dp-briefing-toggle:hover, .dp-briefing-toggle:focus-visible { opacity: 1; }
+  .dp-briefing-toggle::before, .dp-briefing-toggle::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .4; }
   .dp-params { display: flex; gap: 24px; margin-top: 12px; }
   .dp-params div { display: flex; flex-direction: column; }
   .dp-params small, .dp-res small { opacity: 0.65; }
