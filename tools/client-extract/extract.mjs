@@ -1418,6 +1418,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const fittedEyewear = monocle || eyeImplant;
   const footwear = slot === "feet";
   const trousers = slot === "bottomouter";
+  const underwear = slot === "bottomunderwear";
   const skirt = trousers && /^skirtmilf0[12]$/.test(style);
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
   const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
@@ -1473,7 +1474,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const sources = new Set(meshes.map(geometryPath)
     .filter(resource => resource?.startsWith(folder + "/") && resource.endsWith(".gr2")));
   const textureOnlyTop = slot === "topmiddle" && sources.size === 0;
-  const textureOnlyLegs = slot === "bottommiddle" && sources.size === 0;
+  const textureOnlyLegs = (slot === "bottommiddle" || underwear) && sources.size === 0;
   if (!textureOnlyTop && !textureOnlyLegs && sources.size !== 1) throw new Error(`${typePath}: expected one authored skinned model`);
   const [source] = sources;
   const texture = (suffixes) => {
@@ -1507,8 +1508,6 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ? `/client-assets/portrait-outfit/${gender}/${vanguardMaskPath}/default.json` : null;
   const skinMeshes = spacesuit ? [] : meshes.filter(mesh => geometryPath(mesh) === source &&
     mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
-  const bareLegs = longJacket && gender === "female" ? `${gender}/legs.glb` : null;
-  const legGeometry = `${paperDoll}/bottominner/legs_nude/legs_nude.gr2`;
   const surface = slot.startsWith("accessories/") ? meshes.flatMap(mesh => mesh.opaqueAreas ?? [])
     .map(area => area.effect?.parameters?.find(parameter => parameter.name === "MaterialDiffuseColor")?.value)
     .find(value => Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every(Number.isFinite))?.slice(0, 3) : null;
@@ -1547,12 +1546,12 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     }
   } else if (textureOnlyLegs) {
     model = `${gender}/legs.glb`;
-    await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", model), "legs");
-    skinBase = copyRes(rf, `${paperDoll}/basenude/caucasianbody_d_512.png`, outRoot);
+    await extractPortraitMesh(rf, `${paperDoll}/bottominner/legs_nude/legs_nude.gr2`, path.join(outRoot, "portrait-outfit", model), "legs");
+    const bodyDiffuse = gender === "male" ? "head/head_generic/genericmalebody_d_512.png" : "basenude/caucasianbody_d_512.png";
+    skinBase = copyRes(rf, `${paperDoll}/${bodyDiffuse}`, outRoot);
   } else {
     await extractPortraitMesh(rf, source, path.join(outRoot, "portrait-outfit", model), style);
   }
-  if (bareLegs) await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", bareLegs), "legs");
   if ((militaryCoat || militiaJacket || classicCoat) && dependencies.includes("dependants/collar/small")) {
     const stem = `${paperDoll}/dependants/collar/small/small`;
     const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
@@ -1711,7 +1710,6 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
     ...(pattern ? { pattern } : {}),
     ...(attachedMask ? { attachedMask } : {}),
-    ...(bareLegs ? { bareLegs: `/client-assets/portrait-outfit/${bareLegs}` } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(robeSpecular && authoredPalette?.specularColors?.length === 3 ? { garmentSpecular: {
@@ -1753,7 +1751,7 @@ function parseArgs(argv) {
     if (a === "--client") out.client = argv[++i];
     else if (a === "--portrait-outfit") {
       out.portraitOutfit = argv[++i];
-      if (!/^(?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitOutfit ?? "")) {
+      if (!/^(?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|bottomunderwear|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitOutfit ?? "")) {
         throw new Error("--portrait-outfit needs gender/[slot/]style/variant");
       }
     }

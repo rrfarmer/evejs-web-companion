@@ -552,7 +552,6 @@
       diffuseOverlay?: CroppedMapAsset;
       pattern?: GarmentPattern;
       attachedMask?: string;
-      bareLegs?: string;
       colors: [number, number, number, number][]; occludes: string[]; skinMeshes: string[];
       skinBase?: string; bodyParts?: string[]; bodyPartWeights?: Record<string, number>; hoods?: string[];
       trouserFit?: readonly PortraitMorph[]; outfitFit?: readonly PortraitMorph[];
@@ -968,8 +967,7 @@
       for (const slot of ["bottomouter", "feet"] as const) {
         if (occludes.has(slot)) continue;
         const url = extra?.[slot] ?? (slot === "bottomouter" && !occludes.has("bottommiddle") ? extra?.bottommiddle : undefined);
-        if (!url && (slot === "feet" || outer.bareLegs)) continue;
-        if (!url) throw new Error("This outfit requires additional apparel layers");
+        if (!url) continue;
         const layer = await manifest(url);
         if (slot === "bottomouter") legwear = layer;
         if (slot === "feet") footwear = layer;
@@ -1037,11 +1035,16 @@
         await loadGarment(layer, body, cutout, isLegwear ? tights : undefined, isUnderlayer && layer.skinBase ? outer.innerSleeve : undefined,
           layer.skinBase && layer.model.endsWith("/torso.glb") ? tuck : undefined);
       }
+      if (!legwear && !occludes.has("bottomouter") && !occludes.has("bottominner") && !occludes.has("bottominner/legs_nude")) {
+        // CharacterSceneContext supplies no race, so EnsureUnderwear selects the first available type.
+        const defaultLegwear = gender === "female" ? "bikinibottomaf01/bikinibottomaf01_amarr" : "boxersam01/amarr";
+        const underwear = await manifest(`/client-assets/portrait-outfit/${gender}/bottomunderwear/${defaultLegwear}.json`);
+        await loadGarment(underwear, body, bootMask);
+      }
       if (retired) return;
       const bareParts = [
         ...bareUpperBody,
         ...(!occludes.has("hands") && !occludes.has("hand") ? [`/client-assets/portrait-outfit/${gender}/hands.glb`] : []),
-        ...(!legwear && !occludes.has("bottomouter") && outer.bareLegs ? [outer.bareLegs] : []),
         ...(!footwear && !occludes.has("feet") ? [`/client-assets/portrait-outfit/${gender}/feet.glb`] : []),
       ];
       const bareUpperCutout = bareUpperBody.length && outer.bodyCutout
