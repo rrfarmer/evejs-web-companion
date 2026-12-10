@@ -44,6 +44,7 @@
   let menuRequest = 0;
   onDestroy(() => { menuRequest++; itemMenu.close(); });
   let selected = $state.raw<ReadonlySet<CombatReportItemLine>>(new Set());
+  let includeHeaders = $state(false);
   let selectionAnchor: CombatReportItemLine | null = null;
   const itemLines = $derived(breakdown.sections.flatMap(section => section.lines));
   const itemBackground = clientTexture("res:/UI/Texture/classes/InvItem/bgNormal.png");
@@ -189,21 +190,50 @@
     else next.add(line);
     if (!event.shiftKey) selectionAnchor = line;
     selected = next;
+    if (!event.ctrlKey && !event.metaKey) includeHeaders = false;
   }
 
-  function copyItems(event: ClipboardEvent, line: CombatReportItemLine): void {
+  function sectionLabel(section: (typeof breakdown.sections)[number]): string {
+    return section.name === "Other" ? section.fallback : word(section.name, section.fallback);
+  }
+
+  function itemClipboardText(): string {
+    const copyAll = selected.size === 0 && !includeHeaders;
+    return breakdown.sections.flatMap(section => [
+      ...(copyAll || includeHeaders ? [sectionLabel(section)] : []),
+      ...section.lines.filter(item => copyAll || selected.has(item)).map(item => [
+        typeName(item.item.typeID), String(item.quantity), blueprintKind(item),
+        item.result === "destroyed" ? word("Destroyed", "Destroyed") : word("Dropped", "Dropped"),
+      ].join("\t")),
+    ]).join("\n");
+  }
+
+  function copyItems(event: ClipboardEvent): void {
     if (!event.clipboardData) return;
-    const copied = selected.has(line) ? itemLines.filter(item => selected.has(item)) : [line];
-    const text = copied.map(item => [
-      typeName(item.item.typeID), String(item.quantity), blueprintKind(item),
-      item.result === "destroyed" ? word("Destroyed", "Destroyed") : word("Dropped", "Dropped"),
-    ].join("\t")).join("\n");
+    const text = itemClipboardText();
+    if (!text) return;
     event.clipboardData.setData("text/plain", text);
     event.preventDefault();
   }
 
+  function clipboardShortcut(event: KeyboardEvent): void {
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== "a" && key !== "c") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === "a") {
+      selected = new Set(itemLines);
+      includeHeaders = true;
+    } else {
+      const text = itemClipboardText();
+      if (text) void navigator.clipboard.writeText(text).catch(cause => { actionError = panelErrorWords(cause); });
+    }
+  }
+
   function blueprintKind(line: CombatReportItemLine): string {
-    if (name("typeCategory", line.item.typeID).toLowerCase() !== "blueprint") return "";
+    const category = equipmentFacts.get(line.item.typeID)?.categoryID;
+    if (category !== 9 && (category != null || name("typeCategory", line.item.typeID).toLowerCase() !== "blueprint")) return "";
     return line.item.singleton === 2 ? say("UI/Generic/Copy", "Copy") : say("UI/Generic/Original", "Original");
   }
 </script>
@@ -384,7 +414,7 @@
           <div class="item-group" data-rack={section.name}>
             <h4>
               <img src={clientTexture("res:/UI/Texture/Icons/" + section.icon + ".png")} width="24" height="24" alt="" />
-              <span>{section.name === "Other" ? section.fallback : word(section.name, section.fallback)}</span>
+              <span>{sectionLabel(section)}</span>
             </h4>
             {#each section.lines as line}
               {@const type = typeName(line.item.typeID)}
@@ -399,8 +429,9 @@
                 onkeydown={event => {
                   if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") void openItemMenu(event, line.item.typeID);
                   else if (event.key === "Enter") { event.preventDefault(); info(line.item.typeID, event); }
+                  else clipboardShortcut(event);
                 }}
-                oncopy={event => copyItems(event, line)}
+                oncopy={copyItems}
                 ondragstart={event => startLinkDrag(event, "showinfo:" + line.item.typeID, type)}>
                 <span class="kill-item-picture" style:background-image={`url("${itemBackground}")`}>
                   <TypeIcon typeID={line.item.typeID} name={type} />
