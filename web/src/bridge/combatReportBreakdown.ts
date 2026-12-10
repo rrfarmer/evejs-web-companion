@@ -22,6 +22,13 @@ export function isCombatReportSpacePreview(categoryID: number | null, groupID: n
   return (categoryID !== null && spacePreviewCategories.has(categoryID)) || (groupID !== null && spacePreviewGroups.has(groupID));
 }
 
+export async function hasPreviewGraphic(typeID: number, signal: AbortSignal): Promise<boolean> {
+  const response = await fetch("/client-assets/type-graphic/" + typeID, { signal });
+  if (!response.ok) return false;
+  const meta = await response.json() as { graphicID: number | null };
+  return typeof meta.graphicID === "number" && meta.graphicID > 0;
+}
+
 export const KILL_REPORT_BREAKDOWN_WORDS = [
   ...groups.map(group => KILL_REPORT_PATH + group.name),
   ...["InvolvedParties", "TotalDamage", "FinalBlow", "TopDamage", "DamageDone", "FittingAndContent",

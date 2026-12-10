@@ -4,7 +4,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { CombatLogReport } from "../bridge/combatLog.ts";
-  import { combatReportBreakdown, isCombatReportSpacePreview, KILL_REPORT_PATH, type CombatReportAttacker, type CombatReportItemLine } from "../bridge/combatReportBreakdown.ts";
+  import { combatReportBreakdown, hasPreviewGraphic, isCombatReportSpacePreview, KILL_REPORT_PATH, type CombatReportAttacker, type CombatReportItemLine } from "../bridge/combatReportBreakdown.ts";
   import { combatReportDate } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
@@ -90,11 +90,8 @@
       if (type.categoryID === 6) {
         hull = type.groupID === 29 ? "capsule" : "ship";
       } else if (isCombatReportSpacePreview(type.categoryID, type.groupID)) {
-        const response = await fetch("/client-assets/type-graphic/" + typeID, { signal: request.signal });
-        if (response.ok) {
-          const meta = await response.json() as { graphicID: number | null };
-          if (!request.signal.aborted) canPreviewSpaceType = typeof meta.graphicID === "number" && meta.graphicID > 0;
-        }
+        const available = await hasPreviewGraphic(typeID, request.signal);
+        if (!request.signal.aborted) canPreviewSpaceType = available;
       }
     }).catch(() => {});
     return () => request.abort();

@@ -3,22 +3,27 @@
   import { getRaceNameIDs } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { hasPreviewGraphic, isCombatReportSpacePreview } from "../bridge/combatReportBreakdown.ts";
+  import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+  import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
   import { fmtDist } from "../space/overview.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
   import DesktopWindow from "./DesktopWindow.svelte";
+  import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
 
   let { store, flow, typeID, rect, z, title, minimized, minWidth, minHeight, focused,
-    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit }: {
+    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType }: {
     store: ClientStore; flow: AppFlow; typeID: number; rect: WindowRect; z: number;
     title: string; minimized: boolean; minWidth: number; minHeight: number; focused: boolean;
     onFocus: () => void; onClose: () => void; onToggleMinimize?: () => void; onGeometryCommit: () => void;
     onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
+    onPreviewType: (typeID: number) => void;
   } = $props();
   const names = $derived(store.names);
   const words = $derived(store.words);
@@ -28,6 +33,8 @@
   let race = $state<{ typeID: number; nameID: number | null } | null>(null);
   const menu = new ContextMenu();
   let menuRequest = 0;
+  let pendingDrop: AbortController | null = null;
+  const dragTypes = [DRAG_MIME, ASSET_ITEM_DRAG_MIME, MARKET_ITEM_DRAG_MIME, LINK_DRAG_TYPE];
   function closeMenu(): void {
     menuRequest++;
     menu.close();
@@ -61,10 +68,15 @@
     })();
     return () => {
       request.abort();
+      pendingDrop?.abort();
       closeMenu();
     };
   });
-  $effect(() => { if (minimized) closeMenu(); });
+  $effect(() => {
+    if (!minimized) return;
+    pendingDrop?.abort();
+    closeMenu();
+  });
 
   async function openTitleMenu(anchor: HTMLButtonElement, x: number, y: number): Promise<void> {
     closeMenu();
@@ -79,6 +91,51 @@
   function openMenuBelow(anchor: HTMLButtonElement): void {
     const bounds = anchor.getBoundingClientRect();
     void openTitleMenu(anchor, bounds.left, bounds.bottom);
+  }
+
+  function acceptDrag(event: DragEvent): DataTransfer | null {
+    const data = event.dataTransfer;
+    if (!data?.types.some(type => dragTypes.includes(type))) return null;
+    event.preventDefault();
+    event.stopPropagation();
+    data.dropEffect = "copy";
+    return data;
+  }
+
+  function droppedType(data: DataTransfer): number | null {
+    const inventory = decodeDrag(data.getData(DRAG_MIME));
+    if (inventory) return inventory.typeID;
+    const [asset] = decodeAssetItemDrag(data.getData(ASSET_ITEM_DRAG_MIME));
+    if (asset) return asset.typeID;
+    const market = decodeMarketItemDrag(data.getData(MARKET_ITEM_DRAG_MIME)).keys().next().value;
+    if (market !== undefined) return market;
+    try {
+      const link = JSON.parse(data.getData(LINK_DRAG_TYPE)) as { readonly url?: unknown } | null;
+      if (typeof link?.url === "string" && /^showinfo:[1-9]\d*$/i.test(link.url)) {
+        return parseShowInfoUrl(link.url)?.typeID ?? null;
+      }
+    } catch { /* A foreign or malformed payload is not an item node. */ }
+    return null;
+  }
+
+  async function previewDrop(event: DragEvent): Promise<void> {
+    const data = acceptDrag(event);
+    const next = data ? droppedType(data) : null;
+    if (next === null || !Number.isSafeInteger(next) || next <= 0) return;
+    pendingDrop?.abort();
+    const request = pendingDrop = new AbortController();
+    const current = typeID;
+    closeMenu();
+    try {
+      const facts = (await flow.typeFacts([next]).catch(() => null))?.get(next);
+      const supported = facts && (facts.categoryID === 6 || isCombatReportSpacePreview(facts.categoryID, facts.groupID));
+      const available = supported && await hasPreviewGraphic(next, request.signal).catch(() => false);
+      if (request.signal.aborted || minimized || typeID !== current) return;
+      if (available) onPreviewType(next);
+      else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
+    } finally {
+      if (pendingDrop === request) pendingDrop = null;
+    }
   }
 </script>
 
@@ -99,7 +156,7 @@
         }}>{name}</button></h2>
     {/if}
     {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
-    <div class="type-preview-stage">
+    <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
       <ShipInfoPreview {typeID} factionID={null} active={!minimized} expanded spaceEntity
         onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
     </div>

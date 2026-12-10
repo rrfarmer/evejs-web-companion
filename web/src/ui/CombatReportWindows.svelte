@@ -318,6 +318,7 @@
     {/if}
     {#if typePreview}
       <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
+        onPreviewType={showTypePreview}
         minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
         onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}
         onGeometryCommit={() => registerPlace(typePreviewID, typePreview?.rect)}
