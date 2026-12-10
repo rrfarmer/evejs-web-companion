@@ -16,6 +16,11 @@ export function canonicalPaperDollOutfitPath(path) {
   return path?.toLowerCase().replace(/\/types\/([^/]+)\.type$/, (_, name) => `/types/${outfitAliases.get(name) ?? name}.type`);
 }
 
+export function isPaperDollPreviewHeadwear(gender, style) {
+  if (gender === "female") return /^headwear_(?:cap|beret)_f01$/.test(style);
+  return gender === "male" && /^headwear_(?:(?:cap|beret)_m01|amarr|caldari)$/.test(style);
+}
+
 export const paperDollYaml = { customTags: [
   { tag: "tag:yaml.org,2002:python/tuple", collection: "seq" },
   { tag: "tag:yaml.org,2002:python/object:paperDoll.AvatarPartMetaData", collection: "map" },

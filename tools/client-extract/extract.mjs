@@ -40,7 +40,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { paperDollOutfitTypeName, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
+import { isPaperDollPreviewHeadwear, paperDollOutfitTypeName, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
   paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
 import portraitHair from "../../src/clientData/portraitHair.js";
 import portraitHeadScars from "../../src/clientData/portraitHeadScars.js";
@@ -1433,7 +1433,7 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
 }
 
 async function extractPortraitPreviewHeadwear(rf, gender, style, variant, outRoot) {
-  if (!new RegExp(`^headwear_(?:cap|beret)_${gender[0]}01$`).test(style)) throw new Error("Unknown Preview headwear");
+  if (!isPaperDollPreviewHeadwear(gender, style)) throw new Error("Unknown Preview headwear");
   const stem = `${gender}/hair/${style}`;
   const folder = `res:/graphics/character/${gender}/paperdoll/hair/${style}`;
   const type = `${folder}/types/${paperDollOutfitTypeName(variant)}.type`;
@@ -1455,9 +1455,10 @@ async function extractPortraitPreviewHeadwear(rf, gender, style, variant, outRoo
   const colors = palettePath ? readPaperDollYaml(rf, palettePath).colors.map(color => color.slice(0, 3))
     : Array.from({ length: 3 }, () => [0.5, 0.5, 0.5]);
   const scalpDiffuse = find("colorize_head_l"), scalpZones = find("colorize_head_z");
-  const headwearScalp = scalpDiffuse && scalpZones ? {
+  const headwearScalp = scalpDiffuse ? {
     diffuse: copyRes(rf, scalpDiffuse, outRoot), diffuseRect: portraitPngRect(rf.read(scalpDiffuse)),
-    zones: copyRes(rf, scalpZones, outRoot), zonesRect: portraitPngRect(rf.read(scalpZones)), colors, finish: finish("head"),
+    ...(scalpZones ? { zones: copyRes(rf, scalpZones, outRoot), zonesRect: portraitPngRect(rf.read(scalpZones)) } : {}),
+    colors, finish: finish("head"),
   } : null;
   const source = `${folder}/${style}.gr2`;
   const model = `portrait-outfit/${stem}/model.glb`;

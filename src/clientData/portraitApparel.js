@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
-const { canonicalPaperDollOutfitPath, paperDollMetadataPath, paperDollHasBootTuck,
+const { canonicalPaperDollOutfitPath, isPaperDollPreviewHeadwear, paperDollMetadataPath, paperDollHasBootTuck,
   paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
 const { readModifiers, modifierValues } = require("./portraitHair");
 const { headTattooType } = require("./portraitMakeupControls");
@@ -130,8 +130,9 @@ function isPortraitApparelType(path) {
 }
 
 function isPortraitPreviewHeadwearType(path) {
-  return /^res:\/graphics\/character\/(?:female\/paperdoll\/hair\/headwear_(?:cap|beret)_f01|male\/paperdoll\/hair\/headwear_(?:cap|beret)_m01)\/types\/[a-z0-9_]+\.type$/
-    .test(portraitApparelPath(path));
+  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/(headwear_[a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/
+    .exec(portraitApparelPath(path));
+  return Boolean(match && isPaperDollPreviewHeadwear(match[1], match[2]));
 }
 
 function portraitApparelPreview(resources, typeID, fileFor) {

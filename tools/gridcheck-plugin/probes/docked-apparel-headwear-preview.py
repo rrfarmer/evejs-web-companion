@@ -1,11 +1,12 @@
-"""Measure the native mannequin materials of the installed caps and berets."""
+"""Measure the native mannequin materials of installed headwear."""
 import blue
 import evetypes
 from eve.client.script.ui.shared.preview import ApparelSceneContext, GetPaperDollResource, PreviewWnd
 
 rows = []
 try:
-    for type_id in (50132, 50133, 54304, 54310):
+    for type_id in (50132, 50133, 54304, 54310,
+                    34056, 34059, 34060, 34061, 34057, 34058, 34062, 34063):
         title = evetypes.GetName(type_id)
         wnd = sm.GetService('preview').PreviewType(type_id, animate=False)
         for attempt in xrange(200):
