@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { getContext, onMount, untrack } from "svelte";
   import { bridgeAsk, type TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
@@ -17,6 +17,7 @@
   import { showMarketDetails } from "./marketDetails.ts";
   import { showInfo } from "./showInfo.ts";
   import TypeIcon from "./TypeIcon.svelte";
+  import { dragCharacter } from "./characterDrag.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
   import { typeItemMenuEntries, TYPE_ITEM_MENU_WORDS } from "./typeItemMenu.ts";
 
@@ -26,6 +27,11 @@
   const live = $derived(store.live);
   const station = $derived(store.station);
   const imageServer = $derived(flow.imageServer);
+  const openOwnerMenu = getContext<((event: MouseEvent | KeyboardEvent, id: number) => void) | undefined>("characterOwnerMenu");
+
+  function ownerMenuKey(event: KeyboardEvent, id: number) {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOwnerMenu?.(event, id);
+  }
   const prefix = "UI/PVPFilament/EventWindow/";
   const eventDateLabel = "/Carbon/UI/Common/DateTime/DateLongNone";
   const icon = clientTexture("res:/UI/Texture/WindowIcons/provingGrounds.png");
@@ -256,8 +262,10 @@
           {@const pilot = $station.online}
           <div class="personal-results">
             <button type="button" class="personal-portrait" aria-label={pilot.characterName}
-              onclick={() => showInfo({ kind: "character", characterID: pilot.characterID })}>
-              {@render portrait(pilot.characterID, 72)}
+              onclick={() => showInfo({ kind: "character", characterID: pilot.characterID })}
+              oncontextmenu={event => openOwnerMenu?.(event, pilot.characterID)}
+              onkeydown={event => ownerMenuKey(event, pilot.characterID)}>
+              {@render portrait(pilot.characterID, 72, pilot.characterName)}
             </button>
             <div class="personal-details">
               <div class="personal-name">{pilot.characterName}</div>
@@ -277,8 +285,10 @@
               <li>
                 <button type="button" class="standing" class:podium={row.rank <= 3}
                   style:background-image={'url("' + leaderboardArt + '")'}
-                  onclick={() => showInfo({ kind: "character", characterID: row.characterID })}>
-                  {@render portrait(row.characterID, 32)}
+                  onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
+                  oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
+                  onkeydown={event => ownerMenuKey(event, row.characterID)}>
+                  {@render portrait(row.characterID, 32, pilotName(row.characterID))}
                   <span class="standing-name">{pilotName(row.characterID)}</span>
                   <span class="standing-rank">{row.rank}</span>
                   <span class="standing-wins">{winsLabel(row.wins)}</span>
@@ -300,8 +310,9 @@
   {/if}
 </section>
 
-{#snippet portrait(characterID: number, size: number)}
-  <img class="pilot-portrait" width={size} height={size} alt=""
+{#snippet portrait(characterID: number, size: number, name: string)}
+  <img class="pilot-portrait" width={size} height={size} alt="" title={name} draggable="true"
+    ondragstart={event => dragCharacter(event, characterID, name)}
     src={portraitUrl($imageServer, characterID, size) ?? clientTexture(portraitDefaultPath(size))}
     onerror={event => portraitFallback(event.currentTarget, size)} />
 {/snippet}

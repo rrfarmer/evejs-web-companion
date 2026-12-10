@@ -5149,18 +5149,22 @@
   setContext("fleetHistoryMemberMenu", (flow: AppFlow, characterID: number): ContextEntry | null =>
     session?.flow === flow ? pilotMenu(session, characterID, undefined, undefined, true) : null);
   setContext("openFleetHistoryIndustry", () => open("industry"));
+  let characterOwnerMenuRequest = 0;
   setContext("characterOwnerMenu", async (event: MouseEvent | KeyboardEvent, characterID: number) => {
     event.preventDefault();
     event.stopPropagation();
     const s = session, current = s?.store.station.get().online;
     if (!s || !current) return;
-    const anchor = (event.currentTarget as Element | null)?.getBoundingClientRect();
+    const request = ++characterOwnerMenuRequest;
+    const trigger = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+    const anchor = trigger?.getBoundingClientRect();
     const x = event instanceof MouseEvent && event.clientX ? event.clientX : anchor?.left ?? 0;
     const y = event instanceof MouseEvent && event.clientY ? event.clientY : anchor?.bottom ?? 0;
     const guest = s.store.station.get().guests.find(row => row.characterID === characterID);
     const entries = await lobbyGuestMenu(s, [guest ?? { characterID, corporationID: null, allianceID: null }]).catch(() => []);
-    if (entries.length && session === s && s.store.station.get().online?.characterID === current.characterID) {
-      moduleContextMenu.open(x, y, entries);
+    if (entries.length && request === characterOwnerMenuRequest && (!trigger || trigger.isConnected) &&
+        session === s && s.store.station.get().online?.characterID === current.characterID) {
+      moduleContextMenu.open(x, y, entries, trigger ?? undefined);
     }
   });
   $effect(() => {

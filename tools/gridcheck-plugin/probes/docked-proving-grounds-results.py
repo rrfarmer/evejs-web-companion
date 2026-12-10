@@ -17,6 +17,17 @@ def dimensions(node):
     return [node.width, node.height]
 
 
+def menu_labels(widget):
+    labels = []
+    for entry in widget.GetMenu():
+        if not entry:
+            continue
+        label = entry[0] if isinstance(entry, (tuple, list)) else entry
+        path = label.GetLabelPath() if hasattr(label, 'GetLabelPath') else getattr(label, 'labelPath', label)
+        labels.append(unicode(path))
+    return labels
+
+
 def observe():
     if not session.charid or not session.stationid:
         raise RuntimeError('Expected a docked pilot')
@@ -61,10 +72,12 @@ def observe():
             del info.ShowInfo
         entries = [dict(rank=int(row._rank.text), name=unicode(row._character_name.text),
                         wins=unicode(row._score.text), height=row.height, gap=row.padBottom,
-                        portrait=dimensions(row._portrait), pilot=row._portrait.character_id)
+                        portrait=dimensions(row._portrait), pilot=row._portrait.character_id, menu=menu_labels(row),
+                        dragPilot=row._portrait.GetDragData()[0].charID)
                    for row in found]
         return dict(pilot=session.charid, station=session.stationid, schedule=event['scheduleID'],
                     activeCount=active_count, entries=entries, personal=dimensions(personal),
+                    personalMenu=menu_labels(personal), personalDragPilot=personal.GetDragData()[0].charID,
                     cards=[dimensions(card) for card in cards],
                     headers=[card.children[1].height for card in cards], empty=empty,
                     values=[unicode(card._value_label.text) for card in cards], showInfo=calls)
