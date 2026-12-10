@@ -754,6 +754,14 @@ export interface WarDungeonJob extends DungeonTravelDetails {
 export interface HomefrontDungeonJob extends DungeonTravelDetails {
   readonly kind: "homefront";
 }
+export type ExpeditionNotice = (EscalationDungeonJob & { readonly characterID: number }) | {
+  readonly kind: "fleet";
+  readonly characterID: number;
+  readonly senderID: number;
+  readonly senderKnown: boolean;
+  readonly transmissionID: number;
+};
+
 export interface EscalationDungeonJob extends DungeonTravelDetails {
   readonly kind: "escalation";
   readonly transmissionID: number | null;
@@ -4618,8 +4626,8 @@ export interface AppFlow {
    */
   agencyEscalations(): Promise<readonly AgencySiteSystem[] | null>;
   readonly expeditionsChanged: ReadableSignal<number>;
-  readonly expeditionTransmission: ReadableSignal<(EscalationDungeonJob & { readonly characterID: number }) | null>;
-  closeExpeditionTransmission(): void;
+  readonly expeditionTransmission: ReadableSignal<ExpeditionNotice | null>;
+  closeExpeditionTransmission(suppress?: boolean): void;
   escalationDungeonJobs(trackedOnly?: boolean): Promise<readonly EscalationDungeonJob[]>;
   warpToExpedition(instanceID: number, systemID: number): Promise<void>;
   warpToMercenaryOperation(activityID: string, systemID: number): Promise<void>;
@@ -8448,6 +8456,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnFleetEscalatingPathMessage") {
+      const characterID = store.station.get().online?.characterID ?? null;
+      const senderID = Number(unwrapLong(args[0]) ?? 0n);
+      const transmissionID = Number(unwrapLong(args[1]) ?? 0n);
+      if (characterID !== null && senderID !== characterID && Number.isSafeInteger(senderID) && senderID > 0 &&
+          Number.isSafeInteger(transmissionID) && transmissionID > 0 && !dialogAnswerKept("ShowTransmission")) {
+        const senderKnown = Boolean(resolvedName(store.names.get().resolved, "owner", senderID, ""));
+        expeditionTransmission.set({ kind: "fleet", characterID, senderID, senderKnown, transmissionID });
+      }
+      return;
+    }
     if (method === "OnEscalatingPathChange" || method === "OnEscalatingPathMessage") {
       queueExpeditionRefresh(method === "OnEscalatingPathMessage" ? Number(unwrapLong(args[0]) ?? 0n) : null);
       return;
@@ -25645,7 +25664,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return { incursion, systems, lpPool };
   }
   const expeditionsChanged = createSignal(0);
-  const expeditionTransmission = createSignal<(EscalationDungeonJob & { readonly characterID: number }) | null>(null);
+  const expeditionTransmission = createSignal<ExpeditionNotice | null>(null);
   let expeditionRead: { characterID: number; promise: Promise<JsonValue | null>; expires: number } | null = null;
   let expeditionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let expeditionNoticePilot: number | null = null;
@@ -44324,7 +44343,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencyEscalations,
     expeditionsChanged: readonlySignal(expeditionsChanged),
     expeditionTransmission: readonlySignal(expeditionTransmission),
-    closeExpeditionTransmission: () => expeditionTransmission.set(null),
+    closeExpeditionTransmission: (suppress) => {
+      if (suppress && expeditionTransmission.get()?.kind === "fleet") keepDialogAnswer("ShowTransmission", "ok");
+      expeditionTransmission.set(null);
+    },
     escalationDungeonJobs,
     warpToExpedition: (instanceID, systemID) => warpToExpeditionCall(bridgeDo, readFlightNow, instanceID, systemID),
     warpToMercenaryOperation: (activityID, systemID) => warpToMercenaryOperationCall(bridgeDo, readFlightNow, activityID, systemID),

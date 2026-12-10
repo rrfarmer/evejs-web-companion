@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { playUiEvent } from "../play/uiAudio.ts";
   import LabelText from "./LabelText.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { speaker, line, closeLabel, portrait, close, caption, action, error }: {
+  let { speaker, line, closeLabel, portrait, close, caption, action, error, footerControls }: {
     speaker: string; line: string; closeLabel: string; portrait: string | null; close: () => void;
     caption?: string; action?: { label: string; run: () => void; disabled?: boolean }; error?: string | null;
+    footerControls?: Snippet;
   } = $props();
 
   onMount(() => { void playUiEvent("npe_aura_incoming_transmission_play"); });
@@ -19,6 +20,7 @@
     <div class="line"><LabelText markup={line} /></div>
     {#if error}<p role="status">{error}</p>{/if}
     <footer>
+      {#if footerControls}{@render footerControls()}{/if}
       {#if action}<button type="button" disabled={action.disabled} onclick={action.run}>{action.label}</button>{/if}
       <button type="button" onclick={close}>{closeLabel}</button>
     </footer>
