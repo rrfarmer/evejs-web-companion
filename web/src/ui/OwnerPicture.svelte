@@ -9,24 +9,26 @@
     name: string;
     /** The pictures to try, in turn. */
     urls: readonly string[];
-    /** The square's side, in pixels. */
+    /** The width in pixels, also used for the height unless specified. */
     size?: number;
+    height?: number;
   }
 
-  let { name, urls, size = 32 }: Props = $props();
+  let { name, urls, size = 32, height }: Props = $props();
+  const pictureHeight = $derived(height ?? size);
 
   /** The pictures already watched fail, by address, so a square reused for another owner tries that one's afresh. */
   let failed = $state<readonly string[]>([]);
   const src = $derived(urls.find((url) => !failed.includes(url)) ?? null);
 </script>
 
-<span class="owner-picture" style:width="{size}px" style:height="{size}px">
+<span class="owner-picture" style:width="{size}px" style:height="{pictureHeight}px">
   {#if src !== null}
     <img
       {src}
       alt=""
       width={size}
-      height={size}
+      height={pictureHeight}
       decoding="async"
       onerror={() => {
         if (src !== null) failed = [...failed, src];

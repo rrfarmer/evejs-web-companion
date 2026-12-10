@@ -183,9 +183,11 @@
     if (!host) return;
     const size = host.element;
     const width = size.clientWidth || innerWidth, height = size.clientHeight || innerHeight;
-    const w = Math.min(width, 520), h = Math.min(height, 596);
+    const w = Math.min(width, 520), h = Math.min(height, 566);
+    const saved = registeredPlace(portraitID);
+    const rect = { w, h, x: saved?.x ?? Math.round((width - w) / 2), y: saved?.y ?? Math.round((height - h) / 2) };
     characterPreview = null;
-    portrait = { characterID, rect: registeredPlace(portraitID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) },
+    portrait = { characterID, rect,
       z: host.topZ() + 1, opening: ++portraitOpening, minimized: false };
   }
 

@@ -27,7 +27,9 @@
   const name = $derived(resolvedName($names.resolved, "owner", characterID, ""));
   const picture = $derived(portraitUrl($imageServer, characterID, 512));
   const pictures = $derived([...(picture ? [picture] : []), clientTexture(portraitDefaultPath(512))]);
-  const side = $derived(Math.max(1, Math.min(512, rect.w - 8, rect.h - 84)));
+  let imageWidth = $state(0), imageHeight = $state(0);
+  const pictureWidth = $derived(Math.max(1, Math.min(512, imageWidth)));
+  const pictureHeight = $derived(Math.max(1, Math.min(512, imageHeight)));
   const menu = new ContextMenu();
   let capturing = $state(false);
   let captureStatus = $state("");
@@ -101,8 +103,9 @@
       onpointerdown={event => event.stopPropagation()} onclick={options}>⋯</button>
   {/snippet}
   <div class="character-portrait" data-character-portrait={characterID}>
-    <div role="img" aria-label={title} oncontextmenu={options}>
-      <OwnerPicture {name} urls={pictures} size={side} />
+    <div class="portrait-image" role="img" aria-label={title} oncontextmenu={options}
+      bind:clientWidth={imageWidth} bind:clientHeight={imageHeight}>
+      <OwnerPicture {name} urls={pictures} size={pictureWidth} height={pictureHeight} />
     </div>
     <button type="button" class="minor portrait-full-body" disabled={previewing} onclick={viewFullBody}>
       {plainText($words.templates[fullBodyLabel] || "View Full Body")}
@@ -113,8 +116,10 @@
 </DesktopWindow>
 
 <style>
-  :global([data-win="PortraitWindow"] > .win-body) { padding: 4px; }
-  .character-portrait { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-  .character-portrait > div { line-height: 0; }
+  :global(.win[data-win="PortraitWindow"]) { min-width: 0; }
+  :global([data-win="PortraitWindow"] > .win-body) { padding: 20px min(20px, 5%) 16px; }
+  .character-portrait { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; }
+  .portrait-image { display: grid; place-items: center; width: 100%; min-height: 0; flex: 1 1 0; }
+  .portrait-full-body { flex: none; min-width: min(120px, 100%); min-height: 32px; max-width: 100%; }
   .character-portrait > span { color: var(--color-muted); }
 </style>
