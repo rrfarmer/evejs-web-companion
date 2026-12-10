@@ -1430,6 +1430,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const shortJacket = slot === "outer" && style === "jacketslf_01";
   const uniformShirt = slot === "topouter" && style === "shirtmilm01";
   const classicCoat = slot === "outer" && style === "jacketclm01";
+  const scarf = slot === "outer" && /^scarf[fm]01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1573,7 +1574,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const bakedDiffuse = vanguardSuit || caldariJacket || formalMilitaryJacket || militiaJacket
+  const bakedDiffuse = vanguardSuit || caldariJacket || formalMilitaryJacket || militiaJacket || scarf
     ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : printedShirt || ((factionJacket || militaryJacket || shortJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
@@ -1669,7 +1670,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46 : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
+    outfitBuild: scarf ? 49 : classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46
+      : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
