@@ -112,6 +112,7 @@
     : meshHairDisplay === "loading" || scalpDisplay === "loading" ? "loading" : "ready");
   let outfitDisplay = $state<"loading" | "ready" | "unavailable">("loading");
   let headBounds = $state.raw<THREE.Box3 | null>(null);
+  let accessoryBounds = $state.raw<THREE.Box3 | null>(null);
   let outfitBounds = $state.raw<THREE.Box3 | null>(null);
   let apparelBounds = $state.raw<THREE.Box3 | null>(null);
   let hairBounds = $state.raw<THREE.Box3 | null>(null);
@@ -130,7 +131,8 @@
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
     if (apparelFocus && !apparelFocus.includes("/makeup/bodyaugmentations/")) {
-      return /\/(?:accessories|tattoo\/head|makeup\/augmentations)\//.test(apparelFocus)
+      if (apparelFocus.includes("/accessories/")) return accessoryBounds ?? headBounds;
+      return /\/(?:tattoo\/head|makeup\/augmentations)\//.test(apparelFocus)
         ? headBounds : apparelBounds ?? outfitBounds;
     }
     const bounds = headBounds.clone().union(outfitBounds);
@@ -1311,6 +1313,7 @@
     const skinAsset = complexionAsset;
     const sculpts = morphs;
     const attachedMask = outfitMask;
+    const focus = apparelFocus;
     const jewelry = attachedMask ? piercings?.filter(url => !/\/accessories\/(?:chin|lips|nose)\//.test(url)) : piercings;
     const glasses = apparel?.["accessories/glasses"];
     const mask = attachedMask ?? apparel?.["accessories/masks"];
@@ -1320,12 +1323,14 @@
     if (!active) return;
     let retired = false;
     let head: THREE.Group | null = null;
+    let focusAccessory: THREE.Group | undefined;
     const headwear = new THREE.Group();
     let eyelashTexture: THREE.Texture | null = null;
     let eyelashes: THREE.MeshBasicMaterial | null = null;
     const maps: Awaited<ReturnType<typeof loadMap>>[] = [];
     const tattooTextures: THREE.Texture[] = [];
     headBounds = null;
+    accessoryBounds = null;
     skinUniforms = null;
     facialHairTints = [];
     display = "loading";
@@ -1587,6 +1592,7 @@
             for (const material of originals) material.dispose();
           }
           headwear.add(piece);
+          if (url === focus) focusAccessory = piece;
           if (data.skinCutout) skinCutout = await loadCroppedTexture(data.skinCutout, maps, () => retired).catch(() => null);
           for (const name of data.headMorphs ?? []) headMorphs.push({ name, weight: 1 });
           if (data.headDiffuse) {
@@ -1791,6 +1797,7 @@
           const finish = new THREE.MeshStandardMaterial({ color, metalness: 0.55, roughness: 0.28 });
           applySurface(piece, finish, new Set(), new Set(), null, finish);
           avatar.add(piece);
+          if (url === focus) focusAccessory = piece;
         } catch {
           // A saved piece may have no single skinned model in this installation.
         }
@@ -1801,6 +1808,10 @@
       avatar.updateMatrixWorld(true);
       facialHairTints = beardTints;
       headBounds = new THREE.Box3().setFromObject(avatar, true);
+      if (focusAccessory) {
+        const bounds = new THREE.Box3().setFromObject(focusAccessory, true);
+        if (!bounds.isEmpty()) accessoryBounds = bounds;
+      }
     })().catch(() => {
       if (!retired) display = "unavailable";
     });
