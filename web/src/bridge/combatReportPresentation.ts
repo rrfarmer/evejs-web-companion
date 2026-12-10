@@ -1,6 +1,7 @@
 import { formatTemplate, plainText } from "./clientWords.ts";
 import { combatReportDetails, type CombatLogReport } from "./combatLog.ts";
 import { shownSecurity } from "./systemSecurity.ts";
+import { isShipFittingFlag } from "./fittingContents.ts";
 import type { JsonValue } from "./wire.ts";
 import { resolvedName, type NameRef, type NamesState, type WordsState } from "../store/names.ts";
 
@@ -9,6 +10,7 @@ const mailLabels = ["KillMail", "KillMailHeaderWithShip", "KillMailHeaderWithStr
   "KillMailPlayerAttacker", "KillMailPlayerAttackerWithFinalBlow", "KillMailMPCAttackerWithFinalBlow",
   "KillMailNPCAttacker", "KillMailDroppedItems", "KillMailDestroyedItems", "KillMailLostItem",
   "KillMAilLostStack", "KillMailLostStackBPC", "KillMailLostItemBPC", "KillMailItemLocation", "InContainer"];
+const STRUCTURE_DEED_FLAG = 180;
 const itemLocations = {
   cargo: "UI/Generic/Cargo", drone: "UI/Common/DroneBay", implant: "UI/Common/Implant", other: "UI/Common/Other",
 };
@@ -50,11 +52,9 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
   const type = (id: number | null) => name("type", id);
   const word = (label: string, fallback: string) => plainText(words[label] || fallback);
   const unknown = word("UI/Common/Unknown", "Unknown");
-  const attacker = (row: ReturnType<typeof combatReportDetails>["attackers"][number]) =>
-    owner(row.characterID) || type(row.shipTypeID) || owner(row.corporationID) || unknown;
   const mail = (label: string, fallback: string, values: Record<string, JsonValue>) =>
     formatTemplate(words[mailPath + label] || fallback, values, { nameOf: name });
-  const { attackers, items } = combatReportDetails(row);
+  const { attackers, itemRoots } = combatReportDetails(row);
   const sec = row.solarSystemID ? names.systemSecurity[row.solarSystemID] ?? null : null;
   const header = mail(row.victimCharacterID ? "KillMailHeaderWithShip" : "KillMailHeaderWithStructure",
     (row.victimCharacterID ? "Victim: {[character]victim.name}<br>" : "") +
@@ -66,23 +66,33 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
       moon: name("evelocation", row.moonID) || unknown, damage: row.damageTaken ?? 0,
     });
   const none = word("UI/Common/None", "None");
-  const parties = attackers.map(each => mail(each.characterID
+  const parties = attackers.filter(each => each.characterID || each.corporationID).map(each => mail(each.characterID
     ? each.final ? "KillMailPlayerAttackerWithFinalBlow" : "KillMailPlayerAttacker"
     : each.final ? "KillMailMPCAttackerWithFinalBlow" : "KillMailNPCAttacker",
     `Name: {attacker}${each.final ? " (laid the final blow)" : ""}<br>Corp: {corporation}<br>Ship: {ship}<br>Weapon: {weapon}<br>Damage Done: {damage}<br><br>`, {
-      attacker: attacker(each), security: each.security, corporation: owner(each.corporationID) || unknown,
+      attacker: (each.characterID ? owner(each.characterID) : type(each.shipTypeID)) || unknown,
+      security: each.security, corporation: owner(each.corporationID) || unknown,
       alliance: owner(each.allianceID) || none, faction: owner(each.factionID) || none,
       ship: type(each.shipTypeID) || unknown, weapon: type(each.weaponTypeID) || unknown,
-      owner: owner(each.corporationID) || unknown, damage: each.damage,
+      owner: owner(each.corporationID) || unknown, damage: Math.max(0, each.damage),
     })).join("");
   const itemText = (kind: "dropped" | "destroyed") => {
-    const listing = items.filter(item => item[kind] > 0).map(item => {
+    const items = itemRoots.flatMap(item => {
+      const own = item[kind] > 0 ? [{ item, quantity: item[kind] }] : [];
+      const parentKind = item.dropped > 0 ? "dropped" : "destroyed";
+      if (parentKind === kind) {
+        for (const child of item.contents) {
+          own.push({ item: child, quantity: child.dropped || child.destroyed });
+        }
+      }
+      return own;
+    });
+    const listing = items.map(({ item, quantity }) => {
       const location = item.contained ? mail("InContainer", "In Container", {}) :
         item.flag === 5 ? word(itemLocations.cargo, "Cargo") : item.flag === 87 ? word(itemLocations.drone, "Drone Bay")
         : item.flag === 89 ? word(itemLocations.implant, "Implant") :
-          item.flag >= 11 && item.flag <= 34 || item.flag >= 92 && item.flag <= 99 ? "" : word(itemLocations.other, "Other");
+          isShipFittingFlag(item.flag) || item.flag === STRUCTURE_DEED_FLAG ? "" : word(itemLocations.other, "Other");
       const itemLocation = location ? mail("KillMailItemLocation", " ({itemLocation})", { itemLocation: location }) : "";
-      const quantity = item[kind];
       const label = item.singleton === 2 ? quantity > 1 ? "KillMailLostStackBPC" : "KillMailLostItemBPC"
         : quantity > 1 ? "KillMAilLostStack" : "KillMailLostItem";
       return (item.contained ? "<t>" : "") + mail(label, "{[item]item.name}, Qty: {quantity}{itemLocation}<br>",

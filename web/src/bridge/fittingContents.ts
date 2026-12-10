@@ -62,6 +62,10 @@ const CATEGORY_STRUCTURE_MODULE = 66;
 const FITTING_FLAGS = new Set([...LO_SLOTS, ...MED_SLOTS, ...HI_SLOTS, ...VISIBLE_SUBSYSTEMS, ...RIG_SLOTS, ...SERVICE_SLOTS]);
 const MODULE_SLOTS = new Set([...LO_SLOTS, ...MED_SLOTS, ...HI_SLOTS]);
 
+export function isShipFittingFlag(flag: number): boolean {
+  return FITTING_FLAGS.has(flag) || flag === FLAG_HIDDEN_MODIFIERS;
+}
+
 /**
  * fittingSvc.CreateFittingData (180 to 222), with the modules' charges put in the hold (putModuleAmmoInCargo): each
  * visible item of the ship's (inventorycommon.ItemIsVisible) that is fitted (IsShipFittingFlag and IsShipFittable)
