@@ -154,7 +154,7 @@
   import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
-  import { relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
+  import { militiaStationFactions, relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
   import { agencyRequests } from "./agencyRequests.ts";
   import { skillPlanCareerRequests } from "./skillPlanCareerRequests.ts";
   import { skillPlanTemplateTarget } from "./skillPlanTemplate.ts";
@@ -2160,7 +2160,15 @@
     $station.station?.stationID === $station.online.stationID ? $station.station.serviceIDs : null);
   const structureServiceIDs = $derived($station?.online?.structureID ? $station.structureServiceIDs ?? null : null);
   // stationServiceConst's navyoffices entry, for station and structure service IDs respectively.
-  const militiaOfficeAvailable = $derived(stationServiceIDs?.includes(26) === true || structureServiceIDs?.includes(12) === true);
+  const militiaOfficeAvailable = $derived.by(() => {
+    if (structureServiceIDs?.includes(12)) return true;
+    if (!stationServiceIDs?.includes(26)) return false;
+    const online = $station?.online;
+    const here = $station?.station;
+    return online?.warFactionID != null ||
+      militiaStationFactions(here?.stationID ?? null, here?.solarSystemID ?? online?.solarSystemID ?? null,
+        here?.ownerFactionID ?? null).length > 0;
+  });
   const repairShopAvailable = $derived.by(() => {
     const online = $station?.online;
     if (online?.structureID) return structureHasCapability($station?.structureServiceIDs ?? null, "repair");
