@@ -3949,9 +3949,12 @@
   let storeCategoryRequest = $state.raw<NewEdenStoreRequest | null>(null);
   function openStoreForTypes(typeIDs: readonly number[]) {
     if (!typeIDs.length) return;
-    const wasOpen = wins.some(win => win.id === "newEdenStore" && !win.minimized);
+    if (wins.some(win => win.id === "newEdenStore" && !win.minimized)) {
+      raiseApp("newEdenStore");
+      return;
+    }
     open("newEdenStore");
-    if (!wasOpen) storeCategoryRequest = { typeIDs };
+    storeCategoryRequest = { typeIDs };
   }
   function showOmegaOffers() {
     open("newEdenStore");

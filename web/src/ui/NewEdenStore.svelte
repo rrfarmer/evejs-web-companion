@@ -26,8 +26,13 @@
   let categoryUnavailable = $state(false);
   let productFilter = $state.raw<readonly number[]>([]);
   const selectedProduct = $derived(productFilter.length === 1 ? productFilter[0] : null);
-  const offers = $derived(catalogue?.offers.filter(offer => (selectedCategory === null || offer.categories.includes(selectedCategory)) &&
-    (!productFilter.length || offer.productTypes.some(typeID => productFilter.includes(typeID)))) ?? []);
+  const offers = $derived.by(() => {
+    const matches = catalogue?.offers.filter(offer => (selectedCategory === null || offer.categories.includes(selectedCategory)) &&
+      (!productFilter.length || offer.productTypes.some(typeID => productFilter.includes(typeID)))) ?? [];
+    // The native LoadTypeIdPage lists regular SKIN offers by name by default.
+    if (productFilter.length) matches.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return matches;
+  });
   const selected = $derived(catalogue?.categories.find(row => row.id === selectedCategory));
   const parent = $derived(catalogue?.categories.find(row => row.id === selected?.parentID));
   const isSkinCategory = (category: Category | undefined) => category?.id === shipSkinsRoot || category?.tags.includes("skins");
