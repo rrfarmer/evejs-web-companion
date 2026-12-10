@@ -26,7 +26,7 @@
 
   let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false, apparelFocus, apparelPreviewTypeID,
     hasSkinTones = false, skinColors, complexion, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
-    apparel, morphs, piercings, iris, makeup, facialHairScale, previewHeadwear, onOutfitMorphs }: {
+    apparel, morphs, piercings, iris, makeup, facialHairScale, previewHair, onOutfitMorphs }: {
     model: "female" | "male";
     backdropUrl?: string;
     backdropIsDds?: boolean;
@@ -52,7 +52,7 @@
     iris?: string;
     makeup?: readonly PortraitMakeup[];
     facialHairScale?: number;
-    previewHeadwear?: string;
+    previewHair?: string;
     onOutfitMorphs?: (names: ReadonlySet<string>) => void;
   } = $props();
   const complexionAsset = $derived(complexion?.asset);
@@ -135,7 +135,7 @@
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
     if (apparelFocus && !apparelFocus.includes("/makeup/bodyaugmentations/")) {
-      if (previewHeadwear) return headBounds;
+      if (previewHair) return headBounds;
       if (apparelFocus.includes("/accessories/")) return accessoryBounds ?? headBounds;
       return /\/(?:tattoo\/head|makeup\/augmentations)\//.test(apparelFocus)
         ? headBounds : apparelBounds ?? outfitBounds;
@@ -1411,7 +1411,7 @@
     const irisAsset = iris;
     const makeupAssets = outfitBeardHidden ? makeup?.filter(layer => !layer.asset.includes("/makeup/beard/")) : makeup;
     const savedScalp = scalpAsset;
-    const headwearAsset = previewHeadwear;
+    const hairAsset = previewHair;
     if (!active) return;
     let retired = false;
     let head: THREE.Group | null = null;
@@ -1530,16 +1530,17 @@
       };
       const irisLayer = irisAsset ? await readColorLayer({ asset: irisAsset, weight: 1, gloss: null }) : null;
       const faceLayers: [string, PortraitColorLayer][] = [];
-      type HeadwearAsset = {
-        model: string; diffuse: string; fabricTint: [number, number, number] | null;
+      type PreviewHairAsset = {
+        model: string | null; diffuse: string | null; fabricTint: [number, number, number] | null;
         headwearFinish: FinishAsset; headwearScalp: ColorizedScalpAsset | null;
+        hairZones?: CroppedMapAsset; hairColors?: [number, number, number][];
       };
-      const hat = headwearAsset ? await fetch(headwearAsset).then(async response => {
-        if (!response.ok) throw new Error("Headwear preview unavailable");
-        return await response.json() as HeadwearAsset;
+      const styledHair = hairAsset ? await fetch(hairAsset).then(async response => {
+        if (!response.ok) throw new Error("Apparel hair preview unavailable");
+        return await response.json() as PreviewHairAsset;
       }) : null;
       if (retired) return;
-      const scalp = hat?.headwearScalp ?? savedScalp;
+      const scalp = styledHair?.headwearScalp ?? savedScalp;
       const tattooSelection = makeupAssets?.find(layer => layer.tattooPalette);
       const tattoo = tattooSelection ? await loadPortraitHeadTattoo(tattooSelection).catch(() => null) : null;
       if (tattoo) {
@@ -1632,15 +1633,23 @@
       const { scene: avatar } = await loader.loadAsync(stem + ".glb");
       if (retired) { release(avatar); return; }
       head = avatar;
-      if (hat) {
-        const [fabric, finish] = await Promise.all([loadMap(hat.diffuse, true), loadFinish(hat.headwearFinish, maps, () => retired)]);
+      if (styledHair?.model && styledHair.diffuse) {
+        const [fabric, finish] = await Promise.all([
+          loadMap(styledHair.diffuse, true), loadFinish(styledHair.headwearFinish, maps, () => retired),
+        ]);
         if (retired) { fabric.texture.dispose(); fabric.bitmap.close(); return; }
         maps.push(fabric);
-        const { scene: piece } = await loader.loadAsync(hat.model);
+        const zones = styledHair.hairZones && styledHair.hairColors
+          ? await loadCroppedTexture(styledHair.hairZones, maps, () => retired).catch(() => null) : null;
+        if (retired) return;
+        const { scene: piece } = await loader.loadAsync(styledHair.model);
         if (retired) { release(piece); return; }
-        const color = hat.fabricTint ? new THREE.Color().setRGB(...hat.fabricTint, THREE.SRGBColorSpace) : 0xffffff;
-        const material = new THREE.MeshStandardMaterial({ map: fabric.texture, color, roughness: 0.52 });
-        applyPortraitHairFinish(material, finish, null, []);
+        const color = styledHair.fabricTint ? new THREE.Color().setRGB(...styledHair.fabricTint, THREE.SRGBColorSpace) : 0xffffff;
+        const hairMesh = hairAsset?.includes("/hair/hair_");
+        const material = new THREE.MeshStandardMaterial({ map: fabric.texture, color, roughness: hairMesh ? 0.8 : 0.52,
+          ...(hairMesh ? { side: THREE.DoubleSide, alphaTest: 0.2, alphaToCoverage: true } : {}) });
+        applyPortraitHairFinish(material, finish, zones, (styledHair.hairColors ?? [])
+          .map(color => new THREE.Color().setRGB(...color, THREE.SRGBColorSpace)));
         applySurface(piece, material, new Set(), new Set(), null, material);
         headwear.add(piece);
       }

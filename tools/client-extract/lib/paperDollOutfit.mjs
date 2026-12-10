@@ -16,9 +16,9 @@ export function canonicalPaperDollOutfitPath(path) {
   return path?.toLowerCase().replace(/\/types\/([^/]+)\.type$/, (_, name) => `/types/${outfitAliases.get(name) ?? name}.type`);
 }
 
-export function isPaperDollPreviewHeadwear(gender, style) {
-  if (gender === "female") return /^headwear_(?:cap|beret)_f01$/.test(style);
-  return gender === "male" && /^headwear_(?:(?:cap|beret)_m01|amarr|caldari)$/.test(style);
+export function isPaperDollPreviewHair(gender, style) {
+  if (gender === "female") return /^(?:headwear_(?:cap|beret)_f01|hair_(?:bun_hp_02|lace_01|medium_hp_01))$/.test(style);
+  return gender === "male" && /^(?:headwear_(?:(?:cap|beret)_m01|amarr|caldari)|hair_stubble_01)$/.test(style);
 }
 
 export const paperDollYaml = { customTags: [

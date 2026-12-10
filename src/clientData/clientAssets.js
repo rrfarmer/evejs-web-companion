@@ -7,7 +7,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { portraitHairStyle, portraitScalpMode } = require("./portraitHair");
 const { clientBuild } = require("../../tools/client-extract/lib/resfiles.mjs");
-const { isPaperDollPreviewHeadwear } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
+const { isPaperDollPreviewHair } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
 const { droneTurret } = require("../../tools/client-extract/lib/droneTurrets.mjs");
 const { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant } = require("../../tools/client-extract/lib/sof.mjs");
 const { TURRET_BUILD } = require("../../tools/client-extract/lib/turret.mjs");
@@ -246,9 +246,9 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     const marker = build > 4 && !canExtract() ? undefined : `"outfitBuild":${build}`;
     return { file: await ensure(rel.slice(1), ["--portrait-outfit", outfit[1]], marker) };
   }
-  const previewHeadwear = /^\/portrait-outfit\/((female|male)\/hair\/(headwear_[a-z0-9_]+)\/[a-z0-9_]+)\.json$/.exec(rel);
-  if (previewHeadwear && isPaperDollPreviewHeadwear(previewHeadwear[2], previewHeadwear[3])) {
-    return { file: await ensure(rel.slice(1), ["--portrait-outfit", previewHeadwear[1]]) };
+  const previewHair = /^\/portrait-outfit\/((female|male)\/hair\/([a-z0-9_]+)\/[a-z0-9_]+)\.json$/.exec(rel);
+  if (previewHair && isPaperDollPreviewHair(previewHair[2], previewHair[3])) {
+    return { file: await ensure(rel.slice(1), ["--portrait-outfit", previewHair[1]]) };
   }
   const baseMesh = /^\/portrait-outfit\/(female|male)\/(hands|feet)\.glb$/.exec(rel);
   if (baseMesh) return { file: await ensure(rel.slice(1), ["--portrait-" + baseMesh[2], baseMesh[1]]) };

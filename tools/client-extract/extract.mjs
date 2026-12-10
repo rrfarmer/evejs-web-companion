@@ -40,7 +40,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { isPaperDollPreviewHeadwear, paperDollOutfitTypeName, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
+import { isPaperDollPreviewHair, paperDollOutfitTypeName, paperDollYaml, paperDollBootTuck, paperDollMetadataPath,
   paperDollWaistTuck, readPaperDollYaml } from "./lib/paperDollOutfit.mjs";
 import portraitHair from "../../src/clientData/portraitHair.js";
 import portraitHeadScars from "../../src/clientData/portraitHeadScars.js";
@@ -1432,14 +1432,14 @@ function extractPortraitMakeup(rf, gender, category, key, outRoot) {
   }));
 }
 
-async function extractPortraitPreviewHeadwear(rf, gender, style, variant, outRoot) {
-  if (!isPaperDollPreviewHeadwear(gender, style)) throw new Error("Unknown Preview headwear");
+async function extractPortraitPreviewHair(rf, gender, style, variant, outRoot) {
+  if (!isPaperDollPreviewHair(gender, style)) throw new Error("Unknown Preview hair style");
   const stem = `${gender}/hair/${style}`;
   const folder = `res:/graphics/character/${gender}/paperdoll/hair/${style}`;
   const type = `${folder}/types/${paperDollOutfitTypeName(variant)}.type`;
   const [category, variation, palette] = readPaperDollYaml(rf, type);
   if (category.toLowerCase() !== `hair/${style}` || ![variation, palette].every(value => /^[a-z0-9_]*$/.test(value))) {
-    throw new Error(`${type}: unrecognized headwear type`);
+    throw new Error(`${type}: unrecognized hair type`);
   }
   const layers = variation ? [`${folder}/${variation}`, folder] : [folder];
   const find = name => layers.map(layer => `${layer}/${name}.png`).find(file => rf.has(file));
@@ -1450,22 +1450,28 @@ async function extractPortraitPreviewHeadwear(rf, gender, style, variant, outRoo
   }));
   const diffuse = find("comp_hair_d");
   const fabric = diffuse ?? find("colorize_hair_l");
-  if (!fabric) throw new Error(`${type}: missing headwear fabric map`);
+  const hairZones = diffuse ? null : find("colorize_hair_z");
   const palettePath = layers.map(layer => `${layer}/${palette}.color`).find(file => palette && rf.has(file));
   const colors = palettePath ? readPaperDollYaml(rf, palettePath).colors.map(color => color.slice(0, 3))
     : Array.from({ length: 3 }, () => [0.5, 0.5, 0.5]);
-  const scalpDiffuse = find("colorize_head_l"), scalpZones = find("colorize_head_z");
+  const bakedScalp = find("comp_head_d");
+  const scalpDiffuse = bakedScalp ?? find("colorize_head_l");
+  const scalpZones = bakedScalp ? null : find("colorize_head_z");
   const headwearScalp = scalpDiffuse ? {
     diffuse: copyRes(rf, scalpDiffuse, outRoot), diffuseRect: portraitPngRect(rf.read(scalpDiffuse)),
     ...(scalpZones ? { zones: copyRes(rf, scalpZones, outRoot), zonesRect: portraitPngRect(rf.read(scalpZones)) } : {}),
     colors, finish: finish("head"),
   } : null;
-  const source = `${folder}/${style}.gr2`;
-  const model = `portrait-outfit/${stem}/model.glb`;
-  await extractPortraitMesh(rf, source, path.join(outRoot, model), style);
+  const sourceLayer = layers.find(layer => rf.has(`${layer}/${style}.gr2`));
+  const source = sourceLayer ? `${sourceLayer}/${style}.gr2` : null;
+  const model = source ? `portrait-outfit/${stem}/${sourceLayer === folder ? "" : variation + "/"}model.glb` : null;
+  if (source && model && fabric) await extractPortraitMesh(rf, source, path.join(outRoot, model), style);
+  else if (source || !headwearScalp) throw new Error(`${type}: missing hair material`);
+  fs.mkdirSync(path.join(outRoot, "portrait-outfit", stem), { recursive: true });
   writeExtracted(path.join(outRoot, "portrait-outfit", stem, variant + ".json"), JSON.stringify({
-    source, type, model: `/client-assets/${model}`, diffuse: copyRes(rf, fabric, outRoot),
-    fabricTint: diffuse ? null : colors[0], headwearFinish: finish("hair"), headwearScalp,
+    source, type, model: model ? `/client-assets/${model}` : null, diffuse: fabric ? copyRes(rf, fabric, outRoot) : null,
+    fabricTint: diffuse || hairZones ? null : colors[0], headwearFinish: finish("hair"), headwearScalp,
+    ...(hairZones ? { hairZones: cropped(hairZones), hairColors: colors } : {}),
   }));
 }
 
@@ -1473,7 +1479,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const parts = outfit.split("/");
   const gender = parts[0], variant = parts.at(-1), style = parts.at(-2);
   const slot = parts.slice(1, -2).join("/") || "outer";
-  if (slot === "hair") return extractPortraitPreviewHeadwear(rf, gender, style, variant, outRoot);
+  if (slot === "hair") return extractPortraitPreviewHair(rf, gender, style, variant, outRoot);
   const glasses = slot === "accessories/glasses";
   const monocle = glasses && style.startsWith("monocle_");
   const eyeImplant = glasses && style === "eyeimp01";

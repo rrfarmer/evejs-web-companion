@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
-const { canonicalPaperDollOutfitPath, isPaperDollPreviewHeadwear, paperDollMetadataPath, paperDollHasBootTuck,
+const { canonicalPaperDollOutfitPath, isPaperDollPreviewHair, paperDollMetadataPath, paperDollHasBootTuck,
   paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
 const { readModifiers, modifierValues } = require("./portraitHair");
 const { headTattooType } = require("./portraitMakeupControls");
@@ -129,10 +129,10 @@ function isPortraitApparelType(path) {
   return Boolean(match && (piercingSlots.includes(match[2]) || apparelFamilies[match[1]][match[2]]?.includes(match[3])));
 }
 
-function isPortraitPreviewHeadwearType(path) {
-  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/(headwear_[a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/
+function isPortraitPreviewHairType(path) {
+  const match = /^res:\/graphics\/character\/(female|male)\/paperdoll\/hair\/([a-z0-9_]+)\/types\/[a-z0-9_]+\.type$/
     .exec(portraitApparelPath(path));
-  return Boolean(match && isPaperDollPreviewHeadwear(match[1], match[2]));
+  return Boolean(match && isPaperDollPreviewHair(match[1], match[2]));
 }
 
 function portraitApparelPreview(resources, typeID, fileFor) {
@@ -146,15 +146,16 @@ function portraitApparelPreview(resources, typeID, fileFor) {
   const side = /^tattoo\/(armleft|armright)\//.exec(path)?.[1];
   const sleeve = side && portraitSleeveStyle(path, model, side);
   const augmentation = portraitAugmentationResource(path);
-  const headwear = isPortraitPreviewHeadwearType(source);
-  if (!tattoo && !sleeve && !augmentation && !headwear && !isPortraitApparelType(source)) return null;
+  const hair = isPortraitPreviewHairType(source);
+  if (!tattoo && !sleeve && !augmentation && !hair && !isPortraitApparelType(source)) return null;
   const file = fileFor(`res:/graphics/character/${model}/paperdoll/${row.resPath.toLowerCase()}`);
   if (!file || !fs.existsSync(file)) return null;
   if (tattoo) return { model, slot: "tattoo/head", asset: `/client-assets/portrait-head/${model}/tattoo/head/${tattoo}.json` };
   if (sleeve) return { model, slot: `tattoo/${side}`, asset: portraitSleeveAsset(model, side, sleeve) };
-  if (headwear) {
+  if (hair) {
     const [, style, variant] = /^hair\/([^/]+)\/types\/([^/]+)\.type$/.exec(path);
-    return { model, slot: "hair/headwear", asset: `/client-assets/portrait-outfit/${model}/hair/${style}/${variant}.json` };
+    const slot = style.startsWith("headwear_") ? "hair/headwear" : "hair/style";
+    return { model, slot, asset: `/client-assets/portrait-outfit/${model}/hair/${style}/${variant}.json` };
   }
   if (augmentation) {
     const slot = `makeup/${augmentation.category}`;
@@ -275,6 +276,6 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
   });
 }
 
-module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitPreviewHeadwearType, isPortraitTuckMetadata,
+module.exports = { apparelSlots, optionalApparelSlots, isPortraitApparelType, isPortraitPreviewHairType, isPortraitTuckMetadata,
   portraitApparelPath, portraitApparelRemovals, portraitApparelCoverage, portraitApparelEdits, portraitApparelComplete,
   portraitApparelTucks, portraitApparelChoices, portraitApparelPreview };
