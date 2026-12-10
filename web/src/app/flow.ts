@@ -25914,13 +25914,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const solarSystemID = int(attr(dungeon, "solarSystemID"));
       const expiry = unwrapLong(row.expiryTime ?? null);
       // IsExpired: the time left below nought.
-      if (solarSystemID === null || (expiry !== null && expiry - nowFt < 0n)) continue;
+      if (solarSystemID === null || solarSystemID <= 0 || solarSystemID > 0x7fff_ffff || (expiry !== null && expiry - nowFt < 0n)) continue;
       bySystem.set(solarSystemID, [...(bySystem.get(solarSystemID) ?? []), {
         instanceID: int(attr(dungeon, "instanceID")) ?? 0, dungeonID: int(attr(dest, "dungeonID")), archetypeID: null, factionID: int(attr(dest, "factionID")),
         difficulty: int(attr(dest, "difficulty")), dungeonNameID: int(attr(dest, "dungeonNameID")), expiryTime: expiry === null ? null : expiry.toString() }]);
     }
     const far = (id: number) => (id === here ? 0 : jumps?.get(id) ?? Number.MAX_SAFE_INTEGER);
-    const systems = [...bySystem].sort((a, b) => far(a[0]) - far(b[0])).map(([id, sites]) => ({ solarSystemID: id, sites, jumps: id === here ? 0 : jumps?.get(id) ?? null, security: graph?.security(id) ?? null }));
+    // The native provider groups systems in a Python dict before its stable sort by jumps.
+    const systems = intDictOrder([...bySystem.keys()]).sort((a, b) => far(a) - far(b)).map(id => ({
+      solarSystemID: id, sites: bySystem.get(id)!, jumps: id === here ? 0 : jumps?.get(id) ?? null,
+      security: graph?.security(id) ?? null,
+    }));
     requestNames([...systems.map((s) => ({ kind: "system" as const, id: s.solarSystemID })), ...systems.flatMap((s) => s.sites.flatMap((x) => (x.factionID ? [{ kind: "owner" as const, id: x.factionID }] : [])))]);
     requestSystemSecurity(systems.map((s) => s.solarSystemID));
     return systems;
