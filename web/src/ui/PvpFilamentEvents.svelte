@@ -125,12 +125,26 @@
   const emptyResults: Results = { statistics: null, displayed: null, leaderboard: null };
   let results = $state.raw<Results>(emptyResults);
   let consumed = new WeakSet<LiveNotification>();
+  let leaderboardPending = false;
+  const leaderboardLimit = 100;
+
+  function refreshLeaderboard(current: PvPEvent): void {
+    leaderboardPending = true;
+    const started = readStarted;
+    void bridgeAsk(flow.requestOptions())("pvpFilamentMgr", "GetLeaderboard", [current.matchTypeID, current.scheduleID])
+      .catch(cause => {
+        if (event !== current || readStarted !== started) return;
+        leaderboardPending = false;
+        error = cause instanceof Error ? cause.message : "The leaderboard could not be read.";
+      });
+  }
   $effect(() => {
     const current = event;
     if (!current || !readStarted) return;
     const characterID = $station.online?.characterID;
     const previous = untrack(() => results);
     let { statistics, displayed, leaderboard } = previous;
+    let refresh = false;
     for (const notice of $live.notifications) {
       if (notice.receivedAtMs < readStarted || consumed.has(notice) ||
           (notice.method !== "OnPVPFilamentsCharacterStatistics" && notice.method !== "OnPVPFilamentsLeaderboard")) continue;
@@ -141,6 +155,7 @@
       if (notice.method === "OnPVPFilamentsCharacterStatistics") {
         const data = readDictEntry(payload, "statistics");
         if (data == null) continue;
+        const priorRank = statistics?.rank ?? Infinity;
         statistics = {
           rank: eventInteger(readDictEntry(data, "rank")),
           wins: eventInteger(readDictEntry(data, "wins")),
@@ -148,11 +163,17 @@
           draws: eventInteger(readDictEntry(data, "draws")),
         };
         // Keep the last rendered cards when CharacterStatistics receives an unranked snapshot.
-        if (statistics.rank > 0) displayed = statistics;
+        if (statistics.rank > 0) {
+          displayed = statistics;
+          if (!leaderboardPending && priorRank !== statistics.rank &&
+              Math.min(priorRank, statistics.rank) <= leaderboardLimit) refresh = true;
+        }
         continue;
       }
       const entries = readDictEntry(payload, "entries");
       if (!isListValue(entries)) continue;
+      leaderboardPending = false;
+      refresh = false;
       leaderboard = [];
       for (const row of entries.items) {
         const pilot = eventInteger(readDictEntry(row, "character_id"));
@@ -162,13 +183,14 @@
           statistics = { ...statistics, rank: place };
           displayed = statistics;
         }
-        if (place <= 100) leaderboard.push({ characterID: pilot, rank: place, wins: eventInteger(readDictEntry(row, "wins")) });
+        if (place <= leaderboardLimit) leaderboard.push({ characterID: pilot, rank: place, wins: eventInteger(readDictEntry(row, "wins")) });
       }
     }
     // Keep the result on screen after its notifications leave the bounded event history.
     if (statistics !== previous.statistics || displayed !== previous.displayed || leaderboard !== previous.leaderboard) {
       results = { statistics, displayed, leaderboard };
     }
+    if (refresh) untrack(() => refreshLeaderboard(current));
   });
   const leaderboard = $derived(results.leaderboard);
 
@@ -185,6 +207,8 @@
   async function load() {
     if (loading) return;
     loading = true;
+    readStarted = 0;
+    leaderboardPending = false;
     error = "";
     shownHint = null;
     try {
@@ -201,10 +225,12 @@
       const args = [chosen.matchTypeID, chosen.scheduleID];
       consumed = new WeakSet();
       results = emptyResults;
+      leaderboardPending = true;
       readStarted = Date.now();
       await ask("pvpFilamentMgr", "GetCharacterStatistics", args);
       await ask("pvpFilamentMgr", "GetLeaderboard", args);
     } catch (cause) {
+      leaderboardPending = false;
       error = cause instanceof Error ? cause.message : "The event could not be read.";
     } finally {
       loading = false;
@@ -318,7 +344,7 @@
                 </li>
               {/each}
             </ol>
-          {:else if loading}
+          {:else if leaderboard === null && !error}
             <p role="status">Loading leaderboard…</p>
           {:else if leaderboard !== null}
             <p>No leaderboard entries.</p>
