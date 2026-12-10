@@ -40,7 +40,10 @@
   let layerOrder = $state.raw<Readonly<Record<string, number>>>({});
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number; minimized: boolean } | null>(null);
   let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number; minimized: boolean } | null>(null);
-  let typePreview = $state.raw<{ typeID: number; rect: WindowRect; z: number; minimized: boolean } | null>(null);
+  let typePreview = $state.raw<{
+    typeID: number; skin: { licenseTypeID: number; materialSetID: number } | null;
+    rect: WindowRect; z: number; minimized: boolean;
+  } | null>(null);
   export function closeFullBodyPreview(): void {
     characterPreview = null;
   }
@@ -225,13 +228,13 @@
     if (top > portrait.z) portrait = { ...portrait, z: top + 1 };
   }
 
-  function showTypePreview(typeID: number): void {
+  function showTypePreview(typeID: number, skin: { licenseTypeID: number; materialSetID: number } | null = null): void {
     if (!host) return;
     const width = host.element.clientWidth || innerWidth, height = host.element.clientHeight || innerHeight;
     const w = Math.min(width, 660), h = Math.min(height, 480);
     const rect = typePreview?.rect ?? registeredPlace(typePreviewID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
     flow.requestWords([typePreviewCaption]);
-    typePreview = { typeID, rect, z: host.topZ() + 1, minimized: false };
+    typePreview = { typeID, skin, rect, z: host.topZ() + 1, minimized: false };
   }
 
   function setTypePreviewMinimized(minimized: boolean): void {
@@ -317,7 +320,7 @@
       {/key}
     {/if}
     {#if typePreview}
-      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
+      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} skin={typePreview.skin} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
         onPreviewType={showTypePreview}
         minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
         onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}

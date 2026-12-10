@@ -23,6 +23,7 @@ interface SkinLicenseType {
   readonly singleUse: boolean;
   readonly nameID: number;
   readonly hulls: readonly number[];
+  readonly materialSetID?: number | null;
 }
 
 let licenseTypes: Promise<ReadonlyMap<number, SkinLicenseType>> | undefined;

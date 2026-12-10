@@ -4,6 +4,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { hasPreviewGraphic, isCombatReportSpacePreview } from "../bridge/combatReportBreakdown.ts";
+  import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
@@ -17,13 +18,15 @@
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
 
-  let { store, flow, typeID, rect, z, title, minimized, minWidth, minHeight, focused,
+  type PreviewSkin = { licenseTypeID: number; materialSetID: number };
+
+  let { store, flow, typeID, skin, rect, z, title, minimized, minWidth, minHeight, focused,
     onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType }: {
-    store: ClientStore; flow: AppFlow; typeID: number; rect: WindowRect; z: number;
+    store: ClientStore; flow: AppFlow; typeID: number; skin: PreviewSkin | null; rect: WindowRect; z: number;
     title: string; minimized: boolean; minWidth: number; minHeight: number; focused: boolean;
     onFocus: () => void; onClose: () => void; onToggleMinimize?: () => void; onGeometryCommit: () => void;
     onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
-    onPreviewType: (typeID: number) => void;
+    onPreviewType: (typeID: number, skin?: PreviewSkin) => void;
   } = $props();
   const names = $derived(store.names);
   const words = $derived(store.words);
@@ -41,6 +44,7 @@
   }
   onDestroy(closeMenu);
   const name = $derived(resolvedName($names.resolved, "type", typeID, ""));
+  const menuTypeID = $derived(skin?.licenseTypeID ?? typeID);
   const groupName = $derived(resolvedName($names.resolved, "typeGroup", typeID, ""));
   const raceName = $derived(race?.typeID === typeID && race.nameID ? $words.templates[`#${race.nameID}`] : null);
   const subtitle = $derived.by(() => {
@@ -55,6 +59,7 @@
     const request = new AbortController();
     const { signal } = request;
     flow.requestNames([{ kind: "type", id }, { kind: "typeGroup", id }]);
+    if (skin) flow.requestNames([{ kind: "type", id: skin.licenseTypeID }]);
     flow.requestWords([withRace, withoutRace, ...DISTANCE_WORD_LABELS, ...TYPE_ITEM_MENU_WORDS]);
     void (async () => {
       const facts = await flow.typeFacts([id]).catch(() => null);
@@ -81,10 +86,11 @@
   async function openTitleMenu(anchor: HTMLButtonElement, x: number, y: number): Promise<void> {
     closeMenu();
     const serial = menuRequest;
-    const id = typeID;
+    const id = menuTypeID;
     const facts = (await flow.typeFacts([id]).catch(() => null))?.get(id) ?? null;
-    if (serial !== menuRequest || typeID !== id || minimized || !anchor.isConnected) return;
-    const entries = typeItemMenuEntries(id, name, facts, (path, fallback) => plainText($words.templates[path] || fallback));
+    if (serial !== menuRequest || menuTypeID !== id || minimized || !anchor.isConnected) return;
+    const itemName = resolvedName($names.resolved, "type", id, "");
+    const entries = typeItemMenuEntries(id, itemName, facts, (path, fallback) => plainText($words.templates[path] || fallback));
     menu.open(x, y, entries, anchor);
   }
 
@@ -128,10 +134,14 @@
     closeMenu();
     try {
       const facts = (await flow.typeFacts([next]).catch(() => null))?.get(next);
-      const supported = facts && (facts.categoryID === 6 || isCombatReportSpacePreview(facts.categoryID, facts.groupID));
-      const available = supported && await hasPreviewGraphic(next, request.signal).catch(() => false);
+      const license = facts?.categoryID === 91 ? (await loadSkinLicenseTypes().catch(() => null))?.get(next) : null;
+      const materialSetID = license?.materialSetID;
+      const hull = license ? license.hulls[0] : next;
+      const supported = license ? typeof materialSetID === "number" && materialSetID > 0 :
+        facts && (facts.categoryID === 6 || isCombatReportSpacePreview(facts.categoryID, facts.groupID));
+      const available = supported && hull !== undefined && await hasPreviewGraphic(hull, request.signal).catch(() => false);
       if (request.signal.aborted || minimized || typeID !== current) return;
-      if (available) onPreviewType(next);
+      if (available && hull !== undefined) onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
       else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
     } finally {
       if (pendingDrop === request) pendingDrop = null;
@@ -141,7 +151,7 @@
 
 <DesktopWindow win={{ id: "previewWnd", ...rect, z, minimized }} {title} {minWidth} {minHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
-  <div class="type-preview" data-preview-type={typeID}>
+  <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}>
     {#if name}
       <h2><button type="button" class="type-preview-title" aria-haspopup="menu"
         onclick={event => openMenuBelow(event.currentTarget)}
@@ -157,7 +167,7 @@
     {/if}
     {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
     <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
-      <ShipInfoPreview {typeID} factionID={null} active={!minimized} expanded spaceEntity
+      <ShipInfoPreview {typeID} factionID={null} skinMaterialSetID={skin?.materialSetID} active={!minimized} expanded spaceEntity
         onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
     </div>
   </div>

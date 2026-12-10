@@ -352,7 +352,11 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   }
   const skin = /^\/type\/([1-9]\d{0,9})\/skin\/([1-9]\d{0,9})$/.exec(rel);
   const skinCatalog = /^\/firstPartySkins\/(all|licenses|[1-9]\d{0,9})\.json$/.exec(rel);
-  if (skinCatalog) return { file: await ensure(rel.slice(1), ["--first-party-skins", skinCatalog[1]]) };
+  if (skinCatalog) {
+    const target = skinCatalog[1];
+    const marker = target === "licenses" && canExtract() ? '"materialSetID":' : null;
+    return { file: await ensure(rel.slice(1), ["--first-party-skins", target], marker) };
+  }
   if (skin) {
     const [, type, material] = skin;
     const typeID = Number(type);
