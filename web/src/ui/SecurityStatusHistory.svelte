@@ -35,6 +35,7 @@
   let rows = $state.raw<readonly SecurityStatusTransaction[] | null>(null);
   let selected = $state.raw<SecurityStatusTransaction | null>(null);
   let selectedRows = $state.raw<ReadonlySet<SecurityStatusTransaction>>(new Set());
+  let selectionAnchor: number | null = null;
   let error = $state("");
   const sort = $derived(flow.scrollSortPreference("charsheet_securitystatus"));
   const sortPreference = $derived(sort.value);
@@ -98,9 +99,22 @@
   }
   function selectRow(event: MouseEvent, row: SecurityStatusTransaction) {
     const additive = event.ctrlKey || event.metaKey;
+    const index = ordered.indexOf(row);
+    if (index < 0) return;
+    (event.currentTarget as HTMLTableRowElement).querySelector("button")?.focus({ preventScroll: true });
     const next = new Set(additive ? selectedRows : []);
-    if (next.has(row)) next.delete(row);
-    else next.add(row);
+    if (event.shiftKey && selectionAnchor !== null && index !== selectionAnchor) {
+      const start = Math.min(selectionAnchor, index);
+      const end = Math.max(selectionAnchor, index);
+      for (const entry of ordered.slice(start, end + 1)) next.add(entry);
+      if (additive) selectionAnchor = index;
+    } else {
+      selectionAnchor = index;
+      if (!event.shiftKey || !additive) {
+        if (next.has(row)) next.delete(row);
+        else next.add(row);
+      }
+    }
     selectedRows = next;
   }
 
@@ -161,7 +175,11 @@
             <td class="number">{change(row)}</td>
             <td class="number">{row.newValue.toFixed(2)}</td>
             <td><button type="button" oncopy={copy} onkeydown={event => rowShortcut(event, row)}
-              onclick={() => void open(row)}>{subject(row)}</button></td>
+              onclick={event => {
+                if (event.detail !== 0) return;
+                event.stopPropagation();
+                void open(row);
+              }}>{subject(row)}</button></td>
           </tr>
         {/each}
       </tbody>
@@ -181,6 +199,7 @@
   table { width: 100%; border-collapse: collapse; text-align: left; }
   td, th { padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--color-line); }
   th { white-space: nowrap; }
+  tbody { user-select: none; }
   th[aria-sort] { background: rgb(255 255 255 / 8%); }
   .sort-arrow { margin-inline-start: 0.25rem; }
   tr.selected { background: var(--color-panel-2); }
