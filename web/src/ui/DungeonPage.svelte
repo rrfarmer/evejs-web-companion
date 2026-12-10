@@ -18,6 +18,7 @@
   import { dungeonJobTags, dungeonLinkTitle, dungeonOpportunityKey } from "./dungeonOpportunities.ts";
   import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonOpportunity from "./DungeonOpportunity.svelte";
+  import ExpeditionTimeRemaining from "./ExpeditionTimeRemaining.svelte";
   import { openAgencyGroup } from "./agencyRequests.ts";
 
   // contentGroupConst.contentGroupHomefrontSites and contentGroupSignatures.
@@ -33,10 +34,12 @@
   const station = $derived(store.station);
   const d = $derived(job.data);
   const nameID = $derived(("nameID" in job ? job.nameID : null) ?? d?.nameID);
+  const transmission = $derived(job.kind === "escalation" ? job.transmissionID : null);
+  const shareable = $derived(job.kind !== "signature" && job.kind !== "escalation");
   const A = "UI/Agency/";
   $effect(() => {
-    flow.requestWords(["UI/Commands/Back", "UI/Opportunities/OpenAgency", "UI/Common/Description", "UI/Dungeons/GameplayDescriptionHeader", A + "ContentDifficulty", A + "ContentDifficultyTooltip", A + "LevelX", A + "RoamingEnemies", A + "RoamingEnemiesTooltip", A + "OreTypesInBelt", A + "OreTypesInBeltTooltip",
-      ...[nameID, d?.descriptionID, d?.gameplayDescriptionID, d?.archetypeTitleID, d?.archetypeDescriptionID].filter((x): x is number => typeof x === "number").map((x) => `#${x}`)]);
+    flow.requestWords(["UI/Commands/Back", "UI/Opportunities/OpenAgency", "UI/Common/Description", "UI/Common/Expeditions", "UI/Dungeons/GameplayDescriptionHeader", A + "ContentDifficulty", A + "ContentDifficultyTooltip", A + "LevelX", A + "RoamingEnemies", A + "RoamingEnemiesTooltip", A + "OreTypesInBelt", A + "OreTypesInBeltTooltip",
+      ...[nameID, transmission, d?.descriptionID, d?.gameplayDescriptionID, d?.archetypeTitleID, d?.archetypeDescriptionID].filter((x): x is number => typeof x === "number").map((x) => `#${x}`)]);
   });
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   // appConst.factionUnknown.
@@ -44,17 +47,17 @@
   const faction = $derived(d?.factionID ? resolvedName($names.resolved, "owner", d.factionID, "") : "");
   // DungeonJob.resources: the ore anomaly's ore types, the ice belt's ice types; none for a combat anomaly.
   const resources = $derived(job.kind === "ore" ? d?.oreTypes ?? [] : job.kind === "ice" ? d?.iceTypes ?? [] : []);
-  const subtitle = $derived(job.kind !== "combat" ? "" : d?.difficulty ? (faction ? `${faction} - ${word(A + "LevelX", { level: d.difficulty })}` : word(A + "LevelX", { level: d.difficulty })) : faction);
+  const subtitle = $derived(job.kind !== "combat" && job.kind !== "escalation" ? "" : d?.difficulty ? (faction ? `${faction} - ${word(A + "LevelX", { level: d.difficulty })}` : word(A + "LevelX", { level: d.difficulty })) : faction);
   const agencyGroup = $derived(job.kind === "homefront" || job.kind === "signature" || job.kind === "combat" ? AGENCY_GROUPS[job.kind] : null);
   const shareTitle = $derived(dungeonLinkTitle(job, nameID ? word(`#${nameID}`) : "", $station.online?.solarSystemID));
   const agencyLabel = $derived(word("UI/Opportunities/OpenAgency") || "Open The Agency");
 </script>
 
 <div class="dp">
-  {#if onBack || agencyGroup !== null || job.kind !== "signature"}<div class="dp-top">
+  {#if onBack || agencyGroup !== null || shareable}<div class="dp-top">
     {#if onBack}<button class="dp-ghost" onclick={onBack}>{word("UI/Commands/Back") || "Back"}</button>{/if}
     <div class="dp-actions">
-      {#if job.kind !== "signature"}<OpportunityShareButton {store} {flow} jobKey={dungeonOpportunityKey(job)} title={shareTitle} />{/if}
+      {#if shareable}<OpportunityShareButton {store} {flow} jobKey={dungeonOpportunityKey(job)} title={shareTitle} />{/if}
     {#if agencyGroup !== null}
       <button class="dp-ghost dp-agency" type="button" title={agencyLabel} aria-label={agencyLabel} onclick={() => { if (agencyGroup !== null) openAgencyGroup(agencyGroup); }}>
         <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/open_window_16px.png")} />
@@ -78,6 +81,8 @@
     {/snippet}
   </DungeonContextMenu>
   <DungeonOpportunity {store} {flow} {job} />
+  {#if job.kind === "escalation"}<ExpeditionTimeRemaining {store} {flow} expiryTime={job.expiryTime} />{/if}
+  {#if transmission !== null}<section data-expedition-transmission={transmission}><h3>{word("UI/Common/Expeditions") || "Expeditions"}</h3><p>{word(`#${transmission}`)}</p></section>{/if}
   {#if d?.descriptionID}<section><h3>{word("UI/Common/Description")}</h3><p>{word(`#${d.descriptionID}`)}</p></section>{/if}
   {#if d?.gameplayDescriptionID || d?.difficulty || enemy || resources.length}
     <section><h3>{word("UI/Dungeons/GameplayDescriptionHeader")}</h3>

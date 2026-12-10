@@ -15,6 +15,7 @@
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import DungeonContextMenu from "./DungeonContextMenu.svelte";
   import DungeonTrackButton from "./DungeonTrackButton.svelte";
+  import ExpeditionTimeRemaining from "./ExpeditionTimeRemaining.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
   let { store, flow, job, onOpen, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; job: DungeonJob; onOpen: (separate: boolean) => void;
@@ -34,20 +35,20 @@
   const word = (label: string, values: Record<string, unknown> = {}) => plainText(formatTemplate($words.templates[label] ?? "", values as never, { nameOf: (k, id) => resolvedName($names.resolved, k, id, "") }));
   // CombatAnomalyJob's subtitle; the ore anomalies' and ice belts' jobs have none (BaseJob.subtitle '').
   const subtitle = $derived.by(() => {
-    if (job.kind !== "combat") return "";
+    if (job.kind !== "combat" && job.kind !== "escalation") return "";
     const faction = job.data?.factionID ? resolvedName($names.resolved, "owner", job.data.factionID, "") : "";
     const level = job.data?.difficulty ? word("UI/Agency/LevelX", { level: job.data.difficulty }) : "";
     return level ? (faction ? `${faction} - ${level}` : level) : faction;
   });
   const title = $derived(nameID ? word(`#${nameID}`) : "");
-  const shareable = $derived(job.kind !== "signature" && !!title);
+  const shareable = $derived(job.kind !== "signature" && job.kind !== "escalation" && !!title);
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
 </script>
 
 <DungeonContextMenu {store} {flow} {job} {onOpen} {onShowSystem} {onShowMapBrowser}>
 {#snippet children(menu)}
 <div class="dj-card-wrap">
-<div class="dj-card opportunity-list-entry opportunity-list-with-track" role="button" tabindex="0" style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
+<div class="dj-card opportunity-list-entry opportunity-list-with-track" role="button" tabindex="0" data-dungeon-card={dungeonOpportunityKey(job)} style:border-left-color={job.active ? "#57b8d6" : "var(--theme-focus, #58a6dc)"} onclick={event => onOpen(event.shiftKey)}
   aria-haspopup="menu" oncontextmenu={menu.open}
   draggable={shareable} ondragstart={event => {
     if (!shareable) { event.preventDefault(); return; }
@@ -65,6 +66,7 @@
       <img class="dj-state opportunity-list-tail" title={word("UI/Generic/CurrentLocation")} alt={word("UI/Generic/CurrentLocation")}
         src={clientTexture("res:/UI/Texture/eveicon/system_icons/location_16px.png")} />
     {/if}
+    {#if job.kind === "escalation"}<ExpeditionTimeRemaining {store} {flow} expiryTime={job.expiryTime} compact />{/if}
   </div>
   <div class="dj-system opportunity-list-location">{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{/if} {resolvedName($names.resolved, "system", job.solarSystemID, "")}{#if job.jumps !== null && job.jumps > 0}<span class="dj-dim"> · {job.jumps} {job.jumps === 1 ? "jump" : "jumps"}</span>{/if}</div>
   <div class="dj-title opportunity-list-title">{title}</div>

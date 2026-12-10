@@ -31,7 +31,7 @@ export const ANOMALY_DUNGEONS = {
 } as const;
 export type AnomalyDungeonKind = keyof typeof ANOMALY_DUNGEONS;
 export const ANOMALY_DUNGEON_KINDS = Object.keys(ANOMALY_DUNGEONS) as AnomalyDungeonKind[];
-export type TrackedDungeonKind = AnomalyDungeonKind | WarDungeonKind | "homefront";
+export type TrackedDungeonKind = AnomalyDungeonKind | WarDungeonKind | "homefront" | "escalation";
 export interface TrackedDungeonIdentity { readonly kind: TrackedDungeonKind; readonly instanceID: number }
 export interface DungeonOpportunityIdentity { readonly kind: TrackedDungeonKind | "signature"; readonly instanceID: number }
 const opportunityProviders = {
@@ -39,6 +39,7 @@ const opportunityProviders = {
   ore: "ore_anomalies",
   ice: "ice_belts",
   signature: "cosmic_signatures",
+  escalation: "escalation_sites",
   homefront: "homefront_operations",
   factional_warfare: "factional_warfare",
   pirate_insurgencies: "pirate_insurgencies",
@@ -55,7 +56,7 @@ export function parseDungeonOpportunityKey(key: string): DungeonOpportunityIdent
   if (!match) return null;
   const kind = opportunityKinds.get(match[1]!);
   const instanceID = Number(match[2]);
-  return kind && kind !== "signature" && Number.isSafeInteger(instanceID) ? { kind, instanceID } : null;
+  return kind && kind !== "signature" && kind !== "escalation" && Number.isSafeInteger(instanceID) ? { kind, instanceID } : null;
 }
 
 export const dungeonJobID = ({ kind, instanceID }: DungeonOpportunityIdentity): string => `${kind}:${instanceID}`;

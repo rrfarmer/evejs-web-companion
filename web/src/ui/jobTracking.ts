@@ -132,7 +132,7 @@ function readDungeonJobs(characterID: number, kind: TrackedDungeonKind): Record<
 
 export function trackedDungeonJobs(characterID: number | null): readonly (TrackedDungeonIdentity & { readonly since: number })[] {
   if (!characterID) return [];
-  const kinds: TrackedDungeonKind[] = [...Object.keys(WAR_DUNGEON_PROVIDERS) as WarDungeonKind[], "homefront", ...ANOMALY_DUNGEON_KINDS];
+  const kinds: TrackedDungeonKind[] = [...Object.keys(WAR_DUNGEON_PROVIDERS) as WarDungeonKind[], "homefront", "escalation", ...ANOMALY_DUNGEON_KINDS];
   return kinds.flatMap((kind) =>
     Object.entries(readDungeonJobs(characterID, kind)).map(([key, since]) => ({
       kind, instanceID: Number(key.slice(kind.length + 1)), since,

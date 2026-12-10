@@ -754,12 +754,17 @@ export interface WarDungeonJob extends DungeonTravelDetails {
 export interface HomefrontDungeonJob extends DungeonTravelDetails {
   readonly kind: "homefront";
 }
+export interface EscalationDungeonJob extends DungeonTravelDetails {
+  readonly kind: "escalation";
+  readonly transmissionID: number | null;
+  readonly expiryTime: bigint;
+}
 export type TravelDungeonJob = WarDungeonJob | HomefrontDungeonJob;
 export interface ObjectiveDungeonJob extends DungeonTravelDetails {
   readonly kind: "signature" | "combat";
   readonly active: true;
 }
-export type DungeonOpportunityJob = TravelDungeonJob | ObjectiveDungeonJob;
+export type DungeonOpportunityJob = TravelDungeonJob | ObjectiveDungeonJob | EscalationDungeonJob;
 export type AnomalyDungeonJob = DungeonJobDetails & { readonly kind: AnomalyDungeonKind };
 export type DungeonJob = AnomalyDungeonJob | DungeonOpportunityJob;
 
@@ -25620,7 +25625,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const int = (v: unknown): number | null => { const n = typeof v === "number" ? v : Number(unwrapLong(v ?? null) ?? NaN); return Number.isSafeInteger(n) ? n : null; };
     const nowFt = BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
     const bySystem = new Map<number, AgencySite[]>();
-    for (const row of readRowsetRows(answer)) {
+    for (const row of readRowsetRows(unwrapCachedResult(answer))) {
       const dest = row.destDungeon, dungeon = row.dungeon;
       if (!dest || (dest as { type?: string }).type === "none") continue;
       const solarSystemID = int(attr(dungeon, "solarSystemID"));
@@ -26000,12 +26005,47 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return jobs;
   }
 
+  async function escalationDungeonJobs(): Promise<readonly EscalationDungeonJob[]> {
+    const pilot = store.station.get().online;
+    if (!pilot) return [];
+    const here = store.flight.get().status?.solarSystemID ?? pilot.solarSystemID;
+    const [answer, jumps] = await Promise.all([
+      bridgeAsk("dungeonExplorationMgr", "GetMyEscalatingPathDetails", []).catch(() => null),
+      here == null ? null : autopilotDistancesFrom(here).catch(() => null),
+    ]);
+    if (answer === null || store.station.get().online?.characterID !== pilot.characterID) return [];
+    const now = BigInt(Date.now()) * 10_000n + 116_444_736_000_000_000n;
+    const inside = currentDungeon.get();
+    const field = (value: JsonValue | undefined, key: string) => readRowField(value, key) ?? readKeyVal(value, key);
+    const id = (value: JsonValue | undefined) => {
+      const n = Number(unwrapLong(value ?? null));
+      return Number.isSafeInteger(n) && n > 0 ? n : null;
+    };
+    const rows = readRowsetRows(unwrapCachedResult(answer)).flatMap((row) => {
+      const dest = row.destDungeon;
+      if (!dest || (typeof dest === "object" && "type" in dest && dest.type === "none")) return [];
+      const dungeonID = id(field(row.dungeon, "destDungeonID"));
+      const instanceID = id(field(row.dungeon, "instanceID"));
+      const solarSystemID = id(field(row.dungeon, "solarSystemID"));
+      const expiryTime = unwrapLong(row.expiryTime ?? null);
+      if (dungeonID === null || instanceID === null || solarSystemID === null || expiryTime === null) return [];
+      const site = { dungeonID, instanceID, solarSystemID };
+      const active = isCurrentDungeonSite(site, here, inside);
+      if (!active && expiryTime < now) return [];
+      return [{ ...site, kind: "escalation" as const, active, expiryTime, targetID: null,
+        nameID: id(field(dest, "dungeonNameID")), transmissionID: id(row.journalEntryTemplateID),
+        jumps: solarSystemID === here ? 0 : jumps?.get(solarSystemID) ?? null }];
+    });
+    const jobs = await addTravelDungeonData(rows);
+    return store.station.get().online?.characterID === pilot.characterID ? jobs : [];
+  }
+
   async function dungeonJobs(): Promise<readonly DungeonJob[]> {
     askCurrentDungeon();
-    const [anomalies, homefront, warSites, activeObjective] = await Promise.all([
-      anomalyDungeonJobs(), homefrontDungeonJobs(), warDungeonJobs(), activeObjectiveDungeonJob(),
+    const [anomalies, homefront, warSites, activeObjective, expeditions] = await Promise.all([
+      anomalyDungeonJobs(), homefrontDungeonJobs(), warDungeonJobs(), activeObjectiveDungeonJob(), escalationDungeonJobs(),
     ]);
-    const jobs: DungeonJob[] = [...anomalies, ...homefront, ...warSites];
+    const jobs: DungeonJob[] = [...anomalies, ...homefront, ...warSites, ...expeditions];
     if (activeObjective) {
       const index = jobs.findIndex((job) => job.kind === activeObjective.kind && job.instanceID === activeObjective.instanceID);
       if (index === -1) jobs.push(activeObjective);

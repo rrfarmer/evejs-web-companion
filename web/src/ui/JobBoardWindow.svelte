@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { filetimeToUnixMs } from "../bridge/activity.ts";
   // jobboard ui/job_board_window.JobBoardWindow (OpenJobBoardWindow, Alt-J; caption UI/Opportunities/WindowTitle,
   // 720 x 960): the header's tabs - the browse page (WindowTitle), Active (TabNameActive, with its count) and Unclaimed
   // Rewards (TabNameUnclaimedRewards, with its count) - and a job's page (the details page) in place of the tab's
@@ -266,7 +267,8 @@
     return { key: `mission:${m.agentID}`, title: m.missionTitle || (m.missionTitleID ? word(`#${m.missionTitleID}`) : ""), systemName: systemName(system), jumps: jumpsTo(system), expiry: missionExpiry(m) }; };
   const dailyInfo = (d: DailyGoal): JobSortInfo => ({ key: `daily:${d.goalID}`, title: d.nameID ? word(`#${d.nameID}`) : "", systemName: "", jumps: 0.5, expiry: d.activeUntilMs ?? null });
   const dungeonInfo = (d: DungeonJob): JobSortInfo => { const nameID = ("nameID" in d ? d.nameID : null) ?? d.data?.nameID ?? null;
-    return { key: `dungeon:${d.kind}:${d.instanceID}`, title: nameID ? word(`#${nameID}`) : "", systemName: systemName(d.solarSystemID), jumps: d.jumps, expiry: null }; };
+    return { key: `dungeon:${d.kind}:${d.instanceID}`, title: nameID ? word(`#${nameID}`) : "", systemName: systemName(d.solarSystemID), jumps: d.jumps,
+      expiry: d.kind === "escalation" ? filetimeToUnixMs(d.expiryTime) : null }; };
   const operationInfo = (o: MercenaryDenActivity): JobSortInfo => ({ key: `op:${o.id}`, title: operationName(o), systemName: systemName(o.solarSystemID), jumps: jumpsTo(o.solarSystemID), expiry: o.expiresAt ?? null });
   // The systems the browse page's jobs are in: their agents' systems asked, then the jump counts to them
   $effect(() => {
@@ -479,16 +481,25 @@
   // cosmic signatures' providers, DungeonJob; a signature never in Browse): in
   // Browse jobs allowed by each provider, and Active jobs the pilot is tracking or inside.
   let dungeons = $state<readonly DungeonJob[]>([]);
+  let nowForExpeditions = $state(Date.now());
+  const availableDungeons = $derived(dungeons.filter(job => job.kind !== "escalation" || job.active ||
+    job.expiryTime > BigInt(nowForExpeditions) * 10_000n + 116_444_736_000_000_000n));
+  $effect(() => {
+    if (!dungeons.some(job => job.kind === "escalation")) return;
+    nowForExpeditions = Date.now();
+    const timer = setInterval(() => { nowForExpeditions = Date.now(); }, 1_000);
+    return () => clearInterval(timer);
+  });
   let openDungeon = $state<Pick<DungeonJob, "kind" | "instanceID"> | null>(null);
   const trackedDungeonIDs = $derived.by(() => {
     void $trackedJobsChanged;
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
-  const activeDungeons = $derived(dungeons.filter((d) => d.active || trackedDungeonIDs.has(dungeonJobID(d))));
-  const browseDungeons = $derived(dungeons.filter(isDungeonInBrowse));
+  const activeDungeons = $derived(availableDungeons.filter((d) => d.active || d.kind === "escalation" || trackedDungeonIDs.has(dungeonJobID(d))));
+  const browseDungeons = $derived(availableDungeons.filter(isDungeonInBrowse));
   const shownDungeons = $derived(tab === "unclaimed" ? [] : (tab === "active" ? activeDungeons : browseDungeons)
     .filter(d => keep(dungeonJobTags(d), dungeonInfo(d))));
-  const dungeonOpen = $derived(dungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
+  const dungeonOpen = $derived(availableDungeons.find((d) => d.kind === openDungeon?.kind && d.instanceID === openDungeon.instanceID) ?? null);
   setContext<() => RelatedDungeonJobs>(DUNGEON_OPPORTUNITIES, () => ({ jobs: browseDungeons, open: openDungeonPage }));
   $effect(() => {
     void $trackedJobsChanged;
@@ -497,6 +508,7 @@
     void $waypoints;
     void $flight.status?.solarSystemID;
     void $flight.status?.docked;
+    void $station.online?.characterID;
     void $station.online?.warFactionID;
     let current = true;
     void flow.dungeonJobs().then((rows) => { if (current) dungeons = rows; }, () => {});
