@@ -299,8 +299,11 @@ function portraitPreviewMakeup(appearance, gender, styles, locations, names) {
     const painted = styles.beard.startsWith("beard_");
     const base = painted ? "stubble" : styles.beard;
     makeup.push({ asset: `${stem}/makeup/beard/${base}/default.json`, weight: 1, gloss: null });
-    if (painted) makeup.push({ asset: `${stem}/makeup/beard/${styles.beard}/hair_${hair?.palette ?? "default"}.json`,
-      weight: 1, gloss: null, primaryScale: 0.2 + 0.8 * (portraitHairDarkness(appearance) ?? 0) });
+    if (painted) {
+      const palette = hair ? `hair_${hair.palette}` : "default";
+      makeup.push({ asset: `${stem}/makeup/beard/${styles.beard}/${palette}.json`, weight: 1, gloss: null,
+        ...(hair ? { primaryScale: 0.2 + 0.8 * (portraitHairDarkness(appearance) ?? 0) } : {}) });
+    }
   }
   return { iris, makeup };
 }

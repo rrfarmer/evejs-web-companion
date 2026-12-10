@@ -6127,7 +6127,7 @@ function portraitIrisAsset(value: unknown, model?: PortraitHead | null): string 
   return match && (model === undefined || match[1] === model) ? match[0] : null;
 }
 
-const portraitBeardPath = /^\/client-assets\/portrait-head\/male\/makeup\/beard\/(?:(?:beard_(?:0[1-9]|10))\/hair_(?:default|\d{2}_a)(?:~\d{2}_bc)?|(?:stubble|fiveoc)\/default)\.json$/;
+const portraitBeardPath = /^\/client-assets\/portrait-head\/male\/makeup\/beard\/(?:beard_(?:0[1-9]|10)\/(?:default|hair_(?:default|\d{2}_a)(?:~\d{2}_bc)?)|(?:stubble|fiveoc)\/default)\.json$/;
 const portraitAugmentationPath = /^\/client-assets\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r))\/(?:[a-z0-9_]|%20)+\.json$/;
 const portraitHeadTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/head\/(?:tattooface|tattooelab)[a-z0-9_]+\.json$/;
 const portraitSleeveTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/(armleft|armright)\/sleeve(?:0[1-9]|1[0-5])\.json$/;
