@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { firstPartySkinName, loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import { firstPartySkinName, loadFirstPartySkinCatalog, loadSkinLicenseTypes, marketLicensesForMaterial, SKIN_MATERIAL_TYPE_ID, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import DefaultSkinButton from "./DefaultSkinButton.svelte";
+  import { showMarketDetails } from "./marketDetails.ts";
   import ShipParagonHub from "./ShipParagonHub.svelte";
+  import { showInfo } from "./showInfo.ts";
 
   let { store, flow, typeID, shipName, selected, pick, openParagonHub }: {
     store: ClientStore; flow: AppFlow; typeID: number; shipName: string; selected: number | null;
@@ -29,6 +33,10 @@
   const licensedLabel = "UI/ShipCosmetics/LicensedSkins";
   const unlicensedLabel = "UI/ShipCosmetics/UnlicensedSkins";
   const emptyLabel = "UI/Skins/NoSkins";
+  const showInfoLabel = "UI/Commands/ShowInfo";
+  const marketLabel = "UI/Inventory/ItemActions/ViewTypesMarketDetails";
+  const menu = new ContextMenu();
+  onDestroy(() => menu.close());
   let catalog = $state.raw<readonly FirstPartySkin[] | null>(null);
   let owned = $state.raw<ReadonlySet<number>>(new Set());
   let failed = $state(false);
@@ -54,7 +62,7 @@
     catalog = null;
     owned = new Set();
     failed = false;
-    flow.requestWords([licensedLabel, unlicensedLabel, emptyLabel]);
+    flow.requestWords([licensedLabel, unlicensedLabel, emptyLabel, showInfoLabel, marketLabel]);
     void Promise.all([loadFirstPartySkinCatalog(hull), flow.loadFirstPartySkinLicenses(hull)])
       .then(([rows, licenses]) => {
         if (!current) return;
@@ -62,13 +70,33 @@
         catalog = rows;
         flow.requestWords([...new Set(rows.flatMap(row => row.nameID ? [`#${row.nameID}`] : []))]);
       }).catch(() => { if (current) failed = true; });
-    return () => { current = false; };
+    return () => { current = false; menu.close(); };
   });
 
   $effect(() => {
     if (selected === null || !list || !catalog) return;
     list.querySelector(`[data-preview-skin-material="${selected}"]`)?.scrollIntoView({ block: "nearest" });
   });
+
+  function openMenu(event: MouseEvent | KeyboardEvent, materialID: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const button = event.currentTarget as HTMLButtonElement;
+    const bounds = button.getBoundingClientRect();
+    const hullID = typeID;
+    menu.open(event instanceof MouseEvent ? event.clientX : bounds.left,
+      event instanceof MouseEvent ? event.clientY : bounds.bottom, [
+        { path: showInfoLabel, label: word(showInfoLabel, "Show Info"), info: true,
+          run: e => showInfo({ kind: "type", typeID: SKIN_MATERIAL_TYPE_ID, itemID: materialID }, { shift: e?.shiftKey }) },
+        null,
+        { path: marketLabel, label: word(marketLabel, "View Market Details"), run: () => {
+          void loadSkinLicenseTypes().then(licenses => {
+            const license = marketLicensesForMaterial(licenses, materialID).get(hullID);
+            if (license !== undefined) showMarketDetails(license);
+          }).catch(() => {});
+        } },
+      ], button);
+  }
 </script>
 
 <aside class="preview-skins" bind:this={list} aria-label="SKINs" data-preview-skins>
@@ -87,6 +115,10 @@
           <div class="preview-skin-row">
             <button type="button" data-preview-skin={row.skinID} data-preview-skin-material={row.materialSetID}
               aria-pressed={selected !== null && selected === row.materialSetID} disabled={row.materialSetID === null}
+              oncontextmenu={event => openMenu(event, row.materialID)}
+              onkeydown={event => {
+                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMenu(event, row.materialID);
+              }}
               onclick={() => pick(selected === row.materialSetID ? null : row.materialSetID)}>{nameOf(row)}</button>
             {#if licensed}
               <DefaultSkinButton {flow} {store} {typeID} skin={row.skinID} isDefault={defaultSkin === row.skinID} />

@@ -33,7 +33,12 @@ interface SkinLicenseType {
   readonly nameID: number;
   readonly hulls: readonly number[];
   readonly materialSetID?: number | null;
+  readonly skinID?: number;
+  readonly materialID?: number;
+  readonly visible?: boolean;
 }
+
+export const SKIN_MATERIAL_TYPE_ID = 34870;
 
 let licenseTypes: Promise<ReadonlyMap<number, SkinLicenseType>> | undefined;
 
@@ -46,6 +51,22 @@ export function loadSkinLicenseTypes(): Promise<ReadonlyMap<number, SkinLicenseT
     licenseTypes = undefined;
     throw error;
   });
+}
+
+/** Shipskins.GetLicensesForTypeWithMaterial reads visible skins, then each skin's licenses in FSD key order. */
+export function marketLicensesForMaterial(
+  catalog: ReadonlyMap<number, SkinLicenseType>, materialID: number,
+): ReadonlyMap<number, number> {
+  const licenses = [...catalog.values()].filter(row => row.skinID !== undefined &&
+    row.visible && row.materialID === materialID);
+  licenses.sort((a, b) => (a.skinID ?? 0) - (b.skinID ?? 0) || a.typeID - b.typeID);
+  const firstByHull = new Map<number, number>();
+  for (const license of licenses) {
+    for (const hull of license.hulls) {
+      if (!firstByHull.has(hull)) firstByHull.set(hull, license.typeID);
+    }
+  }
+  return firstByHull;
 }
 
 let collection: Promise<readonly CharacterSkin[]> | undefined;

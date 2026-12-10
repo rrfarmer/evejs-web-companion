@@ -81,7 +81,8 @@ export function buildFirstPartySkinLicenseTypes(sdeDir) {
     const material = skin && materials.get(skin.skinMaterialID);
     if (!material || skin.isStructureSkin === true) return [];
     return [{ typeID: license.licenseTypeID ?? license._key, days: license.duration, singleUse: license.isSingleUse === true,
-      nameID: material.displayNameID, hulls: skin.types ?? [], materialSetID: material.materialSetID ?? null }];
+      nameID: material.displayNameID, hulls: skin.types ?? [], materialSetID: material.materialSetID ?? null,
+      skinID: license.skinID, materialID: skin.skinMaterialID, visible: skin.visibleTranquility === true }];
   });
 }
 

@@ -8,9 +8,11 @@
   import ShowInfo from "./ShowInfo.svelte";
   import ShipInfoContent from "./ShipInfoContent.svelte";
   import MedalInfo from "./MedalInfo.svelte";
+  import InfoSkinMaterial from "./InfoSkinMaterial.svelte";
+  import { SKIN_MATERIAL_TYPE_ID } from "../bridge/firstPartySkins.ts";
   import ErrorBoundary from "./ErrorBoundary.svelte";
   import { infoWindowLabel } from "./infoWindowLabel.ts";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { infoShiftPressed } from "./showInfo.ts";
   import { notify } from "./notices.ts";
 
@@ -48,8 +50,18 @@
   }
   $effect(() => { if (!host) return; const observer = new ResizeObserver(fit); observer.observe(host.element); fit(); return () => observer.disconnect(); });
   $effect(() => { $windows; untrack(fit); });
-  $effect(() => { session.flow.requestWords(["UI/Control/EveWindow/Previous", "UI/Control/EveWindow/Next", "/Carbon/UI/Controls/Window/Loading"]); });
+  const materialLabel = "UI/Skins/Material";
+  const infoCaption = "UI/InfoWindow/InfoWindowCaption";
+  $effect(() => { session.flow.requestWords(["UI/Control/EveWindow/Previous", "UI/Control/EveWindow/Next", "/Carbon/UI/Controls/Window/Loading", materialLabel, infoCaption]); });
   function word(key: string, fallback: string): string { return plainText($words.templates[key] ?? "") || fallback; }
+  function windowTitle(w: InfoWindowState): string {
+    const subject = w.captionEntry.subject;
+    if (subject.kind === "type" && subject.typeID === SKIN_MATERIAL_TYPE_ID && subject.itemID !== undefined) {
+      return plainText(formatTemplate($words.templates[infoCaption] || "{infoObject}: Information",
+        { infoObject: word(materialLabel, "Material") }, { nameOf: () => "" }));
+    }
+    return infoWindowLabel(w, $names.resolved);
+  }
   function focus(w: InfoWindowState): void { model.focus(w.id, (host?.topZ() ?? Math.max(0, ...windows.get().map(w => w.z))) + 1); }
   function resize(w: InfoWindowState, width: number, height: number): void {
     const ship = w.entry.identity.content === "ship";
@@ -85,6 +97,8 @@
   {#key w.reconstruction}
     <div use:reconstructed>{#if w.contentConstructed}<ErrorBoundary name={infoWindowLabel(w, $names.resolved)}>
       {#if w.entry.subject.kind === "medal"}<MedalInfo store={session.store} flow={session.flow} subject={w.entry.subject} reads={w.reads} />
+      {:else if w.entry.subject.kind === "type" && w.entry.subject.typeID === SKIN_MATERIAL_TYPE_ID && w.entry.subject.itemID !== undefined}
+        <InfoSkinMaterial store={session.store} flow={session.flow} materialID={w.entry.subject.itemID} />
       {:else if w.entry.identity.content === "ship" && w.entry.identity.typeID !== null}
         {@const expanded = w.w >= 640 && !host?.mobile}
         <ShipInfoContent store={session.store} flow={session.flow} subject={w.subject} typeID={w.entry.identity.typeID} {expanded} height={w.h - 46} requirementsRequest={w.requirementsRequest} skinsRequest={w.skinsRequest}
@@ -99,13 +113,13 @@
   {#each $windows as w (w.id)}
     {#if w.modal}
       <div use:portal class="info-modal-shade" style:display={visible && !w.minimized ? undefined : "none"}>
-        <div class="info-modal" tabindex="-1" role="dialog" aria-modal={visible && !w.minimized} aria-label={infoWindowLabel(w, $names.resolved)}>
-          <header><strong>{infoWindowLabel(w, $names.resolved)}</strong>{@render historyControls(w)}<button type="button" class="minor" aria-label="Close" onclick={() => model.close(w.id)}>✕</button></header>
+        <div class="info-modal" tabindex="-1" role="dialog" aria-modal={visible && !w.minimized} aria-label={windowTitle(w)}>
+          <header><strong>{windowTitle(w)}</strong>{@render historyControls(w)}<button type="button" class="minor" aria-label="Close" onclick={() => model.close(w.id)}>✕</button></header>
           <div class="info-modal-body" inert={w.loading} aria-busy={w.loading}>{@render contents(w)}</div>
         </div>
       </div>
     {:else}
-      <DesktopWindow win={{ ...w, minimized: w.minimized || (!!host?.mobile && w.id !== mobileID) }} title={infoWindowLabel(w, $names.resolved)} focused={w.z >= (host?.topZ() ?? 0)} loading={w.loading}
+      <DesktopWindow win={{ ...w, minimized: w.minimized || (!!host?.mobile && w.id !== mobileID) }} title={windowTitle(w)} focused={w.z >= (host?.topZ() ?? 0)} loading={w.loading}
         onFocus={() => focus(w)} onClose={() => model.close(w.id)} onToggleMinimize={() => model.minimize(w.id)}
         onMove={(x, y) => model.geometry(w.id, { x, y, w: w.w, h: w.h })} onResize={(width, height) => resize(w, width, height)}>
         {#snippet headerActions()}{@render historyControls(w)}{/snippet}
