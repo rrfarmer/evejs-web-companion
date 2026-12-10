@@ -100,10 +100,33 @@
   }
   function selectRow(event: MouseEvent, row: SecurityStatusTransaction) {
     (event.currentTarget as HTMLTableRowElement).querySelector("button")?.focus({ preventScroll: true });
-    const next = selectScrollRow(ordered, selectedRows, selectionAnchor, ordered.indexOf(row),
-      event.shiftKey, event.ctrlKey || event.metaKey);
+    selectAt(ordered.indexOf(row), event.shiftKey, event.ctrlKey || event.metaKey);
+  }
+
+  function selectAt(index: number, shift: boolean, additive: boolean) {
+    const next = selectScrollRow(ordered, selectedRows, selectionAnchor, index, shift, additive);
     selectedRows = next.rows;
     selectionAnchor = next.anchor;
+  }
+
+  function browseRows(event: KeyboardEvent) {
+    const upward = event.key === "ArrowUp";
+    const additive = event.ctrlKey || event.metaKey;
+    const indexes = ordered.flatMap((row, index) => selectedRows.has(row) ? [index] : []);
+    const first = indexes[0], last = indexes.at(-1);
+    let next: number;
+    if (first === undefined || last === undefined) next = upward ? ordered.length - 1 : 0;
+    else if (event.shiftKey && !additive) {
+      // Shrink or grow the edge opposite the native Scroll's selection anchor.
+      const extendsUp = selectionAnchor !== null && first < selectionAnchor;
+      next = (extendsUp ? first : last) + (upward ? -1 : 1);
+    } else next = upward ? first - 1 : last + 1;
+    event.stopPropagation();
+    if (next < 0 || next >= ordered.length) return;
+    event.preventDefault();
+    selectAt(next, event.shiftKey, additive);
+    const tableBody = (event.currentTarget as HTMLButtonElement).closest("tbody");
+    tableBody?.rows[next]?.querySelector("button")?.focus();
   }
 
   function contextDetails(event: MouseEvent | KeyboardEvent, row: SecurityStatusTransaction) {
@@ -130,6 +153,10 @@
   function rowShortcut(event: KeyboardEvent, row: SecurityStatusTransaction) {
     if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
       contextDetails(event, row);
+      return;
+    }
+    if (!event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      browseRows(event);
       return;
     }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
