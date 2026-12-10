@@ -116,7 +116,7 @@
       "UI/Agency/LevelX", "UI/Common/Unknown", "UI/Agency/RoamingEnemies", "UI/Common/NothingFound", "UI/Common/Location", "UI/Generic/CurrentSystem", "UI/Common/WithinJumps",
       "UI/Agency/ContentOfAnyDistance", "Tooltips/CharacterSheet/SecurityStatus", "UI/Agency/AnySecurity", "UI/Common/HighSec", "UI/Common/LowSec", "UI/Common/NullSec",
       "UI/Calendar/CalendarWindow/Filters", "UI/Commands/ResetAll", "UI/Agency/resetAllPageFilters", "UI/Common/Information", "UI/Agency/CombatSiteTypes",
-      "UI/Neocom/UndockBtn", "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet", "UI/Inflight/WarpToBookmark", "UI/Inflight/Warping", "UI/Agency/NumberOfBeltsInSystem", "UI/Agency/BeltsInSystem",
+      "UI/Neocom/UndockBtn", "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet", "UI/Inflight/WarpToBookmark", "UI/Commands/WarpTo", "UI/Inflight/Warping", "UI/Agency/NumberOfBeltsInSystem", "UI/Agency/BeltsInSystem",
       "UI/Agency/OreTypesInBelt", "UI/Agency/NumberOfSignaturesInSystem", "UI/Agency/SignaturesInSystem", "UI/Agency/SignaturesNote", "UI/Agency/NumberOfEscalationsInSystem", "UI/Agency/EscalationsInSystem",
       "UI/Locations/LocationAsteroidBeltFormatter", "UI/Ledger/OreTypeFilter", "UI/Generic/Any", "UI/Agency/EscalationDescription", "UI/Market/Marketbase/ExpiresIn", "UI/Agency/NumberOfSitesInSystem", "UI/Dungeons/GameplayDescriptionHeader", "UI/Common/Description",
       UNKNOWN[kind], ...INFO[kind], ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
@@ -139,7 +139,7 @@
   function actionOf(s: AgencySiteSystem): Action {
     if (s.solarSystemID === hereSystem) {
       if (docked) return "undock";
-      return homefront && chosenSite?.targetID ? "warp" : null;
+      return chosenSite && (escalations || homefront && chosenSite.targetID) ? "warp" : null;
     }
     const last = $waypoints[$waypoints.length - 1];
     return last === s.solarSystemID ? "destinationSet" : "setDestination";
@@ -154,6 +154,7 @@
     error = null;
     try {
       if (action === "undock") await flow.undock();
+      else if (action === "warp" && escalations && chosenSite) await flow.warpToExpedition(chosenSite.instanceID, s.solarSystemID);
       else if (action === "warp" && chosenSite?.targetID) await flow.warpToProbeResult(chosenSite.targetID, $warpDistance || 0);
       else if (action === "setDestination") await flow.setDestination(s.solarSystemID);
     } catch (cause) {
@@ -246,7 +247,7 @@
           {/if}
           {#if action}
             <button type="button" disabled={busy || action === "destinationSet" || (action === "warp" && warping)} onclick={() => void act(s)}>
-              {word(action === "warp" && warping ? "UI/Inflight/Warping" : LABEL[action])}
+              {word(action === "warp" ? warping ? "UI/Inflight/Warping" : escalations ? "UI/Commands/WarpTo" : LABEL.warp : LABEL[action])}
             </button>
           {/if}
         </div>

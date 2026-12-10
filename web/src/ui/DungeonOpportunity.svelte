@@ -46,7 +46,8 @@
   const targetID = $derived("targetID" in job ? job.targetID : null);
   const systemName = $derived(resolvedName($names.resolved, "system", job.solarSystemID, ""));
   const security = $derived($names.systemSecurity?.[job.solarSystemID] ?? null);
-  const action = $derived(dungeonTravelAction({ local, inside, docked, destinationSet: destination, jumps: job.jumps, targetID }));
+  const action = $derived(dungeonTravelAction({ local, inside, docked, destinationSet: destination, jumps: job.jumps,
+    targetID, canWarpByInstance: job.kind === "escalation" }));
   const actionLabels = { destination: "UI/Inflight/SetDestination", jump: "UI/Inflight/Jump",
     undock: "UI/Neocom/UndockBtn", warp: "UI/Objectives/Titles/WarpToSite" };
   const travelTitle = "UI/Objectives/Titles/TravelToSite";
@@ -91,6 +92,7 @@
       if (action === "destination") await flow.setDestination(job.solarSystemID);
       else if (action === "jump") await flow.jumpAlongWaypoints(job.solarSystemID);
       else if (action === "undock") await flow.undock();
+      else if (job.kind === "escalation") await flow.warpToExpedition(job.instanceID, job.solarSystemID);
       else if (targetID) await flow.warpToProbeResult(targetID, $warpDistance || 0);
     } catch (cause) {
       error = panelErrorWords(cause);

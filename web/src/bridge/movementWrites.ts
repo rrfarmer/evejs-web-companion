@@ -520,6 +520,15 @@ export async function warpToLaunch(act: Ask, flightNow: () => Promise<FlightNow>
   await act("beyonce", "CmdWarpToStuff", ["launch", launchID]);
 }
 
+/** EscalationSiteJob._warp_to_location sends only the private expedition's instance ID. */
+export async function warpToExpedition(act: Ask, flightNow: () => Promise<FlightNow>, instanceID: number, systemID: number): Promise<void> {
+  if (!isAnID(instanceID)) throw new Error("An expedition is required.");
+  const flight = await flightNow();
+  if (!flight.inSpace) throw new Error("The ship is not in space; undock first.");
+  if (flight.solarSystemID !== systemID) throw new Error("The expedition is in another solar system.");
+  await act("beyonce", "CmdWarpToStuff", ["epinstance", instanceID]);
+}
+
 /**
  * Warps the pilot's ship to a thing in space, as the client's menu does: to stop `range` metres short of it, one
  * of the seven distances the menu offers. Fails as the call fails, and before it where the range is none of

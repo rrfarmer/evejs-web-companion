@@ -92,9 +92,10 @@ export type DungeonTravelAction = "destination" | "jump" | "undock" | "warp";
 export function dungeonTravelAction(state: {
   readonly local: boolean; readonly inside: boolean; readonly docked: boolean;
   readonly destinationSet: boolean; readonly jumps: number | null; readonly targetID: string | null;
+  readonly canWarpByInstance?: boolean;
 }): DungeonTravelAction | null {
   if (state.inside) return null;
-  if (state.local) return state.docked ? "undock" : state.targetID ? "warp" : null;
+  if (state.local) return state.docked ? "undock" : state.targetID || state.canWarpByInstance ? "warp" : null;
   if (!state.jumps) return null;
   if (!state.destinationSet) return "destination";
   return state.docked ? "undock" : "jump";

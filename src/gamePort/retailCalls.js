@@ -289,6 +289,7 @@ const rangeOf = (value) => (value !== null && typeof value === "object" && value
  *               the sensor suite has no site of its own for it; the range None from the scanner's list
  *               (scannerListEntries 276), a distance from the overlay's bracket. No recording has one.
  *   'launch'    journal.py 453: nothing.
+ *   'epinstance' EscalationSiteJob._warp_to_location: the awarded instance ID, with nothing else.
  *
  * The routes send a range for an item every time, for the others only where it is above nought, and `fleet`
  * never. So a warp is given the keywords its caller in the client sends: the range that was said, or the nought
@@ -358,13 +359,16 @@ const warping = (args, kwargs, context) => {
     case "launch":
       if (!aThingsID(which) || said.length > 0) return notAClients("The client warps to a launch by its number, and with nothing else.");
       return {};
+    case "epinstance":
+      if (!aThingsID(which) || said.length > 0) return notAClients("The client warps to an expedition by its instance number, and with nothing else.");
+      return {};
     // movementFunctions._WarpToMoonMiningPoint (484 to 494): CmdWarpToStuff(WarpSubjects.MOON_MINING_POINT, moonID,
     // minRange=warpRange, fleet=fleet) - the range the menu's float (GetDefaultActionDistance('WarpTo') or one of the seven)
     case "moonMiningPoint":
       if (!aThingsID(which)) return notAClients("The client warps to a moon's mining point by the moon's number.");
       return made({ minRange: asReal(range ?? 0), fleet: false });
     default:
-      return notAClients("No route warps to that: an item, a fleet member, a bookmark, a scan result, a launch or a moon's mining point.");
+      return notAClients("The warp subject is not used by a supported client route.");
   }
 };
 /** autopilot.AP_WarpToDestID (465): GetRemotePark().CmdWarpToStuffAutopilot(destinationID), the one thing and nothing else. */

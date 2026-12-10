@@ -18,12 +18,13 @@
     open: (event: MouseEvent) => void;
     key: (event: KeyboardEvent) => void;
   };
-  let { store, flow, systemID, onOpen, tracking, onShowSystem, onShowMapBrowser, children }: {
+  let { store, flow, systemID, onOpen, tracking, onShowSystem, onShowMapBrowser, warp, children }: {
     store: ClientStore; flow: AppFlow; systemID: number;
     onOpen: (separate: boolean) => void;
     tracking: () => { tracked: boolean; toggle: () => void } | null;
     onShowSystem?: (id: number) => void;
     onShowMapBrowser?: (id: number) => void;
+    warp?: () => void;
     children: Snippet<[Handlers]>;
   } = $props();
   const labels = {
@@ -31,6 +32,7 @@
     view: ["UI/Opportunities/ViewOpportunity", "View Opportunity"],
     track: ["UI/Common/Track", "Track"],
     untrack: ["UI/Common/Untrack", "Untrack"],
+    warp: ["UI/Objectives/Titles/WarpToSite", "Warp to Site"],
   } as const;
   const menu = new ContextMenu();
   let bookmark = $state.raw<BookmarkPlace | null>(null);
@@ -51,6 +53,7 @@
     event.stopPropagation();
     const id = systemID;
     const entries: (ContextEntry | null)[] = [];
+    if (warp) entries.push({ path: labels.warp[0], label: word(labels.warp), run: warp }, null);
     if (id > 0) {
       const names = store.names.get().resolved;
       const name = resolvedName(names, "system", id, String(id));

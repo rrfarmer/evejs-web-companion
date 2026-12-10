@@ -1302,6 +1302,7 @@ import {
   droneFleetOrder,
 } from "../bridge/boundEntityWrites.ts";
 import { alignTo as alignToCall, alignToPosition as alignToPositionCall, alignToBookmark as alignToBookmarkCall, approach as approachCall, approachBookmark as approachBookmarkCall, approachMissionLocation as approachMissionLocationCall, autopilotWarp as autopilotWarpCall, warpToFleetMember as warpToFleetMemberCall, warpFleetToMember as warpFleetToMemberCall, toMemberBeacon as toMemberBeaconCall, warpToItem as warpToItemCall, warpToMoonMiningPoint as warpToMoonMiningPointCall, goToPoint, keepAtRange as keepAtRangeCall, orbit as orbitCall, stopShip as stopShipCall, warpToBookmark as warpToBookmarkCall, warpToLaunch as warpToLaunchCall, warpToMissionLocation as warpToMissionLocationCall, warpToScanResult as warpToScanResultCall, type FlightNow, type SitesReadIn } from "../bridge/movementWrites.ts";
+import { warpToExpedition as warpToExpeditionCall } from "../bridge/movementWrites.ts";
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
@@ -4618,6 +4619,7 @@ export interface AppFlow {
   readonly expeditionTransmission: ReadableSignal<(EscalationDungeonJob & { readonly characterID: number }) | null>;
   closeExpeditionTransmission(): void;
   escalationDungeonJobs(trackedOnly?: boolean): Promise<readonly EscalationDungeonJob[]>;
+  warpToExpedition(instanceID: number, systemID: number): Promise<void>;
   /**
    * The Agency's Incursions (ContentProviderIncursions): map.GetIncursionGlobalReport's incursions sorted by the jumps to
    * their staging system, the distance and security filters on it; each with its constellation and jumps.
@@ -44301,6 +44303,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     expeditionTransmission: readonlySignal(expeditionTransmission),
     closeExpeditionTransmission: () => expeditionTransmission.set(null),
     escalationDungeonJobs,
+    warpToExpedition: (instanceID, systemID) => warpToExpeditionCall(bridgeDo, readFlightNow, instanceID, systemID),
     agencyIncursions,
     agencyPlanetaryProduction,
     agencyCorpStandings,

@@ -4,9 +4,9 @@
   import LabelText from "./LabelText.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { speaker, line, closeLabel, portrait, close, caption, action }: {
+  let { speaker, line, closeLabel, portrait, close, caption, action, error }: {
     speaker: string; line: string; closeLabel: string; portrait: string | null; close: () => void;
-    caption?: string; action?: { label: string; run: () => void };
+    caption?: string; action?: { label: string; run: () => void; disabled?: boolean }; error?: string | null;
   } = $props();
 
   onMount(() => { void playUiEvent("npe_aura_incoming_transmission_play"); });
@@ -17,8 +17,9 @@
   <div class="content">
     <header>{#if caption}<small>{caption}</small>{/if}{speaker}</header>
     <div class="line"><LabelText markup={line} /></div>
+    {#if error}<p role="status">{error}</p>{/if}
     <footer>
-      {#if action}<button type="button" onclick={action.run}>{action.label}</button>{/if}
+      {#if action}<button type="button" disabled={action.disabled} onclick={action.run}>{action.label}</button>{/if}
       <button type="button" onclick={close}>{closeLabel}</button>
     </footer>
   </div>
