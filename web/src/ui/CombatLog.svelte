@@ -21,7 +21,8 @@
   const words = $derived(store.words), names = $derived(store.names), station = $derived(store.station);
   const labels = {
     kills: "UI/Corporations/Wars/Killmails/ShowKills", losses: "UI/Corporations/Wars/Killmails/ShowLosses",
-    report: "UI/Corporations/Wars/Killmails/KillReport", info: "UI/Commands/ShowInfo",
+    characterLink: "UI/Corporations/Wars/Killmails/KillLinkCharacter", structureLink: "UI/Corporations/Wars/Killmails/KillLinkStructure",
+    info: "UI/Commands/ShowInfo",
     copy: "UI/Control/Entries/CopyKillInformation", condensedCopy: "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/CopyKillInfo",
     external: "UI/Control/Entries/CopyExternalKillLink", filter: "UI/Inventory/Filter", close: "UI/Common/Buttons/Close",
   };
@@ -187,7 +188,13 @@
   }
   function drag(event: DragEvent, row: CombatLogReport) {
     const hash = hashes.get(row.killID);
-    if (hash) startLinkDrag(event, combatReportUrl(row.killID, hash), word(labels.report, "Kill Report"));
+    if (!hash) return;
+    const typeName = type(row.victimShipTypeID) || missingWord("UnknownShip");
+    const charName = owner(row.victimCharacterID) || missingWord("UnknownName");
+    const text = row.victimCharacterID === null
+      ? label(labels.structureLink, "Kill: {typeName}", { typeName })
+      : label(labels.characterLink, "Kill: {charName} ({typeName})", { charName, typeName });
+    startLinkDrag(event, combatReportUrl(row.killID, hash), text);
   }
 </script>
 
@@ -212,7 +219,8 @@
   {:else if condensed}
     <table><thead><tr>{#each fields as field (field)}<th>{word("UI/Common/" + field, field)}</th>{/each}</tr></thead>
       <tbody>{#each shown as row (row.killID)}
-        <tr data-combat-report={row.killID} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
+        <tr data-combat-report={row.killID} draggable={hashes.has(row.killID)}
+          ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
           <td>{combatReportDate(row)}</td><td>{type(row.victimShipTypeID) || missingWord("UnknownShip")}</td>
           <td><button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{owner(row.victimCharacterID) || missingWord("UnknownName")}</button></td>
           <td>{owner(row.victimCorporationID) || missingWord("UnknownCorporation")}</td>
