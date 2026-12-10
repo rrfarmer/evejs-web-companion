@@ -145,6 +145,7 @@
     return bounds;
   });
   let drag: { id: number; x: number; y: number; pan: boolean } | null = null;
+  let previewVerticalPanCursor = $state(false);
   type SkinUniforms = {
     portraitSkinDetail: { value: THREE.Texture };
     portraitSkinZone: { value: THREE.Texture };
@@ -1206,6 +1207,7 @@
     if (!outfit || (event.button !== 0 && event.button !== 2)) return;
     stopApparelEntry();
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pan: event.button === 2 };
+    previewVerticalPanCursor = characterPreview && event.button === 2;
     capturePointer(canvas, event.pointerId);
   }
 
@@ -1234,7 +1236,9 @@
     drag.x = event.clientX;
     drag.y = event.clientY;
     if (characterPreview && fullBodyBounds) {
-      if (drag.pan) {
+      const right = event.pointerType === "mouse" ? (event.buttons & 2) !== 0 : drag.pan;
+      previewVerticalPanCursor = right && (event.buttons & 1) === 0;
+      if (right) {
         const height = fullBodyBounds.max.y - fullBodyBounds.min.y;
         if (height > 0) {
           const shift = dy * 0.0006 * camera.position.distanceTo(cameraTarget);
@@ -1257,7 +1261,9 @@
   }
 
   function endDrag(event: PointerEvent): void {
-    if (drag?.id === event.pointerId) drag = null;
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    previewVerticalPanCursor = false;
   }
 
   function wheel(event: WheelEvent): void {
@@ -2004,7 +2010,8 @@
   });
 </script>
 
-<canvas bind:this={canvas} class:full-body={Boolean(outfit)} data-portrait-head={display} data-backdrop-state={backdropUrl ? backdropDisplay : undefined}
+<canvas bind:this={canvas} class:full-body={Boolean(outfit)} class:vertical-pan={previewVerticalPanCursor}
+  data-portrait-head={display} data-backdrop-state={backdropUrl ? backdropDisplay : undefined}
   data-portrait-hair={visibleHairstyle ? hairDisplay : undefined}
   data-portrait-outfit={outfit ? outfitDisplay : undefined}
   onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={endDrag} onlostpointercapture={endDrag}
@@ -2026,5 +2033,6 @@
   canvas { width: 100%; aspect-ratio: 1; object-fit: contain; }
   canvas.full-body { height: 100%; aspect-ratio: auto; cursor: grab; touch-action: none; }
   canvas.full-body:active { cursor: grabbing; }
+  canvas.full-body.vertical-pan { cursor: ns-resize; }
   p { margin: auto; color: #a8bbb6; }
 </style>
