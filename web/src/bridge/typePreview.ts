@@ -24,12 +24,6 @@ export interface TypePreviewTarget {
   garment?: ApparelPreview;
 }
 
-export function parsePreviewUrl(url: string): number | null {
-  const match = /^preview:\s*\+?(\d+)\s*$/i.exec(url);
-  const typeID = match ? Number(match[1]) : 0;
-  return Number.isSafeInteger(typeID) && typeID > 0 ? typeID : null;
-}
-
 export async function resolveTypePreview(typeID: number, facts: Pick<TypeMetaFacts, "categoryID" | "groupID"> | null | undefined,
   options: ApiOptions & { signal: AbortSignal }): Promise<TypePreviewTarget | null> {
   const { signal } = options;

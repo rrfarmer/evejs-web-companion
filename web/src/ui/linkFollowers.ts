@@ -24,7 +24,7 @@ import { parseHelpPointerUrl } from "../bridge/helpPointerLink.ts";
 import { parseShipSkinrDesignUrl, parseShipSkinrListingUrl } from "../bridge/shipSkinrListingLink.ts";
 import { hyperNetOfferLinkText, hyperNetOfferUrl, parseHyperNetOfferUrl } from "../bridge/hyperNetOfferLink.ts";
 import { missionBookmarkSystem, linkScheme, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
-import { parsePreviewUrl } from "../bridge/typePreview.ts";
+import { parsePreviewUrl } from "../bridge/previewLink.ts";
 import type { ContextMenu } from "../play/contextMenu.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import { mapLocationMenu } from "./mapLocationMenu.ts";

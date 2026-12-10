@@ -542,7 +542,8 @@ import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMIT
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
 import { combatReportDetails, decodeCombatLog, decodeCombatReport, parseCombatReportUrl, type CombatLogReport, type CombatReportWindow } from "../bridge/combatLog.ts";
-import { parsePreviewUrl, resolveTypePreview, type TypePreviewTarget } from "../bridge/typePreview.ts";
+import { parsePreviewUrl } from "../bridge/previewLink.ts";
+import { resolveTypePreview, type TypePreviewTarget } from "../bridge/typePreview.ts";
 import { decodeBulletins, type CorpBulletin } from "../bridge/corpBulletins.ts";
 import { decodeWars, type CorpWar, type WarAlly } from "../bridge/corpWars.ts";
 
