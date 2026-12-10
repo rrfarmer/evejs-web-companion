@@ -2109,6 +2109,8 @@
     topZ: () => topZ(),
     reveal: () => {},
     closeTab: closePlayWindow,
+    readWindowPlace: keptPlace,
+    saveWindowPlace: (id, rect) => keepPlace({ id, ...rect }),
     toggleShipSkinr: () => toggleAppWindow("shipSkinr"),
     openParagonHub,
   };

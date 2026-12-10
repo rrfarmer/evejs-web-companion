@@ -34,6 +34,7 @@
   const more = new ContextMenu();
   onDestroy(() => more.close());
   let layout = $state.raw<Readonly<Record<string, WindowRect>>>({});
+  let registeredPlaces = $state.raw<Readonly<Record<string, WindowRect>>>({});
   let hashes = $state.raw<ReadonlyMap<number, string>>(new Map());
   let layerOrder = $state.raw<Readonly<Record<string, number>>>({});
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number } | null>(null);
@@ -45,6 +46,14 @@
   let portraitOpening = 0;
   let previousHost: InfoWindowHost | null = null;
   let displayed: readonly CombatReportWindow[] = [];
+  const portraitID = "PortraitWindow";
+  const fullBodyID = "previewCharacterWnd";
+
+  $effect(() => {
+    void flow;
+    layout = {};
+    registeredPlaces = {};
+  });
 
   $effect(() => {
     const currentHost = host;
@@ -79,11 +88,30 @@
     const areaWidth = host?.element.clientWidth || innerWidth, areaHeight = host?.element.clientHeight || innerHeight;
     const width = Math.min(areaWidth, 650), height = Math.min(areaHeight, 640);
     const spread = view.id === "KillReportWnd" ? 0 : 24 * (view.report.killID % 6 + 1);
-    return layout[view.id] ?? {
+    return layout[view.id] ?? registeredPlace(view.id) ?? {
       x: Math.min(areaWidth - width, Math.round((areaWidth - width) / 2) + spread),
       y: Math.min(areaHeight - height, Math.round((areaHeight - height) / 2) + spread),
       w: width, h: height,
     };
+  }
+
+  function registeredPlace(id: string): WindowRect | null {
+    const saved = host?.readWindowPlace?.(id) ?? registeredPlaces[id];
+    if (!saved || !host) return null;
+    const width = host.element.clientWidth || innerWidth;
+    const height = host.element.clientHeight || innerHeight;
+    return {
+      x: Math.max(0, Math.min(saved.x, width - 48)),
+      y: Math.max(0, Math.min(saved.y, height - 30)),
+      w: Math.min(saved.w, width),
+      h: Math.min(saved.h, height),
+    };
+  }
+
+  function registerPlace(id: string, rect: WindowRect | undefined): void {
+    if (!rect) return;
+    registeredPlaces = { ...registeredPlaces, [id]: rect };
+    host?.saveWindowPlace?.(id, rect);
   }
 
   function close(id: string): void {
@@ -114,7 +142,7 @@
     const width = size.clientWidth || innerWidth, height = size.clientHeight || innerHeight;
     const w = Math.min(width, 520), h = Math.min(height, 596);
     characterPreview = null;
-    portrait = { characterID, rect: { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) },
+    portrait = { characterID, rect: registeredPlace(portraitID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) },
       z: host.topZ() + 1, opening: ++portraitOpening };
   }
 
@@ -122,7 +150,7 @@
     if (!host) return;
     const width = host.element.clientWidth || innerWidth, height = host.element.clientHeight || innerHeight;
     const w = Math.min(width, 540), h = Math.min(height, 560);
-    const rect = { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
+    const rect = registeredPlace(fullBodyID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
     characterPreview = { characterID, appearance, rect, z: host.topZ() + 1 };
     portrait = null;
     host.closeTab?.("characterSheet");
@@ -185,7 +213,8 @@
         minWidth={Math.min(host.element.clientWidth || innerWidth, 650)} minHeight={Math.min(host.element.clientHeight || innerHeight, 640)}
         onFocus={() => focus(view.id)} onClose={() => close(view.id)}
         onMove={(x, y) => { layout = { ...layout, [view.id]: { ...rect, x, y } }; }}
-        onResizeRect={next => { layout = { ...layout, [view.id]: next }; }}>
+        onResizeRect={next => { layout = { ...layout, [view.id]: next }; }}
+        onGeometryCommit={() => registerPlace(view.id, layout[view.id])}>
         {#snippet headerActions()}
           <span class="report-link" role="presentation" draggable={hashes.has(view.report.killID)} ondragstart={event => drag(event, view)}
             onpointerdown={event => event.stopPropagation()} title={dragHint}>{dragHint}</span>
@@ -203,6 +232,7 @@
         <CharacterPortraitWindow {store} {flow} characterID={portrait.characterID} rect={portrait.rect} z={portrait.z}
           focused={portrait.z >= host.topZ()} onFocus={focusPortrait} onClose={() => portrait = null}
           onFullBody={appearance => { if (portrait) showCharacterPreview(portrait.characterID, appearance); }}
+          onGeometryCommit={() => registerPlace(portraitID, portrait?.rect)}
           onMove={(x, y) => { if (portrait) portrait = { ...portrait, rect: { ...portrait.rect, x, y } }; }} />
       {/key}
     {/if}
@@ -213,6 +243,7 @@
           minWidth={Math.min(host.element.clientWidth || innerWidth, 420)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
           focused={characterPreview.z >= host.topZ()} onFocus={focusCharacterPreview} onClose={closeFullBodyPreview}
           onPortrait={() => { if (characterPreview) showPortrait(characterPreview.characterID); }}
+          onGeometryCommit={() => registerPlace(fullBodyID, characterPreview?.rect)}
           onMove={(x, y) => { if (characterPreview) characterPreview = { ...characterPreview, rect: { ...characterPreview.rect, x, y } }; }}
           onResize={rect => { if (characterPreview) characterPreview = { ...characterPreview, rect }; }} />
       {/key}

@@ -8,11 +8,12 @@
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
   import type { WindowRect } from "./windowResize.ts";
 
-  let { store, flow, characterID, appearance, rect, z, minWidth, minHeight, focused, onFocus, onMove, onResize, onClose, onPortrait }: {
+  let { store, flow, characterID, appearance, rect, z, minWidth, minHeight, focused, onFocus, onMove, onResize, onClose, onPortrait, onGeometryCommit }: {
     store: ClientStore; flow: AppFlow; characterID: number; appearance: CharacterPreviewAppearance;
     rect: WindowRect; z: number; minWidth: number; minHeight: number; focused: boolean;
     onFocus: () => void; onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
     onClose: () => void; onPortrait: () => void;
+    onGeometryCommit: () => void;
   } = $props();
   const captionLabel = "UI/InfoWindow/PortraitCaption";
   const portraitLabel = "UI/Preview/ViewPortrait";
@@ -32,7 +33,7 @@
 </script>
 
 <DesktopWindow win={{ id: "previewCharacterWnd", ...rect, z, minimized: false }} {title} {minWidth} {minHeight} {focused}
-  {onFocus} {onClose} {onMove} onResizeRect={onResize}>
+  {onFocus} {onClose} {onMove} {onGeometryCommit} onResizeRect={onResize}>
   <div class="character-preview" data-preview-character={characterID}>
     <div class="character-preview-stage">
       {#if appearance.model}

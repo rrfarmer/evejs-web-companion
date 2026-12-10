@@ -13,10 +13,11 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import type { WindowRect } from "./windowResize.ts";
 
-  let { store, flow, characterID, rect, z, focused, onFocus, onMove, onClose, onFullBody }: {
+  let { store, flow, characterID, rect, z, focused, onFocus, onMove, onClose, onFullBody, onGeometryCommit }: {
     store: ClientStore; flow: AppFlow; characterID: number; rect: WindowRect;
     z: number; focused: boolean; onFocus: () => void; onMove: (x: number, y: number) => void; onClose: () => void;
     onFullBody: (appearance: CharacterPreviewAppearance) => void;
+    onGeometryCommit: () => void;
   } = $props();
   const captionLabel = "UI/InfoWindow/PortraitCaption";
   const captureLabel = "UI/Commands/CapturePortrait";
@@ -98,7 +99,7 @@
   }
 </script>
 
-<DesktopWindow win={{ id: "PortraitWindow", ...rect, z, minimized: false }} {title} {focused} {onFocus} {onMove} {onClose} resizable={false}>
+<DesktopWindow win={{ id: "PortraitWindow", ...rect, z, minimized: false }} {title} {focused} {onFocus} {onMove} {onClose} {onGeometryCommit} resizable={false}>
   {#snippet headerActions()}
     <button type="button" class="win-btn portrait-more" aria-label="More options" title="More options"
       onpointerdown={event => event.stopPropagation()} onclick={options}>⋯</button>
