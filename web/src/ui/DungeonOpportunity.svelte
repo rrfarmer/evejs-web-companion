@@ -50,7 +50,7 @@
     targetID, canWarpByInstance: job.kind === "escalation" }));
   const actionLabels = { destination: "UI/Inflight/SetDestination", jump: "UI/Inflight/Jump",
     undock: "UI/Neocom/UndockBtn", warp: "UI/Objectives/Titles/WarpToSite" };
-  const travelTitle = "UI/Objectives/Titles/TravelToSite";
+  const travelTitle = $derived(job.kind === "escalation" ? "UI/Objectives/Titles/TravelToLocation" : "UI/Objectives/Titles/TravelToSite");
   const restrictionTitle = "UI/Objectives/Titles/ShipRestrictions";
   const jumpCount = "UI/Common/numberOfJumps";
   let busy = $state(false);
@@ -120,7 +120,7 @@
       <button type="button" disabled={busy || warping} onclick={() => void travel()}>{word(warping ? "UI/Inflight/Warping" : actionLabels[action])}</button>
     {/if}
   </div>
-  {#if (inside || objectiveWarp) && onToggle && isObjectiveDungeonJob(job)}
+  {#if (inside || objectiveWarp) && onToggle && (isObjectiveDungeonJob(job) || job.kind === "escalation" && job.data?.objectiveChainID)}
     <div hidden={!expanded}><DungeonObjectives {store} {flow} {job} /></div>
   {:else if expanded && inside && onToggle}
     <p>{word("UI/Generic/CurrentLocation")}</p>
@@ -132,12 +132,12 @@
         {#if restricted}
           <button class="restriction" type="button" onclick={() => flow.openShipRestrictions(job.dungeonID)}>{word(restrictionTitle)}</button>
         {/if}
-        {#if onToggle && !local}
+        {#if onToggle && (!local || job.kind === "escalation" && docked)}
           <div class="location">
             <span>{#if security !== null}<b style:color={securityStatusColor(security)}>{shownSecurity(security).toFixed(1)}</b>{" "}{/if}{systemName}</span>
-            <span>{job.jumps === null ? word("UI/Generic/NoGateToGateRouteShort") : word(jumpCount, { numJumps: job.jumps })}</span>
+            {#if !local}<span>{job.jumps === null ? word("UI/Generic/NoGateToGateRouteShort") : word(jumpCount, { numJumps: job.jumps })}</span>{/if}
           </div>
-          {#if job.jumps !== null}<progress value={progress} max="1" aria-label={word(travelTitle)}></progress>{/if}
+          {#if !local && job.jumps !== null}<progress value={progress} max="1" aria-label={word(travelTitle)}></progress>{/if}
         {/if}
         {#if onToggle && action}
           <button type="button" disabled={busy || warping} onclick={() => void travel()}>{word(warping ? "UI/Inflight/Warping" : actionLabels[action])}</button>

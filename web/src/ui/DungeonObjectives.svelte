@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getContext, tick } from "svelte";
-  import type { AppFlow, ObjectiveDungeonJob } from "../app/flow.ts";
+  import type { AppFlow, EscalationDungeonJob, ObjectiveDungeonJob } from "../app/flow.ts";
   import { standingWithSkillBonus } from "../bridge/agencyAgents.ts";
   import { ObjectiveChain, type AbyssObjectiveRow } from "../bridge/abyssObjectives.ts";
   import { dungeonEntryObjectives, dungeonEntryObjectivesToRestart, dungeonObjectiveContext, SHIP_RESTRICTIONS_LABELS,
@@ -15,7 +15,7 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import DungeonShipRestrictionsTask from "./DungeonShipRestrictionsTask.svelte";
 
-  let { store, flow, job }: { store: ClientStore; flow: AppFlow; job: ObjectiveDungeonJob } = $props();
+  let { store, flow, job }: { store: ClientStore; flow: AppFlow; job: ObjectiveDungeonJob | EscalationDungeonJob } = $props();
   // svelte-ignore state_referenced_locally
   const { flight, space, station, names, words, skills, standings, inventory } = store;
   // svelte-ignore state_referenced_locally
@@ -32,7 +32,7 @@
   const chainID = $derived(job.data?.objectiveChainID ?? null);
   const jobKind = $derived(job.kind);
   const pilotID = $derived($station.online?.characterID ?? null);
-  const instanceID = $derived($activeDungeon?.instanceID ?? null);
+  const instanceID = $derived($activeDungeon?.instanceID === job.instanceID ? job.instanceID : null);
   const entryRules = $derived(job.data?.objectiveEntryRules ?? []);
   const winterRules = $derived(job.data?.winterNexusObjectives);
   const winterRestartMs = $derived(winterRules?.restartHackMs ?? 0);
@@ -67,7 +67,7 @@
     previousDungeon = null;
     if (!chainID || !pilotID || instanceID === null) return;
     let current = true;
-    if (jobKind === "combat") {
+    if (jobKind === "combat" || jobKind === "escalation") {
       flow.loadCorporationFactions();
       if (standings.get().char === null) void flow.loadStandings().catch(() => {});
       if (skills.get().skills === null) void flow.loadSkills().catch(() => {});
