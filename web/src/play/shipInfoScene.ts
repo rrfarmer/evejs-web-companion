@@ -43,10 +43,15 @@ function getTurretAssets(): Promise<TurretPreviewAssets | null> {
 }
 
 async function turretPreviewModel(typeID: number): Promise<THREE.Group | null> {
-  const [info, art] = await Promise.all([turretModelInfo(typeID), getTurretAssets()]);
+  const [info, art, palette] = await Promise.all([
+    turretModelInfo(typeID), getTurretAssets(),
+    fetch(`/client-assets/turret-preview-material/${typeID}`).then(r => r.ok
+      ? r.json() as Promise<{ faction: string | null; parameters: Record<string, number[]> | null }> : null)
+      .catch(() => null),
+  ]);
   if (!info || !art) return null;
   const model = await buildTurrets({ turretLocators: art.turretLocators, primary: null },
-    [{ typeID, slot: 1, count: 1 }], null, false);
+    [{ typeID, slot: 1, count: 1 }], palette?.faction ?? null, palette?.parameters ?? {});
   if (!model) return null;
   model.userData.turretCutoff = info.locatorName?.includes("moonharvester") ? info.bottomClipHeight ?? 0 : 0;
   for (const { state } of model.userData.sets as { state: TurretSetState }[]) {

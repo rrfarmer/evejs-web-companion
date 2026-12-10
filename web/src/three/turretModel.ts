@@ -361,14 +361,17 @@ const tex = (url: string) => {
  * The turret's model with its material, made once per turret graphic and hull faction: the glb's first LOD, quadv5 as
  * the hull's areas draw it (sofHullMaterial), its own textures, the faction's Primary materials over the file's.
  */
-function turretProto(info: TurretModelInfo, hull: HullTurretData, key: string): Promise<TurretParts | null> {
+function turretProto(info: TurretModelInfo, hull: HullTurretData, key: string,
+  previewParameters?: Readonly<Record<string, number[]>>): Promise<TurretParts | null> {
   if (!meshes.has(key)) meshes.set(key, (async () => {
     const gltf = await loader.loadAsync(info.model!);
     const lod0 = gltf.scene.children[0]?.children[0] ?? gltf.scene;
     const maps: Record<string, THREE.Texture | undefined> = {};
     await Promise.all(Object.entries(info.textures ?? {}).map(async ([name, url]) => { const role = HULL_TEXTURE_ROLES[name]; if (role && url) maps[role] = await tex(url); }));
     if (maps.albedo) maps.albedo.colorSpace = THREE.SRGBColorSpace;
-    const p = info.params ?? {};
+    const authored = info.params ?? {};
+    const p = previewParameters ? Object.fromEntries(Object.entries(authored).map(([name, value]) =>
+      [name, previewParameters[name] ?? value])) : authored;
     // the file's own Mtl1..4 (its "overridable" defaults), each replaced by the faction's where it has one
     const own = [1, 2, 3, 4].map((i): SofMaterial | null => p[`Mtl${i}DiffuseColor`] ? {
       name: `turret-mtl${i}`, diffuse: p[`Mtl${i}DiffuseColor`] ?? null, dust: p[`Mtl${i}DustDiffuseColor`] ?? null,
@@ -417,7 +420,7 @@ function turretProto(info: TurretModelInfo, hull: HullTurretData, key: string): 
  * are): FitTurrets' order (by slot), each set's turrets at its locators. `faction` keys the material cache.
  */
 export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFit[], faction: string | null,
-  instance = true): Promise<THREE.Group | null> {
+  previewParameters?: Readonly<Record<string, number[]>>): Promise<THREE.Group | null> {
   if (!hull.turretLocators.length || !fits.length) return null;
   const group = new THREE.Group();
   group.name = "turrets";
@@ -442,7 +445,8 @@ export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFi
       if (!name.includes("_turret_") && !hull.turretLocators.some((l) => l.name.startsWith(name))) name = LOCATOR_TURRET;
       const base = `${name}${slotNumber}`;
       const locs = hull.turretLocators.filter((l) => l.name.startsWith(base) && /^[a-z]$/.test(l.name.slice(base.length)));
-      placed.push(turretProto(info, hull, `${fit.typeID}:${faction ?? ""}`).then((parts) => {
+      const key = `${previewParameters ? "preview:" : ""}${fit.typeID}:${faction ?? ""}`;
+      placed.push(turretProto(info, hull, key, previewParameters).then((parts) => {
         if (!parts) return;
         const setRigs: TurretRig[] = [];
         for (const l of locs) {
@@ -458,7 +462,7 @@ export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFi
           setRigs.push(rig);
         }
         if (setRigs.length) sets.push({ state: new TurretSetState(setRigs, info.maxCyclingFirePos ?? 1, info.useRandomFiringDelay !== false, info.maxTrackingTime ?? 1), moduleID: fit.moduleID ?? null });
-        if (instance && setRigs.length > 1) instanceSet(group, setRigs);
+        if (!previewParameters && setRigs.length > 1) instanceSet(group, setRigs);
       }));
     }
   }

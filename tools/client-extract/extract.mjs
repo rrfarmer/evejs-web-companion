@@ -53,7 +53,7 @@ import { writeGlb, readGlbDocument, glbBuildOf, GLB_BUILD } from "./lib/glb.mjs"
 import { buildTypeGraphics, buildSystemScenes, buildTypeNames, findSystemCelestials, buildGfxTurrets, indexedHullGeometry, CELESTIAL_BUILD } from "./lib/typeGraphics.mjs";
 import { readFsdStatic } from "./lib/fsdStatic.mjs";
 import { buildFirstPartySkins, buildFirstPartySkinLicenseTypes, buildGraphicSofDefaults, buildShipEmblemLicenses, loadGraphicMaterialSets, loadSkinMarketIndex, graphicsFile, mapSdeDir, solarSystemContentFile } from "./lib/assetSde.mjs";
-import { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant, loadSof, buildHull, allMaterials, shipBannerLayout } from "./lib/sof.mjs";
+import { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant, loadSof, buildHull, allMaterials, shipBannerLayout, turretFactionParameters } from "./lib/sof.mjs";
 import { hangarLayout } from "./lib/hangarLayout.mjs";
 import { readCelestial } from "./lib/celestial.mjs";
 import { readTurret, ammoColors, TURRET_BUILD } from "./lib/turret.mjs";
@@ -136,6 +136,7 @@ export async function extractScene(rf, scenePath, outRoot) {
     await copyChildGraphAssets(rf, [carrierEffect.root], outRoot);
     writeExtracted(path.join(outRoot, "turretPreviewScene.json"), JSON.stringify({ ...out, turretLocators,
       carrier: carrierEffect.root, sunDirection: scene.sunDirection, ambientColor: scene.ambientColor }));
+    writeExtracted(path.join(outRoot, "turretPreviewMaterials.json"), JSON.stringify(turretFactionParameters(loadSof(rf))));
   }
   return out;
 }

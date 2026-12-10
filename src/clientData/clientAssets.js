@@ -310,6 +310,15 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   const graphicsForType = (id) => readJson(path.join(dir, "typeGraphics.json"))[id];
   const typeGraphic = /^\/type-graphic\/([1-9]\d{0,9})$/.exec(rel);
   if (typeGraphic) return { json: { graphicID: graphicsForType(typeGraphic[1])?.graphicID ?? null } };
+  const turretPreviewMaterial = /^\/turret-preview-material\/([1-9]\d{0,9})$/.exec(rel);
+  if (turretPreviewMaterial) {
+    const faction = graphicsForType(turretPreviewMaterial[1])?.faction?.toLowerCase() ?? null;
+    if (!faction) return { json: { faction, parameters: null } };
+    const file = canExtract()
+      ? await ensure("turretPreviewMaterials.json", ["--scene", "res:/dx9/scene/fitting/previewturrets.red"])
+      : path.join(dir, "turretPreviewMaterials.json");
+    return { json: { faction, parameters: fileExists(file) ? readJson(file)[faction] ?? null : null } };
+  }
   const celestial = /^\/celestial\/(\d+)$/.exec(rel);
   if (celestial) {
     const resource = graphicsForType(celestial[1])?.graphicFile;

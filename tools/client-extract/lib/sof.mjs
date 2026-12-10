@@ -110,6 +110,27 @@ function material(sof, name) {
   return { name: m.name, diffuse: p.DiffuseColor ?? null, dust: p.DustDiffuseColor ?? null, fresnel: p.FresnelColor ?? null, gloss: p.Gloss ? p.Gloss[0] : null };
 }
 
+/** The constants EveSOF::ApplyFactionToTurretShader can replace on a standalone turret. */
+export function turretFactionParameters(sof) {
+  const areaType = AREA_TYPES[sof.data.generic?.turretAreaType ?? 0];
+  return Object.fromEntries([...sof.factions].map(([name, faction]) => {
+    const primary = faction.areaTypes?.Primary;
+    const area = faction.areaTypes?.[areaType];
+    const overrides = {};
+    for (const slot of [1, 2, 3, 4]) {
+      const source = `material${(faction[`materialUsageMtl${slot}`] ?? slot - 1) + 1}`;
+      const materialName = area?.[source] || primary?.[source];
+      const data = params(sof.materials.get(materialName?.toLowerCase())?.parameters);
+      for (const key of ["DiffuseColor", "DustDiffuseColor", "FresnelColor", "Gloss"]) {
+        if (data[key]) overrides[`Mtl${slot}${key}`] = data[key];
+      }
+    }
+    const glow = area ?? primary;
+    if (glow) overrides.GeneralGlowColor = colorOf(faction.colorSet, COLOR_TYPES[glow.glowColorType ?? COLOR_TYPES.indexOf("Hull")]);
+    return [name, overrides];
+  }));
+}
+
 /** A DNA respathinsert changes an authored texture only where the client has that variant. */
 function insertedTexture(sof, resource, insert) {
   if (!insert || insert.toLowerCase() === "none") return resource;
