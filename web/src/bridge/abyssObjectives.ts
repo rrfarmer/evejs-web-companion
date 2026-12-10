@@ -70,6 +70,7 @@ const TASK_HACK_CONTAINER = 18;
 const CATEGORY_ENTITY = 11;
 const TASK_TIMER = 30;
 const TASK_DESTROY_COUNTER = 45;
+const TASK_DESTROY_TYPES = 48;
 const TASK_DESTROY_TARGETS = 52;
 const TASK_HACK_CONTAINERS = 54;
 const TASK_HACK_ALL_CONTAINERS = 55;
@@ -253,8 +254,8 @@ interface Task {
   /** 45: what it counts, and what of it is destroyed. */
   readonly targets: Set<number>;
   readonly destroyed: Set<number>;
-  /** 52: its rows, each complete or not. */
-  readonly rows: Map<number, boolean>;
+  /** Each target row retains its type when it is completed and leaves the grid. */
+  readonly rows: Map<number, { typeID: number | null; completed: boolean }>;
   /** 56: the gate it found. */
   gateID: number | null;
   approach: { itemID: number; remaining: number; maximum: number } | null;
@@ -458,6 +459,7 @@ export class ObjectiveChain {
         return;
       case TASK_HACK_CONTAINER:
       case TASK_HACK_CONTAINERS:
+      case TASK_DESTROY_TYPES:
       case TASK_DESTROY_TARGETS:
         task.rows.clear();
         if (task.active) this.observeTask(objective, task, FIND);
@@ -469,7 +471,8 @@ export class ObjectiveChain {
   private startTask(objective: Objective, task: Task): void {
     const taskType = task.info.taskType;
     const counter = taskType === TASK_DESTROY_COUNTER || taskType === TASK_DESTROY_HOSTILES;
-    if (counter || taskType === TASK_DESTROY_TARGETS || taskType === TASK_HACK_CONTAINERS || taskType === TASK_HACK_ALL_CONTAINERS) {
+    if (counter || taskType === TASK_DESTROY_TYPES || taskType === TASK_DESTROY_TARGETS ||
+        taskType === TASK_HACK_CONTAINERS || taskType === TASK_HACK_ALL_CONTAINERS) {
       // Both forget what they had (_DestroyTargetsCounterTask.start, BaseTargetsTask.start); started while active, the
       // counter counts only what comes after, and the list waits for what comes.
       task.targets.clear();
@@ -598,37 +601,49 @@ export class ObjectiveChain {
         const entity = target ? this.findTarget(target) : null;
         const complete = entity !== null && this.hackComplete(task, entity);
         task.rows.clear();
-        if (entity !== null) task.rows.set(entity.itemID, complete);
+        if (entity !== null) task.rows.set(entity.itemID, { typeID: entity.typeID, completed: complete });
         this.setCompleted(objective, task, complete);
         return;
       }
+      case TASK_DESTROY_TYPES:
       case TASK_DESTROY_TARGETS:
       case TASK_HACK_CONTAINERS:
       case TASK_HACK_ALL_CONTAINERS: {
         const hackAll = task.info.taskType === TASK_HACK_ALL_CONTAINERS;
-        const complete = (entity: SpaceEntity) => task.info.taskType === TASK_DESTROY_TARGETS
+        const destroyTypes = task.info.taskType === TASK_DESTROY_TYPES;
+        const typeIDs = destroyTypes ? valueAsSet(task.values.type_ids) : null;
+        const complete = (entity: SpaceEntity) => destroyTypes || task.info.taskType === TASK_DESTROY_TARGETS
           ? entity.hullRatio === 0
           : this.hackComplete(task, entity);
         let changed = false;
-        for (const itemID of [...task.rows.keys()]) {
+        for (const [itemID, row] of task.rows) {
           const entity = present.get(itemID);
           if (entity === undefined) {
-            task.rows.delete(itemID);
-            changed = true;
-          } else if (task.rows.get(itemID) !== complete(entity)) {
-            task.rows.set(itemID, complete(entity));
+            if (!destroyTypes) {
+              task.rows.delete(itemID);
+              changed = true;
+            } else if (!row.completed) {
+              // DestroyTypes keeps its children and receives DoBallRemove as an explosion.
+              task.rows.set(itemID, { ...row, completed: true });
+              changed = true;
+            }
+          } else if (row.completed !== complete(entity)) {
+            task.rows.set(itemID, { typeID: entity.typeID, completed: complete(entity) });
             changed = true;
           }
         }
         for (const entity of looked) {
-          const matches = hackAll ? !entity.isSelf && entity.hackingSecurityState !== undefined : this.matches(task, entity);
+          const matches = typeIDs !== null ? entity.typeID !== null && typeIDs.has(entity.typeID)
+            : hackAll ? !entity.isSelf && entity.hackingSecurityState !== undefined : this.matches(task, entity);
           if (task.rows.has(entity.itemID) || !matches) continue;
-          task.rows.set(entity.itemID, complete(entity));
+          task.rows.set(entity.itemID, { typeID: entity.typeID, completed: complete(entity) });
           changed = true;
         }
         // _update_completed_state: complete where every row is; asked at a change, and at a look for targets only with
         // some found (all_tasks_added).
-        if (finding ? task.rows.size > 0 : changed) this.setCompleted(objective, task, [...task.rows.values()].every(Boolean));
+        if (finding ? task.rows.size > 0 : changed) {
+          this.setCompleted(objective, task, [...task.rows.values()].every(row => row.completed));
+        }
         return;
       }
       case TASK_ENTER_NEXT_DUNGEON_ROOM:
@@ -719,6 +734,7 @@ export class ObjectiveChain {
         return task.gateID === null;
       case TASK_HACK_CONTAINER:
         return task.rows.size === 0;
+      case TASK_DESTROY_TYPES:
       case TASK_DESTROY_TARGETS:
       case TASK_HACK_CONTAINERS:
       case TASK_HACK_ALL_CONTAINERS:
@@ -772,14 +788,16 @@ export class ObjectiveChain {
         return [{ ...base, titleLabel: null, itemID: task.gateID, typeID: gate?.typeID ?? null, ...restriction }];
       }
       case TASK_HACK_CONTAINER:
+      case TASK_DESTROY_TYPES:
       case TASK_DESTROY_TARGETS:
       case TASK_HACK_CONTAINERS:
       case TASK_HACK_ALL_CONTAINERS:
-        return [...task.rows.entries()].map(([itemID, done]) => {
+        return [...task.rows.entries()].map(([itemID, row]) => {
           const entity = this.entities.find((thing) => thing.itemID === itemID);
           return {
-            ...base, key: `${task.info.key}:${itemID}`, icon: null, titleLabel: null, itemID, typeID: entity?.typeID ?? null, completed: done,
-            health: task.info.taskType === TASK_DESTROY_TARGETS
+            ...base, key: `${task.info.key}:${itemID}`, icon: null, titleLabel: null, itemID: entity ? itemID : null,
+            typeID: row.typeID, completed: row.completed,
+            health: task.info.taskType === TASK_DESTROY_TYPES || task.info.taskType === TASK_DESTROY_TARGETS
               ? { hull: entity?.hullRatio ?? 0, armor: entity?.armorRatio ?? 0, shield: entity?.shieldRatio ?? 0 }
               : null,
           };

@@ -79,7 +79,7 @@
     previousDungeon = null;
     if (!chainID || !pilotID || instanceKey === null) return;
     let current = true;
-    if (jobKind === "combat" || jobKind === "escalation") {
+    if (jobKind === "combat" || jobKind === "escalation" || jobKind === "mercenary") {
       flow.loadCorporationFactions();
       if (standings.get().char === null) void flow.loadStandings().catch(() => {});
       if (skills.get().skills === null) void flow.loadSkills().catch(() => {});
@@ -226,6 +226,18 @@
           {#if row.completed}<img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/checkmark_16px.png")} />{/if}
           {name}
         </button>
+      {:else if row.health !== null && row.completed}
+        <span class="target-completed">
+          <img alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/checkmark_16px.png")} />
+          {name}
+        </span>
+      {/if}
+      {#if row.health !== null}
+        <div class="target-health" role="group" aria-label="Hull, armour and shield">
+          {#each [row.health.hull, row.health.armor, row.health.shield] as part, index (index)}
+            <div class="objective-progress-bar"><div style:width={`${Math.max(0, Math.min(1, part)) * 100}%`}></div></div>
+          {/each}
+        </div>
       {/if}
       {#if row.progress !== null}
         <div class="objective-progress" class:danger={row.danger}>
@@ -236,7 +248,7 @@
             <div style:width={`${row.progress * 100}%`}></div>
           </div>
         </div>
-      {:else if row.itemID === null && name}
+      {:else if row.itemID === null && row.health === null && name}
         <span>{name} {row.value}</span>
       {/if}
     {/each}
@@ -254,7 +266,11 @@
 <style>
   .signature-objective { display: grid; gap: 4px; padding: 6px 8px; background: rgb(0 0 0 / 0.25); font-size: 12px; }
   .target { display: flex; gap: 4px; align-items: center; padding: 2px 0; border: 0; color: inherit; background: transparent; text-align: left; font: inherit; cursor: pointer; }
-  .target img { width: 16px; height: 16px; }
+  .target img, .target-completed img { width: 16px; height: 16px; }
+  .target-completed { display: flex; align-items: center; gap: 4px; color: #9fd689; }
+  .target-health { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+  .target-health .objective-progress-bar { grid-column: auto; }
+  .target-health .objective-progress-bar div { background: var(--color-danger, #e08a8a); }
   .objective-progress { display: grid; grid-template-columns: 1fr auto; gap: 3px; }
   .objective-progress-value { grid-column: 2; }
   .objective-progress-bar { grid-column: 1 / -1; height: 4px; background: rgb(255 255 255 / 0.2); }
