@@ -1428,6 +1428,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const formalMilitaryJacket = slot === "outer" && /^jacketformalmil[fm]01$/.test(style);
   const militiaJacket = slot === "outer" && /^jacket(?:ag|cm)[fm]01$/.test(style);
   const shortJacket = slot === "outer" && style === "jacketslf_01";
+  const uniformShirt = slot === "topouter" && style === "shirtmilm01";
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1666,7 +1667,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: shortJacket ? 46 : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
+    outfitBuild: uniformShirt ? 47 : shortJacket ? 46 : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
