@@ -23,6 +23,7 @@
     completed?: boolean;
     related?: Snippet;
   } = $props();
+  const flight = $derived(store.flight);
   const words = $derived(store.words);
   const names = $derived(store.names);
   const dungeonID = $derived(operation.dungeonID);
@@ -33,6 +34,10 @@
   let startedHere = $state("");
   let failure = $state<{ id: string; message: string } | null>(null);
   const started = $derived(operation.started || operation.id === startedHere);
+  const canStartHere = $derived(
+    $flight.status?.inSpace === true && $flight.status.shipID != null &&
+    $flight.status.structureID == null && $flight.status.solarSystemID === operation.solarSystemID,
+  );
   const labels = {
     back: ["UI/Commands/Back", "Back"],
     status: ["UI/Agency/MercDen/Status", "Status"],
@@ -60,7 +65,7 @@
   const gameplay = $derived(message(intel?.gameplayDescriptionID));
   const enemy = $derived(intel?.factionID && intel.factionID !== 500021 ? resolvedName($names.resolved, "owner", intel.factionID, "") : "");
   async function startOperation() {
-    if (starting || started || completed) return;
+    if (starting || started || completed || !canStartHere) return;
     const selected = operation;
     starting = true;
     failure = null;
@@ -119,7 +124,7 @@
         {/if}
         <MercenaryOperationTrackButton {store} {flow} id={operation.id} eligible={!operation.expiresAt || operation.expiresAt > now} />
         <MercenaryOperationTravel {store} {flow} solarSystemID={operation.solarSystemID} />
-        {#if !started && (!operation.expiresAt || operation.expiresAt > now)}
+        {#if canStartHere && !started && (!operation.expiresAt || operation.expiresAt > now)}
           <button type="button" class="mto-start" title={word("startHint")} disabled={starting} onclick={() => void startOperation()}>{word("start")}</button>
         {/if}
       {/if}
