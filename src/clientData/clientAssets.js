@@ -32,6 +32,7 @@ const GENERATED = new Map([
   ["/wormholeTransit.json", ["--wormhole-transit"]],
   ["/warpTunnel.json", ["--warp-tunnel", '"overrides":']],
   ["/shipInfoScene.json", ["--ship-info"]],
+  ["/portraitPreviewLights.json", ["--portrait-preview-lighting"]],
   ["/drifterCollectionExplosion.json", ["--drifter-collection-explosion", '"explosionBuild":2']],
   ["/observatoryEnvironment.json", ["--observatory-environment", '"environmentBuild":3']],
   ["/observatoryVortex.json", ["--observatory-vortex", '"vortexBuild":2']],

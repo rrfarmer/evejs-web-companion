@@ -185,7 +185,8 @@
   key.position.set(-2, 2, -3);
   const fill = new THREE.DirectionalLight(0xd6ecff, 1);
   fill.position.set(2, 0.6, -2);
-  scene.add(key, fill, new THREE.HemisphereLight(0xe2eefa, 0x544447, 1.1));
+  const portraitLights = [key, fill, new THREE.HemisphereLight(0xe2eefa, 0x544447, 1.1)];
+  scene.add(...portraitLights);
   const loader = new GLTFLoader();
 
   export function readPortraitFrame(): PortraitFrame | null {
@@ -397,8 +398,39 @@
     scene.add(floor, light, light.target);
     updateApparelShadow();
     drawPortrait(active);
+    const request = new AbortController();
+    const supplementalLights: THREE.SpotLight[] = [];
+    type PreviewLight = {
+      name: string; position: [number, number, number]; direction: [number, number, number];
+      color: [number, number, number]; radius: number; inner: number; outer: number;
+    };
+    void fetch("/client-assets/portraitPreviewLights.json", { signal: request.signal }).then(async response => {
+      if (!response.ok) return;
+      const { lights } = await response.json() as { lights: PreviewLight[] };
+      if (request.signal.aborted) return;
+      for (const spec of lights) {
+        const lamp = spec.name === "FrontMain" ? light : new THREE.SpotLight();
+        lamp.name = spec.name;
+        lamp.position.set(spec.position[0], spec.position[1], -spec.position[2]);
+        lamp.target.position.copy(lamp.position)
+          .add(new THREE.Vector3(spec.direction[0], spec.direction[1], -spec.direction[2]));
+        lamp.color.setRGB(...spec.color);
+        // Preview.red supplies the colors and cone geometry. Three uses its own light attenuation and exposure.
+        lamp.intensity = 6;
+        lamp.distance = spec.radius;
+        lamp.angle = THREE.MathUtils.degToRad(spec.outer);
+        lamp.penumbra = 1 - spec.inner / spec.outer;
+        if (lamp !== light) supplementalLights.push(lamp);
+      }
+      scene.remove(...portraitLights);
+      for (const lamp of supplementalLights) scene.add(lamp, lamp.target);
+      updateApparelShadow();
+      drawPortrait(active);
+    }).catch(() => {});
     return () => {
-      scene.remove(floor, light, light.target);
+      request.abort();
+      scene.remove(floor, light, light.target, ...supplementalLights.flatMap(lamp => [lamp, lamp.target]));
+      scene.add(...portraitLights);
       apparelShadowLight = undefined;
       active.shadowMap.enabled = false;
       light.shadow.dispose();

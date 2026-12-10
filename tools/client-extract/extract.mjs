@@ -15,6 +15,7 @@
 //        [--portrait-bloodline <id> --portrait-brows] (the bloodline's skinned brow overlay)
 //        [--portrait-body <model stem>] (extract a sparse morph for an extracted outfit model)
 //        [--portrait-outfit <gender/[slot/]style/variant>] (an installed paper-doll garment)
+//        [--portrait-preview-lighting] (the mannequin Preview's interior light rig)
 //        [--portrait-hands <female|male>] [--portrait-feet <female|male>] (skinned base meshes)
 //        [--observatory-environment] (the anchor template and its postprocessing textures)
 //        [--observatory-vortex] (the vault volume and its authored lighting inputs)
@@ -1789,6 +1790,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--client") out.client = argv[++i];
+    else if (a === "--portrait-preview-lighting") out.portraitPreviewLighting = true;
     else if (a === "--portrait-outfit") {
       out.portraitOutfit = argv[++i];
       if (!/^(?:female|male)\/(?:(?:topinner|topouter|topmiddle|topunderwear|bottommiddle|bottomouter|bottomunderwear|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitOutfit ?? "")) {
@@ -2203,6 +2205,16 @@ async function main() {
     console.log(`shipInfoScene.json: ${Object.keys(background.childEffects).length} faction effects and light rig`);
   }
   if (args.portraitOutfit) await extractPortraitOutfit(rf, args.portraitOutfit, outRoot);
+  if (args.portraitPreviewLighting) {
+    const source = "res:/graphics/interior/charactercreation/preview.black";
+    const preview = readBlack(rf.read(source), source);
+    const lights = (preview.lights ?? []).filter(light => light.type === "Tr2InteriorLightSource")
+      .map(({ name, position, color = [1, 1, 1], radius, coneDirection, coneAlphaInner, coneAlphaOuter }) => ({
+        name, position, color: color.slice(0, 3), radius, direction: coneDirection, inner: coneAlphaInner, outer: coneAlphaOuter,
+      }));
+    if (!lights.some(light => light.name === "FrontMain")) throw new Error(`${source}: missing FrontMain light`);
+    writeExtracted(path.join(outRoot, "portraitPreviewLights.json"), JSON.stringify({ lights }));
+  }
   for (const [part, gender] of [["hands", args.portraitHands], ["feet", args.portraitFeet]]) {
     if (!gender) continue;
     await extractPortraitMesh(rf, `res:/graphics/character/${gender}/paperdoll/${part}/${part}_nude/${part}_nude.gr2`,
@@ -2319,7 +2331,7 @@ async function main() {
     }
     console.log(`overview presets -> ${path.relative(outRoot, file)}`);
   }
-  if (!done.length && !args.shipBannerTextures && !args.shipBannerLayout && !args.shipEmblems && !args.firstPartySkins && !args.typeGraphics && !args.sofDefaults && !args.overview && !args.scenes.length && !args.wormholeNebulas.length && !args.wormholeTransit && !args.warpTunnel && !args.types.length && !args.typeSkins.length && !args.graphics.length && !args.dnas.length && !args.skeletons.length && !args.celestials.length && !args.turrets.length && !args.missiles.length && !args.gfxTurrets && !args.ammoColors && !args.asteroidRules && !args.fx.length && !args.effects.length && !args.starMap && !args.fittingScene && !args.shipInfo && !args.portraitHead && !args.portraitBody && !args.portraitOutfit && !args.portraitHands && !args.portraitFeet && !args.drifterCollectionExplosion && !args.observatoryEnvironment && !args.observatoryVortex && !args.dscanHologram && !args.dscanCones && !args.systemCelestials.length) throw new Error("nothing to do: give --hull, --type, --type-skin, --scene or --type-graphics");
+  if (!done.length && !args.shipBannerTextures && !args.shipBannerLayout && !args.shipEmblems && !args.firstPartySkins && !args.typeGraphics && !args.sofDefaults && !args.overview && !args.scenes.length && !args.wormholeNebulas.length && !args.wormholeTransit && !args.warpTunnel && !args.types.length && !args.typeSkins.length && !args.graphics.length && !args.dnas.length && !args.skeletons.length && !args.celestials.length && !args.turrets.length && !args.missiles.length && !args.gfxTurrets && !args.ammoColors && !args.asteroidRules && !args.fx.length && !args.effects.length && !args.starMap && !args.fittingScene && !args.shipInfo && !args.portraitHead && !args.portraitBody && !args.portraitOutfit && !args.portraitPreviewLighting && !args.portraitHands && !args.portraitFeet && !args.drifterCollectionExplosion && !args.observatoryEnvironment && !args.observatoryVortex && !args.dscanHologram && !args.dscanCones && !args.systemCelestials.length) throw new Error("nothing to do: give --hull, --type, --type-skin, --scene or --type-graphics");
   await compression.prepareAssets(writtenAssets, (file, error) => console.warn(`Brotli ${path.relative(outRoot, file)}: ${error.message}`));
   if (!process.env.EVEJS_DEFER_HULL_COLOR_ENCODING) {
     await hullColorCompression.prepareHullColors(writtenAssets, path.dirname(outRoot),
