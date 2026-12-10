@@ -236,7 +236,8 @@
   const piercings = $derived(Object.values(piercingApparel));
   const jacket = $derived(selection.outer === 0 ? null
     : apparelChoices.find(({ slot }) => slot === "outer")?.choice?.asset ?? options?.clothing?.outfit);
-  const adjustableHood = $derived(Boolean(jacket?.startsWith("/client-assets/portrait-outfit/male/robeam01/")));
+  const coveredHood = $derived(Boolean(jacket?.startsWith("/client-assets/portrait-outfit/male/robeam01/")));
+  const adjustableHood = $derived(coveredHood || Boolean(jacket?.startsWith("/client-assets/portrait-outfit/female/robef01/")));
   const hoodChanged = $derived(adjustableHood && robeHood !== (options?.clothing?.robeHood ?? 0));
   const outfit = $derived(jacket ?? apparel.topouter ?? apparel.topmiddle);
   const legwearCanTuck = $derived(Boolean(apparelChoices.find(({ slot }) => slot === "bottomouter")?.choice?.canTuck ??
@@ -623,7 +624,7 @@
             <select bind:value={robeHood} disabled={busy} onchange={() => { saveStatus = ""; }}>
               <option value={0}>Down</option>
               <option value={1}>Up</option>
-              <option value={2}>Covered</option>
+              {#if coveredHood}<option value={2}>Covered</option>{/if}
             </select>
           </label>
         {/if}

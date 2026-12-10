@@ -556,6 +556,7 @@
       bootTuck?: TuckRules;
       bootMask?: CroppedMapAsset; bodyCutout?: CroppedMapAsset; innerSleeve?: string; bareUpperBody?: string[];
       normalMasked?: boolean;
+      garmentSpecular?: CroppedMapAsset & { colors: number[][] };
       diffuseRect?: number[]; zonesRect?: number[]; normalRect?: number[];
     };
     const manifest = async (url: string): Promise<Garment> => {
@@ -664,6 +665,8 @@
       const skinBase = data.skinBase ? await texture(data.skinBase, true) : null;
       const diffuseOverlay = diffuse && data.diffuseOverlay
         ? await loadCroppedTexture(data.diffuseOverlay, maps, () => retired, true) : null;
+      const garmentSpecular = zones && diffuseOverlay && data.garmentSpecular
+        ? await loadCroppedTexture(data.garmentSpecular, maps, () => retired) : null;
       const patternMap = zones && data.pattern ? await texture(data.pattern.url, false) : null;
       if (patternMap) {
         patternMap.wrapS = patternMap.wrapT = THREE.RepeatWrapping;
@@ -765,6 +768,29 @@
             diffuseColor.rgb *= mix(vec3(1.0), tint / max(coverage, 0.001), clamp(coverage, 0.0, 1.0));
           `);
         }
+        if (garmentSpecular && data.garmentSpecular) {
+          shader.uniforms.outfitSpecular = { value: garmentSpecular.texture };
+          shader.uniforms.outfitSpecularRect = { value: garmentSpecular.rect };
+          shader.uniforms.outfitSpecularColors = { value: data.garmentSpecular.colors.map(color =>
+            new THREE.Vector4().fromArray(color)) };
+          shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>", `
+            #include <map_pars_fragment>
+            uniform sampler2D outfitSpecular;
+            uniform vec4 outfitSpecularRect;
+            uniform vec4 outfitSpecularColors[3];
+          `).replace("#include <roughnessmap_fragment>", `
+            #include <roughnessmap_fragment>
+            vec2 specularUV = shirtUV(vMapUv, outfitSpecularRect);
+            vec4 specularSample = texture2D(outfitSpecular, specularUV);
+            vec4 specularTint = zones.r * outfitSpecularColors[0] + zones.g * outfitSpecularColors[1] + zones.b * outfitSpecularColors[2];
+            float specularCoverage = clamp(coverage, 0.0, 1.0) * shirtClip(specularUV);
+            specularTint /= max(coverage, 0.001);
+            roughnessFactor = mix(roughnessFactor, 1.0 - specularTint.a, specularCoverage);
+          `).replace("#include <lights_physical_fragment>", `
+            #include <lights_physical_fragment>
+            material.specularColor *= mix(vec3(1.0), specularSample.rgb * specularTint.rgb, specularCoverage);
+          `);
+        }
         if (complexionFinish) bindPortraitComplexion(shader, complexionFinish, complexionColors, "portraitBodyComplexion", "1.0 - shirtAlpha");
         if (bodyFreckles && diffuse && skinBase) {
           compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles, false, "1.0 - shirtAlpha");
@@ -791,7 +817,7 @@
             ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(data.normalMasked)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(data.normalMasked)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(garmentSpecular)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,

@@ -19391,7 +19391,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
           hoodLocation = groups.outer.location;
           const source = appearance ?? current;
           const outer = portraitModifier(source, hoodLocation);
-          if (model !== "male" || locations?.[hoodLocation]?.variationKey !== "dependants/hood" ||
+          if ((model === "female" && robeHood === 2) || locations?.[hoodLocation]?.variationKey !== "dependants/hood" ||
               !outer || portraitPreviewModifiers(source, model, locations, resources).robeHood === null) {
             return res.status(400).json({ ok: false, error: "INVALID_ROBE_HOOD", message: "Choose an outer garment with an adjustable hood." });
           }

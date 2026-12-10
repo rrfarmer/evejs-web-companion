@@ -220,7 +220,9 @@ function portraitPreviewModifiers(appearance, gender, locations, resources) {
       const root = `/client-assets/portrait-outfit/${gender}`;
       if (slot === "outer") {
         outfit = `${root}/${style}/${variant}.json`;
-        if (gender === "male" && style === "robeam01") robeHood = fields[3] === 1 || fields[3] === 2 ? fields[3] : 0;
+        if (style === (gender === "male" ? "robeam01" : "robef01")) {
+          robeHood = fields[3] === 1 || (gender === "male" && fields[3] === 2) ? fields[3] : 0;
+        }
       } else apparel[slot] = `${root}/${slot}/${style}/${variant}.json`;
     } else if (location.modifierKey === "hair") {
       const style = /^hair\/(hair_[a-z0-9_]+)\/types\/\1\.type$/.exec(resourcePath)?.[1];

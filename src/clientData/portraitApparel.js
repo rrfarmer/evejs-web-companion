@@ -8,7 +8,7 @@ const { readModifiers, modifierValues } = require("./portraitHair");
 const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
     "explorationsuit_f01", "jacketfbr01", "jacketmilf01", "jacketmilf02", "jacketcorpbusinessf01", "jacketprtf01", "armorsuitcf01", "vanguardf01", "jacketalf_01", "jacketcf01_r", "jacketformalmilf01",
-    "jacketagf01", "jacketcmf01", "jacketslf_01", "scarff01", "outfitdw_f01", "costumejf01", "augmentationsuitf01"],
+    "jacketagf01", "jacketcmf01", "jacketslf_01", "scarff01", "outfitdw_f01", "costumejf01", "augmentationsuitf01", "robef01"],
     topouter: ["shirtmilf01", "bodysuitau"],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01", "tshirtf01", "shirtqf01", "shirtengf01"],
     bottommiddle: ["tightsf01"],
@@ -220,6 +220,8 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : /^outfitdw_[fm]01$/.test(family) ? nameForType?.(row.typeID) || "Full outfit"
       : /^costumej[fm]01$/.test(family) ? nameForType?.(row.typeID) || "Drifter costume"
       : /^augmentationsuit[fm]01$/.test(family) ? nameForType?.(row.typeID) || "Augmentation suit"
+      : family === "robef01" ? nameForType?.(row.typeID) ||
+        (variant.endsWith("_hq") ? "Women's Amarr Courtly Robe" : "Women's Amarr Devotional Robe")
       : family === "shirtmilf01" ? nameForType?.(row.typeID) || `Sterling blouse (${name})`
       : family === "shirtmilm01" ? nameForType?.(row.typeID) || `Uniform shirt (${name})`
       : /^tshirt[fm]01$/.test(family) ? nameForType?.(row.typeID) || `T-shirt (${name})`

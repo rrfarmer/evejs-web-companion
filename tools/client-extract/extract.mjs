@@ -1572,12 +1572,15 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     skinMeshes.push(...(sleeve.meshes ?? []).filter(mesh =>
       mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name));
   }
-  const amarrRobe = gender === "male" && slot === "outer" && style === "robeam01";
+  const foundationRobe = gender === "female" && slot === "outer" && style === "robef01";
+  const amarrRobe = slot === "outer" && style === "robeam01" && gender === "male";
   const hoods = [];
-  if (amarrRobe && metadata?.dependantModifiers?.includes("dependants/hood/robeam1###1.0")) {
-    const sourceRoot = "res:/graphics/character/male/paperdoll/dependants/hood/robeam1";
-    for (const [variation, source] of ["down.gr2", "v1/down.gr2", "v2/covered.gr2"].entries()) {
-      const hood = `male/body-parts/hood/robeam1-${variation}.glb`;
+  if ((amarrRobe || foundationRobe) && dependencies.some(value => /^dependants\/hood\/robeam1(?:#|$)/.test(value))) {
+    const sourceRoot = `${paperDoll}/dependants/hood/robeam1`;
+    const hoodSources = ["down.gr2", "v1/down.gr2"];
+    if (amarrRobe) hoodSources.push("v2/covered.gr2");
+    for (const [variation, source] of hoodSources.entries()) {
+      const hood = `${gender}/body-parts/hood/robeam1-${variation}.glb`;
       await extractPortraitMesh(rf, `${sourceRoot}/${source}`, path.join(outRoot, "portrait-outfit", hood), "hood");
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
@@ -1586,7 +1589,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : printedShirt || ((factionJacket || militaryJacket || shortJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
-    : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i]) : null;
+    : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i])
+    : foundationRobe ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
@@ -1596,18 +1600,19 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const maskedNormal = augmentationSuit ? texture([/\/comp_body_mn_512\.png$/i, /\/comp_body_mn\.png$/i]) : null;
   const normal = maskedNormal ?? texture(militaryCoat ? [/\/jacketmil[fm]01_n_512\.png$/i, /\/jacketmil[fm]01_n\.png$/i]
     : [/_n_512\.png$/i, /_n\.png$/i]);
+  const robeSpecular = foundationRobe ? texture([/\/comp_body_s\.png$/i]) : null;
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
-    : caldariJacket || formalMilitaryJacket || militiaJacket || shortJacket || classicCoat || dwOutfit
+    : caldariJacket || formalMilitaryJacket || militiaJacket || shortJacket || classicCoat || dwOutfit || foundationRobe
       ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
   const innerSleeve = style === "spacesuit_top_01" ? await extractBodyPart("sleeveslower", "standard") : null;
   const bareUpperBody = [];
-  if (formalMilitaryJacket || shortJacket || dwOutfit) {
+  if (formalMilitaryJacket || shortJacket || dwOutfit || foundationRobe) {
     const torso = `${gender}/torso.glb`;
     await extractPortraitMesh(rf, `${paperDoll}/topinner/torso_nude/torso_nude.gr2`,
       path.join(outRoot, "portrait-outfit", torso), "torso");
     bareUpperBody.push(`/client-assets/portrait-outfit/${torso}`);
-    if (gender === "female" && !dwOutfit) {
+    if (gender === "female" && !dwOutfit && !foundationRobe) {
       if (formalMilitaryJacket) bareUpperBody.push(await extractBodyPart("sleevesupper", "standard"));
       bareUpperBody.push(await extractBodyPart("sleeveslower", "standard"));
     }
@@ -1679,7 +1684,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: augmentationSuit ? 52 : drifterCostume ? 51 : dwOutfit ? 50
+    outfitBuild: foundationRobe ? 54 : augmentationSuit ? 52 : drifterCostume ? 51 : dwOutfit ? 50
       : scarf ? 49 : classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46
       : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
@@ -1696,6 +1701,9 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ...(bareLegs ? { bareLegs: `/client-assets/portrait-outfit/${bareLegs}` } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
+    ...(robeSpecular && authoredPalette?.specularColors?.length === 3 ? { garmentSpecular: {
+      url: copyRes(rf, robeSpecular, outRoot), rect: rect(robeSpecular), colors: authoredPalette.specularColors,
+    } } : {}),
     ...(maskedNormal ? { normalMasked: true } : {}),
     ...(surface ? { surface } : {}),
     ...(glasses ? { lensAreas: meshes.flatMap(mesh => mesh.transparentAreas ?? []).map(area => area.index ?? 0) } : {}),
