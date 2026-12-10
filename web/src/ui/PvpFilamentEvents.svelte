@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { bridgeAsk } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
+  import { unixMsToFiletime } from "../bridge/activity.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { activePvpEvents, eventDate, eventInteger, pvpEventOf, type PvPEvent } from "../bridge/pvpFilamentEvents.ts";
   import { isListValue, readDictEntry } from "../bridge/wire.ts";
@@ -19,6 +20,7 @@
   const live = $derived(store.live);
   const station = $derived(store.station);
   const prefix = "UI/PVPFilament/EventWindow/";
+  const eventDateLabel = "/Carbon/UI/Common/DateTime/DateLongNone";
   const icon = clientTexture("res:/UI/Texture/WindowIcons/provingGrounds.png");
   const fields = ["rank", "wins", "losses", "draws"] as const;
   const labels = ["Rank", "Wins", "Losses", "Draws"];
@@ -35,6 +37,13 @@
   const markup = (key: string) => formatTemplate($words.templates[key] ?? "", {}, { nameOf: (_, id) => typeName(id) });
   const word = (key: string, fallback: string) => plainText(markup(prefix + key)) || fallback;
   const eventTitle = $derived(event ? plainText(markup(`#${event.nameID}`)) || typeName(event.filamentTypeID) : "");
+
+  function activeEventDate(date: Date): string {
+    const template = $words.templates[eventDateLabel] ?? '{[formattedtime]datetime, format="%Y.%m.%d"}';
+    return plainText(formatTemplate(template, {
+      datetime: { type: "long", value: unixMsToFiletime(date.getTime()).toString() },
+    }, { nameOf: () => "" }));
+  }
 
   function noticePayload(method: string) {
     const current = event;
@@ -86,8 +95,8 @@
   }
 
   onMount(() => {
-    flow.requestWords(["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
-      "Rank", "Wins", "Losses", "Draws", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key));
+    flow.requestWords([eventDateLabel, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
+      "Rank", "Wins", "Losses", "Draws", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
     void load();
   });
 </script>
@@ -104,7 +113,7 @@
         {#if !active}<h2>{word("FinalResults", "Final Results")}</h2>{/if}
         <h3>{eventTitle}</h3>
         {#if active}
-          {#if event.start && event.end}<p>{dates.format(event.start)} – {dates.format(event.end)}</p>{/if}
+          {#if event.start && event.end}<p>{activeEventDate(event.start)} - {activeEventDate(event.end)}</p>{/if}
           <div class="event-description"><LabelText markup={markup(`#${event.descriptionID}`)} /></div>
           <section class="event-rewards">
             <h4>{word("Rewards", "Rewards")}</h4>
