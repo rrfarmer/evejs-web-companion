@@ -32,7 +32,7 @@
   import { shownSecurity } from "../bridge/systemSecurity.ts";
   import { isCorporationOwner } from "../bridge/mail.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
-  import { SHORT_INTERVAL_WORD_LABELS, shortWrittenInterval } from "../bridge/timeInterval.ts";
+  import { SHORT_INTERVAL_WORD_LABELS, shortIntervalWriter, shortWrittenInterval } from "../bridge/timeInterval.ts";
   import { DISTANCE, ANY, SECURITY_FILTER } from "../bridge/agencyAgents.ts";
   import { DEFAULT_SITE_FILTERS, type AgencySite, type AgencySiteFilters, type AgencySiteSystem, type SiteTrackerKind } from "../bridge/agencySites.ts";
   import { resultColor } from "../bridge/probeResults.ts";
@@ -199,7 +199,7 @@
       "UI/Neocom/UndockBtn", "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet", "UI/Inflight/WarpToBookmark", "UI/Commands/WarpTo", "UI/Inflight/Warping", "UI/Agency/NumberOfBeltsInSystem", "UI/Agency/BeltsInSystem",
       "UI/Agency/OreTypesInBelt", "UI/Agency/NumberOfSignaturesInSystem", "UI/Agency/SignaturesInSystem", "UI/Agency/SignaturesNote", "UI/Agency/NumberOfEscalationsInSystem", "UI/Agency/EscalationsInSystem",
       "UI/Locations/LocationAsteroidBeltFormatter", "UI/Ledger/OreTypeFilter", "UI/Generic/Any", "UI/Agency/EscalationDescription", "UI/Market/Marketbase/ExpiresIn", "UI/Agency/NumberOfSitesInSystem", "UI/Dungeons/GameplayDescriptionHeader", "UI/Common/Description",
-      UNKNOWN[kind], ...INFO[kind], ...(escalations ? [...SHORT_INTERVAL_WORD_LABELS, ...mapLocationMenuWords] : []), ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
+      UNKNOWN[kind], ...INFO[kind], ...(escalations ? ["UI/Agency/ExpiresIn", "UI/Inflight/Scanner/Expired", ...SHORT_INTERVAL_WORD_LABELS, ...mapLocationMenuWords] : []), ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
       ...(chosenSystem?.sites ?? []).map((s) => s?.dungeonNameID).filter((x): x is number => !!x).map((x) => `#${x}`)]);
   });
 
@@ -216,6 +216,20 @@
   type Action = "undock" | "setDestination" | "destinationSet" | "warp" | null;
   const LABEL: Record<Exclude<Action, null>, string> = { undock: "UI/Neocom/UndockBtn", setDestination: "UI/Inflight/SetDestination",
     destinationSet: "UI/Inflight/DestinationSet", warp: "UI/Inflight/WarpToBookmark" };
+  const escalationActionIcon: Record<Exclude<Action, null>, { path: string; size: number }> = {
+    undock: { path: "res:/UI/Texture/Shared/actions/undock.png", size: 24 },
+    setDestination: { path: "res:/UI/Texture/eveicon/system_icons/set_destination_16px.png", size: 16 },
+    destinationSet: { path: "res:/UI/Texture/eveicon/system_icons/checkmark_16px.png", size: 16 },
+    warp: { path: "res:/UI/Texture/eveicon/control_icons/warp_to_16px.png", size: 16 },
+  };
+  const expeditionActionHint = $derived.by(() => {
+    if (!escalations || !chosenSite?.expiryTime) return "";
+    const remaining = BigInt(chosenSite.expiryTime) - now;
+    if (remaining <= 0n) return word("UI/Inflight/Scanner/Expired");
+    return plainText(formatTemplate($words.templates["UI/Agency/ExpiresIn"] ?? "", {
+      remaining: { type: "long", value: remaining.toString() },
+    }, { nameOf: () => "", writeShortInterval: shortIntervalWriter($words.templates) }));
+  });
   function actionOf(s: AgencySiteSystem): Action {
     if (s.solarSystemID === hereSystem) {
       if (docked) return "undock";
@@ -365,7 +379,12 @@
             <DungeonTrackButton {store} {flow} job={{ kind: "homefront", instanceID: chosenSite.instanceID }} />
           {/if}
           {#if action}
-            <button type="button" disabled={busy || action === "destinationSet" || (action === "warp" && warping)} onclick={() => void act(s)}>
+            {@const warpingToSite = action === "warp" && warping}
+            {@const icon = escalations && !warpingToSite ? escalationActionIcon[action] : null}
+            <button type="button" class:asi-expedition-action={escalations}
+              title={escalations && (action === "destinationSet" || warpingToSite) ? expeditionActionHint : undefined}
+              disabled={busy || action === "destinationSet" || warpingToSite} onclick={() => void act(s)}>
+              {#if icon}<img src={clientTexture(icon.path)} width={icon.size} height={icon.size} alt="" />{/if}
               {word(action === "warp" ? warping ? "UI/Inflight/Warping" : escalations ? "UI/Commands/WarpTo" : LABEL.warp : LABEL[action])}
             </button>
           {/if}
@@ -421,4 +440,6 @@
   .asi-details h4 { margin: 12px 0 2px; font-size: 12px; font-weight: 400; opacity: 0.7; }
   .asi-details p { margin: 0; font-size: 13px; }
   .asi-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 10px; }
+  .asi-expedition-action { display: inline-flex; flex: 1; min-height: 32px; align-items: center; justify-content: center; gap: 6px; }
+  .asi-expedition-action img { flex: none; }
 </style>
