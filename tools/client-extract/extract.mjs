@@ -2272,6 +2272,9 @@ async function main() {
   if (args.fittingScene) {
     const res = "res:/dx9/scene/fitting/fitting.black";
     const s = readBlack(rf.read(res), res);
+    const hologramResource = "res:/dx9/model/ui/isiseffect.black";
+    const hologram = rf.has(hologramResource) ? readBlack(rf.read(hologramResource), hologramResource) : null;
+    const hologramParams = new Map(hologram?.parameters?.map(({ name, value }) => [name, value]));
     const nebula = (s.backgroundEffect?.resources ?? []).find((r) => r.name === "NebulaMap")?.resourcePath ?? null;
     const scene = {
       nebula: nebula && rf.has(nebula.toLowerCase()) ? copyRes(rf, nebula, outRoot) : null,
@@ -2279,6 +2282,10 @@ async function main() {
       blur: s.envMap2ResPath ? copyRes(rf, s.envMap2ResPath, outRoot) : null,
       sunDiffuseColor: s.sunDiffuseColor ?? null, sunDirection: s.sunDirection ?? null, ambientColor: s.ambientColor ?? null,
       background: Object.fromEntries(s.backgroundEffect?.constParameters?.items ?? []),
+      simulationHologram: hologram ? {
+        baseColor: hologramParams.get("BaseColor"),
+        fresnel: hologramParams.get("FresnelFactors"),
+      } : null,
     };
     writeExtracted(path.join(outRoot, "fittingScene.json"), JSON.stringify(scene));
     console.log(`fittingScene.json: ${Object.keys(scene).filter((k) => scene[k]).join(", ")}`);

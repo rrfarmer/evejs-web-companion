@@ -255,7 +255,7 @@
   const retail = getContext("retailChrome") === true;
   /** The play page's ship view for the ring's middle (play/fittingScene.ts), where it gives one. */
   type ShipTurretFit = { typeID: number; slot: number; count: number; moduleID: number; online: boolean };
-  type ShipSceneArgs = { typeID: number | null; dna: string | undefined; fits: ShipTurretFit[] };
+  type ShipSceneArgs = { typeID: number | null; dna: string | undefined; simulated: boolean; fits: ShipTurretFit[] };
   const shipSceneOf = getContext<((host: HTMLElement) => FittingShipScene) | undefined>("fittingShipScene");
   /** UpdateHardpoints (not while simulating): the high and medium slots' modules, slot = the place in the rack + 1. */
   const shipTurretFits = $derived.by<ShipTurretFit[]>(() => simulation ? [] : shownSlots
@@ -264,7 +264,7 @@
   function shipScene(host: HTMLElement, arg: ShipSceneArgs) {
     const view = shipSceneOf!(host);
     function update(next: ShipSceneArgs) {
-      void view.show(next.typeID, next.dna);
+      void view.show(next.typeID, next.dna, next.simulated);
       view.setFit(next.fits);
     }
     update(arg);
@@ -3790,7 +3790,7 @@
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dropSlot = null;
               }} ondrop={dropOnFittingStage}>
               {#if retail}
-                {#if shipSceneOf}<div class="fit-ship-scene" use:shipScene={{ typeID: ringTypeID, dna: ringDna, fits: shipTurretFits }}></div>{/if}
+                {#if shipSceneOf}<div class="fit-ship-scene" use:shipScene={{ typeID: ringTypeID, dna: ringDna, simulated: Boolean(simulation), fits: shipTurretFits }}></div>{/if}
                 <!-- fittingLayout.py's base, bottom up: fittingbase (black 0.86), fittingbase_basecircle (the theme's UI
                      base colour), [fittingbase_dotproduct - a DOT-lit sprite - and the three gauges], fittingbase_overlay
                      (white 0.39) -->

@@ -34,6 +34,7 @@ const GENERATED = new Map([
   ["/wormholeTransit.json", ["--wormhole-transit"]],
   ["/warpTunnel.json", ["--warp-tunnel", '"overrides":']],
   ["/shipInfoScene.json", ["--ship-info"]],
+  ["/fittingScene.json", ["--fitting-scene", '"simulationHologram":']],
   ["/portraitPreviewLights.json", ["--portrait-preview-lighting"]],
   ["/drifterCollectionExplosion.json", ["--drifter-collection-explosion", '"explosionBuild":2']],
   ["/observatoryEnvironment.json", ["--observatory-environment", '"environmentBuild":3']],
@@ -266,7 +267,7 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (generated) {
     const oldManifest = rel === "/observatoryEnvironment.json" ? '"environmentBuild":'
       : rel === "/observatoryVortex.json" ? '"vortexBuild":' : undefined;
-    const marker = (rel === "/warpTunnel.json" || rel === "/shipEmblemLicenses.json") && !canExtract() ? undefined
+    const marker = (rel === "/warpTunnel.json" || rel === "/shipEmblemLicenses.json" || rel === "/fittingScene.json") && !canExtract() ? undefined
       : oldManifest && !canExtract() ? oldManifest : generated[1];
     return { file: await ensure(rel.slice(1), [generated[0]], marker) };
   }
