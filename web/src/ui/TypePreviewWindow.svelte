@@ -9,6 +9,7 @@
   import { isTurretPreviewGroup, resolveTypePreview, type PreviewSkin } from "../bridge/typePreview.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import { clientTexture } from "../play/window.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
   import { fmtDist } from "../space/overview.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -18,6 +19,7 @@
   import ApparelTypePreview from "./ApparelTypePreview.svelte";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
+  import { showInfo } from "./showInfo.ts";
   import TypePreviewSkins from "./TypePreviewSkins.svelte";
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
@@ -63,6 +65,12 @@
   let sequenced = $state.raw<{ hex: string; design: ShipSkinrDesign; pilot: number | undefined } | null>(null);
   const selectedDesign = $derived(sequenced?.design.shipTypeID === typeID && sequenced.pilot === pilot ? sequenced : null);
   const modularHull = $derived(modularPreviewHull(typeID));
+  const subsystemGroups = ["Defensive Subsystem", "Offensive Subsystem", "Propulsion Subsystem", "Core Subsystem"];
+  const showInfoLabel = "UI/Commands/ShowInfo";
+  const showInfoIcon = clientTexture("res:/ui/texture/icons/38_16_208.png");
+  const subsystemGroupName = (firstTypeID: number, index: number) =>
+    resolvedName($names.resolved, "typeGroup", firstTypeID, "") || subsystemGroups[index];
+  const subsystemName = (id: number) => resolvedName($names.resolved, "type", id, "") || String(id);
   let subsystems = $state<{ typeID: number; selected: number[] } | null>(null);
   const selectedSubsystems = $derived(subsystems?.typeID === typeID
     ? subsystems.selected : modularHull?.groups.map(options => options[0]!.typeID) ?? []);
@@ -72,6 +80,7 @@
     if (!modularHull) return;
     flow.requestNames(modularHull.groups.flatMap(options => options.map(option => ({ kind: "type", id: option.typeID }))));
     flow.requestNames(modularHull.groups.map(options => ({ kind: "typeGroup", id: options[0]!.typeID })));
+    flow.requestWords([showInfoLabel]);
   });
   let paint = $state.raw<Awaited<ReturnType<typeof shipSkinrPreviewPaint>> | null>(null);
   const withRace = "UI/Preview/ShipSubLabel";
@@ -89,6 +98,20 @@
     menuRequest++;
     menu.close();
   }
+  function openSubsystemInfo(anchor: HTMLButtonElement, options: readonly { typeID: number }[]): void {
+    closeMenu();
+    const bounds = anchor.getBoundingClientRect();
+    menu.open(bounds.left, bounds.bottom, options.map(({ typeID }) => ({
+      label: subsystemName(typeID),
+      info: true,
+      run: event => showInfo({ kind: "type", typeID }, { shift: event?.shiftKey }),
+    })), anchor);
+  }
+  $effect(() => {
+    void typeID;
+    void selectedDesign;
+    closeMenu();
+  });
   onDestroy(closeMenu);
   const name = $derived(resolvedName($names.resolved, "type", typeID, ""));
   const menuTypeID = $derived(skin?.licenseTypeID ?? typeID);
@@ -272,18 +295,25 @@
       {#if modularHull && modular}
         <div class="preview-subsystems" role="group" aria-label="Pick Subsystems">
           {#each modularHull.groups as options, groupIndex (options[0]!.typeID)}
-            <label>
-              <span>{resolvedName($names.resolved, "typeGroup", options[0]!.typeID, "") ||
-                ["Defensive Subsystem", "Offensive Subsystem", "Propulsion Subsystem", "Core Subsystem"][groupIndex]}</span>
-              <select value={selectedSubsystems[groupIndex]} onchange={event => {
-                const choice = Number(event.currentTarget.value);
-                subsystems = { typeID, selected: selectedSubsystems.map((id, index) => index === groupIndex ? choice : id) };
-              }}>
-                {#each options as option (option.typeID)}
-                  <option value={option.typeID}>{resolvedName($names.resolved, "type", option.typeID, "") || option.typeID}</option>
-                {/each}
-              </select>
-            </label>
+            {@const label = subsystemGroupName(options[0]!.typeID, groupIndex)}
+            {@const infoLabel = plainText($words.templates[showInfoLabel] || "Show Info") + " · " + label}
+            <div class="preview-subsystem-group">
+              <label>
+                <span>{label}</span>
+                <select value={selectedSubsystems[groupIndex]} onchange={event => {
+                  const choice = Number(event.currentTarget.value);
+                  subsystems = { typeID, selected: selectedSubsystems.map((id, index) => index === groupIndex ? choice : id) };
+                }}>
+                  {#each options as option (option.typeID)}
+                    <option value={option.typeID}>{subsystemName(option.typeID)}</option>
+                  {/each}
+                </select>
+              </label>
+              <button type="button" class="subsystem-info" aria-haspopup="menu" aria-label={infoLabel} title={infoLabel}
+                onclick={event => openSubsystemInfo(event.currentTarget, options)}>
+                <img src={showInfoIcon} width="16" height="16" alt="" />
+              </button>
+            </div>
           {/each}
         </div>
       {/if}
@@ -313,8 +343,10 @@
   .type-preview-title { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
   .type-preview-subtitle { margin: 0; color: #cdd2d7; font-size: 12px; }
   .preview-subsystems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; margin: 6px 4px 0; }
+  .preview-subsystem-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 3px; }
   .preview-subsystems label { display: grid; gap: 2px; color: #cdd2d7; font-size: 12px; }
   .preview-subsystems select { min-width: 0; width: 100%; padding: 3px; color: inherit; background: #131b27; border: 1px solid #34455d; }
+  .subsystem-info { display: grid; place-items: center; min-height: 23px; width: 23px; padding: 0; }
   .type-preview-stage { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
   .apparel-description { max-height: 28%; overflow: auto; white-space: pre-line; margin: 8px 4px 4px; }
   .preview-skins-toggle { position: absolute; z-index: 1; top: 50%; inset-inline-start: 0; transform: translateY(-50%); width: 20px; height: 80px; padding: 0; }
