@@ -29,7 +29,7 @@
     characterLink: "UI/Corporations/Wars/Killmails/KillLinkCharacter", structureLink: "UI/Corporations/Wars/Killmails/KillLinkStructure",
     info: "UI/Commands/ShowInfo",
     copy: "UI/Control/Entries/CopyKillInformation", condensedCopy: "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/CopyKillInfo",
-    external: "UI/Control/Entries/CopyExternalKillLink", filter: "UI/Common/Search", close: "UI/Common/Buttons/Close",
+    external: "UI/Control/Entries/CopyExternalKillLink", filter: "UI/Common/Search", clearFilter: "UI/Calendar/Hints/Clear", close: "UI/Common/Buttons/Close",
   };
   const tabPath = "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/";
   const fields = ["Date", "Type", "Name", "Corporation", "Alliance", "Faction"];
@@ -54,6 +54,9 @@
   let mode = $state<Mode>(saved.mode === "losses" ? "losses" : "kills");
   let condensed = $state(saved.condensed === true);
   let filter = $state("");
+  let appliedFilter = $state("");
+  let requestedFilter = "";
+  let filterInput: HTMLInputElement;
   let rows = $state.raw<readonly CombatLogReport[] | null>(null);
   let page = $state(0);
   let cursor: number | null = null;
@@ -77,6 +80,8 @@
   let corporationShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
   let allianceShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
   const pageSize = 25;
+  const filterIcon = clientTexture("res:/UI/Texture/eveicon/system_icons/search_16px.png");
+  const clearFilterIcon = clientTexture("res:/UI/Texture/Icons/73_16_210.png");
   const pilot = $derived($station.online?.characterID ?? null);
   const name = (kind: NameRef["kind"], id: number | null) => id ? resolvedName($names.resolved, kind, id, "") : "";
   const owner = (id: number | null) => name("owner", id);
@@ -131,7 +136,7 @@
       { name: corpName || allianceName, ticker: corpName ? corpTicker : allianceTicker });
   }
   const shown = $derived.by(() => {
-    const q = filter.toLowerCase();
+    const q = appliedFilter.toLowerCase();
     return (rows ?? []).filter(row => [type(row.victimShipTypeID), owner(row.victimCharacterID),
       owner(row.victimCorporationID), owner(row.victimAllianceID)].some(value => value.toLowerCase().includes(q)));
   });
@@ -210,11 +215,17 @@
     try { localStorage.setItem(settingKey, JSON.stringify({ mode, condensed })); } catch { /* this visit only */ }
   }
   function reloadFilter() {
-    if (filterTimer === undefined) return;
-    void load(cursor, page);
+    clearTimeout(filterTimer);
+    filterTimer = undefined;
+    if (filter !== requestedFilter) void load(cursor, page);
   }
   function changeFilter() {
     filterTimer ??= setTimeout(reloadFilter, 400);
+  }
+  function clearFilter() {
+    filter = "";
+    filterInput.focus();
+    changeFilter();
   }
   function resetPages() {
     pageCeilings = [];
@@ -224,6 +235,8 @@
   async function load(offset: number | null = null, index = 0) {
     clearTimeout(filterTimer);
     filterTimer = undefined;
+    const query = filter;
+    requestedFilter = query;
     cursor = offset;
     page = index;
     const scrollRange = list ? list.scrollHeight - list.clientHeight : 0;
@@ -240,6 +253,7 @@
       if (answer.length && pageCeilings[index] === undefined) {
         pageCeilings[index] = Math.max(...answer.map(row => row.killID)) + 1;
       }
+      appliedFilter = query;
       rows = answer;
       void tick().then(() => {
         if (sequence === current && list) list.scrollTop = scrollProportion * (list.scrollHeight - list.clientHeight);
@@ -334,9 +348,18 @@
       <option value="kills">{word(labels.kills, "Show Kills")}</option>
       <option value="losses">{word(labels.losses, "Show Losses")}</option>
     </select></label>
-    <input type="search" aria-label={word(labels.filter, "Search")} placeholder={word(labels.filter, "Search")}
-      maxlength={37} bind:value={filter} oninput={changeFilter} onblur={reloadFilter}
-      onkeydown={event => { if (event.key === "Enter") reloadFilter(); }} />
+    <div class="combat-filter">
+      <img class="filter-icon" src={filterIcon} width="16" height="16" alt="" />
+      <input type="search" aria-label={word(labels.filter, "Search")} placeholder={word(labels.filter, "Search")}
+        maxlength={37} bind:this={filterInput} bind:value={filter} oninput={changeFilter} onblur={reloadFilter}
+        onkeydown={event => { if (event.key === "Enter" && !event.isComposing) reloadFilter(); }} />
+      {#if filter}
+        <button type="button" class="clear-filter" title={word(labels.clearFilter, "Clear")}
+          aria-label={word(labels.clearFilter, "Clear")} onmousedown={event => event.preventDefault()} onclick={clearFilter}>
+          <img src={clearFilterIcon} width="16" height="16" alt="" />
+        </button>
+      {/if}
+    </div>
     <label class="condensed"><input type="checkbox" bind:checked={condensed} onchange={() => {
       save(); resetPages();
     }} /> {word(tabPath + "CondensedCombatLog", "Condensed Combat Log")}</label>
@@ -421,7 +444,13 @@
   .combat-log { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .combat-list { flex: 1; min-height: 0; overflow: auto; }
   .combat-options { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }
-  .combat-options input[type="search"] { width: 150px; }
+  .combat-filter { position: relative; width: 150px; }
+  .combat-filter input { box-sizing: border-box; width: 100%; padding-inline: 24px; }
+  .combat-filter input::-webkit-search-cancel-button { display: none; }
+  .filter-icon, .clear-filter { position: absolute; top: 50%; transform: translateY(-50%); }
+  .filter-icon { left: 4px; pointer-events: none; }
+  .clear-filter { display: grid; place-items: center; right: 2px; width: 22px; height: 22px;
+    min-height: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
   .condensed { grid-column: 1 / -1; }
   .kill-entry { display: flex; gap: 4px; min-height: 46px; padding: 2px 0; }
   .kill-icon { flex: 0 0 42px; height: 42px; position: relative; }
