@@ -6191,7 +6191,11 @@ export interface DockedApparel {
   readonly slots: Record<DockedApparelSlot, {
     id: number;
     removes: readonly DockedApparelSlot[];
-    choices: readonly { id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; canTuck?: boolean; canBootTuck?: boolean }[];
+    covers: readonly DockedApparelSlot[];
+    choices: readonly {
+      id: number; name: string; asset: string; removes: readonly DockedApparelSlot[]; covers: readonly DockedApparelSlot[];
+      canTuck?: boolean; canBootTuck?: boolean;
+    }[];
   }>;
   readonly bodyDetails: Record<DockedBodyDetailSlot, DockedBodyDetail>;
   readonly outfit: string | null;
@@ -6212,18 +6216,19 @@ interface DockedBodyDetail {
 export async function loadDockedApparel(gender: PortraitHead, options: ApiOptions = {}): Promise<DockedApparel> {
   const data = await getJson("/api/bridge/character/apparel", options);
   const source = asObject(data.slots);
-  const removedSlots = (value: unknown) => dockedApparelSlots.filter(slot => Array.isArray(value) && value.includes(slot));
+  const slotList = (value: unknown) => dockedApparelSlots.filter(slot => Array.isArray(value) && value.includes(slot));
   function readSlot(slot: DockedApparelSlot): DockedApparel["slots"][DockedApparelSlot] {
     const entry = asObject(source?.[slot]);
     const rows = entry?.choices ?? (slot === "topmiddle" ? data.choices : undefined);
     const choices = (Array.isArray(rows) ? rows : []).flatMap(row => {
       if (!row || !Number.isSafeInteger(row.id) || typeof row.name !== "string" || typeof row.asset !== "string") return [];
       const asset = slot === "outer" ? portraitOutfit(row.asset, gender) : portraitApparelAsset(row.asset, gender, slot);
-      return asset ? [{ id: row.id, name: row.name, asset, removes: removedSlots(row.removes), ...(row.canTuck === true ? { canTuck: true } : {}),
+      return asset ? [{ id: row.id, name: row.name, asset, removes: slotList(row.removes), covers: slotList(row.covers),
+        ...(row.canTuck === true ? { canTuck: true } : {}),
         ...(row.canBootTuck === true ? { canBootTuck: true } : {}) }] : [];
     });
     return { id: asNumberOrNull(entry?.id ?? (slot === "topmiddle" ? data.shirtID : undefined)) ?? 0,
-      removes: removedSlots(entry?.removes), choices };
+      removes: slotList(entry?.removes), covers: slotList(entry?.covers), choices };
   }
   const slots = Object.fromEntries(dockedApparelSlots.map(slot => [slot, readSlot(slot)])) as DockedApparel["slots"];
   function readBodyDetail(key: DockedBodyDetailSlot): DockedBodyDetail {

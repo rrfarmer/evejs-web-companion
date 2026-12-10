@@ -218,7 +218,8 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   const outfit = /^\/portrait-outfit\/((?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+)\.json$/.exec(rel);
   if (outfit) {
     const kind = outfit[1];
-    const build = /\/vanguard[fm]01\//.test(kind) || /\/masks\/mask_big_[fm]\/default$/.test(kind) ? 39
+    const build = /\/jacketal(?:f_|m)01\//.test(kind) ? 40
+      : /\/vanguard[fm]01\//.test(kind) || /\/masks\/mask_big_[fm]\/default$/.test(kind) ? 39
       : /\/armorsuit(?:cf|mm)01\//.test(kind) ? 38
       : /\/jacketprt[fm]01\//.test(kind) ? 37 : /\/shirteng[fm]01\//.test(kind) ? 36
       : /\/jacketcorpbusiness[fm]01\//.test(kind) ? 34

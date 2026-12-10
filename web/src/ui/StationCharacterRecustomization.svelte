@@ -205,9 +205,15 @@
   const darknessLabel = $derived(pilotHead === "female"
     ? plainText($words.templates[eyebrowsLabel] ?? "") || "Eyebrows Color"
     : plainText($words.templates[facialHairLabel] ?? "") || "Facial Hair Color");
+  const coveredSlots = $derived(new Set(dockedApparelSlots.flatMap(slot => {
+    const group = options?.clothing?.slots[slot];
+    const chosen = selection[slot];
+    return chosen && group ? (chosen === group.id ? group.covers : group.choices.find(row => row.id === chosen)?.covers ?? []) : [];
+  })));
   const apparelChoices = $derived(dockedApparelSlots.flatMap(slot => {
     const group = options?.clothing?.slots[slot];
-    const optional = optionalApparelSlots.some(optionalSlot => optionalSlot === slot);
+    const optional = optionalApparelSlots.some(optionalSlot => optionalSlot === slot) ||
+      ((slot === "bottomouter" || slot === "feet") && coveredSlots.has(slot));
     return group && (group.choices.length || (optional && group.id))
       ? [{ slot, group, optional, choice: group.choices.find(row => row.id === selection[slot]) }] : [];
   }));
@@ -428,7 +434,10 @@
         for (const slot of dockedApparelSlots) {
           const group = slots[slot];
           const id = apparelIDs[slot] ?? group.id;
-          slots[slot] = { ...group, id, removes: id === group.id ? group.removes : group.choices.find(choice => choice.id === id)?.removes ?? [] };
+          const chosen = group.choices.find(choice => choice.id === id);
+          slots[slot] = { ...group, id,
+            removes: id === group.id ? group.removes : chosen?.removes ?? [],
+            covers: id === group.id ? group.covers : chosen?.covers ?? [] };
         }
         options = { ...options, clothing: { ...clothing, slots, apparel: { ...apparel, ...piercingApparel }, outfit: jacket ?? null,
           bodyDetails: savedDetails,

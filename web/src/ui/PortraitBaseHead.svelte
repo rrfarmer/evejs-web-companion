@@ -547,6 +547,7 @@
       diffuseOverlay?: CroppedMapAsset;
       pattern?: GarmentPattern;
       attachedMask?: string;
+      bareLegs?: string;
       colors: [number, number, number, number][]; occludes: string[]; skinMeshes: string[];
       skinBase?: string; bodyParts?: string[]; bodyPartWeights?: Record<string, number>; hoods?: string[];
       trouserFit?: readonly PortraitMorph[]; outfitFit?: readonly PortraitMorph[];
@@ -900,6 +901,7 @@
       for (const slot of ["bottomouter", "feet"] as const) {
         if (occludes.has(slot)) continue;
         const url = extra?.[slot] ?? (slot === "bottomouter" && !occludes.has("bottommiddle") ? extra?.bottommiddle : undefined);
+        if (!url && slot === "bottomouter" && outer.bareLegs) continue;
         if (!url) throw new Error("This outfit requires additional apparel layers");
         const layer = await manifest(url);
         if (slot === "bottomouter") legwear = layer;
@@ -960,17 +962,21 @@
           layer.skinBase && layer.model.endsWith("/torso.glb") ? tuck : undefined);
       }
       if (retired) return;
-      if (!occludes.has("hands") && !occludes.has("hand")) {
-        const hands = await loadBodyModel(`/client-assets/portrait-outfit/${gender}/hands.glb`);
-        if (!hands) return;
-        hands.traverse(node => {
+      const bareParts = [
+        ...(!occludes.has("hands") && !occludes.has("hand") ? [`/client-assets/portrait-outfit/${gender}/hands.glb`] : []),
+        ...(!legwear && !occludes.has("bottomouter") && outer.bareLegs ? [outer.bareLegs] : []),
+      ];
+      for (const url of bareParts) {
+        const part = await loadBodyModel(url);
+        if (!part) return;
+        part.traverse(node => {
           if (!(node instanceof THREE.Mesh)) return;
           for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
           const surface = skin!.clone();
           configureBodySkin(surface);
           node.material = surface;
         });
-        body.add(hands);
+        body.add(part);
       }
       body.updateMatrixWorld(true);
       outfitBounds = new THREE.Box3().setFromObject(body, true);

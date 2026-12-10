@@ -28,7 +28,7 @@ const { portraitMakeupKinds, portraitMakeupPresetKinds, portraitMakeupCatalog, p
 const { portraitSnapshotBytes } = require("./clientData/portraitSnapshot");
 const { appearanceWithHair, appearanceWithModifier, portraitBeardChoices, portraitHairChoices, portraitHairID,
   portraitModifier, portraitModifierID } = require("./clientData/portraitHair");
-const { apparelSlots, optionalApparelSlots, portraitApparelRemovals, portraitApparelEdits, portraitApparelComplete,
+const { apparelSlots, optionalApparelSlots, portraitApparelRemovals, portraitApparelCoverage, portraitApparelEdits, portraitApparelComplete,
   portraitApparelTucks, portraitApparelChoices } = require("./clientData/portraitApparel");
 const { appearanceWithHairColors, appearanceWithHairDarkness, hairColorCatalog, hairColorLocation, hairColorSelection,
   portraitHairDarkness, portraitHairTints } = require("./clientData/portraitHairColors");
@@ -18943,12 +18943,16 @@ app.get("/api/bridge/character/apparel", requireAuth, async (req, res, next) => 
     ]);
     const preview = model ? portraitPreviewModifiers(appearance, model, locations, resources) : null;
     const slotByLocation = new Map(Object.entries(groups).map(([slot, group]) => [group.location, slot]));
-    const removes = id => portraitApparelRemovals(resources?.[id]).map(location => slotByLocation.get(location)).filter(Boolean);
+    const names = locations => locations.map(location => slotByLocation.get(location)).filter(Boolean);
+    const clothingRules = id => ({
+      removes: names(portraitApparelRemovals(resources?.[id])),
+      covers: names(portraitApparelCoverage(resources?.[id])),
+    });
     const slots = Object.fromEntries(Object.entries(groups).map(([slot, { location, choices }]) => {
       const id = portraitModifierID(appearance, location);
       const editable = Number.isSafeInteger(location) && appearanceWithModifier(appearance, location, id) !== null;
-      return [slot, { id, removes: removes(id),
-        choices: editable ? choices.map(choice => ({ ...choice, removes: removes(choice.id) })) : [] }];
+      return [slot, { id, ...clothingRules(id),
+        choices: editable ? choices.map(choice => ({ ...choice, ...clothingRules(choice.id) })) : [] }];
     }));
     const waistLocation = groups.bottomouter.location;
     const legwear = portraitApparelTucks(resources?.[slots.bottomouter.id], model, clientTextures.fileFor);

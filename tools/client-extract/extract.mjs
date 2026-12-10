@@ -1423,6 +1423,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const pirateJacket = slot === "outer" && /^jacketprt[fm]01$/.test(style);
   const armorSuit = slot === "outer" && /^armorsuit(?:cf|mm)01$/.test(style);
   const vanguardSuit = slot === "outer" && /^vanguard[fm]01$/.test(style);
+  const longJacket = slot === "outer" && /^jacketal(?:f_|m)01$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1488,6 +1489,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ? `/client-assets/portrait-outfit/${gender}/${vanguardMaskPath}/default.json` : null;
   const skinMeshes = spacesuit ? [] : meshes.filter(mesh => mesh.geometryResPath?.toLowerCase() === source &&
     mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
+  const bareLegs = longJacket && gender === "female" ? `${gender}/legs.glb` : null;
+  const legGeometry = `${paperDoll}/bottominner/legs_nude/legs_nude.gr2`;
   const surface = slot.startsWith("accessories/") ? meshes.flatMap(mesh => mesh.opaqueAreas ?? [])
     .map(area => area.effect?.parameters?.find(parameter => parameter.name === "MaterialDiffuseColor")?.value)
     .find(value => Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every(Number.isFinite))?.slice(0, 3) : null;
@@ -1525,12 +1528,12 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     }
   } else if (textureOnlyLegs) {
     model = `${gender}/legs.glb`;
-    await extractPortraitMesh(rf, `${paperDoll}/bottominner/legs_nude/legs_nude.gr2`,
-      path.join(outRoot, "portrait-outfit", model), "legs");
+    await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", model), "legs");
     skinBase = copyRes(rf, `${paperDoll}/basenude/caucasianbody_d_512.png`, outRoot);
   } else {
     await extractPortraitMesh(rf, source, path.join(outRoot, "portrait-outfit", model), style);
   }
+  if (bareLegs) await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", bareLegs), "legs");
   if (militaryCoat && dependencies.includes("dependants/collar/small")) {
     const stem = `${paperDoll}/dependants/collar/small/small`;
     const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
@@ -1622,7 +1625,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const bootTuck = footwear ? paperDollBootTuck(rf, paperDoll) : null;
   if (skinBase && !diffuse) throw new Error(`${typePath}: no authored garment texture`);
   const rect = filename => filename?.endsWith(".png") ? portraitPngRect(rf.read(filename)) : [0, 0, 1, 1];
-  const patternName = armorSuit && authoredPalette?.pattern;
+  const patternName = (armorSuit || longJacket) && typeof authoredPalette?.pattern === "string"
+    ? authoredPalette.pattern.toLowerCase() : null;
   const patternData = authoredPalette?.patternColors;
   const patternPath = typeof patternName === "string" && /^[a-z0-9_]+$/.test(patternName)
     ? `res:/graphics/character/patterns/${patternName}_z.dds` : null;
@@ -1644,7 +1648,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: vanguardSuit || attachedVanguardMask ? 39 : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
+    outfitBuild: longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39 : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
@@ -1654,6 +1658,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
     ...(pattern ? { pattern } : {}),
     ...(attachedMask ? { attachedMask } : {}),
+    ...(bareLegs ? { bareLegs: `/client-assets/portrait-outfit/${bareLegs}` } : {}),
     zones: zones ? copyRes(rf, zones, outRoot) : null,
     normal: normal ? copyRes(rf, normal, outRoot) : null,
     ...(surface ? { surface } : {}),
