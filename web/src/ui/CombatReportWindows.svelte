@@ -15,7 +15,7 @@
   import CharacterPreviewWindow from "./CharacterPreviewWindow.svelte";
   import TypePreviewWindow from "./TypePreviewWindow.svelte";
   import DesktopWindow from "./DesktopWindow.svelte";
-  import type { CharacterInfoWindow, InfoWindowHost } from "./infoWindowHost.ts";
+  import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
   import { portal } from "./portal.ts";
   import { notify } from "./notices.ts";
@@ -40,7 +40,7 @@
   let layerOrder = $state.raw<Readonly<Record<string, number>>>({});
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number; minimized: boolean } | null>(null);
   let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number; minimized: boolean } | null>(null);
-  let typePreview = $state.raw<{ typeID: number; rect: WindowRect; z: number } | null>(null);
+  let typePreview = $state.raw<{ typeID: number; rect: WindowRect; z: number; minimized: boolean } | null>(null);
   export function closeFullBodyPreview(): void {
     characterPreview = null;
   }
@@ -49,6 +49,11 @@
   let displayed: readonly CombatReportWindow[] = [];
   const portraitID = "PortraitWindow";
   const fullBodyID = "previewCharacterWnd";
+  const typePreviewID = "previewWnd";
+  const typePreviewCaption = "UI/Preview/PreviewCaption";
+  const typePreviewTitle = $derived(word(typePreviewCaption, "Preview"));
+  const typePreviewOpen = $derived(typePreview !== null);
+  const typePreviewMinimized = $derived(typePreview?.minimized ?? false);
   const portraitCaptionLabel = "UI/InfoWindow/PortraitCaption";
   const characterID = $derived(portrait?.characterID ?? characterPreview?.characterID ?? null);
   const characterWindowID = $derived(portrait ? portraitID : characterPreview ? fullBodyID : null);
@@ -67,19 +72,26 @@
     flow.requestWords([portraitCaptionLabel]);
   });
   $effect(() => {
-    const publish = host?.setCharacterWindow;
+    const publish = host?.setPreviewWindows;
     if (!inFront || !publish) return;
+    const previews: PreviewInfoWindow[] = [];
     const id = characterWindowID;
-    publish(id === null ? null : {
+    if (id !== null) previews.push({
       id, label: characterTitle, minimized: characterMinimized,
       minimize: () => setCharacterMinimized(id, true),
       restore: () => setCharacterMinimized(id, false),
       close: id === portraitID ? () => { portrait = null; } : closeFullBodyPreview,
     });
-    return () => publish(null);
+    if (typePreviewOpen) previews.push({
+      id: typePreviewID, label: typePreviewTitle, minimized: typePreviewMinimized,
+      minimize: () => setTypePreviewMinimized(true), restore: () => setTypePreviewMinimized(false),
+      close: () => { typePreview = null; },
+    });
+    publish(previews);
+    return () => publish([]);
   });
 
-  function setCharacterMinimized(id: CharacterInfoWindow["id"], minimized: boolean): void {
+  function setCharacterMinimized(id: typeof portraitID | typeof fullBodyID, minimized: boolean): void {
     if (!host) return;
     const z = minimized ? null : host.topZ() + 1;
     if (id === portraitID && portrait) portrait = { ...portrait, minimized, z: z ?? portrait.z };
@@ -217,8 +229,14 @@
     if (!host) return;
     const width = host.element.clientWidth || innerWidth, height = host.element.clientHeight || innerHeight;
     const w = Math.min(width, 660), h = Math.min(height, 480);
-    const rect = typePreview?.rect ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
-    typePreview = { typeID, rect, z: host.topZ() + 1 };
+    const rect = typePreview?.rect ?? registeredPlace(typePreviewID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
+    flow.requestWords([typePreviewCaption]);
+    typePreview = { typeID, rect, z: host.topZ() + 1, minimized: false };
+  }
+
+  function setTypePreviewMinimized(minimized: boolean): void {
+    if (!host || !typePreview) return;
+    typePreview = { ...typePreview, minimized, z: minimized ? typePreview.z : host.topZ() + 1 };
   }
 
   function focusTypePreview(): void {
@@ -276,8 +294,8 @@
     {#if portrait}
       {#key portrait.opening}
         <CharacterPortraitWindow {store} {flow} characterID={portrait.characterID} rect={portrait.rect} z={portrait.z} title={characterTitle}
-          minimized={Boolean(host.setCharacterWindow && portrait.minimized)}
-          onToggleMinimize={host.setCharacterWindow ? () => setCharacterMinimized(portraitID, true) : undefined}
+          minimized={Boolean(host.setPreviewWindows && portrait.minimized)}
+          onToggleMinimize={host.setPreviewWindows ? () => setCharacterMinimized(portraitID, true) : undefined}
           focused={portrait.z >= host.topZ()} onFocus={focusPortrait} onClose={() => portrait = null}
           onFullBody={appearance => { if (portrait) showCharacterPreview(portrait.characterID, appearance); }}
           onGeometryCommit={() => registerPlace(portraitID, portrait?.rect)}
@@ -288,8 +306,8 @@
       {#key characterPreview.characterID}
         <CharacterPreviewWindow {store} {flow} characterID={characterPreview.characterID} appearance={characterPreview.appearance}
           rect={characterPreview.rect} z={characterPreview.z} title={characterTitle}
-          minimized={Boolean(host.setCharacterWindow && characterPreview.minimized)}
-          onToggleMinimize={host.setCharacterWindow ? () => setCharacterMinimized(fullBodyID, true) : undefined}
+          minimized={Boolean(host.setPreviewWindows && characterPreview.minimized)}
+          onToggleMinimize={host.setPreviewWindows ? () => setCharacterMinimized(fullBodyID, true) : undefined}
           minWidth={Math.min(host.element.clientWidth || innerWidth, 420)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
           focused={characterPreview.z >= host.topZ()} onFocus={focusCharacterPreview} onClose={closeFullBodyPreview}
           onPortrait={() => { if (characterPreview) showPortrait(characterPreview.characterID); }}
@@ -299,7 +317,10 @@
       {/key}
     {/if}
     {#if typePreview}
-      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} rect={typePreview.rect} z={typePreview.z}
+      <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
+        minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
+        onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}
+        onGeometryCommit={() => registerPlace(typePreviewID, typePreview?.rect)}
         minWidth={Math.min(host.element.clientWidth || innerWidth, 660)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
         focused={typePreview.z >= host.topZ()} onFocus={focusTypePreview} onClose={() => typePreview = null}
         onMove={(x, y) => { if (typePreview) typePreview = { ...typePreview, rect: { ...typePreview.rect, x, y } }; }}

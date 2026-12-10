@@ -150,7 +150,7 @@
   import SystemMenu from "./SystemMenu.svelte";
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
-  import type { CharacterInfoWindow, InfoWindowHost } from "./infoWindowHost.ts";
+  import type { InfoWindowHost, PreviewInfoWindow } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
   import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
@@ -2106,12 +2106,12 @@
     get element() { return windowsEl!; },
     raise(el: HTMLElement) { el.style.zIndex = String(topZ(el) + 1); },
   };
-  let characterWindow = $state.raw<CharacterInfoWindow | null>(null);
+  let previewWindows = $state.raw<readonly PreviewInfoWindow[]>([]);
   const infoHost: InfoWindowHost = {
     get element() { return windowsEl ?? document.body; },
     mobile: false,
     minimizeCombatReports: true,
-    setCharacterWindow: window => { characterWindow = window; },
+    setPreviewWindows: windows => { previewWindows = windows; },
     topZ: () => topZ(undefined, true),
     reveal: () => {},
     closeTab: closePlayWindow,
@@ -2482,8 +2482,8 @@
         return { label: neocom.word(COMBAT_REPORT_LABEL, "Kill Report"),
           icon: clientTexture("res:/UI/Texture/WindowIcons/killreport.png"), windows };
       }
-      const window = characterWindow;
-      return window?.id === id ? { label: window.label,
+      const window = previewWindows.find(preview => preview.id === id);
+      return window ? { label: window.label,
         icon: clientTexture("res:/UI/Texture/WindowIcons/other.png"), windows: [neocomWindow(window)] } : null;
     };
     // the Neocom button's window while it is open: Window.GetMenu's Minimize / Maximize and Close for it
@@ -3131,7 +3131,7 @@
     const window = windowsEl?.querySelector<HTMLElement>(`[data-win="${id}"]`);
     return Boolean(window && window.style.display !== "none" && Number(window.style.zIndex) >= topZ(window, true));
   }
-  function neocomWindow({ id, minimized, minimize, restore, close }: Omit<CharacterInfoWindow, "id" | "label"> & { id: string }) {
+  function neocomWindow({ id, minimized, minimize, restore, close }: Omit<PreviewInfoWindow, "id" | "label"> & { id: string }) {
     return { id, minimized, toggle: minimized ? restore : minimize,
       click: () => minimized || !windowInFront(id) ? restore() : minimize(), close };
   }
@@ -3146,14 +3146,14 @@
     }
     const neocom = neocomInst, cockpit = view;
     const reports = $combatReportWindows ?? [];
-    const character = characterWindow;
+    const previews = previewWindows;
     const sync = () => {
       if (reports.length) states.set("killReport", reports.some(report => !report.minimized && windowInFront(report.id)) ? "active" : "open");
-      if (character) states.set(character.id, !character.minimized && windowInFront(character.id) ? "active" : "open");
+      for (const preview of previews) states.set(preview.id, !preview.minimized && windowInFront(preview.id) ? "active" : "open");
       neocom?.setWindowStates(states);
       cockpit?.setNeocomStates(states);
     };
-    if (!reports.length && !character) { sync(); return; }
+    if (!reports.length && !previews.length) { sync(); return; }
     let current = true;
     void tick().then(() => { if (current) sync(); });
     return () => { current = false; };
