@@ -24,6 +24,7 @@ import { parseHelpPointerUrl } from "../bridge/helpPointerLink.ts";
 import { parseShipSkinrDesignUrl, parseShipSkinrListingUrl } from "../bridge/shipSkinrListingLink.ts";
 import { hyperNetOfferLinkText, hyperNetOfferUrl, parseHyperNetOfferUrl } from "../bridge/hyperNetOfferLink.ts";
 import { missionBookmarkSystem, linkScheme, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+import { parsePreviewUrl } from "../bridge/typePreview.ts";
 import type { ContextMenu } from "../play/contextMenu.ts";
 import type { ClientStore } from "../store/clientStore.ts";
 import { mapLocationMenu } from "./mapLocationMenu.ts";
@@ -83,6 +84,7 @@ export const LINK_WORDS: Readonly<Record<string, string>> = {
   "UI/AclBookmarks/ShowAccessListInfo": "Show Access List Info",
   "UI/SkillPlan/SkillPlan": "Skill plan",
   "UI/Commands/ShowInfo": "Show information",
+  "UI/Preview/Preview": "Preview",
   "UI/Fitting/ShowFitting": "Look at the fitting",
   "UI/Inventory/Filters/SharedItemFilter": "Shared Item Filter",
   "UI/Fleet/FleetBroadcast/LoadSharedBroadcastSettings": "Load Shared Fleet Broadcast Settings",
@@ -110,7 +112,7 @@ export function contractLinksFromDrop(payload: unknown): ItemLink[] {
 
 export interface LinkFollower {
   /** Its registry's kind, for its colour (styles.css .evelink.skillPlan, .showInfo, .web, .fitting). */
-  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc" | "opportunity";
+  readonly kind: "skillPlan" | "showInfo" | "web" | "fitting" | "sharedSetting" | "helpPointer" | "shipSkinListing" | "shipSkinDesign" | "hyperNet" | "killReport" | "fleetAdvert" | "epicArc" | "opportunity" | "preview";
   readonly hint: string;
   readonly follow: (event?: MouseEvent) => void;
   readonly contextMenu?: (event: MouseEvent | KeyboardEvent) => void;
@@ -146,13 +148,17 @@ export function linkFollowerOf(
   url: string,
   flow: Pick<AppFlow, "followWebLink" | "followFittingLink"> & Partial<Pick<AppFlow,
     "followOverviewPresetLink" | "followShipSkinrListingLink" | "followShipSkinrDesignLink" | "followHyperNetOfferLink" |
-    "followCombatReportLink" | "followFleetBroadcastSettings" | "followFleetAdvertLink">>,
+    "followCombatReportLink" | "followFleetBroadcastSettings" | "followFleetAdvertLink" | "followPreviewLink">>,
   openSkillPlanLink: ((url: string) => void) | null,
   word: (label: string) => string,
   text: string | null = null,
   openInventoryFilterLink: ((url: string) => void) | null = null,
 ): LinkFollower | null {
   const scheme = linkScheme(url);
+  if (scheme === "preview" && flow.followPreviewLink && parsePreviewUrl(url) !== null) {
+    const follow = flow.followPreviewLink;
+    return { kind: "preview", hint: word("UI/Preview/Preview") || "Preview", follow: () => void follow(url).catch(() => {}) };
+  }
   if (scheme === "opportunity") {
     const target = parseOpportunityLink(url);
     if (!target) return null;

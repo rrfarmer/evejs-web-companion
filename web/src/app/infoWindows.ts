@@ -8,6 +8,7 @@ interface Entry {
   readonly subject: InfoSubject;
   readonly identity: InfoIdentity;
   readonly skinPreview?: true;
+  readonly skinMaterialSetID?: number;
 }
 /** Empty native dict while reconstructing; null is the recorded None identity tuple. */
 const pendingHistory = { pending: true } as const;
@@ -178,7 +179,8 @@ export function createInfoWindows(deps: {
       const bucket = identity.content === "ship" ? "ship" : "ordinary";
       const requirementsRequest = bucket === "ship" && options.selectRequirements ? ++shipTabSerial : undefined;
       const skinsRequest = bucket === "ship" && options.selectSkins ? ++shipTabSerial : undefined;
-      const entry: Entry = { request: subject, subject: normalized, identity, ...(skinsRequest !== undefined ? { skinPreview: true } : {}) };
+      const entry: Entry = { request: subject, subject: normalized, identity,
+        ...(skinsRequest !== undefined ? { skinPreview: true, skinMaterialSetID: options.skinMaterialSetID } : {}) };
       const windows = state.get();
       const modal = !!options.modal || !!options.progressModal || windows.some(w => w.modal && !w.minimized);
       const existing = windows.filter(w => (w.entry.identity.content === "ship" ? "ship" : "ordinary") === bucket).at(-1);
@@ -200,7 +202,8 @@ export function createInfoWindows(deps: {
       const applied = existing.reads.identity.get();
       const duplicate = applied !== null && applied.typeID === identity.typeID && applied.itemID === identity.itemID;
       // PreviewType passes SKIN params. Reopening that same preview raises it with the current tab intact.
-      if (duplicate && identity.content !== "legacy" && existing.entry.skinPreview === entry.skinPreview) {
+      if (duplicate && identity.content !== "legacy" && existing.entry.skinPreview === entry.skinPreview &&
+          existing.entry.skinMaterialSetID === entry.skinMaterialSetID) {
         if (requirementsRequest !== undefined || skinsRequest !== undefined) {
           update(existing.id, current => ({ ...current, minimized: false,
             ...(requirementsRequest !== undefined ? { requirementsRequest, skinsRequest: undefined } : {}) }));

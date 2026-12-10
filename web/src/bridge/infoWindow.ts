@@ -23,6 +23,7 @@ export interface InfoOpenOptions {
   readonly progressModal?: boolean;
   readonly selectRequirements?: boolean;
   readonly selectSkins?: boolean;
+  readonly skinMaterialSetID?: number;
 }
 
 export interface InfoIdentity {

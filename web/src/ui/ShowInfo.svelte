@@ -175,7 +175,7 @@
     if (!canOpenPreview || shipLiveOnly || id === null || facts?.typeID !== id ||
       (kind !== "type" && kind !== "module" && kind !== "spaceObject")) return;
     const request = new AbortController();
-    void resolveTypePreview(flow, id, facts, request.signal).then(target => {
+    void resolveTypePreview(id, facts, { ...flow.requestOptions(), signal: request.signal }).then(target => {
       if (target && !request.signal.aborted) {
         preview = { typeID: id, target };
         flow.requestWords([previewLabel]);

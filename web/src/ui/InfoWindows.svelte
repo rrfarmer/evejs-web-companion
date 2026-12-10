@@ -102,7 +102,8 @@
       {:else if w.entry.identity.content === "ship" && w.entry.identity.typeID !== null}
         {@const expanded = w.w >= 640 && !host?.mobile}
         <ShipInfoContent store={session.store} flow={session.flow} subject={w.subject} typeID={w.entry.identity.typeID} {expanded} height={w.h - 46} requirementsRequest={w.requirementsRequest} skinsRequest={w.skinsRequest}
-          active={visible && !w.minimized && (!host?.mobile || w.modal || w.id === mobileID)} openParagonHub={host?.openParagonHub} />
+          active={visible && !w.minimized && (!host?.mobile || w.modal || w.id === mobileID)} openParagonHub={host?.openParagonHub}
+          linkedMaterialSetID={w.entry.skinMaterialSetID} />
       {:else}<ShowInfo store={session.store} flow={session.flow} subject={w.subject} corporationResult={w.visibleCorporationResult}
         canOpenPreview={Boolean(host)} toggleShipSkinr={host?.toggleShipSkinr} {onOpenIndustry} {onViewPlanet} />{/if}
     </ErrorBoundary>{/if}</div>

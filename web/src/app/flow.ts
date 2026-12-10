@@ -542,7 +542,7 @@ import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMIT
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
 import { combatReportDetails, decodeCombatLog, decodeCombatReport, parseCombatReportUrl, type CombatLogReport, type CombatReportWindow } from "../bridge/combatLog.ts";
-import type { TypePreviewTarget } from "../bridge/typePreview.ts";
+import { parsePreviewUrl, resolveTypePreview, type TypePreviewTarget } from "../bridge/typePreview.ts";
 import { decodeBulletins, type CorpBulletin } from "../bridge/corpBulletins.ts";
 import { decodeWars, type CorpWar, type WarAlly } from "../bridge/corpWars.ts";
 
@@ -3389,6 +3389,7 @@ export interface AppFlow {
   readonly typePreviewRequest: ReadableSignal<Omit<TypePreviewTarget, "garment"> | null>;
   openTypePreview(target: Omit<TypePreviewTarget, "garment">): void;
   takeTypePreview(): Omit<TypePreviewTarget, "garment"> | null;
+  followPreviewLink(url: string): Promise<void>;
   openCombatReport(report: CombatLogReport, shifted?: boolean): void;
   followCombatReportLink(url: string, shifted?: boolean): Promise<void>;
   raiseCombatReportWindow(id: string): void;
@@ -15537,6 +15538,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     } else {
       url = dropped.url;
       text = dropped.text;
+      if (/^preview:/i.test(url)) {
+        const typeID = parsePreviewUrl(url);
+        if (typeID === null) return null;
+        url = `preview:${typeID}`;
+        text = labelEscaped(text);
+      }
       if (/^shipskinlisting:/i.test(url)) {
         if (!parseShipSkinrListingUrl(url)) return null;
         text = labelEscaped(text);
@@ -15575,6 +15582,35 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   const combatReportWindows = createSignal<readonly CombatReportWindow[]>([]);
   const typePreviewRequest = createSignal<Omit<TypePreviewTarget, "garment"> | null>(null);
+  let pendingPreviewLink: AbortController | null = null;
+  function openTypePreview({ typeID, skin }: Omit<TypePreviewTarget, "garment">): void {
+    typePreviewRequest.set({ typeID, skin });
+  }
+  async function followPreviewLink(url: string): Promise<void> {
+    const typeID = parsePreviewUrl(url);
+    if (typeID === null) return;
+    pendingPreviewLink?.abort();
+    const request = pendingPreviewLink = new AbortController();
+    const current = callOptions.captureRequestGuard!();
+    try {
+      const facts = (await typeFacts([typeID]))?.get(typeID);
+      current();
+      if (request.signal.aborted) return;
+      if (facts?.categoryID === 6) {
+        await infoWindows.show({ kind: "type", typeID }, { selectSkins: true });
+        return;
+      }
+      const target = await resolveTypePreview(typeID, facts, { ...callOptions, signal: request.signal }).catch(() => null);
+      current();
+      if (request.signal.aborted) return;
+      if (target?.skin) {
+        await infoWindows.show({ kind: "type", typeID: target.typeID }, { selectSkins: true, skinMaterialSetID: target.skin.materialSetID });
+      } else if (target) openTypePreview(target);
+      else sayDialog("PreviewNoModel", null, "Cannot show model for this type");
+    } finally {
+      if (pendingPreviewLink === request) pendingPreviewLink = null;
+    }
+  }
   const pendingCombatReportLinks = new Map<string, symbol>();
   const combatReportWindowID = (killID: number, shifted: boolean) => shifted ? `KillReport_${killID}` : "KillReportWnd";
   function showCombatReportWindow(id: string, report: CombatLogReport): void {
@@ -43978,7 +44014,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationKillReports,
     combatReportWindows: readonlySignal(combatReportWindows),
     typePreviewRequest: readonlySignal(typePreviewRequest),
-    openTypePreview: ({ typeID, skin }) => typePreviewRequest.set({ typeID, skin }),
+    openTypePreview,
+    followPreviewLink,
     takeTypePreview: () => {
       const target = typePreviewRequest.get();
       typePreviewRequest.set(null);

@@ -208,7 +208,7 @@
     closeMenu();
     try {
       const facts = (await flow.typeFacts([next]).catch(() => null))?.get(next);
-      const target = await resolveTypePreview(flow, next, facts, request.signal).catch(() => null);
+      const target = await resolveTypePreview(next, facts, { ...flow.requestOptions(), signal: request.signal }).catch(() => null);
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (target) {
         materialChoice = undefined;

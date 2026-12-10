@@ -20,10 +20,11 @@
   import ShowInfo from "./ShowInfo.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { store, flow, subject, typeID, expanded, active, height, requirementsRequest, skinsRequest, openParagonHub }: {
+  let { store, flow, subject, typeID, expanded, active, height, requirementsRequest, skinsRequest, openParagonHub, linkedMaterialSetID }: {
     store: ClientStore; flow: AppFlow; subject: ReadableSignal<InfoSubject | null>;
     typeID: number; expanded: boolean; active: boolean; height: number; requirementsRequest?: number; skinsRequest?: number;
     openParagonHub?: (shipTypeID: number) => void;
+    linkedMaterialSetID?: number;
   } = $props();
   // svelte-ignore state_referenced_locally
   const { words, names, space } = store;
@@ -55,6 +56,7 @@
   let ownedSkins = $state.raw<ReadonlySet<number>>(new Set());
   let skinReadFailed = $state(false);
   let skinSelection = $state<number | null>(null);
+  let linkedSkin = $state<number | null>(null);
   const availableSkins = $derived.by(() => {
     const materials = new Map<number, FirstPartySkin>();
     for (const skin of skins ?? []) {
@@ -62,7 +64,7 @@
     }
     return [...materials.values()].sort((a, b) => skinName(a).localeCompare(skinName(b)));
   });
-  const skinPreview = $derived(availableSkins.find(skin => skin.skinID === skinSelection)?.materialSetID ?? null);
+  const skinPreview = $derived(linkedSkin ?? availableSkins.find(skin => skin.skinID === skinSelection)?.materialSetID ?? null);
   let overview = $state<ShipInfoOverview | null | undefined>(undefined);
   let academy = $state(false);
   let bracketsReady = $state(false);
@@ -79,7 +81,15 @@
   const shipTraits = $derived($traits.traits.get(typeID) ?? null);
   const visibleTabs = $derived(NAV.filter(item => item.id !== "skills" || overview?.groupID !== 29));
   const skinName = (skin: FirstPartySkin) => plainText(firstPartySkinName(skin, $words.templates, $words.language));
-  $effect(() => { void typeID; skinSelection = null; });
+  $effect(() => {
+    void typeID;
+    skinSelection = null;
+    linkedSkin = linkedMaterialSetID ?? null;
+  });
+  function pickSkin(skinID: number | null): void {
+    linkedSkin = null;
+    skinSelection = skinID;
+  }
   $effect(() => {
     if (tab !== "skins") return;
     const hull = typeID;
@@ -187,10 +197,11 @@
         {:else if availableSkins.length === 0}
           <p>No standard SKINs for this hull.</p>
         {:else}
-          <button type="button" class="minor" aria-pressed={skinSelection === null} onclick={() => skinSelection = null}>Default appearance</button>
+          <button type="button" class="minor" aria-pressed={skinPreview === null} onclick={() => pickSkin(null)}>Default appearance</button>
           {#each availableSkins as skin (skin.materialID)}
-            <button type="button" class="minor" data-ship-info-skin={skin.skinID} aria-pressed={skinSelection === skin.skinID}
-              onclick={() => skinSelection = skin.skinID}>{skinName(skin)}{ownedSkins.has(skin.skinID) ? " · Licensed" : ""}</button>
+            <button type="button" class="minor" data-ship-info-skin={skin.skinID}
+              aria-pressed={skinSelection === skin.skinID || (linkedSkin !== null && linkedSkin === skin.materialSetID)}
+              onclick={() => pickSkin(skin.skinID)}>{skinName(skin)}{ownedSkins.has(skin.skinID) ? " · Licensed" : ""}</button>
           {/each}
         {/if}
       </div>

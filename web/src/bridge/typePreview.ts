@@ -1,5 +1,4 @@
-import { loadApparelPreview, type ApparelPreview, type TypeMetaFacts } from "../app/api.ts";
-import type { AppFlow } from "../app/flow.ts";
+import { loadApparelPreview, type ApiOptions, type ApparelPreview, type TypeMetaFacts } from "../app/api.ts";
 import { hasPreviewGraphic, isCombatReportSpacePreview } from "./combatReportBreakdown.ts";
 import { loadSkinLicenseTypes } from "./firstPartySkins.ts";
 
@@ -25,11 +24,18 @@ export interface TypePreviewTarget {
   garment?: ApparelPreview;
 }
 
-export async function resolveTypePreview(flow: AppFlow, typeID: number,
-  facts: Pick<TypeMetaFacts, "categoryID" | "groupID"> | null | undefined, signal: AbortSignal): Promise<TypePreviewTarget | null> {
+export function parsePreviewUrl(url: string): number | null {
+  const match = /^preview:\s*\+?(\d+)\s*$/i.exec(url);
+  const typeID = match ? Number(match[1]) : 0;
+  return Number.isSafeInteger(typeID) && typeID > 0 ? typeID : null;
+}
+
+export async function resolveTypePreview(typeID: number, facts: Pick<TypeMetaFacts, "categoryID" | "groupID"> | null | undefined,
+  options: ApiOptions & { signal: AbortSignal }): Promise<TypePreviewTarget | null> {
+  const { signal } = options;
   if (!facts || signal.aborted) return null;
   if (facts.categoryID === 30) {
-    const garment = await loadApparelPreview(typeID, { ...flow.requestOptions(), signal });
+    const garment = await loadApparelPreview(typeID, options);
     return garment && !signal.aborted ? { typeID, garment } : null;
   }
   if (isTurretPreviewGroup(facts.groupID)) {
