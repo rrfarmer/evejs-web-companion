@@ -25,10 +25,10 @@
 
   type PreviewSkin = { licenseTypeID: number; materialSetID: number };
 
-  let { store, flow, typeID, skin, rect, z, title, minimized, minWidth, minHeight, focused,
+  let { store, flow, typeID, skin, rect, z, title, minimized, desktopWidth, desktopHeight, focused,
     onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType, openParagonHub }: {
     store: ClientStore; flow: AppFlow; typeID: number; skin: PreviewSkin | null; rect: WindowRect; z: number;
-    title: string; minimized: boolean; minWidth: number; minHeight: number; focused: boolean;
+    title: string; minimized: boolean; desktopWidth: number; desktopHeight: number; focused: boolean;
     onFocus: () => void; onClose: () => void; onToggleMinimize?: () => void; onGeometryCommit: () => void;
     onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
     onPreviewType: (typeID: number, skin?: PreviewSkin) => void;
@@ -42,6 +42,16 @@
   let ship = $state(false);
   let turret = $state(false);
   let apparel = $state.raw<{ typeID: number; garment: ApparelPreview | null; descriptionID: number | null } | null>(null);
+  const apparelPreview = $derived(apparel?.typeID === typeID);
+  const minWidth = $derived(Math.min(desktopWidth, apparelPreview ? 320 : 660));
+  const minHeight = $derived(Math.min(desktopHeight, apparelPreview ? 470 : 320));
+  const maxWidth = $derived(apparelPreview ? Math.min(desktopWidth, 800) : Infinity);
+  const maxHeight = $derived(apparelPreview ? Math.min(desktopHeight, 950) : Infinity);
+  const fittedRect = $derived({
+    ...rect,
+    w: Math.max(minWidth, Math.min(rect.w, maxWidth)),
+    h: Math.max(minHeight, Math.min(rect.h, maxHeight)),
+  });
   const garment = $derived(apparel?.typeID === typeID ? apparel.garment : null);
   const description = $derived(garment && apparel?.descriptionID
     ? plainText($words.templates[`#${apparel.descriptionID}`] ?? "") : "");
@@ -56,6 +66,9 @@
   let model = $state<{ typeID: number; diameter: number | null } | null>(null);
   let race = $state<{ typeID: number; nameID: number | null } | null>(null);
   const menu = new ContextMenu();
+  $effect(() => {
+    if (fittedRect.w !== rect.w || fittedRect.h !== rect.h) onResize(fittedRect);
+  });
   let menuRequest = 0;
   let pendingDrop: AbortController | null = null;
   const dragTypes = [DRAG_MIME, ASSET_ITEM_DRAG_MIME, MARKET_ITEM_DRAG_MIME, LINK_DRAG_TYPE];
@@ -228,7 +241,7 @@
   }
 </script>
 
-<DesktopWindow win={{ id: "previewWnd", ...rect, z, minimized }} {title} {minWidth} {minHeight} {focused}
+<DesktopWindow win={{ id: "previewWnd", ...fittedRect, z, minimized }} {title} {minWidth} {minHeight} {maxWidth} {maxHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
   <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}
     data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined}>

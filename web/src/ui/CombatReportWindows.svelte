@@ -326,7 +326,7 @@
         minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
         onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}
         onGeometryCommit={() => registerPlace(typePreviewID, typePreview?.rect)}
-        minWidth={Math.min(host.element.clientWidth || innerWidth, 660)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
+        desktopWidth={host.element.clientWidth || innerWidth} desktopHeight={host.element.clientHeight || innerHeight}
         focused={typePreview.z >= host.topZ()} onFocus={focusTypePreview} onClose={() => typePreview = null}
         onMove={(x, y) => { if (typePreview) typePreview = { ...typePreview, rect: { ...typePreview.rect, x, y } }; }}
         onResize={rect => { if (typePreview) typePreview = { ...typePreview, rect }; }} />

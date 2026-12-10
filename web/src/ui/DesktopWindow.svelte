@@ -26,6 +26,8 @@
     resizeWidth = true,
     minWidth = MIN_W,
     minHeight = MIN_H,
+    maxWidth = Infinity,
+    maxHeight = Infinity,
     showTitle = true,
     caption = null,
     titleHint = null,
@@ -55,6 +57,8 @@
     resizeWidth?: boolean;
     minWidth?: number;
     minHeight?: number;
+    maxWidth?: number;
+    maxHeight?: number;
     showTitle?: boolean;
     /** The window's caption where `title` is cleared (a compact window): its More menu heads with it, as
      *  DefaultWindowControls._get_menu_title. Defaults to `title`. */
@@ -113,7 +117,7 @@
     dragWindowEdge(ev, (dx, dy) => {
       if (onResizeRect) {
         onResizeRect(resizedWindow(edge, start, dx, dy, { w: minWidth, h: minHeight },
-          { w: parent?.width || innerWidth, h: parent?.height || innerHeight }));
+          { w: parent?.width || innerWidth, h: parent?.height || innerHeight }, { w: maxWidth, h: maxHeight }));
       } else onResize?.(start.w + (edge.includes("e") ? dx : 0), start.h + (edge.includes("s") ? dy : 0));
     }, onGeometryCommit);
   }

@@ -8,17 +8,18 @@ export interface WindowRect { x: number; y: number; w: number; h: number }
 export function resizedWindow(
   edge: ResizeEdge, start: WindowRect, dx: number, dy: number,
   minimum: { w: number; h: number }, desktop: { w: number; h: number },
+  maximum?: { w: number; h: number },
 ): WindowRect {
   let { x, y, w, h } = start;
   const clamp = (n: number, min: number, max: number) => Math.round(Math.max(min, Math.min(n, max)));
   if (edge.includes("w")) {
-    w = clamp(w - dx, minimum.w, x + w);
+    w = clamp(w - dx, minimum.w, Math.min(x + w, maximum?.w ?? Infinity));
     x += start.w - w;
-  } else if (edge.includes("e")) w = clamp(w + dx, minimum.w, desktop.w - x);
+  } else if (edge.includes("e")) w = clamp(w + dx, minimum.w, Math.min(desktop.w - x, maximum?.w ?? Infinity));
   if (edge.includes("n")) {
-    h = clamp(h - dy, minimum.h, y + h);
+    h = clamp(h - dy, minimum.h, Math.min(y + h, maximum?.h ?? Infinity));
     y += start.h - h;
-  } else if (edge.includes("s")) h = clamp(h + dy, minimum.h, desktop.h - y);
+  } else if (edge.includes("s")) h = clamp(h + dy, minimum.h, Math.min(desktop.h - y, maximum?.h ?? Infinity));
   return { x, y, w, h };
 }
 
