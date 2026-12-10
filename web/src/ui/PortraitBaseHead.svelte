@@ -24,7 +24,7 @@
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
-  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false, apparelFocus,
+  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false, apparelFocus, apparelPreviewTypeID,
     hasSkinTones = false, skinColors, complexion, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
     apparel, morphs, piercings, iris, makeup, facialHairScale, onOutfitMorphs }: {
     model: "female" | "male";
@@ -36,6 +36,7 @@
     characterPreview?: boolean;
     suspended?: boolean;
     apparelFocus?: string;
+    apparelPreviewTypeID?: number;
     hasSkinTones?: boolean;
     skinColors?: PortraitSkinTone["colors"];
     complexion?: PortraitComplexion;
@@ -128,6 +129,8 @@
   const previewFrontClip = 0.1;
   let previewZoom = $state(0.6 ** (1 / previewZoomPower));
   let previewPanEye = $state.raw<THREE.Vector3 | null>(null);
+  let apparelEntryFrame = 0;
+  let enteredApparelTypeID: number | undefined;
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
     if (apparelFocus && !apparelFocus.includes("/makeup/bodyaugmentations/")) {
@@ -1121,6 +1124,7 @@
 
   function startDrag(event: PointerEvent): void {
     if (!outfit || (event.button !== 0 && event.button !== 2)) return;
+    stopApparelEntry();
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pan: event.button === 2 };
     capturePointer(canvas, event.pointerId);
   }
@@ -1179,6 +1183,7 @@
   function wheel(event: WheelEvent): void {
     if (!outfit) return;
     event.preventDefault();
+    stopApparelEntry();
     const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
     if (characterPreview && fullBodyBounds) {
       const range = previewZoomRange(fullBodyBounds);
@@ -1188,6 +1193,11 @@
       return;
     }
     zoom = THREE.MathUtils.clamp(zoom * Math.exp(Math.sign(amount) * Math.min(Math.abs(amount), 250) * 0.0015), 0.42, 2.5);
+  }
+
+  function stopApparelEntry(): void {
+    cancelAnimationFrame(apparelEntryFrame);
+    apparelEntryFrame = 0;
   }
 
   $effect(() => {
@@ -1830,6 +1840,27 @@
         map.bitmap.close();
       }
     };
+  });
+
+  $effect(() => {
+    const item = apparelPreviewTypeID;
+    if (item === undefined || item === enteredApparelTypeID || !fullBodyBounds || outfitDisplay !== "ready") return;
+    enteredApparelTypeID = item;
+    drag = null;
+    pan = 0;
+    previewPanEye = null;
+    const started = performance.now();
+    function animate(now: number): void {
+      const elapsed = now - started;
+      const progress = THREE.MathUtils.smoothstep(elapsed, 0, 2000);
+      // PreviewContainer.AnimEntry, with the native camera's Z axis mirrored.
+      yaw = Math.PI * THREE.MathUtils.lerp(0.1, 0.25, progress);
+      pitch = THREE.MathUtils.lerp(0, 0.3, progress) - previewElevation;
+      previewZoom = THREE.MathUtils.lerp(1, 0.6, progress) ** (1 / previewZoomPower);
+      apparelEntryFrame = elapsed < 2000 ? requestAnimationFrame(animate) : 0;
+    }
+    animate(started);
+    return stopApparelEntry;
   });
 </script>
 

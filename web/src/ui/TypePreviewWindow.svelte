@@ -211,6 +211,7 @@
       const target = await resolveTypePreview(next, facts, { ...flow.requestOptions(), signal: request.signal }).catch(() => null);
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (target) {
+        if (target.typeID === current && target.garment && target.garment.asset === garment?.asset) return;
         materialChoice = undefined;
         sequenced = null;
         apparel = target.garment ? { typeID: target.typeID, garment: target.garment, descriptionID: facts?.descriptionID ?? null } : null;
@@ -251,7 +252,7 @@
         {#if ship}<button type="button" class="preview-skins-toggle" aria-label="SKINs" aria-expanded={panelsExpanded}
           onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
         {#if garment}
-          <ApparelTypePreview {garment} suspended={minimized} />
+          <ApparelTypePreview {typeID} {garment} suspended={minimized} />
         {:else if apparel?.typeID === typeID}
           <p role="status">This apparel preview could not be displayed.</p>
         {:else}

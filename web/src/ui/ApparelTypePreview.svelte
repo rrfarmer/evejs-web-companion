@@ -2,7 +2,7 @@
   import type { ApparelPreview, PortraitApparel, PortraitMakeup } from "../app/api.ts";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
 
-  let { garment, suspended }: { garment: ApparelPreview; suspended: boolean } = $props();
+  let { typeID, garment, suspended }: { typeID: number; garment: ApparelPreview; suspended: boolean } = $props();
   const root = $derived(`/client-assets/portrait-outfit/${garment.model}`);
   const mannequin = $derived(garment.model === "female" ? "f" : "m");
   const upper = $derived(garment.slot === "outer" || garment.slot === "topouter" || garment.slot === "topmiddle");
@@ -22,7 +22,8 @@
 </script>
 
 <div class="apparel-model" data-apparel-slot={garment.slot} data-apparel-asset={garment.asset}>
-  <PortraitBaseHead model={garment.model} {outfit} {apparel} {piercings} {makeup} {suspended} characterPreview apparelFocus={garment.asset} />
+  <PortraitBaseHead model={garment.model} {outfit} {apparel} {piercings} {makeup} {suspended} characterPreview
+    apparelFocus={garment.asset} apparelPreviewTypeID={typeID} />
 </div>
 
 <style>
