@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { unixMsToFiletime } from "../bridge/activity.ts";
+  import { BLUE_TIME, INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS, intervalWriters } from "../bridge/timeInterval.ts";
   import { combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatLogReport } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportDate, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -11,6 +13,7 @@
   import { resolvedName, type NameRef } from "../store/names.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import { showInfo } from "./showInfo.ts";
+  import LabelText from "./LabelText.svelte";
   import { startLinkDrag } from "./linkFollowers.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
@@ -23,6 +26,12 @@
   };
   const tabPath = "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/";
   const fields = ["Date", "Type", "Name", "Corporation", "Alliance", "Faction"];
+  const entryPath = "UI/Control/Entries/KillMail";
+  const agePath = "/Carbon/UI/Common/FormatTime/FmtTimeAgo";
+  const missing = {
+    UnknownShip: "Unknown Ship", UnknownName: "Unknown Name", UnknownCorporation: "Unknown Corporation",
+    UnknownAlliance: "Unknown Alliance", UnknownFaction: "Unknown Faction",
+  };
   const word = (label: string, fallback: string) => plainText($words.templates[label] || fallback);
   const menu = new ContextMenu();
   type Mode = "kills" | "losses";
@@ -37,6 +46,8 @@
   let loading = $state(false);
   let error = $state("");
   let sequence = 0;
+  let loadedAt = $state(0n);
+  let map = $state.raw<Awaited<ReturnType<AppFlow["loadStarMap"]>> | null>(null);
   let hashes = $state.raw<ReadonlyMap<number, string>>(new Map());
   const pageSize = 25;
   const pilot = $derived($station.online?.characterID ?? null);
@@ -44,8 +55,42 @@
   const owner = (id: number | null) => name("owner", id);
   const type = (id: number | null) => name("type", id);
   const unknown = $derived(word("UI/Common/Unknown", "Unknown"));
-  const system = (row: CombatLogReport) => name("system", row.solarSystemID);
-  const victim = (row: CombatLogReport) => owner(row.victimCharacterID) || owner(row.victimCorporationID) || unknown;
+  const missingWord = (key: keyof typeof missing) => word(tabPath + key, missing[key]);
+  const systems = $derived(new Map(map?.systems.map(row => [row[0], row])));
+  const regions = $derived(new Map(map?.regions?.map(row => [row[0], row[4]])));
+  const lossOf = (row: CombatLogReport) => row.victimCharacterID === pilot ||
+    (row.victimCorporationID !== null && row.victimCorporationID === $station.online?.corporationID);
+  const label = (path: string, fallback: string, args: Parameters<typeof formatTemplate>[1]) =>
+    formatTemplate($words.templates[path] || fallback, args, {
+      nameOf: (kind, id) => name(kind, id) || (kind === "character" ? owner(id) : undefined) ||
+        (kind === "region" ? regions.get(id) : undefined) || "",
+      ...intervalWriters($words.templates),
+    });
+  function headline(row: CombatLogReport, loss: boolean): string {
+    const elapsed = row.killTime !== null && row.killTime < loadedAt ? loadedAt - row.killTime : 0n;
+    if (loss) return label(entryPath + "ShipAndTime", "<b>{[item]shipTypeID.name}</b> ({[timeinterval]killTime.writtenForm, from=day, to=second} ago)",
+      { shipTypeID: row.victimShipTypeID, killTime: elapsed.toString() });
+    if (row.victimCharacterID !== null) return label(entryPath + "CharacterAndTime",
+      "<b>{[character]characterID.name}</b> ({[timeinterval]killTime.writtenForm, from=day, to=second} ago)",
+      { characterID: row.victimCharacterID, killTime: elapsed.toString() });
+    if (row.victimCorporationID === null) return word(entryPath + "Unknown", unknown);
+    return elapsed < BLUE_TIME.SEC ? word(agePath + "RightNow", "Right now")
+      : label(agePath + "Days", "{[timeinterval]time.writtenForm, from=day, to=second} ago", { time: elapsed.toString() });
+  }
+  function shipLine(row: CombatLogReport, loss: boolean): string {
+    if (loss) return row.finalShipTypeID && row.finalWeaponTypeID
+      ? label(entryPath + "ShipAndWeapon", "{[item]shipTypeID.name} / {[item]weaponTypeID.name}",
+        { shipTypeID: row.finalShipTypeID, weaponTypeID: row.finalWeaponTypeID })
+      : type(row.finalShipTypeID ?? row.finalWeaponTypeID);
+    const mapRow = row.solarSystemID === null ? undefined : systems.get(row.solarSystemID);
+    const regionID = mapRow?.[5] ?? null;
+    const security = row.solarSystemID === null ? null : $names.systemSecurity[row.solarSystemID] ?? mapRow?.[8] ?? null;
+    if (row.solarSystemID === null || regionID === null || security === null) return type(row.victimShipTypeID);
+    const suffix = "{[location]solarSystemID.name}, {[location]regionID.name}, {[numeric]security, decimalPlaces=1}";
+    return label(entryPath + (row.victimShipTypeID ? "ShipAndSolarSystem" : "SolarSystem"),
+      (row.victimShipTypeID ? "{[item]shipTypeID.name}, " : "") + suffix,
+      { shipTypeID: row.victimShipTypeID, solarSystemID: row.solarSystemID, regionID, security });
+  }
   const affiliations = (corporation: number | null, alliance: number | null) => [owner(corporation), owner(alliance)].filter(Boolean).join(" / ");
   const shown = $derived.by(() => {
     const q = filter.toLowerCase();
@@ -65,7 +110,11 @@
       if (current !== sequence) return;
       flow.requestNames(combatReportNameRefs(answer));
       flow.requestSystemSecurity(answer.flatMap(row => row.solarSystemID ? [row.solarSystemID] : []));
+      loadedAt = unixMsToFiletime(Date.now());
       rows = answer;
+      if (!condensed && answer.some(row => row.solarSystemID !== null)) {
+        void flow.loadStarMap().then(read => { if (sequence === current) map = read; }).catch(() => {});
+      }
       void Promise.all(answer.map(async row => [row.killID, await combatReportHash(row)] as const))
         .then(result => { if (sequence === current) hashes = new Map(result); }).catch(() => {});
     } catch (cause) { if (sequence === current) { error = panelErrorWords(cause); rows = []; } }
@@ -73,7 +122,9 @@
   }
   onMount(() => {
     flow.requestWords([...Object.values(labels), ...fields.map(field => "UI/Common/" + field), "UI/Common/Unknown",
-      ...COMBAT_REPORT_WORDS,
+      ...COMBAT_REPORT_WORDS, ...INTERVAL_WORD_LABELS, ...SHORT_INTERVAL_WORD_LABELS,
+      ...["ShipAndTime", "CharacterAndTime", "ShipAndWeapon", "ShipAndSolarSystem", "SolarSystem", "Unknown"].map(key => entryPath + key),
+      ...["Days", "RightNow"].map(key => agePath + key), ...Object.keys(missing).map(key => tabPath + key),
       ...["CondensedCombatLog", "NoKillsFound", "NoLossesFound", "ViewMore", "ViewPrevious"].map(key => tabPath + key)]);
     void load();
     return () => { sequence++; menu.close(); };
@@ -130,23 +181,24 @@
     <table><thead><tr>{#each fields as field (field)}<th>{word("UI/Common/" + field, field)}</th>{/each}</tr></thead>
       <tbody>{#each shown as row (row.killID)}
         <tr data-combat-report={row.killID} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
-          <td>{combatReportDate(row)}</td><td>{type(row.victimShipTypeID) || unknown}</td>
-          <td><button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{owner(row.victimCharacterID) || unknown}</button></td>
-          <td>{owner(row.victimCorporationID) || unknown}</td><td>{owner(row.victimAllianceID) || unknown}</td><td>{owner(row.victimFactionID) || unknown}</td>
+          <td>{combatReportDate(row)}</td><td>{type(row.victimShipTypeID) || missingWord("UnknownShip")}</td>
+          <td><button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{owner(row.victimCharacterID) || missingWord("UnknownName")}</button></td>
+          <td>{owner(row.victimCorporationID) || missingWord("UnknownCorporation")}</td>
+          <td>{owner(row.victimAllianceID) || missingWord("UnknownAlliance")}</td>
+          <td>{owner(row.victimFactionID) || missingWord("UnknownFaction")}</td>
         </tr>
       {/each}</tbody>
     </table>
   {:else}
     {#each shown as row (row.killID)}
-      {@const loss = row.victimCharacterID === pilot}
+      {@const loss = lossOf(row)}
       <div class="kill-entry" data-combat-report={row.killID} role="group" draggable={hashes.has(row.killID)}
         ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
         {#if row.victimShipTypeID}<TypeIcon typeID={row.victimShipTypeID} name={type(row.victimShipTypeID)} size="md" />{/if}
         <span class="lines">
-          <button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{loss ? type(row.victimShipTypeID) || unknown : victim(row)} · {combatReportDate(row)}</button>
+          <button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}><LabelText markup={headline(row, loss)} /></button>
           <span>{loss ? affiliations(row.finalCorporationID, row.finalAllianceID) : affiliations(row.victimCorporationID, row.victimAllianceID)}</span>
-          <span>{loss ? [type(row.finalShipTypeID), type(row.finalWeaponTypeID)].filter(Boolean).join(" / ")
-            : [type(row.victimShipTypeID), system(row)].filter(Boolean).join(" · ")}</span>
+          <span><LabelText markup={shipLine(row, loss)} /></span>
         </span>
       </div>
     {/each}
