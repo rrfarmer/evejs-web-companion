@@ -25791,9 +25791,25 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
       const revision = expeditionNoticeRevision;
       const wanted = new Set(pendingExpeditionNotices);
-      void Promise.all([escalationDungeonJobs(), readExpeditions(characterID)]).then(([jobs, answer]) => {
-        if (requestGeneration !== generation || revision !== expeditionNoticeRevision ||
-            store.station.get().online?.characterID !== characterID) return;
+      const current = () => requestGeneration === generation && revision === expeditionNoticeRevision &&
+        store.station.get().online?.characterID === characterID;
+      const rowsOf = (answer: JsonValue | null) => answer === null ? [] : readRowsetRows(unwrapCachedResult(answer));
+      void (async () => {
+        let answer = await readExpeditions(characterID);
+        if (!current()) return;
+        let rows = rowsOf(answer);
+        if (answer !== null && wanted.size) {
+          const present = new Set(rows.map(row => Number(unwrapLong(row.instanceID ?? null) ?? 0)));
+          // Journal.OnEscalatingPathMessage forces another read when the named row is absent.
+          if ([...wanted].some(instance => !present.has(instance))) {
+            expeditionRead = null;
+            answer = await readExpeditions(characterID);
+            if (!current()) return;
+            rows = rowsOf(answer);
+          }
+        }
+        const jobs = answer !== null && wanted.size ? await escalationDungeonJobs() : [];
+        if (!current()) return;
         // Keep pending IDs for the newest successful refresh so an older reply cannot reopen a transmission.
         if (answer !== null) pendingExpeditionNotices.clear();
         const notices = new Map<number, ExpeditionNotice>();
@@ -25808,7 +25824,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           notices.set(job.instanceID, { ...job, characterID });
         }
         if (answer !== null && !dialogAnswerKept("ShowTransmission")) {
-          for (const row of readRowsetRows(unwrapCachedResult(answer))) {
+          for (const row of rows) {
             const instance = Number(unwrapLong(row.instanceID ?? null) ?? 0);
             if (!wanted.has(instance)) continue;
             const dest = row.destDungeon;
@@ -25826,7 +25842,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         for (const instance of wanted) latest = notices.get(instance) ?? latest;
         if (latest) expeditionTransmission.set(latest);
         expeditionsChanged.update(revision => revision + 1);
-      }).catch(() => {});
+      })().catch(() => {});
     }, 3_000);
   }
 
