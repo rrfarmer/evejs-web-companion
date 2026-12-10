@@ -2228,22 +2228,39 @@
    * command (stationServiceConst: the command's label and shortcut), then, where the service is not enabled, its status
    * (UI/Station/Lobby/Disabled) in WARNING_ORANGE (#F39058) bold.
    */
-  const LOBBY_SERVICE_COMMANDS: Readonly<Record<string, string>> = {
-    concord: "OpenSecurityOffice", lpstore: "OpenLpstore", insurance: "OpenInsurance", factionalwarfare: "OpenRelevantFWWindow",
-    industry: "OpenIndustry", fitting: "OpenFitting", market: "OpenMarket", Reprocess: "OpenReprocessingPlant",
-    repairshop: "OpenRepairshop", cloneBay: "OpenMedical", charcustomization: "OpenCharacterCustomization",
+  const LOBBY_SERVICE_COMMANDS: Readonly<Record<string, { cmd: string; description?: string }>> = {
+    concord: { cmd: "OpenSecurityOffice" },
+    lpstore: { cmd: "OpenLpstore", description: "Tooltips/StationServices/LPStore_description" },
+    insurance: { cmd: "OpenInsurance", description: "Tooltips/StationServices/Insurance_description" },
+    factionalwarfare: { cmd: "OpenRelevantFWWindow", description: "Tooltips/StationServices/FactionalWarfare_description" },
+    industry: { cmd: "OpenIndustry", description: "UI/Industry/IndustryTooltip" },
+    fitting: { cmd: "OpenFitting", description: "Tooltips/StationServices/ShipFittingGhost_description" },
+    market: { cmd: "OpenMarket", description: "Tooltips/StationServices/Market_description" },
+    Reprocess: { cmd: "OpenReprocessingPlant", description: "Tooltips/StationServices/ReprocessingPlant_description" },
+    repairshop: { cmd: "OpenRepairshop", description: "Tooltips/StationServices/Repairshop_description" },
+    cloneBay: { cmd: "OpenMedical", description: "Tooltips/StationServices/CloneBay_description" },
+    charcustomization: { cmd: "OpenCharacterCustomization", description: "Tooltips/StationServices/CharacterCustomization_description" },
   };
   $effect(() => {
-    session?.flow.requestWords([...CLIENT_SHORTCUTS.filter((c) => Object.values(LOBBY_SERVICE_COMMANDS).includes(c.cmd)).flatMap((c) => c.label ? [c.label] : []), "UI/Station/Lobby/Disabled"]);
+    const commands = Object.values(LOBBY_SERVICE_COMMANDS);
+    session?.flow.requestWords([
+      ...CLIENT_SHORTCUTS.filter(entry => commands.some(command => command.cmd === entry.cmd)).flatMap(entry => entry.label ? [entry.label] : []),
+      ...commands.flatMap(command => command.description ? [command.description] : []),
+      "UI/Station/Lobby/Disabled",
+    ]);
   });
   function lobbyServiceTip(el: HTMLElement, svc: { readonly label: string; readonly icon: string; readonly unavailable?: boolean; readonly restricted?: StationServiceRestriction | null }): void {
-    const cmd = LOBBY_SERVICE_COMMANDS[svc.icon] ?? "";
+    const command = LOBBY_SERVICE_COMMANDS[svc.icon];
+    const cmd = command?.cmd;
     const entry = CLIENT_SHORTCUTS.find((c) => c.cmd === cmd);
     const label = entry?.label ? dockedViewWord(entry.label, svc.label) : svc.label;
+    const description = command?.description ? dockedViewWord(command.description, "") : "";
     const status = svc.unavailable ? [{ text: dockedViewWord("UI/Station/Lobby/Disabled", "Disabled"), color: "rgb(243, 144, 88)" }]
       : svc.restricted ? [{ text: dockedViewWord("UI/Station/Lobby/Restricted", "Restricted"), color: "rgb(243, 144, 88)" }, { text: restrictedLine(svc.restricted), color: "rgb(243, 144, 88)" }]
       : [];
-    tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", status); });
+    tooltipDue(el, () => {
+      if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", description ? [description, ...status] : status);
+    });
   }
   const lobbyServices = $derived([
     { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => toggleAppWindow("securityOffice") },
