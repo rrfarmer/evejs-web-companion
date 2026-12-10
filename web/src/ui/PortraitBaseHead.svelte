@@ -157,10 +157,21 @@
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 30);
   const cameraTarget = new THREE.Vector3();
+  let apparelShadowLight: THREE.SpotLight | undefined;
   let syncPreviewAnimation: (() => void) | undefined;
   let wasSuspended = false;
   function drawPortrait(active: THREE.WebGLRenderer | null): void {
     if (!untrack(() => suspended)) active?.render(scene, camera);
+  }
+  function updateApparelShadow(model?: THREE.Object3D): void {
+    if (!apparelShadowLight) return;
+    model?.traverse(node => {
+      if (node instanceof THREE.Mesh) {
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        node.castShadow = materials.some(material => !material.transparent);
+      }
+    });
+    apparelShadowLight.shadow.needsUpdate = true;
   }
   $effect(() => {
     const paused = suspended;
@@ -364,6 +375,39 @@
   });
 
   $effect(() => {
+    const active = renderer;
+    if (!active || !mannequin) return;
+    // Floor.red places a 40 m square under the mannequin. Its PortraitDropshadow effect draws the shadow only.
+    const geometry = new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2);
+    const material = new THREE.ShadowMaterial({ opacity: 0.5 });
+    const floor = new THREE.Mesh(geometry, material);
+    floor.position.set(0, 0.00722, -10.13552);
+    floor.receiveShadow = true;
+    // Preview.red's FrontMain cone, mirrored in Z. Use it for the shadow without changing portrait lighting.
+    const light = new THREE.SpotLight(0xffffff, 0, 3, Math.PI / 6);
+    light.position.set(-0.533834, 2.253436, -0.895297);
+    light.target.position.copy(light.position).add(new THREE.Vector3(0.400109, -0.682062, 0.612131));
+    light.castShadow = true;
+    light.shadow.mapSize.set(1024, 1024);
+    light.shadow.camera.near = 0.1;
+    light.shadow.autoUpdate = false;
+    active.shadowMap.enabled = true;
+    active.shadowMap.type = THREE.PCFShadowMap;
+    apparelShadowLight = light;
+    scene.add(floor, light, light.target);
+    updateApparelShadow();
+    drawPortrait(active);
+    return () => {
+      scene.remove(floor, light, light.target);
+      apparelShadowLight = undefined;
+      active.shadowMap.enabled = false;
+      light.shadow.dispose();
+      geometry.dispose();
+      material.dispose();
+    };
+  });
+
+  $effect(() => {
     const gender = model;
     const poseURL = mannequin ? `${gender}.pose/mannequin.json` : `${gender}.pose.json?sequence=1`;
     if (!characterPreview || !renderer) return;
@@ -387,6 +431,7 @@
     if (mannequin) {
       const pose = bindPortraitIdle(scene, idle, async () => null);
       pose.paint(0);
+      updateApparelShadow();
       drawPortrait(active);
       return pose.reset;
     }
@@ -1108,6 +1153,7 @@
       outfitBounds = new THREE.Box3().setFromObject(body, true);
       if (focusObject) apparelBounds = new THREE.Box3().setFromObject(focusObject, true);
       scene.add(body);
+      updateApparelShadow(body);
       outfitDisplay = "ready";
       if (publishMorphs) {
         const catalogs = await Promise.all([...bodyModels].map(loadOutfitMorphNames));
@@ -1116,7 +1162,7 @@
     })().catch(() => { if (!retired) outfitDisplay = "unavailable"; });
     return () => {
       retired = true;
-      if (body) { scene.remove(body); release(body); }
+      if (body) { scene.remove(body); release(body); updateApparelShadow(); }
       skin?.dispose();
       for (const map of maps) { map.texture.dispose(); map.bitmap?.close(); }
     };
@@ -1311,6 +1357,7 @@
     const hidden = outfitHeadHidden;
     if (head) {
       head.visible = !hidden;
+      updateApparelShadow();
       drawPortrait(renderer);
     }
   });
@@ -1831,6 +1878,7 @@
       }
       avatar.add(headwear);
       scene.add(avatar);
+      updateApparelShadow(avatar);
       portraitHeadGroup = avatar;
       avatar.updateMatrixWorld(true);
       facialHairTints = beardTints;
@@ -1848,6 +1896,7 @@
         if (portraitHeadGroup === head) portraitHeadGroup = null;
         scene.remove(head);
         release(head);
+        updateApparelShadow();
       } else eyelashes?.dispose();
       if (!headwear.parent) release(headwear);
       eyelashTexture?.dispose();
