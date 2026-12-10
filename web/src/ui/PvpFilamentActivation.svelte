@@ -4,6 +4,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { activePvpEvents, type PvPEvent } from "../bridge/pvpFilamentEvents.ts";
+  import { INTERVAL_WORD_LABELS, writtenInterval } from "../bridge/timeInterval.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
@@ -22,15 +23,23 @@
     rules: "UI/RandomJump/ShipRestriction",
     trace: "UI/PVPFilament/traceRestrictionTitle",
     traceBody: "UI/PVPFilament/traceRestrictionDescription",
+    timer: "UI/Abyss/TimerDescription",
     close: "UI/Common/Buttons/Close",
   } as const;
   const icon = clientTexture("res:/ui/texture/WindowIcons/provingGrounds.png");
+  const timerIcon = clientTexture("res:/ui/texture/crimewatch/deadspace.png");
+  const provingGroundsDuration = 9_000_000_000n;
   const words = $derived(store.words);
   const names = $derived(store.names);
   const station = $derived(store.station);
   const filament = $derived(resolvedName($names.resolved, "type", typeID, "Proving Grounds filament"));
   const word = (key: keyof typeof labels, fallback = "") => plainText($words.templates[labels[key]] || fallback);
   const body = (id: number) => $words.templates[`#${id}`] ?? "";
+  const timerDescription = $derived(formatTemplate(
+    $words.templates[labels.timer] || "You will have <b><color={color}>{time}</color></b> before the warp field collapses and <b><color={color}>destroys your ship and capsule</color></b>.",
+    { color: "0xFFDD0000", time: writtenInterval(provingGroundsDuration, "second", $words.templates, "day") ?? "15 minutes" },
+    { nameOf: () => "" },
+  ));
   let event = $state.raw<PvPEvent | null | undefined>(undefined);
   let error = $state("");
   let dialog: HTMLDivElement;
@@ -43,7 +52,7 @@
   onMount(() => {
     dialog.focus();
     let mounted = true;
-    flow.requestWords(Object.values(labels));
+    flow.requestWords([...Object.values(labels), ...INTERVAL_WORD_LABELS]);
     flow.requestNames([{ kind: "type", id: typeID }]);
     void bridgeAsk(flow.requestOptions())("pvpFilamentMgr", "GetActiveEvents", []).then(result => {
       if (!mounted) return;
@@ -88,6 +97,10 @@
     {#if word("traceBody")}
       <div><h4>{word("trace")}</h4><p>{word("traceBody")}</p></div>
     {/if}
+    <p class="pvp-timer">
+      <img src={timerIcon} width="24" height="24" alt="" />
+      <LabelText markup={timerDescription} inline />
+    </p>
     <p class="docked">{dockedMessage}</p>
     <footer>
       <button type="button" disabled>{word("activate", "Activate")}</button>
@@ -105,6 +118,7 @@
   header, footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   h3, h4, p { margin: 0; }
   .inactive { display: grid; align-content: center; justify-items: center; gap: 14px; min-height: 250px; text-align: center; }
-  .event { display: flex; align-items: center; gap: 10px; }
+  .event, .pvp-timer { display: flex; align-items: center; gap: 10px; }
+  .pvp-timer img { flex: none; }
   .docked { color: #f3a6a6; }
 </style>

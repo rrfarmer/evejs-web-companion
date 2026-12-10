@@ -5,6 +5,7 @@ import localization
 from menucheckers.itemCheckers import ItemChecker
 from inventorycommon import const as invconst
 from pvpFilaments.client import PVPFilamentActivationWindow, PVPFilamentEventWindow
+from pvpFilaments.common.constants import DEFAULT_PVP_CONTENT_DURATION
 from pvpFilaments.error import PVPJumpError
 from utillib import KeyVal
 
@@ -35,7 +36,8 @@ def observe():
         service.OpenPVPfilamentWindow(item)
         wnd = PVPFilamentActivationWindow.GetIfOpen()
         inactive = dict(eventActive=wnd._controller.is_event_active, text=wnd._controller.inActiveText,
-                        width=wnd.width, height=wnd.height, hasJump=hasattr(wnd, 'bottomCont'))
+                        width=wnd.width, height=wnd.height, hasJump=hasattr(wnd, 'bottomCont'),
+                        hasTimer=hasattr(wnd, 'mainCont'))
         wnd.Close()
         # The live schedule is empty. Reuse its recent event record to observe the docked active-event layout.
         event = EventRecord(recent if isinstance(recent, dict) else vars(recent))
@@ -49,6 +51,7 @@ def observe():
         wnd._OpenInfoWindow()
         details = PVPFilamentEventWindow.GetIfOpen()
         active = dict(eventActive=controller.is_event_active, dockedError=docked, text=controller.GetText(),
+                      timer=controller.killTimerDescription, duration=DEFAULT_PVP_CONTENT_DURATION,
                       dockedText=localization.GetByLabel('UI/RandomJump/Error/ShipIsDocked', charID=session.charid),
                       infoType=details._controller.filament_type_id, infoTitle=details._controller.event_title,
                       ready=controller.isReady)
