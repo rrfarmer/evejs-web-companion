@@ -19,7 +19,8 @@
     fleetBody: "UI/Journal/JournalWindow/Dungeons/UpdatedJournalEntry" } as const;
   const owned = $derived(expedition.kind === "escalation" ? expedition : null);
   const fleet = $derived(expedition.kind === "fleet" ? expedition : null);
-  const nameID = $derived(owned?.nameID ?? owned?.data?.nameID ?? null);
+  const source = $derived(expedition.kind === "source" ? expedition : null);
+  const nameID = $derived(source?.nameID ?? owned?.nameID ?? owned?.data?.nameID ?? null);
   const sender = $derived(fleet ? resolvedName($names.resolved, "owner", fleet.senderID, "") : "");
   const word = (label: string, fallback: string) => plainText($words.templates[label] ?? "") || fallback;
   const body = $derived(expedition.transmissionID === null ? "" : $words.templates[`#${expedition.transmissionID}`] ?? "");
@@ -70,7 +71,7 @@
 {#if speaker && line && $station.online?.characterID === expedition.characterID}
   <ConversationTransmission {speaker} {line} portrait={null}
     caption={word(labels.caption, "Expeditions")} closeLabel={word(labels.close, "Close")} {error}
-    close={() => session.flow.closeExpeditionTransmission(suppress)} footerControls={fleet ? suppression : undefined}
+    close={() => session.flow.closeExpeditionTransmission(suppress)} footerControls={fleet || source ? suppression : undefined}
     action={action !== null ? {
       label: word(labels[action], fallback[action]), run: () => void travel(),
       disabled: busy || (action === "warp" && $flight.status?.shipMode === "WARP"),

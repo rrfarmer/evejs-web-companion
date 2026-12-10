@@ -756,13 +756,20 @@ export interface WarDungeonJob extends DungeonTravelDetails {
 export interface HomefrontDungeonJob extends DungeonTravelDetails {
   readonly kind: "homefront";
 }
-export type ExpeditionNotice = (EscalationDungeonJob & { readonly characterID: number }) | {
+export type ExpeditionNotice = (EscalationDungeonJob & { readonly characterID: number }) | SourceExpeditionNotice | {
   readonly kind: "fleet";
   readonly characterID: number;
   readonly senderID: number;
   readonly senderKnown: boolean;
   readonly transmissionID: number;
 };
+
+interface SourceExpeditionNotice {
+  readonly kind: "source";
+  readonly characterID: number;
+  readonly nameID: number;
+  readonly transmissionID: number;
+}
 
 export interface EscalationDungeonJob extends DungeonTravelDetails {
   readonly kind: "escalation";
@@ -25764,7 +25771,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       expeditionNoticePilot = characterID;
     }
     expeditionRead = null;
-    if (instanceID !== null && Number.isSafeInteger(instanceID) && instanceID > 0 && !shownExpeditionNotices.has(instanceID)) {
+    if (instanceID !== null && Number.isSafeInteger(instanceID) && instanceID > 0) {
       pendingExpeditionNotices.add(instanceID);
     }
     if (expeditionNoticeTimer !== undefined) return;
@@ -25774,13 +25781,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
       const wanted = new Set(pendingExpeditionNotices);
       pendingExpeditionNotices.clear();
-      void escalationDungeonJobs().then(jobs => {
+      void Promise.all([escalationDungeonJobs(), wanted.size ? readExpeditions(characterID) : null]).then(([jobs, answer]) => {
         if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
         for (const job of jobs) {
           if (!wanted.has(job.instanceID) || shownExpeditionNotices.has(job.instanceID)) continue;
           shownExpeditionNotices.add(job.instanceID);
           setDungeonTracked(characterID, job, true);
           expeditionTransmission.set({ ...job, characterID });
+        }
+        if (answer !== null && !dialogAnswerKept("ShowTransmission")) {
+          for (const row of readRowsetRows(unwrapCachedResult(answer))) {
+            const instance = Number(unwrapLong(row.instanceID ?? null) ?? 0);
+            if (!wanted.has(instance)) continue;
+            const dest = row.destDungeon;
+            if (dest && !(typeof dest === "object" && "type" in dest && dest.type === "none")) continue;
+            const source = row.srcDungeon;
+            const nameID = Number(unwrapLong(readRowField(source, "dungeonNameID") ?? readKeyVal(source, "dungeonNameID") ?? null) ?? 0);
+            const transmissionID = Number(unwrapLong(row.journalEntryTemplateID ?? null) ?? 0);
+            if (Number.isSafeInteger(nameID) && nameID > 0 && Number.isSafeInteger(transmissionID) && transmissionID > 0) {
+              expeditionTransmission.set({ kind: "source", characterID, nameID, transmissionID });
+            }
+          }
         }
         expeditionsChanged.update(revision => revision + 1);
       }).catch(() => {});
@@ -44421,7 +44442,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     expeditionsChanged: readonlySignal(expeditionsChanged),
     expeditionTransmission: readonlySignal(expeditionTransmission),
     closeExpeditionTransmission: (suppress) => {
-      if (suppress && expeditionTransmission.get()?.kind === "fleet") keepDialogAnswer("ShowTransmission", "ok");
+      const notice = expeditionTransmission.get();
+      if (suppress && (notice?.kind === "fleet" || notice?.kind === "source")) keepDialogAnswer("ShowTransmission", "ok");
       expeditionTransmission.set(null);
     },
     escalationDungeonJobs,
