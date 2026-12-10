@@ -9,7 +9,7 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
-  import { shownSecurity } from "../bridge/systemSecurity.ts";
+  import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
@@ -346,7 +346,7 @@
         {#if privateLocation}
           {say("UI/Abyss/AbyssalDepths", "Abyssal Depths")}
         {:else if report.solarSystemID}
-          {@render reportLink({ kind: "mapLocation", typeID: 5, itemID: report.solarSystemID }, system)}{security === null ? "" : " " + shownSecurity(security).toFixed(1)}{#each parents as place}{" < "}{@render reportLink({ kind: "mapLocation", typeID: place.typeID, itemID: place.itemID }, place.name)}{/each}
+          {@render reportLink({ kind: "mapLocation", typeID: 5, itemID: report.solarSystemID }, system)}{#if security !== null}{" "}<span class="kill-location-security" style:color={securityStatusColor(shownSecurity(security))}>{shownSecurity(security).toFixed(1)}</span>{/if}{#each parents as place}{" < "}{@render reportLink({ kind: "mapLocation", typeID: place.typeID, itemID: place.itemID }, place.name)}{/each}
         {:else}{unknown}{/if}
       </div>
     </div>
