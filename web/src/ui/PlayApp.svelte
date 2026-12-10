@@ -2081,7 +2081,7 @@
     topZ: () => topZ(),
     reveal: () => {},
     closeTab: closePlayWindow,
-    toggleShipSkinr: toggleShipSkinrWindow,
+    toggleShipSkinr: () => toggleAppWindow("shipSkinr"),
     openParagonHub,
   };
   let paragonHubRequest = $state.raw<{ shipTypeID?: number } | null>(null);
@@ -2220,20 +2220,20 @@
     tooltipDue(el, () => { if (el.isConnected) showLabelShortcutTooltip(el, label, cmd ? shortcutOf(cmd) : "", status); });
   }
   const lobbyServices = $derived([
-    { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => toggleService("securityOffice") },
+    { label: "Security Office", icon: "concord", available: securityOfficeAvailable, select: () => toggleAppWindow("securityOffice") },
     { label: "Loyalty Point Store", icon: "lpstore", available: lpStoreAvailable, upwell: structureServiceIDs?.includes(11) === true,
       upwellLabel: dockedViewWord("UI/Station/LPStore", "LP Store"), blockWhenUnavailable: true, select: () => open("lpStore") },
     { label: "Insurance", icon: "insurance", available: insuranceAvailable, upwell: insuranceAvailable,
-      blockWhenUnavailable: true, select: () => toggleService("insurance") },
+      blockWhenUnavailable: true, select: () => toggleAppWindow("insurance") },
     { label: "Militia Office", icon: "factionalwarfare", available: militiaOfficeAvailable,
       select: () => openTheatersOfWar(relevantMilitiaPage($station?.online?.warFactionID ?? null)) },
     { label: "Industry", icon: "industry", available: stationServiceIDs?.some(id => id === 14 || id === 15),
-      upwell: structureHasCapability(structureServiceIDs, "industry"), select: () => toggleService("industry") },
-    { label: "Fitting", icon: "fitting", available: stationServiceIDs?.includes(17), upwell: true, select: () => toggleService("fitting") },
+      upwell: structureHasCapability(structureServiceIDs, "industry"), select: () => toggleAppWindow("industry") },
+    { label: "Fitting", icon: "fitting", available: stationServiceIDs?.includes(17), upwell: true, select: () => toggleAppWindow("fitting") },
     { label: "Market", icon: "market", available: stationServiceIDs?.includes(7),
-      upwell: structureHasCapability(structureServiceIDs, "market"), select: () => toggleService("market") },
+      upwell: structureHasCapability(structureServiceIDs, "market"), select: () => toggleAppWindow("market") },
     { label: "Reprocessing Plant", icon: "Reprocess", available: reprocessingAvailable, upwell: reprocessingAvailable,
-      blockWhenUnavailable: true, select: () => toggleService("reprocessing") },
+      blockWhenUnavailable: true, select: () => toggleAppWindow("reprocessing") },
     { label: "Repair Shop", icon: "repairshop", available: repairShopAvailable, upwell: repairShopAvailable, blockWhenUnavailable: true,
       upwellLabel: dockedViewWord("UI/Station/Repairshop", "Repairshop"),
       // OpenRepairshop: RepairShopWindow.ToggleOpenClose - closed where it is open.
@@ -3327,14 +3327,27 @@
     return { x: 16, y: Math.max(0, H - h - 16), w: Math.min(w, W), h };
   }
   /** force: a window a service opens directly (journal.ShowIncursionTab: JournalWindow.Open), past the Neocom's own rules. */
-  /**
-   * The station services' commands that toggle (eveCommands.py: OpenMarket, OpenIndustry, OpenInsurance,
-   * OpenReprocessingPlant, OpenSecurityOffice, OpenFitting - Window.ToggleOpenClose): the window closed where it is
-   * shown, else opened (with open()'s checks), as the window commands' shortcuts do here.
-   */
-  function toggleService(tab: TabID): void {
-    if (wins.some((w) => w.id === tab)) { closePlayWindow(tab); return; }
-    open(tab);
+  /** Window.ToggleOpenClose restores a minimized window or raises an obscured one before it can close. */
+  function toggleAppWindow(tab: TabID): void {
+    const existing = wins.find(w => w.id === tab);
+    if (!existing) {
+      open(tab);
+      return;
+    }
+    const window = windowsEl?.querySelector(`[data-win="${tab}"]`);
+    const bounds = window?.getBoundingClientRect();
+    const obscured = bounds && [...(windowsEl?.querySelectorAll(".win, .pw") ?? [])].some(other => {
+      if (other === window || Number(getComputedStyle(other).zIndex) <= existing.z) return false;
+      const rect = other.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
+        rect.top < bounds.bottom && rect.bottom > bounds.top;
+    });
+    if (existing.minimized || obscured) {
+      open(tab);
+      activeWinKey = tab;
+    } else {
+      closePlayWindow(tab);
+    }
   }
   function open(tab: TabID, force = false) {
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
@@ -4598,31 +4611,12 @@
     if (!tab) return;
     e.preventDefault();
     if (tab === "shipSkinr") {
-      toggleShipSkinrWindow();
+      toggleAppWindow(tab);
       return;
     }
     const shown = wins.find((w) => w.id === tab);
     if (shown) closePlayWindow(tab);
     else wins = openFly(wins, tab);
-  }
-
-  function toggleShipSkinrWindow(): void {
-    const skinr = wins.find(w => w.id === "shipSkinr");
-    if (!skinr || skinr.minimized) {
-      open("shipSkinr");
-      return;
-    }
-    const window = windowsEl?.querySelector('[data-win="shipSkinr"]');
-    const bounds = window?.getBoundingClientRect();
-    // ToggleOpenClose raises a window when a higher window overlaps it.
-    const obscured = bounds && [...(windowsEl?.querySelectorAll(".win, .pw") ?? [])].some(other => {
-      if (other === window || Number(getComputedStyle(other).zIndex) <= skinr.z) return false;
-      const rect = other.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
-        rect.top < bounds.bottom && rect.bottom > bounds.top;
-    });
-    if (obscured) open("shipSkinr");
-    else closePlayWindow("shipSkinr");
   }
 
   /**
