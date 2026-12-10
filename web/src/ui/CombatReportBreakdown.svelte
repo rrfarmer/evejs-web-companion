@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import type { MapLocationInfo } from "../app/api.ts";
+  import type { MapLocationInfo, TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import type { CombatLogReport } from "../bridge/combatLog.ts";
@@ -8,6 +8,7 @@
   import { combatReportDate } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { shownSecurity } from "../bridge/systemSecurity.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -44,6 +45,18 @@
   let selected = $state.raw<ReadonlySet<CombatReportItemLine>>(new Set());
   let selectionAnchor: CombatReportItemLine | null = null;
   const itemLines = $derived(breakdown.sections.flatMap(section => section.lines));
+  const itemBackground = clientTexture("res:/UI/Texture/classes/InvItem/bgNormal.png");
+  let itemFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
+  $effect(() => {
+    const types = [...new Set(itemLines.map(line => line.item.typeID))];
+    itemFacts = new Map();
+    if (!types.length) return;
+    let current = true;
+    void flow.typeFacts(types).then(facts => {
+      if (current && facts) itemFacts = facts;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 0 });
   const say = (path: string, fallback: string, values: Record<string, JsonValue> = {}) =>
     plainText(formatTemplate($words.templates[path] || fallback, values, { nameOf: name }));
@@ -148,7 +161,8 @@
     const y = event instanceof MouseEvent ? event.clientY : bounds.bottom;
     const request = ++menuRequest;
     itemMenu.close();
-    const facts = (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
+    const facts = itemFacts.has(typeID) ? itemFacts.get(typeID) ?? null
+      : (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
     if (request !== menuRequest) return;
     const entries = typeItemMenuEntries(typeID, typeName(typeID), facts, say, {
       infoShift: event.shiftKey,
@@ -351,9 +365,10 @@
             {#each section.lines as line}
               {@const type = typeName(line.item.typeID)}
               {@const blueprint = blueprintKind(line)}
+              {@const badge = techLevelIcon(itemFacts.get(line.item.typeID)?.metaGroupID)}
               {@const suffix = blueprint ? " (" + blueprint.toLowerCase() + ")" : ""}
               <button type="button" class="kill-item" class:dropped={line.result === "dropped"} data-type={line.item.typeID}
-                data-result={line.result} data-depth={line.depth} style:padding-inline-start="{6 + line.depth * 16}px"
+                data-result={line.result} data-depth={line.depth} style:padding-inline-start="{16 + line.depth * 16}px"
                 aria-pressed={selected.has(line)} draggable="true"
                 onclick={event => select(line, event)} ondblclick={event => info(line.item.typeID, event)}
                 oncontextmenu={event => void openItemMenu(event, line.item.typeID)}
@@ -363,7 +378,10 @@
                 }}
                 oncopy={event => copyItems(event, line)}
                 ondragstart={event => startLinkDrag(event, "showinfo:" + line.item.typeID, type)}>
-                <TypeIcon typeID={line.item.typeID} name={type} />
+                <span class="kill-item-picture" style:background-image={`url("${itemBackground}")`}>
+                  <TypeIcon typeID={line.item.typeID} name={type} />
+                  {#if badge}<img class="kill-item-badge" src={clientTexture(badge.path)} width="12" height="12" alt="" title={badge.hint} />{/if}
+                </span>
                 <span class="item-name" title={type + suffix}>{type}{suffix}</span>
                 <span class="quantity">{number(line.quantity)}</span>
               </button>
@@ -438,6 +456,9 @@
   .item-group h4 { padding: 4px 6px; margin: 0; background: var(--color-panel-2); }
   .kill-item { display: flex; align-items: center; gap: 5px; min-height: 26px; width: 100%; padding: 0 6px;
     border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: default; }
+  .kill-item-picture { position: relative; flex: none; width: 24px; height: 24px; background-size: 24px; }
+  .kill-item-picture > :global(.type-icon) { position: absolute; top: 1px; width: 100%; height: 100%; }
+  .kill-item-badge { position: absolute; top: 0; left: 0; width: 12px; height: 12px; }
   .kill-item.dropped { background: color-mix(in srgb, #658e72 23%, transparent); }
   .kill-item:hover, .kill-item[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--color-line-strong); }
   .item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
