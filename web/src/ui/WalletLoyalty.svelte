@@ -31,7 +31,7 @@
   const station = $derived(store.station);
   const flight = $derived(store.flight);
   const location = $derived($flight.status?.structureID ?? $flight.status?.stationID ?? $flight.status?.solarSystemID ??
-    $station.online?.structureID ?? $station.online?.stationID);
+    $station.online?.structureID ?? $station.online?.stationID ?? $station.online?.solarSystemID);
   const labels = {
     corporation: ["UI/Journal/JournalWindow/Agents/HeaderIssuingCorporation", "Issuing Corporation"],
     points: ["UI/Journal/JournalWindow/Agents/LoyaltyPoints", "Loyalty Points"],
@@ -58,13 +58,15 @@
   const sortColumn = $derived(Math.max(0, headers.indexOf($sortPreference.by ?? "")));
   const funded = $derived((balances ?? []).filter(row => Number(row.loyaltyPoints) > 0));
   type Locations = Awaited<ReturnType<AppFlow["walletLoyaltyLocations"]>>;
-  let locations = $state.raw<Locations | null>(null);
+  let locationRead = $state.raw<{ at: number; balances: readonly WalletLPBalance[]; rows: Locations } | null>(null);
+  let findingLocations = $state(false);
+  const locations = $derived(!findingLocations && locationRead?.at === location && locationRead?.balances === funded ? locationRead.rows : null);
   let placesError = $state("");
   let stationError = $state("");
   let faction = $state(0);
-  const factions = $derived([...new Set([...locations?.values() ?? []].flatMap(row => row.factionID === null ? [] : [row.factionID]))]
+  const factions = $derived([...new Set([...locationRead?.rows.values() ?? []].flatMap(row => row.factionID === null ? [] : [row.factionID]))]
     .sort((a, b) => name("faction", a).localeCompare(name("faction", b))));
-  const filtered = $derived(faction === 0 ? funded : funded.filter(row => locations?.get(row.issuerCorpID)?.factionID === faction));
+  const filtered = $derived(faction === 0 ? funded : funded.filter(row => locationRead?.rows.get(row.issuerCorpID)?.factionID === faction));
   let sortInput = $state.raw<{ filtered: readonly WalletLPBalance[]; rows: readonly WalletLPBalance[] } | null>(null);
   const shown = $derived.by(() => {
     const rows = [...(sortInput?.filtered === filtered ? sortInput.rows : filtered)];
@@ -179,6 +181,7 @@
   async function stationMenu(event: MouseEvent | KeyboardEvent, stationID: number, displayName: string) {
     event.preventDefault();
     event.stopPropagation();
+    const from = locations;
     const anchor = event.currentTarget as HTMLButtonElement;
     const bounds = anchor.getBoundingClientRect();
     const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
@@ -189,7 +192,7 @@
     const [details, homeAvailable] = await Promise.allSettled([
       stationLink(stationID), homeStationAvailable(stationID),
     ]);
-    if (revision !== menuRevision || !anchor.isConnected) return;
+    if (revision !== menuRevision || !anchor.isConnected || from !== locations) return;
     if (details.status === "rejected") {
       stationError = panelErrorWords(details.reason);
       return;
@@ -220,11 +223,13 @@
 
 
   async function openStation(stationID: number) {
+    const from = locations;
     stationError = "";
     try {
-      showInfo({ kind: "spaceObject", itemID: stationID, typeID: (await stationLink(stationID)).typeID });
+      const { typeID } = await stationLink(stationID);
+      if (from === locations) showInfo({ kind: "spaceObject", itemID: stationID, typeID });
     } catch (cause) {
-      stationError = cause instanceof Error ? cause.message : String(cause);
+      if (from === locations) stationError = cause instanceof Error ? cause.message : String(cause);
     }
   }
 
@@ -233,20 +238,26 @@
     if (faction !== 0 && locations !== null && !factions.includes(faction)) faction = 0;
   });
   $effect(() => {
-    const issuers = funded.map(row => row.issuerCorpID);
+    const balanceRows = funded;
+    const issuers = balanceRows.map(row => row.issuerCorpID);
     const at = location;
-    if (issuers.length === 0) {
-      locations = null;
-      placesError = "";
+    menuRevision++;
+    contextMenu.close();
+    menu = null;
+    placesError = "";
+    stationError = "";
+    if (issuers.length === 0 || at == null) {
+      locationRead = null;
+      findingLocations = false;
       return;
     }
+    findingLocations = true;
     flow.requestNames(issuers.map(id => ({ kind: "corporation", id })));
-    if (at == null) return;
     let current = true;
-    placesError = "";
     void flow.walletLoyaltyLocations(issuers).then(latest => {
       if (!current) return;
-      locations = latest;
+      locationRead = { at, balances: balanceRows, rows: latest };
+      findingLocations = false;
       const refs: NameRef[] = [];
       for (const row of latest.values()) {
         if (row.factionID !== null) refs.push({ kind: "faction", id: row.factionID });
@@ -256,7 +267,8 @@
       if (refs.length > 0) flow.requestNames(refs);
     }).catch(cause => {
       if (!current) return;
-      locations = null;
+      locationRead = null;
+      findingLocations = false;
       placesError = cause instanceof Error ? cause.message : String(cause);
     });
     return () => { current = false; };
