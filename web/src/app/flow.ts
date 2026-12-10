@@ -25813,12 +25813,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         // Keep pending IDs for the newest successful refresh so an older reply cannot reopen a transmission.
         if (answer !== null) pendingExpeditionNotices.clear();
         const notices = new Map<number, ExpeditionNotice>();
+        const active = expeditionTransmission.get();
         for (const job of jobs) {
           if (!wanted.has(job.instanceID)) continue;
           const previous = shownExpeditionNotices.get(job.instanceID);
           if (previous?.transmissionID === job.transmissionID && previous.nameID === job.nameID &&
               previous.solarSystemID === job.solarSystemID && previous.dungeonID === job.dungeonID &&
-              previous.hasPathStep === job.hasPathStep) continue;
+              previous.hasPathStep === job.hasPathStep &&
+              active?.kind === "escalation" && active.instanceID === job.instanceID) {
+            notices.set(job.instanceID, active);
+            continue;
+          }
           if (!previous) setDungeonTracked(characterID, job, true);
           shownExpeditionNotices.set(job.instanceID, job);
           notices.set(job.instanceID, { ...job, characterID });
