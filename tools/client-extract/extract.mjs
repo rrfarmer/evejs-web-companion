@@ -2275,6 +2275,13 @@ async function main() {
     const hologramResource = "res:/dx9/model/ui/isiseffect.black";
     const hologram = rf.has(hologramResource) ? readBlack(rf.read(hologramResource), hologramResource) : null;
     const hologramParams = new Map(hologram?.parameters?.map(({ name, value }) => [name, value]));
+    const gridResource = "res:/dx9/model/ui/scangrid.black";
+    const grid = rf.has(gridResource) ? readBlack(rf.read(gridResource), gridResource) : null;
+    const plane = grid?.children?.[0]?.children?.[0];
+    const gridEffect = plane?.mesh?.additiveAreas?.[0]?.effect;
+    const gridParams = new Map(gridEffect?.parameters?.map(({ name, value }) => [name, value]));
+    const gridMaps = new Map(gridEffect?.resources?.map(({ name, resourcePath }) => [name, resourcePath]));
+    const gridTexture = gridMaps.get("DiffuseMap1"), gridMask = gridMaps.get("MaskMap");
     const nebula = (s.backgroundEffect?.resources ?? []).find((r) => r.name === "NebulaMap")?.resourcePath ?? null;
     const scene = {
       nebula: nebula && rf.has(nebula.toLowerCase()) ? copyRes(rf, nebula, outRoot) : null,
@@ -2285,6 +2292,15 @@ async function main() {
       simulationHologram: hologram ? {
         baseColor: hologramParams.get("BaseColor"),
         fresnel: hologramParams.get("FresnelFactors"),
+      } : null,
+      simulationGrid: plane && gridTexture && gridMask ? {
+        texture: copyRes(rf, gridTexture, outRoot),
+        mask: copyRes(rf, gridMask, outRoot),
+        planeScale: plane.scaling,
+        planeRotation: plane.rotation,
+        color: gridParams.get("DiffuseColor"),
+        transform: gridParams.get("TextureTransform1"),
+        fresnel: gridParams.get("FresnelFactors"),
       } : null,
     };
     writeExtracted(path.join(outRoot, "fittingScene.json"), JSON.stringify(scene));

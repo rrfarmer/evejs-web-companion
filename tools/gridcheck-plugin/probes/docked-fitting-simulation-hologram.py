@@ -87,7 +87,10 @@ def observe():
                                        for a in model.mesh.additiveAreas],
                              depth=[dict(count=a.count, effect=describe_effect(a.effect)) for a in model.mesh.depthAreas],
                              grids=[dict(scale=list(grid.scaling), position=list(grid.translation),
-                                         rotation=list(grid.rotation)) for grid in grids]))
+                                         rotation=list(grid.rotation)) for grid in grids],
+                             gridPlane=dict(scale=list(grids[0].children[0].children[0].scaling),
+                                            rotation=list(grids[0].children[0].children[0].rotation),
+                                            effect=describe_effect(grids[0].children[0].children[0].mesh.additiveAreas[0].effect))))
             report.Close()
     finally:
         killReport.KillReportWnd.CloseIfOpen('KillReportWnd')

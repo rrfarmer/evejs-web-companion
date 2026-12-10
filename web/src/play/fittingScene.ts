@@ -20,19 +20,19 @@
 //   the turrets    UpdateHardpoints (not simulated): TurretSet.FitTurrets on the model; PlayDeploymentAnimation - an
 //                  online module's set idle, an offline one's deactivated
 //
-// The scan grid is a separate scene object in the native simulation.
-
 import * as THREE from "three";
 import { dnaModel, typeModel, setThrust } from "../three/hullModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { buildTurrets, type HullTurretData, type TurretFit, type TurretSetState } from "../three/turretModel.ts";
 import { loadDds } from "../three/ddsTexture.ts";
 import { applyFittingHologram, type FittingHologram } from "./fittingHologram.ts";
+import { createFittingGrid, fittingGridRadius, type FittingGridArt } from "./fittingGrid.ts";
 
 interface FittingSceneInfo {
   nebula: string | null; reflection: string | null;
   sunDiffuseColor: number[] | null; sunDirection: number[] | null; ambientColor: number[] | null;
   simulationHologram?: FittingHologram | null;
+  simulationGrid?: FittingGridArt | null;
 }
 let sceneInfo: Promise<FittingSceneInfo | null> | null = null;
 
@@ -54,6 +54,7 @@ export class FittingShipScene {
   private simulated = false;
   private modelRequest = 0;
   private releaseHologram: (() => void) | null = null;
+  private releaseGrid: (() => void) | null = null;
   private closed = false;
   /** The camera: yaw, pitch (from above), distance; the nearest and farthest; the entry's start. */
   private yaw = 1.2 * Math.PI;
@@ -133,7 +134,7 @@ export class FittingShipScene {
   }
 
   /** A new hull plays the entry. A subsystem change on the same hull keeps the camera orientation. */
-  async show(typeID: number | null, dna?: string, simulated = false): Promise<void> {
+  async show(typeID: number | null, dna?: string, simulated = false, showGrid = false): Promise<void> {
     const changedType = typeID !== this.shown;
     if (!changedType && dna === this.shownDna && simulated === this.simulated) return;
     const request = ++this.modelRequest;
@@ -143,18 +144,20 @@ export class FittingShipScene {
     this.holder.clear();
     this.releaseHologram?.();
     this.releaseHologram = null;
+    this.releaseGrid?.();
+    this.releaseGrid = null;
     this.model = null;
     this.turretSets = [];
     if (typeID === null) return;
     const combined = dna ? await dnaModel(dna).catch(() => null) : null;
     if (this.closed || this.modelRequest !== request) return;
     const model = combined ?? await typeModel(typeID).catch(() => null);
-    const hologram = simulated ? (await sceneInfo)?.simulationHologram : null;
+    const art = simulated ? await sceneInfo : null;
     if (!model || this.closed || this.modelRequest !== request) return;
     setThrust(model, 0);
     const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
     model.position.sub(sphere.center);
-    if (hologram) this.releaseHologram = applyFittingHologram(model, hologram);
+    if (art?.simulationHologram) this.releaseHologram = applyFittingHologram(model, art.simulationHologram);
     this.holder.add(model);
     this.model = model;
     void this.applyFit();
@@ -167,6 +170,16 @@ export class FittingShipScene {
     this.camera.near = Math.max(NEAR, rad * 0.01);
     this.camera.updateProjectionMatrix();
     this.entry = changedType ? { at: performance.now(), distance: this.distance } : null;
+    if (showGrid && art?.simulationGrid) {
+      const grid = await createFittingGrid(art.simulationGrid, fittingGridRadius(model, sphere.radius)).catch(() => null);
+      if (!grid) return;
+      if (this.closed || this.modelRequest !== request) {
+        grid.dispose();
+        return;
+      }
+      this.holder.add(grid.object);
+      this.releaseGrid = grid.dispose;
+    }
   }
 
   /** The fitted turrets (high and medium slots, slot = the place in the rack + 1), again only when they change. */
@@ -232,6 +245,7 @@ export class FittingShipScene {
     this.resize.disconnect();
     this.holder.clear();
     this.releaseHologram?.();
+    this.releaseGrid?.();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
