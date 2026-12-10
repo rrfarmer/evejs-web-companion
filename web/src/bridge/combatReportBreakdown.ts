@@ -1,17 +1,17 @@
 import { combatReportDetails, type CombatLogReport, type CombatReportItem } from "./combatLog.ts";
 
 const groups = [
-  { name: "HighPowerSlots", fallback: "High Power Slots", first: 27, last: 34 },
-  { name: "MediumPowerSlots", fallback: "Medium Power Slots", first: 19, last: 26 },
-  { name: "LowPowerSlots", fallback: "Low Power Slots", first: 11, last: 18 },
-  { name: "RigSlots", fallback: "Rig Slots", first: 92, last: 99 },
-  { name: "SubSystemSlots", fallback: "Subsystem Slots", first: 125, last: 132 },
-  { name: "DeedSlot", fallback: "Deed Slot", first: 180, last: 180 },
-  { name: "DroneBay", fallback: "Drone Bay", first: 87, last: 87 },
-  { name: "CargoBay", fallback: "Cargo Bay", first: 5, last: 5 },
-  { name: "Implants", fallback: "Implants", first: 89, last: 89 },
+  { name: "HighPowerSlots", icon: "8_64_11", fallback: "High Power Slots", first: 27, last: 34 },
+  { name: "MediumPowerSlots", icon: "8_64_10", fallback: "Medium Power Slots", first: 19, last: 26 },
+  { name: "LowPowerSlots", icon: "8_64_9", fallback: "Low Power Slots", first: 11, last: 18 },
+  { name: "RigSlots", icon: "68_64_1", fallback: "Rig Slots", first: 92, last: 99 },
+  { name: "SubSystemSlots", icon: "76_64_4", fallback: "Sub System Slots", first: 125, last: 132 },
+  { name: "DeedSlot", icon: "40_64_16", fallback: "Quantum Core", first: 180, last: 180 },
+  { name: "DroneBay", icon: "2_64_10", fallback: "Drone Bay", first: 87, last: 87 },
+  { name: "CargoBay", icon: "3_64_13", fallback: "Cargo Bay", first: 5, last: 5 },
+  { name: "Implants", icon: "40_64_16", fallback: "Implants", first: 89, last: 89 },
 ] as const;
-const other = { name: "Other", fallback: "Other" } as const;
+const other = { name: "Other", icon: "3_64_13", fallback: "Other" } as const;
 
 export const KILL_REPORT_PATH = "UI/Corporations/Wars/Killmails/";
 // Native SpaceEntitySceneContext covers these destructible types and container groups.
@@ -86,7 +86,7 @@ export function combatReportBreakdown(report: CombatLogReport) {
     const list = lists.get(group.name);
     if (!list) return [];
     const lines = itemLines(index < 6 ? mergeFittedStacks(list) : list);
-    return lines.length ? [{ name: group.name, fallback: group.fallback, lines }] : [];
+    return lines.length ? [{ name: group.name, fallback: group.fallback, icon: group.icon, lines }] : [];
   });
   return { final, top, others, parties, sections };
 }

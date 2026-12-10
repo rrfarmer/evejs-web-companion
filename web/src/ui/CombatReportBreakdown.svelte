@@ -361,7 +361,10 @@
       <div class="item-groups">
         {#each breakdown.sections as section (section.name)}
           <div class="item-group" data-rack={section.name}>
-            <h4>{section.name === "Other" ? section.fallback : word(section.name, section.fallback)}</h4>
+            <h4>
+              <img src={clientTexture("res:/UI/Texture/Icons/" + section.icon + ".png")} width="24" height="24" alt="" />
+              <span>{section.name === "Other" ? section.fallback : word(section.name, section.fallback)}</span>
+            </h4>
             {#each section.lines as line}
               {@const type = typeName(line.item.typeID)}
               {@const blueprint = blueprintKind(line)}
@@ -453,7 +456,9 @@
   .other-attackers { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--color-line); }
   .damage-taken, .total-destroyed > :last-child { color: var(--color-danger); }
   .item-groups { flex: 1; overflow: auto; scrollbar-width: thin; }
-  .item-group h4 { padding: 4px 6px; margin: 0; background: var(--color-panel-2); }
+  .item-group h4 { display: flex; align-items: center; gap: 6px; height: 27px; margin: 0; background: var(--color-panel-2); }
+  .item-group h4 img { flex: none; }
+  .item-group h4 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kill-item { display: flex; align-items: center; gap: 5px; min-height: 26px; width: 100%; padding: 0 6px;
     border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: default; }
   .kill-item-picture { position: relative; flex: none; width: 24px; height: 24px; background-size: 24px; }
