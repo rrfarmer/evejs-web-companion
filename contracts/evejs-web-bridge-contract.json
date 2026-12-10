@@ -532,6 +532,7 @@
       "map.GetSolarsystemItems",
       "map.GetStationCount",
       "map.GetStationInfo",
+      "config.GetOldStationData",
       "map.GetSystemsInIncursions",
       "marketProxy.BuyMultipleItems",
       "marketProxy.CancelCharOrder",
