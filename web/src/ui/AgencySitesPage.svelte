@@ -29,8 +29,10 @@
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { shownSecurity } from "../bridge/systemSecurity.ts";
+  import { unixMsToFiletime } from "../bridge/activity.ts";
+  import { SHORT_INTERVAL_WORD_LABELS, shortWrittenInterval } from "../bridge/timeInterval.ts";
   import { DISTANCE, ANY, SECURITY_FILTER } from "../bridge/agencyAgents.ts";
-  import { DEFAULT_SITE_FILTERS, type AgencySiteFilters, type AgencySiteSystem, type SiteTrackerKind } from "../bridge/agencySites.ts";
+  import { DEFAULT_SITE_FILTERS, type AgencySite, type AgencySiteFilters, type AgencySiteSystem, type SiteTrackerKind } from "../bridge/agencySites.ts";
   import { resultColor } from "../bridge/probeResults.ts";
   import { typeIconUrl } from "./typeIcons.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -71,6 +73,27 @@
   const word = (label: string, args: TemplateArguments = {}) => plainText(formatTemplate($words.templates[label] ?? "", args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
   let systems = $state<readonly AgencySiteSystem[] | null | undefined>(undefined);
   let chosen = $state<number | null>(null), site = $state(0);
+  let escalationID = $state<number | null>(null);
+  let now = $state(unixMsToFiletime(Date.now()));
+
+  const isExpired = (entry: AgencySite | null | undefined, at: bigint) =>
+    !!entry?.expiryTime && BigInt(entry.expiryTime) < at;
+
+  const visibleSystems = $derived.by(() => {
+    if (!escalations || !systems) return systems;
+    return systems.flatMap(system => {
+      const sites = system.sites.filter(entry => !isExpired(entry, now));
+      return !sites.length ? [] : [sites.length === system.sites.length ? system : { ...system, sites }];
+    });
+  });
+
+  $effect(() => {
+    if (!escalations || !systems?.some(system => system.sites.some(entry => entry?.expiryTime))) return;
+    const update = () => { now = unixMsToFiletime(Date.now()); };
+    update();
+    const timer = setInterval(update, 250);
+    return () => clearInterval(timer);
+  });
   $effect(() => {
     const f = filters, k = kind;
     if (k === "homefront") {
@@ -83,8 +106,9 @@
     } else systems = undefined;
     let current = true;
     void (k === "signature" ? flow.agencySignatures(f) : k === "escalation" ? flow.agencyEscalations() : k === "belts" ? flow.agencyAsteroidBelts(f) : flow.agencyTrackerSites(k, f)).then((list) => {
+      const preserve = k === "homefront" || k === "escalation";
       if (!current || (list === null && k === "homefront" && systems)) return;
-      const selected = k === "homefront" ? list?.find((row) => row.solarSystemID === chosen) : null;
+      const selected = preserve ? list?.find((row) => row.solarSystemID === chosenSystem?.solarSystemID) : null;
       const index = selected?.sites.findIndex((row) => row?.instanceID === chosenSite?.instanceID) ?? -1;
       systems = list;
       chosen = selected?.solarSystemID ?? list?.[0]?.solarSystemID ?? null;
@@ -92,8 +116,11 @@
     }, () => { if (current && systems === undefined) systems = null; });
     return () => { current = false; };
   });
-  const chosenSystem = $derived(systems?.find((s) => s.solarSystemID === chosen) ?? null);
-  const chosenSite = $derived(chosenSystem?.sites[site]);
+  const chosenSystem = $derived(visibleSystems?.find(system => system.solarSystemID === chosen) ??
+    (escalations ? visibleSystems?.[0] : null) ?? null);
+  const chosenSite = $derived(escalations
+    ? chosenSystem?.sites.find(entry => entry?.instanceID === escalationID) ?? chosenSystem?.sites[0]
+    : chosenSystem?.sites[site]);
   let homefrontJobs = $state<ReadonlySet<number>>(new Set());
   $effect(() => {
     if (!homefront) return;
@@ -119,7 +146,7 @@
       "UI/Neocom/UndockBtn", "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet", "UI/Inflight/WarpToBookmark", "UI/Commands/WarpTo", "UI/Inflight/Warping", "UI/Agency/NumberOfBeltsInSystem", "UI/Agency/BeltsInSystem",
       "UI/Agency/OreTypesInBelt", "UI/Agency/NumberOfSignaturesInSystem", "UI/Agency/SignaturesInSystem", "UI/Agency/SignaturesNote", "UI/Agency/NumberOfEscalationsInSystem", "UI/Agency/EscalationsInSystem",
       "UI/Locations/LocationAsteroidBeltFormatter", "UI/Ledger/OreTypeFilter", "UI/Generic/Any", "UI/Agency/EscalationDescription", "UI/Market/Marketbase/ExpiresIn", "UI/Agency/NumberOfSitesInSystem", "UI/Dungeons/GameplayDescriptionHeader", "UI/Common/Description",
-      UNKNOWN[kind], ...INFO[kind], ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
+      UNKNOWN[kind], ...INFO[kind], ...(escalations ? SHORT_INTERVAL_WORD_LABELS : []), ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
       ...(chosenSystem?.sites ?? []).map((s) => s?.dungeonNameID).filter((x): x is number => !!x).map((x) => `#${x}`)]);
   });
 
@@ -149,7 +176,8 @@
   $effect(() => { void chosenSite?.instanceID; error = null; });
   async function act(s: AgencySiteSystem): Promise<void> {
     const action = actionOf(s);
-    if (busy || action === null || action === "destinationSet") return;
+    if (busy || action === null || action === "destinationSet" ||
+        (escalations && isExpired(chosenSite, unixMsToFiletime(Date.now())))) return;
     busy = true;
     error = null;
     try {
@@ -161,13 +189,8 @@
       error = panelErrorWords(cause);
     } finally { busy = false; }
   }
-  // FormatTimeIntervalShortWritten of the time left (ticking each second, as UpdateExpiryTimeThread each 100 ms).
-  let nowMs = $state(Date.now());
-  $effect(() => { if (!escalations) return; const t = setInterval(() => { nowMs = Date.now(); }, 1000); return () => clearInterval(t); });
   function shortLeft(expiry: string): string {
-    const left = Math.max(0, Math.floor((Number(BigInt(expiry) - 116_444_736_000_000_000n) / 10_000 - nowMs) / 1000));
-    const d = Math.floor(left / 86400), h = Math.floor((left % 86400) / 3600), m = Math.floor((left % 3600) / 60), sec = left % 60;
-    return [d ? `${d}d` : "", h ? `${h}h` : "", m ? `${m}m` : "", `${sec}s`].filter(Boolean).join(" ");
+    return shortWrittenInterval(BigInt(expiry) - now, $words.templates) ?? "";
   }
   const set = (patch: Partial<AgencySiteFilters>) => { filters = { ...filters, ...patch }; };
   const DISTANCES = [DISTANCE.currentSystem, DISTANCE.two, DISTANCE.five, DISTANCE.ten, DISTANCE.any];
@@ -195,10 +218,11 @@
   </aside>
   {/if}
   <section class="asi-section asi-scroll">
-    <h3>{systems?.length ? word("UI/Agency/ShowingXResults", { numResults: systems.length }) : systems === undefined ? "…" : word("UI/Inflight/Scanner/FilteredResults")}</h3>
+    <h3>{visibleSystems?.length ? word("UI/Agency/ShowingXResults", { numResults: visibleSystems.length }) : visibleSystems === undefined ? "…" : word("UI/Inflight/Scanner/FilteredResults")}</h3>
     <div class="asi-cards">
-      {#each systems ?? [] as s (s.solarSystemID)}
-        <button type="button" class="asi-card" class:on={chosen === s.solarSystemID} onclick={() => { chosen = s.solarSystemID; site = 0; }}>
+      {#each visibleSystems ?? [] as s (s.solarSystemID)}
+        <button type="button" class="asi-card" class:on={chosenSystem?.solarSystemID === s.solarSystemID}
+          onclick={() => { chosen = s.solarSystemID; site = 0; escalationID = null; }}>
           <b>{systemText(s)}</b><span>{jumpsText(s)}</span>
           {#if belts && s.resourceTypeIDs?.length}
             <span class="asi-types">{#each s.resourceTypeIDs.slice(0, 8) as t (t)}<img alt="" title={resolvedName($names.resolved, "type", t, "")} src={typeIconUrl(t)} />{/each}{#if s.resourceTypeIDs.length > 8}<i title={s.resourceTypeIDs.slice(8).map((t) => resolvedName($names.resolved, "type", t, "")).join(", ")}>+</i>{/if}</span>
@@ -215,7 +239,8 @@
       <div class="asi-system">{systemText(s)}</div>
       <div class="asi-list" class:short={belts || escalations}>
         {#each s.sites as entry, i (i)}
-          <button type="button" class="asi-entry" class:on={site === i} onclick={() => (site = i)}>{#if signatures && entry}<i class="asi-dot" style:background={resultColor(entry.signalStrength ?? 0)}></i>{entry.targetID ?? ""}{:else if asteroidBelts && entry}{word("UI/Locations/LocationAsteroidBeltFormatter", { solarSystemID: s.solarSystemID, romanCelestialIndex: roman(entry.celestialIndex ?? 0), typeID: 15, orbitIndex: entry.orbitIndex ?? 0 })}{:else}{entry ? (entry.dungeonNameID ? word(`#${entry.dungeonNameID}`) : "") : word(UNKNOWN[kind])}{/if}</button>
+          <button type="button" class="asi-entry" class:on={escalations ? chosenSite === entry : site === i}
+            onclick={() => { site = i; if (escalations) escalationID = entry?.instanceID ?? null; }}>{#if signatures && entry}<i class="asi-dot" style:background={resultColor(entry.signalStrength ?? 0)}></i>{entry.targetID ?? ""}{:else if asteroidBelts && entry}{word("UI/Locations/LocationAsteroidBeltFormatter", { solarSystemID: s.solarSystemID, romanCelestialIndex: roman(entry.celestialIndex ?? 0), typeID: 15, orbitIndex: entry.orbitIndex ?? 0 })}{:else}{entry ? (entry.dungeonNameID ? word(`#${entry.dungeonNameID}`) : "") : word(UNKNOWN[kind])}{/if}</button>
         {:else}<p class="asi-none">{word("UI/Common/NothingFound")}</p>{/each}
       </div>
       {#if signatures}
