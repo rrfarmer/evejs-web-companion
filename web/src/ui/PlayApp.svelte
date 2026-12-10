@@ -113,6 +113,8 @@
   // ... and the fitting window's ship in the middle of its ring (play/fittingScene.ts), its own scene a window
   setContext("fittingShipScene", (host: HTMLElement) => new FittingShipScene(host));
   import DesktopWindow from "./DesktopWindow.svelte";
+  import LabelText from "./LabelText.svelte";
+  import { linkFollowerOf } from "./linkFollowers.ts";
   import PanelHost from "./PanelHost.svelte";
   import PlanetMode from "./PlanetMode.svelte";
   import CustomsOffice from "./CustomsOffice.svelte";
@@ -439,6 +441,8 @@
   });
   const FITTED_RESTRICTIONS_CAPTION = "UI/Agents/Dialogue/DungeonDisallowedFittedTypesRestrictionsCaption";
   let fittedRestrictions = $state<(WindowRect & { id: string; z: number; minimized: boolean; serial: number; listID: number; nameID: number | null }) | null>(null);
+  const securityStatusDetailsID = "securityStatusDetails";
+  let securityStatusDetails = $state<(JobDetailsWindow & { title: string; markup: string; closeLabel: string }) | null>(null);
   const journalWords = $derived(session?.store.words);
   const journalNames = $derived(session?.store.names);
   const journalAgents = $derived(session?.store.agents);
@@ -469,12 +473,34 @@
     dailyDetailFeatureTitle = null;
     dailyDetailMetadata = null;
     fittedRestrictions = null;
+    closeSecurityStatusDetails();
     mapBrowserRequest = null;
   });
   function focusJournal(w: JobDetailsWindow): void {
     w.z = topZ() + 1;
     activeWinKey = w.id;
   }
+  function closeSecurityStatusDetails(): void {
+    securityStatusDetails = null;
+    if (activeWinKey === securityStatusDetailsID) activeWinKey = null;
+  }
+  setContext("openSecurityStatusDetails", (flow: AppFlow, title: string, markup: string, closeLabel: string, shift: boolean) => {
+    if (session?.flow !== flow) return;
+    if (securityStatusDetails) {
+      // uix.TextBox leaves the existing HybridWnd in place when Shift is held.
+      if (shift) return;
+      Object.assign(securityStatusDetails, { title, markup, closeLabel, minimized: false });
+      focusJournal(securityStatusDetails);
+      return;
+    }
+    const desktop = flightDesktopSize();
+    const size = keptPlace(securityStatusDetailsID);
+    const w = Math.min(desktop.w, Math.max(180, size?.w ?? 256));
+    const h = Math.min(desktop.h, Math.max(96, size?.h ?? 128));
+    securityStatusDetails = { id: securityStatusDetailsID, x: size?.x ?? (desktop.w - w) / 2,
+      y: size?.y ?? (desktop.h - h) / 2, w, h, title, markup, closeLabel, z: topZ() + 1, minimized: false };
+    activeWinKey = securityStatusDetailsID;
+  });
   function jobDetailsFrame(id: string): JobDetailsWindow {
     const desktop = flightDesktopSize();
     const w = Math.min(730, desktop.w), h = Math.min(880, desktop.h);
@@ -4216,6 +4242,11 @@
         else { wins = toggleMinimize(wins, active.id); activeWinKey = null; }
         return true;
       }
+      if (securityStatusDetails && activeWinKey === securityStatusDetails.id && !securityStatusDetails.minimized) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeSecurityStatusDetails(); }
+        else toggleJournalMinimize(securityStatusDetails);
+        return true;
+      }
       const journal = journalPopups.find(w => w.id === activeWinKey && !w.minimized);
       if (journal) {
         if (close) { void playUiEvent("ui_object_close_play"); closeJournal(journal); }
@@ -4291,7 +4322,7 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || journalConversations.length > 0 ||
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
         corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
@@ -4307,6 +4338,7 @@
       for (const popup of corporationGoalPopups) closeCorporationGoalPopup(popup);
       for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
       closeFittedRestrictions();
+      closeSecurityStatusDetails();
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
         const close = w.querySelector<HTMLElement>(".pw-close");
@@ -6902,6 +6934,24 @@
         </div>
       </DesktopWindow>
     {/if}
+    {#if securityStatusDetails}
+      {@const popup = securityStatusDetails}
+      <DesktopWindow win={popup} title={popup.title} focused={activeWinKey === popup.id}
+        onFocus={() => focusJournal(popup)} onClose={closeSecurityStatusDetails}
+        onToggleMinimize={() => toggleJournalMinimize(popup)}
+        onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
+        onGeometryCommit={() => keepPlace(popup)} minWidth={180} minHeight={96}>
+        <div class="security-status-details">
+          <div class="security-status-details-body" tabindex="0" role="region" aria-label={popup.title}>
+            {#key popup.markup}
+              <LabelText markup={popup.markup} followerOf={(url, text) =>
+                linkFollowerOf(url, session.flow, null, label => $journalWords?.templates[label] ?? "", text)} />
+            {/key}
+          </div>
+          <footer><button type="button" onclick={closeSecurityStatusDetails}>{popup.closeLabel}</button></footer>
+        </div>
+      </DesktopWindow>
+    {/if}
     {#if fittedRestrictions}
       {@const popup = fittedRestrictions}
       <DesktopWindow win={popup} title={plainText($journalWords?.templates[FITTED_RESTRICTIONS_CAPTION] ?? "Fitting Restrictions")}
@@ -7123,6 +7173,9 @@
 {/if}
 
 <style>
+  .security-status-details { box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+  .security-status-details-body { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
+  .security-status-details footer { display: flex; justify-content: center; padding: 4px; }
   .fly-space { position: fixed; inset: 0; }
   .fly-hangar.planet-covered, .fly-space.planet-covered :global(.space > :not(.neocom)),
   .fly-windows.planet-covered :global(.space-only-window) { visibility: hidden; }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { getContext, onMount, tick } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { securityStatusReason, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
@@ -13,6 +13,9 @@
   import { linkFollowerOf } from "./linkFollowers.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  const showDetails = getContext<((flow: AppFlow, title: string, markup: string, closeLabel: string, shift: boolean) => void) | undefined>(
+    "openSecurityStatusDetails",
+  );
   const words = $derived(store.words);
   const names = $derived(store.names);
   const reasonPath = "UI/Generic/FormatStandingTransactions/";
@@ -93,7 +96,11 @@
     return () => { active = false; menu.close(); };
   });
 
-  async function open(row: SecurityStatusTransaction) {
+  async function open(row: SecurityStatusTransaction, shift = false) {
+    if (showDetails) {
+      showDetails(flow, word(detailLabel, "Transaction Details"), body(row), word(closeLabel, "Close"), shift);
+      return;
+    }
     selected = row;
     await tick();
     if (modal && !modal.open) modal.showModal();
@@ -136,7 +143,7 @@
     const bounds = (anchor ?? target).getBoundingClientRect();
     const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
     menu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom,
-      [{ label: word(detailsLabel, "Details"), run: () => void open(row) }], anchor);
+      [{ label: word(detailsLabel, "Details"), run: click => void open(row, click?.shiftKey) }], anchor);
   }
 
   function clipboardText() {
@@ -185,7 +192,7 @@
       <tbody>
         {#each ordered as row}
           <tr data-security-event={row.eventTypeID} class:selected={selectedRows.has(row)} title={`${row.newValue.toFixed(4)}\n${subject(row)}`}
-            onclick={event => selectRow(event, row)} ondblclick={() => void open(row)} oncontextmenu={event => contextDetails(event, row)}>
+            onclick={event => selectRow(event, row)} ondblclick={event => void open(row, event.shiftKey)} oncontextmenu={event => contextDetails(event, row)}>
             <td>{date(row)}</td>
             <td class="number">{change(row)}</td>
             <td class="number">{row.newValue.toFixed(2)}</td>
@@ -193,7 +200,7 @@
               onclick={event => {
                 if (event.detail !== 0) return;
                 event.stopPropagation();
-                void open(row);
+                void open(row, event.shiftKey);
               }}>{subject(row)}</button></td>
           </tr>
         {/each}
