@@ -30265,27 +30265,51 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       pirates.length
         ? bridgeAsk("insurgencySolarsystem", "GetAllVisibleCampaigns", []).then(insurgencyCampaigns).catch(() => null) : null,
     ]);
-    const closest = new Map<number, { stationID: number; jumps: number; fob: WalletLpStoreLocation["fob"] }>();
-    function consider(issuer: number | null, stationID: number, stationSystem: number, fob: WalletLpStoreLocation["fob"] = null) {
+    type Store = Pick<WalletLpStoreLocation, "fob"> & { stationID: number };
+    const byIssuer = new Map<number, Map<number, Store[]>>();
+    function addStore(issuer: number | null, stationID: number, stationSystem: number, fob: Store["fob"] = null) {
       if (issuer === null || !wanted.has(issuer) || RESOURCE_WAR_LP_ISSUERS.has(issuer)) return;
-      const jumps = stationID === docked ? -1 : stationSystem === systemID ? 0 : distances.get(stationSystem) ?? Infinity;
-      if (jumps <= (closest.get(issuer)?.jumps ?? Infinity)) {
-        closest.set(issuer, { stationID, jumps, fob });
+      let systems = byIssuer.get(issuer);
+      if (!systems) {
+        systems = new Map();
+        byIssuer.set(issuer, systems);
       }
+      const stores = systems.get(stationSystem) ?? [];
+      stores.push({ stationID, fob });
+      systems.set(stationSystem, stores);
     }
     for (const [station, [stationSystem, owner]] of Object.entries(places.stations)) {
-      consider(owner, Number(station), stationSystem);
+      addStore(owner, Number(station), stationSystem);
     }
     // The Fulcrum also hosts the Malakim Zealots and Commando Guri stores (loyaltypoints.lpUtil).
     const fulcrum = places.stations["60015187"];
-    if (fulcrum) for (const { issuerID } of pirates) consider(issuerID, 60015187, fulcrum[0]);
+    if (fulcrum) for (const { issuerID } of pirates) addStore(issuerID, 60015187, fulcrum[0]);
     for (const pirate of pirates) {
       const campaign = campaigns?.find(row => row.factionID === pirate.factionID && row.fobStructureID !== null &&
         row.fobSystemID !== null && row.fsmState !== null && ACTIVE_LP_FOB_STATES.has(row.fsmState));
       if (campaign?.fobStructureID != null && campaign.fobSystemID !== null) {
-        consider(pirate.issuerID, campaign.fobStructureID, campaign.fobSystemID, {
+        addStore(pirate.issuerID, campaign.fobStructureID, campaign.fobSystemID, {
           typeID: pirate.typeID, systemID: campaign.fobSystemID,
         });
+      }
+    }
+    const closest = new Map<number, Store>();
+    for (const [issuer, systems] of byIssuer) {
+      let minimum = Infinity;
+      // GetNearestDockableWithLPStoreForCorp groups stations by system, then uses
+      // <= in the native dictionary's iteration order.
+      for (const stationSystem of intDictOrder([...systems.keys()])) {
+        const stores = systems.get(stationSystem)!;
+        const current = stores.find(store => store.stationID === docked);
+        if (current) {
+          closest.set(issuer, current);
+          break;
+        }
+        const jumps = stationSystem === systemID ? 0 : distances.get(stationSystem) ?? Infinity;
+        if (jumps <= minimum) {
+          closest.set(issuer, stores[stores.length - 1]!);
+          minimum = jumps;
+        }
       }
     }
     return new Map(issuers.map(issuer => [issuer, {
