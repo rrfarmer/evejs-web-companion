@@ -54,6 +54,8 @@
   async function travel(): Promise<void> {
     const job = owned, command = action;
     if (busy || command === null || !job) return;
+    const started = expedition;
+    const isCurrent = () => session.flow.expeditionTransmission.get() === started;
     busy = true;
     error = null;
     try {
@@ -64,11 +66,12 @@
       if (command === "warp") await session.flow.warpToExpedition(job.instanceID, job.solarSystemID);
       else {
         if (command === "broadcast" && !await session.flow.broadcastExpeditionDestination(job.solarSystemID)) return;
+        if (!isCurrent()) return;
         session.flow.setDestination(job.solarSystemID);
       }
-      session.flow.closeExpeditionTransmission();
+      if (isCurrent()) session.flow.closeExpeditionTransmission();
     } catch (cause) {
-      error = panelErrorWords(cause);
+      if (isCurrent()) error = panelErrorWords(cause);
     } finally {
       busy = false;
     }

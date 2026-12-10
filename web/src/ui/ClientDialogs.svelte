@@ -1134,7 +1134,9 @@
     <ObservatoryConversation {session} conversation={$observatoryConversation} />
   {/key}
 {:else if $expeditionTransmission && inFront}
-  {#key $expeditionTransmission.kind === "escalation" ? $expeditionTransmission.instanceID : $expeditionTransmission}
+  {#key $expeditionTransmission.kind === "escalation"
+    ? `${$expeditionTransmission.instanceID}:${$expeditionTransmission.dungeonID}:${$expeditionTransmission.solarSystemID}`
+    : $expeditionTransmission}
     <ExpeditionTransmission {session} expedition={$expeditionTransmission} />
   {/key}
 {/if}
