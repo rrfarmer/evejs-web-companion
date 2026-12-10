@@ -968,7 +968,7 @@
       for (const slot of ["bottomouter", "feet"] as const) {
         if (occludes.has(slot)) continue;
         const url = extra?.[slot] ?? (slot === "bottomouter" && !occludes.has("bottommiddle") ? extra?.bottommiddle : undefined);
-        if (!url && slot === "bottomouter" && outer.bareLegs) continue;
+        if (!url && (slot === "feet" || outer.bareLegs)) continue;
         if (!url) throw new Error("This outfit requires additional apparel layers");
         const layer = await manifest(url);
         if (slot === "bottomouter") legwear = layer;
@@ -1042,6 +1042,7 @@
         ...bareUpperBody,
         ...(!occludes.has("hands") && !occludes.has("hand") ? [`/client-assets/portrait-outfit/${gender}/hands.glb`] : []),
         ...(!legwear && !occludes.has("bottomouter") && outer.bareLegs ? [outer.bareLegs] : []),
+        ...(!footwear && !occludes.has("feet") ? [`/client-assets/portrait-outfit/${gender}/feet.glb`] : []),
       ];
       const bareUpperCutout = bareUpperBody.length && outer.bodyCutout
         ? await loadCroppedTexture(outer.bodyCutout, maps, () => retired) : undefined;
