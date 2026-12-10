@@ -72,7 +72,27 @@ export function buildShipEmblemLicenses(sdeDir) {
     .map(row => [row.shipTypeID, row.cosmeticType, row.slotGroup * 64 + row.cosmeticType - 1, row.shipCosmeticLicenseTypeID]);
 }
 
-export function buildFirstPartySkinLicenseTypes(sdeDir) {
+/** fsdlite.Cache.index_get reads the matching rows in index insertion order. */
+export async function loadSkinMarketIndex(clientDir, resources) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const read = (resource, prefix) => {
+    const entry = resources.entry(resource);
+    if (!entry) return new Map();
+    const database = new DatabaseSync(path.join(clientDir, "ResFiles", ...entry.blob.split("/")), { readOnly: true });
+    try {
+      const rows = database.prepare("SELECT key, value FROM indexes WHERE key GLOB ? ORDER BY rowid").all(prefix + ".*");
+      return new Map(rows.map(({ key, value }, index) => [key + ":" + value, index]));
+    } finally {
+      database.close();
+    }
+  };
+  return {
+    skins: read("res:/staticdata/skins.static", "skinMaterialID"),
+    licenses: read("res:/staticdata/skinlicenses.static", "skinID"),
+  };
+}
+
+export function buildFirstPartySkinLicenseTypes(sdeDir, marketIndex) {
   const skins = new Map(readRows(clientTable(sdeDir, ["skins.jsonl"], true)).map(skin => [skin.skinID ?? skin._key, skin]));
   const materials = new Map(readRows(clientTable(sdeDir, ["skinmaterials.jsonl", "skinMaterials.jsonl"], true))
     .map(row => [row.skinMaterialID ?? row._key, row]));
@@ -80,9 +100,13 @@ export function buildFirstPartySkinLicenseTypes(sdeDir) {
     const skin = skins.get(license.skinID);
     const material = skin && materials.get(skin.skinMaterialID);
     if (!material || skin.isStructureSkin === true) return [];
-    return [{ typeID: license.licenseTypeID ?? license._key, days: license.duration, singleUse: license.isSingleUse === true,
+    const typeID = license.licenseTypeID ?? license._key;
+    const skinOrder = marketIndex?.skins.get(`skinMaterialID.${skin.skinMaterialID}:${license.skinID}`);
+    const licenseOrder = marketIndex?.licenses.get(`skinID.${license.skinID}:${typeID}`);
+    return [{ typeID, days: license.duration, singleUse: license.isSingleUse === true,
       nameID: material.displayNameID, hulls: skin.types ?? [], materialSetID: material.materialSetID ?? null,
-      skinID: license.skinID, materialID: skin.skinMaterialID, visible: skin.visibleTranquility === true }];
+      skinID: license.skinID, materialID: skin.skinMaterialID, visible: skin.visibleTranquility === true,
+      marketOrder: skinOrder === undefined || licenseOrder === undefined ? null : [skinOrder, licenseOrder] }];
   });
 }
 

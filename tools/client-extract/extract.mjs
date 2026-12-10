@@ -51,7 +51,7 @@ import { meshArrays, meshSkinArrays } from "./lib/mesh.mjs";
 import { writeGlb, readGlbDocument, glbBuildOf, GLB_BUILD } from "./lib/glb.mjs";
 import { buildTypeGraphics, buildSystemScenes, buildTypeNames, findSystemCelestials, buildGfxTurrets, indexedHullGeometry, CELESTIAL_BUILD } from "./lib/typeGraphics.mjs";
 import { readFsdStatic } from "./lib/fsdStatic.mjs";
-import { buildFirstPartySkins, buildFirstPartySkinLicenseTypes, buildGraphicSofDefaults, buildShipEmblemLicenses, loadGraphicMaterialSets, graphicsFile, mapSdeDir, solarSystemContentFile } from "./lib/assetSde.mjs";
+import { buildFirstPartySkins, buildFirstPartySkinLicenseTypes, buildGraphicSofDefaults, buildShipEmblemLicenses, loadGraphicMaterialSets, loadSkinMarketIndex, graphicsFile, mapSdeDir, solarSystemContentFile } from "./lib/assetSde.mjs";
 import { SOF_BUILD, GRAPHIC_SOF_DEFAULTS, sofVariant, loadSof, buildHull, allMaterials, shipBannerLayout } from "./lib/sof.mjs";
 import { hangarLayout } from "./lib/hangarLayout.mjs";
 import { readCelestial } from "./lib/celestial.mjs";
@@ -1924,7 +1924,7 @@ async function main() {
     const file = path.join(outRoot, "firstPartySkins",
       args.firstPartySkins === "licenses" ? "licenses.json" : `${args.firstPartySkins}.v2.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const rows = args.firstPartySkins === "licenses" ? buildFirstPartySkinLicenseTypes(sde) :
+    const rows = args.firstPartySkins === "licenses" ? buildFirstPartySkinLicenseTypes(sde, await loadSkinMarketIndex(client, rf)) :
       buildFirstPartySkins(sde, args.firstPartySkins === "all" ? null : args.firstPartySkins);
     writeExtracted(file, JSON.stringify(rows));
     console.log(`First-party SKINs for ${args.firstPartySkins}: ${rows.length}`);

@@ -36,6 +36,7 @@ interface SkinLicenseType {
   readonly skinID?: number;
   readonly materialID?: number;
   readonly visible?: boolean;
+  readonly marketOrder?: readonly [number, number] | null;
 }
 
 export const SKIN_MATERIAL_TYPE_ID = 34870;
@@ -53,20 +54,25 @@ export function loadSkinLicenseTypes(): Promise<ReadonlyMap<number, SkinLicenseT
   });
 }
 
-/** Shipskins.GetLicensesForTypeWithMaterial reads visible skins, then each skin's licenses in FSD key order. */
-export function marketLicensesForMaterial(
+/** Shipskins.GetLicensesForTypeWithMaterial reads visible skins, then each skin's licenses in cache index order. */
+export function licensesByHullForMaterial(
   catalog: ReadonlyMap<number, SkinLicenseType>, materialID: number,
-): ReadonlyMap<number, number> {
+): ReadonlyMap<number, readonly number[]> {
   const licenses = [...catalog.values()].filter(row => row.skinID !== undefined &&
     row.visible && row.materialID === materialID);
-  licenses.sort((a, b) => (a.skinID ?? 0) - (b.skinID ?? 0) || a.typeID - b.typeID);
-  const firstByHull = new Map<number, number>();
+  licenses.sort((a, b) => {
+    if (a.marketOrder && b.marketOrder) return a.marketOrder[0] - b.marketOrder[0] || a.marketOrder[1] - b.marketOrder[1];
+    return Number(!!b.marketOrder) - Number(!!a.marketOrder) || (a.skinID ?? 0) - (b.skinID ?? 0) || a.typeID - b.typeID;
+  });
+  const byHull = new Map<number, number[]>();
   for (const license of licenses) {
     for (const hull of license.hulls) {
-      if (!firstByHull.has(hull)) firstByHull.set(hull, license.typeID);
+      const ids = byHull.get(hull);
+      if (ids) ids.push(license.typeID);
+      else byHull.set(hull, [license.typeID]);
     }
   }
-  return firstByHull;
+  return byHull;
 }
 
 let collection: Promise<readonly CharacterSkin[]> | undefined;

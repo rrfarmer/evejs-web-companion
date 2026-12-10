@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { askContractItems } from "./contractCopy.ts";
   import Calculator from "./Calculator.svelte";
   import PointerWindow from "./PointerWindow.svelte";
@@ -179,7 +180,7 @@
     paragonHubRequest?: { shipTypeID?: number } | null;
     onParagonHubRequestTaken?: () => void;
     inventoryVaultRequested?: boolean;
-    storeCategoryRequest?: { tag: "gametime" | "plex" } | { typeID: number } | null;
+    storeCategoryRequest?: NewEdenStoreRequest | null;
     onShowOmegaOffers?: () => void;
     onShowMultipleTraining?: () => void;
     onShowStoreProduct?: (typeID: number) => void;

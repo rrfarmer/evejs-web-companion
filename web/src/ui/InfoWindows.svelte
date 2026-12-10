@@ -98,7 +98,7 @@
     <div use:reconstructed>{#if w.contentConstructed}<ErrorBoundary name={infoWindowLabel(w, $names.resolved)}>
       {#if w.entry.subject.kind === "medal"}<MedalInfo store={session.store} flow={session.flow} subject={w.entry.subject} reads={w.reads} />
       {:else if w.entry.subject.kind === "type" && w.entry.subject.typeID === SKIN_MATERIAL_TYPE_ID && w.entry.subject.itemID !== undefined}
-        <InfoSkinMaterial store={session.store} flow={session.flow} materialID={w.entry.subject.itemID} />
+        <InfoSkinMaterial store={session.store} flow={session.flow} materialID={w.entry.subject.itemID} openStore={host?.openStoreForTypes} />
       {:else if w.entry.identity.content === "ship" && w.entry.identity.typeID !== null}
         {@const expanded = w.w >= 640 && !host?.mobile}
         <ShipInfoContent store={session.store} flow={session.flow} subject={w.subject} typeID={w.entry.identity.typeID} {expanded} height={w.h - 46} requirementsRequest={w.requirementsRequest} skinsRequest={w.skinsRequest}

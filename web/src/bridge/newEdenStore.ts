@@ -2,6 +2,8 @@ import { isListValue, readDictEntry, unwrapReal, type JsonValue } from "./wire.t
 import { plainText } from "./clientWords.ts";
 
 export const IN_GAME_STORE_ID = 4;
+export type NewEdenStoreRequest = { readonly tag: "gametime" | "plex" } |
+  { readonly typeID: number } | { readonly typeIDs: readonly number[] };
 
 export function storeEntries(value: unknown): readonly JsonValue[] {
   return isListValue(value) ? value.items : [];

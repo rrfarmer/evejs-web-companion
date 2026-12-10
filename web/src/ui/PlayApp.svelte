@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { BROADCAST_ICONS, BROADCAST_NAME_LABELS, FleetBroadcastStates } from "../bridge/fleetBroadcasts.ts";
   import { GROUPABLE_GROUP_IDS } from "../bridge/fitModule.ts";
   /** fleetSvc's broadcast state, fed from the history the store keeps (one per session). */
@@ -2119,6 +2120,7 @@
     saveWindowPlace: (id, rect) => keepPlace({ id, ...rect }),
     toggleShipSkinr: () => toggleAppWindow("shipSkinr"),
     openParagonHub,
+    openStoreForTypes,
   };
   let paragonHubRequest = $state.raw<{ shipTypeID?: number } | null>(null);
   function openParagonHub(shipTypeID?: number) {
@@ -3944,7 +3946,13 @@
   function toggleBountyOffice() {
     bountyOffice = bountyOffice ? null : { target: null };
   }
-  let storeCategoryRequest = $state.raw<{ tag: "gametime" | "plex" } | { typeID: number } | null>(null);
+  let storeCategoryRequest = $state.raw<NewEdenStoreRequest | null>(null);
+  function openStoreForTypes(typeIDs: readonly number[]) {
+    if (!typeIDs.length) return;
+    const wasOpen = wins.some(win => win.id === "newEdenStore" && !win.minimized);
+    open("newEdenStore");
+    if (!wasOpen) storeCategoryRequest = { typeIDs };
+  }
   function showOmegaOffers() {
     open("newEdenStore");
     storeCategoryRequest = { tag: "gametime" };

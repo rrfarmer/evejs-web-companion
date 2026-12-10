@@ -23,4 +23,5 @@ export interface InfoWindowHost {
   saveWindowPlace?(id: string, rect: WindowRect): void;
   toggleShipSkinr?(): void;
   openParagonHub?(shipTypeID: number): void;
+  openStoreForTypes?(typeIDs: readonly number[]): void;
 }

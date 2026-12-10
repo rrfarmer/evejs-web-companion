@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { firstPartySkinName, loadFirstPartySkinCatalog, loadSkinLicenseTypes, marketLicensesForMaterial, SKIN_MATERIAL_TYPE_ID, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import { firstPartySkinName, licensesByHullForMaterial, loadFirstPartySkinCatalog, loadSkinLicenseTypes, SKIN_MATERIAL_TYPE_ID, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import DefaultSkinButton from "./DefaultSkinButton.svelte";
@@ -91,7 +91,7 @@
         null,
         { path: marketLabel, label: word(marketLabel, "View Market Details"), run: () => {
           void loadSkinLicenseTypes().then(licenses => {
-            const license = marketLicensesForMaterial(licenses, materialID).get(hullID);
+            const license = licensesByHullForMaterial(licenses, materialID).get(hullID)?.[0];
             if (license !== undefined) showMarketDetails(license);
           }).catch(() => {});
         } },

@@ -3,16 +3,15 @@
   import { bridgeAsk } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
-  import { decodeStoreOffers, IN_GAME_STORE_ID, storeEntries, storeEntryID, storeFieldText } from "../bridge/newEdenStore.ts";
+  import { decodeStoreOffers, IN_GAME_STORE_ID, storeEntries, storeEntryID, storeFieldText, type NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { isListValue, readDictEntry } from "../bridge/wire.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { readPlexVaultBalance } from "../bridge/plexVault.ts";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
 
-  type StoreRequest = { tag: "gametime" | "plex" } | { typeID: number };
   let { store, flow, categoryRequest = null, openParagonHub, onBuyPlex }: { store: ClientStore; flow: AppFlow;
-    categoryRequest?: StoreRequest | null; openParagonHub?: () => void; onBuyPlex?: () => void } = $props();
+    categoryRequest?: NewEdenStoreRequest | null; openParagonHub?: () => void; onBuyPlex?: () => void } = $props();
   const words = $derived(store.words);
   const station = $derived(store.station);
   const ribbon = "UI/VirtualGoodsStore/SKINR/Ribbon";
@@ -25,14 +24,15 @@
   let error = $state("");
   let appliedRequest: typeof categoryRequest = null;
   let categoryUnavailable = $state(false);
-  let selectedProduct = $state<number | null>(null);
+  let productFilter = $state.raw<readonly number[]>([]);
+  const selectedProduct = $derived(productFilter.length === 1 ? productFilter[0] : null);
   const offers = $derived(catalogue?.offers.filter(offer => (selectedCategory === null || offer.categories.includes(selectedCategory)) &&
-    (selectedProduct === null || offer.productTypes.includes(selectedProduct))) ?? []);
+    (!productFilter.length || offer.productTypes.some(typeID => productFilter.includes(typeID)))) ?? []);
   const selected = $derived(catalogue?.categories.find(row => row.id === selectedCategory));
   const parent = $derived(catalogue?.categories.find(row => row.id === selected?.parentID));
   const isSkinCategory = (category: Category | undefined) => category?.id === shipSkinsRoot || category?.tags.includes("skins");
   const showSkinrBanner = $derived(!!openParagonHub && !!$station.online?.characterID && !!catalogue &&
-    (isSkinCategory(selected) || isSkinCategory(parent) || (selectedCategory === null && selectedProduct === null && !categoryUnavailable)));
+    (isSkinCategory(selected) || isSkinCategory(parent) || (selectedCategory === null && !productFilter.length && !categoryUnavailable)));
   $effect(() => { if (openParagonHub) flow.requestWords([ribbon, description]); });
 
   $effect(() => {
@@ -42,8 +42,14 @@
     const tag = requested && "tag" in requested ? requested.tag : null;
     const category = tag ? catalogue.categories.find(row => row.tags.includes(tag)) : null;
     selectedCategory = category?.id ?? null;
-    selectedProduct = requested && "typeID" in requested ? requested.typeID : null;
+    productFilter = requested && "typeIDs" in requested ? requested.typeIDs : requested && "typeID" in requested ? [requested.typeID] : [];
     categoryUnavailable = !!tag && !category;
+    // LoadTypeIdPage opens details directly only when a SKIN search returns one offer.
+    if (requested && "typeIDs" in requested) {
+      const matches = catalogue.offers.filter(offer => offer.productTypes.some(typeID => requested.typeIDs.includes(typeID)));
+      if (matches.length === 1) openOffer(matches[0]!);
+      else { opened = null; gift = null; }
+    }
   });
 
   async function load() {
@@ -194,17 +200,17 @@
   }
 </script>
 
-<div class="new-eden-store" data-store-product={selectedProduct}>
+<div class="new-eden-store" data-store-product={selectedProduct} data-store-products={productFilter.join(",")}>
   <div class="store-controls">
     {#if catalogue?.categories.length}
-      <label>Category <select bind:value={selectedCategory} onchange={() => { categoryUnavailable = false; selectedProduct = null; }}>
+      <label>Category <select bind:value={selectedCategory} onchange={() => { categoryUnavailable = false; productFilter = []; }}>
         <option value={null}>All offers</option>
         {#each catalogue.categories as category (category.id)}
           <option value={category.id}>{category.name}</option>
         {/each}
       </select></label>
     {/if}
-    {#if selectedProduct !== null}<button type="button" onclick={() => (selectedProduct = null)}>Show all offers</button>{/if}
+    {#if productFilter.length}<button type="button" onclick={() => (productFilter = [])}>Show all offers</button>{/if}
     <button type="button" disabled={loading} onclick={() => void load()}>Refresh catalogue</button>
   </div>
   {#if showSkinrBanner}
@@ -220,7 +226,7 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if catalogue !== null && offers.length === 0}
     <p role="status">{selectedProduct === 63188 ? "No Multiple Character Training offers are available." :
-      selectedProduct !== null ? "No offers for this item are available." :
+      productFilter.length ? "No offers for this item are available." :
         selectedCategory === null ? "No offers are available from this server." : "No offers in this category."}</p>
   {/if}
   {#if opened}
