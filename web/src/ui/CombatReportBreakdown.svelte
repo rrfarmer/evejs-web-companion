@@ -15,6 +15,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   import CorpLogo from "./CorpLogo.svelte";
+  import NoAllianceLogo from "./NoAllianceLogo.svelte";
   import OwnerPicture from "./OwnerPicture.svelte";
   import TypeIcon from "./TypeIcon.svelte";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
@@ -32,12 +33,14 @@
   } = $props();
   const names = $derived(store.names), words = $derived(store.words);
   const imageServer = $derived(flow.imageServer), logos = $derived(flow.corpLogos), logoLibrary = $derived(flow.corpLogoLibrary);
+  const ownerLogos = $derived(flow.ownerLogos);
   const breakdown = $derived(combatReportBreakdown(report));
   const saveWord = $derived(word("SaveFitting", "Save Fitting"));
   const simulateWord = $derived(say("UI/Fitting/FittingWindow/SimulateShipFitting", "Simulate Fitting"));
   const buyWord = $derived(say("UI/Market/MarketQuote/BuyAll", "Buy All"));
   const noAllianceLabel = "UI/PeopleAndPlaces/OwnerNotInAnyAlliance";
-  const noAllianceArt = "/client-assets/shipBannerLayouts/defaultalliance.dds";
+  const fittingDragLabel = "UI/Fitting/FittingWindow/FittingManagement/FittingIconHint";
+  const fittingDragHint = $derived(say(fittingDragLabel, "Click to preview / Drag to share"));
   let hull = $state<"ship" | "capsule" | null>(null);
   let canPreviewSpaceType = $state(false);
   let victimBadge = $state<ReturnType<typeof techLevelIcon>>(null);
@@ -82,35 +85,11 @@
   let supplierAffiliation = $state.raw<{ supplier: number; corporationID: number | null; allianceID: number | null } | null>(null);
   const supplierCorp = $derived(supplierAffiliation?.supplier === report.killRightSupplied ? supplierAffiliation?.corporationID ?? null : null);
   const supplierAlliance = $derived(supplierAffiliation?.supplier === report.killRightSupplied ? supplierAffiliation?.allianceID ?? null : null);
-  let noAllianceImage = $state<HTMLCanvasElement>();
-  $effect(() => {
-    const canvas = noAllianceImage;
-    if (!canvas) return;
-    let active = true;
-    void import("../three/ddsTexture.ts").then(async ({ loadDds, decodeBcVolume }) => {
-      const texture = await loadDds(noAllianceArt);
-      try {
-        const level = texture.mipmaps[0];
-        const context = active ? canvas.getContext("2d") : null;
-        if (!level || !context || !(level.data instanceof Uint8Array)) return;
-        const { width, height } = level;
-        canvas.width = width;
-        canvas.height = height;
-        const image = context.createImageData(width, height);
-        image.data.set(decodeBcVolume(level.data, width, height, 1, true));
-        context.putImageData(image, 0, 0);
-      } finally {
-        texture.dispose();
-      }
-    }).catch(() => {});
-    return () => { active = false; };
-  });
   $effect(() => {
     const supplier = report.killRightSupplied;
     supplierAffiliation = null;
     if (!supplier) return;
     let active = true;
-    flow.requestWords([noAllianceLabel]);
     flow.requestNames([{ kind: "owner", id: supplier }]);
     void bridgeAsk(flow.requestOptions())("corpRegistry", "GetInfoWindowDataForChar", [supplier]).then(result => {
       if (!active) return;
@@ -124,6 +103,7 @@
 
   let location = $state.raw<MapLocationInfo | null>(null);
   $effect(() => {
+    flow.requestWords([noAllianceLabel, fittingDragLabel]);
     flow.loadImageServer();
     flow.loadOwnerLogos();
     if (report.victimCorporationID) flow.requestCorpLogos([report.victimCorporationID]);
@@ -289,8 +269,11 @@
 {/snippet}
 
 {#snippet corpPicture(id: number | null, size: number)}
+  {@const authored = id ? $ownerLogos?.corporations[id] : null}
   <div class="corporation-picture" style:width="{size}px" style:height="{size}px">
-    {#if id && $logos[id] && $logoLibrary}
+    {#if authored}
+      <OwnerPicture name={owner(id)} urls={[clientTexture(authored)]} {size} />
+    {:else if id && $logos[id] && $logoLibrary}
       <CorpLogo library={$logoLibrary} logo={$logos[id]!} name={owner(id)} />
     {:else}
       <OwnerPicture name={owner(id)} urls={[]} {size} />
@@ -354,12 +337,12 @@
       {#if report.victimCharacterID}
         {@const characterID = report.victimCharacterID}
         <button type="button" class="report-image-link victim-picture" aria-label={victimName}
-          draggable={canShare} ondragstart={onShare} onclick={() => onPortrait(characterID)} title={victimName + " · " + shareHint}>
+          draggable={canShare} ondragstart={onShare} onclick={() => onPortrait(characterID)} title={victimName + "\n" + fittingDragHint}>
           <OwnerPicture name={victimName} urls={portrait(report.victimCharacterID, 128)} size={128} />
         </button>
       {:else if report.victimCorporationID}
         {@const id = report.victimCorporationID}
-        <button type="button" class="report-image-link victim-picture" aria-label={owner(id)} title={shareHint}
+        <button type="button" class="report-image-link victim-picture" aria-label={owner(id)} title={owner(id) + "\n" + shareHint}
           draggable={canShare} ondragstart={onShare} onclick={event => showInfo(corporation(id), { shift: event.shiftKey })}>
           {@render corpPicture(id, 128)}
         </button>
@@ -369,7 +352,7 @@
       {#if (hull || canPreviewSpaceType) && report.victimShipTypeID}
         {@const typeID = report.victimShipTypeID}
         <button type="button" class="report-image-link ship-image" aria-label={shipName}
-          draggable={canShare} ondragstart={onShare} title={shipName + " · " + shareHint}
+          draggable={canShare} ondragstart={onShare} title={shipName + "\n" + fittingDragHint}
           onclick={event => {
             if (hull) showInfo({ kind: "type", typeID }, { shift: event.shiftKey, selectSkins: true });
             else onTypePreview(typeID);
@@ -377,7 +360,7 @@
           {@render victimShipPicture()}
         </button>
       {:else}
-        <div class="ship-image" role="presentation" draggable={canShare} ondragstart={onShare} title={shareHint}>
+        <div class="ship-image" role="presentation" draggable={canShare} ondragstart={onShare} title={shipName + "\n" + fittingDragHint}>
           {@render victimShipPicture()}
         </div>
       {/if}
@@ -387,7 +370,7 @@
         {#if report.victimCharacterID}
           {@render reportLink({ kind: "character", characterID: report.victimCharacterID }, victimName)}
         {:else if report.victimShipTypeID}
-          {@render reportLink({ kind: "type", typeID: report.victimShipTypeID }, shipName)}
+          {@render reportLink({ kind: "type", typeID: report.victimShipTypeID }, shipName)}{group ? " (" + group + ")" : ""}
         {:else}{shipName}{/if}
       </h2>
       {#if report.victimCorporationID}
@@ -400,11 +383,15 @@
           {#if alliance || faction}
             {@const affiliation = alliance ?? faction!}
             {@const target: InfoSubject = alliance ? { kind: "alliance", allianceID: affiliation } : { kind: "faction", factionID: affiliation }}
-            {@const logo = alliance ? allianceLogoUrl($imageServer, alliance) : null}
+            {@const factionArt = $ownerLogos?.factions[affiliation]}
+            {@const logo = alliance ? allianceLogoUrl($imageServer, alliance) : factionArt ? clientTexture(factionArt) : null}
             <button type="button" class="report-image-link" aria-label={owner(affiliation)} title={owner(affiliation)}
               onclick={event => showInfo(target, { shift: event.shiftKey })}>
               <OwnerPicture name={owner(affiliation)} urls={logo ? [logo] : []} size={32} />
             </button>
+          {:else}
+            <NoAllianceLogo class="victim-no-alliance" opacity={.2}
+              title={say(noAllianceLabel, "{corpName} is not in any alliance.", { corpName: owner(id) })} />
           {/if}
           <div>
             {@render reportLink(corporation(id), owner(id))}
@@ -450,8 +437,8 @@
                     <OwnerPicture name={owner(supplierAlliance)} urls={logo ? [logo] : []} size={32} />
                   </button>
                 {:else}
-                  <canvas class="supplier-no-alliance" bind:this={noAllianceImage} data-texture={noAllianceArt}
-                    title={say(noAllianceLabel, "{corpName} is not in any alliance.", { corpName: owner(supplierCorp) })}></canvas>
+                  <NoAllianceLogo class="supplier-no-alliance" opacity={.3}
+                    title={say(noAllianceLabel, "{corpName} is not in any alliance.", { corpName: owner(supplierCorp) })} />
                 {/if}
               </div>
             {/if}
@@ -570,7 +557,6 @@
   .final-blow, .top-damage, .killed-on-behalf { margin: 10px 0; }
   .supplier-card { display: flex; align-items: center; min-height: 64px; background: #bc343420; }
   .supplier-logos { display: grid; flex: none; width: 32px; }
-  .supplier-no-alliance { width: 32px; height: 32px; opacity: .3; }
   .supplier-names { display: grid; justify-items: start; gap: 2px; padding-inline: 6px; min-width: 0; }
   .attacker { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
   .attacker-equipment { display: flex; flex-direction: column; width: 32px; flex: none; }
