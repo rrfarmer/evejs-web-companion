@@ -18,7 +18,7 @@ const { createServerSiteNames } = require("./serverSiteNames");
 const { createClientWords } = require("./clientData/clientWords");
 const { readAchievementDefinitions, readCharacterTitleDefinitions, readPhasedFieldSystems, readSystemDesignations } = require("./clientData/achievementDefinitions");
 const { createClientTextures } = require("./clientData/clientTextures");
-const { appearanceWithSkinTone, skinToneCatalog, complexionCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
+const { appearanceWithSkinTone, skinToneCatalog, skinToneLocations, complexionCatalog, skinToneID, appearanceWithColorSelection, portraitColorID } = require("./clientData/portraitSkinTones");
 const { portraitEyeCatalog } = require("./clientData/portraitEyes");
 const { portraitAugmentationCategories, portraitAugmentationChoices } = require("./clientData/portraitAugmentations");
 const { portraitSleeveSlots, portraitSleeveChoices, portraitSleeveAsset } = require("./clientData/portraitSleeveTattoos");
@@ -18816,8 +18816,7 @@ async function dockedSkinTones(call, characterID, gender) {
   const bloodline = readMailKeyVal(publicInfo, "bloodlineID");
   const pilotGender = readMailKeyVal(publicInfo, "gender");
   const pilotModel = pilotGender === 0 || pilotGender === false ? "female" : pilotGender === 1 || pilotGender === true ? "male" : null;
-  const skinLocations = Object.entries(locations ?? {}).filter(([, row]) =>
-    row.colorKey === "skintone" || row.colorKey === "paperdoll/skintone").map(([id]) => Number(id));
+  const skinLocations = skinToneLocations(locations);
   const complexion = complexionCatalog(bloodline, pilotModel === gender ? gender : null,
     readMailKeyVal(publicInfo, "raceID"), resources, modifierLocations, clientTextures.fileFor);
   return { skinLocations, choices: skinToneCatalog(bloodline, gender, colorNames, clientTextures.fileFor), complexion };
@@ -18994,13 +18993,17 @@ app.get("/api/bridge/character/:characterID/preview-appearance", requireAuth, as
     const model = gender === false || gender === 0 ? "female" : gender === true || gender === 1 ? "male" : null;
     const { faceStyles, ...modifiers } = model ? portraitPreviewModifiers(appearance, model, locations, resources)
       : { outfit: null, apparel: {}, hairstyle: null, piercings: [], faceStyles: {} };
-    const [colorLocations, colorNames] = Object.keys(faceStyles).length ? await Promise.all([
+    const [colorLocations, colorNames] = model ? await Promise.all([
       clientBuiltData.table("paperDollColorLocations"), clientBuiltData.table("paperDollColorNames"),
     ]) : [];
     const skin = complexionCatalog(bloodlineID, model, readMailKeyVal(publicInfo, "raceID"), resources, locations, clientTextures.fileFor);
     const complexion = skin.styles.find(style => style.id === portraitModifierID(appearance, skin.location)) ?? null;
+    const toneID = skinToneID(appearance, skinToneLocations(colorLocations));
+    const skinTone = model && toneID
+      ? skinToneCatalog(bloodlineID, model, colorNames, clientTextures.fileFor).find(tone => tone.id === toneID) ?? null
+      : null;
     return res.json({ ok: true, appearance: {
-      model, bloodlineID: strictPositiveID(bloodlineID), complexion,
+      model, bloodlineID: strictPositiveID(bloodlineID), complexion, skinTone,
       morphs: portraitPreviewMorphs(sculpts, sculptLocations),
       hairTints: modifiers.hairstyle ? portraitHairTints(appearance, model, colorLocations, colorNames, clientTextures.fileFor) : null,
       ...modifiers, ...portraitPreviewMakeup(appearance, model, faceStyles, colorLocations, colorNames),

@@ -6058,6 +6058,7 @@ export interface CharacterPreviewAppearance {
   readonly model: PortraitHead | null;
   readonly bloodlineID: number | null;
   readonly complexion: PortraitComplexion | null;
+  readonly skinTone: PortraitSkinTone | null;
   readonly outfit: string | null;
   readonly robeHood: number | null;
   readonly waistTuck: number;
@@ -6076,17 +6077,29 @@ function portraitRGB(value: JsonValue | undefined): RGB | undefined {
     value.every(channel => typeof channel === "number" && channel >= 0 && channel <= 1) ? value as unknown as RGB : undefined;
 }
 
+function portraitPalette(value: JsonValue | undefined): readonly [RGB, RGB, RGB] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const [a, b, c] = value.map(portraitRGB);
+  return a && b && c ? [a, b, c] : null;
+}
+
+function portraitSkinTone(value: JsonValue | undefined): PortraitSkinTone | null {
+  const row = asObject(value);
+  const id = asNumberOrNull(row?.id), name = row?.name;
+  const colors = portraitPalette(row?.colors);
+  return id !== null && Number.isSafeInteger(id) && id > 0 && typeof name === "string" && colors ? { id, name, colors } : null;
+}
+
 function portraitComplexion(value: JsonValue | undefined, model: PortraitHead | null): PortraitComplexion | null {
   const row = asObject(value);
   const id = asNumberOrNull(row?.id), name = row?.name, asset = row?.asset;
   const swatch = portraitRGB(row?.swatch);
-  const palette = row?.colors;
+  const colors = portraitPalette(row?.colors);
   if (id === null || !Number.isSafeInteger(id) || id <= 0 || typeof name !== "string" || !swatch ||
       typeof asset !== "string" || !model ||
       /^\/client-assets\/portrait-head\/(female|male)\/complexion\/(?:aa|ak|an|ca|cc|cd|gg|gi|gjm|mb|ms|mv)\.json$/.exec(asset)?.[1] !== model ||
-      !Array.isArray(palette) || palette.length !== 3) return null;
-  const a = portraitRGB(palette[0]), b = portraitRGB(palette[1]), c = portraitRGB(palette[2]);
-  return a && b && c ? { id, name, asset, swatch, colors: [a, b, c] } : null;
+      !colors) return null;
+  return { id, name, asset, swatch, colors };
 }
 
 function portraitApparel(value: JsonValue | undefined, model: PortraitHead | null): PortraitApparel {
@@ -6165,6 +6178,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
   return {
     model, bloodlineID: asNumberOrNull(appearance?.bloodlineID),
     complexion: portraitComplexion(appearance?.complexion, model),
+    skinTone: portraitSkinTone(appearance?.skinTone),
     outfit: portraitOutfit(outfit, model),
     robeHood: portraitRobeHood(appearance?.robeHood),
     waistTuck: appearance?.waistTuck === 1 ? 1 : 0,

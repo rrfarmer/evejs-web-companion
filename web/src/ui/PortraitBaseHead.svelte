@@ -53,6 +53,10 @@
   } = $props();
   const complexionAsset = $derived(complexion?.asset);
   const complexionColors = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
+  const baseBodyColors = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
+  $effect(() => {
+    if (skinColors) updateComplexionColors(baseBodyColors, skinColors);
+  });
   async function loadComplexion(asset: string, part: "head" | "body",
     texture: (url: string, color: boolean) => Promise<THREE.Texture | null>): Promise<PortraitComplexionTextures | null> {
     const response = await fetch(asset);
@@ -513,6 +517,7 @@
     const extra = apparel;
     const gender = model;
     const skinAsset = complexionAsset;
+    const useBaseBodyPalette = characterPreview && hasSkinTones;
     const bodyMorphs = morphs?.filter(morph => morph.body) ?? [];
     const frecklesSelection = freckles;
     const agingSelection = aging;
@@ -567,6 +572,7 @@
     };
     let skin: THREE.MeshStandardMaterial | undefined;
     let bodyComplexion: PortraitComplexionTextures | null = null;
+    let baseBodySkin: PortraitComplexionTextures | null = null;
     let bodyFreckles: PortraitColorLayer | null = null;
     let bodyAging: PortraitTwist | null = null;
     let plugColor: PortraitColorLayer | null = null;
@@ -599,7 +605,7 @@
     };
     const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture,
       suitNormal?: PortraitCroppedTexture) => {
-      if (!cutout && !suitNormal && !bodyComplexion && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length && !bodyTattoos) return;
+      if (!cutout && !suitNormal && !bodyComplexion && !baseBodySkin && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length && !bodyTattoos) return;
       if (cutout || suitNormal || bodyAging || plugColor || bodyAugmentations.length || bodyTattoos) {
         surface.defines = { ...surface.defines, USE_UV: "" };
       }
@@ -607,6 +613,7 @@
       surface.normalMap = suitNormal?.texture ?? plugFinish?.twist.texture ?? bodyAging?.twist.texture ?? augmentationNormalMap(bodyAugmentations);
       surface.onBeforeCompile = shader => {
         if (bodyComplexion && surface.map) bindPortraitComplexion(shader, bodyComplexion, complexionColors, "portraitBodyComplexion");
+        if (baseBodySkin && surface.map) bindPortraitComplexion(shader, baseBodySkin, baseBodyColors, "portraitBodyBaseSkin");
         if (bodyFreckles && surface.map) compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles);
         if (plugColor) compositePortraitColorLayer(shader, "portraitBodyPlug", plugColor, false, undefined, "vUv");
         if (plugFinish) bindPortraitBodyPlugFinish(shader, plugFinish, "vUv");
@@ -625,7 +632,7 @@
         }
         if (cutout) applyGarmentCutout(shader, cutout, "vUv");
       };
-      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(suitNormal)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}:${bodyTattoos?.sleeves.length ?? 0}`;
+      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(suitNormal)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(baseBodySkin)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}:${bodyTattoos?.sleeves.length ?? 0}`;
     };
     let garmentFit: readonly PortraitMorph[] = [];
     const bodyPartOcclusions = new Map<string, number>();
@@ -677,6 +684,7 @@
       const cropped = Boolean(diffuse && (skinBase || data.diffuseRect || diffuseOverlay));
       const plugs = diffuse && skinBase ? plugColor : null;
       const complexionFinish = diffuse && skinBase ? bodyComplexion : null;
+      const baseSkinFinish = diffuse && skinBase ? baseBodySkin : null;
       const plugsFinish = plugs ? plugFinish : null;
       const agingFinish = diffuse && skinBase ? bodyAging : null;
       const augments = diffuse && skinBase ? bodyAugmentations : [];
@@ -793,6 +801,7 @@
           `);
         }
         if (complexionFinish) bindPortraitComplexion(shader, complexionFinish, complexionColors, "portraitBodyComplexion", "1.0 - shirtAlpha");
+        if (baseSkinFinish) bindPortraitComplexion(shader, baseSkinFinish, baseBodyColors, "portraitBodyBaseSkin", "1.0 - shirtAlpha");
         if (bodyFreckles && diffuse && skinBase) {
           compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles, false, "1.0 - shirtAlpha");
         }
@@ -818,7 +827,7 @@
             ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(data.normalMasked)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(garmentSpecular)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(data.normalMasked)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(garmentSpecular)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(baseSkinFinish)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
@@ -968,7 +977,16 @@
         for (const name of layer.occludes) occludes.add(name);
       }
       if (skinAsset) bodyComplexion = await loadComplexion(skinAsset, "body", texture).catch(() => null);
-      const skinDetail = bodyComplexion?.detail ?? await texture(`/client-assets/graphics/character/${gender}/paperdoll/skintone/basic/colorize_body_l_512.png`, true).catch(() => null);
+      const baseSkinAsset = "/client-assets/portrait-head/" + gender + "/base-body-";
+      if (!bodyComplexion && useBaseBodyPalette) {
+        const [detail, zones] = await Promise.all([
+          texture(baseSkinAsset + "l.png", true).catch(() => null),
+          texture(baseSkinAsset + "z.png", false).catch(() => null),
+        ]);
+        if (detail && zones) baseBodySkin = { detail, zones, specular: null };
+      }
+      const skinDetail = bodyComplexion?.detail ?? baseBodySkin?.detail ??
+        await texture("/client-assets/graphics/character/" + gender + "/paperdoll/skintone/basic/colorize_body_l_512.png", true).catch(() => null);
       if (retired) return;
       const fitWeights = new Map<string, number>();
       for (const layer of worn) for (const { name, weight } of layer.outfitFit ?? layer.trouserFit ?? []) {

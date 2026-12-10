@@ -882,6 +882,12 @@ async function extractPortraitHead(rf, gender, outRoot) {
   const dir = path.join(outRoot, "portrait-head");
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, `${gender}.glb`), writeGlb({ name: `${gender} base head`, lods, bones, extras: { source } }));
+  const bodySkinDir = path.join(dir, gender);
+  fs.mkdirSync(bodySkinDir, { recursive: true });
+  for (const channel of ["l", "z"]) {
+    const resource = "res:/graphics/character/" + gender + "/paperdoll/skintone/basic/colorize_body_" + channel + "_512.png";
+    writeExtracted(path.join(bodySkinDir, "base-body-" + channel + ".png"), rf.read(resource));
+  }
   const meshDefinition = `${folder}/head_generic.black`;
   const head = readBlack(rf.read(meshDefinition), meshDefinition);
   const stem = gender === "female" ? "genericfemhead" : "genericmale_head";

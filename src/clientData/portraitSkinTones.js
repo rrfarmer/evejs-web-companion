@@ -90,6 +90,11 @@ function complexionCatalog(bloodline, model, race, resources, locations, fileFor
   return { location, styles };
 }
 
+function skinToneLocations(locations) {
+  return Object.entries(locations ?? {}).filter(([, row]) =>
+    row.colorKey === "skintone" || row.colorKey === "paperdoll/skintone").map(([id]) => Number(id));
+}
+
 function skinToneCatalog(bloodline, gender, colorNames, fileFor) {
   const prefix = bloodlinePrefixes.get(bloodline);
   if (!prefix) return [];
@@ -103,5 +108,5 @@ function skinToneCatalog(bloodline, gender, colorNames, fileFor) {
   });
 }
 
-module.exports = { appearanceWithSkinTone: appearanceWithColorSelection, skinToneCatalog, complexionCatalog, skinToneID: portraitColorID,
+module.exports = { appearanceWithSkinTone: appearanceWithColorSelection, skinToneCatalog, skinToneLocations, complexionCatalog, skinToneID: portraitColorID,
   portraitColorID, appearanceWithColorSelection, readColors, colorRowValues };
