@@ -3170,6 +3170,7 @@ export interface AppFlow {
    */
   broadcastTravelToMe(): Promise<"sent" | "unsent" | "not-in-fleet" | "in-station" | "in-structure">;
   broadcastTravelToSystem(systemID: number): Promise<void>;
+  broadcastExpeditionDestination(systemID: number): Promise<boolean>;
   broadcastTravelToLocation(locationID: number, typeID: number): Promise<void>;
   /**
    * The right-click menu's broadcasts on a thing in space (fleetSvc.SendBroadcast_Target / _Heal_Target to the bubble,
@@ -20504,7 +20505,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     return fleetBroadcasts.toBubble(name, broadcastScope.get(), shipID);
   }
-  async function broadcastTravelTo(destination: { locationID: number; typeID: number } | null):
+  async function broadcastTravelTo(destination: { locationID: number; typeID: number | null } | null):
     Promise<"sent" | "unsent" | "not-in-fleet" | "in-station" | "in-structure"> {
     const current = callOptions.captureRequestGuard!();
     if (store.fleet.get().availability !== "ready") {
@@ -20531,6 +20532,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const refusal = outcome === "not-in-fleet" ? "FleetNotInFleetInSpace" :
       outcome === "in-station" ? "FleetCannotDoInStation" : outcome === "in-structure" ? "FleetCannotDoInStructure" : null;
     if (refusal) sayDialog(refusal, null, "That needs a fleet and a ship in space.");
+  }
+
+  async function broadcastExpeditionDestination(systemID: number): Promise<boolean> {
+    const current = callOptions.captureRequestGuard!();
+    const outcome = await broadcastTravelTo({ locationID: systemID, typeID: null });
+    current();
+    sayTravelToRefusal(outcome);
+    return outcome === "sent" || outcome === "unsent";
   }
 
   async function broadcastTravelToLocation(locationID: number, typeID: number): Promise<void> {
@@ -43788,6 +43797,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     toFleetMemberBeacon,
     broadcastTravelToMe,
     broadcastTravelToSystem: systemID => broadcastTravelToLocation(systemID, 5),
+    broadcastExpeditionDestination,
     broadcastTravelToLocation,
     addToFleetWatchlist,
     removeFromFleetWatchlist,

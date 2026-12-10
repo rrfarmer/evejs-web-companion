@@ -10,7 +10,9 @@
   const words = $derived(session.store.words), names = $derived(session.store.names);
   const station = $derived(session.store.station);
   const flight = $derived(session.store.flight);
+  const fleetState = $derived(session.store.fleet);
   const labels = { caption: "UI/Common/Expeditions", close: "UI/Generic/Close", route: "UI/Inflight/SetDestination",
+    broadcast: "UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo",
     undock: "UI/Neocom/UndockBtn", warp: "UI/Commands/WarpTo", suppress: "UI/Common/SuppressionShowAgain",
     fleetTitle: "UI/Journal/JournalWindow/Dungeons/DungeonName",
     fleetUnknown: "UI/Journal/JournalWindow/Dungeons/DungeonNameUnknown",
@@ -28,8 +30,12 @@
     { character: fleet.senderID, journalEntry: body }, { nameOf: () => sender || "Unknown pilot" }) : body);
   const here = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID);
   const docked = $derived($flight.status?.docked ?? ($station.online?.stationID != null || $station.online?.structureID != null));
-  const action = $derived(!owned || here == null ? null : here !== owned.solarSystemID ? "route" : docked ? "undock" : "warp");
-  const fallback = { route: "Set Destination", undock: "Undock", warp: "Warp To" };
+  const me = $derived($fleetState.availability === "ready"
+    ? $fleetState.fleet?.initState.value.members.find(member => Number(member.charID) === expedition.characterID) : undefined);
+  const canBroadcast = $derived(Boolean(me && ((me.job & 2) !== 0 || me.role === 1 || me.role === 2 || me.role === 3)));
+  const action = $derived(!owned || here == null ? null
+    : here !== owned.solarSystemID ? (canBroadcast ? "broadcast" : "route") : docked ? "undock" : "warp");
+  const fallback = { route: "Set Destination", broadcast: "Broadcast: Travel To", undock: "Undock", warp: "Warp To" };
   let busy = $state(false);
   let suppress = $state(false);
   let error = $state<string | null>(null);
@@ -38,16 +44,20 @@
     if (fleet) session.flow.requestNames([{ kind: "owner", id: fleet.senderID }]);
   });
   async function travel(): Promise<void> {
-    if (busy || action === null || !owned) return;
+    const job = owned, command = action;
+    if (busy || command === null || !job) return;
     busy = true;
     error = null;
     try {
-      if (action === "undock") {
+      if (command === "undock") {
         await session.flow.undock();
         return;
       }
-      if (action === "route") session.flow.setDestination(owned.solarSystemID);
-      else await session.flow.warpToExpedition(owned.instanceID, owned.solarSystemID);
+      if (command === "warp") await session.flow.warpToExpedition(job.instanceID, job.solarSystemID);
+      else {
+        if (command === "broadcast" && !await session.flow.broadcastExpeditionDestination(job.solarSystemID)) return;
+        session.flow.setDestination(job.solarSystemID);
+      }
       session.flow.closeExpeditionTransmission();
     } catch (cause) {
       error = panelErrorWords(cause);
