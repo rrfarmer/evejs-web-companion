@@ -80,6 +80,7 @@ export class ShipInfoScene {
   private readonly turretMaterials: THREE.Material[] = [];
   private turretLighting: Promise<void> | null = null;
   private isTurret = false;
+  private turretEntry = false;
   private model: THREE.Object3D | null = null;
   private variant = "";
   private serial = 0;
@@ -245,9 +246,10 @@ export class ShipInfoScene {
     if (turret) {
       const extent = this.modelRadius + (origin ? Math.hypot(...origin) : 0);
       this.near = extent + 1;
-      this.far = Math.max(1, extent * 2 / Math.tan(0.5));
+      this.far = Math.min(SHIP_INFO_FAR_CLIP - extent, Math.max(1, extent * 2 / Math.tan(0.5)));
     }
-    this.camera.near = Math.max(1, radius * 0.01);
+    this.camera.near = turret ? 1 : Math.max(1, radius * 0.01);
+    this.turretEntry = turret && !keepView;
     this.model = model;
     this.variant = variant;
     this.scene.add(model);
@@ -271,7 +273,7 @@ export class ShipInfoScene {
   setExpanded(expanded: boolean): void {
     if (this.expanded === expanded) return;
     this.expanded = expanded;
-    this.resetView();
+    if (!this.isTurret) this.resetView();
   }
 
   modelDiameter(): number | null {
@@ -287,9 +289,9 @@ export class ShipInfoScene {
     const [x, y, z] = this.axes;
     const tall = y > x && y > z;
     if (this.isTurret) {
-      this.pitch = Math.PI / 3;
-      this.yaw = rad(-225);
-      this.zoom = 0.5;
+      this.pitch = Math.PI / 2 - 0.1;
+      this.yaw = 1.1 * Math.PI;
+      this.zoom = 1;
       return;
     }
     this.pitch = rad(this.expanded ? 65 : tall ? 90 : 0.1);
@@ -298,11 +300,15 @@ export class ShipInfoScene {
   }
 
   orbit(yaw: number, pitch: number): void {
+    this.turretEntry = false;
     this.yaw += yaw;
     this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, 0.05, this.isTurret ? Math.PI / 2 - 0.1 : Math.PI - 0.05);
   }
 
-  moveZoom(amount: number): void { this.zoom = THREE.MathUtils.clamp(this.zoom + amount, 0, 1); }
+  moveZoom(amount: number): void {
+    this.turretEntry = false;
+    this.zoom = THREE.MathUtils.clamp(this.zoom + amount, 0, 1);
+  }
 
   projectorView(): { yaw: number; fov: number } {
     return { yaw: this.yaw, fov: rad(this.camera.fov) };
@@ -324,13 +330,22 @@ export class ShipInfoScene {
 
   private frame(time: number): void {
     if (!this.model || this.closed) return;
+    if (this.turretEntry) {
+      // PreviewContainer.AnimEntry uses a two-second Hermite curve and linear zoom.
+      const progress = THREE.MathUtils.smoothstep(time - this.arrived, 0, 2000);
+      this.yaw = Math.PI * THREE.MathUtils.lerp(1.1, 1.25, progress);
+      this.pitch = Math.PI / 2 - Math.max(0.1, 0.3 * progress);
+      this.zoom = 1 - 0.5 * progress;
+      this.turretEntry = progress < 1;
+    }
     let distance = THREE.MathUtils.lerp(this.near, this.far, this.zoom);
     // In the stacked layout the 3D view occupies part of the short window. Keep the hull inside it.
-    if (!this.expanded) {
+    if (!this.isTurret && !this.expanded) {
       const halfAngle = Math.atan(Math.tan(0.4) * Math.min(1, this.camera.aspect));
       distance = Math.max(distance, this.radius / Math.sin(halfAngle * 0.9));
     }
-    const fov = this.isTurret ? 1 : 0.8 + 0.3 * Math.exp(-Math.max(0, time - this.arrived) / 330);
+    const fov = this.isTurret ? Math.min(1, 1.6 / this.camera.aspect)
+      : 0.8 + 0.3 * Math.exp(-Math.max(0, time - this.arrived) / 330);
     this.camera.fov = deg(fov);
     this.camera.updateProjectionMatrix();
     this.camera.position.setFromSphericalCoords(distance, this.pitch, -this.yaw);
