@@ -8,7 +8,7 @@ const { readModifiers, modifierValues } = require("./portraitHair");
 const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
     "explorationsuit_f01", "jacketfbr01", "jacketmilf01", "jacketmilf02", "jacketcorpbusinessf01", "jacketprtf01", "armorsuitcf01", "vanguardf01", "jacketalf_01", "jacketcf01_r", "jacketformalmilf01",
-    "jacketagf01", "jacketcmf01"],
+    "jacketagf01", "jacketcmf01", "jacketslf_01"],
     topouter: ["shirtmilf01", "bodysuitau"],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01", "tshirtf01", "shirtqf01", "shirtengf01"],
     bottommiddle: ["tightsf01"],
@@ -186,7 +186,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
     const caldariJacket = /^jacketc[fm]01_r$/.test(family);
     const spacesuit = family === "spacesuit_top_01" ? "Spacesuit top" : family === "spacesuit_01" ? "Spacesuit trousers" : null;
     const variantShade = piercing ? variant
-      : explorationSuit || caldariJacket ? variant.slice(family.length + 1)
+      : explorationSuit || caldariJacket || family === "jacketslf_01" ? variant.slice(family.length + 1)
       : spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
       : glasses || masks || footwear || trousers || skirt
       ? variant.startsWith(family) ? variant.slice(family.length + 1)
@@ -214,6 +214,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : /^jacketal(?:f_|m)01$/.test(family) ? nameForType?.(row.typeID) || `Long jacket (${name})`
       : caldariJacket ? nameForType?.(row.typeID) || `Caldari jacket (${name})`
       : /^jacket(?:ag|cm)[fm]01$/.test(family) ? nameForType?.(row.typeID) || `Faction jacket (${name})`
+      : family === "jacketslf_01" ? nameForType?.(row.typeID) || `Short jacket (${name})`
       : family === "shirtmilf01" ? nameForType?.(row.typeID) || `Sterling blouse (${name})`
       : /^tshirt[fm]01$/.test(family) ? nameForType?.(row.typeID) || `T-shirt (${name})`
       : /^shirtq[fm]01$/.test(family) ? nameForType?.(row.typeID) || `Shirt (${name})`
