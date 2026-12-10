@@ -25743,6 +25743,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let expeditionRead: { characterID: number; promise: Promise<JsonValue | null>; expires: number } | null = null;
   let expeditionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let expeditionNoticePilot: number | null = null;
+  let expeditionNoticeRevision = 0;
   const pendingExpeditionNotices = new Set<number>();
   const shownExpeditionNotices = new Map<number, EscalationDungeonJob>();
 
@@ -25750,6 +25751,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     clearTimeout(expeditionNoticeTimer);
     expeditionNoticeTimer = undefined;
     expeditionNoticePilot = null;
+    expeditionNoticeRevision++;
     expeditionRead = null;
     pendingExpeditionNotices.clear();
     shownExpeditionNotices.clear();
@@ -25777,6 +25779,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       expeditionNoticePilot = characterID;
     }
     expeditionRead = null;
+    expeditionNoticeRevision++;
     if (instanceID !== null && Number.isSafeInteger(instanceID) && instanceID > 0) {
       pendingExpeditionNotices.delete(instanceID);
       pendingExpeditionNotices.add(instanceID);
@@ -25786,10 +25789,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     expeditionNoticeTimer = setTimeout(() => {
       expeditionNoticeTimer = undefined;
       if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
+      const revision = expeditionNoticeRevision;
       const wanted = new Set(pendingExpeditionNotices);
-      pendingExpeditionNotices.clear();
-      void Promise.all([escalationDungeonJobs(), wanted.size ? readExpeditions(characterID) : null]).then(([jobs, answer]) => {
-        if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
+      void Promise.all([escalationDungeonJobs(), readExpeditions(characterID)]).then(([jobs, answer]) => {
+        if (requestGeneration !== generation || revision !== expeditionNoticeRevision ||
+            store.station.get().online?.characterID !== characterID) return;
+        // Keep pending IDs for the newest successful refresh so an older reply cannot reopen a transmission.
+        if (answer !== null) pendingExpeditionNotices.clear();
         const notices = new Map<number, ExpeditionNotice>();
         for (const job of jobs) {
           if (!wanted.has(job.instanceID)) continue;
