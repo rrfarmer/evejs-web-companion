@@ -3,6 +3,11 @@ import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonFie
 export const PVP_FILAMENT_GROUP = 4050;
 export const PVP_FILAMENT_ACTIVATE_LABEL = "UI/Commands/ActivatePVPFilamentKey";
 
+/** Inventory callers supply a personal hangar or hold when custody is omitted from its rows. */
+export function isOwnedPvpFilament(groupID: number | null | undefined, ownerID: number | undefined, pilotID: number | undefined): boolean {
+  return pilotID !== undefined && groupID === PVP_FILAMENT_GROUP && (ownerID === undefined || ownerID === pilotID);
+}
+
 export interface PvPEvent {
   matchTypeID: number;
   scheduleID: number;

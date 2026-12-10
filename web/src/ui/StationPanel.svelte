@@ -60,7 +60,7 @@
   import { openFittingWindow } from "./fittingWindowTarget.ts";
   import KeyActivationWindow from "./KeyActivationWindow.svelte";
   import PvpFilamentActivation from "./PvpFilamentActivation.svelte";
-  import { PVP_FILAMENT_ACTIVATE_LABEL, PVP_FILAMENT_GROUP } from "../bridge/pvpFilamentEvents.ts";
+  import { isOwnedPvpFilament, PVP_FILAMENT_ACTIVATE_LABEL, PVP_FILAMENT_GROUP } from "../bridge/pvpFilamentEvents.ts";
   import { ABYSS_WINDOW_LABELS, offersActivateAbyssalKey, type FilamentPlace } from "../bridge/abyssalKeys.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import {
@@ -267,8 +267,8 @@
   function activatable(row: InventoryItemRow, place: InventoryPlace): boolean {
     const where = filamentPlace(place);
     if (row.groupID === PVP_FILAMENT_GROUP) {
-      const owned = row.ownerID === undefined || row.ownerID === $station.online?.characterID;
-      return owned && isDocked && (where === "dockedHangar" || where === "ship");
+      return isDocked && where !== "elsewhere" &&
+        isOwnedPvpFilament(row.groupID, row.ownerID, $station.online?.characterID);
     }
     return offersActivateAbyssalKey(row.groupID, where !== "elsewhere", where);
   }

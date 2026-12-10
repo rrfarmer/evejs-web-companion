@@ -3,6 +3,7 @@ import blue
 import evetypes
 import localization
 from menucheckers.itemCheckers import ItemChecker
+from inventorycommon import const as invconst
 from pvpFilaments.client import PVPFilamentActivationWindow, PVPFilamentEventWindow
 from pvpFilaments.error import PVPJumpError
 from utillib import KeyVal
@@ -22,6 +23,13 @@ def observe():
                   categoryID=evetypes.GetCategoryID(type_id), stacksize=1)
     outside = KeyVal(item)
     outside.ownerID = 140000001
+    cargo = KeyVal(item)
+    cargo.locationID = session.shipid
+    cargo.flagID = 5
+    maintenance = KeyVal(cargo)
+    maintenance.flagID = invconst.flagShipHangar
+    remote = KeyVal(item)
+    remote.locationID = session.stationid + 1
     original_active = service.GetActiveEvents
     try:
         service.OpenPVPfilamentWindow(item)
@@ -47,6 +55,13 @@ def observe():
         return dict(station=session.stationid, groupID=item.groupID, typeID=type_id, liveActive=len(live),
                     own=bool(ItemChecker(item).OfferPVPFilamentKey()),
                     other=bool(ItemChecker(outside).OfferPVPFilamentKey()),
+                    cargo=bool(ItemChecker(cargo).OfferPVPFilamentKey()),
+                    maintenance=bool(ItemChecker(maintenance).OfferPVPFilamentKey()),
+                    remote=bool(ItemChecker(remote).OfferPVPFilamentKey()),
+                    locations=dict(ship=session.shipid, station=session.stationid, structure=session.structureid,
+                                   system=session.solarsystemid, maintenanceItem=maintenance.locationID,
+                                   maintenanceFlag=maintenance.flagID,
+                                   maintenanceLocal=bool(ItemChecker(maintenance).IsInPilotLocation())),
                     inactive=inactive, active=active)
     finally:
         service.GetActiveEvents = original_active

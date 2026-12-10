@@ -66,6 +66,8 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, TypeColumnFacts } from "../app/flow.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import PvpFilamentActivation from "./PvpFilamentActivation.svelte";
+  import { isOwnedPvpFilament, PVP_FILAMENT_ACTIVATE_LABEL } from "../bridge/pvpFilamentEvents.ts";
   import { showInfo } from "./showInfo.ts";
   import { showMarketDetails, buyMarketType } from "./marketDetails.ts";
   import { findInContracts } from "./contractsSearch.ts";
@@ -166,7 +168,7 @@
   const WORDS = [...Object.values(MENU), ...HEADERS, ...SORT_OPTIONS.flatMap((o) => [o[0], o[1]]), ...VIEW_MODES.map((v) => v[1]), "UI/Inventory/ViewModeWithCurrent", "UI/Inventory/ShortcutBrackets", "UI/Inventory/SlotRigs", "UI/Inventory/SlotHigh", "UI/Inventory/SlotMedium", "UI/Inventory/SlotLow", "UI/Inventory/QuantityAndName", "UI/Inventory/ItemStackEstimatedPrice", "UI/Inventory/ItemEstimatedPrice", "UI/Inventory/ItemStackVolume", "UI/Util/VolumeWithUnit", "UI/Inventory/NumItems2", "UI/Inventory/NumItemsAndSelected2", "UI/Inventory/NumFiltered", "UI/Inventory/EstIskPrice2", "UI/Inventory/StackAll", "UI/Inventory/LootAll", "UI/Common/SelectAll", "UI/Inventory/NothingFoundFiltered", "UI/Common/NothingFound", "UI/Inventory/DisableAccessToFleetMembers", "UI/Inventory/EnableAccessToFleetMembers", "UI/Inventory/DisableAccessToCorpMembers", "UI/Inventory/EnableAccessToCorpMembers", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Inventory/InvertSelection", "UI/Common/SortBy", "UI/Inventory/ViewMode", "UI/Inventory/Clear",
     "UI/Inventory/Filters/MyFilters", "UI/Inventory/CreateFilter", "UI/Commands/Remove", "UI/Inventory/Filters/Edit", ...DEFAULT_INVENTORY_FILTERS.map(([key]) => key), "UI/Common/NothingFound", "UI/Inventory/OpenInNewWindow", "UI/Inventory/ItemHangar", "UI/Inventory/ShipHangar", "UI/Inflight/BoardShip", "UI/Inventory/ItemActions/StripFitting", "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Industry/UseBlueprint", "UI/Industry/UseFormula", "UI/Inventory/ItemActions/FitToActiveShip", "UI/Inventory/ItemActions/TrashIt", "UI/Commands/OpenDroneBay", "UI/Commands/OpenFighterBay", "UI/Commands/OpenShipMaintenanceBay", "UI/Commands/OpenFleetHangar", "UI/Commands/OpenFuelBay", "UI/Commands/OpenGeneralMiningHold", "UI/Commands/OpenGasHold", "UI/Commands/OpenMineralHold", "UI/Commands/OpenSalvageHold", "UI/Commands/OpenShipHold", "UI/Commands/OpenSmallShipHold", "UI/Commands/OpenMediumShipHold", "UI/Commands/OpenLargeShipHold", "UI/Commands/OpenIndustrialShipHold", "UI/Commands/OpenAmmoHold", "UI/Commands/OpenCommandCenterHold", "UI/PI/Common/OpenPlanetaryCommoditiesHold", "UI/Commands/OpenQuafeBay", "UI/Commands/OpenCorpseBay", "UI/Commands/OpenBoosterBay", "UI/Commands/OpenSubsystemBay", "UI/Commands/OpenMobileDepotHold", "UI/Commands/OpenInfrastructureHold", "UI/Commands/OpenExpeditionHold", "UI/Inventory/ItemActions/Reprocess", "UI/Inventory/ItemActions/SellThisItem", "UI/Inventory/ItemActions/MultiSell", "UI/Inventory/ItemActions/CreateContract", "UI/Inventory/ItemActions/Repackage", "UI/Inventory/ItemActions/GetRepairQuote", "UI/Insurance/InsuranceWindow/Commands/Insure", "UI/Inventory/ItemActions/ViewContents", "UI/Commands/OpenCargoHold", "UI/Commands/ChangeName", "UI/Inventory/NoAdditionalBays", "UI/Inventory/CorporationHangars", "UI/PlexVault/PlexVault", "UI/Inventory/DeliveriesHangar", "UI/Inventory/CorpDeliveries", "UI/Corporations/DeliverItem/CapsuleerDeliveries", "UI/Inventory/AssetSafety/AssetSafetyDeliveries", "UI/Common/Buttons/Close", "/Carbon/UI/Common/Hide", "/Carbon/UI/Common/Show", ...SHIP_HOLDS.map((h) => h.label), CARGO_HOLD.label];
   flow.requestWords(WORDS);
-  flow.requestWords(["UI/Inventory/GoalDeliveriesHangar"]);
+  flow.requestWords(["UI/Inventory/GoalDeliveriesHangar", PVP_FILAMENT_ACTIVATE_LABEL]);
   const word = (label: string, own: string, args: Record<string, string | number> = {}) => {
     const t = $words.templates[label];
     return typeof t === "string" && t !== "" ? plainText(formatTemplate(t, args, { nameOf: () => "" })).trim() : own;
@@ -226,7 +228,8 @@
   }
   const typeName = (typeID: number | null) => resolvedName($names.resolved, "type", typeID, "");
   /** The ship's bays the hull has: its cargo (the ship node itself), then the others, the drone bay where it has one. */
-  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean; volume?: number | null }[] | null; capacity: number | null; used: number | null }
+  interface Bay { key: string; label: string; items: { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID?: number | null; blueprintCopy?: boolean; volume?: number | null; ownerID?: number }[] | null; capacity: number | null; used: number | null }
+  type BayItem = NonNullable<Bay["items"]>[number];
   // treeData.TreeDataShip.GetChildren: the ship's bays in this order (the drone bay first, then the holds as its checks run)
   const TREE_ORDER = ["drone", "fighter", "shipMaintenance", "fleet", "fuel", "ore", "asteroid", "ice", "gas", "mineral", "salvage", "ship", "smallShip",
     "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse", "booster", "subsystem", "mobileDepot", "colony", "expedition"];
@@ -243,8 +246,8 @@
     }
     if (docked) {
       // invCtrl.ShipCargo of the active ship, StationItems (the hangar's items) and StationShips (its ships but the active one)
-      const map = (rows: readonly { itemID: number; typeID: number; quantity: number; singleton: boolean; categoryID: number | null; groupID: number | null; blueprintCopy?: true; volume?: number | null }[]) =>
-        rows.map((i) => ({ itemID: i.itemID, typeID: i.typeID, quantity: i.quantity < 0 ? 1 : i.quantity, singleton: i.singleton, categoryID: i.categoryID, groupID: i.groupID, blueprintCopy: i.blueprintCopy === true, volume: i.volume ?? null }));
+      const map = (rows: readonly BayItem[]) =>
+        rows.map((i) => ({ ...i, quantity: i.quantity < 0 ? 1 : i.quantity, blueprintCopy: i.blueprintCopy === true, volume: i.volume ?? null }));
       const inv = $inventoryState;
       const hangar = inv.hangar.rows;
       if (ship) out.push({ key: "cargo", label: "", items: map(inv.cargo.rows), capacity: inv.cargo.capacity?.capacity ?? null, used: inv.cargo.capacity?.used ?? null });
@@ -940,6 +943,23 @@
    */
   const menu = new ContextMenu();
   $effect(() => () => menu.close());
+  let filament = $state<{ itemID: number; typeID: number } | null>(null);
+  function canUsePvpFilament(item: BayItem, from: string): boolean {
+    const personalBay = from === "itemHangar" || from === "deliveries" || from === "cargo" ||
+      SHIP_HOLDS.some(hold => hold.bayKey === from);
+    return docked && personalBay && isOwnedPvpFilament(item.groupID, item.ownerID, $stationState.online?.characterID);
+  }
+  function openFilament(itemID: number, from: string): void {
+    const item = current === from ? shown.find(row => row.itemID === itemID) : null;
+    if (item && canUsePvpFilament(item, from)) filament = { itemID, typeID: item.typeID };
+  }
+  function filamentActionLabel(typeID: number): string {
+    return plainText(formatTemplate($words.templates[PVP_FILAMENT_ACTIVATE_LABEL] || "", { item: typeID },
+      { nameOf: () => typeName(typeID) })).trim() || `Activate ${typeName(typeID)}`;
+  }
+  $effect(() => {
+    if (!docked || !$stationState.online) filament = null;
+  });
   async function itemMenu(id: number, e: MouseEvent): Promise<void> {
     e.preventDefault();
     e.stopPropagation();
@@ -961,6 +981,10 @@
     const first = items[0]!;
     const count = (label: string, n: number) => (multi ? `${label} (${n})` : label);
     const units = items.reduce((n, i) => n + i.quantity, 0);
+    if (!multi && canUsePvpFilament(first, fromBay)) entries.push({
+      path: PVP_FILAMENT_ACTIVATE_LABEL, label: filamentActionLabel(first.typeID),
+      run: () => openFilament(first.itemID, fromBay),
+    }, 14);
     entries.push({ label: word(MENU.market, "View Market Details"), path: MENU.market, run: () => showMarketDetails(first.typeID) }, 10);
     entries.push(multi
       ? { label: count(word(MENU.buyAll, "Buy All"), items.length), run: () => void flow.openMultiBuy(new Map(types.map((t) => [t, 1]))) }
@@ -1259,7 +1283,7 @@
       <!-- InventoryPrimary._RefreshTree builds the whole tree at once: nothing drawn while the station inventory is read, the
            tree pane's LoadingWheel (64, its looped video) centred after 500 ms (_ShowTreeLoadingWheel) -->
       {#if dockedLoading}
-        {#if wheelDue}<span class="load-wheel"><video src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video><span class="tint"></span></span>{/if}
+        {#if wheelDue}<span class="load-wheel" aria-hidden="true"></span>{/if}
       {:else}
       {#if ship}
         <!-- invWindow.OnTreeViewDblClick: an entry with a container opens in a window of its own with Always open in separate
@@ -1449,7 +1473,7 @@
   {/if}
   <div class="right">
     <!-- _ShowInvContLoadingWheel: the right pane's LoadingWheel centred after 500 ms until the container is shown -->
-    {#if dockedLoading && wheelDue}<span class="load-wheel"><video src={clientTexture("res:/Video/loading/loading_64.webm")} autoplay loop muted playsinline></video><span class="tint"></span></span>{/if}
+    {#if dockedLoading && wheelDue}<span class="load-wheel" aria-hidden="true"></span>{/if}
     <!-- _top_action_container: gone in compact mode (_get_top_action_container_display), the search in the header -->
     {#if !$compactSig}
     <div class="top">
@@ -1500,7 +1524,7 @@
           <tbody>
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
-              <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+              <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => openFilament(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
                 <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
                      type has one (0 blank); TECH_LEVEL FmtAmt, and where evetypes has none the client prints None -->
@@ -1520,7 +1544,7 @@
       {:else}
         {#each shown as i (i.itemID)}
           <div class="item" class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
-            onclick={(e) => clickItem(i.itemID, e)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+            onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => openFilament(i.itemID, current)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
             <span class="icon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />{/if}
               <!-- InvItem.AddTag: newItemTagLine, 2 px TOTOP_NOPUSH over the icon in the important colour -->
               {#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}
@@ -1545,6 +1569,11 @@
       {/if}
     </div>
   </div>
+  {#if filament}
+    {#key filament.itemID}
+      <PvpFilamentActivation {store} {flow} typeID={filament.typeID} onClose={() => (filament = null)} />
+    {/key}
+  {/if}
 </div>
 
 <style>
@@ -1552,13 +1581,15 @@
   /* measured in the client through gridcheck: the tree, filters and footer TextBody / EveLabelMedium 14, the search 14,
      the capacity EveLabelSmall 12, Nothing Found EveCaptionLarge 24 */
   /* the tree entries TextCustom at TextColor.NORMAL 0.75, the selected one HIGHLIGHT 0.9 (read through gridcheck) */
-  .inv { display: flex; height: 100%; min-height: 0; font-size: 14px; color: rgba(255, 255, 255, 0.75); user-select: none; }
+  .inv { position: relative; display: flex; height: 100%; min-height: 0; font-size: 14px; color: rgba(255, 255, 255, 0.75); user-select: none; }
   /* the tree column 152 wide (gridcheck: mainCont 18..170), its dragArea's 1 px line at its right, the right side's buttons from 12 past it (182) */
   /* eveLoadingWheel.LoadingWheel: 64 x 64, uiconst.CENTER in its parent, BlendMode.ADD */
   /* (default_colorType COLORTYPE_UIHILIGHT, the theme's focus colour, multiplies the video - SpriteEffect.COPY - before it is added) */
-  .load-wheel { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; transform: translate(-50%, -50%); mix-blend-mode: plus-lighter; isolation: isolate; pointer-events: none; }
-  .load-wheel video { display: block; width: 64px; height: 64px; }
-  .load-wheel .tint { position: absolute; inset: 0; background: var(--theme-focus, #58a7bf); mix-blend-mode: multiply; }
+  .load-wheel { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border: 2px solid var(--line, #2b3540); border-top-color: var(--theme-focus, #58a7bf); border-radius: 50%;
+    animation: inventory-load-spin 850ms linear infinite; pointer-events: none; }
+  @keyframes inventory-load-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .load-wheel { animation: none; } }
   .tree { position: relative; width: 152px; flex: none; display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.03); margin: 0 12px 0 0; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
   /* invWindow's tree (read through gridcheck): a ScrollContainer padLeft -8 with 16 on top; each TreeViewEntry 24 high, its
      spacer (1 + level) * LEFTPUSH 8 + 16 wide with the 16 px toggle at its right (the Neocom arrowDown in it, padded 4 4 5 5,
