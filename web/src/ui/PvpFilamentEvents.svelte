@@ -54,9 +54,9 @@
   let loading = $state(false);
   let error = $state("");
   let readStarted = $state(0);
-  const rewardMenu = new ContextMenu();
+  const itemMenu = new ContextMenu();
   const quantityPrefixes = ["Thousand", "Million", "Billion", "Trillion"].map(unit => "UI/Util/UnitPrefix" + unit + "Short");
-  let rewardFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
+  let itemFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
   let rewardPictures = $state.raw<ReadonlyMap<number, string>>(new Map());
   const rewardColumns = $derived(event ? Math.ceil(event.rewards.length / Math.max(1, Math.ceil(event.rewards.length / 5))) : 0);
 
@@ -73,30 +73,35 @@
     return quantity + (unit === 0 ? "" : plainText(markup(quantityPrefixes[unit - 1]!)) || ["K", "M", "B", "T"][unit - 1]);
   }
 
-  function rewardTitle(typeID: number): string {
-    const descriptionID = rewardFacts.get(typeID)?.descriptionID;
+  function itemTitle(typeID: number): string {
+    const descriptionID = itemFacts.get(typeID)?.descriptionID;
     const description = descriptionID ? plainText(markup("#" + descriptionID)) : "";
     return description ? typeName(typeID) + "\n" + description : typeName(typeID);
   }
 
-  function openRewardMenu(event: MouseEvent | KeyboardEvent, typeID: number) {
+  function openItemMenu(event: MouseEvent | KeyboardEvent, typeID: number) {
     event.preventDefault();
     const anchor = event.currentTarget as HTMLElement;
     const rect = anchor.getBoundingClientRect();
-    const facts = rewardFacts.get(typeID) ?? null;
-    rewardMenu.open(event instanceof MouseEvent ? event.clientX : rect.left,
+    const facts = itemFacts.get(typeID) ?? null;
+    itemMenu.open(event instanceof MouseEvent ? event.clientX : rect.left,
       event instanceof MouseEvent ? event.clientY : rect.bottom,
       typeItemMenuEntries(typeID, typeName(typeID), facts,
         (path, fallback) => plainText($words.templates[path] || fallback),
         { includeAssets: facts?.categoryID !== shipSkinCategory }), anchor);
   }
 
+  function itemMenuKey(event: KeyboardEvent, typeID: number) {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openItemMenu(event, typeID);
+  }
+
   $effect(() => {
-    if (!active || !event?.rewards.length) return;
+    if (!active || !event) return;
     let current = true;
-    void flow.typeFacts(event.rewards.map(reward => reward.typeID)).then(async facts => {
+    const typeIDs = new Set([event.filamentTypeID, ...event.rewards.map(reward => reward.typeID)]);
+    void flow.typeFacts([...typeIDs]).then(async facts => {
       if (!current || !facts) return;
-      rewardFacts = facts;
+      itemFacts = facts;
       flow.requestWords([...facts.values()].flatMap(fact => fact?.descriptionID ? ["#" + fact.descriptionID] : []));
       const skins = [...facts].filter(([, fact]) => fact?.categoryID === shipSkinCategory).map(([typeID]) => typeID);
       if (!skins.length) return;
@@ -199,7 +204,7 @@
     flow.requestWords([eventDateLabel, ...quantityPrefixes, ...TYPE_ITEM_MENU_WORDS, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
       "Rank", "Wins", "Losses", "Draws", "NumWins", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
     void load();
-    return () => rewardMenu.close();
+    return () => itemMenu.close();
   });
 </script>
 
@@ -228,14 +233,12 @@
             <div class="reward-tiles" style:max-width={Math.max(0, rewardColumns * 82 - 30) + "px"}>
               {#each event.rewards as item (item.typeID)}
                 <button type="button" class="reward-tile" data-reward-type={item.typeID} draggable="true"
-                  title={rewardTitle(item.typeID)}
+                  title={itemTitle(item.typeID)}
                   aria-label={typeName(item.typeID) + (item.amount > 1 ? ", " + item.amount.toLocaleString() : "")}
                   onclick={() => showInfo({ kind: "type", typeID: item.typeID })}
                   ondragstart={event => startLinkDrag(event, "showinfo:" + item.typeID, typeName(item.typeID))}
-                  oncontextmenu={event => openRewardMenu(event, item.typeID)}
-                  onkeydown={event => {
-                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openRewardMenu(event, item.typeID);
-                  }}>
+                  oncontextmenu={event => openItemMenu(event, item.typeID)}
+                  onkeydown={event => itemMenuKey(event, item.typeID)}>
                   <span class="reward-picture">
                     <TypeIcon typeID={item.typeID} name={typeName(item.typeID)} imageUrl={rewardPictures.get(item.typeID)} />
                     {#if item.amount > 1}<span class="reward-quantity">{shortQuantity(item.amount)}</span>{/if}
@@ -247,15 +250,7 @@
               <div class="rewards-hint">{@render help("Rewards", word("Rewards", "Rewards"), event.rewardsHintID, false)}</div>
             {/if}
           </section>
-          <section class="event-filament">
-            <h4>{word("Filament", "Filament")}</h4>
-            <p><TypeIcon typeID={event.filamentTypeID} name={typeName(event.filamentTypeID)} />{typeName(event.filamentTypeID)}</p>
-            <button type="button" onclick={() => { if (event) showMarketDetails(event.filamentTypeID); }}>{word("OpenMarket", "Open Market")}</button>
-            <div class="filament-hints">
-              {#if event.rulesID}{@render help("Rules", word("Rules", "Rules"), event.rulesID)}{/if}
-              {#if event.restrictionsID}{@render help("ShipRestrictions", word("ShipRestrictions", "Ship Restrictions"), event.restrictionsID)}{/if}
-            </div>
-          </section>
+          {@render filament(event)}
         {:else}
           <img src={icon} width="64" height="64" alt="" />
           <h2>{word("FinalResults", "Final Results")}</h2>
@@ -324,6 +319,31 @@
   {/if}
 </section>
 
+{#snippet filament(event: PvPEvent)}
+  {@const typeID = event.filamentTypeID}
+  {@const name = typeName(typeID)}
+  <section class="event-filament">
+    <h4>{word("Filament", "Filament")}</h4>
+    <div class="filament-card">
+      <button type="button" class="filament-picture" title={itemTitle(typeID)} aria-label={name} draggable="true"
+        onclick={() => showInfo({ kind: "type", typeID })}
+        ondragstart={event => startLinkDrag(event, "showinfo:" + typeID, name)}
+        oncontextmenu={event => openItemMenu(event, typeID)}
+        onkeydown={event => itemMenuKey(event, typeID)}>
+        <TypeIcon {typeID} {name} size="lg" />
+      </button>
+      <div class="filament-item">
+        <div class="filament-name" title={name}>{name}</div>
+        <button type="button" onclick={() => showMarketDetails(typeID)}>{word("OpenMarket", "Open Market")}</button>
+      </div>
+      <div class="filament-hints">
+        {#if event.rulesID}{@render help("Rules", word("Rules", "Rules"), event.rulesID)}{/if}
+        {#if event.restrictionsID}{@render help("ShipRestrictions", word("ShipRestrictions", "Ship Restrictions"), event.restrictionsID)}{/if}
+      </div>
+    </div>
+  </section>
+{/snippet}
+
 {#snippet portrait(characterID: number, size: number, name: string)}
   <img class="pilot-portrait" width={size} height={size} alt="" title={name} draggable="true" loading={size === 32 ? "lazy" : "eager"}
     ondragstart={event => dragCharacter(event, characterID, name)}
@@ -367,7 +387,14 @@
   .leaderboard-scroll { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
   .event-layout h2, .event-layout h3, h4 { margin: 6px 0; }
   .event-rewards, .event-filament { flex: none; margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
-  .event-filament p { display: inline-flex; gap: 8px; align-items: center; }
+  .event-filament { margin-top: 8px; padding-top: 4px; }
+  .event-filament h4 { margin: 0 0 4px; }
+  .filament-card { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+    min-height: 80px; padding: 8px; background: rgb(0 0 0 / 0.6); box-sizing: border-box; }
+  .filament-picture { display: block; width: 64px; height: 64px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .filament-picture > :global(.type-icon) { width: 100%; height: 100%; }
+  .filament-item { display: grid; justify-items: start; min-width: 0; gap: 6px; padding-top: 3px; }
+  .filament-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reward-tiles { display: grid; grid-template-columns: repeat(auto-fit, 52px); justify-content: center;
     gap: 24px 30px; margin-inline: auto; }
   .reward-tile { display: grid; place-items: center; width: 52px; height: 52px; min-height: 0;
@@ -378,7 +405,7 @@
     padding-inline: 3px; background: rgb(0 0 0 / 0.6); }
   .event-rewards { position: relative; padding-right: 33px; }
   .rewards-hint { position: absolute; right: 0; top: 4px; }
-  .filament-hints { display: flex; justify-content: end; gap: 12px; flex-wrap: wrap; }
+  .filament-hints { display: grid; justify-items: end; align-content: space-between; min-height: 64px; }
   .event-hint { position: relative; display: flex; align-items: center; gap: 8px; }
   .hint-button { display: grid; place-items: center; width: 27px; height: 27px; min-height: 0; padding: 0; cursor: help; }
   .hint-popover { position: absolute; right: 0; bottom: 100%; z-index: 6; width: min(350px, 65vw);
