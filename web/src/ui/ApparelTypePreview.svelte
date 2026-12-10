@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ApparelPreview, PortraitApparel } from "../app/api.ts";
+  import type { ApparelPreview, PortraitApparel, PortraitMakeup } from "../app/api.ts";
   import PortraitBaseHead from "./PortraitBaseHead.svelte";
 
   let { garment, suspended }: { garment: ApparelPreview; suspended: boolean } = $props();
@@ -11,14 +11,16 @@
     bottomouter: `${root}/bottomouter/pantsmil${mannequin}01/mannequin.json`,
     feet: `${root}/feet/bootsmil${mannequin}03/mannequin.json`,
     ...(garment.slot === "bottommiddle" ? { bottomouter: undefined } : {}),
-    ...(!upper ? { [garment.slot]: garment.asset } : {}),
+    ...(!upper && garment.slot !== "tattoo/head" ? { [garment.slot]: garment.asset } : {}),
   }));
   const piercings = $derived(garment.slot.startsWith("accessories/") && garment.slot !== "accessories/glasses" &&
     garment.slot !== "accessories/masks" ? [garment.asset] : []);
+  const makeup = $derived<readonly PortraitMakeup[] | undefined>(garment.slot === "tattoo/head"
+    ? [{ asset: garment.asset, weight: 1, gloss: null, tattooPalette: "default_a" }] : undefined);
 </script>
 
 <div class="apparel-model" data-apparel-slot={garment.slot} data-apparel-asset={garment.asset}>
-  <PortraitBaseHead model={garment.model} {outfit} {apparel} {piercings} {suspended} characterPreview apparelFocus={garment.asset} />
+  <PortraitBaseHead model={garment.model} {outfit} {apparel} {piercings} {makeup} {suspended} characterPreview apparelFocus={garment.asset} />
 </div>
 
 <style>

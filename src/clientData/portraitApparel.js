@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const { canonicalPaperDollOutfitPath, paperDollMetadataPath, paperDollHasBootTuck,
   paperDollWaistTuck, readPaperDollYaml } = require("../../tools/client-extract/lib/paperDollOutfit.mjs");
 const { readModifiers, modifierValues } = require("./portraitHair");
+const { headTattooType } = require("./portraitMakeupControls");
 
 const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
@@ -133,9 +134,11 @@ function portraitApparelPreview(resources, typeID, fileFor) {
   const model = row.resGender === 1 ? "male" : "female";
   const path = portraitApparelPath(row.resPath);
   const source = `res:/graphics/character/${model}/paperdoll/${path}`;
-  if (!isPortraitApparelType(source)) return null;
+  const tattoo = headTattooType.exec(path)?.[1];
+  if (!tattoo && !isPortraitApparelType(source)) return null;
   const file = fileFor(source);
   if (!file || !fs.existsSync(file)) return null;
+  if (tattoo) return { model, slot: "tattoo/head", asset: `/client-assets/portrait-head/${model}/tattoo/head/${tattoo}.json` };
   const [, slot, style, variant] = /^(.*)\/([^/]+)\/types\/([^/]+)\.type$/.exec(path);
   const folder = slot === "outer" ? style : `${slot}/${style}`;
   return { model, slot, asset: `/client-assets/portrait-outfit/${model}/${folder}/${variant}.json` };

@@ -129,7 +129,9 @@
   let previewPanEye = $state.raw<THREE.Vector3 | null>(null);
   const fullBodyBounds = $derived.by(() => {
     if (!headBounds || !outfitBounds) return null;
-    if (apparelFocus) return apparelFocus.includes("/accessories/") ? headBounds : apparelBounds ?? outfitBounds;
+    if (apparelFocus) {
+      return /\/(?:accessories|tattoo\/head)\//.test(apparelFocus) ? headBounds : apparelBounds ?? outfitBounds;
+    }
     const bounds = headBounds.clone().union(outfitBounds);
     if (hairBounds) bounds.union(hairBounds);
     return bounds;

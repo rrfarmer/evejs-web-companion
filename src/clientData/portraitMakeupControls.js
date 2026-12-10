@@ -190,6 +190,6 @@ function makeupSaved(appearance, catalog, selection) {
     saved.weight === selection.weight && saved.gloss === selection.gloss;
 }
 
-module.exports = { portraitMakeupKinds, portraitMakeupPresetKinds, isPortraitMakeupResource, portraitMakeupCatalog, portraitHeadTattooCatalog,
+module.exports = { portraitMakeupKinds, portraitMakeupPresetKinds, isPortraitMakeupResource, portraitMakeupCatalog, portraitHeadTattooCatalog, headTattooType,
   portraitMakeupPresetCatalog, makeupSelection, validMakeupSelection,
   appearanceWithMakeup, makeupSaved };

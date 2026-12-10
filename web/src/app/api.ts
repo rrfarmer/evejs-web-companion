@@ -6200,7 +6200,7 @@ export type DockedApparelSlot = typeof dockedApparelSlots[number];
 
 export interface ApparelPreview {
   model: PortraitHead;
-  slot: DockedApparelSlot;
+  slot: DockedApparelSlot | "tattoo/head";
   asset: string;
 }
 
@@ -6208,8 +6208,14 @@ export async function loadApparelPreview(typeID: number, options: ApiOptions): P
   const { garment } = await getJson(`/api/bridge/character/apparel-preview/${typeID}`, options);
   const row = asObject(garment);
   const model = row?.model;
+  if (model !== "female" && model !== "male") return null;
+  if (row?.slot === "tattoo/head") {
+    const asset = row.asset;
+    return typeof asset === "string" && portraitHeadTattooPath.exec(asset)?.[1] === model
+      ? { model, slot: "tattoo/head", asset } : null;
+  }
   const slot = dockedApparelSlots.find(value => value === row?.slot);
-  if ((model !== "female" && model !== "male") || !slot) return null;
+  if (!slot) return null;
   const asset = slot === "outer" ? portraitOutfit(row?.asset, model) : portraitApparelAsset(row?.asset, model, slot);
   return asset ? { model, slot, asset } : null;
 }
