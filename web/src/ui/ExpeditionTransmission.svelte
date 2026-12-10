@@ -29,6 +29,11 @@
     : nameID === null ? "" : word(`#${nameID}`, ""));
   const line = $derived(fleet && body ? formatTemplate($words.templates[labels.fleetBody] || "{character} just received an updated mission objective in relationship to this particular location.\n\n{journalEntry}",
     { character: fleet.senderID, journalEntry: body }, { nameOf: () => sender || "Unknown pilot" }) : body);
+  let previousText = $state<{ speaker: string; line: string } | null>(null);
+  $effect(() => {
+    if (speaker && line) previousText = { speaker, line };
+  });
+  const text = $derived(speaker && line ? { speaker, line } : previousText);
   const here = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID);
   const docked = $derived($flight.status?.docked ?? ($station.online?.stationID != null || $station.online?.structureID != null));
   const me = $derived($fleetState.availability === "ready"
@@ -68,13 +73,13 @@
   }
 </script>
 
-{#if speaker && line && $station.online?.characterID === expedition.characterID}
-  <ConversationTransmission {speaker} {line} portrait={null}
+{#if text && $station.online?.characterID === expedition.characterID}
+  <ConversationTransmission speaker={text.speaker} line={text.line} portrait={null}
     caption={word(labels.caption, "Expeditions")} closeLabel={word(labels.close, "Close")} {error}
     close={() => session.flow.closeExpeditionTransmission(suppress)} footerControls={fleet || source ? suppression : undefined}
     action={action !== null ? {
       label: word(labels[action], fallback[action]), run: () => void travel(),
-      disabled: busy || (action === "warp" && $flight.status?.shipMode === "WARP"),
+      disabled: busy || !speaker || !line || (action === "warp" && $flight.status?.shipMode === "WARP"),
     } : undefined} />
 {/if}
 

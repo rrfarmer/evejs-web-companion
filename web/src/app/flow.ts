@@ -25742,7 +25742,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let expeditionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let expeditionNoticePilot: number | null = null;
   const pendingExpeditionNotices = new Set<number>();
-  const shownExpeditionNotices = new Set<number>();
+  const shownExpeditionNotices = new Map<number, EscalationDungeonJob>();
 
   function resetExpeditionNotifications(): void {
     clearTimeout(expeditionNoticeTimer);
@@ -25772,6 +25772,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     expeditionRead = null;
     if (instanceID !== null && Number.isSafeInteger(instanceID) && instanceID > 0) {
+      pendingExpeditionNotices.delete(instanceID);
       pendingExpeditionNotices.add(instanceID);
     }
     if (expeditionNoticeTimer !== undefined) return;
@@ -25783,11 +25784,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       pendingExpeditionNotices.clear();
       void Promise.all([escalationDungeonJobs(), wanted.size ? readExpeditions(characterID) : null]).then(([jobs, answer]) => {
         if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
+        const notices = new Map<number, ExpeditionNotice>();
         for (const job of jobs) {
-          if (!wanted.has(job.instanceID) || shownExpeditionNotices.has(job.instanceID)) continue;
-          shownExpeditionNotices.add(job.instanceID);
-          setDungeonTracked(characterID, job, true);
-          expeditionTransmission.set({ ...job, characterID });
+          if (!wanted.has(job.instanceID)) continue;
+          const previous = shownExpeditionNotices.get(job.instanceID);
+          if (previous?.transmissionID === job.transmissionID && previous.nameID === job.nameID &&
+              previous.solarSystemID === job.solarSystemID && previous.dungeonID === job.dungeonID) continue;
+          if (!previous) setDungeonTracked(characterID, job, true);
+          shownExpeditionNotices.set(job.instanceID, job);
+          notices.set(job.instanceID, { ...job, characterID });
         }
         if (answer !== null && !dialogAnswerKept("ShowTransmission")) {
           for (const row of readRowsetRows(unwrapCachedResult(answer))) {
@@ -25799,10 +25804,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             const nameID = Number(unwrapLong(readRowField(source, "dungeonNameID") ?? readKeyVal(source, "dungeonNameID") ?? null) ?? 0);
             const transmissionID = Number(unwrapLong(row.journalEntryTemplateID ?? null) ?? 0);
             if (Number.isSafeInteger(nameID) && nameID > 0 && Number.isSafeInteger(transmissionID) && transmissionID > 0) {
-              expeditionTransmission.set({ kind: "source", characterID, nameID, transmissionID });
+              notices.set(instance, { kind: "source", characterID, nameID, transmissionID });
             }
           }
         }
+        let latest: ExpeditionNotice | undefined;
+        for (const instance of wanted) latest = notices.get(instance) ?? latest;
+        if (latest) expeditionTransmission.set(latest);
         expeditionsChanged.update(revision => revision + 1);
       }).catch(() => {});
     }, 3_000);
