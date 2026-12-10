@@ -8,6 +8,7 @@
   import { combatReportBreakdown, hasPreviewGraphic, isCombatReportSpacePreview, KILL_REPORT_PATH, type CombatReportAttacker, type CombatReportItemLine } from "../bridge/combatReportBreakdown.ts";
   import { combatReportDate } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { selectScrollRow } from "../bridge/scrollSelection.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
   import { securityStatusColor, shownSecurity } from "../bridge/systemSecurity.ts";
@@ -49,9 +50,10 @@
   const itemMenu = new ContextMenu();
   let menuRequest = 0;
   onDestroy(() => { menuRequest++; itemMenu.close(); });
-  let selected = $state.raw<ReadonlySet<CombatReportItemLine>>(new Set());
-  let includeHeaders = $state(false);
-  let selectionAnchor: CombatReportItemLine | null = null;
+  type ItemSection = (typeof breakdown.sections)[number];
+  let selected = $state.raw<ReadonlySet<CombatReportItemLine | ItemSection>>(new Set());
+  let selectionAnchor: number | null = null;
+  const itemRows = $derived(breakdown.sections.flatMap(section => [section, ...section.lines]));
   const itemLines = $derived(breakdown.sections.flatMap(section => section.lines));
   const itemBackground = clientTexture("res:/UI/Texture/classes/InvItem/bgNormal.png");
   let equipmentFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
@@ -207,25 +209,20 @@
   }
 
   function select(line: CombatReportItemLine, event: MouseEvent): void {
-    const next = new Set(event.ctrlKey || event.metaKey ? selected : []);
-    if (event.shiftKey && selectionAnchor) {
-      const start = itemLines.indexOf(selectionAnchor), end = itemLines.indexOf(line);
-      for (const item of itemLines.slice(Math.min(start, end), Math.max(start, end) + 1)) next.add(item);
-    } else if (next.has(line)) next.delete(line);
-    else next.add(line);
-    if (!event.shiftKey) selectionAnchor = line;
-    selected = next;
-    if (!event.ctrlKey && !event.metaKey) includeHeaders = false;
+    const next = selectScrollRow(itemRows, selected, selectionAnchor, itemRows.indexOf(line),
+      event.shiftKey, event.ctrlKey || event.metaKey);
+    selected = next.rows;
+    selectionAnchor = next.anchor;
   }
 
-  function sectionLabel(section: (typeof breakdown.sections)[number]): string {
+  function sectionLabel(section: ItemSection): string {
     return section.name === "Other" ? section.fallback : word(section.name, section.fallback);
   }
 
   function itemClipboardText(): string {
-    const copyAll = selected.size === 0 && !includeHeaders;
+    const copyAll = selected.size === 0;
     return breakdown.sections.flatMap(section => [
-      ...(copyAll || includeHeaders ? [sectionLabel(section)] : []),
+      ...(copyAll || selected.has(section) ? [sectionLabel(section)] : []),
       ...section.lines.filter(item => copyAll || selected.has(item)).map(item => [
         typeName(item.item.typeID), String(item.quantity), blueprintKind(item),
         item.result === "destroyed" ? word("Destroyed", "Destroyed") : word("Dropped", "Dropped"),
@@ -247,10 +244,8 @@
     if (key !== "a" && key !== "c") return;
     event.preventDefault();
     event.stopPropagation();
-    if (key === "a") {
-      selected = new Set(itemLines);
-      includeHeaders = true;
-    } else {
+    if (key === "a") selected = new Set(itemRows);
+    else {
       const text = itemClipboardText();
       if (text) void navigator.clipboard.writeText(text).catch(cause => { actionError = panelErrorWords(cause); });
     }
@@ -467,7 +462,7 @@
       <div class="item-groups">
         {#each breakdown.sections as section (section.name)}
           <div class="item-group" data-rack={section.name}>
-            <h4>
+            <h4 class:range-selected={selected.has(section)}>
               <img src={clientTexture("res:/UI/Texture/Icons/" + section.icon + ".png")} width="24" height="24" alt="" />
               <span>{sectionLabel(section)}</span>
             </h4>
@@ -577,7 +572,7 @@
   .kill-item-picture > :global(.type-icon) { position: absolute; top: 1px; width: 100%; height: 100%; }
   .kill-item-badge { position: absolute; top: 0; left: 0; width: 12px; height: 12px; }
   .kill-item.dropped { background: color-mix(in srgb, #658e72 23%, transparent); }
-  .kill-item:hover, .kill-item[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--color-line-strong); }
+  .kill-item:hover, .kill-item[aria-pressed="true"], .range-selected { box-shadow: inset 0 0 0 1px var(--color-line-strong); }
   .item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .quantity { font-variant-numeric: tabular-nums; }
   .empty-items { padding: 6px; color: var(--color-muted); }
