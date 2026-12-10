@@ -147,7 +147,7 @@ function portraitApparelPreview(resources, typeID, fileFor) {
   const augmentation = portraitAugmentationResource(path);
   const headwear = isPortraitPreviewHeadwearType(source);
   if (!tattoo && !sleeve && !augmentation && !headwear && !isPortraitApparelType(source)) return null;
-  const file = fileFor(source);
+  const file = fileFor(`res:/graphics/character/${model}/paperdoll/${row.resPath.toLowerCase()}`);
   if (!file || !fs.existsSync(file)) return null;
   if (tattoo) return { model, slot: "tattoo/head", asset: `/client-assets/portrait-head/${model}/tattoo/head/${tattoo}.json` };
   if (sleeve) return { model, slot: `tattoo/${side}`, asset: portraitSleeveAsset(model, side, sleeve) };

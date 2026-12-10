@@ -1,9 +1,10 @@
 import { parse } from "yaml";
 
-// The installed male Aurora outfit and T-shirt type filenames contain a space.
+// The installed men's Aurora apparel type filenames contain a space.
 const outfitTypeNames = new Map([
   ["explorationsuit_m01_aurora", "explorationsuit_m01_ aurora"],
   ["tshirtm01_aurora", "tshirtm01_ aurora"],
+  ["headwear_cap_m01_aurora", "headwear_cap_m01_ aurora"],
 ]);
 const outfitAliases = new Map(Array.from(outfitTypeNames, ([alias, name]) => [name, alias]));
 
