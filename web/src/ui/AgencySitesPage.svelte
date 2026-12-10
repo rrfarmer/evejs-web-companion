@@ -30,6 +30,7 @@
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { shownSecurity } from "../bridge/systemSecurity.ts";
+  import { isCorporationOwner } from "../bridge/mail.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
   import { SHORT_INTERVAL_WORD_LABELS, shortWrittenInterval } from "../bridge/timeInterval.ts";
   import { DISTANCE, ANY, SECURITY_FILTER } from "../bridge/agencyAgents.ts";
@@ -41,7 +42,11 @@
   import { trackedJobsChanged } from "./jobTracking.ts";
   import type { BookmarkPlace } from "../bridge/locationsList.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
+  import { clientTexture } from "../play/window.ts";
   import BookmarkWindow from "./BookmarkWindow.svelte";
+  import OwnerPicture from "./OwnerPicture.svelte";
+  import { startLinkDrag } from "./linkFollowers.ts";
+  import { showInfo, type InfoSubject } from "./showInfo.ts";
   import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
 
   let { store, flow, kind = "combat", filters = $bindable(DEFAULT_SITE_FILTERS), onShowSystem, onShowMapBrowser }: {
@@ -54,6 +59,9 @@
   } = $props();
   const escalations = $derived(kind === "escalation");
   const locationMenu = new ContextMenu();
+  const systemInfoIcon = clientTexture("res:/UI/Texture/Icons/38_16_208.png");
+  const ownerLogos = $derived(flow.ownerLogos);
+  $effect(() => { if (escalations) flow.loadOwnerLogos(); });
   let bookmark = $state.raw<BookmarkPlace | null>(null);
   onDestroy(() => locationMenu.close());
   const homefront = $derived(kind === "homefront");
@@ -154,6 +162,17 @@
   const chosenSite = $derived(escalations
     ? chosenSystem?.sites.find(entry => entry?.instanceID === escalationID) ?? chosenSystem?.sites[0]
     : chosenSystem?.sites[site]);
+  const hostile = $derived.by(() => {
+    const id = chosenSite?.factionID;
+    if (!escalations || !id || id === 500021) return null;
+    const corporation = isCorporationOwner(id);
+    const subject: InfoSubject = corporation ? { kind: "corporation", corporationID: id } : { kind: "faction", factionID: id };
+    const type = corporation ? 2 : 30;
+    const name = resolvedName($names.resolved, "owner", id, "");
+    const path = corporation ? $ownerLogos?.corporations[id] : $ownerLogos?.factionsSmall[id] ?? $ownerLogos?.factions[id];
+    return { subject, name, path: path ? clientTexture(path) : null, url: `showinfo:${type}//${id}` };
+  });
+
   let homefrontJobs = $state<ReadonlySet<number>>(new Set());
   $effect(() => {
     if (!homefront) return;
@@ -276,7 +295,17 @@
     <h3>{word(escalations ? "UI/Agency/EscalationsInSystem" : signatures ? "UI/Agency/SignaturesInSystem" : belts ? "UI/Agency/BeltsInSystem" : "UI/Agency/SitesInSystem")}</h3>
     {#if chosenSystem}{@const s = chosenSystem}{@const action = actionOf(s)}
       {#if escalations}<p class="asi-warning top">⚠ {word("UI/Agency/EscalationDescription", { systemName: resolvedName($names.resolved, "system", s.solarSystemID, "") })}</p>{/if}
-      <div class="asi-system">{systemText(s)}</div>
+      <div class="asi-system">
+        <span>{systemText(s)}</span>
+        {#if escalations}
+          <button type="button" class="asi-system-info" title={word("UI/Commands/ShowInfo")} aria-label={word("UI/Commands/ShowInfo")}
+            onclick={() => showInfo({ kind: "mapLocation", typeID: 5, itemID: s.solarSystemID })}
+            aria-haspopup="menu" oncontextmenu={event => openLocationMenu(event, s.solarSystemID)}
+            onkeydown={event => locationMenuKey(event, s.solarSystemID)}>
+            <img src={systemInfoIcon} width="16" height="16" alt="" />
+          </button>
+        {/if}
+      </div>
       <div class="asi-list" class:short={belts || escalations}>
         {#each s.sites as entry, i (i)}
           <button type="button" class="asi-entry" class:on={escalations ? chosenSite === entry : site === i}
@@ -306,7 +335,23 @@
         <h4>{word("UI/Agency/ContentDifficulty")}</h4>
         <p>{chosenSite && chosenSite.difficulty !== null ? word("UI/Agency/LevelX", { level: chosenSite.difficulty }) : word("UI/Common/Unknown")}</p>
         <h4>{word("UI/Agency/RoamingEnemies")}</h4>
-        <p>{chosenSite?.factionID ? resolvedName($names.resolved, "owner", chosenSite.factionID, "") : word("UI/Common/Unknown")}</p>
+        {#if escalations}
+          {#if hostile}
+            {@const owner = hostile}
+            <div class="asi-hostile">
+              <button type="button" class="asi-hostile-icon" title={owner.name} aria-label={owner.name}
+                onclick={() => showInfo(owner.subject)} draggable="true"
+                ondragstart={event => startLinkDrag(event, owner.url, owner.name)}>
+                <OwnerPicture name={owner.name} urls={owner.path ? [owner.path] : []} size={32} />
+              </button>
+              <button type="button" class="asi-hostile-link evelink" onclick={() => showInfo(owner.subject)}>{owner.name}</button>
+            </div>
+          {:else}
+            <p>{word("UI/Common/Unknown")}</p>
+          {/if}
+        {:else}
+          <p>{chosenSite?.factionID ? resolvedName($names.resolved, "owner", chosenSite.factionID, "") : word("UI/Common/Unknown")}</p>
+        {/if}
       {/if}
       {#if action || (homefront && chosenSite && homefrontJobs.has(chosenSite.instanceID))}
         <div class="asi-buttons">
@@ -343,7 +388,14 @@
   .asi-card:hover { background: rgb(255 255 255 / 0.08); }
   .asi-card.on { border-color: rgb(255 255 255 / 0.6); background: rgb(255 255 255 / 0.1); }
   .asi-details { width: 400px; flex: none; overflow: auto; }
-  .asi-system { height: 22px; margin-bottom: 10px; font-size: 14px; }
+  .asi-system { display: flex; align-items: center; gap: 4px; height: 22px; margin-bottom: 10px; font-size: 14px; }
+  .asi-system-info, .asi-hostile-icon { display: grid; place-items: center; padding: 0; min-height: 0;
+    border: 0; background: transparent; cursor: pointer; }
+  .asi-system-info { width: 16px; height: 16px; }
+  .asi-hostile { display: flex; align-items: center; gap: 8px; }
+  .asi-hostile-icon { width: 32px; height: 32px; }
+  .asi-hostile-icon > :global(.owner-picture) { background: transparent; }
+  .asi-hostile-link { font: inherit; padding: 0; border: 0; background: none; cursor: pointer; }
   .asi-list { height: 150px; overflow: auto; background: rgb(0 0 0 / 0.3); }
   .asi-entry { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; padding: 4px 8px; font-size: 12px; }
   .asi-entry:hover { background: rgb(255 255 255 / 0.06); }
