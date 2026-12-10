@@ -99,6 +99,10 @@
   const station = session.store.station;
   // svelte-ignore state_referenced_locally
   const flow = session.flow;
+  let combatReports: ReturnType<typeof CombatReportWindows> | undefined = $state();
+  export function closeFullBodyPreview(): void {
+    combatReports?.closeFullBodyPreview();
+  }
   // svelte-ignore state_referenced_locally
   const said = flow.dialogsSaid;
   // svelte-ignore state_referenced_locally
@@ -1121,7 +1125,7 @@
   }
 </script>
 
-<CombatReportWindows store={session.store} {flow} {inFront} host={windowHost} {onOpenIndustry} />
+<CombatReportWindows bind:this={combatReports} store={session.store} {flow} {inFront} host={windowHost} {onOpenIndustry} />
 
 {#if $academyTravel && inFront}
   <AcademyTravelConversation {session} />

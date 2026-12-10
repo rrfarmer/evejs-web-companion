@@ -39,6 +39,9 @@
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number } | null>(null);
   let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number } | null>(null);
   let typePreview = $state.raw<{ typeID: number; rect: WindowRect; z: number } | null>(null);
+  export function closeFullBodyPreview(): void {
+    characterPreview = null;
+  }
   let portraitOpening = 0;
   let previousHost: InfoWindowHost | null = null;
   let displayed: readonly CombatReportWindow[] = [];
@@ -208,7 +211,7 @@
         <CharacterPreviewWindow {store} {flow} characterID={characterPreview.characterID} appearance={characterPreview.appearance}
           rect={characterPreview.rect} z={characterPreview.z}
           minWidth={Math.min(host.element.clientWidth || innerWidth, 420)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
-          focused={characterPreview.z >= host.topZ()} onFocus={focusCharacterPreview} onClose={() => characterPreview = null}
+          focused={characterPreview.z >= host.topZ()} onFocus={focusCharacterPreview} onClose={closeFullBodyPreview}
           onPortrait={() => { if (characterPreview) showPortrait(characterPreview.characterID); }}
           onMove={(x, y) => { if (characterPreview) characterPreview = { ...characterPreview, rect: { ...characterPreview.rect, x, y } }; }}
           onResize={rect => { if (characterPreview) characterPreview = { ...characterPreview, rect }; }} />

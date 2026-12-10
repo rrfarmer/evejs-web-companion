@@ -2053,6 +2053,7 @@
   // One window layer for every window of the play mode: the app's (DesktopWindow), its info windows, and the space
   // view's own (overview, selected item, the scanner). The one last clicked or opened goes on top of all of them.
   let windowsEl = $state<HTMLDivElement | null>(null);
+  let clientDialogs: ReturnType<typeof ClientDialogs> | undefined = $state();
   /**
    * The windows' sounds as carbonui makes them (uiconst SOUND_*): Window.CloseByUser SOUND_CLOSE, the collapse
    * SOUND_COLLAPSE, a Button's or Tab's click SOUND_BUTTON_CLICK and hover SOUND_BUTTON_HOVER, a Checkbox
@@ -2279,7 +2280,12 @@
       } },
     { label: "Character Recustomization", icon: "charcustomization", available: docked, upwell: true,
       upwellLabel: dockedViewWord("UI/Station/CharacterRecustomization", "Re-customization"),
-      select: () => open("characterRecustomization") },
+      select: () => {
+        closePlayWindow("characterSheet");
+        clientDialogs?.closeFullBodyPreview();
+        open("characterRecustomization");
+        activeWinKey = "characterRecustomization";
+      } },
   ].flatMap(service => {
     if (dockedStructureID === null) {
       const restricted = lobbyRestrictions[service.icon] ?? null;
@@ -6911,7 +6917,7 @@
       word={(label, own) => { const t = session?.store.words.get().templates[label]; return typeof t === "string" && t !== "" ? plainText(t) : own; }}
       onAbort={() => void session?.flow.abortSafeLogoff().catch(() => {})} onQuitChange={(q) => { safeLogoffQuitting = q; }} />
   {/if}
-  <ErrorBoundary name="Client dialogs"><ClientDialogs {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
+  <ErrorBoundary name="Client dialogs"><ClientDialogs bind:this={clientDialogs} {session} inFront={true} showRepairShop={false} windowHost={windowsEl ? infoHost : null} onOpenIndustry={() => open("industry")} /></ErrorBoundary>
   {#key session.id}
     <ErrorBoundary name="Chat invitations"><ChatInvitations {session} inFront={true} /></ErrorBoundary>
     <ErrorBoundary name="Direct trades">
