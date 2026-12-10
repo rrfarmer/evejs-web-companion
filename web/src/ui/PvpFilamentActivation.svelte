@@ -28,6 +28,10 @@
   } as const;
   const icon = clientTexture("res:/ui/texture/WindowIcons/provingGrounds.png");
   const timerIcon = clientTexture("res:/ui/texture/crimewatch/deadspace.png");
+  const traceIcon = clientTexture("res:/ui/texture/WindowIcons/abyssalFilament.png");
+  const errorIcon = clientTexture("res:/UI/Texture/classes/Agency/iconExclamation.png");
+  const tooltipID = $props.id();
+  const shipRestrictionTypeID = 44213;
   const provingGroundsDuration = 9_000_000_000n;
   const words = $derived(store.words);
   const names = $derived(store.names);
@@ -86,26 +90,40 @@
       <p>{word("inactive", "The Proving Grounds event is inactive.")}</p>
     </div>
   {:else}
-    <div class="event">
+    <div class="event pvp-filament-summary">
       <TypeIcon {typeID} name={filament} size="lg" />
       <div><LabelText markup={body(event.filamentDescriptionID || event.descriptionID)} inline /></div>
     </div>
-    <div>
-      <h4>{word("rules", "Ship Restrictions")}</h4>
-      <LabelText markup={body(event.restrictionsDescriptionID || event.restrictionsID)} inline />
+    <div class="event pvp-ship-rules">
+      <TypeIcon typeID={shipRestrictionTypeID} name={word("rules", "Ship Restrictions")} size="lg" />
+      <div>
+        <h4>{word("rules", "Ship Restrictions")}</h4>
+        <LabelText markup={body(event.restrictionsDescriptionID || event.restrictionsID)} inline />
+      </div>
     </div>
     {#if word("traceBody")}
-      <div><h4>{word("trace")}</h4><p>{word("traceBody")}</p></div>
+      <div class="event pvp-trace-rules">
+        <img src={traceIcon} width="56" height="56" alt="" />
+        <div><h4>{word("trace")}</h4><p>{word("traceBody")}</p></div>
+      </div>
     {/if}
     <p class="pvp-timer">
       <img src={timerIcon} width="24" height="24" alt="" />
       <LabelText markup={timerDescription} inline />
     </p>
-    <p class="docked">{dockedMessage}</p>
     <footer>
-      <button type="button" disabled>{word("activate", "Activate")}</button>
+      <div class="pvp-check">
+        <button class="pvp-activate" type="button" aria-disabled="true" aria-describedby={tooltipID}>
+          <img src={errorIcon} width="20" height="20" alt="" />
+          {word("activate", "Activate")}
+        </button>
+        <div class="docked" role="tooltip" id={tooltipID}>{dockedMessage}</div>
+      </div>
       {#if openDetails}
-        <button type="button" onclick={() => openDetails(typeID)}>{word("info", "The Proving Grounds")}</button>
+        <button class="pvp-info" type="button" aria-label={word("info", "The Proving Grounds")} title={word("info", "The Proving Grounds")}
+          onclick={() => openDetails(typeID)}>
+          <img src={icon} width="24" height="24" alt="" />
+        </button>
       {/if}
     </footer>
   {/if}
@@ -119,6 +137,15 @@
   h3, h4, p { margin: 0; }
   .inactive { display: grid; align-content: center; justify-items: center; gap: 14px; min-height: 250px; text-align: center; }
   .event, .pvp-timer { display: flex; align-items: center; gap: 10px; }
-  .pvp-timer img { flex: none; }
-  .docked { color: #f3a6a6; }
+  .event img, .pvp-timer img { flex: none; }
+  .pvp-filament-summary :global(.type-icon) { flex: none; width: 64px; height: 64px; }
+  .pvp-ship-rules :global(.type-icon) { flex: none; width: 56px; height: 56px; }
+  .pvp-check { position: relative; margin-inline: auto; }
+  .pvp-activate { position: relative; min-width: 120px; min-height: 28px; padding-inline: 26px; color: #f3a6a6; cursor: default; }
+  .pvp-activate img { position: absolute; top: 50%; inset-inline-start: 4px; transform: translateY(-50%); }
+  .docked { position: absolute; z-index: 1; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: max-content;
+    max-width: min(320px, calc(100vw - 40px)); padding: 6px 8px; color: #f3a6a6; background: #21171b;
+    border: 1px solid #79464d; visibility: hidden; pointer-events: none; }
+  .pvp-check:hover .docked, .pvp-activate:focus-visible + .docked { visibility: visible; }
+  .pvp-info { position: absolute; inset-inline-end: 12px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
 </style>
