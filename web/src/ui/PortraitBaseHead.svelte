@@ -555,6 +555,7 @@
       waistTuck?: WaistTuck;
       bootTuck?: TuckRules;
       bootMask?: CroppedMapAsset; bodyCutout?: CroppedMapAsset; innerSleeve?: string; bareUpperBody?: string[];
+      normalMasked?: boolean;
       diffuseRect?: number[]; zonesRect?: number[]; normalRect?: number[];
     };
     const manifest = async (url: string): Promise<Garment> => {
@@ -594,11 +595,14 @@
           ${plugDelta}
           vec3 mapN = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));`));
     };
-    const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture) => {
-      if (!cutout && !bodyComplexion && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length && !bodyTattoos) return;
-      if (cutout || bodyAging || plugColor || bodyAugmentations.length || bodyTattoos) surface.defines = { ...surface.defines, USE_UV: "" };
+    const configureBodySkin = (surface: THREE.MeshStandardMaterial, cutout?: PortraitCroppedTexture,
+      suitNormal?: PortraitCroppedTexture) => {
+      if (!cutout && !suitNormal && !bodyComplexion && !bodyFreckles && !bodyAging && !plugColor && !bodyAugmentations.length && !bodyTattoos) return;
+      if (cutout || suitNormal || bodyAging || plugColor || bodyAugmentations.length || bodyTattoos) {
+        surface.defines = { ...surface.defines, USE_UV: "" };
+      }
       // Three.js supplies the tangent frame when a normal map is bound. Bare skin starts with a flat normal.
-      surface.normalMap = plugFinish?.twist.texture ?? bodyAging?.twist.texture ?? augmentationNormalMap(bodyAugmentations);
+      surface.normalMap = suitNormal?.texture ?? plugFinish?.twist.texture ?? bodyAging?.twist.texture ?? augmentationNormalMap(bodyAugmentations);
       surface.onBeforeCompile = shader => {
         if (bodyComplexion && surface.map) bindPortraitComplexion(shader, bodyComplexion, complexionColors, "portraitBodyComplexion");
         if (bodyFreckles && surface.map) compositePortraitColorLayer(shader, "portraitBodyFreckles", bodyFreckles);
@@ -607,15 +611,19 @@
         if (bodyAging) bindPortraitTwist(shader, bodyAging, "portraitBodyAging");
         bindBodyAugmentations(shader, bodyAugmentations, "vUv");
         bindPortraitArmTattoos(shader, bodyTattoos, "vUv");
+        if (suitNormal) bindPortraitAugmentationFinish(shader, {
+          normal: suitNormal, maskedNormal: true, twist: null, specular: null, weight: 1,
+        }, "vUv", "outfitSkin");
         if (surface.normalMap) {
           applyBodyNormal(shader, "vec2 xy = vec2(0.0);", `
             ${plugFinish ? "xy = portraitBodyPlugNormalDelta(vUv);" : ""}
             ${bodyAging ? "xy = clamp(xy + portraitBodyAgingNormalDelta(vUv), -1.0, 1.0);" : ""}
+            ${suitNormal ? "xy = applyOutfitSkinNormal(xy, vUv, 1.0, 1.0);" : ""}
             ${augmentationNormals(bodyAugmentations, "vUv", "1.0")}`);
         }
         if (cutout) applyGarmentCutout(shader, cutout, "vUv");
       };
-      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}:${bodyTattoos?.sleeves.length ?? 0}`;
+      surface.customProgramCacheKey = () => `outfit:skin:${Boolean(cutout)}:${Boolean(suitNormal)}:${Boolean(bodyComplexion)}:${Boolean(bodyComplexion?.specular)}:${Boolean(bodyFreckles && surface.map)}:${Boolean(bodyAging)}:${Boolean(plugColor)}:${Boolean(plugFinish)}:${augmentationKey(bodyAugmentations)}:${bodyTattoos?.sleeves.length ?? 0}`;
     };
     let garmentFit: readonly PortraitMorph[] = [];
     const bodyPartOcclusions = new Map<string, number>();
@@ -769,7 +777,11 @@
         if (cutout && diffuse) applyGarmentCutout(shader, cutout);
         if (waistMask && diffuse) applyGarmentCutout(shader, waistMask, "vMapUv", "outfitWaistMask");
         if (garment.normalMap) {
-          const baseXY = !normal ? "vec2 xy = vec2(0.0);" : cropped ? `
+          const baseXY = !normal ? "vec2 xy = vec2(0.0);" : data.normalMasked && cropped ? `
+              vec2 normalUV = shirtUV(vNormalMapUv, shirtNormalRect);
+              vec4 masked = texture2D(normalMap, normalUV);
+              vec2 xy = (masked.rg * 2.0 - 1.0) * masked.b * shirtClip(normalUV);
+            ` : cropped ? `
               vec2 normalUV = shirtUV(vNormalMapUv, shirtNormalRect);
               vec2 xy = (texture2D(normalMap, normalUV).ag * 2.0 - 1.0) * ${skinBase ? "shirtAlpha * " : ""}shirtClip(normalUV);
             ` : "vec2 xy = texture2D(normalMap, vNormalMapUv).ag * 2.0 - 1.0;";
@@ -779,7 +791,7 @@
             ${augmentationNormals(augments, "vNormalMapUv", "1.0 - shirtAlpha")}`);
         }
       };
-      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
+      garment.customProgramCacheKey = () => `outfit:${Boolean(zones && diffuse)}:${Boolean(normal)}:${Boolean(data.normalMasked)}:${Boolean(skinBase)}:${cropped}:${Boolean(diffuseOverlay)}:${Boolean(patternMap)}:${Boolean(cutout)}:${Boolean(waistMask)}:${Boolean(complexionFinish)}:${Boolean(complexionFinish?.specular)}:${Boolean(bodyFreckles && diffuse && skinBase)}:${Boolean(agingFinish)}:${Boolean(plugs)}:${Boolean(plugsFinish)}:${augmentationKey(augments)}:${sleeves?.sleeves.length ?? 0}`;
       return garment;
     };
     const loadGarment = async (data: Garment, group: THREE.Group, mask?: CroppedMapAsset, tights?: Garment, innerSleeve?: string,
@@ -808,6 +820,8 @@
       }
       const garment = await loadGarmentMaterial(data, embeddedLegs ? null : cutout, waistMask);
       if (!garment) return;
+      const suitNormal = data.normalMasked && garment.normalMap && data.normalRect
+        ? { texture: garment.normalMap, rect: new THREE.Vector4().fromArray(data.normalRect) } : undefined;
       const legSurface = embeddedLegs && tights ? await loadGarmentMaterial(tights, cutout).catch(error => {
         garment.dispose();
         throw error;
@@ -826,7 +840,7 @@
         if (name === "LegsShape" && legSurface) node.material = legSurface;
         else if (bareSkin && skin) {
           const surface = skin.clone();
-          configureBodySkin(surface, cutout && (!embeddedLegs || name === "LegsShape") ? cutout : undefined);
+          configureBodySkin(surface, cutout && (!embeddedLegs || name === "LegsShape") ? cutout : undefined, suitNormal);
           node.material = surface;
         } else node.material = garment;
       });
@@ -840,8 +854,15 @@
       }
     };
     void (async () => {
+      const outer = await manifest(source);
+      if (retired) return;
+      const outfitOcclusions = outer.occludes.map(path => path.toLowerCase().split("#", 1)[0]);
+      const visibleAugmentations = augmentationSelections.filter(selection => {
+        const modifier = /\/(makeup\/[^/]+\/[^/]+)\/[^/]+\.json$/.exec(selection.asset.toLowerCase())?.[1];
+        return !modifier || !outfitOcclusions.some(path => modifier === path || modifier.startsWith(path + "/"));
+      });
       const [augmentations, tattoos] = await Promise.all([
-        Promise.all(augmentationSelections.map(selection => readSurfaceLayer(selection, "body", maps, () => retired))),
+        Promise.all(visibleAugmentations.map(selection => readSurfaceLayer(selection, "body", maps, () => retired))),
         loadPortraitArmTattoos(gender, sleeveSelections, texture).catch(() => null),
       ]);
       const loaded = augmentations.filter(layer => layer !== null);
@@ -883,7 +904,6 @@
         }
         if (retired) return;
       }
-      const outer = await manifest(source);
       const worn = [outer];
       const occludes = new Set(outer.occludes);
       if (!outer.skinBase) {
