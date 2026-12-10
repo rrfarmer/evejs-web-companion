@@ -104,7 +104,7 @@
         <ShipInfoContent store={session.store} flow={session.flow} subject={w.subject} typeID={w.entry.identity.typeID} {expanded} height={w.h - 46} requirementsRequest={w.requirementsRequest} skinsRequest={w.skinsRequest}
           active={visible && !w.minimized && (!host?.mobile || w.modal || w.id === mobileID)} openParagonHub={host?.openParagonHub} />
       {:else}<ShowInfo store={session.store} flow={session.flow} subject={w.subject} corporationResult={w.visibleCorporationResult}
-        toggleShipSkinr={host?.toggleShipSkinr} {onOpenIndustry} {onViewPlanet} />{/if}
+        canOpenPreview={Boolean(host)} toggleShipSkinr={host?.toggleShipSkinr} {onOpenIndustry} {onViewPlanet} />{/if}
     </ErrorBoundary>{/if}</div>
   {/key}
 {/snippet}

@@ -42,6 +42,7 @@
   import { formatIsk } from "./isk.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
+  import { resolveTypePreview, type TypePreviewTarget } from "../bridge/typePreview.ts";
   import { allianceLogoUrl, portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import OwnerPicture from "./OwnerPicture.svelte";
   import { DATE_LABELS, formatTemplate, plainText, type FormatContext } from "../bridge/clientWords.ts";
@@ -73,9 +74,10 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { AgentRow, SpaceEntity } from "../store/types.ts";
 
-  let { store: pilotStore, flow: pilotFlow, subject: windowSubject, corporationResult: windowCorporationResult, shipLiveOnly = false, toggleShipSkinr, onOpenIndustry, onViewPlanet }: {
+  let { store: pilotStore, flow: pilotFlow, subject: windowSubject, corporationResult: windowCorporationResult, shipLiveOnly = false, canOpenPreview = false, toggleShipSkinr, onOpenIndustry, onViewPlanet }: {
     store: ClientStore; flow: AppFlow; subject: ReadableSignal<InfoSubject | null>;
     corporationResult?: ReadableSignal<CorporationInfoRead | null | undefined> | null; shipLiveOnly?: boolean;
+    canOpenPreview?: boolean;
     toggleShipSkinr?: () => void;
     onOpenIndustry?: () => void;
     onViewPlanet?: (planetID: number) => void;
@@ -162,6 +164,25 @@
     categoryID: number | null; marketGroupID: number | null; published: boolean;
     volume: number | null; mass: number | null } | null>(null);
   let footerLists = $state<{ typeID: number; held: readonly number[] } | null>(null);
+  const previewLabel = "UI/Preview/Preview";
+  let preview = $state.raw<{ typeID: number; target: TypePreviewTarget } | null>(null);
+  const previewTarget = $derived(preview?.typeID === typeID ? preview?.target : null);
+  $effect(() => {
+    const id = typeID;
+    const kind = $subject?.kind;
+    const facts = headFacts;
+    preview = null;
+    if (!canOpenPreview || shipLiveOnly || id === null || facts?.typeID !== id ||
+      (kind !== "type" && kind !== "module" && kind !== "spaceObject")) return;
+    const request = new AbortController();
+    void resolveTypePreview(flow, id, facts, request.signal).then(target => {
+      if (target && !request.signal.aborted) {
+        preview = { typeID: id, target };
+        flow.requestWords([previewLabel]);
+      }
+    }).catch(() => {});
+    return () => request.abort();
+  });
   const marketLabel = "UI/Inventory/ItemActions/ViewTypesMarketDetails";
   const contractsLabel = "UI/Inventory/ItemActions/FindInContracts";
   const industryLabel = "UI/Industry/ViewInIndustry";
@@ -1495,7 +1516,7 @@
       {:else if $subject.kind === "rank"}
         <TypeIcon typeID={null} name={title} size="lg" imageUrl={clientTexture(`res:/UI/Texture/Medals/Ranks/${$subject.factionID}_${$subject.rank}.png`)} />
       {:else}
-      <span class="info-head-icon">
+      {#snippet typePicture()}
       {#if headBlueprintStyle && typeID !== null}<BlueprintIcon {typeID} name={title} size="lg" style={headBlueprintStyle} />{:else}
       <TypeIcon
         {typeID}
@@ -1505,7 +1526,16 @@
         fallbackText={corporationRead?.info.tickerName || allianceRead?.shortName || ($subject.kind === "faction" || $subject.kind === "character" ? null : abbreviate(title))} />
       {/if}
       {#if headTech}<img class="info-head-tech" alt="" title={headTech.hint} src={clientTexture(headTech.path)} />{/if}
-      </span>
+      {/snippet}
+      {#if previewTarget}
+        <button type="button" class="info-head-icon preview-info-icon" data-info-preview={typeID}
+          aria-label={`${word(previewLabel) || "Preview"} ${title}`} title={word(previewLabel) || "Preview"}
+          onclick={() => { if (previewTarget) flow.openTypePreview(previewTarget); }}>
+          {@render typePicture()}
+        </button>
+      {:else}
+        <span class="info-head-icon">{@render typePicture()}</span>
+      {/if}
       {/if}
       <div class="info-identity">
         <h2>{title}</h2>
@@ -2005,6 +2035,7 @@
   .info-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 8px; }
   /* infoContentBase techicon: 16 x 16 at the main icon's top left */
   .info-head-icon { position: relative; display: inline-block; flex: none; }
+  .preview-info-icon { padding: 0; border: 0; background: none; cursor: zoom-in; }
   .info-head-tech { position: absolute; left: 0; top: 0; width: 16px; height: 16px; max-width: none; z-index: 1; pointer-events: auto; }
   .character-info-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin: 8px 0; border-bottom: 1px solid #ffffff30; }
   .character-info-tabs button { padding: 5px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }

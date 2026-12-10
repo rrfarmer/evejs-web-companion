@@ -5,6 +5,7 @@
   import { KILL_REPORT_BREAKDOWN_WORDS } from "../bridge/combatReportBreakdown.ts";
   import { COMBAT_REPORT_LABEL, combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatReportWindow } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
+  import type { PreviewSkin } from "../bridge/typePreview.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { resolvedName } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -26,6 +27,7 @@
     store: ClientStore; flow: AppFlow; inFront: boolean; host: InfoWindowHost | null; onOpenIndustry: () => void;
   } = $props();
   const windows = $derived(flow.combatReportWindows), words = $derived(store.words), names = $derived(store.names);
+  const typePreviewRequest = $derived(flow.typePreviewRequest);
   const word = (key: string, fallback: string) => plainText($words.templates[key] || fallback);
   const caption = $derived(word(COMBAT_REPORT_LABEL, "Kill Report"));
   const dragLabel = "UI/Corporations/Wars/DragToShare";
@@ -41,7 +43,7 @@
   let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number; minimized: boolean } | null>(null);
   let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number; minimized: boolean } | null>(null);
   let typePreview = $state.raw<{
-    typeID: number; skin: { licenseTypeID: number; materialSetID: number } | null;
+    typeID: number; skin: PreviewSkin | null;
     rect: WindowRect; z: number; minimized: boolean;
   } | null>(null);
   export function closeFullBodyPreview(): void {
@@ -105,6 +107,13 @@
     void flow;
     layout = {};
     registeredPlaces = {};
+  });
+  $effect(() => {
+    if (!host || !inFront || !$typePreviewRequest) return;
+    untrack(() => {
+      const request = flow.takeTypePreview();
+      if (request) showTypePreview(request.typeID, request.skin);
+    });
   });
 
   $effect(() => {
@@ -228,7 +237,7 @@
     if (top > portrait.z) portrait = { ...portrait, z: top + 1 };
   }
 
-  function showTypePreview(typeID: number, skin: { licenseTypeID: number; materialSetID: number } | null = null): void {
+  function showTypePreview(typeID: number, skin: PreviewSkin | null = null): void {
     if (!host) return;
     const width = host.element.clientWidth || innerWidth, height = host.element.clientHeight || innerHeight;
     const w = Math.min(width, 660), h = Math.min(height, 480);

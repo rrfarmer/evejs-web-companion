@@ -3,11 +3,9 @@
   import { getRaceNameIDs, loadApparelPreview, type ApparelPreview } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { hasPreviewGraphic, isCombatReportSpacePreview } from "../bridge/combatReportBreakdown.ts";
-  import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
   import type { ShipSkinrDesign } from "../bridge/shipSkinr.ts";
-  import { isTurretPreviewGroup } from "../bridge/typePreview.ts";
+  import { isTurretPreviewGroup, resolveTypePreview, type PreviewSkin } from "../bridge/typePreview.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
@@ -22,8 +20,6 @@
   import TypePreviewSkins from "./TypePreviewSkins.svelte";
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
-
-  type PreviewSkin = { licenseTypeID: number; materialSetID: number };
 
   let { store, flow, typeID, skin, rect, z, title, minimized, desktopWidth, desktopHeight, focused,
     onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType, openParagonHub }: {
@@ -212,27 +208,13 @@
     closeMenu();
     try {
       const facts = (await flow.typeFacts([next]).catch(() => null))?.get(next);
-      const license = facts?.categoryID === 91 ? (await loadSkinLicenseTypes().catch(() => null))?.get(next) : null;
-      const materialSetID = license?.materialSetID;
-      const hull = license ? license.hulls[0] : next;
-      const apparelDrop = facts?.categoryID === 30;
-      const supported = license ? typeof materialSetID === "number" && materialSetID > 0 :
-        facts && (facts.categoryID === 6 || apparelDrop || isTurretPreviewGroup(facts.groupID) ||
-          isCombatReportSpacePreview(facts.categoryID, facts.groupID));
-      const previewGarment = apparelDrop ? await loadApparelPreview(next, {
-        ...flow.requestOptions(), signal: request.signal,
-      }).catch(() => null) : null;
-      const available = supported && hull !== undefined && (apparelDrop
-        ? previewGarment !== null
-        : isTurretPreviewGroup(facts?.groupID ?? null)
-          ? await import("../three/turretModel.ts").then(({ turretModelInfo }) => turretModelInfo(hull)).catch(() => null)
-          : await hasPreviewGraphic(hull, request.signal).catch(() => false));
+      const target = await resolveTypePreview(flow, next, facts, request.signal).catch(() => null);
       if (request.signal.aborted || minimized || typeID !== current) return;
-      if (available && hull !== undefined) {
+      if (target) {
         materialChoice = undefined;
         sequenced = null;
-        apparel = previewGarment ? { typeID: hull, garment: previewGarment, descriptionID: facts?.descriptionID ?? null } : null;
-        onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
+        apparel = target.garment ? { typeID: target.typeID, garment: target.garment, descriptionID: facts?.descriptionID ?? null } : null;
+        onPreviewType(target.typeID, target.skin);
       }
       else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
     } finally {

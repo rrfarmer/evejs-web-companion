@@ -1,3 +1,8 @@
+import { loadApparelPreview, type ApparelPreview, type TypeMetaFacts } from "../app/api.ts";
+import type { AppFlow } from "../app/flow.ts";
+import { hasPreviewGraphic, isCombatReportSpacePreview } from "./combatReportBreakdown.ts";
+import { loadSkinLicenseTypes } from "./firstPartySkins.ts";
+
 // inventorycommon.const.turretModuleGroups in client build 3724492.
 const turretGroups = new Set([
   53, 54, 55, 74, 464, 483, 501, 506, 507, 508, 509, 510, 511, 512, 524, 650, 737, 771,
@@ -7,4 +12,37 @@ const turretGroups = new Set([
 
 export function isTurretPreviewGroup(groupID: number | null): boolean {
   return groupID !== null && turretGroups.has(groupID);
+}
+
+export interface PreviewSkin {
+  licenseTypeID: number;
+  materialSetID: number;
+}
+
+export interface TypePreviewTarget {
+  typeID: number;
+  skin?: PreviewSkin;
+  garment?: ApparelPreview;
+}
+
+export async function resolveTypePreview(flow: AppFlow, typeID: number,
+  facts: Pick<TypeMetaFacts, "categoryID" | "groupID"> | null | undefined, signal: AbortSignal): Promise<TypePreviewTarget | null> {
+  if (!facts || signal.aborted) return null;
+  if (facts.categoryID === 30) {
+    const garment = await loadApparelPreview(typeID, { ...flow.requestOptions(), signal });
+    return garment && !signal.aborted ? { typeID, garment } : null;
+  }
+  if (isTurretPreviewGroup(facts.groupID)) {
+    const { turretModelInfo } = await import("../three/turretModel.ts");
+    return await turretModelInfo(typeID) && !signal.aborted ? { typeID } : null;
+  }
+  if (facts.categoryID === 91) {
+    const license = (await loadSkinLicenseTypes()).get(typeID);
+    const hull = license?.hulls[0];
+    const materialSetID = license?.materialSetID;
+    if (hull === undefined || typeof materialSetID !== "number" || materialSetID <= 0 || !await hasPreviewGraphic(hull, signal)) return null;
+    return { typeID: hull, skin: { licenseTypeID: typeID, materialSetID } };
+  }
+  if (facts.categoryID !== 6 && !isCombatReportSpacePreview(facts.categoryID, facts.groupID)) return null;
+  return await hasPreviewGraphic(typeID, signal) ? { typeID } : null;
 }

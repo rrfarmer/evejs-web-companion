@@ -542,6 +542,7 @@ import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMIT
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
 import { combatReportDetails, decodeCombatLog, decodeCombatReport, parseCombatReportUrl, type CombatLogReport, type CombatReportWindow } from "../bridge/combatLog.ts";
+import type { TypePreviewTarget } from "../bridge/typePreview.ts";
 import { decodeBulletins, type CorpBulletin } from "../bridge/corpBulletins.ts";
 import { decodeWars, type CorpWar, type WarAlly } from "../bridge/corpWars.ts";
 
@@ -3385,6 +3386,9 @@ export interface AppFlow {
   corporationKillReports(kind: "kills" | "losses", count: number, offset: number | null): Promise<readonly KillReport[]>;
   personalCombatLog(kind: "kills" | "losses", offset: number | null): Promise<readonly CombatLogReport[]>;
   readonly combatReportWindows: ReadableSignal<readonly CombatReportWindow[]>;
+  readonly typePreviewRequest: ReadableSignal<Omit<TypePreviewTarget, "garment"> | null>;
+  openTypePreview(target: Omit<TypePreviewTarget, "garment">): void;
+  takeTypePreview(): Omit<TypePreviewTarget, "garment"> | null;
   openCombatReport(report: CombatLogReport, shifted?: boolean): void;
   followCombatReportLink(url: string, shifted?: boolean): Promise<void>;
   raiseCombatReportWindow(id: string): void;
@@ -15570,6 +15574,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   const combatReportWindows = createSignal<readonly CombatReportWindow[]>([]);
+  const typePreviewRequest = createSignal<Omit<TypePreviewTarget, "garment"> | null>(null);
   const pendingCombatReportLinks = new Map<string, symbol>();
   const combatReportWindowID = (killID: number, shifted: boolean) => shifted ? `KillReport_${killID}` : "KillReportWnd";
   function showCombatReportWindow(id: string, report: CombatLogReport): void {
@@ -43972,6 +43977,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationApplicationsExpanded,
     corporationKillReports,
     combatReportWindows: readonlySignal(combatReportWindows),
+    typePreviewRequest: readonlySignal(typePreviewRequest),
+    openTypePreview: ({ typeID, skin }) => typePreviewRequest.set({ typeID, skin }),
+    takeTypePreview: () => {
+      const target = typePreviewRequest.get();
+      typePreviewRequest.set(null);
+      return target;
+    },
     openCombatReport,
     followCombatReportLink,
     raiseCombatReportWindow,
