@@ -6,17 +6,19 @@
   const root = $derived(`/client-assets/portrait-outfit/${garment.model}`);
   const mannequin = $derived(garment.model === "female" ? "f" : "m");
   const upper = $derived(garment.slot === "outer" || garment.slot === "topouter" || garment.slot === "topmiddle");
+  const tattoo = $derived(garment.slot.startsWith("tattoo/"));
   const outfit = $derived(upper ? garment.asset : `${root}/topinner/torso_nude/default.json`);
   const apparel = $derived.by((): PortraitApparel => ({
     bottomouter: `${root}/bottomouter/pantsmil${mannequin}01/mannequin.json`,
     feet: `${root}/feet/bootsmil${mannequin}03/mannequin.json`,
     ...(garment.slot === "bottommiddle" ? { bottomouter: undefined } : {}),
-    ...(!upper && garment.slot !== "tattoo/head" ? { [garment.slot]: garment.asset } : {}),
+    ...(!upper && !tattoo ? { [garment.slot]: garment.asset } : {}),
   }));
   const piercings = $derived(garment.slot.startsWith("accessories/") && garment.slot !== "accessories/glasses" &&
     garment.slot !== "accessories/masks" ? [garment.asset] : []);
-  const makeup = $derived<readonly PortraitMakeup[] | undefined>(garment.slot === "tattoo/head"
-    ? [{ asset: garment.asset, weight: 1, gloss: null, tattooPalette: "default_a" }] : undefined);
+  const makeup = $derived<readonly PortraitMakeup[] | undefined>(tattoo
+    ? [{ asset: garment.asset, weight: 1, gloss: null,
+        ...(garment.slot === "tattoo/head" ? { tattooPalette: "default_a" } : {}) }] : undefined);
 </script>
 
 <div class="apparel-model" data-apparel-slot={garment.slot} data-apparel-asset={garment.asset}>

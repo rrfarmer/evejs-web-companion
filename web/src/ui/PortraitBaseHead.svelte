@@ -18,7 +18,7 @@
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
   import { compressedSupport, loadDds } from "../three/ddsTexture";
   import { bindPortraitHeadTattoo, loadPortraitHeadTattoo } from "../three/portraitHeadTattoo";
-  import { applyPortraitArmTattooPose, bindPortraitArmTattoos, loadPortraitArmTattoos,
+  import { applyPortraitArmTattooPose, bindPortraitArmTattoos, loadPortraitArmTattoos, portraitArmTattooPath,
     type PortraitArmTattoos } from "../three/portraitArmTattoo";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
@@ -541,6 +541,7 @@
     const active = renderer;
     const source = outfit;
     const focus = apparelFocus;
+    const focusSleeves = Boolean(focus && portraitArmTattooPath.test(focus));
     const hood = robeHood;
     const tucked = waistTuck === 1;
     const outsideBoots = bootTuck === 1;
@@ -888,6 +889,7 @@
         const part = await loadBodyModel(path);
         if (!part) return;
         object.add(part);
+        if (focusSleeves && path.includes("/sleeveslower/")) focusObject = part;
       }
       const garment = await loadGarmentMaterial(data, embeddedLegs ? null : cutout, waistMask);
       if (!garment) return;

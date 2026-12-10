@@ -6200,7 +6200,7 @@ export type DockedApparelSlot = typeof dockedApparelSlots[number];
 
 export interface ApparelPreview {
   model: PortraitHead;
-  slot: DockedApparelSlot | "tattoo/head";
+  slot: DockedApparelSlot | "tattoo/head" | "tattoo/armleft" | "tattoo/armright";
   asset: string;
 }
 
@@ -6213,6 +6213,11 @@ export async function loadApparelPreview(typeID: number, options: ApiOptions): P
     const asset = row.asset;
     return typeof asset === "string" && portraitHeadTattooPath.exec(asset)?.[1] === model
       ? { model, slot: "tattoo/head", asset } : null;
+  }
+  if (row?.slot === "tattoo/armleft" || row?.slot === "tattoo/armright") {
+    const asset = row.asset;
+    const match = typeof asset === "string" ? portraitSleeveTattooPath.exec(asset) : null;
+    return match?.[1] === model && row.slot === `tattoo/${match[2]}` ? { model, slot: row.slot, asset: match[0] } : null;
   }
   const slot = dockedApparelSlots.find(value => value === row?.slot);
   if (!slot) return null;
