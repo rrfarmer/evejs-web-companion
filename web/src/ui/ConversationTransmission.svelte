@@ -4,19 +4,23 @@
   import LabelText from "./LabelText.svelte";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { speaker, line, closeLabel, portrait, close }: {
+  let { speaker, line, closeLabel, portrait, close, caption, action }: {
     speaker: string; line: string; closeLabel: string; portrait: string | null; close: () => void;
+    caption?: string; action?: { label: string; run: () => void };
   } = $props();
 
   onMount(() => { void playUiEvent("npe_aura_incoming_transmission_play"); });
 </script>
 
-<div class="transmission" role="dialog" aria-label={speaker} tabindex="-1">
+<div class="transmission" role="dialog" aria-label={caption ?? speaker} tabindex="-1">
   {#if portrait}<img alt="" src={clientTexture(portrait)} />{/if}
   <div class="content">
-    <header>{speaker}</header>
+    <header>{#if caption}<small>{caption}</small>{/if}{speaker}</header>
     <div class="line"><LabelText markup={line} /></div>
-    <footer><button type="button" onclick={close}>{closeLabel}</button></footer>
+    <footer>
+      {#if action}<button type="button" onclick={action.run}>{action.label}</button>{/if}
+      <button type="button" onclick={close}>{closeLabel}</button>
+    </footer>
   </div>
 </div>
 
@@ -51,8 +55,9 @@
     border-bottom: 1px solid #82a9c58c;
     background: url("/client-res/ui/texture/classes/conversationui/aurawindowtitlebar.png") center / 100% 100% no-repeat;
   }
+  header small { display: block; opacity: .75; }
   .line { padding: 0 4px; font-size: 13px; line-height: 1.35; }
-  footer { display: flex; justify-content: end; margin-top: 8px; }
+  footer { display: flex; justify-content: end; gap: 6px; margin-top: 8px; }
   button { color: #e8f5ff; background: #243c4f; border: 1px solid #8badc6; border-radius: 2px; padding: 3px 13px; cursor: pointer; }
   button:hover, button:focus-visible { background: #396185; }
 </style>

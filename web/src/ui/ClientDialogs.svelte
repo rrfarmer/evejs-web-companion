@@ -38,6 +38,7 @@
   import type { Session } from "../app/sessions.ts";
   import AcademyTravelConversation from "./AcademyTravelConversation.svelte";
   import ObservatoryConversation from "./ObservatoryConversation.svelte";
+  import ExpeditionTransmission from "./ExpeditionTransmission.svelte";
   import type { MultiBuyAsk, MultiBuyRow, SaidDialog } from "../app/flow.ts";
   import type { QuestionWords } from "../store/types.ts";
   import { resolvedName, type NameKind } from "../store/names.ts";
@@ -89,6 +90,7 @@
   } = $props();
   const academyTravel = $derived(session.flow.academyTravelConversation);
   const observatoryConversation = $derived(session.flow.observatoryConversation);
+  const expeditionTransmission = $derived(session.flow.expeditionTransmission);
   // svelte-ignore state_referenced_locally
   const words = session.store.words;
   // svelte-ignore state_referenced_locally
@@ -1126,6 +1128,10 @@
 {:else if $observatoryConversation && inFront}
   {#key $observatoryConversation.id}
     <ObservatoryConversation {session} conversation={$observatoryConversation} />
+  {/key}
+{:else if $expeditionTransmission && inFront}
+  {#key $expeditionTransmission.instanceID}
+    <ExpeditionTransmission {session} expedition={$expeditionTransmission} />
   {/key}
 {/if}
 

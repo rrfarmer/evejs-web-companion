@@ -496,6 +496,7 @@
     return new Set(trackedDungeonJobs($station.online?.characterID ?? null).map(dungeonJobID));
   });
   const activeDungeons = $derived(availableDungeons.filter((d) => d.active || d.kind === "escalation" || trackedDungeonIDs.has(dungeonJobID(d))));
+  const expeditionsChanged = $derived(flow.expeditionsChanged);
   const browseDungeons = $derived(availableDungeons.filter(isDungeonInBrowse));
   const shownDungeons = $derived(tab === "unclaimed" ? [] : (tab === "active" ? activeDungeons : browseDungeons)
     .filter(d => keep(dungeonJobTags(d), dungeonInfo(d))));
@@ -504,6 +505,7 @@
   $effect(() => {
     void $trackedJobsChanged;
     void $activeDungeon?.instanceID;
+    void $expeditionsChanged;
     void $anomaliesChanged;
     void $waypoints;
     void $flight.status?.solarSystemID;

@@ -83,6 +83,7 @@
   const routeSettings = flow.routeSettings;
   // svelte-ignore state_referenced_locally
   const activeDungeon = flow.activeDungeon;
+  const expeditionsChanged = $derived(flow.expeditionsChanged);
   // svelte-ignore state_referenced_locally
   const untrackedObjectiveDungeonInstanceID = flow.untrackedObjectiveDungeonInstanceID;
 
@@ -121,6 +122,7 @@
   $effect(() => {
     void $trackedJobsChanged;
     void $anomaliesChanged;
+    void $expeditionsChanged;
     void $routeSettings;
     const instanceID = $activeDungeon?.instanceID ?? null;
     void solarSystemID;
@@ -145,11 +147,12 @@
       order.size ? flow.warDungeonJobs(true) : [],
       order.size ? flow.homefrontDungeonJobs(true) : [],
       order.size ? flow.anomalyDungeonJobs(true) : [],
+      order.size ? flow.escalationDungeonJobs(true) : [],
       instanceID !== null ? flow.activeObjectiveDungeonJob() : null,
-    ]).then(([war, homefront, anomalies, activeObjective]) => {
+    ]).then(([war, homefront, anomalies, expeditions, activeObjective]) => {
       if (!current) return;
       const activeID = activeObjective ? dungeonJobID(activeObjective) : null;
-      const jobs: DungeonJob[] = [...war, ...homefront, ...anomalies].filter(job => dungeonJobID(job) !== activeID);
+      const jobs: DungeonJob[] = [...war, ...homefront, ...anomalies, ...expeditions].filter(job => dungeonJobID(job) !== activeID);
       if (activeObjective) jobs.push(activeObjective);
       jobs.sort((a, b) => (order.get(dungeonJobID(a)) ?? order.size) - (order.get(dungeonJobID(b)) ?? order.size));
       if (activeID && !dungeonJobs.some(job => dungeonJobID(job) === activeID)) expandedDungeon = activeID;

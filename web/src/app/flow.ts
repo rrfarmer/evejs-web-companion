@@ -4614,6 +4614,10 @@ export interface AppFlow {
    * system, the systems sorted by jumps. Null where the call fails.
    */
   agencyEscalations(): Promise<readonly AgencySiteSystem[] | null>;
+  readonly expeditionsChanged: ReadableSignal<number>;
+  readonly expeditionTransmission: ReadableSignal<(EscalationDungeonJob & { readonly characterID: number }) | null>;
+  closeExpeditionTransmission(): void;
+  escalationDungeonJobs(trackedOnly?: boolean): Promise<readonly EscalationDungeonJob[]>;
   /**
    * The Agency's Incursions (ContentProviderIncursions): map.GetIncursionGlobalReport's incursions sorted by the jumps to
    * their staging system, the distance and security filters on it; each with its constellation and jumps.
@@ -7818,6 +7822,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** Everything a flow does for a pilot it now holds, however it came to hold it. */
   function pilotSelected(characterID: number, result: Pick<api.SelectResult, "character" | "station"> & { readonly droneRecoveryCheckID: string | null }): void {
     cameraTaskReporter.reset();
+    resetExpeditionNotifications();
     // accountsvc.ProcessSessionChange: another character, and what the account service kept was the last one's.
     walletReads.forget();
     personalWalletSignal.set(null);
@@ -8438,6 +8443,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnEscalatingPathChange" || method === "OnEscalatingPathMessage") {
+      queueExpeditionRefresh(method === "OnEscalatingPathMessage" ? Number(unwrapLong(args[0]) ?? 0n) : null);
+      return;
+    }
     if (method === "OnShipCosmeticsChanged") shipEmblemsChanged.update(n => n + 1);
     if (method === "OnPodOrCorvetteAssembly") {
       const itemID = Number(unwrapLong(args[0]) ?? 0n);
@@ -25612,14 +25621,74 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requestSystemSecurity(systems.map((s) => s.solarSystemID));
     return { incursion, systems, lpPool };
   }
+  const expeditionsChanged = createSignal(0);
+  const expeditionTransmission = createSignal<(EscalationDungeonJob & { readonly characterID: number }) | null>(null);
+  let expeditionRead: { characterID: number; promise: Promise<JsonValue | null>; expires: number } | null = null;
+  let expeditionNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let expeditionNoticePilot: number | null = null;
+  const pendingExpeditionNotices = new Set<number>();
+  const shownExpeditionNotices = new Set<number>();
+
+  function resetExpeditionNotifications(): void {
+    clearTimeout(expeditionNoticeTimer);
+    expeditionNoticeTimer = undefined;
+    expeditionNoticePilot = null;
+    expeditionRead = null;
+    pendingExpeditionNotices.clear();
+    shownExpeditionNotices.clear();
+    expeditionTransmission.set(null);
+  }
+
+  function readExpeditions(characterID: number): Promise<JsonValue | null> {
+    if (expeditionRead?.characterID === characterID && expeditionRead.expires > Date.now()) return expeditionRead.promise;
+    const promise = bridgeAsk("dungeonExplorationMgr", "GetMyEscalatingPathDetails", []).catch(() => null);
+    const read = { characterID, promise, expires: Infinity };
+    expeditionRead = read;
+    void promise.then(answer => { read.expires = answer === null ? 0 : Date.now() + 1_000; });
+    return promise;
+  }
+
+  function queueExpeditionRefresh(instanceID: number | null): void {
+    const characterID = store.station.get().online?.characterID ?? null;
+    if (characterID === null) return;
+    if (expeditionNoticePilot !== characterID) {
+      resetExpeditionNotifications();
+      expeditionNoticePilot = characterID;
+    }
+    expeditionRead = null;
+    if (instanceID !== null && Number.isSafeInteger(instanceID) && instanceID > 0 && !shownExpeditionNotices.has(instanceID)) {
+      pendingExpeditionNotices.add(instanceID);
+    }
+    if (expeditionNoticeTimer !== undefined) return;
+    const generation = requestGeneration;
+    expeditionNoticeTimer = setTimeout(() => {
+      expeditionNoticeTimer = undefined;
+      if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
+      const wanted = new Set(pendingExpeditionNotices);
+      pendingExpeditionNotices.clear();
+      void escalationDungeonJobs().then(jobs => {
+        if (requestGeneration !== generation || store.station.get().online?.characterID !== characterID) return;
+        for (const job of jobs) {
+          if (!wanted.has(job.instanceID) || shownExpeditionNotices.has(job.instanceID)) continue;
+          shownExpeditionNotices.add(job.instanceID);
+          setDungeonTracked(characterID, job, true);
+          expeditionTransmission.set({ ...job, characterID });
+        }
+        expeditionsChanged.update(revision => revision + 1);
+      }).catch(() => {});
+    }, 3_000);
+  }
+
   async function agencyEscalations(): Promise<readonly AgencySiteSystem[] | null> {
+    const pilot = store.station.get().online;
+    if (!pilot) return null;
     const here = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
     const [answer, jumps, graph] = await Promise.all([
-      bridgeAsk("dungeonExplorationMgr", "GetMyEscalatingPathDetails", []).catch(() => null),
+      readExpeditions(pilot.characterID),
       here ? autopilotDistancesFrom(here).catch(() => null) : Promise.resolve(null),
       loadRouteGraph().catch(() => null),
     ]);
-    if (answer === null) return null;
+    if (answer === null || store.station.get().online?.characterID !== pilot.characterID) return null;
     // (getattr on the row's dungeon objects: a KeyVal's field, or a row's.)
     const attr = (o: unknown, k: string) => readRowField(o, k) ?? readKeyVal(o, k);
     const int = (v: unknown): number | null => { const n = typeof v === "number" ? v : Number(unwrapLong(v ?? null) ?? NaN); return Number.isSafeInteger(n) ? n : null; };
@@ -26005,12 +26074,15 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return jobs;
   }
 
-  async function escalationDungeonJobs(): Promise<readonly EscalationDungeonJob[]> {
+  async function escalationDungeonJobs(trackedOnly = false): Promise<readonly EscalationDungeonJob[]> {
     const pilot = store.station.get().online;
     if (!pilot) return [];
+    const tracked = trackedOnly ? new Set(trackedDungeonJobs(pilot.characterID)
+      .filter(job => job.kind === "escalation").map(job => job.instanceID)) : null;
+    if (tracked?.size === 0) return [];
     const here = store.flight.get().status?.solarSystemID ?? pilot.solarSystemID;
     const [answer, jumps] = await Promise.all([
-      bridgeAsk("dungeonExplorationMgr", "GetMyEscalatingPathDetails", []).catch(() => null),
+      readExpeditions(pilot.characterID),
       here == null ? null : autopilotDistancesFrom(here).catch(() => null),
     ]);
     if (answer === null || store.station.get().online?.characterID !== pilot.characterID) return [];
@@ -26029,6 +26101,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const solarSystemID = id(field(row.dungeon, "solarSystemID"));
       const expiryTime = unwrapLong(row.expiryTime ?? null);
       if (dungeonID === null || instanceID === null || solarSystemID === null || expiryTime === null) return [];
+      if (tracked && !tracked.has(instanceID)) return [];
       const site = { dungeonID, instanceID, solarSystemID };
       const active = isCurrentDungeonSite(site, here, inside);
       if (!active && expiryTime < now) return [];
@@ -44224,6 +44297,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     agencySignatures,
     agencyEpicArcs,
     agencyEscalations,
+    expeditionsChanged: readonlySignal(expeditionsChanged),
+    expeditionTransmission: readonlySignal(expeditionTransmission),
+    closeExpeditionTransmission: () => expeditionTransmission.set(null),
+    escalationDungeonJobs,
     agencyIncursions,
     agencyPlanetaryProduction,
     agencyCorpStandings,

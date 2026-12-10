@@ -66,6 +66,7 @@
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
   const anomaliesChanged = flow.agencyAnomaliesChanged;
+  const expeditionsChanged = $derived(flow.expeditionsChanged);
 
   const word = (label: string, args: TemplateArguments = {}) => plainText(formatTemplate($words.templates[label] ?? "", args, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }));
   let systems = $state<readonly AgencySiteSystem[] | null | undefined>(undefined);
@@ -76,6 +77,9 @@
       void hereSystem;
       void docked;
       void $anomaliesChanged;
+    } else if (k === "escalation") {
+      void $expeditionsChanged;
+      void $station.online?.characterID;
     } else systems = undefined;
     let current = true;
     void (k === "signature" ? flow.agencySignatures(f) : k === "escalation" ? flow.agencyEscalations() : k === "belts" ? flow.agencyAsteroidBelts(f) : flow.agencyTrackerSites(k, f)).then((list) => {
