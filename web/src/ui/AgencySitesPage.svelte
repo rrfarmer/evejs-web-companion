@@ -24,6 +24,7 @@
   // Not here (later parts): the region distance, the system's other actions in it (warp to a scanned site), the enemy's
   // logo and the region's pirate faction for a belt (GetPirateFactionsOfRegion), the tooltips,
   // the extra types' tooltip, the signature pages.
+  import { onDestroy } from "svelte";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
@@ -38,9 +39,23 @@
   import { panelErrorWords } from "../bridge/refusals.ts";
   import DungeonTrackButton from "./DungeonTrackButton.svelte";
   import { trackedJobsChanged } from "./jobTracking.ts";
+  import type { BookmarkPlace } from "../bridge/locationsList.ts";
+  import { ContextMenu } from "../play/contextMenu.ts";
+  import BookmarkWindow from "./BookmarkWindow.svelte";
+  import { mapLocationMenu, mapLocationMenuWords } from "./mapLocationMenu.ts";
 
-  let { store, flow, kind = "combat", filters = $bindable(DEFAULT_SITE_FILTERS) }: { store: ClientStore; flow: AppFlow; kind?: SiteTrackerKind | "signature" | "escalation" | "belts"; filters?: AgencySiteFilters } = $props();
+  let { store, flow, kind = "combat", filters = $bindable(DEFAULT_SITE_FILTERS), onShowSystem, onShowMapBrowser }: {
+    store: ClientStore;
+    flow: AppFlow;
+    kind?: SiteTrackerKind | "signature" | "escalation" | "belts";
+    filters?: AgencySiteFilters;
+    onShowSystem?: (systemID: number) => void;
+    onShowMapBrowser?: (systemID: number) => void;
+  } = $props();
   const escalations = $derived(kind === "escalation");
+  const locationMenu = new ContextMenu();
+  let bookmark = $state.raw<BookmarkPlace | null>(null);
+  onDestroy(() => locationMenu.close());
   const homefront = $derived(kind === "homefront");
   const belts = $derived(kind === "ore" || kind === "ice" || kind === "belts");
   // ContentPageAsteroidBelts: the belts are the system's own celestials, each named by LocationAsteroidBeltFormatter.
@@ -118,6 +133,24 @@
   });
   const chosenSystem = $derived(visibleSystems?.find(system => system.solarSystemID === chosen) ??
     (escalations ? visibleSystems?.[0] : null) ?? null);
+  function openLocationMenu(event: MouseEvent | KeyboardEvent, systemID: number) {
+    if (!escalations || !(event.currentTarget instanceof HTMLButtonElement)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const button = event.currentTarget;
+    const bounds = button.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const name = () => resolvedName(store.names.get().resolved, "system", systemID, String(systemID));
+    const [info, ...entries] = mapLocationMenu(store, flow, systemID, name,
+      place => { bookmark = place; }, onShowSystem, onShowMapBrowser);
+    locationMenu.open(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom,
+      [...entries, null, info ?? null], button);
+  }
+
+  function locationMenuKey(event: KeyboardEvent, systemID: number) {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openLocationMenu(event, systemID);
+  }
+
   const chosenSite = $derived(escalations
     ? chosenSystem?.sites.find(entry => entry?.instanceID === escalationID) ?? chosenSystem?.sites[0]
     : chosenSystem?.sites[site]);
@@ -146,7 +179,7 @@
       "UI/Neocom/UndockBtn", "UI/Inflight/SetDestination", "UI/Inflight/DestinationSet", "UI/Inflight/WarpToBookmark", "UI/Commands/WarpTo", "UI/Inflight/Warping", "UI/Agency/NumberOfBeltsInSystem", "UI/Agency/BeltsInSystem",
       "UI/Agency/OreTypesInBelt", "UI/Agency/NumberOfSignaturesInSystem", "UI/Agency/SignaturesInSystem", "UI/Agency/SignaturesNote", "UI/Agency/NumberOfEscalationsInSystem", "UI/Agency/EscalationsInSystem",
       "UI/Locations/LocationAsteroidBeltFormatter", "UI/Ledger/OreTypeFilter", "UI/Generic/Any", "UI/Agency/EscalationDescription", "UI/Market/Marketbase/ExpiresIn", "UI/Agency/NumberOfSitesInSystem", "UI/Dungeons/GameplayDescriptionHeader", "UI/Common/Description",
-      UNKNOWN[kind], ...INFO[kind], ...(escalations ? SHORT_INTERVAL_WORD_LABELS : []), ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
+      UNKNOWN[kind], ...INFO[kind], ...(escalations ? [...SHORT_INTERVAL_WORD_LABELS, ...mapLocationMenuWords] : []), ...(systems ?? []).flatMap((s) => Object.values(s.siteTexts ?? {}).flatMap((t) => [t.descriptionID, t.gameplayDescriptionID, t.archetypeTitleID])).filter((x): x is number => !!x).map((x) => `#${x}`),
       ...(chosenSystem?.sites ?? []).map((s) => s?.dungeonNameID).filter((x): x is number => !!x).map((x) => `#${x}`)]);
   });
 
@@ -199,6 +232,10 @@
   const securityLabel = (v: number) => word(v === ANY ? "UI/Agency/AnySecurity" : v === SECURITY_FILTER.high ? "UI/Common/HighSec" : v === SECURITY_FILTER.low ? "UI/Common/LowSec" : "UI/Common/NullSec");
 </script>
 
+{#if bookmark}
+  <BookmarkWindow {store} {flow} place={bookmark} onDone={() => { bookmark = null; }} />
+{/if}
+
 <div class="asi">
   {#if !escalations}
   <aside class="asi-left">
@@ -222,6 +259,9 @@
     <div class="asi-cards">
       {#each visibleSystems ?? [] as s (s.solarSystemID)}
         <button type="button" class="asi-card" class:on={chosenSystem?.solarSystemID === s.solarSystemID}
+          aria-haspopup={escalations ? "menu" : undefined}
+          oncontextmenu={event => openLocationMenu(event, s.solarSystemID)}
+          onkeydown={event => locationMenuKey(event, s.solarSystemID)}
           onclick={() => { chosen = s.solarSystemID; site = 0; escalationID = null; }}>
           <b>{systemText(s)}</b><span>{jumpsText(s)}</span>
           {#if belts && s.resourceTypeIDs?.length}
@@ -240,6 +280,9 @@
       <div class="asi-list" class:short={belts || escalations}>
         {#each s.sites as entry, i (i)}
           <button type="button" class="asi-entry" class:on={escalations ? chosenSite === entry : site === i}
+            aria-haspopup={escalations ? "menu" : undefined}
+            oncontextmenu={event => openLocationMenu(event, s.solarSystemID)}
+            onkeydown={event => locationMenuKey(event, s.solarSystemID)}
             onclick={() => { site = i; if (escalations) escalationID = entry?.instanceID ?? null; }}>{#if signatures && entry}<i class="asi-dot" style:background={resultColor(entry.signalStrength ?? 0)}></i>{entry.targetID ?? ""}{:else if asteroidBelts && entry}{word("UI/Locations/LocationAsteroidBeltFormatter", { solarSystemID: s.solarSystemID, romanCelestialIndex: roman(entry.celestialIndex ?? 0), typeID: 15, orbitIndex: entry.orbitIndex ?? 0 })}{:else}{entry ? (entry.dungeonNameID ? word(`#${entry.dungeonNameID}`) : "") : word(UNKNOWN[kind])}{/if}</button>
         {:else}<p class="asi-none">{word("UI/Common/NothingFound")}</p>{/each}
       </div>

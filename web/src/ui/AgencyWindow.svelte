@@ -61,8 +61,9 @@
   import { DEFAULT_ESS_FILTERS } from "../bridge/agencyEss.ts";
   import { AGENT_PROVIDERS, DEFAULT_AGENT_FILTERS, type AgencyAgentFilters } from "../bridge/agencyAgents.ts";
 
-  let { store, flow, showTravel, onOpenTab, onShowConvoys }: {
+  let { store, flow, showTravel, onOpenTab, onShowConvoys, onShowSystem, onShowMapBrowser }: {
     store: ClientStore; flow: AppFlow; showTravel?: () => void; onOpenTab?: (tab: string) => void; onShowConvoys?: () => void;
+    onShowSystem?: (systemID: number) => void; onShowMapBrowser?: (systemID: number) => void;
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -285,7 +286,7 @@
     {:else if groupID === EPIC_ARCS}
       <div class="ag-page"><AgencyEpicArcsPage {store} {flow} /></div>
     {:else if SITE_PAGES[groupID]}
-      <div class="ag-page"><AgencySitesPage {store} {flow} kind={SITE_PAGES[groupID]} bind:filters={() => siteFilters[groupID] ?? DEFAULT_SITE_FILTERS, (f) => (siteFilters = { ...siteFilters, [groupID]: f })} /></div>
+      <div class="ag-page"><AgencySitesPage {store} {flow} {onShowSystem} {onShowMapBrowser} kind={SITE_PAGES[groupID]} bind:filters={() => siteFilters[groupID] ?? DEFAULT_SITE_FILTERS, (f) => (siteFilters = { ...siteFilters, [groupID]: f })} /></div>
     {:else if groupID === STORYLINE_AGENTS}
       <div class="ag-page"><AgencyStorylineAgentsPage {store} {flow} /></div>
     {:else if groupID === CAREER_AGENTS}
