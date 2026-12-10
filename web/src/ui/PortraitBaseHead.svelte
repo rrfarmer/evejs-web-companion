@@ -896,6 +896,7 @@
         }
       }
       const upperUnderlayers = outer.bodyCutout ? new Set(worn.filter(layer => layer !== outer)) : null;
+      const bareUpperBody = worn.length === 1 ? outer.bareUpperBody ?? [] : [];
       let legwear: Garment | undefined;
       let footwear: Garment | undefined;
       for (const slot of ["bottomouter", "feet"] as const) {
@@ -963,16 +964,16 @@
       }
       if (retired) return;
       const bareParts = [
-        ...(outer.bareUpperBody ?? []),
+        ...bareUpperBody,
         ...(!occludes.has("hands") && !occludes.has("hand") ? [`/client-assets/portrait-outfit/${gender}/hands.glb`] : []),
         ...(!legwear && !occludes.has("bottomouter") && outer.bareLegs ? [outer.bareLegs] : []),
       ];
-      const bareUpperCutout = outer.bareUpperBody?.length && outer.bodyCutout
+      const bareUpperCutout = bareUpperBody.length && outer.bodyCutout
         ? await loadCroppedTexture(outer.bodyCutout, maps, () => retired) : undefined;
       for (const url of bareParts) {
         const part = await loadBodyModel(url);
         if (!part) return;
-        const cutout = outer.bareUpperBody?.includes(url) ? bareUpperCutout : undefined;
+        const cutout = bareUpperBody.includes(url) ? bareUpperCutout : undefined;
         part.traverse(node => {
           if (!(node instanceof THREE.Mesh)) return;
           for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
