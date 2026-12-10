@@ -32,8 +32,16 @@ export function modularPreviewHull(typeID: number): ModularHull | undefined {
   return hulls.get(typeID);
 }
 
-export function modularPreviewDna(hull: ModularHull, selected: readonly number[]): string {
+export interface ModularPreviewModel {
+  readonly dna: string;
+  readonly combination: string;
+}
+
+export function modularPreviewModel(hull: ModularHull, selected: readonly number[]): ModularPreviewModel {
   const parts = hull.groups.map((options, index) =>
-    `${hull.hull}_${(options.find(option => option.typeID === selected[index]) ?? options[0]!).part}`);
-  return `${parts.sort().join(";")}:${hull.race}base:${hull.race}`;
+    (options.find(option => option.typeID === selected[index]) ?? options[0]!).part).sort();
+  return {
+    dna: `${parts.map(part => `${hull.hull}_${part}`).join(";")}:${hull.race}base:${hull.race}`,
+    combination: parts.map(part => part.at(-1)).join(""),
+  };
 }

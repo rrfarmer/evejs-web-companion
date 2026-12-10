@@ -880,11 +880,12 @@ const byType = new Map<number, Promise<THREE.Object3D | null>>();
 const bySkin = new Map<string, Promise<THREE.Object3D | null>>();
 
 /** A fresh instance of a type's model (shared geometry and textures), or null when it has none. */
-export async function typeSkinModel(typeID: number, skinMaterialSetID: number): Promise<THREE.Object3D | null> {
-  const key = `${typeID}/${skinMaterialSetID}`;
+export async function typeSkinModel(typeID: number, skinMaterialSetID: number, combination?: string): Promise<THREE.Object3D | null> {
+  const suffix = combination ? `/${combination}` : "";
+  const key = `${typeID}/${skinMaterialSetID}${suffix}`;
   let pending = bySkin.get(key);
   if (!pending) {
-    pending = fetch(`/client-assets/type/${typeID}/skin/${skinMaterialSetID}`).then(async response => {
+    pending = fetch(`/client-assets/type/${typeID}/skin/${skinMaterialSetID}${suffix}`).then(async response => {
       if (!response.ok) throw new Error(`SKIN asset HTTP ${response.status}`);
       return loadModel(await response.json() as TypeModelInfo, typeID);
     }).catch(error => {

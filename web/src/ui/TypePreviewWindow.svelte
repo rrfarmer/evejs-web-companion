@@ -4,7 +4,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
-  import { modularPreviewDna, modularPreviewHull } from "../bridge/modularPreview.ts";
+  import { modularPreviewHull, modularPreviewModel } from "../bridge/modularPreview.ts";
   import type { ShipSkinrDesign } from "../bridge/shipSkinr.ts";
   import { isTurretPreviewGroup, resolveTypePreview, type PreviewSkin } from "../bridge/typePreview.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
@@ -66,8 +66,8 @@
   let subsystems = $state<{ typeID: number; selected: number[] } | null>(null);
   const selectedSubsystems = $derived(subsystems?.typeID === typeID
     ? subsystems.selected : modularHull?.groups.map(options => options[0]!.typeID) ?? []);
-  const modularDna = $derived(modularHull && material === null && !selectedDesign
-    ? modularPreviewDna(modularHull, selectedSubsystems) : undefined);
+  const modular = $derived(modularHull && !selectedDesign
+    ? modularPreviewModel(modularHull, selectedSubsystems) : undefined);
   $effect(() => {
     if (!modularHull) return;
     flow.requestNames(modularHull.groups.flatMap(options => options.map(option => ({ kind: "type", id: option.typeID }))));
@@ -248,7 +248,7 @@
 <DesktopWindow win={{ id: "previewWnd", ...fittedRect, z, minimized }} {title} {minWidth} {minHeight} {maxWidth} {maxHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
   <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}
-    data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined} data-preview-dna={modularDna}>
+    data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined} data-preview-dna={modular?.dna}>
     {#if ship && panelsExpanded}
       <TypePreviewSkins {store} {flow} {typeID} shipName={name} selected={material} selectedDesign={selectedDesign?.hex} {openParagonHub}
         pick={choice => { sequenced = null; materialChoice = choice; }}
@@ -269,7 +269,7 @@
           }}>{name}</button></h2>
       {/if}
       {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
-      {#if modularHull && modularDna}
+      {#if modularHull && modular}
         <div class="preview-subsystems" role="group" aria-label="Pick Subsystems">
           {#each modularHull.groups as options, groupIndex (options[0]!.typeID)}
             <label>
@@ -297,7 +297,7 @@
         {:else}
           <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
             blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
-            skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView {modularDna}
+            skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView {modular}
             onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
         {/if}
       </div>

@@ -1931,7 +1931,8 @@ function parseArgs(argv) {
     else if (a === "--type-skin") {
       const typeID = Number(argv[++i]), materialSetID = Number(argv[++i]);
       if (![typeID, materialSetID].every(id => Number.isSafeInteger(id) && id > 0)) throw new Error("--type-skin needs a type ID and material set ID");
-      out.typeSkins.push({ typeID, materialSetID });
+      const combination = /^[1-3]{4}$/.test(argv[i + 1] ?? "") ? argv[++i] : null;
+      out.typeSkins.push({ typeID, materialSetID, combination });
     }
     else if (a === "--graphic") out.graphics.push(Number(argv[++i]));
     else if (a === "--dna") out.dnas.push(String(argv[++i]));
@@ -2128,21 +2129,25 @@ async function main() {
     if (!sde) throw new Error("--type-skin needs the matching client export (--sde or a configured export folder)");
     const materialSets = loadGraphicMaterialSets(sde);
     const sof = loadSof(rf);
-    for (const { typeID, materialSetID } of args.typeSkins) {
+    for (const { typeID, materialSetID, combination } of args.typeSkins) {
       const g = typeGraphics?.[typeID];
       const materialSet = materialSets.get(materialSetID);
       const hull = g?.hull ? sof.hulls.get(g.hull.toLowerCase()) : null;
-      const gr2 = hull && (g.gr2 ?? indexedHullGeometry(rf, hull));
+      const modular = combination && hull ? modularHullParts(
+        [...combination].map((variant, slot) => `${g.hull}_s${slot + 1}v${variant}`).join(";"), sof) : null;
+      const gr2 = combination ? modular?.geometry : hull && (g.gr2 ?? indexedHullGeometry(rf, hull));
       let descriptor = { sofBuild: SOF_BUILD, gr2: null };
-      if (materialSet && gr2) {
+      if (materialSet && gr2 && rf.has(gr2)) {
         const faction = materialSet.sofFactionName || g.faction;
-        const file = await extractSof(rf, gr2, g.hull, faction, outRoot, g.race, { typeID, materialSet });
+        const file = await extractSof(rf, gr2, g.hull, faction, outRoot, g.race,
+          { typeID, materialSet, modularParts: modular?.parts });
         if (file) {
           if (meshMissing(gr2) && !specs.includes(gr2)) specs.push(gr2);
           descriptor = { sofBuild: SOF_BUILD, ...g, typeID, gr2, faction, skinMaterialSetID: materialSetID };
         }
       }
-      const file = path.join(outRoot, "typeSkins", `${typeID}.${materialSetID}.json`);
+      const suffix = combination ? `.${combination}` : "";
+      const file = path.join(outRoot, "typeSkins", `${typeID}.${materialSetID}${suffix}.json`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeExtracted(file, JSON.stringify(descriptor));
     }

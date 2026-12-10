@@ -370,7 +370,7 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     // (skeleton: a skinned hull's bones, per-vertex bones and animations - an Upwell dock's)
     return { json: { dna: name, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors, name.includes(";")), hull, faction, race, skeleton } };
   }
-  const skin = /^\/type\/([1-9]\d{0,9})\/skin\/([1-9]\d{0,9})$/.exec(rel);
+  const skin = /^\/type\/([1-9]\d{0,9})\/skin\/([1-9]\d{0,9})(?:\/([1-3]{4}))?$/.exec(rel);
   const skinCatalog = /^\/firstPartySkins\/(all|licenses|[1-9]\d{0,9})\.json$/.exec(rel);
   if (skinCatalog) {
     const target = skinCatalog[1];
@@ -382,12 +382,13 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     return { file: await ensure(canExtract() || fileExists(path.join(dir, current)) ? current : rel.slice(1), args) };
   }
   if (skin) {
-    const [, type, material] = skin;
+    const [, type, material, combination] = skin;
     const typeID = Number(type);
     if (!graphicsForType(type)?.hull) return { json: { typeID, model: null } };
-    const args = ["--type-skin", type, material];
+    const args = combination ? ["--type-skin", type, material, combination] : ["--type-skin", type, material];
     const marker = canExtract() ? `"sofBuild":${SOF_BUILD}` : null;
-    const info = readJson(await ensure(`typeSkins/${type}.${material}.json`, args, marker));
+    const suffix = combination ? `.${combination}` : "";
+    const info = readJson(await ensure(`typeSkins/${type}.${material}${suffix}.json`, args, marker));
     return { json: { typeID, ...info, ...(info.gr2 ? await modelResponse(dir, info, args, ensure, canExtract, queueColors, true) : { model: null }) } };
   }
   const type = /^\/type\/(\d+)$/.exec(rel);

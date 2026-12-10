@@ -1,11 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { ShipInfoScene } from "../play/shipInfoScene.ts";
+  import type { ModularPreviewModel } from "../bridge/modularPreview.ts";
   import type { ShipSkinrBlendMode, ShipSkinrPatternPreview, ShipSkinrProjectorGesture } from "../bridge/shipSkinrPatterns.ts";
   import { capturePointer, releasePointer } from "./pointerCapture.ts";
   import type { ShipEmblemImages } from "../bridge/shipEmblems.ts";
 
-  let { typeID, factionID, active, expanded, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, onProjectorGesture, skinMaterialSetID, emblems, spaceEntity = false, turret = false, retainModelView = false, modularDna, onModelDiameter }: {
+  let { typeID, factionID, active, expanded, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, onProjectorGesture, skinMaterialSetID, emblems, spaceEntity = false, turret = false, retainModelView = false, modular, onModelDiameter }: {
     typeID: number; factionID: number | null | undefined; active: boolean; expanded: boolean;
     coatings?: readonly (string | null)[];
     patterns?: readonly ShipSkinrPatternPreview[];
@@ -18,7 +19,7 @@
     spaceEntity?: boolean;
     turret?: boolean;
     retainModelView?: boolean;
-    modularDna?: string;
+    modular?: ModularPreviewModel;
     onModelDiameter?: (typeID: number, diameter: number | null) => void;
   } = $props();
   const keyboardHelp = $props.id();
@@ -106,7 +107,7 @@
     if (!view || faction === undefined) return;
     let current = true;
     if (spaceEntity || untrack(() => load) !== "shown") load = "waiting";
-    void view.show(id, faction, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, skinMaterialSetID, retainModelView, turret, modularDna).then(shown => {
+    void view.show(id, faction, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating, skinMaterialSetID, retainModelView, turret, modular).then(shown => {
       if (!current) return;
       load = shown ? "shown" : "unavailable";
       onModelDiameter?.(id, shown ? view.modelDiameter() : null);
