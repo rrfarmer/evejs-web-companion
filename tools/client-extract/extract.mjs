@@ -1429,6 +1429,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const militiaJacket = slot === "outer" && /^jacket(?:ag|cm)[fm]01$/.test(style);
   const shortJacket = slot === "outer" && style === "jacketslf_01";
   const uniformShirt = slot === "topouter" && style === "shirtmilm01";
+  const classicCoat = slot === "outer" && style === "jacketclm01";
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1540,7 +1541,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     await extractPortraitMesh(rf, source, path.join(outRoot, "portrait-outfit", model), style);
   }
   if (bareLegs) await extractPortraitMesh(rf, legGeometry, path.join(outRoot, "portrait-outfit", bareLegs), "legs");
-  if ((militaryCoat || militiaJacket) && dependencies.includes("dependants/collar/small")) {
+  if ((militaryCoat || militiaJacket || classicCoat) && dependencies.includes("dependants/collar/small")) {
     const stem = `${paperDoll}/dependants/collar/small/small`;
     const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
     const opaqueSkin = (collar.meshes ?? []).filter(mesh =>
@@ -1587,7 +1588,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     : [/_n_512\.png$/i, /_n\.png$/i]);
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
-    : caldariJacket || formalMilitaryJacket || militiaJacket || shortJacket ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
+    : caldariJacket || formalMilitaryJacket || militiaJacket || shortJacket || classicCoat
+      ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
   const innerSleeve = style === "spacesuit_top_01" ? await extractBodyPart("sleeveslower", "standard") : null;
   const bareUpperBody = [];
   if (formalMilitaryJacket || shortJacket) {
@@ -1644,7 +1646,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const bootTuck = footwear ? paperDollBootTuck(rf, paperDoll) : null;
   if (skinBase && !diffuse) throw new Error(`${typePath}: no authored garment texture`);
   const rect = filename => filename?.endsWith(".png") ? portraitPngRect(rf.read(filename)) : [0, 0, 1, 1];
-  const patternName = (armorSuit || longJacket || shortJacket) && typeof authoredPalette?.pattern === "string"
+  const patternName = (armorSuit || longJacket || shortJacket || classicCoat) && typeof authoredPalette?.pattern === "string"
     ? authoredPalette.pattern.toLowerCase() : null;
   const patternData = authoredPalette?.patternColors;
   const patternPath = typeof patternName === "string" && /^[a-z0-9_]+$/.test(patternName)
@@ -1667,7 +1669,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: uniformShirt ? 47 : shortJacket ? 46 : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
+    outfitBuild: classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46 : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
