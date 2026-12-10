@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import * as THREE from "three";
   import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
   import type { PortraitFraming } from "../app/flow.ts";
@@ -24,7 +24,7 @@
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";
 
-  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false,
+  let { model, backdropUrl, backdropIsDds = false, bloodlineID, framing, fieldOfView, characterPreview = false, suspended = false,
     hasSkinTones = false, skinColors, complexion, hairstyle, hairTints, outfit, robeHood = 0, waistTuck = 0, bootTuck = 0,
     apparel, morphs, piercings, iris, makeup, facialHairScale, onOutfitMorphs }: {
     model: "female" | "male";
@@ -34,6 +34,7 @@
     framing?: PortraitFraming | null;
     fieldOfView?: number;
     characterPreview?: boolean;
+    suspended?: boolean;
     hasSkinTones?: boolean;
     skinColors?: PortraitSkinTone["colors"];
     complexion?: PortraitComplexion;
@@ -144,6 +145,19 @@
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.01, 30);
   const cameraTarget = new THREE.Vector3();
+  let syncPreviewAnimation: (() => void) | undefined;
+  let wasSuspended = false;
+  function drawPortrait(active: THREE.WebGLRenderer | null): void {
+    if (!untrack(() => suspended)) active?.render(scene, camera);
+  }
+  $effect(() => {
+    const paused = suspended;
+    untrack(() => {
+      syncPreviewAnimation?.();
+      if (wasSuspended && !paused) drawPortrait(renderer);
+      wasSuspended = paused;
+    });
+  });
   const key = new THREE.DirectionalLight(0xffede3, 2.2);
   key.position.set(-2, 2, -3);
   const fill = new THREE.DirectionalLight(0xd6ecff, 1);
@@ -164,7 +178,7 @@
     // portraitMaker writes a 512px square snapshot. The live preview uses a smaller drawing buffer.
     active.setSize(512, 512, false);
     try {
-      active.render(scene, camera);
+      drawPortrait(active);
       for (const quality of [0.9, 0.75, 0.6]) {
         const image = canvas.toDataURL("image/jpeg", quality);
         if (image.startsWith(jpegPrefix) && image.length <= 60_000 + jpegPrefix.length) return image.slice(jpegPrefix.length);
@@ -172,7 +186,7 @@
       throw new Error("The portrait could not be encoded as a JPEG.");
     } finally {
       active.setSize(384, 384, false);
-      active.render(scene, camera);
+      drawPortrait(active);
     }
   }
 
@@ -322,7 +336,7 @@
           const scale = Math.min(1, 768 / Math.max(width, height));
           renderer.setSize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), false);
           viewportAspect = width / height;
-          if (outfitDisplay === "ready" && display === "ready") renderer.render(scene, camera);
+          if (outfitDisplay === "ready" && display === "ready") drawPortrait(renderer);
         });
         viewport.observe(canvas);
       }
@@ -385,12 +399,12 @@
         if (last) elapsed += now - last;
         last = now;
         pose.paint(elapsed / 1000);
-        active.render(scene, camera);
+        drawPortrait(active);
       }
       frame = requestAnimationFrame(paint);
     };
     const update = () => {
-      if (visible && document.visibilityState === "visible") {
+      if (!suspended && visible && document.visibilityState === "visible") {
         if (!frame) frame = requestAnimationFrame(paint);
       } else {
         cancelAnimationFrame(frame);
@@ -403,12 +417,14 @@
       update();
     });
     pose.paint(0);
-    active.render(scene, camera);
+    drawPortrait(active);
     viewport.observe(canvas);
+    syncPreviewAnimation = update;
     document.addEventListener("visibilitychange", update);
     return () => {
       request.abort();
       viewport.disconnect();
+      syncPreviewAnimation = undefined;
       document.removeEventListener("visibilitychange", update);
       cancelAnimationFrame(frame);
       pose.reset();
@@ -425,7 +441,7 @@
     const lift = hairLift;
     if (!active) return;
     if (!style) {
-      active.render(scene, camera);
+      drawPortrait(active);
       return;
     }
     let retired = false;
@@ -487,7 +503,7 @@
         hair.updateMatrixWorld(true);
         hairBounds = new THREE.Box3().setFromObject(hair, true);
       }
-      active.render(scene, camera);
+      drawPortrait(active);
       meshHairDisplay = "ready";
     })().catch(() => { if (!retired) meshHairDisplay = "unavailable"; });
     return () => {
@@ -1198,7 +1214,7 @@
         cameraTarget.y + Math.sin(elevation) * distance, cameraTarget.z - Math.cos(yaw) * Math.cos(elevation) * distance);
       camera.lookAt(cameraTarget);
       camera.updateProjectionMatrix();
-      active.render(scene, camera);
+      drawPortrait(active);
       display = "ready";
       return;
     }
@@ -1225,7 +1241,7 @@
     }
     camera.fov = fov === undefined ? 32 : THREE.MathUtils.radToDeg(fov);
     camera.updateProjectionMatrix();
-    active.render(scene, camera);
+    drawPortrait(active);
     display = "ready";
   });
 
@@ -1241,11 +1257,11 @@
       if (retired) { loaded.dispose(); return; }
       texture = loaded;
       scene.background = loaded;
-      active.render(scene, camera);
+      drawPortrait(active);
       backdropDisplay = "ready";
     }).catch(() => {
       if (!retired) {
-        active.render(scene, camera);
+        drawPortrait(active);
         backdropDisplay = "unavailable";
       }
     });
@@ -1261,7 +1277,7 @@
     const hidden = outfitHeadHidden;
     if (head) {
       head.visible = !hidden;
-      renderer?.render(scene, camera);
+      drawPortrait(renderer);
     }
   });
 

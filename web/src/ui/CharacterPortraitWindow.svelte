@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import type { CharacterPreviewAppearance } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { plainText } from "../bridge/clientWords.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -13,21 +13,18 @@
   import { clientTexture } from "./skillGroupIcons.ts";
   import type { WindowRect } from "./windowResize.ts";
 
-  let { store, flow, characterID, rect, z, focused, onFocus, onMove, onClose, onFullBody, onGeometryCommit }: {
+  let { store, flow, characterID, rect, z, title, minimized, onToggleMinimize, focused, onFocus, onMove, onClose, onFullBody, onGeometryCommit }: {
     store: ClientStore; flow: AppFlow; characterID: number; rect: WindowRect;
-    z: number; focused: boolean; onFocus: () => void; onMove: (x: number, y: number) => void; onClose: () => void;
+    z: number; title: string; minimized: boolean; onToggleMinimize?: () => void;
+    focused: boolean; onFocus: () => void; onMove: (x: number, y: number) => void; onClose: () => void;
     onFullBody: (appearance: CharacterPreviewAppearance) => void;
     onGeometryCommit: () => void;
   } = $props();
-  const captionLabel = "UI/InfoWindow/PortraitCaption";
   const captureLabel = "UI/Commands/CapturePortrait";
   const closeLabel = "/Carbon/UI/Common/Close";
   const fullBodyLabel = "UI/Preview/ViewFullBody";
   const names = $derived(store.names), words = $derived(store.words), imageServer = $derived(flow.imageServer);
   const name = $derived(resolvedName($names.resolved, "owner", characterID, ""));
-  const title = $derived($words.templates[captionLabel]
-    ? plainText(formatTemplate($words.templates[captionLabel], { character: characterID }, { nameOf: () => name }))
-    : name ? "Character: " + name : "Portrait");
   const picture = $derived(portraitUrl($imageServer, characterID, 512));
   const pictures = $derived([...(picture ? [picture] : []), clientTexture(portraitDefaultPath(512))]);
   const side = $derived(Math.max(1, Math.min(512, rect.w - 8, rect.h - 84)));
@@ -41,8 +38,7 @@
 
   $effect(() => {
     flow.loadImageServer();
-    flow.requestNames([{ kind: "owner", id: characterID }]);
-    flow.requestWords([captionLabel, captureLabel, closeLabel, fullBodyLabel]);
+    flow.requestWords([captureLabel, closeLabel, fullBodyLabel]);
   });
 
   async function viewFullBody(): Promise<void> {
@@ -99,7 +95,7 @@
   }
 </script>
 
-<DesktopWindow win={{ id: "PortraitWindow", ...rect, z, minimized: false }} {title} {focused} {onFocus} {onMove} {onClose} {onGeometryCommit} resizable={false}>
+<DesktopWindow win={{ id: "PortraitWindow", ...rect, z, minimized }} {title} {onToggleMinimize} {focused} {onFocus} {onMove} {onClose} {onGeometryCommit} resizable={false}>
   {#snippet headerActions()}
     <button type="button" class="win-btn portrait-more" aria-label="More options" title="More options"
       onpointerdown={event => event.stopPropagation()} onclick={options}>⋯</button>

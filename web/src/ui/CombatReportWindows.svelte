@@ -5,7 +5,8 @@
   import { KILL_REPORT_BREAKDOWN_WORDS } from "../bridge/combatReportBreakdown.ts";
   import { COMBAT_REPORT_LABEL, combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatReportWindow } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
-  import { plainText } from "../bridge/clientWords.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { resolvedName } from "../store/names.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -14,7 +15,7 @@
   import CharacterPreviewWindow from "./CharacterPreviewWindow.svelte";
   import TypePreviewWindow from "./TypePreviewWindow.svelte";
   import DesktopWindow from "./DesktopWindow.svelte";
-  import type { InfoWindowHost } from "./infoWindowHost.ts";
+  import type { CharacterInfoWindow, InfoWindowHost } from "./infoWindowHost.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
   import { portal } from "./portal.ts";
   import { notify } from "./notices.ts";
@@ -37,8 +38,8 @@
   let registeredPlaces = $state.raw<Readonly<Record<string, WindowRect>>>({});
   let hashes = $state.raw<ReadonlyMap<number, string>>(new Map());
   let layerOrder = $state.raw<Readonly<Record<string, number>>>({});
-  let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number } | null>(null);
-  let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number } | null>(null);
+  let portrait = $state.raw<{ characterID: number; rect: WindowRect; z: number; opening: number; minimized: boolean } | null>(null);
+  let characterPreview = $state.raw<{ characterID: number; appearance: CharacterPreviewAppearance; rect: WindowRect; z: number; minimized: boolean } | null>(null);
   let typePreview = $state.raw<{ typeID: number; rect: WindowRect; z: number } | null>(null);
   export function closeFullBodyPreview(): void {
     characterPreview = null;
@@ -48,6 +49,42 @@
   let displayed: readonly CombatReportWindow[] = [];
   const portraitID = "PortraitWindow";
   const fullBodyID = "previewCharacterWnd";
+  const portraitCaptionLabel = "UI/InfoWindow/PortraitCaption";
+  const characterID = $derived(portrait?.characterID ?? characterPreview?.characterID ?? null);
+  const characterWindowID = $derived(portrait ? portraitID : characterPreview ? fullBodyID : null);
+  const characterMinimized = $derived(portrait?.minimized ?? characterPreview?.minimized ?? false);
+  const characterTitle = $derived.by(() => {
+    if (characterID === null) return "";
+    const name = resolvedName($names.resolved, "owner", characterID, "");
+    const template = $words.templates[portraitCaptionLabel];
+    return template ? plainText(formatTemplate(template, { character: characterID }, { nameOf: () => name }))
+      : name ? "Character: " + name : characterWindowID === portraitID ? "Portrait" : "Character preview";
+  });
+
+  $effect(() => {
+    if (characterID === null) return;
+    flow.requestNames([{ kind: "owner", id: characterID }]);
+    flow.requestWords([portraitCaptionLabel]);
+  });
+  $effect(() => {
+    const publish = host?.setCharacterWindow;
+    if (!inFront || !publish) return;
+    const id = characterWindowID;
+    publish(id === null ? null : {
+      id, label: characterTitle, minimized: characterMinimized,
+      minimize: () => setCharacterMinimized(id, true),
+      restore: () => setCharacterMinimized(id, false),
+      close: id === portraitID ? () => { portrait = null; } : closeFullBodyPreview,
+    });
+    return () => publish(null);
+  });
+
+  function setCharacterMinimized(id: CharacterInfoWindow["id"], minimized: boolean): void {
+    if (!host) return;
+    const z = minimized ? null : host.topZ() + 1;
+    if (id === portraitID && portrait) portrait = { ...portrait, minimized, z: z ?? portrait.z };
+    if (id === fullBodyID && characterPreview) characterPreview = { ...characterPreview, minimized, z: z ?? characterPreview.z };
+  }
 
   $effect(() => {
     void flow;
@@ -149,7 +186,7 @@
     const w = Math.min(width, 520), h = Math.min(height, 596);
     characterPreview = null;
     portrait = { characterID, rect: registeredPlace(portraitID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) },
-      z: host.topZ() + 1, opening: ++portraitOpening };
+      z: host.topZ() + 1, opening: ++portraitOpening, minimized: false };
   }
 
   function showCharacterPreview(characterID: number, appearance: CharacterPreviewAppearance): void {
@@ -157,7 +194,7 @@
     const width = host.element.clientWidth || innerWidth, height = host.element.clientHeight || innerHeight;
     const w = Math.min(width, 540), h = Math.min(height, 560);
     const rect = registeredPlace(fullBodyID) ?? { w, h, x: Math.round((width - w) / 2), y: Math.round((height - h) / 2) };
-    characterPreview = { characterID, appearance, rect, z: host.topZ() + 1 };
+    characterPreview = { characterID, appearance, rect, z: host.topZ() + 1, minimized: false };
     portrait = null;
     host.closeTab?.("characterSheet");
   }
@@ -236,7 +273,9 @@
     {/each}
     {#if portrait}
       {#key portrait.opening}
-        <CharacterPortraitWindow {store} {flow} characterID={portrait.characterID} rect={portrait.rect} z={portrait.z}
+        <CharacterPortraitWindow {store} {flow} characterID={portrait.characterID} rect={portrait.rect} z={portrait.z} title={characterTitle}
+          minimized={Boolean(host.setCharacterWindow && portrait.minimized)}
+          onToggleMinimize={host.setCharacterWindow ? () => setCharacterMinimized(portraitID, true) : undefined}
           focused={portrait.z >= host.topZ()} onFocus={focusPortrait} onClose={() => portrait = null}
           onFullBody={appearance => { if (portrait) showCharacterPreview(portrait.characterID, appearance); }}
           onGeometryCommit={() => registerPlace(portraitID, portrait?.rect)}
@@ -246,7 +285,9 @@
     {#if characterPreview}
       {#key characterPreview.characterID}
         <CharacterPreviewWindow {store} {flow} characterID={characterPreview.characterID} appearance={characterPreview.appearance}
-          rect={characterPreview.rect} z={characterPreview.z}
+          rect={characterPreview.rect} z={characterPreview.z} title={characterTitle}
+          minimized={Boolean(host.setCharacterWindow && characterPreview.minimized)}
+          onToggleMinimize={host.setCharacterWindow ? () => setCharacterMinimized(fullBodyID, true) : undefined}
           minWidth={Math.min(host.element.clientWidth || innerWidth, 420)} minHeight={Math.min(host.element.clientHeight || innerHeight, 320)}
           focused={characterPreview.z >= host.topZ()} onFocus={focusCharacterPreview} onClose={closeFullBodyPreview}
           onPortrait={() => { if (characterPreview) showPortrait(characterPreview.characterID); }}

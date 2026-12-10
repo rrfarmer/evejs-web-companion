@@ -150,7 +150,7 @@
   import SystemMenu from "./SystemMenu.svelte";
   import { commandForKey, COMBAT_WORDS, mouseButtonsAsKeys, onShortcutsChanged, setJobBoardMode } from "../play/shortcutKeys.ts";
   import { TARGET_LOCKED_LABEL } from "../play/targetLock.ts";
-  import type { InfoWindowHost } from "./infoWindowHost.ts";
+  import type { CharacterInfoWindow, InfoWindowHost } from "./infoWindowHost.ts";
   import { showInfoRequests } from "./showInfo.ts";
   import { jobBoardRequests, openAgentMissionJob, openCorporationGoalJob, openDungeonJob, openEpicArcJob, openFreelanceJob, openMercenaryOperation, serveJobBoardRequest } from "./jobBoardRequests.ts";
   import { journalRequests } from "./journalRequests.ts";
@@ -2106,10 +2106,12 @@
     get element() { return windowsEl!; },
     raise(el: HTMLElement) { el.style.zIndex = String(topZ(el) + 1); },
   };
+  let characterWindow = $state.raw<CharacterInfoWindow | null>(null);
   const infoHost: InfoWindowHost = {
     get element() { return windowsEl ?? document.body; },
     mobile: false,
     minimizeCombatReports: true,
+    setCharacterWindow: window => { characterWindow = window; },
     topZ: () => topZ(undefined, true),
     reveal: () => {},
     closeTab: closePlayWindow,
@@ -2469,13 +2471,21 @@
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
     neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
     neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
-    neocom.killReports = () => session.flow.combatReportWindows.get().map(({ id, minimized }) => {
-      const maximize = () => session.flow.raiseCombatReportWindow(id);
-      const minimize = () => session.flow.minimizeCombatReportWindow(id);
-      return { id, minimized, toggle: minimized ? maximize : minimize,
-        click: () => minimized || !reportInFront(id) ? maximize() : minimize(),
-        close: () => session.flow.closeCombatReportWindow(id) };
-    });
+    neocom.temporaryWindowGroup = (id) => {
+      if (id === "killReport") {
+        const windows = session.flow.combatReportWindows.get().map(report => {
+          const restore = () => session.flow.raiseCombatReportWindow(report.id);
+          const minimize = () => session.flow.minimizeCombatReportWindow(report.id);
+          const close = () => session.flow.closeCombatReportWindow(report.id);
+          return neocomWindow({ id: report.id, minimized: report.minimized, minimize, restore, close });
+        });
+        return { label: neocom.word(COMBAT_REPORT_LABEL, "Kill Report"),
+          icon: clientTexture("res:/UI/Texture/WindowIcons/killreport.png"), windows };
+      }
+      const window = characterWindow;
+      return window?.id === id ? { label: window.label,
+        icon: clientTexture("res:/UI/Texture/WindowIcons/other.png"), windows: [neocomWindow(window)] } : null;
+    };
     // the Neocom button's window while it is open: Window.GetMenu's Minimize / Maximize and Close for it
     neocom.windowMenu = (id) => {
       const tab = NEOCOM_TABS[id];
@@ -3117,9 +3127,13 @@
     return () => { offLogon(); offLive(); };
   });
   const combatReportWindows = $derived(session?.flow.combatReportWindows);
-  function reportInFront(id: string): boolean {
-    const report = windowsEl?.querySelector<HTMLElement>(`[data-win="${id}"]`);
-    return Boolean(report && report.style.display !== "none" && Number(report.style.zIndex) >= topZ(report, true));
+  function windowInFront(id: string): boolean {
+    const window = windowsEl?.querySelector<HTMLElement>(`[data-win="${id}"]`);
+    return Boolean(window && window.style.display !== "none" && Number(window.style.zIndex) >= topZ(window, true));
+  }
+  function neocomWindow({ id, minimized, minimize, restore, close }: Omit<CharacterInfoWindow, "id" | "label"> & { id: string }) {
+    return { id, minimized, toggle: minimized ? restore : minimize,
+      click: () => minimized || !windowInFront(id) ? restore() : minimize(), close };
   }
   // the Neocom buttons' indicators: a window there is open, the one in front active (ButtonWindow highlight states)
   $effect(() => {
@@ -3132,12 +3146,14 @@
     }
     const neocom = neocomInst, cockpit = view;
     const reports = $combatReportWindows ?? [];
+    const character = characterWindow;
     const sync = () => {
-      if (reports.length) states.set("killReport", reports.some(report => !report.minimized && reportInFront(report.id)) ? "active" : "open");
+      if (reports.length) states.set("killReport", reports.some(report => !report.minimized && windowInFront(report.id)) ? "active" : "open");
+      if (character) states.set(character.id, !character.minimized && windowInFront(character.id) ? "active" : "open");
       neocom?.setWindowStates(states);
       cockpit?.setNeocomStates(states);
     };
-    if (!reports.length) { sync(); return; }
+    if (!reports.length && !character) { sync(); return; }
     let current = true;
     void tick().then(() => { if (current) sync(); });
     return () => { current = false; };
