@@ -3,6 +3,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { firstPartySkinName, loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import DefaultSkinButton from "./DefaultSkinButton.svelte";
   import ShipParagonHub from "./ShipParagonHub.svelte";
 
   let { store, flow, typeID, shipName, selected, pick, openParagonHub }: {
@@ -12,6 +13,19 @@
   const words = $derived(store.words);
   const station = $derived(store.station);
   const pilot = $derived($station.online?.characterID);
+  const defaultChanged = $derived(flow.shipDefaultSkinChanged);
+  const defaultSkin = $derived.by(() => {
+    void $defaultChanged;
+    return pilot ? flow.shipDefaultSkin(typeID) : null;
+  });
+  let firstSkin = $state<{ hull: number; skin: number } | null>(null);
+  $effect(() => {
+    const hull = typeID;
+    const chosen = defaultSkin;
+    // The native panel reloads on Set Default. Removing the star keeps the loaded row order.
+    if (typeof chosen === "number") firstSkin = { hull, skin: chosen };
+    else if (firstSkin?.hull !== hull) firstSkin = null;
+  });
   const licensedLabel = "UI/ShipCosmetics/LicensedSkins";
   const unlicensedLabel = "UI/ShipCosmetics/UnlicensedSkins";
   const emptyLabel = "UI/Skins/NoSkins";
@@ -28,7 +42,9 @@
     for (const skin of catalog ?? []) {
       if (owned.has(skin.skinID) || (skin.visible && !materials.has(skin.materialID))) materials.set(skin.materialID, skin);
     }
-    return [...materials.values()].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+    const first = firstSkin?.hull === typeID ? firstSkin.skin : null;
+    return [...materials.values()].sort((a, b) =>
+      Number(b.skinID === first) - Number(a.skinID === first) || nameOf(a).localeCompare(nameOf(b)));
   });
 
   $effect(() => {
@@ -68,9 +84,14 @@
         <h3>{word(licensed ? licensedLabel : unlicensedLabel, licensed ? "Licensed {shipTypeName} SKINs" : "Unlicensed {shipTypeName} SKINs")}</h3>
         {#if !rows.length}<p>{word(emptyLabel, "No SKINs")}</p>{/if}
         {#each rows as row (row.materialID)}
-          <button type="button" data-preview-skin={row.skinID} data-preview-skin-material={row.materialSetID}
-            aria-pressed={selected !== null && selected === row.materialSetID} disabled={row.materialSetID === null}
-            onclick={() => pick(selected === row.materialSetID ? null : row.materialSetID)}>{nameOf(row)}</button>
+          <div class="preview-skin-row">
+            <button type="button" data-preview-skin={row.skinID} data-preview-skin-material={row.materialSetID}
+              aria-pressed={selected !== null && selected === row.materialSetID} disabled={row.materialSetID === null}
+              onclick={() => pick(selected === row.materialSetID ? null : row.materialSetID)}>{nameOf(row)}</button>
+            {#if licensed}
+              <DefaultSkinButton {flow} {store} {typeID} skin={row.skinID} isDefault={defaultSkin === row.skinID} />
+            {/if}
+          </div>
         {/each}
       </section>
     {/each}
@@ -81,6 +102,7 @@
   .preview-skins { width: min(416px, calc(100% - 180px)); flex: none; overflow: auto; padding: 8px; box-sizing: border-box; background: #ffffff0d; }
   h3, p { margin: 10px 8px; }
   p { color: #cdd2d7; }
-  button { display: block; width: 100%; min-height: 32px; margin: 0 0 4px; text-align: start; }
+  .preview-skin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; margin-block-end: 4px; }
+  button { min-height: 32px; text-align: start; }
   button[aria-pressed="true"] { background: #335560; border-color: #74a7b2; }
 </style>
