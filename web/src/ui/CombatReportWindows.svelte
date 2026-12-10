@@ -59,9 +59,22 @@
     const currentHost = host;
     const reports = $windows;
     if (!currentHost || !inFront) { previousHost = null; more.close(); return; }
-    const opened = reports.filter(view => currentHost !== previousHost || !displayed.includes(view));
+    const opened = reports.filter(view => (!currentHost.minimizeCombatReports || !view.minimized) &&
+      (currentHost !== previousHost || !displayed.includes(view)));
+    const closed = displayed.filter(view => !reports.some(report => report.id === view.id));
     previousHost = currentHost;
     displayed = reports;
+    if (closed.length) untrack(() => {
+      more.close();
+      const nextLayout = { ...layout };
+      const nextOrder = { ...layerOrder };
+      for (const view of closed) {
+        delete nextLayout[view.id];
+        delete nextOrder[view.id];
+      }
+      layout = nextLayout;
+      layerOrder = nextOrder;
+    });
     if (opened.length) untrack(() => {
       currentHost.reveal();
       let z = currentHost.topZ();
@@ -114,21 +127,14 @@
     host?.saveWindowPlace?.(id, rect);
   }
 
-  function close(id: string): void {
+  function minimize(id: string): void {
     more.close();
-    flow.closeCombatReportWindow(id);
-    const next = { ...layout };
-    delete next[id];
-    layout = next;
-    const order = { ...layerOrder };
-    delete order[id];
-    layerOrder = order;
+    flow.minimizeCombatReportWindow(id);
   }
 
   function focus(id: string): void {
     const top = host?.topZ() ?? 0;
-    if ((layerOrder[id] ?? 0) < top) layerOrder = { ...layerOrder, [id]: top + 1 };
-    flow.raiseCombatReportWindow(id);
+    if ((layerOrder[id] ?? 0) < top) flow.raiseCombatReportWindow(id);
   }
 
   function drag(event: DragEvent, view: CombatReportWindow): void {
@@ -208,10 +214,11 @@
   <div class="combat-report-layer" use:portal={host.element}>
     {#each $windows as view (view.id)}
       {@const rect = rectangle(view)}
-      <DesktopWindow win={{ id: view.id, ...rect, minimized: false, z: layerOrder[view.id] ?? 1 }} title={caption}
+      <DesktopWindow win={{ id: view.id, ...rect, minimized: Boolean(host.minimizeCombatReports && view.minimized), z: layerOrder[view.id] ?? 1 }} title={caption}
         icon={clientTexture("res:/UI/Texture/WindowIcons/killreport.png")} focused={(layerOrder[view.id] ?? 0) >= host.topZ()}
         minWidth={Math.min(host.element.clientWidth || innerWidth, 650)} minHeight={Math.min(host.element.clientHeight || innerHeight, 640)}
-        onFocus={() => focus(view.id)} onClose={() => close(view.id)}
+        onFocus={() => focus(view.id)} onClose={() => flow.closeCombatReportWindow(view.id)}
+        onToggleMinimize={host.minimizeCombatReports ? () => minimize(view.id) : undefined}
         onMove={(x, y) => { layout = { ...layout, [view.id]: { ...rect, x, y } }; }}
         onResizeRect={next => { layout = { ...layout, [view.id]: next }; }}
         onGeometryCommit={() => registerPlace(view.id, layout[view.id])}>

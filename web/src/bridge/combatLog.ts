@@ -20,6 +20,7 @@ export interface CombatLogReport extends KillReport {
 export interface CombatReportWindow {
   readonly id: string;
   readonly report: CombatLogReport;
+  readonly minimized: boolean;
 }
 
 export function decodeCombatLog(result: JsonValue): CombatLogReport[] {

@@ -3379,6 +3379,7 @@ export interface AppFlow {
   openCombatReport(report: CombatLogReport, shifted?: boolean): void;
   followCombatReportLink(url: string, shifted?: boolean): Promise<void>;
   raiseCombatReportWindow(id: string): void;
+  minimizeCombatReportWindow(id: string): void;
   closeCombatReportWindow(id: string): void;
   combatReportFittingKind(shipTypeID: number): Promise<"ship" | "capsule" | null>;
   combatReportFittingAction(report: CombatLogReport, action: "save" | "simulate" | "buy"): Promise<void>;
@@ -15550,7 +15551,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const pendingCombatReportLinks = new Map<string, symbol>();
   const combatReportWindowID = (killID: number, shifted: boolean) => shifted ? `KillReport_${killID}` : "KillReportWnd";
   function showCombatReportWindow(id: string, report: CombatLogReport): void {
-    combatReportWindows.update(windows => [...windows.filter(window => window.id !== id), { id, report }]);
+    const view = { id, report, minimized: false };
+    combatReportWindows.update(windows => windows.some(window => window.id === id)
+      ? windows.map(window => window.id === id ? view : window)
+      : [...windows, view]);
   }
   function openCombatReport(report: CombatLogReport, shifted = false): void {
     const id = combatReportWindowID(report.killID, shifted);
@@ -15575,11 +15579,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
   function raiseCombatReportWindow(id: string): void {
-    const windows = combatReportWindows.get();
-    const window = windows.find(each => each.id === id);
-    if (window && windows.at(-1) !== window) {
-      combatReportWindows.set([...windows.filter(each => each !== window), window]);
-    }
+    combatReportWindows.update(windows => windows.map(window => window.id === id ? { ...window, minimized: false } : window));
+  }
+  function minimizeCombatReportWindow(id: string): void {
+    combatReportWindows.update(windows => windows.map(window => window.id === id ? { ...window, minimized: true } : window));
   }
   function closeCombatReportWindow(id: string): void {
     pendingCombatReportLinks.delete(id);
@@ -43940,6 +43943,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     openCombatReport,
     followCombatReportLink,
     raiseCombatReportWindow,
+    minimizeCombatReportWindow,
     closeCombatReportWindow,
     combatReportFittingKind,
     combatReportFittingAction,

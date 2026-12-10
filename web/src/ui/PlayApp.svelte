@@ -16,7 +16,7 @@
   // through the app's session (store + Flow, app/sessions.ts) as it does in the multibox client; nothing here is a
   // bot, and no bot is mounted. Docked, the station's Undock; in space, the SpaceView with its HUD, overview and
   // brackets. The Neocom opens the app's panels (PanelHost) in client-look windows (DesktopWindow).
-  import { mount, onDestroy, unmount, untrack } from "svelte";
+  import { mount, onDestroy, tick, unmount, untrack } from "svelte";
   import { createSignal } from "../store/signals.ts";
   import JumpBridgePanel from "./JumpBridgePanel.svelte";
   import { autoOpenWatchlist } from "./watchlistSettings.ts";
@@ -205,6 +205,7 @@
   import { HangarView, hangarStructureStateOf } from "../play/hangarView.ts";
   import UpwellExterior from "./UpwellExterior.svelte";
   import { dirtLevelFromTime } from "../three/hullModel.ts";
+  import { COMBAT_REPORT_LABEL } from "../bridge/combatLog.ts";
   import { Neocom, neocomSkillState, neocomSideOffset, type ChatRailEntry } from "../play/neocom.ts";
   import { createChatUnread } from "../play/chatUnread.ts";
   import { chatWordPattern } from "../bridge/chatWordFilters.ts";
@@ -2085,11 +2086,13 @@
     el.addEventListener("mouseover", onOver);
     return () => { el.removeEventListener("click", onClick, true); el.removeEventListener("mouseover", onOver); };
   });
-  function topZ(except?: Element): number {
+  function topZ(except?: Element, visibleOnly = false): number {
     let top = 0;
     for (const el of windowsEl?.querySelectorAll(".win, .pw") ?? []) {
       if (el === except) continue;
-      const z = Number(getComputedStyle(el).zIndex);
+      const style = getComputedStyle(el);
+      if (visibleOnly && style.display === "none") continue;
+      const z = Number(style.zIndex);
       if (Number.isFinite(z)) top = Math.max(top, z);
     }
     return top;
@@ -2106,7 +2109,8 @@
   const infoHost: InfoWindowHost = {
     get element() { return windowsEl ?? document.body; },
     mobile: false,
-    topZ: () => topZ(),
+    minimizeCombatReports: true,
+    topZ: () => topZ(undefined, true),
     reveal: () => {},
     closeTab: closePlayWindow,
     readWindowPlace: keptPlace,
@@ -2465,6 +2469,13 @@
     const neocom = new Neocom(neocomOpen, chatRailEntries, jobBoardMode);
     neocom.ask = (dialog, fallback) => session.flow.askDialog(dialog, null, fallback, "yesno");
     neocom.word = (label, own) => plainText(session.store.words.get().templates[label] ?? "") || own;
+    neocom.killReports = () => session.flow.combatReportWindows.get().map(({ id, minimized }) => {
+      const maximize = () => session.flow.raiseCombatReportWindow(id);
+      const minimize = () => session.flow.minimizeCombatReportWindow(id);
+      return { id, minimized, toggle: minimized ? maximize : minimize,
+        click: () => minimized || !reportInFront(id) ? maximize() : minimize(),
+        close: () => session.flow.closeCombatReportWindow(id) };
+    });
     // the Neocom button's window while it is open: Window.GetMenu's Minimize / Maximize and Close for it
     neocom.windowMenu = (id) => {
       const tab = NEOCOM_TABS[id];
@@ -2472,7 +2483,8 @@
       if (!tab || !win) return null;
       return { minimized: win.minimized, toggle: () => { wins = toggleMinimize(wins, tab); }, close: () => { wins = closeWindow(wins, tab); } };
     };
-    session.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close"]);
+    session.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close",
+      "/Carbon/UI/Commands/CmdCloseAllWindows", COMBAT_REPORT_LABEL]);
     session.flow.requestWords(["UI/Neocom/NeocomGroup", "UI/Neocom/NeocomGroupName", "UI/Neocom/NeocomGroupNameAbbrev", "UI/Neocom/ButtonGroup", "UI/Neocom/GroupEmpty", "UI/Common/Confirm", "UI/Commands/Cancel"]);
     neocomHost.appendChild(neocom.root);
     neocomInst = neocom;
@@ -3104,6 +3116,11 @@
     });
     return () => { offLogon(); offLive(); };
   });
+  const combatReportWindows = $derived(session?.flow.combatReportWindows);
+  function reportInFront(id: string): boolean {
+    const report = windowsEl?.querySelector<HTMLElement>(`[data-win="${id}"]`);
+    return Boolean(report && report.style.display !== "none" && Number(report.style.zIndex) >= topZ(report, true));
+  }
   // the Neocom buttons' indicators: a window there is open, the one in front active (ButtonWindow highlight states)
   $effect(() => {
     const shown = wins.filter((w) => !w.minimized);
@@ -3113,8 +3130,17 @@
       const win = wins.find((w) => w.id === tab);
       if (win) states.set(id, win === front ? "active" : "open");
     }
-    neocomInst?.setWindowStates(states);
-    view?.setNeocomStates(states);
+    const neocom = neocomInst, cockpit = view;
+    const reports = $combatReportWindows ?? [];
+    const sync = () => {
+      if (reports.length) states.set("killReport", reports.some(report => !report.minimized && reportInFront(report.id)) ? "active" : "open");
+      neocom?.setWindowStates(states);
+      cockpit?.setNeocomStates(states);
+    };
+    if (!reports.length) { sync(); return; }
+    let current = true;
+    void tick().then(() => { if (current) sync(); });
+    return () => { current = false; };
   });
   // the character sheet button's portrait: the pilot's (photo.GetPortrait at 64), as the Selected Item window gets one
   $effect(() => {

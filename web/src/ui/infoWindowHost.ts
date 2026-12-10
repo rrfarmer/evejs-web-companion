@@ -5,6 +5,7 @@ import type { WindowRect } from "./windowResize.ts";
 export interface InfoWindowHost {
   readonly element: HTMLElement;
   readonly mobile: boolean;
+  readonly minimizeCombatReports?: boolean;
   topZ(): number;
   reveal(): void;
   closeTab?(id: TabID): void;

@@ -8,6 +8,7 @@ import { shortcutOf } from "./shortcutKeys.ts";
 import { hideLabelShortcutTooltip, showLabelShortcutTooltip, tooltipDue, showSkillTrainingTooltip, type SkillTrainingTip, type TooltipValue } from "./labelShortcutTooltip.ts";
 import { playUiEvent } from "./uiAudio.ts";
 import { ContextMenu, type ContextEntry } from "./contextMenu.ts";
+import { COMBAT_REPORT_LABEL } from "../bridge/combatLog.ts";
 import { WalletBalancePopup, type WalletBalanceUpdate } from "./walletBalancePopup.ts";
 import type { SkillsState } from "../store/types.ts";
 import type { JobBoardMode } from "../bridge/jobBoardMode.ts";
@@ -411,6 +412,7 @@ export class Neocom {
   word: (label: string, own: string) => string = (_label, own) => own;
   /** The button's window while it is open: whether minimised, and its Minimize / Maximize and Close (the page's windows). */
   windowMenu: ((id: string) => { minimized: boolean; toggle: () => void; close: () => void } | null) | null = null;
+  killReports: () => readonly { id: string; minimized: boolean; click: () => void; toggle: () => void; close: () => void }[] = () => [];
   /**
    * HasUnseenItems (btnData.GetItemCount, e.g. BtnDataNodeAchievements: the unclaimed rewards): important for as long as
    * there are any, the hint (GetUnseenItemsHint) in the tooltip; OnBadgeCountChanged blinks the button as they come.
@@ -948,7 +950,12 @@ export class Neocom {
       const entries: (ContextEntry | null)[] = [];
       // ButtonWindow.GetMenu with its one window open: the window's Minimize (Maximize when minimised), then the button's,
       // then Close (natively: Minimize, -, [GM: Blink!,] Disable Button Blink, Icon Color, -, Close)
-      const wm = this.windowMenu?.(id) ?? null;
+      const reports = id === "killReport" ? this.killReports() : [];
+      if (reports.length > 1) {
+        const path = "/Carbon/UI/Commands/CmdCloseAllWindows";
+        return [{ label: this.word(path, "Close All Windows"), path, run: () => reports.forEach(report => report.close()) }];
+      }
+      const wm = reports[0] ?? this.windowMenu?.(id) ?? null;
       if (wm) {
         entries.push(wm.minimized
           ? { label: this.word("/Carbon/UI/Controls/Window/Maximize", "Maximize"), path: "/Carbon/UI/Controls/Window/Maximize", run: wm.toggle }
@@ -1337,7 +1344,14 @@ export class Neocom {
       this.buttons.set(b.id, el);
       if (b.id === "chat") wireChatTrigger(el);
       // ButtonWindow.OnClickCommand: a bar button's click toggles its window (open says it came from the bar)
-      else { wireButtonMenu(el, b.id); el.addEventListener("click", () => { neocomTipOff(); open(b.id, "button"); }); }
+      else {
+        wireButtonMenu(el, b.id);
+        el.addEventListener("click", (event) => {
+          neocomTipOff();
+          if (b.id === "killReport") { event.stopPropagation(); toggleKillReportGroup(el, b); }
+          else open(b.id, "button");
+        });
+      }
       el.addEventListener("mouseenter", () => {
         const bl = this.blinks.get(b.id);
         // GetBlinkHint: the blink hint, then the unseen items' hint under it
@@ -1502,6 +1516,23 @@ export class Neocom {
     groupPanel.addEventListener("click", (e) => e.stopPropagation());
     document.addEventListener("click", () => { groupPanel.hidden = true; }, { signal });
     let groupOpen: string | null = null;
+    const toggleKillReportGroup = (anchor: HTMLElement, button: NeocomButton): void => {
+      const reports = this.killReports();
+      if (reports.length < 2) { reports[0]?.click(); return; }
+      if (!groupPanel.hidden && groupOpen === button.id) { groupPanel.hidden = true; return; }
+      close();
+      groupOpen = button.id;
+      groupPanel.replaceChildren();
+      for (const report of reports) {
+        const row = entry(button.label, button.icon, false);
+        row.dataset.ncWindow = report.id;
+        row.addEventListener("click", () => { groupPanel.hidden = true; report.click(); });
+        groupPanel.appendChild(row);
+      }
+      groupPanel.hidden = false;
+      placeBeside(groupPanel, anchor);
+      enter(groupPanel);
+    };
     const makeGroupButton = (g: NeocomGroup): HTMLElement => {
       const el = document.createElement("button");
       el.className = "nc-btn nc-group";
@@ -1588,6 +1619,7 @@ export class Neocom {
     // in the order the windows were opened (each one appended as it comes)
     let tempOrder: string[] = [];
     this.refreshTemps = () => {
+      if (groupOpen === "killReport") groupPanel.hidden = true;
       for (const el of tempEls.splice(0)) {
         const id = el.dataset.ncTemp!;
         if (this.buttons.get(id) === el) this.buttons.delete(id);
@@ -1598,9 +1630,20 @@ export class Neocom {
       for (const id of this.windowStates.keys()) if (!tempOrder.includes(id)) tempOrder.push(id);
       for (const id of tempOrder) {
         if (onBar.has(id) || id === "auraGuidance" || id === "newEdenStore" || id === "chat" || id === "charactersheet" || id === "skills" || id === "loginRewards") continue;
-        const b = defaults.get(id) ?? pinnable.get(id);
+        const b = id === "killReport" ? { id, label: this.word(COMBAT_REPORT_LABEL, "Kill Report"),
+          icon: clientTexture("res:/UI/Texture/WindowIcons/killreport.png") } : defaults.get(id) ?? pinnable.get(id);
         if (!b) continue;
         const el = makeButton(b);
+        if (id === "killReport") {
+          el.title = b.label;
+          const count = this.killReports().length;
+          if (count > 1) {
+            const badge = document.createElement("span");
+            badge.className = "nc-window-count";
+            badge.textContent = String(count);
+            el.appendChild(badge);
+          }
+        }
         el.classList.add("nc-temp");
         el.dataset.ncTemp = id;
         tempEls.push(el);
