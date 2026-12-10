@@ -130,12 +130,13 @@
     let current = true;
     void (k === "signature" ? flow.agencySignatures(f) : k === "escalation" ? flow.agencyEscalations() : k === "belts" ? flow.agencyAsteroidBelts(f) : flow.agencyTrackerSites(k, f)).then((list) => {
       const preserve = k === "homefront" || k === "escalation";
-      if (!current || (list === null && k === "homefront" && systems)) return;
+      if (!current || (list === null && preserve && systems)) return;
       const selected = preserve ? list?.find((row) => row.solarSystemID === chosenSystem?.solarSystemID) : null;
       const index = selected?.sites.findIndex((row) => row?.instanceID === chosenSite?.instanceID) ?? -1;
       systems = list;
       chosen = selected?.solarSystemID ?? list?.[0]?.solarSystemID ?? null;
       site = Math.max(index, 0);
+      if (k === "escalation") escalationID = null;
     }, () => { if (current && systems === undefined) systems = null; });
     return () => { current = false; };
   });
@@ -281,7 +282,12 @@
           aria-haspopup={escalations ? "menu" : undefined}
           oncontextmenu={event => openLocationMenu(event, s.solarSystemID)}
           onkeydown={event => locationMenuKey(event, s.solarSystemID)}
-          onclick={() => { chosen = s.solarSystemID; site = 0; escalationID = null; }}>
+          onclick={() => {
+            if (escalations && chosenSystem?.solarSystemID === s.solarSystemID) return;
+            chosen = s.solarSystemID;
+            site = 0;
+            escalationID = null;
+          }}>
           <b>{systemText(s)}</b><span>{jumpsText(s)}</span>
           {#if belts && s.resourceTypeIDs?.length}
             <span class="asi-types">{#each s.resourceTypeIDs.slice(0, 8) as t (t)}<img alt="" title={resolvedName($names.resolved, "type", t, "")} src={typeIconUrl(t)} />{/each}{#if s.resourceTypeIDs.length > 8}<i title={s.resourceTypeIDs.slice(8).map((t) => resolvedName($names.resolved, "type", t, "")).join(", ")}>+</i>{/if}</span>
