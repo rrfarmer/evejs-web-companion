@@ -1,6 +1,8 @@
 import { isListValue, readRowField, unwrapLong, unwrapReal, type JsonValue } from "./wire.ts";
 import type { StationStatic } from "../store/types.ts";
 import { isNpcCorporation } from "./ownerInfo.ts";
+import { isLowSecOrLower } from "./systemSecurity.ts";
+import { RESOURCE_WAR_LP_BY_FACTION } from "./walletLpStores.ts";
 
 // loyaltypoints.lpUtil replaces The Fulcrum's station-owner store with the two pirate issuers.
 const FULCRUM_LP_ISSUERS = [1000436, 1000437] as const;
@@ -8,10 +10,16 @@ const FULCRUM_LP_ISSUERS = [1000436, 1000437] as const;
 export function npcStationLpIssuers(
   station: StationStatic | null | undefined,
   stationID: number | null | undefined,
+  activeResourceWars = false,
 ): readonly number[] {
   if (!station || station.stationID !== stationID || !station.serviceIDs?.includes(25) ||
       station.ownerID == null || !isNpcCorporation(station.ownerID)) return [];
-  return stationID === 60015187 ? FULCRUM_LP_ISSUERS : [station.ownerID];
+  const ordinary: readonly number[] = stationID === 60015187 ? FULCRUM_LP_ISSUERS : [station.ownerID];
+  const resourceWars = RESOURCE_WAR_LP_BY_FACTION.get(station.systemFactionID ?? 0);
+  const highSecurity = station.security !== null && !isLowSecOrLower(station.security);
+  return resourceWars !== undefined && (highSecurity || activeResourceWars) && !ordinary.includes(resourceWars)
+    ? [...ordinary, resourceWars]
+    : ordinary;
 }
 type ItemAmount = { readonly typeID: number; readonly quantity: number };
 export interface StationLpOffer {

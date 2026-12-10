@@ -837,6 +837,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   "LPSvc.GetMyEvermarkDonationEligibility",
   "LPSvc.GetAllMyCorporationWalletLPBalances", "LPSvc.TransferLPFromMyCorpWalletToOtherCorp",
   "RWManager.get_closest_rw_stations",
+  "RWManager.solarsystem_contains_rw_instances",
   // And its factional warfare systems (FactionalWarfareSiteTracker, fwWarzoneSvc.GetAllOccupationStates,
   // fwVictoryPointSvc.GetVictoryPointState of another system).
   "dungeonInstanceCacheMgr.GetFactionWarfareInstances", "fwWarzoneSolarsystem.GetAllWarzonesOccupationStates", "fwVictoryPointMgr.GetAllVictoryPointStates",
@@ -3137,6 +3138,7 @@ const RETAIL_CALLS = Object.freeze({
   "LPSvc.GetMyEvermarkDonationEligibility": same("eve/client/script/ui/shared/neocom/wallet/panels/personal/personalDonateEMPanel.py:49", "Emulator read for the active character's minimum membership and eligible recipient corporations"),
   "LPSvc.GetAllMyCorporationWalletLPBalances": same("eve/client/script/ui/shared/neocom/wallet/loyaltyPointsWalletSvc.py:35", "Reads corporation wallet balances as issuer and amount rows"),
   "LPSvc.TransferLPFromMyCorpWalletToOtherCorp": same("eve/client/script/ui/shared/neocom/wallet/loyaltyPointsWalletSvc.py:95", "Transfers corporation LP or EverMarks to a recipient corporation"),
+  "RWManager.solarsystem_contains_rw_instances": same("resourcewars/client/rwservice.py:365", "Reads whether the current solar system contains active Resource Wars instances"),
   "RWManager.get_closest_rw_stations": same("eve/client/script/ui/station/loyaltyPointStore/lpStoreSvc.py:531", "Reads the nearest Resource Wars LP stations by issuer for the active solar system"),
   "custom_agency_provider.get_content_data": same("agency/client/custom_content.py:13", "sm.RemoteSvc('custom_agency_provider').get_content_data(), no arguments: the Agency's custom content, a list of agency.common.contentdata.CustomContentData, filtered by its content_type on the client (the pirate strongholds' is 15). Recorded on Tranquility (\"Agency - Opening Resource Harvesting Planets Colony Resources\", 2026-09-10) answering [], as a cached method call."),
   "map.GetSystemsInIncursions": same("eve/client/script/ui/shared/agencyNew/contentPieces/incursionContentPiece.py:84", "sm.RemoteSvc('map').GetSystemsInIncursions(), no arguments: the rows of the systems in incursions, each its locationID and sceneType."),

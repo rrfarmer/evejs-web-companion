@@ -2,7 +2,13 @@ import { MILITIA_FACTIONS } from "./militiaEnlistment.ts";
 import { readDictPairs, unwrapLong, type JsonValue } from "./wire.ts";
 
 /** resourcewars.common.const.FACTION_TO_RW_LP_CORP */
-export const RESOURCE_WAR_LP_ISSUERS = new Set([1000283, 1000284, 1000285, 1000286]);
+export const RESOURCE_WAR_LP_BY_FACTION: ReadonlyMap<number, number> = new Map([
+  [500003, 1000283],
+  [500001, 1000284],
+  [500004, 1000285],
+  [500002, 1000286],
+]);
+export const RESOURCE_WAR_LP_ISSUERS = new Set(RESOURCE_WAR_LP_BY_FACTION.values());
 
 /** inventorycommon.const.typeInsurgencyFOBAngel and typeInsurgencyFOBGuristas. */
 export const PIRATE_LP_STORES = [

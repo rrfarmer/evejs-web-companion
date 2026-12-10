@@ -512,7 +512,7 @@ import { isRepairableItem, payRepairShop, quoteRepairs, repairItemsAtShop, repai
 import { insurancePrices, insuranceTerms, stationInsuranceContracts, type InsurancePackage, type StationInsuranceShip } from "../bridge/stationInsurance.ts";
 import { decodeStationLpOffers, npcStationLpIssuers, type StationLpOffer, type StationLpStore } from "../bridge/stationLpStore.ts";
 import { CONCORD_LP_ISSUER, decodeConcordLpRates } from "../bridge/concordLp.ts";
-import { ACTIVE_LP_FOB_STATES, PIRATE_LP_STORES, RESOURCE_WAR_LP_ISSUERS, resourceWarLpStations, type WalletLpStoreLocation } from "../bridge/walletLpStores.ts";
+import { ACTIVE_LP_FOB_STATES, PIRATE_LP_STORES, RESOURCE_WAR_LP_BY_FACTION, RESOURCE_WAR_LP_ISSUERS, resourceWarLpStations, type WalletLpStoreLocation } from "../bridge/walletLpStores.ts";
 import { CLONE_JUMP_COOLDOWN_ATTRIBUTE, cloneBayAvailable, cloneJumpCooldownEnd, decodeJumpClones, jumpCloneLocationKind, type CloneJumpQuote, type CloneJumpWarning, type JumpClone, type JumpCloneState } from "../bridge/jumpClones.ts";
 import { createSpacePoller, targetsReadIsDue, type SpacePoller } from "./spacePoll.ts";
 import type { RequestPriority } from "./transport.ts";
@@ -2480,6 +2480,7 @@ export interface AppFlow {
   loadStationInsurance(placeID: number): Promise<readonly StationInsuranceShip[]>;
   buyStationInsurance(placeID: number, itemID: number, tier: InsurancePackage, premium: number, replacing: number | null): Promise<void>;
   cancelStationInsurance(placeID: number, itemID: number, contractID: number): Promise<void>;
+  resolveNpcStationLpIssuers(stationID: number): Promise<readonly number[]>;
   loadStationLpStore(stationID: number, issuerID: number): Promise<StationLpStore>;
   concordLpExchangeRates(): Promise<ReadonlyMap<number, number>>;
   exchangeConcordLp(stationID: number, issuerID: number, amount: number): Promise<void>;
@@ -10469,25 +10470,39 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return null;
   }
 
+  async function resolveNpcStationLpIssuers(placeID: number): Promise<readonly number[]> {
+    const { online, station } = store.station.get();
+    const stillHere = () => {
+      const current = store.station.get().online;
+      return current?.characterID === online?.characterID && current?.stationID === placeID && !current.structureID &&
+        dockedNow() === placeID;
+    };
+    if (!online || !stillHere()) return [];
+    const issuers = npcStationLpIssuers(station, placeID);
+    const candidate = RESOURCE_WAR_LP_BY_FACTION.get(station?.systemFactionID ?? 0);
+    if (!issuers.length || candidate === undefined || issuers.includes(candidate)) return issuers;
+    const activity = await bridgeAsk("RWManager", "solarsystem_contains_rw_instances", []).catch(() => null);
+    return stillHere() ? npcStationLpIssuers(store.station.get().station, placeID, unwrapBool(activity) === true) : [];
+  }
+
   async function loadStationLpStore(placeID: number, issuerID: number): Promise<StationLpStore> {
     const identity = store.station.get().online?.characterID;
-    const current = () => {
+    const stillHere = () => identity != null && identity === store.station.get().online?.characterID && dockedNow() === placeID;
+    const current = async () => {
+      if (!stillHere()) throw new Error("The pilot is no longer at this Loyalty Point Store.");
       const station = store.station.get();
       const local = station.online?.structureID === placeID
         ? isNpcCorporation(issuerID) && knownStructures.get(placeID)?.ownerID === issuerID && station.structureServiceIDs?.includes(11)
-        : !station.online?.structureID && station.online?.stationID === placeID &&
-          npcStationLpIssuers(station.station, placeID).includes(issuerID);
-      if (identity == null || identity !== station.online?.characterID || dockedNow() !== placeID || !local) {
-        throw new Error("The pilot is no longer at this Loyalty Point Store.");
-      }
+        : (await resolveNpcStationLpIssuers(placeID)).includes(issuerID);
+      if (!stillHere() || !local) throw new Error("The pilot is no longer at this Loyalty Point Store.");
     };
-    current();
+    await current();
     const [catalog, balances, cash] = await Promise.all([
       bridgeAsk("LPStoreMgr", "GetAvailableOffersFromCorp", [issuerID]),
       bridgeAsk("LPSvc", "GetAllMyCharacterWalletLPBalances", []),
       bridgeAsk("account", "GetCashBalance", [0]),
     ]);
-    current();
+    await current();
     const offers = decodeStationLpOffers(catalog, issuerID);
     const types = new Set(offers.flatMap(offer => [offer.reward, ...offer.requires, ...offer.otherRewards].map(item => item.typeID)));
     requestNames([{ kind: "corporation", id: issuerID }, ...[...types].map(id => ({ kind: "type" as const, id }))]);
@@ -42285,6 +42300,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadStationInsurance,
     buyStationInsurance,
     cancelStationInsurance,
+    resolveNpcStationLpIssuers,
     loadStationLpStore,
     concordLpExchangeRates,
     exchangeConcordLp,
