@@ -3,7 +3,7 @@
   import type { CharacterPreviewAppearance } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { KILL_REPORT_BREAKDOWN_WORDS } from "../bridge/combatReportBreakdown.ts";
-  import { COMBAT_REPORT_LABEL, combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatReportWindow } from "../bridge/combatLog.ts";
+  import { COMBAT_REPORT_LABEL, combatReportHash, combatReportUrl, type CombatReportWindow } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
   import type { PreviewSkin } from "../bridge/typePreview.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -273,8 +273,7 @@
       { path: copyTextLabel, label: word(copyTextLabel, "Copy Kill Information"),
         run: () => void copy(combatReportText(report, $names, $words.templates)) },
       { path: copyLinkLabel, label: word(copyLinkLabel, "Copy External Kill Link"),
-        run: () => void copy(Promise.resolve(hashes.get(report.killID) ?? combatReportHash(report))
-          .then(hash => externalCombatReportUrl(report.killID, hash))) },
+        run: () => void copy(flow.externalCombatReportLink(report, hashes.get(report.killID))) },
     ]);
   }
 </script>

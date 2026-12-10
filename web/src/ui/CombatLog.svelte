@@ -5,7 +5,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
   import { BLUE_TIME, INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS, intervalWriters } from "../bridge/timeInterval.ts";
-  import { combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatLogReport } from "../bridge/combatLog.ts";
+  import { combatReportHash, combatReportUrl, type CombatLogReport } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportDate, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
@@ -301,8 +301,7 @@
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(cause => { error = panelErrorWords(cause); });
   async function copyExternal(row: CombatLogReport) {
     try {
-      const hash = hashes.get(row.killID) ?? await combatReportHash(row);
-      copy(externalCombatReportUrl(row.killID, hash));
+      copy(await flow.externalCombatReportLink(row, hashes.get(row.killID)));
     } catch (cause) { error = panelErrorWords(cause); }
   }
   function menuFor(event: MouseEvent, row: CombatLogReport) {

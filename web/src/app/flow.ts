@@ -541,7 +541,7 @@ import { REMOTE_MESSAGE, remoteDialogOf, type RemoteDialogFallbackType } from ".
 import { convertTyped, DATE_LABELS, formatInterval, formatTemplate, LIST_DELIMITER, plainText, QUANTITY_AND_ITEM } from "../bridge/clientWords.ts";
 import { corporationApplicationsOf, applicationEnded, applicationAcceptable, type CorporationApplication } from "../bridge/corporationApplications.ts";
 import { decodeKillReports, type KillReport } from "../bridge/corpKillReports.ts";
-import { combatReportDetails, decodeCombatLog, decodeCombatReport, parseCombatReportUrl, type CombatLogReport, type CombatReportWindow } from "../bridge/combatLog.ts";
+import { combatReportDetails, combatReportHash, decodeCombatLog, decodeCombatReport, externalCombatReportUrl, parseCombatReportUrl, type CombatLogReport, type CombatReportWindow } from "../bridge/combatLog.ts";
 import { parsePreviewUrl } from "../bridge/previewLink.ts";
 import { resolveTypePreview, type TypePreviewTarget } from "../bridge/typePreview.ts";
 import { decodeBulletins, type CorpBulletin } from "../bridge/corpBulletins.ts";
@@ -3393,6 +3393,7 @@ export interface AppFlow {
   followPreviewLink(url: string): Promise<void>;
   openCombatReport(report: CombatLogReport, shifted?: boolean): void;
   followCombatReportLink(url: string, shifted?: boolean): Promise<void>;
+  externalCombatReportLink(report: CombatLogReport, hash?: string): Promise<string>;
   raiseCombatReportWindow(id: string): void;
   minimizeCombatReportWindow(id: string): void;
   closeCombatReportWindow(id: string): void;
@@ -15624,6 +15625,18 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const id = combatReportWindowID(report.killID, shifted);
     pendingCombatReportLinks.delete(id);
     showCombatReportWindow(id, report);
+  }
+  async function externalCombatReportLink(report: CombatLogReport, cachedHash?: string): Promise<string> {
+    const current = callOptions.captureRequestGuard!();
+    const [hash, config] = await Promise.all([
+      cachedHash ?? combatReportHash(report),
+      api.getGlobalConfig(["esiBaseUrl", "esiTenant"], callOptions).catch(() => null),
+    ]);
+    current();
+    const base = config?.values.esiBaseUrl;
+    const tenant = config?.values.esiTenant;
+    return externalCombatReportUrl(report.killID, hash,
+      typeof base === "string" ? base : undefined, typeof tenant === "string" ? tenant : undefined);
   }
   async function followCombatReportLink(url: string, shifted = false): Promise<void> {
     const link = parseCombatReportUrl(url);
@@ -44024,6 +44037,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
     openCombatReport,
     followCombatReportLink,
+    externalCombatReportLink,
     raiseCombatReportWindow,
     minimizeCombatReportWindow,
     closeCombatReportWindow,

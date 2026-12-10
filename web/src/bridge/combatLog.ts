@@ -56,8 +56,9 @@ export function combatReportUrl(killID: number, hash: string): string {
   return `killReport:${killID}:${hash}`;
 }
 
-export function externalCombatReportUrl(killID: number, hash: string): string {
-  return `https://esi.evetech.net/killmails/${killID}/${hash}`;
+export function externalCombatReportUrl(killID: number, hash: string, base = "https://esi.evetech.net", tenant = ""): string {
+  const url = base + "/killmails/" + killID + "/" + hash;
+  return tenant ? url + "/?tenant=" + tenant : url;
 }
 
 export function parseCombatReportUrl(url: string): { killID: number; hash: string } | null {
