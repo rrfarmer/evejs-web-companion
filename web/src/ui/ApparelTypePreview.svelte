@@ -8,8 +8,8 @@
   const upper = $derived(garment.slot === "outer" || garment.slot === "topouter" || garment.slot === "topmiddle");
   const outfit = $derived(upper ? garment.asset : `${root}/topinner/torso_nude/default.json`);
   const apparel = $derived.by((): PortraitApparel => ({
-    bottomouter: `${root}/bottomouter/pantsmil${mannequin}01/pantsmil${mannequin}01_black.json`,
-    feet: `${root}/feet/bootsmil${mannequin}03/bootsmil${mannequin}03_black.json`,
+    bottomouter: `${root}/bottomouter/pantsmil${mannequin}01/mannequin.json`,
+    feet: `${root}/feet/bootsmil${mannequin}03/mannequin.json`,
     ...(garment.slot === "bottommiddle" ? { bottomouter: undefined } : {}),
     ...(!upper ? { [garment.slot]: garment.asset } : {}),
   }));

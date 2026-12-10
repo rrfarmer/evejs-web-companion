@@ -1442,6 +1442,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const footwear = slot === "feet";
   const trousers = slot === "bottomouter";
   const underwear = slot === "bottomunderwear";
+  const mannequinLayer = variant === "mannequin" && (trousers || footwear);
   const baseTorso = slot === "topinner" && style === "torso_nude" && variant === "default";
   const skirt = trousers && /^skirtmilf0[12]$/.test(style);
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
@@ -1476,9 +1477,15 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const folder = `${paperDoll}/${slot}/${style}`;
   const typeVariant = paperDollOutfitTypeName(variant);
   const attachedVanguardMask = masks && style === `mask_big_${gender[0]}` && variant === "default";
-  const typePath = attachedVanguardMask || baseTorso ? null : `${folder}/types/${typeVariant}.type`;
+  const typePath = attachedVanguardMask || baseTorso || mannequinLayer ? null : `${folder}/types/${typeVariant}.type`;
   const readYaml = resource => readPaperDollYaml(rf, resource);
-  const fields = typePath ? readYaml(typePath) : [`${slot}/${style}`, "", "default"];
+  let fields = typePath ? readYaml(typePath) : [`${slot}/${style}`, "", "default"];
+  if (mannequinLayer) {
+    const preset = `res:/graphics/character/dnafiles/mannequin/${gender}mannequin.prs`;
+    const layer = readYaml(preset).find(part => part?.category === slot && part.path === `${slot}/${style}`);
+    if (!layer) throw new Error(`${preset}: no mannequin layer for ${slot}/${style}`);
+    fields = [layer.path, layer.variation ?? "", layer.colorVariation ?? ""];
+  }
   if (!Array.isArray(fields) || fields.length < 3 || fields.length > 4 ||
     (fields.length === 4 && !Array.isArray(fields[3])) ||
     typeof fields[0] !== "string" || fields[0].toLowerCase() !== `${slot}/${style}` ||
@@ -1516,7 +1523,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const authoredColors = authoredPalette?.colors;
   const colors = Array.isArray(authoredColors) && authoredColors.length >= 3 &&
     authoredColors.slice(0, 3).every(color => Array.isArray(color) && color.length === 4 && color.every(Number.isFinite))
-    ? authoredColors.slice(0, 3) : (quafeShirt || engineerShirt) && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
+    ? authoredColors.slice(0, 3)
+    : (quafeShirt || engineerShirt || mannequinLayer) && !palette ? Array.from({ length: 3 }, () => [0.5, 0.5, 0.5, 1]) : [];
   const metadataAt = (base, variant) => paperDollMetadataPath(rf, base, variant);
   const metadataPath = sharedFit ? metadataAt(folder, variation)
     : fittedEyewear ? layers.map(layer => `${layer}/metadata.yaml`).find(resource => rf.has(resource)) : `${folder}/metadata.yaml`;
@@ -1631,14 +1639,16 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i])
     : foundationRobe ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuse = bakedDiffuse ?? texture(headwear ? [/\/colorize_acc_l_512\.png$/i, /\/colorize_acc_l\.png$/i, /\/mask_[a-z0-9_]+_d\.png$/i]
+    : mannequinLayer ? [/\/colorize_body_l\.png$/i]
     : [/\/colorize_body_l_512\.png$/i, /\/colorize_body_l_256\.png$/i,
       /\/colorize_body_l_256\.dds$/i, /\/colorize_body_l\.png$/i,
       ...(hoodie || explorationSuit ? [/\/comp_body_d\.png$/i] : []), ...(skirt ? [/\/_l_512\.png$/i, /\/_l\.png$/i] : [])]);
   const zones = bakedDiffuse ? null : texture(headwear ? [/\/colorize_acc_z_512\.png$/i, /\/colorize_acc_z\.png$/i]
+    : mannequinLayer ? [/\/colorize_body_z\.png$/i]
     : [/\/colorize_body_z_512\.png$/i, /\/colorize_body_z_256\.dds$/i, /\/colorize_body_z\.png$/i]);
   const maskedNormal = augmentationSuit ? texture([/\/comp_body_mn_512\.png$/i, /\/comp_body_mn\.png$/i]) : null;
   const normal = maskedNormal ?? texture(militaryCoat ? [/\/jacketmil[fm]01_n_512\.png$/i, /\/jacketmil[fm]01_n\.png$/i]
-    : [/_n_512\.png$/i, /_n\.png$/i]);
+    : mannequinLayer ? [/_n\.png$/i] : [/_n_512\.png$/i, /_n\.png$/i]);
   const robeSpecular = foundationRobe ? texture([/\/comp_body_s\.png$/i]) : null;
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
   const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
