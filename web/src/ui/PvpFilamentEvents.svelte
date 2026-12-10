@@ -23,6 +23,9 @@
   const prefix = "UI/PVPFilament/EventWindow/";
   const eventDateLabel = "/Carbon/UI/Common/DateTime/DateLongNone";
   const icon = clientTexture("res:/UI/Texture/WindowIcons/provingGrounds.png");
+  const helpIcon = clientTexture("res:/UI/Texture/Shared/DarkStyle/buttonIconQuestion.png");
+  const hintID = $props.id();
+  let shownHint = $state<string | null>(null);
   const fields = ["rank", "wins", "losses", "draws"] as const;
   const labels = ["Rank", "Wins", "Losses", "Draws"];
   const dates = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
@@ -101,6 +104,7 @@
     if (loading) return;
     loading = true;
     error = "";
+    shownHint = null;
     try {
       const ask = bridgeAsk(flow.requestOptions());
       const activeEvent = activePvpEvents(await ask("pvpFilamentMgr", "GetActiveEvents", []))[0];
@@ -153,14 +157,18 @@
                 <TypeIcon typeID={item.typeID} name={typeName(item.typeID)} />{item.amount.toLocaleString()} × {typeName(item.typeID)}
               </button>
             {/each}
-            {#if event.rewardsHintID}<p><LabelText markup={markup(`#${event.rewardsHintID}`)} /></p>{/if}
+            {#if event.rewardsHintID}
+              <div class="rewards-hint">{@render help("Rewards", word("Rewards", "Rewards"), event.rewardsHintID, false)}</div>
+            {/if}
           </section>
           <section class="event-filament">
             <h4>{word("Filament", "Filament")}</h4>
             <p><TypeIcon typeID={event.filamentTypeID} name={typeName(event.filamentTypeID)} />{typeName(event.filamentTypeID)}</p>
             <button type="button" onclick={() => { if (event) showMarketDetails(event.filamentTypeID); }}>{word("OpenMarket", "Open Market")}</button>
-            {#if event.rulesID}<details><summary>{word("Rules", "Rules")}</summary><LabelText markup={markup(`#${event.rulesID}`)} /></details>{/if}
-            {#if event.restrictionsID}<details><summary>{word("ShipRestrictions", "Ship Restrictions")}</summary><LabelText markup={markup(`#${event.restrictionsID}`)} /></details>{/if}
+            <div class="filament-hints">
+              {#if event.rulesID}{@render help("Rules", word("Rules", "Rules"), event.rulesID)}{/if}
+              {#if event.restrictionsID}{@render help("ShipRestrictions", word("ShipRestrictions", "Ship Restrictions"), event.restrictionsID)}{/if}
+            </div>
           </section>
         {:else if next}
           <p>{word("InactiveWindowWithDate", "Next event")} {dates.format(next)}</p>
@@ -198,6 +206,29 @@
   {/if}
 </section>
 
+{#snippet help(key: string, title: string, messageID: number, showLabel = true)}
+  <div class="event-hint" onpointerenter={() => shownHint = key}
+    onpointerleave={() => { if (shownHint === key) shownHint = null; }}>
+    {#if showLabel}<span>{title}</span>{/if}
+    <button type="button" class="hint-button" aria-label={title}
+      aria-describedby={shownHint === key ? hintID + "-" + key : undefined}
+      onfocus={() => shownHint = key} onblur={() => { if (shownHint === key) shownHint = null; }}
+      onclick={() => shownHint = key} onkeydown={event => {
+        if (event.key === "Escape" && shownHint === key) {
+          event.stopPropagation();
+          shownHint = null;
+        }
+      }}>
+      <img src={helpIcon} width="16" height="16" alt="" />
+    </button>
+    {#if shownHint === key}
+      <div class="hint-popover" role="tooltip" id={hintID + "-" + key}>
+        <LabelText markup={markup("#" + messageID)} />
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <style>
   .pvp-events { padding: 16px; min-height: 100%; box-sizing: border-box; }
   .inactive { min-height: 380px; display: grid; place-content: center; justify-items: center; gap: 16px; }
@@ -207,7 +238,13 @@
   .event-layout h2, .event-layout h3, h4 { margin: 6px 0; }
   .event-rewards, .event-filament { margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
   .event-rewards button, .event-filament p { display: inline-flex; gap: 8px; align-items: center; }
-  details { margin-top: 8px; }
+  .event-rewards { position: relative; padding-right: 33px; }
+  .rewards-hint { position: absolute; right: 0; top: 4px; }
+  .filament-hints { display: flex; justify-content: end; gap: 12px; flex-wrap: wrap; }
+  .event-hint { position: relative; display: flex; align-items: center; gap: 8px; }
+  .hint-button { display: grid; place-items: center; width: 27px; height: 27px; min-height: 0; padding: 0; cursor: help; }
+  .hint-popover { position: absolute; right: 0; bottom: 100%; z-index: 6; width: min(350px, 65vw);
+    max-height: 220px; overflow: auto; padding: 8px; border: 1px solid #53636f; background: #14191f; color: #ebeff2; }
   dl { display: flex; gap: 8px; flex-wrap: wrap; }
   dl div { min-width: 48px; text-align: center; padding: 6px; background: rgb(255 255 255 / 0.06); }
   dd { margin: 4px 0 0; }
