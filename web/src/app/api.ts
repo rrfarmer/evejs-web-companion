@@ -6114,6 +6114,7 @@ function portraitIrisAsset(value: unknown, model?: PortraitHead | null): string 
   return match && (model === undefined || match[1] === model) ? match[0] : null;
 }
 
+const portraitBeardPath = /^\/client-assets\/portrait-head\/male\/makeup\/beard\/(?:(?:beard_(?:0[1-9]|10))\/hair_(?:default|\d{2}_a)(?:~\d{2}_bc)?|(?:stubble|fiveoc)\/default)\.json$/;
 const portraitAugmentationPath = /^\/client-assets\/portrait-head\/(female|male)\/makeup\/((?:augmentations\/face_(?:01|paint_[fm]01)|bodyaugmentations\/bodyaugmentation_[fm]01|armleft\/cyborgarm[fm]01_l|armright\/cyborgarm[fm]01_r))\/(?:[a-z0-9_]|%20)+\.json$/;
 const portraitHeadTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/head\/(?:tattooface|tattooelab)[a-z0-9_]+\.json$/;
 const portraitSleeveTattooPath = /^\/client-assets\/portrait-head\/(female|male)\/tattoo\/(armleft|armright)\/sleeve(?:0[1-9]|1[0-5])\.json$/;
@@ -6142,6 +6143,7 @@ export async function loadCharacterPreviewAppearance(characterID: number, option
       (/^\/client-assets\/portrait-head\/(female|male)\/makeup\/(blush|eyebrows|eyeshadow|eyeliner|lipstick|freckles|aging|scarring|eyelashes)\/\2_[a-z0-9_]+\/[a-z0-9_]+(?:~[a-z0-9_]+)?\.json$/.exec(asset)?.[1] === model ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/drskull/default.json` ||
         asset === `/client-assets/portrait-head/${model}/makeup/implants/${model === "female" ? "plugs_02" : "plugs_01"}/default.json` ||
+        (model === "male" && portraitBeardPath.test(asset)) ||
         portraitAugmentationPath.exec(asset)?.[1] === model || headTattoo ||
         portraitSleeveTattooPath.exec(asset)?.[1] === model || portraitHeadScarPath.exec(asset)?.[1] === model) &&
       typeof weight === "number" && weight > 0 && weight <= 1 ?
