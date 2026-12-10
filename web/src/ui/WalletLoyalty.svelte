@@ -52,17 +52,33 @@
   } as const;
   const word = (key: keyof typeof labels) => plainText($words.templates[labels[key][0]] ?? "") || labels[key][1];
   const name = (kind: NameKind, id: number) => resolvedName($names.resolved, kind, id, "");
+  const headers = $derived([word("corporation"), word("points"), word("closest")]);
+  const sort = $derived(flow.scrollSortPreference("walletLoyaltyPointScroll2"));
+  const sortPreference = $derived(sort.value);
+  const sortColumn = $derived(Math.max(0, headers.indexOf($sortPreference.by ?? "")));
   const funded = $derived((balances ?? []).filter(row => Number(row.loyaltyPoints) > 0));
   type Locations = Awaited<ReturnType<AppFlow["walletLoyaltyLocations"]>>;
   let locations = $state.raw<Locations | null>(null);
   let placesError = $state("");
   let stationError = $state("");
   let faction = $state(0);
-  const ordered = $derived([...funded].sort((a, b) =>
-    name("corporation", a.issuerCorpID).localeCompare(name("corporation", b.issuerCorpID))));
   const factions = $derived([...new Set([...locations?.values() ?? []].flatMap(row => row.factionID === null ? [] : [row.factionID]))]
     .sort((a, b) => name("faction", a).localeCompare(name("faction", b))));
-  const shown = $derived(ordered.filter(row => faction === 0 || locations?.get(row.issuerCorpID)?.factionID === faction));
+  const filtered = $derived(faction === 0 ? funded : funded.filter(row => locations?.get(row.issuerCorpID)?.factionID === faction));
+  let sortInput = $state.raw<{ filtered: readonly WalletLPBalance[]; rows: readonly WalletLPBalance[] } | null>(null);
+  const shown = $derived.by(() => {
+    const rows = [...(sortInput?.filtered === filtered ? sortInput.rows : filtered)];
+    if (sortColumn === 0) rows.sort((a, b) =>
+      name("corporation", a.issuerCorpID).localeCompare(name("corporation", b.issuerCorpID)));
+    if (sortColumn === 1) rows.sort((a, b) => Number(a.loyaltyPoints) - Number(b.loyaltyPoints));
+    // LPEntry's store sort keys are all None. The scroll keeps the current order, then applies direction.
+    return $sortPreference.reversed ? rows.reverse() : rows;
+  });
+
+  function changeSort(index: number) {
+    sortInput = { filtered, rows: shown };
+    sort.set(headers[index]!, index === sortColumn && !$sortPreference.reversed);
+  }
   const npcStation = $derived($station.online?.stationID === location && !$flight.status?.structureID ? location : null);
   const concord = $derived(Number(funded.find(row => row.issuerCorpID === CONCORD_LP_ISSUER)?.loyaltyPoints ?? "0"));
   let rates = $state.raw<ReadonlyMap<number, number> | null>(null);
@@ -262,7 +278,15 @@
     </select>
     {#if placesError || stationError || rateError}<p role="alert">{placesError || stationError || rateError}</p>{/if}
     <table class="guests">
-      <thead><tr><th>{word("corporation")}</th><th>{word("points")}</th><th>{word("closest")}</th></tr></thead>
+      <thead><tr>
+        {#each headers as title, index (index)}
+          <th scope="col" aria-sort={sortColumn === index ? ($sortPreference.reversed ? "descending" : "ascending") : undefined}>
+            <button type="button" onclick={() => changeSort(index)}>
+              {title}{#if sortColumn === index}<span aria-hidden="true">{$sortPreference.reversed ? "▾" : "▴"}</span>{/if}
+            </button>
+          </th>
+        {/each}
+      </tr></thead>
       <tbody>
         {#each shown as row (row.issuerCorpID)}
           {@const place = locations?.get(row.issuerCorpID)}
@@ -338,6 +362,8 @@
 <style>
   .loyalty-overview { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 10px; }
   table { width: 100%; }
+  th button { display: flex; align-items: center; gap: 0.25rem; width: 100%; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  th[aria-sort] { background: rgb(255 255 255 / 8%); }
   .evelink { padding: 0; border: 0; background: transparent; color: var(--theme-focus, #91bfd7); text-align: left; }
   .loyalty-row-actions { display: flex; align-items: center; gap: 6px; position: relative; }
   .loyalty-actions { padding: 0 4px; min-height: 0; line-height: 1.1; }
