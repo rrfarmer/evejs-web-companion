@@ -6624,8 +6624,8 @@
           {/if}
           {#if structureControlError}<div class="error lobby-error" role="alert">{structureControlError}</div>{/if}
           {#if academyAccess !== "hidden"}
-            <button class="academy-service" disabled={academyAccess === "locked"}
-              onclick={() => wins.some(win => win.id === "academyShips") ? wins = closeWindow(wins, "academyShips") : open("academyShips")}>
+            <button type="button" class="academy-service lobby-academy" disabled={academyAccess === "locked"}
+              onclick={() => toggleAppWindow("academyShips")}>
               {academyLabel}
             </button>
           {/if}
@@ -8338,28 +8338,29 @@
      label EveLabelMedium 14 in white 0.75): Undock primary - the frame THEME_FOCUS 1.0 over the background THEME_FOCUSDARK 0.6, its
      glow frame (THEME_FOCUS) 0 -> 0.6 hovered; Board my Corvette normal - the frame THEME_FOCUSDARK 0.6 and no background, hovered
      the frame THEME_FOCUS, the glow 0.6 and the background THEME_FOCUSDARK 0.6 */
-  .lobby-body .undock, .lobby-body button.lobby-corvette.academy-service { position: relative; top: auto; right: auto; isolation: isolate; padding: 0 16px; background: none; border: 0; border-radius: 0; box-shadow: none;
+  .lobby-body .undock, .lobby-body button.academy-service:is(.lobby-corvette, .lobby-academy) { position: relative; top: auto; right: auto; isolation: isolate; padding: 0 16px; background: none; border: 0; border-radius: 0; box-shadow: none;
     font: 14px/18px var(--font); letter-spacing: normal; text-transform: none; color: rgba(255, 255, 255, 0.75); }
-  .lobby-body .undock::before, .lobby-body .undock::after, .lobby-body .lobby-corvette::before, .lobby-body .lobby-corvette::after {
+  .lobby-body .undock::before, .lobby-body .undock::after, .lobby-body :is(.lobby-corvette, .lobby-academy)::before, .lobby-body :is(.lobby-corvette, .lobby-academy)::after {
     content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity 0.2s, background-color 0.2s, filter 0.2s; }
-  .lobby-body .undock::before, .lobby-body .lobby-corvette::before { background: var(--theme-focus-dark, #305665); opacity: 0.6;
+  .lobby-body .undock::before, .lobby-body :is(.lobby-corvette, .lobby-academy)::before { background: var(--theme-focus-dark, #305665); opacity: 0.6;
     -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/background_cut_bottom_left_right.png) 9 fill / 9px; }
-  .lobby-body .undock::after, .lobby-body .lobby-corvette::after { background: var(--theme-accent, rgb(88, 167, 191));
+  .lobby-body .undock::after, .lobby-body :is(.lobby-corvette, .lobby-academy)::after { background: var(--theme-accent, rgb(88, 167, 191));
     -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/frame_cut_bottom_left_right.png) 9 fill / 9px; }
-  .lobby-body .lobby-corvette::before { opacity: 0; }
-  .lobby-body .lobby-corvette::after { background: var(--theme-focus-dark, #305665); opacity: 0.6; }
-  .lobby-body .lobby-corvette:hover:enabled::before { opacity: 0.6; }
-  .lobby-body .lobby-corvette:hover:enabled::after { background: var(--theme-accent, rgb(88, 167, 191)); opacity: 1; }
-  .lobby-body :is(.undock, button.lobby-corvette.academy-service):hover:enabled { background: none; }
+  .lobby-body :is(.lobby-corvette, .lobby-academy)::before { opacity: 0; }
+  .lobby-body :is(.lobby-corvette, .lobby-academy)::after { background: var(--theme-focus-dark, #305665); opacity: 0.6; }
+  .lobby-body :is(.lobby-corvette, .lobby-academy):hover:enabled::before { opacity: 0.6; }
+  .lobby-body :is(.lobby-corvette, .lobby-academy):hover:enabled::after { background: var(--theme-accent, rgb(88, 167, 191)); opacity: 1; }
+  .lobby-body :is(.undock, button.academy-service.lobby-corvette, button.academy-service.lobby-academy):hover:enabled { background: none; }
   /* the glow frame (GLOW output) at 0.6 hovered, drawn as a soft accent glow round the frame */
-  .lobby-body :is(.undock, .lobby-corvette):hover:enabled::after { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 60%, transparent)); }
-  .lobby-body :is(.undock, .lobby-corvette):disabled { opacity: 0.5; }
+  .lobby-body :is(.undock, .lobby-corvette, .lobby-academy):hover:enabled::after { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--theme-accent, rgb(88, 167, 191)) 60%, transparent)); }
+  .lobby-body :is(.undock, .lobby-corvette, .lobby-academy):disabled { opacity: 0.5; }
   .lobby-error { position: static; margin: 0 0 8px; }
   .academy-service { width: 100%; margin-bottom: 10px; padding: 7px; border: 1px solid #6b939e;
     border-radius: 0 0 8px 8px; background: #13282f; color: #d5eef2; cursor: pointer; }
   .academy-service:hover:enabled { background: #26434b; }
   .academy-service:disabled { opacity: 0.5; cursor: default; }
   .lobby-corvette { display: block; width: fit-content; min-width: min(148px, 100%); min-height: 32px; height: 32px; box-sizing: border-box; margin: 16px auto 0; }
+  .lobby-academy { display: block; flex: none; width: min(153px, 100%); height: 32px; box-sizing: border-box; margin: 8px auto 0; }
   .lobby-services { display: flex; flex: none; justify-content: center; flex-wrap: wrap; gap: 4px; margin: 16px 24px 0; }
   .lobby-svc { display: grid; place-items: center; box-sizing: border-box; flex: 0 0 32px; width: 32px; height: 32px; min-height: 0;
     padding: 0; background: none; border: 0; cursor: pointer; }
