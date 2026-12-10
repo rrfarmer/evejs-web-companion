@@ -554,7 +554,7 @@
       fitOcclusions?: Record<string, readonly PortraitMorph[]>;
       waistTuck?: WaistTuck;
       bootTuck?: TuckRules;
-      bootMask?: CroppedMapAsset; bodyCutout?: CroppedMapAsset; innerSleeve?: string;
+      bootMask?: CroppedMapAsset; bodyCutout?: CroppedMapAsset; innerSleeve?: string; bareUpperBody?: string[];
       diffuseRect?: number[]; zonesRect?: number[]; normalRect?: number[];
     };
     const manifest = async (url: string): Promise<Garment> => {
@@ -963,17 +963,21 @@
       }
       if (retired) return;
       const bareParts = [
+        ...(outer.bareUpperBody ?? []),
         ...(!occludes.has("hands") && !occludes.has("hand") ? [`/client-assets/portrait-outfit/${gender}/hands.glb`] : []),
         ...(!legwear && !occludes.has("bottomouter") && outer.bareLegs ? [outer.bareLegs] : []),
       ];
+      const bareUpperCutout = outer.bareUpperBody?.length && outer.bodyCutout
+        ? await loadCroppedTexture(outer.bodyCutout, maps, () => retired) : undefined;
       for (const url of bareParts) {
         const part = await loadBodyModel(url);
         if (!part) return;
+        const cutout = outer.bareUpperBody?.includes(url) ? bareUpperCutout : undefined;
         part.traverse(node => {
           if (!(node instanceof THREE.Mesh)) return;
           for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
           const surface = skin!.clone();
-          configureBodySkin(surface);
+          configureBodySkin(surface, cutout);
           node.material = surface;
         });
         body.add(part);

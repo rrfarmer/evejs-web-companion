@@ -19194,7 +19194,7 @@ app.post("/api/bridge/character/portrait", requireAuth, async (req, res, next) =
     return res.status(400).json({ ok: false, error: "INVALID_BOOT_TUCK", message: "Choose an available boot tuck position." });
   }
   if (requestedApparel.some(([slot, id]) => !apparelSlots.includes(slot) || !Number.isSafeInteger(id) ||
-    id < 0 || (id === 0 && !optionalApparelSlots.includes(slot) && slot !== "bottomouter" && slot !== "feet"))) {
+    id < 0 || (id === 0 && !optionalApparelSlots.includes(slot) && !["topmiddle", "bottomouter", "feet"].includes(slot)))) {
     return res.status(400).json({ ok: false, error: "INVALID_APPAREL", message: "Choose available apparel." });
   }
   const call = (service, method, args, kwargs = null) => heldTopLevelCall(held, req.webSessionID, service, method, args, kwargs);
