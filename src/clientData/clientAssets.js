@@ -19,6 +19,7 @@ const REPO_ROOT = path.resolve(__dirname, "../..");
 const EXTRACTOR = path.join(REPO_ROOT, "tools", "client-extract", "extract.mjs");
 const COLOR_ENCODER = path.join(REPO_ROOT, "tools", "client-extract", "compress-hull-colors.cjs");
 const runFile = promisify(execFile);
+const DNA_ASSET_PATH = /^\/dna\/([A-Za-z0-9_]+(?:;[A-Za-z0-9_]+;[A-Za-z0-9_]+;[A-Za-z0-9_]+)?(?::[A-Za-z0-9_-]*){0,2})$/;
 const MIME = new Map([
   [".json", "application/json"], [".glb", "model/gltf-binary"], [".dds", "application/octet-stream"], [".png", "image/png"],
   [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".ktx2", "image/ktx2"],
@@ -360,14 +361,14 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
     const { graphicID, hull, faction, race, hangarLayout, skeleton = null } = g;
     return { json: { graphicID, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors, Boolean(g.sofMaterialSetID)), hull, faction, race, hangarLayout, skeleton } };
   }
-  const dna = /^\/dna\/([A-Za-z0-9_]+(?::[A-Za-z0-9_-]*){0,2})$/.exec(rel);
+  const dna = DNA_ASSET_PATH.exec(rel);
   if (dna) {
     const name = dna[1];
     const args = ["--dna", name];
     const g = readJson(await ensure(`dna/${name.toLowerCase().replace(/:/g, ".")}.json`, args));
     const { hull, faction, race, skeleton = null } = g;
     // (skeleton: a skinned hull's bones, per-vertex bones and animations - an Upwell dock's)
-    return { json: { dna: name, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors), hull, faction, race, skeleton } };
+    return { json: { dna: name, ...await modelResponse(dir, g, args, ensure, canExtract, queueColors, name.includes(";")), hull, faction, race, skeleton } };
   }
   const skin = /^\/type\/([1-9]\d{0,9})\/skin\/([1-9]\d{0,9})$/.exec(rel);
   const skinCatalog = /^\/firstPartySkins\/(all|licenses|[1-9]\d{0,9})\.json$/.exec(rel);
@@ -488,7 +489,7 @@ function createClientAssets({
     if (!rel.startsWith("/") || rel.includes("\\") ||
         segments.some(part => !part || part.startsWith(".") || /[\u0000-\u001f%]/.test(part)) ||
         /^(?:.*\/)?config\.json$/i.test(rel) ||
-        (rel.includes(":") && !/^\/dna\/[A-Za-z0-9_]+(?::[A-Za-z0-9_-]*){0,2}$/.test(rel))) {
+        (rel.includes(":") && !DNA_ASSET_PATH.test(rel))) {
       return res.status(404).end();
     }
     try {

@@ -1,4 +1,4 @@
-"""Record native modular ship Preview choices and their SOF model identifiers."""
+"""Measure native modular ship Preview geometry and material bindings."""
 import blue
 import evetypes
 from eve.client.script.ui.shared.info.shipInfoWindow import ShipInfoWindow
@@ -29,8 +29,13 @@ def current_scene(wnd, type_id, selected):
 
 
 def describe_model(model, type_id, selected):
+    mesh = model.mesh
+    areas = []
+    for area in mesh.opaqueAreas:
+        areas.append(dict(name=area.name, index=area.index, count=area.count,
+                          effect=area.effect.effectFilePath if area.effect else None))
     return dict(dna=gfxutils.BuildSOFDNAFromTypeID(type_id, multiHullTypeIDList=selected.values()),
-                name=model.name, radius=model.boundingSphereRadius)
+                geometry=mesh.geometryResPath, opaqueAreas=areas, radius=model.boundingSphereRadius)
 
 
 def observe():

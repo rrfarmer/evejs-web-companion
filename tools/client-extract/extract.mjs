@@ -234,7 +234,7 @@ async function copyChildGraphAssets(rf, roots, outRoot) {
  * <hull stem>.<faction>.sof.json, every texture it names copied (a station's come from shared texture sets).
  */
 export async function extractSof(rf, gr2, hullName, factionName, outRoot, raceName = null, recipe = null) {
-  const { materialSet, typeID } = recipe ?? {};
+  const { materialSet, typeID, modularParts } = recipe ?? {};
   const built = buildHull(loadSof(rf), hullName, factionName, raceName, materialSet);
   if (!built) return null;
   // the hull's children as EveSOF builds them for the faction (lib/children.mjs): their drawn graph
@@ -344,6 +344,28 @@ export async function extractSof(rf, gr2, hullName, factionName, outRoot, raceNa
       const res = set[key] ? String(set[key]).toLowerCase() : null;
       set[key] = res && rf.has(res) ? copyRes(rf, res, outRoot) : null;
     }
+  }
+  if (modularParts) {
+    const areas = [];
+    let areaOffset = 0;
+    for (const partName of modularParts) {
+      const resource = sof.hulls.get(partName).geometryResFilePath;
+      const geometry = await readGranny(rf.read(resource), resource);
+      const mesh = meshArrays(geometry.root.Meshes[0]);
+      const part = buildHull(sof, partName, factionName, raceName, materialSet);
+      for (const area of part.areas) {
+        const textures = Object.fromEntries(Object.entries(area.textures).map(([name, res]) =>
+          [name, rf.has(res) ? copyRes(rf, res, outRoot) : null]));
+        areas.push({ ...area, index: area.index + areaOffset, textures });
+      }
+      areaOffset += mesh.groups.length;
+    }
+    built.areas = areas;
+    // The stock model's sphere and ellipsoid describe the bare hull.
+    built.boundingSphere = null;
+    built.shapeEllipsoid = null;
+    built.locatorSets = {};
+    built.decalSets = [];
   }
   const stem = gr2.toLowerCase().slice("res:/".length, -".gr2".length);
   const variant = sofVariant(factionName, materialSet?._key, typeID);
@@ -714,10 +736,32 @@ export function extractOverviewPresets(rf, clientDir, outRoot, clientCode = proc
   return file;
 }
 
+function isModularHullGeometry(res) {
+  return /\/[acgm]sc1_t3_all\/[acgm]sc1_t3_[1-3]{4}\.gr2$/.test(res);
+}
+
+function modularHullParts(dnaHull, sof) {
+  const parts = dnaHull.split(";").sort();
+  if (parts.length !== 4) return null;
+  const base = /^([acgm]sc1_t3)_s1v[1-3]$/.exec(parts[0])?.[1];
+  if (!base || !sof.hulls.has(base)) return null;
+  const matches = parts.map((name, index) => new RegExp(`^${base}_s${index + 1}v([1-3])$`).exec(name));
+  if (matches.some((match, index) => !match || !sof.hulls.get(parts[index])?.geometryResFilePath)) return null;
+  const key = matches.map(match => match[1]).join("");
+  const baseGeometry = sof.hulls.get(base).geometryResFilePath;
+  if (!baseGeometry?.endsWith(`/${base}.gr2`)) return null;
+  return { base, parts, geometry: baseGeometry.replace(/\.gr2$/, `_all/${base}_${key}.gr2`) };
+}
+
 /** One model: every LOD to .glb, its own texture set copied beside it, and what was done in .json. */
 export async function extractHull(rf, res, outRoot) {
   const g = await readGranny(rf.read(res), res);
   const lods = g.root.Meshes.map(meshArrays);
+  if (isModularHullGeometry(res)) {
+    // Multi-hull topologies can restart the local material index for each part.
+    // The combined model addresses its triangle groups in their serialized order.
+    for (const lod of lods) lod.groups.forEach((group, index) => { group.material = index; });
+  }
   const stem = res.slice(0, -".gr2".length);
   const base = path.join(outRoot, ...stem.slice("res:/".length).split("/"));
   fs.mkdirSync(path.dirname(base), { recursive: true });
@@ -2163,16 +2207,18 @@ async function main() {
   for (const dna of args.dnas) {
     const [hullName, factionName = null, raceName = null] = dna.split(":");
     const hull = String(hullName || "").toLowerCase();
-    if (!/^[a-z0-9_]+$/.test(hull)) throw new Error(`--dna ${dna}: not a hull name`);
+    const sof = loadSof(rf);
+    const modular = hull.includes(";") ? modularHullParts(hull, sof) : null;
+    if (!modular && !/^[a-z0-9_]+$/.test(hull)) throw new Error(`--dna ${dna}: not a hull name`);
     // the hull's own geometry (EveSOFDataHull.geometryResFilePath), else a model of the hull's name
-    const sofHull = loadSof(rf).hulls.get(hull) ?? null;
+    const sofHull = sof.hulls.get(modular?.base ?? hull) ?? null;
     if (!sofHull) throw new Error(`--dna ${dna}: no SOF hull ${hull}`);
-    let gr2 = String(sofHull.geometryResFilePath ?? "").replace(/\\/g, "/").toLowerCase() || null;
+    let gr2 = String(modular?.geometry ?? sofHull.geometryResFilePath ?? "").replace(/\\/g, "/").toLowerCase() || null;
     if (gr2 && !rf.has(gr2)) gr2 = null;
     if (!gr2) for (const [key] of rf.entries) if (key.endsWith(`/${hull}.gr2`) && key.startsWith("res:/dx9/model/")) { gr2 = key; break; }
     if (!gr2) throw new Error(`--dna ${dna}: the hull has no geometry (${String(sofHull.geometryResFilePath ?? "none")})`);
     if (meshMissing(gr2)) specs.push(gr2);
-    await extractSof(rf, gr2, hullName, factionName, outRoot, raceName);
+    await extractSof(rf, gr2, modular?.base ?? hullName, factionName, outRoot, raceName, { modularParts: modular?.parts });
     const skeleton = await extractHullSkeleton(rf, gr2, outRoot);
     const file = path.join(outRoot, "dna", `${dna.toLowerCase().replace(/:/g, ".")}.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
