@@ -37,6 +37,7 @@
   const buyWord = $derived(say("UI/Market/MarketQuote/BuyAll", "Buy All"));
   let hull = $state<"ship" | "capsule" | null>(null);
   let canPreviewSpaceType = $state(false);
+  let victimBadge = $state<ReturnType<typeof techLevelIcon>>(null);
   let working = $state(false);
   let actionError = $state("");
   const itemMenu = new ContextMenu();
@@ -46,14 +47,16 @@
   let selectionAnchor: CombatReportItemLine | null = null;
   const itemLines = $derived(breakdown.sections.flatMap(section => section.lines));
   const itemBackground = clientTexture("res:/UI/Texture/classes/InvItem/bgNormal.png");
-  let itemFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
+  let equipmentFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null>>(new Map());
   $effect(() => {
-    const types = [...new Set(itemLines.map(line => line.item.typeID))];
-    itemFacts = new Map();
+    const equipmentTypes = [breakdown.final, breakdown.top, ...breakdown.others]
+      .flatMap(attacker => attacker ? [attacker.shipTypeID, attacker.weaponTypeID] : []);
+    const types = [...new Set([...itemLines.map(line => line.item.typeID), ...equipmentTypes].filter(Boolean))];
+    equipmentFacts = new Map();
     if (!types.length) return;
     let current = true;
     void flow.typeFacts(types).then(facts => {
-      if (current && facts) itemFacts = facts;
+      if (current && facts) equipmentFacts = facts;
     }).catch(() => {});
     return () => { current = false; };
   });
@@ -90,11 +93,13 @@
     const typeID = report.victimShipTypeID;
     hull = null;
     canPreviewSpaceType = false;
+    victimBadge = null;
     if (!typeID) return;
     const request = new AbortController();
     void flow.typeFacts([typeID]).then(async types => {
       if (request.signal.aborted) return;
       const type = types?.get(typeID);
+      victimBadge = techLevelIcon(type?.metaGroupID);
       if (type?.categoryID == null) {
         const kind = await flow.combatReportFittingKind(typeID);
         if (!request.signal.aborted) hull = kind;
@@ -161,7 +166,7 @@
     const y = event instanceof MouseEvent ? event.clientY : bounds.bottom;
     const request = ++menuRequest;
     itemMenu.close();
-    const facts = itemFacts.has(typeID) ? itemFacts.get(typeID) ?? null
+    const facts = equipmentFacts.has(typeID) ? equipmentFacts.get(typeID) ?? null
       : (await flow.typeFacts([typeID]).catch(() => null))?.get(typeID) ?? null;
     if (request !== menuRequest) return;
     const entries = typeItemMenuEntries(typeID, typeName(typeID), facts, say, {
@@ -217,6 +222,13 @@
   </div>
 {/snippet}
 
+{#snippet victimShipPicture()}
+  <TypeIcon typeID={report.victimShipTypeID} name={shipName} size="lg" />
+  {#if victimBadge}
+    <img class="ship-badge" src={clientTexture(victimBadge.path)} width="16" height="16" alt="" title={victimBadge.hint} />
+  {/if}
+{/snippet}
+
 {#snippet attackerCard(attacker: CombatReportAttacker)}
   {@const displayName = attacker.characterID ? owner(attacker.characterID) : typeName(attacker.shipTypeID)}
   {@const affiliation = attacker.allianceID || attacker.factionID}
@@ -232,9 +244,14 @@
     <div class="attacker-equipment">
       {#each [attacker.shipTypeID, attacker.weaponTypeID] as typeID}
         {#if typeID}
-          <button type="button" class="report-image-link" aria-label={typeName(typeID)} title={typeName(typeID)}
+          {@const badge = techLevelIcon(equipmentFacts.get(typeID)?.metaGroupID)}
+          <button type="button" class="report-image-link attacker-type" aria-label={typeName(typeID)} title={typeName(typeID)}
+            style:background-image={'url("' + itemBackground + '")'}
             onclick={event => info(typeID, event)}>
             <TypeIcon {typeID} name={typeName(typeID)} size="md" />
+            {#if badge}
+              <img class="ship-badge" src={clientTexture(badge.path)} width="12" height="12" alt="" title={badge.hint} />
+            {/if}
           </button>
         {/if}
       {/each}
@@ -278,11 +295,11 @@
             if (hull) showInfo({ kind: "type", typeID }, { shift: event.shiftKey, selectSkins: true });
             else onTypePreview(typeID);
           }}>
-          <TypeIcon {typeID} name={shipName} size="lg" />
+          {@render victimShipPicture()}
         </button>
       {:else}
         <div class="ship-image" role="presentation" draggable={canShare} ondragstart={onShare} title={shareHint}>
-          <TypeIcon typeID={report.victimShipTypeID} name={shipName} size="lg" />
+          {@render victimShipPicture()}
         </div>
       {/if}
     </div>
@@ -368,7 +385,7 @@
             {#each section.lines as line}
               {@const type = typeName(line.item.typeID)}
               {@const blueprint = blueprintKind(line)}
-              {@const badge = techLevelIcon(itemFacts.get(line.item.typeID)?.metaGroupID)}
+              {@const badge = techLevelIcon(equipmentFacts.get(line.item.typeID)?.metaGroupID)}
               {@const suffix = blueprint ? " (" + blueprint.toLowerCase() + ")" : ""}
               <button type="button" class="kill-item" class:dropped={line.result === "dropped"} data-type={line.item.typeID}
                 data-result={line.result} data-depth={line.depth} style:padding-inline-start="{16 + line.depth * 16}px"
@@ -429,7 +446,8 @@
   .report-info-link { color: var(--color-accent-bright); }
   .report-info-link:hover { text-decoration: underline; }
   .report-image-link { line-height: 0; flex: none; }
-  .ship-image { width: 128px; height: 128px; flex: none; }
+  .ship-image { position: relative; width: 128px; height: 128px; flex: none; }
+  .ship-badge { position: absolute; top: 0; left: 0; }
   .ship-image :global(.type-icon) { width: 100%; height: 100%; }
   .corporation-picture { display: grid; flex: none; place-items: center; overflow: hidden; }
   .corporation-picture > :global(*) { width: 100%; height: 100%; }
@@ -449,6 +467,7 @@
   .final-blow, .top-damage, .killed-on-behalf { margin: 10px 0; }
   .attacker { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
   .attacker-equipment { display: flex; flex-direction: column; width: 32px; flex: none; }
+  .attacker-type { position: relative; background-size: cover; }
   .attacker-equipment :global(.type-icon) { width: 32px; height: 32px; }
   .attacker-details { align-self: stretch; display: flex; flex-direction: column; min-width: 0; padding-inline-start: 3px; font-size: 12px; }
   .attacker-details > :is(strong, button) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
