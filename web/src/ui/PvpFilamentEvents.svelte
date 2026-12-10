@@ -120,8 +120,9 @@
   }
 
   type Standing = { characterID: number; rank: number; wins: number };
-  type Results = { statistics?: unknown; rank: number; leaderboard: Standing[] | null };
-  const emptyResults: Results = { rank: 0, leaderboard: null };
+  type Statistics = Record<(typeof fields)[number], number>;
+  type Results = { statistics: Statistics | null; displayed: Statistics | null; leaderboard: Standing[] | null };
+  const emptyResults: Results = { statistics: null, displayed: null, leaderboard: null };
   let results = $state.raw<Results>(emptyResults);
   let consumed = new WeakSet<LiveNotification>();
   $effect(() => {
@@ -129,7 +130,7 @@
     if (!current || !readStarted) return;
     const characterID = $station.online?.characterID;
     const previous = untrack(() => results);
-    let { statistics, rank, leaderboard } = previous;
+    let { statistics, displayed, leaderboard } = previous;
     for (const notice of $live.notifications) {
       if (notice.receivedAtMs < readStarted || consumed.has(notice) ||
           (notice.method !== "OnPVPFilamentsCharacterStatistics" && notice.method !== "OnPVPFilamentsLeaderboard")) continue;
@@ -138,8 +139,16 @@
           eventInteger(readDictEntry(payload, "scheduleID")) !== current.scheduleID) continue;
       consumed.add(notice);
       if (notice.method === "OnPVPFilamentsCharacterStatistics") {
-        statistics = readDictEntry(payload, "statistics");
-        rank = eventInteger(readDictEntry(statistics, "rank"));
+        const data = readDictEntry(payload, "statistics");
+        if (data == null) continue;
+        statistics = {
+          rank: eventInteger(readDictEntry(data, "rank")),
+          wins: eventInteger(readDictEntry(data, "wins")),
+          losses: eventInteger(readDictEntry(data, "losses")),
+          draws: eventInteger(readDictEntry(data, "draws")),
+        };
+        // Keep the last rendered cards when CharacterStatistics receives an unranked snapshot.
+        if (statistics.rank > 0) displayed = statistics;
         continue;
       }
       const entries = readDictEntry(payload, "entries");
@@ -149,13 +158,16 @@
         const pilot = eventInteger(readDictEntry(row, "character_id"));
         const place = eventInteger(readDictEntry(row, "rank"));
         if (!pilot || !place) continue;
-        if (statistics && pilot === characterID) rank = place;
+        if (statistics && pilot === characterID) {
+          statistics = { ...statistics, rank: place };
+          displayed = statistics;
+        }
         if (place <= 100) leaderboard.push({ characterID: pilot, rank: place, wins: eventInteger(readDictEntry(row, "wins")) });
       }
     }
     // Keep the result on screen after its notifications leave the bounded event history.
-    if (statistics !== previous.statistics || rank !== previous.rank || leaderboard !== previous.leaderboard) {
-      results = { statistics, rank, leaderboard };
+    if (statistics !== previous.statistics || displayed !== previous.displayed || leaderboard !== previous.leaderboard) {
+      results = { statistics, displayed, leaderboard };
     }
   });
   const leaderboard = $derived(results.leaderboard);
@@ -280,8 +292,7 @@
               <div class="personal-name">{pilot.characterName}</div>
               <dl>
                 {#each fields as key, index (key)}
-                  <div class={key}><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.rank > 0
-                    ? (key === "rank" ? results.rank : eventInteger(readDictEntry(results.statistics, key))).toLocaleString() : "-"}</dd></div>
+                  <div class={key}><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.displayed?.[key].toLocaleString() ?? "-"}</dd></div>
                 {/each}
               </dl>
             </div>
