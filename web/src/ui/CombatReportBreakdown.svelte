@@ -137,7 +137,7 @@
   const parents = $derived(location?.parents.filter(place => place.typeID === 4 || place.typeID === 3)
     .sort((left, right) => right.typeID - left.typeID) ?? []);
   const payout = $derived(Boolean(report.bountyClaimed || (report.loyaltyPoints ?? 0) > 0));
-  const amount = (value: number | null) => value === null ? unknown : number(value) + " ISK";
+  const amount = (value: number | null) => value === null ? unknown : number(value) + " " + say("UI/Common/ISK", "ISK");
 
   function portrait(id: number | null, size: number): string[] {
     const picture = id ? portraitUrl($imageServer, id, size) : null;
@@ -415,11 +415,11 @@
         <div class="total-worth"><span>{word("TotalWorth", "Total worth")}</span><strong>{amount(report.iskLost || null)}</strong></div>
         {#if payout}
           <div class="total-destroyed"><span>{word("PendInsurance", "Destroyed")}</span><span>{amount(report.iskDestroyed)}</span></div>
-          {#if report.bountyClaimed}<div class="bounty"><span>{word("BountyPaidOut", "Bounty paid out")}</span><span>{amount(report.bountyClaimed)}</span></div>{/if}
           {#if (report.loyaltyPoints ?? 0) > 0}
             <div class="loyalty"><span>{word("LPPaidOut", "LP paid out")}</span>
               <span>{say("UI/LPStore/AmountLP", "{lpAmount} LP", { lpAmount: number(report.loyaltyPoints!) })}</span></div>
           {/if}
+          {#if report.bountyClaimed}<div class="bounty"><span>{word("BountyPaidOut", "Bounty paid out")}</span><span>{amount(report.bountyClaimed)}</span></div>{/if}
         {/if}
       </div>
       {#if hull && breakdown.sections.length}
