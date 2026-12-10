@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { allianceTickers, corpTickers } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
@@ -49,6 +50,8 @@
   let loadedAt = $state(0n);
   let map = $state.raw<Awaited<ReturnType<AppFlow["loadStarMap"]>> | null>(null);
   let hashes = $state.raw<ReadonlyMap<number, string>>(new Map());
+  let corporationShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
+  let allianceShortNames = $state.raw<Readonly<Record<string, string | null>>>({});
   const pageSize = 25;
   const pilot = $derived($station.online?.characterID ?? null);
   const name = (kind: NameRef["kind"], id: number | null) => id ? resolvedName($names.resolved, kind, id, "") : "";
@@ -91,7 +94,18 @@
       (row.victimShipTypeID ? "{[item]shipTypeID.name}, " : "") + suffix,
       { shipTypeID: row.victimShipTypeID, solarSystemID: row.solarSystemID, regionID, security });
   }
-  const affiliations = (corporation: number | null, alliance: number | null) => [owner(corporation), owner(alliance)].filter(Boolean).join(" / ");
+  function affiliations(row: CombatLogReport, loss: boolean): string {
+    const corporation = loss ? row.finalCorporationID : row.victimCorporationID;
+    const alliance = loss ? row.finalAllianceID : row.victimAllianceID;
+    const corpName = owner(corporation), allianceName = owner(alliance);
+    const corpTicker = corporation === null ? "" : corporationShortNames[corporation] ?? "";
+    const allianceTicker = alliance === null ? "" : allianceShortNames[alliance] ?? "";
+    if (corpName && allianceName) return label(entryPath + "CorpAndAlliance",
+      "{corpName}[{corpTicker}] / {allianceName}[{allianceTicker}]", { corpName, corpTicker, allianceName, allianceTicker });
+    if (!corpName && !allianceName) return "";
+    return label(entryPath + "CorpOrAlliance", "{name} [{ticker}]",
+      { name: corpName || allianceName, ticker: corpName ? corpTicker : allianceTicker });
+  }
   const shown = $derived.by(() => {
     const q = filter.toLowerCase();
     return (rows ?? []).filter(row => [type(row.victimShipTypeID), owner(row.victimCharacterID),
@@ -112,8 +126,26 @@
       flow.requestSystemSecurity(answer.flatMap(row => row.solarSystemID ? [row.solarSystemID] : []));
       loadedAt = unixMsToFiletime(Date.now());
       rows = answer;
-      if (!condensed && answer.some(row => row.solarSystemID !== null)) {
-        void flow.loadStarMap().then(read => { if (sequence === current) map = read; }).catch(() => {});
+      if (!condensed) {
+        if (answer.some(row => row.solarSystemID !== null)) {
+          void flow.loadStarMap().then(read => { if (sequence === current) map = read; }).catch(() => {});
+        }
+        const corporationIDs = new Set<number>();
+        const allianceIDs = new Set<number>();
+        for (const row of answer) {
+          const loss = lossOf(row);
+          const corporationID = loss ? row.finalCorporationID : row.victimCorporationID;
+          const allianceID = loss ? row.finalAllianceID : row.victimAllianceID;
+          if (corporationID !== null) corporationIDs.add(corporationID);
+          if (allianceID !== null) allianceIDs.add(allianceID);
+        }
+        const options = flow.requestOptions();
+        if (corporationIDs.size) void corpTickers([...corporationIDs], false, options).then(({ tickers }) => {
+          if (sequence === current) corporationShortNames = { ...corporationShortNames, ...tickers };
+        }).catch(() => {});
+        if (allianceIDs.size) void allianceTickers([...allianceIDs], false, options).then(({ tickers }) => {
+          if (sequence === current) allianceShortNames = { ...allianceShortNames, ...tickers };
+        }).catch(() => {});
       }
       void Promise.all(answer.map(async row => [row.killID, await combatReportHash(row)] as const))
         .then(result => { if (sequence === current) hashes = new Map(result); }).catch(() => {});
@@ -123,7 +155,7 @@
   onMount(() => {
     flow.requestWords([...Object.values(labels), ...fields.map(field => "UI/Common/" + field), "UI/Common/Unknown",
       ...COMBAT_REPORT_WORDS, ...INTERVAL_WORD_LABELS, ...SHORT_INTERVAL_WORD_LABELS,
-      ...["ShipAndTime", "CharacterAndTime", "ShipAndWeapon", "ShipAndSolarSystem", "SolarSystem", "Unknown"].map(key => entryPath + key),
+      ...["ShipAndTime", "CharacterAndTime", "ShipAndWeapon", "ShipAndSolarSystem", "SolarSystem", "Unknown", "CorpAndAlliance", "CorpOrAlliance"].map(key => entryPath + key),
       ...["Days", "RightNow"].map(key => agePath + key), ...Object.keys(missing).map(key => tabPath + key),
       ...["CondensedCombatLog", "NoKillsFound", "NoLossesFound", "ViewMore", "ViewPrevious"].map(key => tabPath + key)]);
     void load();
@@ -197,7 +229,7 @@
         {#if row.victimShipTypeID}<TypeIcon typeID={row.victimShipTypeID} name={type(row.victimShipTypeID)} size="md" />{/if}
         <span class="lines">
           <button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}><LabelText markup={headline(row, loss)} /></button>
-          <span>{loss ? affiliations(row.finalCorporationID, row.finalAllianceID) : affiliations(row.victimCorporationID, row.victimAllianceID)}</span>
+          <span><LabelText markup={affiliations(row, loss)} /></span>
           <span><LabelText markup={shipLine(row, loss)} /></span>
         </span>
       </div>
