@@ -8,6 +8,7 @@
   import { combatReportHash, combatReportUrl, externalCombatReportUrl, type CombatLogReport } from "../bridge/combatLog.ts";
   import { COMBAT_REPORT_WORDS, combatReportDate, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { sortScrollRows } from "../bridge/scrollSort.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { CHARACTER_SHEET_POINTERS } from "../play/uiPointer.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
@@ -38,6 +39,10 @@
     UnknownAlliance: "Unknown Alliance", UnknownFaction: "Unknown Faction",
   };
   const word = (label: string, fallback: string) => plainText($words.templates[label] || fallback);
+  const sortSetting = $derived(flow.scrollSortPreference("charsheet_kills"));
+  const sortPreference = $derived(sortSetting.value);
+  const columnTitles = $derived(fields.map(field => word("UI/Common/" + field, field)));
+  const sortColumn = $derived(Math.max(0, columnTitles.indexOf($sortPreference.by ?? "")));
   const menu = new ContextMenu();
   type Mode = "kills" | "losses";
   // svelte-ignore state_referenced_locally
@@ -120,6 +125,22 @@
     return (rows ?? []).filter(row => [type(row.victimShipTypeID), owner(row.victimCharacterID),
       owner(row.victimCorporationID), owner(row.victimAllianceID)].some(value => value.toLowerCase().includes(q)));
   });
+
+  const condensedRows = $derived.by(() => {
+    if (!condensed) return [];
+    const entries = shown.map(row => ({ row, cells: [
+      combatReportDate(row), type(row.victimShipTypeID) || missingWord("UnknownShip"),
+      owner(row.victimCharacterID) || missingWord("UnknownName"),
+      owner(row.victimCorporationID) || missingWord("UnknownCorporation"),
+      owner(row.victimAllianceID) || missingWord("UnknownAlliance"),
+      owner(row.victimFactionID) || missingWord("UnknownFaction"),
+    ] }));
+    return sortScrollRows(entries, entry => entry.cells.join("<t>"), sortColumn, $sortPreference.reversed);
+  });
+
+  function changeSort(index: number) {
+    sortSetting.set(columnTitles[index]!, index === sortColumn && !$sortPreference.reversed);
+  }
 
   function save() {
     try { localStorage.setItem(settingKey, JSON.stringify({ mode, condensed })); } catch { /* this visit only */ }
@@ -261,15 +282,21 @@
   {#if loading && rows === null}<p role="status">Loading combat log…</p>
   {:else if !shown.length && !error}<p>{mode === "kills" ? word(tabPath + "NoKillsFound", "No kills found") : word(tabPath + "NoLossesFound", "No losses found")}</p>
   {:else if condensed}
-    <table><thead><tr>{#each fields as field (field)}<th>{word("UI/Common/" + field, field)}</th>{/each}</tr></thead>
-      <tbody>{#each shown as row (row.killID)}
+    <table>
+      <thead><tr>{#each columnTitles as title, index}
+        <th scope="col" aria-sort={sortColumn === index ? $sortPreference.reversed ? "descending" : "ascending" : undefined}>
+          <button type="button" onclick={() => changeSort(index)}>{title}{#if sortColumn === index}
+            <span aria-hidden="true">{$sortPreference.reversed ? "▼" : "▲"}</span>
+          {/if}</button>
+        </th>
+      {/each}</tr></thead>
+      <tbody>{#each condensedRows as { row, cells } (row.killID)}
         <tr data-combat-report={row.killID} draggable={hashes.has(row.killID)}
           ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
-          <td>{combatReportDate(row)}</td><td>{type(row.victimShipTypeID) || missingWord("UnknownShip")}</td>
-          <td><button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{owner(row.victimCharacterID) || missingWord("UnknownName")}</button></td>
-          <td>{owner(row.victimCorporationID) || missingWord("UnknownCorporation")}</td>
-          <td>{owner(row.victimAllianceID) || missingWord("UnknownAlliance")}</td>
-          <td>{owner(row.victimFactionID) || missingWord("UnknownFaction")}</td>
+          {#each cells as cell, index}
+            <td>{#if index === 2}<button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{cell}</button>
+            {:else}{cell}{/if}</td>
+          {/each}
         </tr>
       {/each}</tbody>
     </table>
@@ -332,6 +359,8 @@
   .lines button:hover, td button:hover { text-decoration: underline; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 4px; border-bottom: 1px solid var(--color-line); }
+  th button { border: 0; background: none; color: inherit; font: inherit; padding: 0; text-align: left; }
+  th button span { padding-inline-start: 4px; font-size: 9px; }
   .pages { flex: none; display: flex; align-items: center; padding: 0 4px 4px; }
   .pages .next { margin-left: auto; }
   .pages button { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; }
