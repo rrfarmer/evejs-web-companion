@@ -25791,7 +25791,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   let expeditionNoticePilot: number | null = null;
   let expeditionNoticeRevision = 0;
   const pendingExpeditionNotices = new Set<number>();
-  const shownExpeditionNotices = new Map<number, EscalationDungeonJob>();
 
   function resetExpeditionNotifications(): void {
     clearTimeout(expeditionNoticeTimer);
@@ -25800,7 +25799,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     expeditionNoticeRevision++;
     expeditionRead = null;
     pendingExpeditionNotices.clear();
-    shownExpeditionNotices.clear();
     expeditionTransmission.set(null);
   }
 
@@ -25862,16 +25860,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const active = expeditionTransmission.get();
         for (const job of jobs) {
           if (!wanted.has(job.instanceID)) continue;
-          const previous = shownExpeditionNotices.get(job.instanceID);
-          if (previous?.transmissionID === job.transmissionID && previous.nameID === job.nameID &&
-              previous.solarSystemID === job.solarSystemID && previous.dungeonID === job.dungeonID &&
-              previous.hasPathStep === job.hasPathStep &&
-              active?.kind === "escalation" && active.instanceID === job.instanceID) {
+          setDungeonTracked(characterID, job, true);
+          if (active?.kind === "escalation" && active.instanceID === job.instanceID &&
+              active.transmissionID === job.transmissionID && active.nameID === job.nameID &&
+              active.solarSystemID === job.solarSystemID && active.dungeonID === job.dungeonID &&
+              active.hasPathStep === job.hasPathStep) {
             notices.set(job.instanceID, active);
             continue;
           }
-          if (!previous) setDungeonTracked(characterID, job, true);
-          shownExpeditionNotices.set(job.instanceID, job);
           notices.set(job.instanceID, { ...job, characterID });
         }
         if (answer !== null && !dialogAnswerKept("ShowTransmission")) {
