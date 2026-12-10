@@ -144,9 +144,10 @@
     return [...(picture ? [picture] : []), clientTexture(portraitDefaultPath(size))];
   }
 
-  function damageOf(attacker: CombatReportAttacker): string {
-    const percentage = report.damageTaken ? attacker.damage * 100 / report.damageTaken : 0;
-    return word("DamageDone", "{damage} damage ({percentage}%)", { damage: attacker.damage, percentage });
+  function damageOf(attacker: CombatReportAttacker, finalBlow: boolean): string {
+    const percentage = report.damageTaken ? attacker.damage / report.damageTaken * 100
+      : finalBlow ? 0 : { type: "long", value: "0" };
+    return word("DamageDone", "{[numeric]damage, useGrouping, decimalPlaces=0} ({[numeric]percentage, decimalPlaces=1}%)", { damage: attacker.damage, percentage });
   }
 
   function info(typeID: number, event: MouseEvent | KeyboardEvent): void {
@@ -229,12 +230,15 @@
   {/if}
 {/snippet}
 
-{#snippet attackerCard(attacker: CombatReportAttacker)}
+{#snippet attackerCard(attacker: CombatReportAttacker, finalBlow = false)}
   {@const displayName = attacker.characterID ? owner(attacker.characterID) : typeName(attacker.shipTypeID)}
   {@const affiliation = attacker.allianceID || attacker.factionID}
+  {@const portraitHint = [displayName, attacker.corporationID ? owner(attacker.corporationID) : "",
+    affiliation ? owner(affiliation) : ""].filter(Boolean).join("\n")}
+  {@const damage = attacker.weaponTypeID ? damageOf(attacker, finalBlow) : ""}
   <div class="attacker" data-attacker={attacker.characterID || attacker.corporationID} data-damage={attacker.damage}>
     {#if attacker.characterID}
-      <button type="button" class="report-image-link" aria-label={displayName} title={displayName}
+      <button type="button" class="report-image-link" aria-label={displayName} title={portraitHint}
         onclick={event => showInfo({ kind: "character", characterID: attacker.characterID }, { shift: event.shiftKey })}>
         <OwnerPicture name={displayName} urls={portrait(attacker.characterID, 64)} size={64} />
       </button>
@@ -242,10 +246,10 @@
       <OwnerPicture name={displayName} urls={portrait(null, 64)} size={64} />
     {/if}
     <div class="attacker-equipment">
-      {#each [attacker.shipTypeID, attacker.weaponTypeID] as typeID}
+      {#each [attacker.shipTypeID, attacker.weaponTypeID] as typeID, index}
         {#if typeID}
           {@const badge = techLevelIcon(equipmentFacts.get(typeID)?.metaGroupID)}
-          <button type="button" class="report-image-link attacker-type" aria-label={typeName(typeID)} title={typeName(typeID)}
+          <button type="button" class="report-image-link attacker-type" aria-label={typeName(typeID)} title={index === 1 ? typeName(typeID) + "\n" + damage : typeName(typeID)}
             style:background-image={'url("' + itemBackground + '")'}
             onclick={event => info(typeID, event)}>
             <TypeIcon {typeID} name={typeName(typeID)} size="md" />
@@ -264,7 +268,7 @@
       {#if affiliation}
         {@render reportLink(attacker.allianceID ? { kind: "alliance", allianceID: affiliation } : { kind: "faction", factionID: affiliation }, owner(affiliation))}
       {/if}
-      {#if attacker.weaponTypeID}<small class="damage-done">{damageOf(attacker)}</small>{/if}
+      {#if attacker.weaponTypeID}<small class="damage-done">{damage}</small>{/if}
     </div>
   </div>
 {/snippet}
@@ -364,7 +368,7 @@
       <h3 class="party-count">{word("InvolvedParties", "Involved Parties ({parties})", { parties: breakdown.parties })}</h3>
       <div class="damage-taken">{word("TotalDamage", "{damage} Total Damage Taken", { damage: report.damageTaken ?? 0 })}</div>
       {#if breakdown.final}
-        <div class="final-blow"><h4>{word("FinalBlow", "Final blow")}</h4>{@render attackerCard(breakdown.final)}</div>
+        <div class="final-blow"><h4>{word("FinalBlow", "Final blow")}</h4>{@render attackerCard(breakdown.final, true)}</div>
       {/if}
       {#if breakdown.top}
         <div class="top-damage"><h4>{word("TopDamage", "Top damage")}</h4>{@render attackerCard(breakdown.top)}</div>
