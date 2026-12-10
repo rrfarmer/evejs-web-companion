@@ -87,6 +87,7 @@ export interface OnlineCharacterState {
  * the BFF's read-only static reference data in the select response.
  */
 export interface StationStatic {
+  readonly archived?: boolean;
   readonly stationID: number;
   readonly stationName: string;
   readonly solarSystemName: string;

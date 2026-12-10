@@ -314,6 +314,7 @@
   const characterNameKind = (characterID: number): "agent" | "character" =>
     (characterID >= 3_000_000 && characterID < 4_000_000 ? "agent" : "character");
 
+  let archivedStationName = $state<{ id: number; name: string } | null>(null);
   const title = $derived.by(() => {
     const current = $subject;
     if (current === null) {
@@ -354,6 +355,7 @@
       return own;
     }
     if (current.kind === "spaceObject" && current.itemID >= 60_000_000 && current.itemID < 64_000_000) {
+      if (archivedStationName?.id === current.itemID) return archivedStationName.name;
       const station = resolvedName($names.resolved, "station", current.itemID, "");
       if (station) return station;
     }
@@ -1644,7 +1646,7 @@
         {/each}
       </div>
     {:else if npcStationID !== null}
-      <InfoNpcStation {store} {flow} itemID={npcStationID} />
+      <InfoNpcStation {store} {flow} itemID={npcStationID} onArchivedName={(id, name) => { archivedStationName = { id, name }; }} />
     {:else if showBeltAction}
       <nav class="character-info-tabs" aria-label="Asteroid belt information">
         <button type="button" aria-pressed={beltTab === "description"} onclick={() => beltTab = "description"}>{word(descriptionLabel) || "Description"}</button>

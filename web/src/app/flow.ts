@@ -522,7 +522,7 @@ import { argumentsOf, createBotPresses, decodeQuestion, dialogOfKey, keptQuestio
 import { classifyDistributionAgentConversation, selectDistributionAgent } from "../nav/distributionAgentSelection.ts";
 import { refusalWords as sayRefusalWords } from "../bridge/refusals.ts";
 import { decodeKillRights, type KillRight } from "../bridge/killRights.ts";
-import { isListValue, readDictEntry, readDictPairs, readKeyVal, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
+import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, readRowField, readRowsetRows, unwrapBool, unwrapLong, unwrapReal, type CallKwargs, type JsonValue } from "../bridge/wire.ts";
 import { canManageMoonPull, decodeCorporationMoonPulls, decodeMoonResources, decodeMoonSchedule, hasMoonStationManagerRole, moonRefineryYieldMultiplier,
   MOON_FRACTURE_MS, moonMiningID, moonPullDuration,
   type CorporationMoonSchedule, type MoonOrePricing, type MoonRefinery, type MoonResource, type MoonSchedule } from "../bridge/moonMining.ts";
@@ -5369,6 +5369,7 @@ export interface AppFlow {
   wantBuffBar(): void;
   /** A region, constellation or solar system as the info window shows it, or null for none (api.getMapLocation). */
   mapLocationShowInfo(itemID: number): Promise<api.MapLocationInfo | null>;
+  loadNpcStationInfo(stationID: number): Promise<StationStatic | null>;
   readonly academyChanged: ReadableSignal<number>;
   /**
    * skillsvc.OnLogonSkillsTrained(skillInfos, canTrain), kept as the last one heard: it is sent once as the pilot enters,
@@ -17911,6 +17912,49 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return new Map(typeIDs.map((typeID) => [typeID, typeFactsHeld.get(typeID) ?? null]));
   }
 
+  type ArchivedStation = { stationName: string; stationTypeID: number; solarSystemID: number };
+  let archivedStationsReading: Promise<ReadonlyMap<number, ArchivedStation>> | null = null;
+
+  function readArchivedStations(): Promise<ReadonlyMap<number, ArchivedStation>> {
+    archivedStationsReading ??= bridgeAsk("config", "GetOldStationData", []).then(answer => {
+      const stations = new Map<number, ArchivedStation>();
+      const rows = readPlainJsonField(answer, "dict");
+      if (!Array.isArray(rows)) return stations;
+      for (const entry of rows) {
+        if (!Array.isArray(entry)) continue;
+        const [key, row] = entry;
+        const stationID = Number(unwrapLong(key) ?? NaN);
+        const stationTypeID = Number(unwrapLong(readRowField(row, "stationTypeID")) ?? NaN);
+        const solarSystemID = Number(unwrapLong(readRowField(row, "solarSystemID")) ?? NaN);
+        const encodedName = readRowField(row, "stationName");
+        const stationName = typeof encodedName === "string" ? encodedName : readPlainJsonField(encodedName, "value");
+        if (!Number.isSafeInteger(stationID) || stationID < 60_000_000 || stationID >= 64_000_000 ||
+            !Number.isSafeInteger(stationTypeID) || stationTypeID <= 0 ||
+            !Number.isSafeInteger(solarSystemID) || solarSystemID <= 0 || typeof stationName !== "string" || !stationName) continue;
+        stations.set(stationID, { stationName, stationTypeID, solarSystemID });
+      }
+      return stations;
+    }).catch(cause => {
+      archivedStationsReading = null;
+      throw cause;
+    });
+    return archivedStationsReading;
+  }
+
+  async function loadNpcStationInfo(stationID: number): Promise<StationStatic | null> {
+    try {
+      return await api.loadStationStatic(stationID, callOptions, true);
+    } catch (cause) {
+      if (!(cause instanceof BridgeCallError) || cause.code !== "STATION_NOT_FOUND") throw cause;
+    }
+    const current = callOptions.captureRequestGuard!();
+    const retired = (await readArchivedStations()).get(stationID);
+    if (!retired) return null;
+    const facts = await typeFacts([retired.stationTypeID]);
+    current();
+    return { ...retired, stationID, archived: true, descriptionID: facts?.get(retired.stationTypeID)?.descriptionID ?? null,
+      solarSystemName: "", regionName: "", stationTypeName: null, operationID: null, security: null };
+  }
   let cfgPricesHeld: ReadonlyMap<number, number | null> | null = null;
   const blueprintByProductKept = new Map<number, number | null>();
   async function industryBlueprintByProduct(productTypeID: number): Promise<number | null> {
@@ -41593,6 +41637,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     wantBuffBar() {
       readBuffBarFacts([...buffBarSignal.get().incoming.keys()]);
     },
+    loadNpcStationInfo,
     mapLocationShowInfo(itemID) {
       return api.getMapLocation(itemID, callOptions);
     },

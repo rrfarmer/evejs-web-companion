@@ -2,6 +2,7 @@
 
 import blue
 import hashlib
+from eve.client.script.ui.shared.maps import starMapSvc
 from eve.client.script.ui.shared.info.infoConst import DATA_BUTTONS, TAB_DESCRIPTION, TAB_LOCATION, TAB_SERVICES
 from eve.common.script.sys.idCheckers import IsDeprecatedStation
 
@@ -19,10 +20,25 @@ def show_info(station):
         else:
             raise RuntimeError('Retired station Show Info did not finish')
 
+        buttons = content.data.get(DATA_BUTTONS, []) or []
+        waypoints = sm.GetService('starmap')
+        original_route = list(waypoints.GetWaypoints())
+        dialogs = []
+        prompt = starMapSvc.prompt_player_fsd_dialog
+        try:
+            starMapSvc.prompt_player_fsd_dialog = lambda name, *args: dialogs.append([name, list(args)])
+            label, callback, args, priority = buttons[0]
+            callback(*args)
+            next_route = list(waypoints.GetWaypoints())
+        finally:
+            starMapSvc.prompt_player_fsd_dialog = prompt
+            if waypoints.GetWaypoints() != original_route:
+                waypoints.SetWaypoints(original_route)
         return dict(description=content.data[TAB_DESCRIPTION].get('text', ''),
                     location=[node.itemID for node in content.data[TAB_LOCATION].get('items', [])],
                     services=len(content.data[TAB_SERVICES].get('items', [])),
-                    actions=[entry[0] for entry in content.data.get(DATA_BUTTONS, []) or []])
+                    actions=[entry[0] for entry in buttons],
+                    originalRoute=original_route, nextRoute=next_route, dialogs=dialogs)
     finally:
         window.Close()
 

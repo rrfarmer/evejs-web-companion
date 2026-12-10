@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { loadStationStatic, type MapLocationInfo } from "../app/api.ts";
+  import type { MapLocationInfo } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { npcStationServices, NPC_STATION_SERVICE_LABELS } from "../bridge/npcStationServices.ts";
@@ -10,7 +10,10 @@
   import { showInfo } from "./showInfo.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { store, flow, itemID }: { store: ClientStore; flow: AppFlow; itemID: number } = $props();
+  let { store, flow, itemID, onArchivedName }: {
+    store: ClientStore; flow: AppFlow; itemID: number;
+    onArchivedName: (id: number, name: string) => void;
+  } = $props();
   const words = $derived(store.words), names = $derived(store.names), station = $derived(store.station);
   const ownerLogos = $derived(flow.ownerLogos);
   type Tab = "description" | "location" | "services";
@@ -36,9 +39,15 @@
     .sort((a, b) => word(a.label, a.fallback).localeCompare(word(b.label, b.fallback))) : []);
   const owner = $derived(details?.ownerID ?? null);
   const ownerLogo = $derived(owner === null ? null : $ownerLogos?.corporations[String(owner)] ?? null);
-  const description = $derived(details && (details.descriptionID
-    ? word(`#${details.descriptionID}`, details.description ?? details.stationName)
-    : details.description ?? details.stationName));
+  const fallbackDescription = $derived(details?.archived
+    ? resolvedName($names.resolved, "type", details.stationTypeID, details.stationName)
+    : details?.description ?? details?.stationName ?? "");
+  const description = $derived(details?.descriptionID
+    ? word(`#${details.descriptionID}`, fallbackDescription)
+    : fallbackDescription);
+  const stationLocations = $derived(location
+    ? details?.archived ? [location, ...location.parents.slice().reverse()] : [...location.parents, location]
+    : []);
 
   $effect(() => {
     const system = currentSystem;
@@ -62,9 +71,13 @@
     flow.requestWords([destination, clickForCorp, standing, ...Object.values(tabs).map(([label]) => label),
       ...Object.values(placeLabels).map(([label]) => label), ...NPC_STATION_SERVICE_LABELS.map(([label]) => label)]);
     let active = true;
-    void loadStationStatic(id, flow.requestOptions(), true).then(read => {
+    void flow.loadNpcStationInfo(id).then(read => {
       if (!active || !read) return;
       details = read;
+      if (read.archived) {
+        onArchivedName(id, read.stationName);
+        if (read.stationTypeID !== null) flow.requestNames([{ kind: "type", id: read.stationTypeID }]);
+      }
       if (read.descriptionID) flow.requestWords([`#${read.descriptionID}`]);
       if (read.ownerID) flow.requestNames([{ kind: "corporation", id: read.ownerID }]);
       if (read.solarSystemID) {
@@ -113,7 +126,7 @@
   </nav>
   {#if tab === "location" && location}
     <dl class="kv" aria-label={word(...tabs.location)}>
-      {#each [...location.parents, location] as place (place.itemID)}
+      {#each stationLocations as place (place.itemID)}
         <dt>{word(...placeLabels[place.typeID])}</dt>
         <dd>
           <button class="evelink" type="button" data-station-place={place.itemID}
