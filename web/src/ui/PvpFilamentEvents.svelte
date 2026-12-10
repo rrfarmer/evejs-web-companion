@@ -211,12 +211,18 @@
   {#if event}
     <div class="event-layout" data-event={active ? "active" : "past"} data-schedule={event.scheduleID}>
       <article class="event-main" class:past={!active}>
-        <img class="event-icon" src={icon} width="64" height="64" alt="" />
-        {#if !active}<h2>{word("FinalResults", "Final Results")}</h2>{/if}
-        <h3>{eventTitle}</h3>
         {#if active}
-          {#if event.start && event.end}<p>{activeEventDate(event.start)} - {activeEventDate(event.end)}</p>{/if}
-          <div class="event-description"><LabelText markup={markup(`#${event.descriptionID}`)} /></div>
+          <header class="event-header">
+            <img src={icon} width="64" height="64" alt="" />
+            <div>
+              <h3 id={hintID + "-event-title"}>{eventTitle}</h3>
+              {#if event.start && event.end}<p>{activeEventDate(event.start)} - {activeEventDate(event.end)}</p>{/if}
+            </div>
+          </header>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the independent description scrollport) -->
+          <div class="event-description overflow-y-auto" role="region" aria-labelledby={hintID + "-event-title"} tabindex="0">
+            <LabelText markup={markup(`#${event.descriptionID}`)} />
+          </div>
           <section class="event-rewards">
             <h4>{word("Rewards", "Rewards")}</h4>
             <div class="reward-tiles" style:max-width={Math.max(0, rewardColumns * 82 - 30) + "px"}>
@@ -250,10 +256,15 @@
               {#if event.restrictionsID}{@render help("ShipRestrictions", word("ShipRestrictions", "Ship Restrictions"), event.restrictionsID)}{/if}
             </div>
           </section>
-        {:else if next}
-          <p>{word("InactiveWindowWithDate", "Next event")} {dates.format(next)}</p>
         {:else}
-          <p>{word("InactiveWindow", "No event is currently active.")}</p>
+          <img src={icon} width="64" height="64" alt="" />
+          <h2>{word("FinalResults", "Final Results")}</h2>
+          <h3>{eventTitle}</h3>
+          {#if next}
+            <p>{word("InactiveWindowWithDate", "Next event")} {dates.format(next)}</p>
+          {:else}
+            <p>{word("InactiveWindow", "No event is currently active.")}</p>
+          {/if}
         {/if}
       </article>
       <aside>
@@ -278,29 +289,32 @@
             </div>
           </div>
         {/if}
-        <h3>{word("Leaderboard", "Leaderboard")}</h3>
-        {#if leaderboard?.length}
-          <ol>
-            {#each leaderboard as row (row.characterID)}
-              <li>
-                <button type="button" class="standing" class:podium={row.rank <= 3}
-                  style:background-image={'url("' + leaderboardArt + '")'}
-                  onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
-                  oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
-                  onkeydown={event => ownerMenuKey(event, row.characterID)}>
-                  {@render portrait(row.characterID, 32, pilotName(row.characterID))}
-                  <span class="standing-name">{pilotName(row.characterID)}</span>
-                  <span class="standing-rank">{row.rank}</span>
-                  <span class="standing-wins">{winsLabel(row.wins)}</span>
-                </button>
-              </li>
-            {/each}
-          </ol>
-        {:else if loading}
-          <p role="status">Loading leaderboard…</p>
-        {:else if leaderboard !== null}
-          <p>No leaderboard entries.</p>
-        {/if}
+        <h3 id={hintID + "-leaderboard"}>{word("Leaderboard", "Leaderboard")}</h3>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the independent standings scrollport) -->
+        <div class="leaderboard-scroll overflow-y-auto" role="region" aria-labelledby={hintID + "-leaderboard"} tabindex="0">
+          {#if leaderboard?.length}
+            <ol>
+              {#each leaderboard as row (row.characterID)}
+                <li>
+                  <button type="button" class="standing" class:podium={row.rank <= 3}
+                    style:background-image={'url("' + leaderboardArt + '")'}
+                    onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
+                    oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
+                    onkeydown={event => ownerMenuKey(event, row.characterID)}>
+                    {@render portrait(row.characterID, 32, pilotName(row.characterID))}
+                    <span class="standing-name">{pilotName(row.characterID)}</span>
+                    <span class="standing-rank">{row.rank}</span>
+                    <span class="standing-wins">{winsLabel(row.wins)}</span>
+                  </button>
+                </li>
+              {/each}
+            </ol>
+          {:else if loading}
+            <p role="status">Loading leaderboard…</p>
+          {:else if leaderboard !== null}
+            <p>No leaderboard entries.</p>
+          {/if}
+        </div>
       </aside>
     </div>
   {:else if loading}
@@ -311,7 +325,7 @@
 </section>
 
 {#snippet portrait(characterID: number, size: number, name: string)}
-  <img class="pilot-portrait" width={size} height={size} alt="" title={name} draggable="true"
+  <img class="pilot-portrait" width={size} height={size} alt="" title={name} draggable="true" loading={size === 32 ? "lazy" : "eager"}
     ondragstart={event => dragCharacter(event, characterID, name)}
     src={portraitUrl($imageServer, characterID, size) ?? clientTexture(portraitDefaultPath(size))}
     onerror={event => portraitFallback(event.currentTarget, size)} />
@@ -341,13 +355,18 @@
 {/snippet}
 
 <style>
-  .pvp-events { padding: 16px; min-height: 100%; box-sizing: border-box; }
-  .inactive { min-height: 380px; display: grid; place-content: center; justify-items: center; gap: 16px; }
-  .event-layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; }
-  .event-main, aside { border: 1px solid var(--line, #39444b); padding: 14px; }
-  .event-main.past { display: grid; align-content: center; justify-items: center; text-align: center; min-height: 380px; }
+  .pvp-events { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; container-type: inline-size; }
+  .inactive { flex: 1; display: grid; place-content: center; justify-items: center; gap: 16px; }
+  .event-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 376px;
+    grid-template-rows: minmax(420px, 1fr); gap: 14px; min-height: 0; overflow: auto; }
+  .event-main, aside { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line, #39444b); padding: 8px; }
+  .event-main.past { display: grid; align-content: center; justify-items: center; text-align: center; }
+  .event-header { display: flex; gap: 12px; align-items: center; }
+  .event-header p { margin: 4px 0 0; }
+  .event-description { flex: 1 1 0; min-height: 0; margin-top: 8px; overscroll-behavior: contain; }
+  .leaderboard-scroll { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
   .event-layout h2, .event-layout h3, h4 { margin: 6px 0; }
-  .event-rewards, .event-filament { margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
+  .event-rewards, .event-filament { flex: none; margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
   .event-filament p { display: inline-flex; gap: 8px; align-items: center; }
   .reward-tiles { display: grid; grid-template-columns: repeat(auto-fit, 52px); justify-content: center;
     gap: 24px 30px; margin-inline: auto; }
@@ -386,5 +405,8 @@
   .standing:hover { background-color: rgb(255 255 255 / 0.1); }
   .standing-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .standing-rank, .standing-wins { text-align: center; }
-  @media (max-width: 690px) { .event-layout { grid-template-columns: 1fr; } }
+  @container (max-width: 760px) {
+    .event-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+    .event-main, aside { min-height: 420px; }
+  }
 </style>
