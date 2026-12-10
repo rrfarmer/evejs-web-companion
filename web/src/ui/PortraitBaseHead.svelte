@@ -1563,7 +1563,7 @@
           };
           const diffuse = await texture(data.diffuse, true);
           const zones = await texture(data.zones, false);
-          const normal = url === attachedMask ? await texture(data.normal ?? null, false) : null;
+          const normal = url === mask ? await texture(data.normal ?? null, false).catch(() => null) : null;
           if (retired) return;
           piece = (await loader.loadAsync(data.model)).scene;
           if (!retired && sculpts?.length) await applyPortraitMorphs(piece, data.model.replace(/\.glb$/, ""), sculpts, () => retired);
@@ -1585,7 +1585,7 @@
                     "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
                     "vec2 xy = texture2D( normalMap, vNormalMapUv ).ag * 2.0 - 1.0; vec3 mapN = vec3( xy, sqrt( max( 0.0, 1.0 - dot( xy, xy ) ) ) );"));
               };
-              frame.customProgramCacheKey = () => `portrait-attached-mask:${Boolean(dyed)}`;
+              frame.customProgramCacheKey = () => `portrait-mask:${Boolean(dyed)}`;
             }
             const color = colors[2] ?? new THREE.Color(0x2b3037);
             const opaqueLens = Boolean(data.opaqueLensAreas?.length);
