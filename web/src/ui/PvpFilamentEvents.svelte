@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onMount } from "svelte";
+  import { getContext, onMount, untrack } from "svelte";
   import { bridgeAsk, type TypeMetaFacts } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { emptyProvingGroundsResults, provingGroundsStandings, type ProvingGroundsStatistics } from "../app/pvpFilamentStandings.ts";
@@ -26,6 +26,7 @@
   const station = $derived(store.station);
   const imageServer = $derived(flow.imageServer);
   const openOwnerMenu = getContext<((event: MouseEvent | KeyboardEvent, id: number) => void) | undefined>("characterOwnerMenu");
+  const selectedFilament = getContext<(() => number | null) | undefined>("provingGroundsFilament");
 
   function ownerMenuKey(event: KeyboardEvent, id: number) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOwnerMenu?.(event, id);
@@ -120,6 +121,7 @@
   let displayed = $state.raw<ProvingGroundsStatistics | null>(null);
   let unsubscribeStandings: (() => void) | undefined;
   let closed = false;
+  let loadRequest = 0;
   const leaderboard = $derived(results.leaderboard);
 
   function winsLabel(wins: number): string {
@@ -132,15 +134,19 @@
     if (leaderboard?.length) flow.requestNames(leaderboard.map(row => ({ kind: "character", id: row.characterID })));
   });
 
-  async function load() {
-    if (loading) return;
+  async function load(filamentTypeID: number | null) {
+    const request = ++loadRequest;
+    const current = () => !closed && request === loadRequest;
     loading = true;
     error = "";
     shownHint = null;
     try {
       const ask = bridgeAsk(flow.requestOptions());
-      const activeEvent = activePvpEvents(await ask("pvpFilamentMgr", "GetActiveEvents", []))[0];
-      const chosen = activeEvent ?? pvpEventOf(await ask("pvpFilamentMgr", "GetMostRecentEvent", []));
+      const events = activePvpEvents(await ask("pvpFilamentMgr", "GetActiveEvents", []), filamentTypeID !== null);
+      const activeEvent = filamentTypeID === null ? events[0] : events.find(entry => entry.filamentTypeID === filamentTypeID);
+      const chosen = activeEvent ?? (filamentTypeID === null ? pvpEventOf(await ask("pvpFilamentMgr", "GetMostRecentEvent", [])) : null);
+      const nextDate = chosen && !activeEvent ? eventDate(await ask("pvpFilamentMgr", "GetNextEventDate", [])) : null;
+      if (!current()) return;
       active = activeEvent !== undefined;
       if (event?.matchTypeID !== chosen?.matchTypeID || event?.scheduleID !== chosen?.scheduleID) {
         unsubscribeStandings?.();
@@ -149,7 +155,7 @@
         displayed = null;
       }
       event = chosen;
-      next = chosen && !active ? eventDate(await ask("pvpFilamentMgr", "GetNextEventDate", [])) : null;
+      next = nextDate;
       if (!chosen) return;
       flow.requestNames([chosen.filamentTypeID, ...chosen.rewards.map(item => item.typeID)].map(id => ({ kind: "type", id })));
       flow.requestWords([chosen.nameID, chosen.descriptionID, chosen.rulesID, chosen.restrictionsID, chosen.rewardsHintID]
@@ -161,28 +167,31 @@
         if (value.statistics && value.statistics.rank > 0) displayed = value.statistics;
       });
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : "The event could not be read.";
+      if (current()) error = cause instanceof Error ? cause.message : "The event could not be read.";
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
 
   onMount(() => {
     flow.requestWords([eventDateLabel, ...quantityPrefixes, ...TYPE_ITEM_MENU_WORDS, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
       "Rank", "Wins", "Losses", "Draws", "NumWins", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
-    void load();
     return () => {
       closed = true;
       unsubscribeStandings?.();
       itemMenu.close();
     };
   });
+  $effect(() => {
+    const filamentTypeID = selectedFilament?.() ?? null;
+    untrack(() => void load(filamentTypeID));
+  });
 </script>
 
 <section class="pvp-events" aria-label="The Proving Grounds">
   {#if error || results.error}
     <p role="alert">{error || results.error}</p>
-    <button type="button" onclick={load}>Retry</button>
+    <button type="button" onclick={() => void load(selectedFilament?.() ?? null)}>Retry</button>
   {/if}
   {#if event}
     <div class="event-layout" data-event={active ? "active" : "past"} data-schedule={event.scheduleID}>

@@ -59,6 +59,8 @@
   import { insuranceTarget } from "./insuranceTarget.ts";
   import { openFittingWindow } from "./fittingWindowTarget.ts";
   import KeyActivationWindow from "./KeyActivationWindow.svelte";
+  import PvpFilamentActivation from "./PvpFilamentActivation.svelte";
+  import { PVP_FILAMENT_ACTIVATE_LABEL, PVP_FILAMENT_GROUP } from "../bridge/pvpFilamentEvents.ts";
   import { ABYSS_WINDOW_LABELS, offersActivateAbyssalKey, type FilamentPlace } from "../bridge/abyssalKeys.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import {
@@ -264,11 +266,15 @@
   }
   function activatable(row: InventoryItemRow, place: InventoryPlace): boolean {
     const where = filamentPlace(place);
+    if (row.groupID === PVP_FILAMENT_GROUP) {
+      const owned = row.ownerID === undefined || row.ownerID === $station.online?.characterID;
+      return owned && isDocked && (where === "dockedHangar" || where === "ship");
+    }
     return offersActivateAbyssalKey(row.groupID, where !== "elsewhere", where);
   }
   /** The menu's words for it: 'UI/Commands/ActivateAbyssalKey' with the filament's type. */
   function activateWords(row: InventoryItemRow): string {
-    const template = $words.templates[ABYSS_WINDOW_LABELS.activateKey];
+    const template = $words.templates[row.groupID === PVP_FILAMENT_GROUP ? PVP_FILAMENT_ACTIVATE_LABEL : ABYSS_WINDOW_LABELS.activateKey];
     return typeof template === "string"
       ? plainText(formatTemplate(template, { item: row.typeID }, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") }))
       : `Activate ${nameOf(row)}`;
@@ -825,7 +831,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
+    flow.requestWords([ABYSS_WINDOW_LABELS.activateKey, PVP_FILAMENT_ACTIVATE_LABEL, CONFIRM_MOVE_TO_NEWBIE_SHIP, ASSEMBLE_CONTAINER_LABEL, RESCULPT_CERTIFICATE_LABEL,
       "UI/Inventory/AssetSafety/AssetSafetyDeliveries", REPAIR_QUOTE_LABEL, REPACKAGE_LABEL, "UI/Inventory/ItemActions/CreateContract", SPLIT_STACK_LABEL,
       MARKET_DETAILS_LABEL, SELL_ITEM_LABEL, SELL_ITEMS_LABEL, MOVE_TO_PLEX_VAULT, ...MARKET_MENU_WORDS]);
     void run(async () => {
@@ -2859,7 +2865,11 @@
 
   {#if activatingKey}
     {#key activatingKey.itemID}
-      <KeyActivationWindow {store} {flow} item={activatingKey} onClose={() => (activatingKey = null)} />
+      {#if activatingKey.groupID === PVP_FILAMENT_GROUP}
+        <PvpFilamentActivation {store} {flow} typeID={activatingKey.typeID} onClose={() => (activatingKey = null)} />
+      {:else}
+        <KeyActivationWindow {store} {flow} item={activatingKey} onClose={() => (activatingKey = null)} />
+      {/if}
     {/key}
   {/if}
   <!-- The row menu. Rendered at the panel's root, never inside the scrolling

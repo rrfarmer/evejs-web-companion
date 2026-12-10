@@ -104,6 +104,12 @@
   import { setContext } from "svelte";
   // The app panels in this page's windows draw as the client's where they know how (Fitting.svelte's ring).
   setContext("retailChrome", true);
+  let provingGroundsFilament = $state<number | null>(null);
+  setContext("provingGroundsFilament", () => provingGroundsFilament);
+  setContext("openProvingGroundsForFilament", (typeID: number) => {
+    provingGroundsFilament = typeID;
+    open("pvpFilamentEvents");
+  });
   // ... and the fitting window's ship in the middle of its ring (play/fittingScene.ts), its own scene a window
   setContext("fittingShipScene", (host: HTMLElement) => new FittingShipScene(host));
   import DesktopWindow from "./DesktopWindow.svelte";
@@ -1371,6 +1377,7 @@
       }
       if (id === "repairShop") closeRepairShop();
       wins = closeWindow(wins, id);
+      if (id === "pvpFilamentEvents") provingGroundsFilament = null;
     };
     const guard = closeGuards.get(id);
     if (!guard) { close(); return; }

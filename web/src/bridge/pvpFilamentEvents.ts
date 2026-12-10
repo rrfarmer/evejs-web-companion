@@ -1,5 +1,8 @@
 import { isListValue, readDictEntry, readDictPairs, readKeyVal, readPlainJsonField, unwrapLong } from "./wire.ts";
 
+export const PVP_FILAMENT_GROUP = 4050;
+export const PVP_FILAMENT_ACTIVATE_LABEL = "UI/Commands/ActivatePVPFilamentKey";
+
 export interface PvPEvent {
   matchTypeID: number;
   scheduleID: number;
@@ -9,6 +12,8 @@ export interface PvPEvent {
   rulesID: number;
   restrictionsID: number;
   rewardsHintID: number;
+  filamentDescriptionID: number;
+  restrictionsDescriptionID: number;
   start: Date | null;
   end: Date | null;
   qa: boolean;
@@ -45,6 +50,7 @@ export function pvpEventOf(value: unknown): PvPEvent | null {
     matchTypeID, scheduleID, filamentTypeID,
     nameID: number("eventNameID"), descriptionID: number("eventDescriptionID"), rulesID: number("rulesHintID"),
     restrictionsID: number("shipRestrictionsHintID"), rewardsHintID: number("rewardsHintID"),
+    filamentDescriptionID: number("filamentDescriptionID"), restrictionsDescriptionID: number("restrictionsDescriptionID"),
     start: eventDate(field("startDate")), end: eventDate(field("endDate")), qa: number("QA") !== 0 || field("QA") === true,
     rewards: isListValue(rewards) ? rewards.items.flatMap(row => {
       const typeID = eventInteger(readKeyVal(row, "typeID") ?? readDictEntry(row, "typeID"));
@@ -54,9 +60,9 @@ export function pvpEventOf(value: unknown): PvPEvent | null {
   };
 }
 
-export function activePvpEvents(value: unknown): PvPEvent[] {
+export function activePvpEvents(value: unknown, includeQA = false): PvPEvent[] {
   return readDictPairs(value).flatMap(([, entry]) => {
     const event = pvpEventOf(entry);
-    return event && !event.qa ? [event] : [];
+    return event && (includeQA || !event.qa) ? [event] : [];
   }).sort((a, b) => (a.start?.getTime() ?? Infinity) - (b.start?.getTime() ?? Infinity));
 }
