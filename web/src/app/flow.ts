@@ -4996,6 +4996,7 @@ export interface AppFlow {
   loadShipSkinrCollectionSkins(): Promise<readonly ShipSkinrOwnedSkin[]>;
   loadShipSkinrCollectionComponents(): Promise<readonly ShipSkinrOwnedComponent[]>;
   activateShipSkinrLicense(hex: string): Promise<void>;
+  readonly shipSkinrLicensesChanged: ReadableSignal<number>;
   readonly shipSkinrApplied: ReadableSignal<ShipSkinrAppliedState | null>;
   loadShipSkinrApplied(shipID: number): Promise<void>;
   loadFirstPartySkinLicenses(shipTypeID: number): Promise<ReadonlySet<number>>;
@@ -15420,6 +15421,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const shipEmblemsChanged = createSignal(0);
   const shipDirtReset = createSignal<{ shipID: number; characterID: number; time: bigint } | null>(null);
   const shipDefaultSkinChanged = createSignal(0);
+  const shipSkinrLicensesChanged = createSignal(0);
   const shipDefaultSkins = new Map<string, ShipDefaultSkin | null>();
   let shipSkinrAppliedRequest = 0;
   const shipSkinrSkillsChanged = createSignal(0);
@@ -32010,6 +32012,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     await gatewayAsk(SHIP_SKINR_GATEWAY + "license.api.ActivateRequest",
       { license: { character: { sequential: pilot }, skin: { hex } } }, true);
     current();
+    shipSkinrLicensesChanged.update(revision => revision + 1);
   }
 
   async function loadShipSkinrApplied(shipID: number): Promise<void> {
@@ -44992,6 +44995,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadShipSkinrCollectionSkins,
     loadShipSkinrCollectionComponents,
     activateShipSkinrLicense,
+    shipSkinrLicensesChanged,
     shipSkinrApplied: readonlySignal(shipSkinrAppliedSignal),
     loadShipSkinrApplied,
     loadFirstPartySkinLicenses,

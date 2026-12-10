@@ -44,6 +44,7 @@ export interface ShipSkinrDesign {
   readonly name: string;
   readonly lineName: string;
   readonly shipTypeID: number;
+  readonly creatorID?: number;
   readonly tier: number;
   readonly layout: Record<string, JsonValue>;
 }
@@ -124,6 +125,7 @@ export function decodeShipSkinrDesign(payload: unknown): ShipSkinrDesign | null 
   const shipTypeID = integer(record(layout.ship_type).sequential);
   return shipTypeID ? {
     shipTypeID,
+    creatorID: integer(record(skin.creator).sequential) || undefined,
     name: typeof skin.name === "string" ? skin.name : "",
     lineName: typeof skin.line_name === "string" ? skin.line_name : "",
     tier: integer(record(skin.tier).level),

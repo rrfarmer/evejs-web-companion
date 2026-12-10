@@ -6,12 +6,14 @@
   import { hasPreviewGraphic, isCombatReportSpacePreview } from "../bridge/combatReportBreakdown.ts";
   import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+  import type { ShipSkinrDesign } from "../bridge/shipSkinr.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
   import { fmtDist } from "../space/overview.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
+  import type { shipSkinrPreviewPaint } from "../three/shipSkinrModel.ts";
   import DesktopWindow from "./DesktopWindow.svelte";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
@@ -38,6 +40,10 @@
   let ship = $state(false);
   let materialChoice = $state<number | null | undefined>(undefined);
   const material = $derived(materialChoice === undefined ? skin?.materialSetID ?? null : materialChoice);
+  const pilot = $derived($station.online?.characterID);
+  let sequenced = $state.raw<{ hex: string; design: ShipSkinrDesign; pilot: number | undefined } | null>(null);
+  const selectedDesign = $derived(sequenced?.design.shipTypeID === typeID && sequenced.pilot === pilot ? sequenced : null);
+  let paint = $state.raw<Awaited<ReturnType<typeof shipSkinrPreviewPaint>> | null>(null);
   const withRace = "UI/Preview/ShipSubLabel";
   const withoutRace = "UI/Preview/ShipSubLabelNoRace";
   let model = $state<{ typeID: number; diameter: number | null } | null>(null);
@@ -68,6 +74,7 @@
     const { signal } = request;
     ship = skin !== null;
     materialChoice = undefined;
+    sequenced = null;
     flow.requestNames([{ kind: "type", id }, { kind: "typeGroup", id }]);
     if (skin) flow.requestNames([{ kind: "type", id: skin.licenseTypeID }]);
     flow.requestWords([withRace, withoutRace, ...DISTANCE_WORD_LABELS, ...TYPE_ITEM_MENU_WORDS]);
@@ -87,6 +94,23 @@
       pendingDrop?.abort();
       closeMenu();
     };
+  });
+  $effect(() => {
+    const selection = selectedDesign;
+    paint = null;
+    if (!selection) return;
+    let current = true;
+    const { shipTypeID, layout } = selection.design;
+    const options = flow.requestOptions();
+    void import("../three/shipSkinrModel.ts")
+      .then(({ shipSkinrPreviewPaint }) => shipSkinrPreviewPaint(shipTypeID, layout, options))
+      .then(result => { if (current) paint = result; })
+      .catch(() => {
+        if (!current) return;
+        sequenced = null;
+        flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
+      });
+    return () => { current = false; };
   });
   $effect(() => {
     try { panelsExpanded = localStorage.getItem(panelKey) !== "0"; }
@@ -164,6 +188,7 @@
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (available && hull !== undefined) {
         materialChoice = undefined;
+        sequenced = null;
         onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
       }
       else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
@@ -175,10 +200,12 @@
 
 <DesktopWindow win={{ id: "previewWnd", ...rect, z, minimized }} {title} {minWidth} {minHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
-  <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID} data-preview-material={material}>
+  <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}
+    data-preview-material={material} data-preview-design={paint ? selectedDesign?.hex : undefined}>
     {#if ship && panelsExpanded}
-      <TypePreviewSkins {store} {flow} {typeID} shipName={name} selected={material} {openParagonHub}
-        pick={choice => materialChoice = choice} />
+      <TypePreviewSkins {store} {flow} {typeID} shipName={name} selected={material} selectedDesign={selectedDesign?.hex} {openParagonHub}
+        pick={choice => { sequenced = null; materialChoice = choice; }}
+        pickDesign={choice => { materialChoice = null; sequenced = choice ? { ...choice, pilot } : null; }} />
     {/if}
     <div class="type-preview-content">
       {#if name}
@@ -198,7 +225,9 @@
       <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
         {#if ship}<button type="button" class="preview-skins-toggle" aria-label="SKINs" aria-expanded={panelsExpanded}
           onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
-        <ShipInfoPreview {typeID} factionID={null} skinMaterialSetID={material} active={!minimized} expanded spaceEntity retainModelView
+        <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
+          blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
+          skinMaterialSetID={material} active={!minimized} expanded spaceEntity retainModelView
           onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
       </div>
     </div>
