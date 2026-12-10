@@ -1070,6 +1070,21 @@ async function portraitAdditiveLayer(graph, readClip, layerName) {
 }
 
 async function extractPortraitPose(rf, gender, outRoot, requestedNode) {
+  if (requestedNode === "mannequin") {
+    const source = `res:/animation/portraitcreator/${gender}/charactercreation/mannequin.gr2`;
+    const { root } = await readGranny(rf.read(source), source);
+    const { animations, unsupported } = readAnimations(root);
+    const [clip] = animations;
+    // The male mannequin's compact uniform-scale curves are at the rig's bind scale.
+    // Keep those bind scales and read its authored translation and rotation tracks.
+    if (!clip || !(clip.duration > 0) || Object.keys(unsupported).some(format => format !== "D9I1K8uC8u")) {
+      throw new Error(`${source}: unsupported mannequin animation`);
+    }
+    const output = path.join(outRoot, "portrait-head", gender + ".pose", "mannequin.json");
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    writeExtracted(output, JSON.stringify({ source, ...clip, speed: 1 }));
+    return;
+  }
   const directory = "res:/animation/charactercreatorv2";
   const state = `${directory}/gstate/charactercreator_gstate_${gender}_master.gsf`;
   const { root } = await readGranny(rf.read(state), state);

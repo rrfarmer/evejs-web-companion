@@ -117,6 +117,7 @@
   let hairBounds = $state.raw<THREE.Box3 | null>(null);
   let previewIdle = $state.raw<PortraitIdle | null>(null);
   let previewIdleLoading = $state(false);
+  const mannequin = $derived(Boolean(apparelFocus));
   let viewportAspect = $state(1);
   let yaw = $state(0), pitch = $state(0), zoom = $state(1), pan = $state(0);
   // CharacterSceneContext / SetupInteriourCamera uses a 0.6 linear zoom with the scene camera's 1:2 eye direction.
@@ -356,11 +357,12 @@
 
   $effect(() => {
     const gender = model;
+    const poseURL = mannequin ? `${gender}.pose/mannequin.json` : `${gender}.pose.json?sequence=1`;
     if (!characterPreview || !renderer) return;
     const request = new AbortController();
     previewIdle = null;
     previewIdleLoading = true;
-    void fetch(`/client-assets/portrait-head/${gender}.pose.json?sequence=1`, { signal: request.signal })
+    void fetch(`/client-assets/portrait-head/${poseURL}`, { signal: request.signal })
       .then(async response => response.ok ? await response.json() as PortraitIdle : null)
       .then(idle => { if (!request.signal.aborted && idle?.duration && idle.speed > 0 && idle.tracks) previewIdle = idle; })
       .catch(() => null)
@@ -374,6 +376,12 @@
     const gender = model;
     if (!characterPreview || !active || !idle || !fullBodyBounds || display !== "ready" || outfitDisplay !== "ready" ||
         (visibleHairstyle && hairDisplay === "loading")) return;
+    if (mannequin) {
+      const pose = bindPortraitIdle(scene, idle, async () => null);
+      pose.paint(0);
+      drawPortrait(active);
+      return pose.reset;
+    }
     const request = new AbortController();
     const pose = bindPortraitIdle(scene, idle, async name => {
       const response = await fetch(`/client-assets/portrait-head/${gender}.pose/${name}.json`, { signal: request.signal });
