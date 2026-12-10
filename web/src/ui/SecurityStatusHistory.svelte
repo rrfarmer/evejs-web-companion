@@ -5,6 +5,7 @@
   import { securityStatusReason, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
+  import { selectScrollRow } from "../bridge/scrollSelection.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
@@ -98,24 +99,11 @@
     if (modal && !modal.open) modal.showModal();
   }
   function selectRow(event: MouseEvent, row: SecurityStatusTransaction) {
-    const additive = event.ctrlKey || event.metaKey;
-    const index = ordered.indexOf(row);
-    if (index < 0) return;
     (event.currentTarget as HTMLTableRowElement).querySelector("button")?.focus({ preventScroll: true });
-    const next = new Set(additive ? selectedRows : []);
-    if (event.shiftKey && selectionAnchor !== null && index !== selectionAnchor) {
-      const start = Math.min(selectionAnchor, index);
-      const end = Math.max(selectionAnchor, index);
-      for (const entry of ordered.slice(start, end + 1)) next.add(entry);
-      if (additive) selectionAnchor = index;
-    } else {
-      selectionAnchor = index;
-      if (!event.shiftKey || !additive) {
-        if (next.has(row)) next.delete(row);
-        else next.add(row);
-      }
-    }
-    selectedRows = next;
+    const next = selectScrollRow(ordered, selectedRows, selectionAnchor, ordered.indexOf(row),
+      event.shiftKey, event.ctrlKey || event.metaKey);
+    selectedRows = next.rows;
+    selectionAnchor = next.anchor;
   }
 
   function contextDetails(event: MouseEvent | KeyboardEvent, row: SecurityStatusTransaction) {

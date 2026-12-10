@@ -9,6 +9,7 @@
   import { COMBAT_REPORT_WORDS, combatReportDate, combatReportNameRefs, combatReportText } from "../bridge/combatReportPresentation.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
+  import { selectScrollRow } from "../bridge/scrollSelection.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { CHARACTER_SHEET_POINTERS } from "../play/uiPointer.ts";
   import { techLevelIcon } from "../play/techLevelIcon.ts";
@@ -65,6 +66,8 @@
   let list: HTMLDivElement | undefined = $state();
   let table: HTMLTableElement | undefined = $state();
   let autoWidths = $state<number[]>([]);
+  let selectedReports = $state.raw<ReadonlySet<number>>(new Set());
+  let selectionAnchor: number | null = null;
   const minColumnWidth = 24;
   const columnWidths = $derived(columnTitles.map((title, index) =>
     $widthPreference[title] ?? autoWidths[index] ?? 80));
@@ -153,6 +156,43 @@
     ] }));
     return sortScrollRows(entries, entry => entry.cells.join("<t>"), sortColumn, $sortPreference.reversed);
   });
+  const condensedIDs = $derived(condensedRows.map(({ row }) => row.killID));
+
+  function selectReport(event: MouseEvent, index: number) {
+    if (event.detail > 1) return;
+    (event.currentTarget as HTMLTableRowElement).querySelector("button")?.focus({ preventScroll: true });
+    const next = selectScrollRow(condensedIDs, selectedReports, selectionAnchor, index,
+      event.shiftKey, event.ctrlKey || event.metaKey);
+    selectedReports = next.rows;
+    selectionAnchor = next.anchor;
+  }
+
+  function condensedCopyText() {
+    return condensedRows.filter(({ row }) => !selectedReports.size || selectedReports.has(row.killID))
+      .map(({ cells }) => cells.join("\t")).join("\n");
+  }
+
+  function copyCondensed(event: ClipboardEvent) {
+    const text = condensedCopyText();
+    if (!event.clipboardData || !text) return;
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+  }
+
+  function condensedShortcut(event: KeyboardEvent) {
+    const key = event.key.toLowerCase();
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey || (key !== "a" && key !== "c")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === "a") selectedReports = new Set(condensedIDs);
+    else copy(condensedCopyText());
+  }
+
+  function activateByKeyboard(event: MouseEvent, report: CombatLogReport) {
+    if (event.detail !== 0) return;
+    event.stopPropagation();
+    flow.openCombatReport(report, event.shiftKey);
+  }
 
   function measureColumns(): number[] {
     if (!table) return autoWidths;
@@ -259,6 +299,8 @@
       page = index;
       appliedFilter = query;
       rows = answer;
+      selectedReports = new Set();
+      selectionAnchor = null;
       void tick().then(() => {
         if (sequence === current && list) list.scrollTop = scrollProportion * (list.scrollHeight - list.clientHeight);
       });
@@ -399,11 +441,13 @@
             onclick={event => { if (event.detail === 0) fitColumn(index); }} ondblclick={() => fitColumn(index)}></button>
         </th>
       {/each}</tr></thead>
-      <tbody>{#each condensedRows as { row, cells } (row.killID)}
+      <tbody>{#each condensedRows as { row, cells }, index (row.killID)}
         <tr data-combat-report={row.killID} draggable={hashes.has(row.killID)}
+          class:selected={selectedReports.has(row.killID)} onclick={event => selectReport(event, index)}
           ondragstart={event => drag(event, row)} oncontextmenu={event => menuFor(event, row)} ondblclick={event => flow.openCombatReport(row, event.shiftKey)}>
           {#each cells as cell, index}
-            <td>{#if index === 2}<button type="button" class="column-text" onclick={event => flow.openCombatReport(row, event.shiftKey)}>{cell}</button>
+            <td>{#if index === 2}<button type="button" class="column-text" oncopy={copyCondensed} onkeydown={condensedShortcut}
+              onclick={event => activateByKeyboard(event, row)}>{cell}</button>
             {:else}<span class="column-text">{cell}</span>{/if}</td>
           {/each}
         </tr>
@@ -425,7 +469,7 @@
           {/if}
         </span>
         <span class="lines">
-          <button type="button" onclick={event => flow.openCombatReport(row, event.shiftKey)}><LabelText markup={headline(row, loss)} /></button>
+          <button type="button" onclick={event => activateByKeyboard(event, row)}><LabelText markup={headline(row, loss)} /></button>
           <span><LabelText markup={affiliations(row, loss)} /></span>
           <span><LabelText markup={shipLine(row, loss)} /></span>
         </span>
@@ -475,6 +519,8 @@
   .lines button, td button { background: none; border: 0; padding: 0; color: inherit; text-align: left; }
   .lines button:hover, td button:hover { text-decoration: underline; }
   .condensed-table { position: relative; min-height: 100%; }
+  .condensed-table tbody { user-select: none; }
+  .condensed-table tr.selected { background: var(--color-panel-2); }
   table { table-layout: fixed; border-collapse: collapse; }
   th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-line); white-space: nowrap; }
   th { position: relative; }
