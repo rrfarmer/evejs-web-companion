@@ -15691,6 +15691,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (kind === null || (kind === "capsule" && action !== "buy")) return;
     const items = itemRoots.map(item => ({ typeID: item.typeID, flagID: item.flag, quantity: item.dropped + item.destroyed }));
     if (action === "buy") {
+      const stationID = dockedNow();
+      if (stationID !== null && isStation(stationID)) {
+        const systemID = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+        let occupation = await bridgeAsk("fwWarzoneSolarsystem", "GetLocalOccupationState", []);
+        current();
+        if (dockedNow() !== stationID) return;
+        if (!Array.isArray(occupation) || Number(unwrapLong(occupation[0])) !== systemID) {
+          occupation = await bridgeAsk("fwWarzoneSolarsystem", "GetLocalOccupationState", []);
+          current();
+          if (dockedNow() !== stationID) return;
+        }
+        if (!Array.isArray(occupation) || Number(unwrapLong(occupation[0])) !== systemID) {
+          throw new Error("The station's market access could not be checked.");
+        }
+        const state = occupation[1];
+        if (state != null && readPlainJsonField(state, "type") !== "none") {
+          await bridgeAsk("corpStationMgr", "DoStandingCheckForStationService", [7]);
+          current();
+          if (dockedNow() !== stationID) return;
+        }
+      }
       const wanted = new Map<number, number>();
       for (const { typeID, quantity } of items) {
         if (quantity > 0) wanted.set(typeID, (wanted.get(typeID) ?? 0) + quantity);
@@ -15705,6 +15726,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         await resolveNamesNow(nonmarket.map(id => ({ kind: "type", id })));
         current();
       }
+      if (dockedNow() !== stationID) return;
       const buying = openMultiBuy(wanted);
       if (rejectedPlex) sayDialog("CannotPutPlexInMarketMultiBuy", null, "PLEX cannot be added to a multi-buy order.");
       if (nonmarket.length) {
