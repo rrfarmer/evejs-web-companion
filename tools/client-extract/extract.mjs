@@ -1511,6 +1511,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   let skinBase = null;
   const bodyParts = [];
   const bodyPartWeights = {};
+  const skinDecals = [];
   const extractBodyPart = async (part, name, filename = name) => {
     const relative = `${gender}/body-parts/${part}/${name}.glb`;
     await extractPortraitMesh(rf, `${paperDoll}/dependants/${part}/${name}/${filename}.gr2`,
@@ -1551,12 +1552,17 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
     const collar = readBlack(rf.read(stem + ".black"), stem + ".black");
     const opaqueSkin = (collar.meshes ?? []).filter(mesh =>
       mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
-    const relative = `${gender}/body-parts/collar/small-skin.glb`;
-    await extractPortraitMesh(rf, stem + ".gr2", path.join(outRoot, "portrait-outfit", relative), "collar", opaqueSkin);
+    if (classicCoat) {
+      skinDecals.push(...(collar.meshes ?? []).filter(mesh =>
+        mesh.decalAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name));
+    }
+    const collarSkin = [...new Set([...opaqueSkin, ...skinDecals])];
+    const relative = `${gender}/body-parts/collar/${skinDecals.length ? "small" : "small-skin"}.glb`;
+    await extractPortraitMesh(rf, stem + ".gr2", path.join(outRoot, "portrait-outfit", relative), "collar", collarSkin);
     const asset = `/client-assets/portrait-outfit/${relative}`;
     bodyParts.push(asset);
     bodyPartWeights[asset] = 1;
-    skinMeshes.push(...opaqueSkin);
+    skinMeshes.push(...collarSkin);
   }
   const upperSleeve = augmentationSuit ? dependencies.map(value =>
     /^dependants\/sleevesupper\/standard(?:###(\d+(?:\.\d+)?))?$/i.exec(value)).find(Boolean) : null;
@@ -1684,8 +1690,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: foundationRobe ? 54 : augmentationSuit ? 52 : drifterCostume ? 51 : dwOutfit ? 50
-      : scarf ? 49 : classicCoat ? 48 : uniformShirt ? 47 : shortJacket ? 46
+    outfitBuild: classicCoat ? 55 : foundationRobe ? 54 : augmentationSuit ? 52 : drifterCostume ? 51 : dwOutfit ? 50
+      : scarf ? 49 : uniformShirt ? 47 : shortJacket ? 46
       : militiaJacket ? 45 : formalMilitaryJacket ? 44 : caldariJacket ? 42
       : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
       : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
@@ -1694,6 +1700,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
       : bodyCutout ? 20 : sharedFit ? 19 : fittedEyewear ? 12 : masks ? 10 : glasses ? 8 : 4,
     model: `/client-assets/portrait-outfit/${model}`, source, type: typePath, variation, palette, colors: bakedDiffuse ? [] : colors, occludes, skinMeshes,
+    ...(skinDecals.length ? { skinDecals } : {}),
     diffuse: diffuse ? copyRes(rf, diffuse, outRoot) : null,
     ...(diffuseOverlay ? { diffuseOverlay: { url: copyRes(rf, diffuseOverlay, outRoot), rect: rect(diffuseOverlay) } } : {}),
     ...(pattern ? { pattern } : {}),

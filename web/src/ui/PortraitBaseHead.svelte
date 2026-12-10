@@ -556,6 +556,7 @@
       bootTuck?: TuckRules;
       bootMask?: CroppedMapAsset; bodyCutout?: CroppedMapAsset; innerSleeve?: string; bareUpperBody?: string[];
       normalMasked?: boolean;
+      skinDecals?: string[];
       garmentSpecular?: CroppedMapAsset & { colors: number[][] };
       diffuseRect?: number[]; zonesRect?: number[]; normalRect?: number[];
     };
@@ -824,6 +825,8 @@
       waist?: WaistTuck) => {
       const embeddedLegs = data.skinMeshes?.includes("LegsShape");
       const cutout = mask ? await loadCroppedTexture(mask, maps, () => retired) : null;
+      const collarCutout = data.skinDecals?.length && data.bodyCutout
+        ? await loadCroppedTexture(data.bodyCutout, maps, () => retired) : undefined;
       const waistMask = waist?.mask ? await loadCroppedTexture(waist.mask, maps, () => retired) : undefined;
       const object = await loadBodyModel(data.model);
       if (!object) return;
@@ -866,7 +869,13 @@
         if (name === "LegsShape" && legSurface) node.material = legSurface;
         else if (bareSkin && skin) {
           const surface = skin.clone();
-          configureBodySkin(surface, cutout && (!embeddedLegs || name === "LegsShape") ? cutout : undefined, suitNormal);
+          if (data.skinDecals?.includes(name)) {
+            surface.alphaTest = 0.5;
+            surface.depthWrite = false;
+            node.renderOrder = 1;
+          }
+          const skinMask = collarCutout ?? (cutout && (!embeddedLegs || name === "LegsShape") ? cutout : undefined);
+          configureBodySkin(surface, skinMask, suitNormal);
           node.material = surface;
         } else node.material = garment;
       });
