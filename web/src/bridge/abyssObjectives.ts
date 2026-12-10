@@ -586,13 +586,17 @@ export class ObjectiveChain {
         return;
       case TASK_DESTROY_HOSTILES:
       case TASK_DESTROY_COUNTER:
-        // Standing data can finish loading after the NPC first appears.
-        for (const entity of task.info.taskType === TASK_DESTROY_HOSTILES ? this.entities : looked) {
-          if (this.matches(task, entity)) task.targets.add(entity.itemID);
-        }
+        // A snapshot can remove the last target and add the next patrol together.
+        // Let the existing counter finish and run its restart trigger before adding the new arrivals.
         for (const itemID of task.targets) {
           const entity = present.get(itemID);
           if (entity === undefined || entity.hullRatio === 0) task.destroyed.add(itemID);
+        }
+        this.updateCounter(objective, task);
+        if (!task.active) return;
+        // Standing data can finish loading after the NPC first appears.
+        for (const entity of task.info.taskType === TASK_DESTROY_HOSTILES ? this.entities : looked) {
+          if (entity.hullRatio !== 0 && this.matches(task, entity)) task.targets.add(entity.itemID);
         }
         this.updateCounter(objective, task);
         return;
