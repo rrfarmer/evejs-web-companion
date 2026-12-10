@@ -364,6 +364,11 @@
     else if (!loss && row.victimAllianceID) showInfo({ kind: "alliance", allianceID: row.victimAllianceID });
   }
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(cause => { error = panelErrorWords(cause); });
+  async function copyReport(row: CombatLogReport) {
+    try {
+      copy(await combatReportText(row, $names, $words.templates, flow.typeFacts));
+    } catch (cause) { error = panelErrorWords(cause); }
+  }
   async function copyExternal(row: CombatLogReport) {
     try {
       copy(await flow.externalCombatReportLink(row, hashes.get(row.killID)));
@@ -373,7 +378,7 @@
     event.preventDefault();
     const entries: ContextEntry[] = [];
     if (!condensed) entries.push({ label: word(labels.info, "Show Info"), run: () => showOpponent(row) }, null);
-    entries.push({ label: word(condensed ? labels.condensedCopy : labels.copy, "Copy Kill Information"), run: () => copy(combatReportText(row, $names, $words.templates)) },
+    entries.push({ label: word(condensed ? labels.condensedCopy : labels.copy, "Copy Kill Information"), run: () => void copyReport(row) },
       { label: word(labels.external, "Copy External Kill Link"), run: () => void copyExternal(row) });
     menu.open(event.clientX, event.clientY, entries);
   }

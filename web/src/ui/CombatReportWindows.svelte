@@ -271,7 +271,7 @@
     const report = view.report;
     more.open(bounds.left, bounds.bottom, [
       { path: copyTextLabel, label: word(copyTextLabel, "Copy Kill Information"),
-        run: () => void copy(combatReportText(report, $names, $words.templates)) },
+        run: () => void copy(combatReportText(report, $names, $words.templates, flow.typeFacts)) },
       { path: copyLinkLabel, label: word(copyLinkLabel, "Copy External Kill Link"),
         run: () => void copy(flow.externalCombatReportLink(report, hashes.get(report.killID))) },
     ]);

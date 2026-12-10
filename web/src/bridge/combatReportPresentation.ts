@@ -1,3 +1,4 @@
+import type { TypeMetaFacts } from "../app/api.ts";
 import { formatTemplate, plainText } from "./clientWords.ts";
 import { combatReportDetails, type CombatLogReport } from "./combatLog.ts";
 import { shownSecurity } from "./systemSecurity.ts";
@@ -11,6 +12,8 @@ const mailLabels = ["KillMail", "KillMailHeaderWithShip", "KillMailHeaderWithStr
   "KillMailNPCAttacker", "KillMailDroppedItems", "KillMailDestroyedItems", "KillMailLostItem",
   "KillMAilLostStack", "KillMailLostStackBPC", "KillMailLostItemBPC", "KillMailItemLocation", "InContainer"];
 const STRUCTURE_DEED_FLAG = 180;
+const CATEGORY_BLUEPRINT = 9;
+const SINGLETON_BLUEPRINT_COPY = 2;
 const itemLocations = {
   cargo: "UI/Generic/Cargo", drone: "UI/Common/DroneBay", implant: "UI/Common/Implant", other: "UI/Common/Other",
 };
@@ -46,7 +49,12 @@ export function combatReportDate(row: CombatLogReport): string {
     "{[datetime]datetime, time=long}", { datetime: String(row.killTime) }, { nameOf: () => "" }));
 }
 
-export function combatReportText(row: CombatLogReport, names: NamesState, words: WordsState["templates"]): string {
+export async function combatReportText(
+  row: CombatLogReport,
+  names: NamesState,
+  words: WordsState["templates"],
+  typeFacts: (typeIDs: readonly number[]) => Promise<ReadonlyMap<number, TypeMetaFacts | null> | null>,
+): Promise<string> {
   const name = (kind: NameRef["kind"], id: number | null) => id ? resolvedName(names.resolved, kind, id, "") : "";
   const owner = (id: number | null) => name("owner", id);
   const type = (id: number | null) => name("type", id);
@@ -54,7 +62,9 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
   const unknown = word("UI/Common/Unknown", "Unknown");
   const mail = (label: string, fallback: string, values: Record<string, JsonValue>) =>
     formatTemplate(words[mailPath + label] || fallback, values, { nameOf: name, literalNumericArguments: ["security"] });
-  const { attackers, itemRoots } = combatReportDetails(row);
+  const { attackers, items, itemRoots } = combatReportDetails(row);
+  const copyTypes = [...new Set(items.filter(item => item.singleton === SINGLETON_BLUEPRINT_COPY).map(item => item.typeID))];
+  const facts = copyTypes.length ? await typeFacts(copyTypes).catch(() => null) : null;
   const sec = row.solarSystemID ? names.systemSecurity[row.solarSystemID] ?? null : null;
   const header = mail(row.victimCharacterID ? "KillMailHeaderWithShip" : "KillMailHeaderWithStructure",
     (row.victimCharacterID ? "Victim: {[character]victim.name}<br>" : "") +
@@ -94,7 +104,10 @@ export function combatReportText(row: CombatLogReport, names: NamesState, words:
         : item.flag === 89 ? word(itemLocations.implant, "Implant") :
           isShipFittingFlag(item.flag) || item.flag === STRUCTURE_DEED_FLAG ? "" : word(itemLocations.other, "Other");
       const itemLocation = location ? mail("KillMailItemLocation", " ({itemLocation})", { itemLocation: location }) : "";
-      const label = item.singleton === 2 ? quantity > 1 ? "KillMailLostStackBPC" : "KillMailLostItemBPC"
+      const category = facts?.get(item.typeID)?.categoryID;
+      // Keep the mail marker when metadata for an old type is unavailable.
+      const blueprintCopy = item.singleton === SINGLETON_BLUEPRINT_COPY && (category === CATEGORY_BLUEPRINT || category == null);
+      const label = blueprintCopy ? quantity > 1 ? "KillMailLostStackBPC" : "KillMailLostItemBPC"
         : quantity > 1 ? "KillMAilLostStack" : "KillMailLostItem";
       return (item.contained ? "<t>" : "") + mail(label, "{[item]item.name}, Qty: {quantity}{itemLocation}<br>",
         { item: item.typeID, quantity, itemLocation });
