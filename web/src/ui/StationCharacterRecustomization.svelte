@@ -90,6 +90,9 @@
   let publishing = $state(false);
   let portraitView = $state<ReturnType<typeof PortraitBaseHead>>();
   let saveStatus = $state("");
+  const undoHistoryLabel = "UI/Login/CharacterCreation/UndoHistory";
+  let appearanceHistory = $state.raw<readonly ReturnType<typeof readDraft>[]>([]);
+  let historyIndex = $state(0);
   const backdrop = $derived(options?.backgrounds.find(entry => entry.id === selected));
   const url = $derived(backdrop ? `/client-res/portrait-background/${backdrop.id}` : "");
   const initial = $derived(options?.state === 2);
@@ -327,6 +330,43 @@
     bodySculpts.length > 0 || Object.keys(bodyEdits).length > 0 || Object.keys(apparelIDs).length > 0);
   const busy = $derived(saving || publishing);
 
+  function readDraft() {
+    return {
+      selected, fieldOfView, skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
+      beardID, eyebrowsID, eyeStyleID, eyeColorID, headScarID, robeHood, waistTuck, bootTuck,
+      selection: { ...selection }, skinDetailDraft: { ...skinDetailDraft }, makeupDraft: $state.snapshot(makeupDraft),
+      faceEdits, bodyRegionEdits, bodyEdits, bodyDetailDraft: { ...bodyDetailDraft },
+    };
+  }
+
+  function resetHistory(): void {
+    appearanceHistory = [readDraft()];
+    historyIndex = 0;
+  }
+
+  // The editor's change event runs after the control finishes its draft update, including apparel slot conflicts.
+  function rememberDraft(): void {
+    if (!options || busy || !appearanceHistory.length) return;
+    const draft = readDraft();
+    if (JSON.stringify(draft) === JSON.stringify(appearanceHistory[historyIndex])) return;
+    appearanceHistory = [...appearanceHistory, draft];
+    historyIndex = appearanceHistory.length - 1;
+  }
+
+  function restoreDraft(index: number): void {
+    const draft = appearanceHistory[index];
+    if (!draft || busy || index === historyIndex) return;
+    ({ selected, fieldOfView, skinToneID, complexionID, hairID, primaryID, secondaryID, hairDarkness,
+      beardID, eyebrowsID, eyeStyleID, eyeColorID, headScarID, robeHood, waistTuck, bootTuck,
+      faceEdits, bodyRegionEdits, bodyEdits } = draft);
+    Object.assign(selection, draft.selection);
+    Object.assign(skinDetailDraft, draft.skinDetailDraft);
+    Object.assign(bodyDetailDraft, draft.bodyDetailDraft);
+    for (const kind of makeupKinds) makeupDraft[kind] = { ...draft.makeupDraft[kind] };
+    historyIndex = index;
+    saveStatus = "";
+  }
+
   function chooseApparel(slot: typeof dockedApparelSlots[number], id: number): void {
     const before = { ...selection };
     if (id) {
@@ -345,7 +385,7 @@
   }
 
   onMount(() => {
-    flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel,
+    flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel, undoHistoryLabel,
       ...dockedBodyDetailSlots.map(slot => bodyDetailLabels[slot].key), ...Object.values(bodyLabels)]);
     if (characterID !== null) {
       void readCapturePortrait(characterID, 256, null, flow.requestOptions()).then(({ image }) => {
@@ -378,6 +418,7 @@
       waistTuck = data.clothing?.waistTuck ?? 0;
       bootTuck = data.clothing?.bootTuck ?? 0;
       for (const slot of dockedBodyDetailSlots) bodyDetailDraft[slot] = data.clothing?.bodyDetails[slot].id ?? 0;
+      resetHistory();
     }).catch(() => { failed = true; });
   });
 
@@ -463,6 +504,7 @@
       faceEdits = {};
       bodyEdits = {};
       bodyRegionEdits = {};
+      resetHistory();
       saveStatus = paid ? "Resculpt saved. You can now publish your portrait." :
         initialFrame ? "Appearance saved. You can now publish your portrait." : "Portrait settings saved.";
     } catch (error) {
@@ -489,7 +531,7 @@
   }
 </script>
 
-<div class="recustomization" data-window="characterRecustomization" data-appearance-state={options?.state}>
+<div class="recustomization" data-window="characterRecustomization" data-appearance-state={options?.state} onchange={rememberDraft}>
   <div class="identity">
     <h2>Current portrait</h2>
     <OwnerPicture name="Current pilot" {urls} size={152} />
@@ -538,6 +580,18 @@
         {/if}
       </div>
       {#if canSave}
+        {#if appearanceHistory.length}
+          <fieldset class="appearance-history" data-appearance-history>
+            <legend>{plainText($words.templates[undoHistoryLabel] ?? "") || "History"}</legend>
+            <button type="button" class="minor" aria-label="Undo appearance edit"
+              disabled={busy || historyIndex === 0} onclick={() => restoreDraft(historyIndex - 1)}>‹</button>
+            <input type="range" aria-label="Appearance history position" min="0" max={appearanceHistory.length - 1}
+              value={historyIndex} disabled={busy || appearanceHistory.length < 2}
+              oninput={event => restoreDraft(event.currentTarget.valueAsNumber)} />
+            <button type="button" class="minor" aria-label="Redo appearance edit"
+              disabled={busy || historyIndex >= appearanceHistory.length - 1} onclick={() => restoreDraft(historyIndex + 1)}>›</button>
+          </fieldset>
+        {/if}
         {#if (initial || resculpt) && faceRegion}
           <fieldset class="sculpt-controls face-sculpt">
             <legend>Face sculpt</legend>
@@ -858,6 +912,9 @@
   .image { display: grid; background: #101716; aspect-ratio: 1; width: 100%; max-width: 332px; }
   .outfit-preview { aspect-ratio: 4 / 5; }
   img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+  .appearance-history { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 10px 0; padding: 4px 8px 8px; border: 1px solid var(--border); }
+  .appearance-history legend { font-size: 12px; }
+  .appearance-history input { min-width: 0; flex: 1; }
   .portrait-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .zoom, .skin-tone, .appearance-choice { margin-top: 10px; }
   .hair-color-sample { width: 16px; height: 16px; border: 1px solid var(--border); }
