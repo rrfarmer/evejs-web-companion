@@ -2220,8 +2220,7 @@
     $station.station?.stationID === $station.online.stationID && $station.station.serviceIDs?.includes(25) === true &&
     ($station.bits?.ownerID ?? 0) > 0));
   const securityOfficeAvailable = $derived(stationServiceIDs?.includes(27) === true &&
-    $station?.bits?.stationID === $station?.online?.stationID &&
-    hasSecurityOffice($station?.bits?.ownerID ?? null, $station?.station?.security ?? null));
+    hasSecurityOffice($station?.station?.ownerID ?? null, $station?.station?.security ?? null));
   // LobbyWnd.LoadServiceButtons uses stationServiceConst in reverse display order.
   /**
    * StationServiceBtn.LoadTooltipPanel (dockedUI/serviceBtn.py): LoadGeneric3ColumnTemplate and AddCommandTooltip of its
@@ -3539,6 +3538,7 @@
     createContract: "UI/Inventory/ItemActions/CreateContract",
     theatersOfWar: "UI/TheatersOfWar/TheatersOfWarCaption",
     repairShop: "UI/Station/Repair/RepairShopHeader",
+    securityOffice: "UI/SecurityOffice/StationServiceName",
     academyShips: ACADEMY_TITLE,
     shipTree: SHIP_TREE_CAPTION,
     // InventoryPrimary's caption (OpenInventory's label): "Inventory"
