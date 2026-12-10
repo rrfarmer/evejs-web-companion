@@ -18,6 +18,7 @@
   import TypeIcon from "./TypeIcon.svelte";
   import { dragCharacter } from "./characterDrag.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
+  import { playUiEvent } from "../play/uiAudio.ts";
   import { typeItemMenuEntries, TYPE_ITEM_MENU_WORDS } from "./typeItemMenu.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
@@ -30,6 +31,10 @@
 
   function ownerMenuKey(event: KeyboardEvent, id: number) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOwnerMenu?.(event, id);
+  }
+  function openStanding(event: MouseEvent, characterID: number): void {
+    void playUiEvent("ui_button_soft4_play");
+    showInfo({ kind: "character", characterID }, { shift: event.shiftKey });
   }
   const prefix = "UI/PVPFilament/EventWindow/";
   const eventDateLabel = "/Carbon/UI/Common/DateTime/DateLongNone";
@@ -288,12 +293,13 @@
               <ol>
                 {#each leaderboard as row (row.characterID)}
                   <li>
-                    <button type="button" class="standing" class:podium={row.rank <= 3}
+                    <button type="button" class="standing" class:podium={row.rank <= 3} data-own-sound
                       style:background-image={'url("' + leaderboardArt + '")'}
-                      onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
+                      onmouseenter={() => void playUiEvent("ui_button_soft4_play")}
+                      onclick={event => openStanding(event, row.characterID)}
                       oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
                       onkeydown={event => ownerMenuKey(event, row.characterID)}>
-                      {@render portrait(row.characterID, 32, pilotName(row.characterID))}
+                      {@render portrait(row.characterID, 32, pilotName(row.characterID), true)}
                       <span class="standing-name">{pilotName(row.characterID)}</span>
                       <span class="standing-rank">{row.rank}</span>
                       <span class="standing-wins">{winsLabel(row.wins)}</span>
@@ -341,8 +347,9 @@
   </section>
 {/snippet}
 
-{#snippet portrait(characterID: number, size: number, name: string)}
+{#snippet portrait(characterID: number, size: number, name: string, leaderboard = false)}
   <img class="pilot-portrait" width={size} height={size} alt="" title={name} draggable="true" loading={size === 32 ? "lazy" : "eager"}
+    onmouseenter={leaderboard ? () => void playUiEvent("ui_button_soft1_play") : undefined}
     ondragstart={event => dragCharacter(event, characterID, name)}
     src={portraitUrl($imageServer, characterID, size) ?? clientTexture(portraitDefaultPath(size))}
     onerror={event => portraitFallback(event.currentTarget, size)} />
@@ -431,9 +438,11 @@
   .standing { --row-frame: rgb(255 255 255 / 0.07); display: grid; grid-template-columns: 32px minmax(0, 1fr) auto minmax(52px, auto);
     gap: 8px; align-items: center; width: 100%; height: 48px; min-height: 0; box-sizing: border-box;
     padding: 8px; border: 0; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--row-frame);
-    background-color: transparent; background-size: 100% 100%; cursor: pointer; text-align: left; }
+    background-color: transparent; background-size: 100% 100%; cursor: pointer; text-align: left;
+    transition: background-color 300ms ease; }
   .standing.podium { --row-frame: rgb(83% 69% 22% / 0.2); }
-  .standing:hover { background-color: rgb(255 255 255 / 0.1); }
+  .standing:hover { background-color: rgb(255 255 255 / 0.1); transition-duration: 100ms; }
+  @media (prefers-reduced-motion: reduce) { .standing, .standing:hover { transition: none; } }
   .standing-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .standing-rank, .standing-wins { text-align: center; }
   @container (max-width: 760px) {
