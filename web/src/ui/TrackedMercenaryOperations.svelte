@@ -84,7 +84,7 @@
     <button class="mto-tracker-untrack" type="button" onclick={() => setMercenaryOperationTracked(character, operation.id, false)}>
       {word("untrack")}
     </button>
-    <div class="mto-tracker-travel"><MercenaryOperationTravel {store} {flow} solarSystemID={operation.solarSystemID} /></div>
+    <div class="mto-tracker-travel"><MercenaryOperationTravel {store} {flow} {operation} started={operation.started} /></div>
   </article>
 {/each}
 

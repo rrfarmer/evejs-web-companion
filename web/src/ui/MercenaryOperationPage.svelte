@@ -123,7 +123,7 @@
           </time>
         {/if}
         <MercenaryOperationTrackButton {store} {flow} id={operation.id} eligible={!operation.expiresAt || operation.expiresAt > now} />
-        <MercenaryOperationTravel {store} {flow} solarSystemID={operation.solarSystemID} />
+        <MercenaryOperationTravel {store} {flow} {operation} {started} />
         {#if canStartHere && !started && (!operation.expiresAt || operation.expiresAt > now)}
           <button type="button" class="mto-start" title={word("startHint")} disabled={starting} onclick={() => void startOperation()}>{word("start")}</button>
         {/if}

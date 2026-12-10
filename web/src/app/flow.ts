@@ -1302,7 +1302,7 @@ import {
   droneFleetOrder,
 } from "../bridge/boundEntityWrites.ts";
 import { alignTo as alignToCall, alignToPosition as alignToPositionCall, alignToBookmark as alignToBookmarkCall, approach as approachCall, approachBookmark as approachBookmarkCall, approachMissionLocation as approachMissionLocationCall, autopilotWarp as autopilotWarpCall, warpToFleetMember as warpToFleetMemberCall, warpFleetToMember as warpFleetToMemberCall, toMemberBeacon as toMemberBeaconCall, warpToItem as warpToItemCall, warpToMoonMiningPoint as warpToMoonMiningPointCall, goToPoint, keepAtRange as keepAtRangeCall, orbit as orbitCall, stopShip as stopShipCall, warpToBookmark as warpToBookmarkCall, warpToLaunch as warpToLaunchCall, warpToMissionLocation as warpToMissionLocationCall, warpToScanResult as warpToScanResultCall, type FlightNow, type SitesReadIn } from "../bridge/movementWrites.ts";
-import { warpToExpedition as warpToExpeditionCall } from "../bridge/movementWrites.ts";
+import { warpToExpedition as warpToExpeditionCall, warpToMercenaryOperation as warpToMercenaryOperationCall } from "../bridge/movementWrites.ts";
 import { dock as dockCall, dockAtStructure as dockAtStructureCall, enterWormhole as enterWormholeCall, isStation, jump as jumpCall, jumpThroughJumpGate as jumpThroughJumpGateCall, undock as undockCall, WORMHOLE_ENTRY_RANGE_M } from "../bridge/placeChanges.ts";
 import { jumpBridgeZone, readJumpBridgeCharge } from "../bridge/jumpBridgePanel.ts";
 import { sessionPlace } from "../bridge/sessionPlace.ts";
@@ -4620,6 +4620,7 @@ export interface AppFlow {
   closeExpeditionTransmission(): void;
   escalationDungeonJobs(trackedOnly?: boolean): Promise<readonly EscalationDungeonJob[]>;
   warpToExpedition(instanceID: number, systemID: number): Promise<void>;
+  warpToMercenaryOperation(activityID: string, systemID: number): Promise<void>;
   /**
    * The Agency's Incursions (ContentProviderIncursions): map.GetIncursionGlobalReport's incursions sorted by the jumps to
    * their staging system, the distance and security filters on it; each with its constellation and jumps.
@@ -9450,7 +9451,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const entered = dungeonEntered(args);
       if (entered !== null) {
         const previous = currentDungeon.get();
-        if (previous && entered.instanceID !== null && previous.instanceID !== entered.instanceID) leaveCurrentDungeon();
+        if (previous && (previous.activityID !== entered.activityID ||
+          (entered.instanceID !== null && previous.instanceID !== entered.instanceID))) leaveCurrentDungeon();
         currentDungeon.set(enterDungeonRoom(currentDungeon.get(), entered));
       }
       return;
@@ -20810,7 +20812,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   currentDungeon.subscribe(dungeon => {
     const previous = previousConversationRoom;
     previousConversationRoom = dungeon;
-    if (!dungeon || previous?.dungeonID !== dungeon.dungeonID || previous?.instanceID !== dungeon.instanceID) {
+    if (!dungeon || previous?.dungeonID !== dungeon.dungeonID || previous?.instanceID !== dungeon.instanceID ||
+      previous?.activityID !== dungeon.activityID) {
       conversationRequest++;
       observatoryConversation.set(null);
       if (objectiveClosure !== null) clearTimeout(objectiveClosure);
@@ -44304,6 +44307,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     closeExpeditionTransmission: () => expeditionTransmission.set(null),
     escalationDungeonJobs,
     warpToExpedition: (instanceID, systemID) => warpToExpeditionCall(bridgeDo, readFlightNow, instanceID, systemID),
+    warpToMercenaryOperation: (activityID, systemID) => warpToMercenaryOperationCall(bridgeDo, readFlightNow, activityID, systemID),
     agencyIncursions,
     agencyPlanetaryProduction,
     agencyCorpStandings,

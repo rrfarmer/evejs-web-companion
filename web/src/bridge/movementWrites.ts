@@ -529,6 +529,14 @@ export async function warpToExpedition(act: Ask, flightNow: () => Promise<Flight
   await act("beyonce", "CmdWarpToStuff", ["epinstance", instanceID]);
 }
 
+/** InExternalActivitySiteTask.double_click sends the started operation's activity UUID. */
+export async function warpToMercenaryOperation(act: Ask, flightNow: () => Promise<FlightNow>, activityID: string, systemID: number): Promise<void> {
+  const flight = await flightNow();
+  if (!flight.inSpace) throw new Error("The ship is not in space; undock first.");
+  if (flight.solarSystemID !== systemID) throw new Error("The operation is in another solar system.");
+  await act("beyonce", "CmdWarpToStuff", ["externalDungeon", activityID]);
+}
+
 /**
  * Warps the pilot's ship to a thing in space, as the client's menu does: to stop `range` metres short of it, one
  * of the seven distances the menu offers. Fails as the call fails, and before it where the range is none of

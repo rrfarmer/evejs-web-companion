@@ -45,6 +45,7 @@ export interface CurrentDungeon {
   readonly dungeonID: number;
   readonly roomID: number | null;
   readonly instanceID: number | null;
+  readonly activityID?: string;
   readonly values?: Readonly<Record<string, JsonValue>>;
 }
 
@@ -62,6 +63,27 @@ function withDungeonValues(dungeon: CurrentDungeon, value: unknown): CurrentDung
   const pairs = record.type === "dict" ? readDictPairs(record) : Object.entries(record);
   const values = Object.fromEntries(pairs.filter(([key]) => typeof key === "string"));
   return Object.keys(values).length ? { ...dungeon, values: { ...dungeon.values, ...values } } : dungeon;
+}
+
+function nativeInstanceState(value: unknown, className: string): JsonValue | undefined {
+  if (value === null || typeof value !== "object" || !("type" in value) || value.type !== "objectex2" ||
+      !("header" in value) || !Array.isArray(value.header)) return undefined;
+  const [constructor, state] = value.header;
+  if (!Array.isArray(constructor) || constructor.length !== 1 ||
+      constructor[0]?.type !== "token" || constructor[0].value !== className) return undefined;
+  return state;
+}
+
+function dungeonIdentity(value: unknown): Pick<CurrentDungeon, "instanceID" | "activityID"> {
+  const instanceID = whole(value);
+  const state = nativeInstanceState(value, "evedungeons.common.instance_identifier.DungeonInstanceIdentifier");
+  if (readDictEntry(state, "_mode") !== "_MODE_EXTERNAL_ACTIVITY") return { instanceID };
+  const uuid = nativeInstanceState(readDictEntry(state, "_value"), "uuid.UUID");
+  const integer = unwrapLong(readDictEntry(uuid, "int"));
+  if (integer === null || integer < 0n || integer >= (1n << 128n)) return { instanceID };
+  const hex = integer.toString(16).padStart(32, "0");
+  const activityID = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  return { instanceID, activityID };
 }
 
 /** OnDungeonValues belongs to the named current dungeon. Other keys survive partial updates. */
@@ -157,12 +179,13 @@ export function winterNexusEntryObjectives(
 /** OnEnteringDungeonRoom's arguments: the dungeon, the room and the instance; null where they cannot be read. */
 export function dungeonEntered(args: readonly unknown[]): CurrentDungeon | null {
   const dungeonID = whole(args[0]);
-  return dungeonID === null ? null : withDungeonValues({ dungeonID, roomID: whole(args[1]), instanceID: whole(args[3]) }, args[4]);
+  return dungeonID === null ? null : withDungeonValues({ dungeonID, roomID: whole(args[1]), ...dungeonIdentity(args[3]) }, args[4]);
 }
 
 /** The next tracked dungeon on OnEnteringDungeonRoom (OnEnteringDungeonRoom, 124 to 133). */
 export function enterDungeonRoom(current: CurrentDungeon | null, entered: CurrentDungeon): CurrentDungeon {
   return current !== null && current.dungeonID === entered.dungeonID &&
+    current.activityID === entered.activityID &&
     (entered.instanceID === null || current.instanceID === entered.instanceID)
     ? { ...current, roomID: entered.roomID } : entered;
 }
@@ -179,7 +202,7 @@ export async function readCurrentDungeon(ask: Ask): Promise<CurrentDungeon | nul
   const parts = Array.isArray(answer) ? answer : isListValue(answer) ? answer.items : null;
   if (parts === null) return null;
   const dungeonID = whole(parts[0]);
-  return dungeonID === null ? null : withDungeonValues({ dungeonID, roomID: whole(parts[1]), instanceID: whole(parts[2]) }, parts[3]);
+  return dungeonID === null ? null : withDungeonValues({ dungeonID, roomID: whole(parts[1]), ...dungeonIdentity(parts[2]) }, parts[3]);
 }
 
 /** The Ship Restrictions window's words (ship_restrictions_window.py). */
