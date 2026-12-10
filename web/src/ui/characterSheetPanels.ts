@@ -1,6 +1,4 @@
-// A panel of the Character Sheet asked for (characterSheetWindow._OpenPanel: the window opened, or brought up where it
-// is open, and the panel loaded): OpenStandings' Standings, which the Neocom's Standings asks for. The sheet takes the
-// request and lets it go.
+// CharacterSheetWindow._OpenPanel selects a panel and preserves the sheet's expansion preference.
 import { writable } from "svelte/store";
 
 /** The sheet's panels the page has, by its names for them. */

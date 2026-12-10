@@ -2268,11 +2268,15 @@
       } },
     { label: "Clone Bay", icon: "cloneBay", available: medicalAvailable, upwell: structureServiceIDs?.includes(6) === true,
       upwellLabel: dockedViewWord("UI/Medical/Medical", "Clone Bay"),
-      // eveCommands.OpenMedical: CharacterSheetWindow.ToggleOpenWithPanel(PANEL_JUMPCLONES) - closed where the open sheet
-      // already shows the jump clones, else opened on them.
+      // ToggleOpenWithPanel closes a sheet on Jump Clones, including a minimized sheet.
       select: () => {
-        if (wins.some((win) => win.id === "characterSheet") && $sheetActivePanel === "jumpClones") { wins = closeWindow(wins, "characterSheet"); return; }
-        requestSheetPanel("jumpClones"); open("characterSheet");
+        if (wins.some(win => win.id === "characterSheet") && $sheetActivePanel === "jumpClones") {
+          closePlayWindow("characterSheet");
+          return;
+        }
+        requestSheetPanel("jumpClones");
+        open("characterSheet");
+        activeWinKey = "characterSheet";
       } },
     { label: "Character Recustomization", icon: "charcustomization", available: docked, upwell: true,
       upwellLabel: dockedViewWord("UI/Station/CharacterRecustomization", "Re-customization"),

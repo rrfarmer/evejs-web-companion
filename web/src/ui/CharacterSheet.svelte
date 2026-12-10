@@ -130,7 +130,6 @@
   $effect(() => {
     const asked = $sheetPanelRequest;
     if (asked === null) return;
-    if (!expanded) onExpansionChange?.(true);
     loadPanel(asked);
     sheetPanelRequest.set(null);
   });
