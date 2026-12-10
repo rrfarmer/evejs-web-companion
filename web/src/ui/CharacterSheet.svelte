@@ -295,7 +295,7 @@
       </div>
     </aside>
   {/if}
-  <div class="cs-main" hidden={!expanded}>
+  <div class="cs-main" class:combat-active={sheetTab === "interactions" && interactionTab === "combatLog"} hidden={!expanded}>
 
   <!-- The window's tabs, then the tab's own. -->
   <nav class="sheet-tabs" aria-label="Character Sheet">

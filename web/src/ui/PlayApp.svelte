@@ -7943,6 +7943,9 @@
   .fly-windows :global(.cs-left .row small) { font-size: 11px; color: rgba(255, 255, 255, 0.5); }
   .fly-windows :global(.cs-left .bottom) { margin-top: 16px; font-size: 12px; color: rgba(255, 255, 255, 0.7); }
   .fly-windows :global(.cs-retail > .cs-main) { flex: 1; min-width: 0; overflow: auto; }
+  .fly-windows :global(.cs-retail:has(> .combat-active:not([hidden]))) { height: 100%; min-height: 0; }
+  .fly-windows :global(.cs-retail:has(> .combat-active:not([hidden])) > .cs-left) { min-height: 0; }
+  .fly-windows :global(.cs-retail > .combat-active:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
   /* AgencyWndNew: the header's tabs - Agency (home) and the content groups in agencyTabSortOrder */
   .fly-windows :global(.ag-tabs) { display: flex; flex-wrap: wrap; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 8px; }
   .fly-windows :global(.ag-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 10px; font-size: 13px;

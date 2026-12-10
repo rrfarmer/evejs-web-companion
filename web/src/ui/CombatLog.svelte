@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { allianceTickers, corpTickers } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -24,7 +24,7 @@
     characterLink: "UI/Corporations/Wars/Killmails/KillLinkCharacter", structureLink: "UI/Corporations/Wars/Killmails/KillLinkStructure",
     info: "UI/Commands/ShowInfo",
     copy: "UI/Control/Entries/CopyKillInformation", condensedCopy: "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/CopyKillInfo",
-    external: "UI/Control/Entries/CopyExternalKillLink", filter: "UI/Inventory/Filter", close: "UI/Common/Buttons/Close",
+    external: "UI/Control/Entries/CopyExternalKillLink", filter: "UI/Common/Search", close: "UI/Common/Buttons/Close",
   };
   const tabPath = "UI/CharacterSheet/CharacterSheetWindow/KillsTabs/";
   const fields = ["Date", "Type", "Name", "Corporation", "Alliance", "Faction"];
@@ -44,7 +44,11 @@
   let condensed = $state(saved.condensed === true);
   let filter = $state("");
   let rows = $state.raw<readonly CombatLogReport[] | null>(null);
-  let cursors = $state<readonly (number | null)[]>([null]);
+  let page = $state(0);
+  let cursor: number | null = null;
+  let pageCeilings: number[] = [];
+  let list: HTMLDivElement | undefined = $state();
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let loading = $state(false);
   let error = $state("");
   let sequence = 0;
@@ -116,17 +120,41 @@
   function save() {
     try { localStorage.setItem(settingKey, JSON.stringify({ mode, condensed })); } catch { /* this visit only */ }
   }
-  async function load() {
+  function reloadFilter() {
+    if (filterTimer === undefined) return;
+    void load(cursor, page);
+  }
+  function changeFilter() {
+    filterTimer ??= setTimeout(reloadFilter, 400);
+  }
+  function resetPages() {
+    pageCeilings = [];
+    rows = null;
+    void load();
+  }
+  async function load(offset: number | null = null, index = 0) {
+    clearTimeout(filterTimer);
+    filterTimer = undefined;
+    cursor = offset;
+    page = index;
+    const scrollRange = list ? list.scrollHeight - list.clientHeight : 0;
+    const scrollProportion = list && scrollRange > 0 ? list.scrollTop / scrollRange : 0;
     const current = ++sequence;
     loading = true;
     error = "";
     try {
-      const answer = await flow.personalCombatLog(mode, cursors.at(-1) ?? null);
+      const answer = await flow.personalCombatLog(mode, offset);
       if (current !== sequence) return;
       flow.requestNames(combatReportNameRefs(answer));
       flow.requestSystemSecurity(answer.flatMap(row => row.solarSystemID ? [row.solarSystemID] : []));
       loadedAt = unixMsToFiletime(Date.now());
+      if (answer.length && pageCeilings[index] === undefined) {
+        pageCeilings[index] = Math.max(...answer.map(row => row.killID)) + 1;
+      }
       rows = answer;
+      void tick().then(() => {
+        if (sequence === current && list) list.scrollTop = scrollProportion * (list.scrollHeight - list.clientHeight);
+      });
       if (!condensed) {
         if (answer.some(row => row.solarSystemID !== null)) {
           void flow.loadStarMap().then(read => { if (sequence === current) map = read; }).catch(() => {});
@@ -160,7 +188,7 @@
       ...["Days", "RightNow"].map(key => agePath + key), ...Object.keys(missing).map(key => tabPath + key),
       ...["CondensedCombatLog", "NoKillsFound", "NoLossesFound", "ViewMore", "ViewPrevious"].map(key => tabPath + key)]);
     void load();
-    return () => { sequence++; menu.close(); };
+    return () => { sequence++; clearTimeout(filterTimer); menu.close(); };
   });
 
   function showOpponent(row: CombatLogReport) {
@@ -203,16 +231,19 @@
     <label><select aria-label={word(labels.kills, "Show Kills") + " / " + word(labels.losses, "Show Losses")}
       data-ui-pointer={CHARACTER_SHEET_POINTERS.combatFilter} value={mode} onchange={event => {
         mode = event.currentTarget.value === "losses" ? "losses" : "kills";
-        cursors = [null]; rows = null; save(); void load();
+        save(); resetPages();
       }}>
       <option value="kills">{word(labels.kills, "Show Kills")}</option>
       <option value="losses">{word(labels.losses, "Show Losses")}</option>
     </select></label>
-    <input type="search" aria-label={word(labels.filter, "Filter")} placeholder={word(labels.filter, "Filter")} bind:value={filter} />
+    <input type="search" aria-label={word(labels.filter, "Search")} placeholder={word(labels.filter, "Search")}
+      maxlength={37} bind:value={filter} oninput={changeFilter} onblur={reloadFilter}
+      onkeydown={event => { if (event.key === "Enter") reloadFilter(); }} />
     <label class="condensed"><input type="checkbox" bind:checked={condensed} onchange={() => {
-      cursors = [null]; save(); void load();
+      save(); resetPages();
     }} /> {word(tabPath + "CondensedCombatLog", "Condensed Combat Log")}</label>
   </div>
+  <div class="combat-list" bind:this={list}>
   {#if error}<p role="alert">{error}</p>{/if}
   {#if loading && rows === null}<p role="status">Loading combat log…</p>
   {:else if !shown.length && !error}<p>{mode === "kills" ? word(tabPath + "NoKillsFound", "No kills found") : word(tabPath + "NoLossesFound", "No losses found")}</p>
@@ -243,16 +274,30 @@
       </div>
     {/each}
   {/if}
-  {#if cursors.length > 1 || (rows?.length ?? 0) >= pageSize}
+  </div>
+  {#if page > 0 || (rows?.length ?? 0) >= pageSize}
     <div class="pages">
-      {#if cursors.length > 1}<button type="button" disabled={loading} onclick={() => { cursors = cursors.slice(0, -1); void load(); }}>{word(tabPath + "ViewPrevious", "View Previous")}</button>{/if}
-      {#if rows && rows.length >= pageSize}<button type="button" disabled={loading}
-        onclick={() => { cursors = [...cursors, Math.min(...(rows ?? []).map(row => row.killID))]; void load(); }}>{word(tabPath + "ViewMore", "View More")}</button>{/if}
+      {#if page > 0}
+        <button type="button" class="previous" disabled={loading}
+          aria-label={word(tabPath + "ViewPrevious", "Previous")} title={word(tabPath + "ViewPrevious", "Previous")}
+          onclick={() => void load(pageCeilings[page - 1] ?? null, page - 1)}>
+          <img src="/client-res/ui/texture/icons/23_64_1.png" alt="" />
+        </button>
+      {/if}
+      {#if rows && rows.length >= pageSize}
+        <button type="button" class="next" disabled={loading}
+          aria-label={word(tabPath + "ViewMore", "View More")} title={word(tabPath + "ViewMore", "View More")}
+          onclick={() => { if (rows?.length) void load(Math.min(...rows.map(row => row.killID)), page + 1); }}>
+          <img src="/client-res/ui/texture/icons/23_64_2.png" alt="" />
+        </button>
+      {/if}
     </div>
   {/if}
 </section>
 
 <style>
+  .combat-log { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .combat-list { flex: 1; min-height: 0; overflow: auto; }
   .combat-options { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }
   .combat-options input[type="search"] { width: 150px; }
   .condensed { grid-column: 1 / -1; }
@@ -262,5 +307,8 @@
   .lines button:hover, td button:hover { text-decoration: underline; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 4px; border-bottom: 1px solid var(--color-line); }
-  .pages { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .pages { flex: none; display: flex; align-items: center; padding: 0 4px 4px; }
+  .pages .next { margin-left: auto; }
+  .pages button { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; }
+  .pages img { width: 24px; height: 24px; }
 </style>
