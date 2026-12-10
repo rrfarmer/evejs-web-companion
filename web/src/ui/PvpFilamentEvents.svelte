@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { bridgeAsk } from "../app/api.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
@@ -8,6 +8,7 @@
   import { isListValue, readDictEntry } from "../bridge/wire.ts";
   import { clientTexture } from "../play/window.ts";
   import type { ClientStore } from "../store/clientStore.ts";
+  import type { LiveNotification } from "../store/types.ts";
   import { resolvedName } from "../store/names.ts";
   import LabelText from "./LabelText.svelte";
   import { showMarketDetails } from "./marketDetails.ts";
@@ -45,24 +46,52 @@
     }, { nameOf: () => "" }));
   }
 
-  function noticePayload(method: string) {
+  type Standing = { characterID: number; rank: number; wins: number };
+  type Results = { statistics?: unknown; rank: number; leaderboard: Standing[] | null };
+  const emptyResults: Results = { rank: 0, leaderboard: null };
+  let results = $state.raw<Results>(emptyResults);
+  let consumed = new WeakSet<LiveNotification>();
+  $effect(() => {
     const current = event;
-    if (!current) return undefined;
-    return $live.notifications.slice().reverse().find(notice => notice.method === method && notice.receivedAtMs >= readStarted &&
-      eventInteger(readDictEntry(notice.args[0], "matchTypeID")) === current.matchTypeID &&
-      eventInteger(readDictEntry(notice.args[0], "scheduleID")) === current.scheduleID)?.args[0];
-  }
-
-  const statistics = $derived(readDictEntry(noticePayload("OnPVPFilamentsCharacterStatistics"), "statistics"));
-  const leaderboard = $derived.by(() => {
-    const entries = readDictEntry(noticePayload("OnPVPFilamentsLeaderboard"), "entries");
-    if (!isListValue(entries)) return null;
-    return entries.items.flatMap(row => {
-      const characterID = eventInteger(readDictEntry(row, "character_id"));
-      const rank = eventInteger(readDictEntry(row, "rank"));
-      return characterID && rank && rank <= 100 ? [{ characterID, rank, wins: eventInteger(readDictEntry(row, "wins")) }] : [];
-    });
+    if (!current || !readStarted) return;
+    const characterID = $station.online?.characterID;
+    const previous = untrack(() => results);
+    let { statistics, rank, leaderboard } = previous;
+    for (const notice of $live.notifications) {
+      if (notice.receivedAtMs < readStarted || consumed.has(notice) ||
+          (notice.method !== "OnPVPFilamentsCharacterStatistics" && notice.method !== "OnPVPFilamentsLeaderboard")) continue;
+      const payload = notice.args[0];
+      if (eventInteger(readDictEntry(payload, "matchTypeID")) !== current.matchTypeID ||
+          eventInteger(readDictEntry(payload, "scheduleID")) !== current.scheduleID) continue;
+      consumed.add(notice);
+      if (notice.method === "OnPVPFilamentsCharacterStatistics") {
+        statistics = readDictEntry(payload, "statistics");
+        rank = eventInteger(readDictEntry(statistics, "rank"));
+        continue;
+      }
+      const entries = readDictEntry(payload, "entries");
+      if (!isListValue(entries)) continue;
+      leaderboard = [];
+      for (const row of entries.items) {
+        const pilot = eventInteger(readDictEntry(row, "character_id"));
+        const place = eventInteger(readDictEntry(row, "rank"));
+        if (!pilot || !place) continue;
+        if (statistics && pilot === characterID) rank = place;
+        if (place <= 100) leaderboard.push({ characterID: pilot, rank: place, wins: eventInteger(readDictEntry(row, "wins")) });
+      }
+    }
+    // Keep the result on screen after its notifications leave the bounded event history.
+    if (statistics !== previous.statistics || rank !== previous.rank || leaderboard !== previous.leaderboard) {
+      results = { statistics, rank, leaderboard };
+    }
   });
+  const leaderboard = $derived(results.leaderboard);
+
+  function winsLabel(wins: number): string {
+    const template = $words.templates[prefix + "NumWins"];
+    return plainText(formatTemplate(template ?? "", { wins }, { nameOf: () => "" })) ||
+      wins.toLocaleString() + " " + word("Wins", "Wins");
+  }
 
   $effect(() => {
     if (leaderboard?.length) flow.requestNames(leaderboard.map(row => ({ kind: "character", id: row.characterID })));
@@ -84,6 +113,8 @@
       flow.requestWords([chosen.nameID, chosen.descriptionID, chosen.rulesID, chosen.restrictionsID, chosen.rewardsHintID]
         .filter(Boolean).map(id => `#${id}`));
       const args = [chosen.matchTypeID, chosen.scheduleID];
+      consumed = new WeakSet();
+      results = emptyResults;
       readStarted = Date.now();
       await ask("pvpFilamentMgr", "GetCharacterStatistics", args);
       await ask("pvpFilamentMgr", "GetLeaderboard", args);
@@ -96,7 +127,7 @@
 
   onMount(() => {
     flow.requestWords([eventDateLabel, ...["InactiveWindow", "InactiveWindowWithDate", "FinalResults", "YourStatistics", "Leaderboard",
-      "Rank", "Wins", "Losses", "Draws", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
+      "Rank", "Wins", "Losses", "Draws", "NumWins", "Filament", "OpenMarket", "Rules", "ShipRestrictions", "Rewards"].map(key => prefix + key)]);
     void load();
   });
 </script>
@@ -142,15 +173,15 @@
         <p>{$station.online?.characterName ?? ""}</p>
         <dl>
           {#each fields as key, index (key)}
-            <div><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{eventInteger(readDictEntry(statistics, "rank")) > 0
-              ? eventInteger(readDictEntry(statistics, key)).toLocaleString() : "–"}</dd></div>
+            <div><dt>{word(labels[index]!, labels[index]!)}</dt><dd>{results.rank > 0
+              ? (key === "rank" ? results.rank : eventInteger(readDictEntry(results.statistics, key))).toLocaleString() : "–"}</dd></div>
           {/each}
         </dl>
         <h3>{word("Leaderboard", "Leaderboard")}</h3>
         {#if leaderboard?.length}
           <ol>
             {#each leaderboard as row (row.characterID)}
-              <li><span>{row.rank}</span><button type="button" onclick={() => showInfo({ kind: "character", characterID: row.characterID })}>{pilotName(row.characterID)}</button><span>{row.wins} {word("Wins", "Wins")}</span></li>
+              <li><span>{row.rank}</span><button type="button" onclick={() => showInfo({ kind: "character", characterID: row.characterID })}>{pilotName(row.characterID)}</button><span>{winsLabel(row.wins)}</span></li>
             {/each}
           </ol>
         {:else if loading}
