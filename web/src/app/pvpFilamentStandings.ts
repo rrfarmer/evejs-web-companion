@@ -90,14 +90,22 @@ function createStandings(flow: AppFlow, store: ClientStore) {
       const list = readDictEntry(payload, "entries");
       if (!isListValue(list)) continue;
       const leaderboard: Standing[] = [];
-      let statistics = prior.statistics;
-      for (const row of list.items) {
+      let personal: Standing | undefined;
+      for (const [index, row] of list.items.entries()) {
         const characterID = eventInteger(readDictEntry(row, "character_id"));
         const rank = eventInteger(readDictEntry(row, "rank"));
         if (!characterID || !rank) continue;
-        if (statistics && characterID === pilotID) statistics = { ...statistics, rank };
-        if (rank <= leaderboardLimit) leaderboard.push({ characterID, rank, wins: eventInteger(readDictEntry(row, "wins")) });
+        const standing = { characterID, rank, wins: eventInteger(readDictEntry(row, "wins")) };
+        if (characterID === pilotID) {
+          if (index === list.items.length - 1) {
+            personal = standing;
+            // The server may append the viewer's result beyond the ranked list.
+            if (rank > leaderboardLimit) continue;
+          } else personal ??= standing;
+        }
+        leaderboard.push(standing);
       }
+      const statistics = prior.statistics && personal ? { ...prior.statistics, rank: personal.rank } : prior.statistics;
       entry.leaderboardPending = false;
       entry.leaderboardTime = Date.now();
       entry.results.set({ ...prior, statistics, leaderboard });
