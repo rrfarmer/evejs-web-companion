@@ -102,10 +102,8 @@ export function combatReportDetails(row: CombatLogReport) {
     security: node.getAttribute("t") ?? "",
     final: false,
   }));
-  const final = attackers.find(each => (row.finalCharacterID !== null
-    ? each.characterID === row.finalCharacterID : each.corporationID === row.finalCorporationID && each.shipTypeID === row.finalShipTypeID));
-  if (final) final.final = true;
-  else if (row.finalCharacterID || row.finalCorporationID) attackers.push({
+  // The blob holds the other damage entries. The final blow has its own wire fields.
+  if (row.finalCharacterID || row.finalCorporationID || row.finalShipTypeID) attackers.push({
     characterID: row.finalCharacterID ?? 0, corporationID: row.finalCorporationID ?? 0,
     allianceID: row.finalAllianceID ?? 0, factionID: row.finalFactionID ?? 0, shipTypeID: row.finalShipTypeID ?? 0,
     weaponTypeID: row.finalWeaponTypeID ?? 0, damage: row.finalDamageDone ?? 0,
