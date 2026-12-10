@@ -7,7 +7,7 @@ const { readModifiers, modifierValues } = require("./portraitHair");
 
 const apparelFamilies = {
   female: { outer: ["jacketaf01", "jacketcf01", "jacketgf01", "jacketmf01", "spacesuit_top_01", "hoodie_f01", "labcoatf01",
-    "explorationsuit_f01", "jacketfbr01", "jacketmilf01", "jacketmilf02", "jacketcorpbusinessf01", "jacketprtf01", "armorsuitcf01", "vanguardf01", "jacketalf_01"],
+    "explorationsuit_f01", "jacketfbr01", "jacketmilf01", "jacketmilf02", "jacketcorpbusinessf01", "jacketprtf01", "armorsuitcf01", "vanguardf01", "jacketalf_01", "jacketcf01_r"],
     topouter: ["shirtmilf01", "bodysuitau"],
     topmiddle: ["shirtaf01", "shirtcf01", "shirtgf01", "shirtmf01", "tanktopf01", "tshirtf01", "shirtqf01", "shirtengf01"],
     bottommiddle: ["tightsf01"],
@@ -18,7 +18,7 @@ const apparelFamilies = {
     "accessories/glasses": ["glasses_pilot_01", "glasses_slick_01", "goggles_01", "glasses_citadel_f01", "glasses_exo_f01", "monocle_01", "monocle_f_t02", "eyeimp01"],
     "accessories/masks": ["mask_f", "mask_cyberpunk_f01"] },
   male: { outer: ["jacketam01", "jacketcm01", "jacketgm01", "jacketmm01", "robeam01", "hoodie_m01", "labcoatm01",
-    "explorationsuit_m01", "jacketmfbr01", "jacketmilm01", "jacketmilm02", "jacketcorpbusinessm01", "jacketprtm01", "armorsuitmm01", "vanguardm01", "jacketalm01"],
+    "explorationsuit_m01", "jacketmfbr01", "jacketmilm01", "jacketmilm02", "jacketcorpbusinessm01", "jacketprtm01", "armorsuitmm01", "vanguardm01", "jacketalm01", "jacketcm01_r"],
     topouter: ["shirtam01"],
     topmiddle: ["shirtcm01", "shirtgm01", "shirtmm01", "tanktopm01", "tshirtm01", "shirtqm01", "shirtengm01"],
     bottommiddle: [],
@@ -181,9 +181,10 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
     const labCoat = /^labcoat[fm]01$/.test(family);
     const explorationSuit = /^explorationsuit_[fm]01$/.test(family);
     const factionJacket = /^jacketm?fbr01$/.test(family);
+    const caldariJacket = /^jacketc[fm]01_r$/.test(family);
     const spacesuit = family === "spacesuit_top_01" ? "Spacesuit top" : family === "spacesuit_01" ? "Spacesuit trousers" : null;
     const variantShade = piercing ? variant
-      : explorationSuit ? variant.slice(family.length + 1)
+      : explorationSuit || caldariJacket ? variant.slice(family.length + 1)
       : spacesuit ? variant.replace(/^spacesuit_01_(?:top_)?f_/, "")
       : glasses || masks || footwear || trousers || skirt
       ? variant.startsWith(family) ? variant.slice(family.length + 1)
@@ -209,6 +210,7 @@ function portraitApparelChoices(resources, model, race, slot, fileFor, ownedType
       : /^armorsuit(?:cf|mm)01$/.test(family) ? nameForType?.(row.typeID) || `Armor suit (${name})`
       : /^vanguard[fm]01$/.test(family) ? nameForType?.(row.typeID) || `Vanguard suit (${name})`
       : /^jacketal(?:f_|m)01$/.test(family) ? nameForType?.(row.typeID) || `Long jacket (${name})`
+      : caldariJacket ? nameForType?.(row.typeID) || `Caldari jacket (${name})`
       : family === "shirtmilf01" ? nameForType?.(row.typeID) || `Sterling blouse (${name})`
       : /^tshirt[fm]01$/.test(family) ? nameForType?.(row.typeID) || `T-shirt (${name})`
       : /^shirtq[fm]01$/.test(family) ? nameForType?.(row.typeID) || `Shirt (${name})`

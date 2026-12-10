@@ -1424,6 +1424,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const armorSuit = slot === "outer" && /^armorsuit(?:cf|mm)01$/.test(style);
   const vanguardSuit = slot === "outer" && /^vanguard[fm]01$/.test(style);
   const longJacket = slot === "outer" && /^jacketal(?:f_|m)01$/.test(style);
+  const caldariJacket = slot === "outer" && /^jacketc[fm]01_r$/.test(style);
   const printedShirt = slot === "topmiddle" && /^tshirt[fm]01$/.test(style);
   const quafeShirt = slot === "topmiddle" && /^shirtq[fm]01$/.test(style);
   const engineerShirt = slot === "topmiddle" && /^shirteng[fm]01$/.test(style);
@@ -1566,7 +1567,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       hoods.push(`/client-assets/portrait-outfit/${hood}`);
     }
   }
-  const bakedDiffuse = vanguardSuit ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
+  const bakedDiffuse = vanguardSuit || caldariJacket ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : printedShirt || ((factionJacket || militaryJacket) && !palette) ? texture([/\/comp_body_d\.png$/i]) : null;
   const diffuseOverlay = engineerShirt ? texture([/\/comp_body_d_512\.png$/i, /\/comp_body_d\.png$/i])
     : pirateJacket ? texture([/\/jacketprt[fm]01_d_512\.png$/i, /\/jacketprt[fm]01_d\.png$/i]) : null;
@@ -1579,8 +1580,9 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const normal = texture(militaryCoat ? [/\/jacketmil[fm]01_n_512\.png$/i, /\/jacketmil[fm]01_n\.png$/i]
     : [/_n_512\.png$/i, /_n\.png$/i]);
   const skinCutout = masks ? layers.map(layer => `${layer}/comp_head_m.png`).find(file => rf.has(file)) : null;
-  const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png` : null;
-  const innerSleeve = bodyCutout ? await extractBodyPart("sleeveslower", "standard") : null;
+  const bodyCutout = style === "spacesuit_top_01" ? `${folder}/comp_body_m.png`
+    : caldariJacket ? texture([/\/comp_body_m_512\.png$/i, /\/comp_body_m\.png$/i]) : null;
+  const innerSleeve = style === "spacesuit_top_01" ? await extractBodyPart("sleeveslower", "standard") : null;
   const headDiffuse = eyeImplant ? texture([/\/colorize_head_l_512\.png$/i, /\/colorize_head_l\.png$/i])
     : monocle ? texture([/\/comp_head_d_512\.png$/i, /\/comp_head_d\.png$/i]) : null;
   const headZones = eyeImplant ? texture([/\/colorize_head_z_512\.png$/i, /\/colorize_head_z\.png$/i]) : null;
@@ -1648,7 +1650,8 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   }
   fs.mkdirSync(dir, { recursive: true });
   writeExtracted(path.join(dir, variant + ".json"), JSON.stringify({
-    outfitBuild: longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39 : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
+    outfitBuild: caldariJacket ? 42 : longJacket ? 40 : vanguardSuit || attachedVanguardMask ? 39
+      : armorSuit ? 38 : pirateJacket ? 37 : engineerShirt ? 36
       : businessJacket ? 34 : militaryCoat ? 32
       : militaryJacket ? 30 : factionJacket ? 28 : explorationSuit ? 27 : hoodie ? 26
       : footwear ? 25 : trousers ? 24 : slot === "topmiddle" ? 22
