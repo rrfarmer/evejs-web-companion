@@ -47,7 +47,6 @@
   let shownHint = $state<string | null>(null);
   const fields = ["rank", "wins", "losses", "draws"] as const;
   const labels = ["Rank", "Wins", "Losses", "Draws"];
-  const dates = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
   let event = $state.raw<PvPEvent | null>(null);
   let next = $state.raw<Date | null>(null);
   let active = $state(false);
@@ -256,7 +255,11 @@
           <h2>{word("FinalResults", "Final Results")}</h2>
           <h3>{eventTitle}</h3>
           {#if next}
-            <p>{word("InactiveWindowWithDate", "Next event")} {dates.format(next)}</p>
+            {@const day = next.toISOString().slice(0, 10)}
+            <div class="next-event">
+              <span>{word("InactiveWindowWithDate", "Next event")}</span>
+              <time datetime={day}>{day}</time>
+            </div>
           {:else}
             <p>{word("InactiveWindow", "No event is currently active.")}</p>
           {/if}
@@ -381,6 +384,7 @@
     grid-template-rows: minmax(420px, 1fr); gap: 14px; min-height: 0; overflow: auto; }
   .event-main, aside { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line, #39444b); padding: 8px; }
   .event-main.past { display: grid; align-content: center; justify-items: center; text-align: center; }
+  .next-event { display: grid; justify-items: center; margin-top: 14px; font-size: 16px; }
   .event-header { display: flex; gap: 12px; align-items: center; }
   .event-header p { margin: 4px 0 0; }
   .event-description { flex: 1 1 0; min-height: 0; margin-top: 8px; overscroll-behavior: contain; }
