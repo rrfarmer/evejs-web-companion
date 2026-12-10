@@ -34,7 +34,7 @@ export const KILL_REPORT_BREAKDOWN_WORDS = [
   ...["InvolvedParties", "TotalDamage", "FinalBlow", "TopDamage", "DamageDone", "FittingAndContent",
     "TotalWorth", "PendInsurance", "LPPaidOut", "BountyPaidOut", "KilledOnBehalf", "SaveFitting", "Destroyed", "Dropped"].map(key => KILL_REPORT_PATH + key),
   "UI/Corporations/Assets/NoItemsFound", "UI/Common/Unknown", "UI/Common/ISK", "UI/LPStore/AmountLP",
-  "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Market/MarketQuote/BuyAll",
+  "UI/Fitting/FittingWindow/SimulateShipFitting", "UI/Market/MarketQuote/BuyAll", "UI/Market/MarketQuote/CannotBeBought",
   "UI/Commands/ShowInfo", "UI/Industry/ViewInIndustry", "UI/Inventory/ItemActions/ViewTypesMarketDetails",
   "UI/Inventory/ItemActions/FindInContracts", "UI/Inventory/ItemActions/FindPersonalAssets",
   "UI/Inventory/AssetSearch/KeywordTypeExact", "UI/Compare/CompareButton",

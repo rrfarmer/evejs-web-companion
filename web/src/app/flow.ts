@@ -15696,7 +15696,26 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         if (quantity > 0) wanted.set(typeID, (wanted.get(typeID) ?? 0) + quantity);
       }
       if (kind !== "capsule") wanted.set(shipTypeID, 1);
-      await openMultiBuy(wanted);
+      const facts = await typeFacts([...wanted.keys()]).catch(() => null);
+      current();
+      const nonmarket = [...wanted.keys()].filter(typeID => facts?.get(typeID)?.marketGroupID === null);
+      const rejectedPlex = wanted.delete(PLEX_TYPE_ID);
+      for (const typeID of nonmarket) wanted.delete(typeID);
+      if (nonmarket.length) {
+        await resolveNamesNow(nonmarket.map(id => ({ kind: "type", id })));
+        current();
+      }
+      const buying = openMultiBuy(wanted);
+      if (rejectedPlex) sayDialog("CannotPutPlexInMarketMultiBuy", null, "PLEX cannot be added to a multi-buy order.");
+      if (nonmarket.length) {
+        const names = store.names.get().resolved;
+        const title = templateWords("UI/Market/MarketQuote/CannotBeBought", {}, "These items cannot be bought:");
+        const links = nonmarket.map(id => '<a href="showinfo:' + id + '">' +
+          labelEscaped(resolvedName(names, "type", id, String(id))) + "</a>");
+        const info = ["<b>" + labelEscaped(title) + "</b>", ...links].join("<br>");
+        sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info);
+      }
+      await buying;
       return;
     }
     const [facts] = await Promise.all([
