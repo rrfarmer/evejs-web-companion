@@ -290,6 +290,7 @@ const rangeOf = (value) => (value !== null && typeof value === "object" && value
  *               (scannerListEntries 276), a distance from the overlay's bracket. No recording has one.
  *   'launch'    journal.py 453: nothing.
  *   'epinstance' EscalationSiteJob._warp_to_location: the awarded instance ID, with nothing else.
+ *   'externalDungeon' InExternalActivitySiteTask.double_click: an external activity instance identifier.
  *
  * The routes send a range for an item every time, for the others only where it is above nought, and `fleet`
  * never. So a warp is given the keywords its caller in the client sends: the range that was said, or the nought
@@ -362,6 +363,26 @@ const warping = (args, kwargs, context) => {
     case "epinstance":
       if (!aThingsID(which) || said.length > 0) return notAClients("The client warps to an expedition by its instance number, and with nothing else.");
       return {};
+    case "externalDungeon": {
+      if (typeof which !== "string" || which.length !== 36 ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(which) || said.length > 0) {
+        return notAClients("The client warps to a started operation with its activity UUID and no keywords.");
+      }
+      const uuid = {
+        type: "objectex2",
+        header: [[token("uuid.UUID")], dict([["int", BigInt(`0x${which.replaceAll("-", "")}`)]])],
+        list: [],
+        dict: [],
+      };
+      const identifier = {
+        type: "objectex2",
+        header: [[token("evedungeons.common.instance_identifier.DungeonInstanceIdentifier")],
+          dict([["_value", uuid], ["_mode", "_MODE_EXTERNAL_ACTIVITY"]])],
+        list: [],
+        dict: [],
+      };
+      return { args: [subject, identifier] };
+    }
     // movementFunctions._WarpToMoonMiningPoint (484 to 494): CmdWarpToStuff(WarpSubjects.MOON_MINING_POINT, moonID,
     // minRange=warpRange, fleet=fleet) - the range the menu's float (GetDefaultActionDistance('WarpTo') or one of the seven)
     case "moonMiningPoint":
