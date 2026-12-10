@@ -21,6 +21,9 @@
   const title = $derived($words.templates[captionLabel]
     ? plainText(formatTemplate($words.templates[captionLabel], { character: characterID }, { nameOf: () => name }))
     : name ? "Character: " + name : "Character preview");
+  const outfit = $derived(appearance.outfit ?? appearance.apparel.topouter ?? appearance.apparel.topmiddle ??
+    (appearance.model === "female" ? "/client-assets/portrait-outfit/female/topunderwear/bikinitopaf01/bikinitopaf01_amarr.json"
+      : "/client-assets/portrait-outfit/male/topinner/torso_nude/default.json"));
 
   $effect(() => {
     flow.requestNames([{ kind: "owner", id: characterID }]);
@@ -32,11 +35,11 @@
   {onFocus} {onClose} {onMove} onResizeRect={onResize}>
   <div class="character-preview" data-preview-character={characterID}>
     <div class="character-preview-stage">
-      {#if appearance.model && (appearance.outfit || appearance.apparel.topouter || appearance.apparel.topmiddle)}
+      {#if appearance.model}
         <!-- The native saved outfit loader applies the footwear's default fit in Full Body. -->
         <PortraitBaseHead model={appearance.model} bloodlineID={appearance.bloodlineID} characterPreview
           complexion={appearance.complexion ?? undefined} hasSkinTones={appearance.skinTone !== null} skinColors={appearance.skinTone?.colors}
-          outfit={appearance.outfit ?? appearance.apparel.topouter ?? appearance.apparel.topmiddle} apparel={appearance.apparel}
+          {outfit} apparel={appearance.apparel}
           robeHood={appearance.robeHood ?? 0}
           waistTuck={appearance.waistTuck}
           hairstyle={appearance.hairstyle ?? undefined} hairTints={appearance.hairTints} morphs={appearance.morphs}

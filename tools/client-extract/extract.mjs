@@ -1419,6 +1419,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const footwear = slot === "feet";
   const trousers = slot === "bottomouter";
   const underwear = slot === "bottomunderwear";
+  const baseTorso = slot === "topinner" && style === "torso_nude" && variant === "default";
   const skirt = trousers && /^skirtmilf0[12]$/.test(style);
   const spacesuit = style === "spacesuit_01" || style === "spacesuit_top_01";
   const hoodie = slot === "outer" && /^hoodie_[fm]01$/.test(style);
@@ -1452,9 +1453,9 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const folder = `${paperDoll}/${slot}/${style}`;
   const typeVariant = paperDollOutfitTypeName(variant);
   const attachedVanguardMask = masks && style === `mask_big_${gender[0]}` && variant === "default";
-  const typePath = attachedVanguardMask ? null : `${folder}/types/${typeVariant}.type`;
+  const typePath = attachedVanguardMask || baseTorso ? null : `${folder}/types/${typeVariant}.type`;
   const readYaml = resource => readPaperDollYaml(rf, resource);
-  const fields = attachedVanguardMask ? [`${slot}/${style}`, "", "default"] : readYaml(typePath);
+  const fields = typePath ? readYaml(typePath) : [`${slot}/${style}`, "", "default"];
   if (!Array.isArray(fields) || fields.length < 3 || fields.length > 4 ||
     (fields.length === 4 && !Array.isArray(fields[3])) ||
     typeof fields[0] !== "string" || fields[0].toLowerCase() !== `${slot}/${style}` ||
@@ -1473,7 +1474,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const geometryPath = mesh => mesh.geometryResPath?.replaceAll("\\", "/").toLowerCase();
   const sources = new Set(meshes.map(geometryPath)
     .filter(resource => resource?.startsWith(folder + "/") && resource.endsWith(".gr2")));
-  const textureOnlyTop = slot === "topmiddle" && sources.size === 0;
+  const textureOnlyTop = (slot === "topmiddle" || slot === "topunderwear") && sources.size === 0;
   const textureOnlyLegs = (slot === "bottommiddle" || underwear) && sources.size === 0;
   if (!textureOnlyTop && !textureOnlyLegs && sources.size !== 1) throw new Error(`${typePath}: expected one authored skinned model`);
   const [source] = sources;
@@ -1507,7 +1508,7 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
   const attachedMask = vanguardSuit && dependencies.some(dependency => dependency.toLowerCase() === vanguardMaskPath)
     ? `/client-assets/portrait-outfit/${gender}/${vanguardMaskPath}/default.json` : null;
   const skinMeshes = spacesuit ? [] : meshes.filter(mesh => geometryPath(mesh) === source &&
-    mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? ""))).map(mesh => mesh.name);
+    (baseTorso || mesh.opaqueAreas?.some(area => /^c_skin/i.test(area.effect?.name ?? "")))).map(mesh => mesh.name);
   const surface = slot.startsWith("accessories/") ? meshes.flatMap(mesh => mesh.opaqueAreas ?? [])
     .map(area => area.effect?.parameters?.find(parameter => parameter.name === "MaterialDiffuseColor")?.value)
     .find(value => Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every(Number.isFinite))?.slice(0, 3) : null;
@@ -1523,12 +1524,12 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       path.join(outRoot, "portrait-outfit", relative), part);
     return `/client-assets/portrait-outfit/${relative}`;
   };
-  if (textureOnlyTop) {
+  if (textureOnlyTop || baseTorso) {
     model = `${gender}/torso.glb`;
     await extractPortraitMesh(rf, `${paperDoll}/topinner/torso_nude/torso_nude.gr2`,
       path.join(outRoot, "portrait-outfit", model), "torso");
     const bodyDiffuse = gender === "male" ? "head/head_generic/genericmalebody_d_512.png" : "basenude/caucasianbody_d_512.png";
-    skinBase = copyRes(rf, `${paperDoll}/${bodyDiffuse}`, outRoot);
+    if (!baseTorso) skinBase = copyRes(rf, `${paperDoll}/${bodyDiffuse}`, outRoot);
     const standardSleeveWeight = gender === "female" ? 2 : 1;
     const parts = new Map([["sleevesupper/standard", standardSleeveWeight], ["sleeveslower/standard", standardSleeveWeight]]);
     for (const dependency of metadata?.dependantModifiers ?? []) {
@@ -1543,6 +1544,10 @@ async function extractPortraitOutfit(rf, outfit, outRoot) {
       const asset = await extractBodyPart(part, name);
       bodyParts.push(asset);
       bodyPartWeights[asset] = weight;
+      if (baseTorso) {
+        const definition = `${paperDoll}/dependants/${resource}/${name}.black`;
+        skinMeshes.push(...(readBlack(rf.read(definition), definition).meshes ?? []).map(mesh => mesh.name));
+      }
     }
   } else if (textureOnlyLegs) {
     model = `${gender}/legs.glb`;
@@ -1751,7 +1756,7 @@ function parseArgs(argv) {
     if (a === "--client") out.client = argv[++i];
     else if (a === "--portrait-outfit") {
       out.portraitOutfit = argv[++i];
-      if (!/^(?:female|male)\/(?:(?:topouter|topmiddle|bottommiddle|bottomouter|bottomunderwear|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitOutfit ?? "")) {
+      if (!/^(?:female|male)\/(?:(?:topinner|topouter|topmiddle|topunderwear|bottommiddle|bottomouter|bottomunderwear|feet|accessories\/(?:glasses|masks|nose|nostril|lips|brow|earslow|earshigh|chin))\/)?[a-z0-9_]+\/[a-z0-9_]+$/.test(out.portraitOutfit ?? "")) {
         throw new Error("--portrait-outfit needs gender/[slot/]style/variant");
       }
     }
