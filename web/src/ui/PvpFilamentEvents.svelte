@@ -279,29 +279,32 @@
           </div>
         {/if}
         <h3 id={hintID + "-leaderboard"}>{word("Leaderboard", "Leaderboard")}</h3>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the independent standings scrollport) -->
-        <div class="leaderboard-scroll overflow-y-auto" role="region" aria-labelledby={hintID + "-leaderboard"} tabindex="0">
-          {#if leaderboard?.length}
-            <ol>
-              {#each leaderboard as row (row.characterID)}
-                <li>
-                  <button type="button" class="standing" class:podium={row.rank <= 3}
-                    style:background-image={'url("' + leaderboardArt + '")'}
-                    onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
-                    oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
-                    onkeydown={event => ownerMenuKey(event, row.characterID)}>
-                    {@render portrait(row.characterID, 32, pilotName(row.characterID))}
-                    <span class="standing-name">{pilotName(row.characterID)}</span>
-                    <span class="standing-rank">{row.rank}</span>
-                    <span class="standing-wins">{winsLabel(row.wins)}</span>
-                  </button>
-                </li>
-              {/each}
-            </ol>
-          {:else if leaderboard === null && !error}
-            <p role="status">Loading leaderboard…</p>
-          {:else if leaderboard !== null}
-            <p>No leaderboard entries.</p>
+
+        <div class="leaderboard-frame">
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the independent standings scrollport) -->
+          <div class="leaderboard-scroll overflow-y-auto" role="region" aria-labelledby={hintID + "-leaderboard"}
+            aria-busy={results.leaderboardLoading} tabindex="0">
+            {#if leaderboard?.length}
+              <ol>
+                {#each leaderboard as row (row.characterID)}
+                  <li>
+                    <button type="button" class="standing" class:podium={row.rank <= 3}
+                      style:background-image={'url("' + leaderboardArt + '")'}
+                      onclick={() => showInfo({ kind: "character", characterID: row.characterID })}
+                      oncontextmenu={event => openOwnerMenu?.(event, row.characterID)}
+                      onkeydown={event => ownerMenuKey(event, row.characterID)}>
+                      {@render portrait(row.characterID, 32, pilotName(row.characterID))}
+                      <span class="standing-name">{pilotName(row.characterID)}</span>
+                      <span class="standing-rank">{row.rank}</span>
+                      <span class="standing-wins">{winsLabel(row.wins)}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+          </div>
+          {#if results.leaderboardLoading}
+            <span class="leaderboard-loading" role="status"><span class="sr-only">Loading leaderboard…</span></span>
           {/if}
         </div>
       </aside>
@@ -379,7 +382,13 @@
   .event-header { display: flex; gap: 12px; align-items: center; }
   .event-header p { margin: 4px 0 0; }
   .event-description { flex: 1 1 0; min-height: 0; margin-top: 8px; overscroll-behavior: contain; }
+  .leaderboard-frame { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
   .leaderboard-scroll { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
+  .leaderboard-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .leaderboard-loading::before { content: ""; display: block; width: 30px; height: 30px; border: 2px solid var(--line, #39444b);
+    border-top-color: var(--theme-focus, #58a7bf); border-radius: 50%; animation: leaderboard-spin 850ms linear infinite; }
+  @keyframes leaderboard-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .leaderboard-loading::before { animation: none; } }
   .event-layout h2, .event-layout h3, h4 { margin: 6px 0; }
   .event-rewards, .event-filament { flex: none; margin-top: 14px; border-top: 1px solid var(--line, #39444b); padding-top: 8px; }
   .event-filament { margin-top: 8px; padding-top: 4px; }

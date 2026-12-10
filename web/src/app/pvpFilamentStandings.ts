@@ -8,7 +8,12 @@ import type { LiveNotification } from "../store/types.ts";
 
 export type ProvingGroundsStatistics = { rank: number; wins: number; losses: number; draws: number };
 type Standing = { characterID: number; rank: number; wins: number };
-type Results = { statistics: ProvingGroundsStatistics | null; leaderboard: Standing[] | null; error: string };
+type Results = {
+  statistics: ProvingGroundsStatistics | null;
+  leaderboard: Standing[] | null;
+  leaderboardLoading: boolean;
+  error: string;
+};
 type Entry = {
   event: PvPEvent;
   results: WritableSignal<Results>;
@@ -17,7 +22,7 @@ type Entry = {
   leaderboardTime: number;
 };
 
-export const emptyProvingGroundsResults: Results = { statistics: null, leaderboard: null, error: "" };
+export const emptyProvingGroundsResults: Results = { statistics: null, leaderboard: null, leaderboardLoading: false, error: "" };
 const leaderboardLimit = 100;
 const leaderboardCacheMs = 60_000;
 const services = new WeakMap<AppFlow, ReturnType<typeof createStandings>>();
@@ -56,7 +61,11 @@ function createStandings(flow: AppFlow, store: ClientStore) {
     void bridgeAsk(flow.requestOptions())("pvpFilamentMgr", method, [matchTypeID, scheduleID]).catch(cause => {
       if (entries.get(eventKey(matchTypeID, scheduleID)) !== entry) return;
       entry[pending] = false;
-      entry.results.update(value => ({ ...value, error: cause instanceof Error ? cause.message : "The standings could not be read." }));
+      entry.results.update(value => ({
+        ...value,
+        leaderboardLoading: kind === "leaderboard" ? false : value.leaderboardLoading,
+        error: cause instanceof Error ? cause.message : "The standings could not be read.",
+      }));
     });
   }
 
@@ -108,7 +117,7 @@ function createStandings(flow: AppFlow, store: ClientStore) {
       const statistics = prior.statistics && personal ? { ...prior.statistics, rank: personal.rank } : prior.statistics;
       entry.leaderboardPending = false;
       entry.leaderboardTime = Date.now();
-      entry.results.set({ ...prior, statistics, leaderboard });
+      entry.results.set({ ...prior, statistics, leaderboard, leaderboardLoading: false });
     }
   });
 
@@ -122,10 +131,14 @@ function createStandings(flow: AppFlow, store: ClientStore) {
           statisticsPending: false, leaderboardPending: false, leaderboardTime: 0 };
         entries.set(key, entry);
       }
-      const { statistics, leaderboard, error } = entry.results.get();
+      const current = entry.results.get();
+      const { statistics, leaderboard, error } = current;
       const refreshLeaderboard = !entry.leaderboardPending && (leaderboard === null ||
         Date.now() - entry.leaderboardTime > leaderboardCacheMs);
-      if (error || refreshLeaderboard) entry.results.set({ statistics, leaderboard: refreshLeaderboard ? null : leaderboard, error: "" });
+      const leaderboardLoading = refreshLeaderboard || entry.leaderboardPending;
+      if (error || leaderboardLoading !== current.leaderboardLoading) {
+        entry.results.set({ statistics, leaderboard: leaderboardLoading ? null : leaderboard, leaderboardLoading, error: "" });
+      }
       if (refreshLeaderboard) entry.leaderboardPending = true;
       if (statistics === null && !entry.statisticsPending) request(entry, "statistics");
       if (refreshLeaderboard) request(entry, "leaderboard");
