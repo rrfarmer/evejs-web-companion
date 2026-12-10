@@ -25,6 +25,7 @@ import { HULL_TEXTURE_ROLES, sofHullMaterial, type SofArea, type SofMaterial } f
 export interface TurretModelInfo {
   turret?: null;
   model?: string | null; locatorName?: string; effect?: string | null; maxCyclingFirePos?: number;
+  boundingSphere?: readonly [number, number, number, number] | null;
   textures?: Record<string, string | null>; params?: Record<string, number[]>;
   skeleton?: { bones: TurretBone[]; vertexBones: number[] | null; animations?: TurretAnimation[] } | null;
   aiming?: TurretAimingData | null;

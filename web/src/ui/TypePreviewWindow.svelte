@@ -7,6 +7,7 @@
   import { loadSkinLicenseTypes } from "../bridge/firstPartySkins.ts";
   import { parseShowInfoUrl } from "../bridge/showInfoLink.ts";
   import type { ShipSkinrDesign } from "../bridge/shipSkinr.ts";
+  import { isTurretPreviewGroup } from "../bridge/typePreview.ts";
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { DISTANCE_WORD_LABELS, distanceSay } from "../space/distanceWords.ts";
@@ -38,6 +39,7 @@
   const panelKey = $derived("evejs-preview-skins:" + ($station.online?.characterID ?? "offline"));
   let panelsExpanded = $state(true);
   let ship = $state(false);
+  let turret = $state(false);
   let materialChoice = $state<number | null | undefined>(undefined);
   const material = $derived(materialChoice === undefined ? skin?.materialSetID ?? null : materialChoice);
   const pilot = $derived($station.online?.characterID);
@@ -63,8 +65,9 @@
   const raceName = $derived(race?.typeID === typeID && race.nameID ? $words.templates[`#${race.nameID}`] : null);
   const subtitle = $derived.by(() => {
     if (model?.typeID !== typeID || model.diameter === null || !groupName || race?.typeID !== typeID) return "";
-    const key = raceName ? withRace : withoutRace;
-    const fallback = raceName ? "{raceName} - {groupName} ({length} Long Axis)" : "{groupName} ({length} Long Axis)";
+    const includeRace = raceName && !turret;
+    const key = includeRace ? withRace : withoutRace;
+    const fallback = includeRace ? "{raceName} - {groupName} ({length} Long Axis)" : "{groupName} ({length} Long Axis)";
     const length = fmtDist(Math.round(model.diameter), 2, distanceSay($words.templates));
     return plainText(formatTemplate($words.templates[key] || fallback, { raceName, groupName, length }, { nameOf: () => "" }));
   });
@@ -73,6 +76,7 @@
     const request = new AbortController();
     const { signal } = request;
     ship = skin !== null;
+    turret = false;
     materialChoice = undefined;
     sequenced = null;
     flow.requestNames([{ kind: "type", id }, { kind: "typeGroup", id }]);
@@ -82,6 +86,7 @@
       const facts = await flow.typeFacts([id]).catch(() => null);
       if (signal.aborted) return;
       ship = ship || facts?.get(id)?.categoryID === 6;
+      turret = isTurretPreviewGroup(facts?.get(id)?.groupID ?? null);
       const raceID = facts?.get(id)?.raceID;
       const raceNames = raceID ? await getRaceNameIDs({ signal }).catch(() => null) : null;
       if (signal.aborted) return;
@@ -183,8 +188,11 @@
       const materialSetID = license?.materialSetID;
       const hull = license ? license.hulls[0] : next;
       const supported = license ? typeof materialSetID === "number" && materialSetID > 0 :
-        facts && (facts.categoryID === 6 || isCombatReportSpacePreview(facts.categoryID, facts.groupID));
-      const available = supported && hull !== undefined && await hasPreviewGraphic(hull, request.signal).catch(() => false);
+        facts && (facts.categoryID === 6 || isTurretPreviewGroup(facts.groupID) ||
+          isCombatReportSpacePreview(facts.categoryID, facts.groupID));
+      const available = supported && hull !== undefined && (isTurretPreviewGroup(facts?.groupID ?? null)
+        ? await import("../three/turretModel.ts").then(({ turretModelInfo }) => turretModelInfo(hull)).catch(() => null)
+        : await hasPreviewGraphic(hull, request.signal).catch(() => false));
       if (request.signal.aborted || minimized || typeID !== current) return;
       if (available && hull !== undefined) {
         materialChoice = undefined;
@@ -227,7 +235,7 @@
           onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
         <ShipInfoPreview {typeID} factionID={paint?.factionID ?? null} coatings={paint?.coatings} patterns={paint?.patterns}
           blendMode={paint?.blendMode} darkhullChannel={paint?.darkhullChannel}
-          skinMaterialSetID={material} active={!minimized} expanded spaceEntity retainModelView
+          skinMaterialSetID={material} active={!minimized} expanded spaceEntity {turret} retainModelView
           onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
       </div>
     </div>

@@ -8,6 +8,7 @@ import { useHullTextureRenderer } from "../three/hullAlbedo";
 import { SHIP_INFO_FAR_CLIP, shipInfoZoomRange } from "./shipInfoCamera.ts";
 import { ShipEmblemLayer } from "../three/shipEmblemBanners.ts";
 import type { ShipEmblemImages } from "../bridge/shipEmblems.ts";
+import { buildTurrets, turretModelInfo, type HullTurretData, type TurretRig, type TurretSetState } from "../three/turretModel.ts";
 
 interface PreviewEffect { root: SofChildNode; childEffects: Record<string, SofChildNode | null> }
 interface ShipInfoAssets {
@@ -18,6 +19,13 @@ interface ShipInfoAssets {
   background: PreviewEffect;
   lightRig: PreviewEffect;
 }
+interface TurretPreviewAssets {
+  nebula?: string;
+  reflection?: string;
+  turretLocators: HullTurretData["turretLocators"];
+  sunDirection: number[];
+  ambientColor: number[];
+}
 
 // shipInfoConst.FACTION_BACKGROUND_LOGOS_IDS, in controller order.
 const FACTIONS = [500003, 500001, 500002, 500004, 500010, 500016, 500011, 500019, 500012, 500026, 500020,
@@ -25,8 +33,30 @@ const FACTIONS = [500003, 500001, 500002, 500004, 500010, 500016, 500011, 500019
 const deg = THREE.MathUtils.radToDeg;
 const rad = THREE.MathUtils.degToRad;
 let assets: Promise<ShipInfoAssets | null> | null = null;
+let turretAssets: Promise<TurretPreviewAssets | null> | null = null;
 function getAssets(): Promise<ShipInfoAssets | null> {
   return assets ??= fetch("/client-assets/shipInfoScene.json").then(r => r.ok ? r.json() : null).catch(() => null);
+}
+function getTurretAssets(): Promise<TurretPreviewAssets | null> {
+  return turretAssets ??= fetch("/client-assets/turretPreviewScene.json").then(r => r.ok ? r.json() : null).catch(() => null);
+}
+
+async function turretPreviewModel(typeID: number): Promise<THREE.Group | null> {
+  const [info, art] = await Promise.all([turretModelInfo(typeID), getTurretAssets()]);
+  if (!info || !art) return null;
+  const model = await buildTurrets({ turretLocators: art.turretLocators, primary: null },
+    [{ typeID, slot: 1, count: 1 }], null);
+  if (!model) return null;
+  for (const { state } of model.userData.sets as { state: TurretSetState }[]) {
+    state.enterDeactive();
+    state.enterIdle();
+  }
+  const bounds = info.boundingSphere;
+  if (bounds && bounds[3] > 0) {
+    model.userData.boundingSphere = bounds;
+    model.userData.shapeEllipsoid = { center: [bounds[0], Math.max(2, bounds[1]), bounds[2]] };
+  }
+  return model;
 }
 
 /** The 24.02 ship preview's own 3D view. Its scene and effects are extracted from the installed client. */
@@ -42,6 +72,10 @@ export class ShipInfoScene {
   private background: THREE.Object3D | null = null;
   private lightRig: THREE.Object3D | null = null;
   private reflection: THREE.WebGLRenderTarget | null = null;
+  private turretReflection: THREE.WebGLRenderTarget | null = null;
+  private turretBackdrop: THREE.CubeTexture | null = null;
+  private turretLighting: Promise<void> | null = null;
+  private isTurret = false;
   private model: THREE.Object3D | null = null;
   private variant = "";
   private serial = 0;
@@ -118,20 +152,52 @@ export class ShipInfoScene {
     }
   }
 
+  private async loadTurretLighting(): Promise<void> {
+    const art = await getTurretAssets();
+    if (!art || this.closed) return;
+    const [backdrop, reflection] = await Promise.all([art.nebula, art.reflection].map(url =>
+      url ? loadDds(url).catch(() => null) : null));
+    if (this.closed) {
+      backdrop?.dispose();
+      reflection?.dispose();
+      return;
+    }
+    this.turretBackdrop = backdrop as unknown as THREE.CubeTexture | null;
+    if (!reflection) return;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    try { this.turretReflection = pmrem.fromCubemap(reflection as unknown as THREE.CubeTexture); }
+    finally { pmrem.dispose(); reflection.dispose(); }
+  }
+
+  private setLighting(turret: boolean, art: ShipInfoAssets | TurretPreviewAssets | null): void {
+    if (!art) return;
+    this.sun.color.setRGB(1, 1, 1);
+    if ("sunDiffuseColor" in art) this.sun.color.fromArray(art.sunDiffuseColor);
+    this.sun.position.fromArray(art.sunDirection).multiply(new THREE.Vector3(-1, -1, 1)).normalize();
+    this.ambient.color.fromArray(art.ambientColor);
+    this.scene.environment = (turret ? this.turretReflection : this.reflection)?.texture ?? null;
+    this.scene.background = (turret && this.turretBackdrop) || new THREE.Color(0x000000);
+    if (this.background) this.background.visible = !turret;
+  }
+
   async show(typeID: number, factionID: number | null, coatings: readonly (string | null)[] = [],
     patterns: readonly ShipSkinrPatternPreview[] = [], blendMode: ShipSkinrBlendMode = 1,
-    darkhullChannel?: number, clearedTechCoating = false, skinMaterialSetID: number | null = null, retainModelView = false): Promise<boolean> {
+    darkhullChannel?: number, clearedTechCoating = false, skinMaterialSetID: number | null = null, retainModelView = false,
+    turret = false): Promise<boolean> {
     const request = ++this.serial;
-    const variant = JSON.stringify([typeID, factionID, skinMaterialSetID, coatings, darkhullChannel, clearedTechCoating, patterns.map(({ layer, material }) =>
+    const variant = JSON.stringify([typeID, turret, factionID, skinMaterialSetID, coatings, darkhullChannel, clearedTechCoating, patterns.map(({ layer, material }) =>
       [layer.texture, layer.projectionU, layer.projectionV, material])]);
     if (this.model && variant === this.variant) {
       if (patterns.length) updateSkinrProjection(this.model, patterns.map(({ layer }) => layer), blendMode);
       return true;
     }
     const custom = coatings.some(Boolean) || patterns.length > 0 || darkhullChannel !== undefined;
-    const modelRead = custom ? shipSkinrPreviewModel(typeID, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating)
+    const modelRead = turret ? turretPreviewModel(typeID)
+      : custom ? shipSkinrPreviewModel(typeID, coatings, patterns, blendMode, darkhullChannel, clearedTechCoating)
       : skinMaterialSetID ? typeSkinModel(typeID, skinMaterialSetID) : typeModel(typeID);
-    const [model] = await Promise.all([modelRead.catch(() => null), this.ready.catch(() => {})]);
+    const lighting = turret ? this.turretLighting ??= this.loadTurretLighting() : this.ready;
+    const [model, art] = await Promise.all([modelRead.catch(() => null), turret ? getTurretAssets() : getAssets(),
+      lighting.catch(() => {}), this.ready.catch(() => {})]);
     if (this.closed || request !== this.serial) {
       if (model && custom) disposeShipSkinrMaterials(model);
       return false;
@@ -139,6 +205,8 @@ export class ShipInfoScene {
     const keepView = retainModelView && this.model?.userData.typeID === typeID;
     this.removeModel();
     if (!model) return false;
+    this.isTurret = turret;
+    this.setLighting(turret, art);
     const data = model.userData as {
       boundingSphere?: number[]; shapeEllipsoid?: { center: number[]; radius: number[] };
       locatorSets?: Record<string, number[][]>;
@@ -155,16 +223,21 @@ export class ShipInfoScene {
     const axes = data.shapeEllipsoid?.radius;
     this.axes = axes?.length === 3 && axes.every(x => x > 0) ? [axes[0]!, axes[1]!, axes[2]!] : [size.x, size.y, size.z];
     [this.near, this.far] = shipInfoZoomRange(radius, this.axes);
+    if (turret) {
+      const extent = this.modelRadius + (origin ? Math.hypot(...origin) : 0);
+      this.near = extent + 1;
+      this.far = Math.max(1, extent * 2 / Math.tan(0.5));
+    }
     this.camera.near = Math.max(1, radius * 0.01);
     this.model = model;
     this.variant = variant;
     this.scene.add(model);
     this.shipEmblems.setModel(model);
-    if (this.lightRig) {
+    if (this.lightRig && !turret) {
       model.add(this.lightRig);
       startEffect(this.lightRig);
     }
-    if (this.background) {
+    if (this.background && !turret) {
       const key = factionID === null ? -1 : FACTIONS.indexOf(factionID);
       setControllerVariable(this.background, "Faction", key < 0 ? 99 : key);
       startEffect(this.background);
@@ -194,6 +267,12 @@ export class ShipInfoScene {
     // Overview: DOWN_FRONT_LEFT, or TOP_DOWN_NOSE_UP_ALT with tall/wide substitutions below 640px.
     const [x, y, z] = this.axes;
     const tall = y > x && y > z;
+    if (this.isTurret) {
+      this.pitch = Math.PI / 3;
+      this.yaw = rad(-225);
+      this.zoom = 0.5;
+      return;
+    }
     this.pitch = rad(this.expanded ? 65 : tall ? 90 : 0.1);
     this.yaw = rad(this.expanded ? -225 : x >= z || tall ? 270 : 0);
     this.zoom = this.expanded ? 0.3 : 0.1;
@@ -201,7 +280,7 @@ export class ShipInfoScene {
 
   orbit(yaw: number, pitch: number): void {
     this.yaw += yaw;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, 0.05, Math.PI - 0.05);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, 0.05, this.isTurret ? Math.PI / 2 - 0.1 : Math.PI - 0.05);
   }
 
   moveZoom(amount: number): void { this.zoom = THREE.MathUtils.clamp(this.zoom + amount, 0, 1); }
@@ -232,12 +311,13 @@ export class ShipInfoScene {
       const halfAngle = Math.atan(Math.tan(0.4) * Math.min(1, this.camera.aspect));
       distance = Math.max(distance, this.radius / Math.sin(halfAngle * 0.9));
     }
-    const fov = 0.8 + 0.3 * Math.exp(-Math.max(0, time - this.arrived) / 330);
+    const fov = this.isTurret ? 1 : 0.8 + 0.3 * Math.exp(-Math.max(0, time - this.arrived) / 330);
     this.camera.fov = deg(fov);
     this.camera.updateProjectionMatrix();
     this.camera.position.setFromSphericalCoords(distance, this.pitch, -this.yaw);
     this.camera.lookAt(0, 0, 0);
     this.shipEmblems.setTime(time / 1000);
+    if (this.isTurret) for (const rig of this.model.userData.rigs as TurretRig[]) rig.update(null, time);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -256,6 +336,8 @@ export class ShipInfoScene {
     this.removeModel();
     this.scene.clear();
     this.reflection?.dispose();
+    this.turretReflection?.dispose();
+    this.turretBackdrop?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

@@ -125,6 +125,14 @@ export function extractScene(rf, scenePath, outRoot) {
     writtenAssets.add(file);
     out[role] = "/client-assets/" + res.slice("res:/".length);
   }
+  if (stem === "res:/dx9/scene/fitting/previewturrets" && scene) {
+    const carrier = "res:/dx9/model/ship/iconpreview/previewturretship.black";
+    const mount = readBlack(rf.read(carrier), carrier);
+    const turretLocators = mount.locators.filter(({ name }) => name.endsWith("1a"))
+      .map(({ name, transform }) => ({ name, transform: transform ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }));
+    writeExtracted(path.join(outRoot, "turretPreviewScene.json"), JSON.stringify({ ...out, turretLocators,
+      sunDirection: scene.sunDirection, ambientColor: scene.ambientColor }));
+  }
   return out;
 }
 
