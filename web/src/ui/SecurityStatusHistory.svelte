@@ -4,6 +4,7 @@
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { securityStatusReason, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
+  import { sortScrollRows } from "../bridge/scrollSort.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
@@ -35,8 +36,10 @@
   let selected = $state.raw<SecurityStatusTransaction | null>(null);
   let selectedRows = $state.raw<ReadonlySet<SecurityStatusTransaction>>(new Set());
   let error = $state("");
-  let sortColumn = $state(0);
-  let descending = $state(false);
+  const sort = $derived(flow.scrollSortPreference("charsheet_securitystatus"));
+  const sortPreference = $derived(sort.value);
+  const headers = $derived(columns.map(([label, fallback]) => plainText(word(label, fallback))));
+  const sortColumn = $derived(Math.max(0, headers.indexOf($sortPreference.by ?? "")));
   let modal: HTMLDialogElement | undefined = $state();
 
   function subject(row: SecurityStatusTransaction) {
@@ -60,16 +63,10 @@
       { datetime: row.eventDate.toString() }, context));
   }
 
-  const ordered = $derived.by(() => {
-    const sortKey = (row: SecurityStatusTransaction) =>
-      sortColumn === 0 ? row.eventDate : sortColumn === 1 ? row.modification ?? 0 : sortColumn === 2 ? row.newValue : subject(row);
-    return [...(rows ?? [])].sort((a, b) => {
-      const left = sortKey(a), right = sortKey(b);
-      const comparison = typeof left === "string" && typeof right === "string" ? left.localeCompare(right)
-        : left < right ? -1 : left > right ? 1 : 0;
-      return descending ? -comparison : comparison;
-    });
-  });
+  const ordered = $derived(sortScrollRows(rows ?? [],
+    row => [date(row), change(row), "<right>" + row.newValue.toFixed(2) + "</right>", subject(row)].join("<t>"),
+    sortColumn, $sortPreference.reversed,
+    (row, column) => column === 0 ? row.eventDate : column === 1 ? row.modification : null));
 
   onMount(() => {
     let active = true;
@@ -149,12 +146,11 @@
   {:else if !rows.length}<p>{word(emptyLabel, "No Security Status Changes Found")}</p>
   {:else}
     <table>
-      <thead><tr>{#each columns as [label, fallback], column (label)}
-        <th aria-sort={sortColumn === column ? (descending ? "descending" : "ascending") : "none"}>
-          <button type="button" onclick={() => {
-            descending = sortColumn === column && !descending;
-            sortColumn = column;
-          }}>{word(label, fallback)}</button>
+      <thead><tr>{#each headers as title, column (column)}
+        <th scope="col" aria-sort={sortColumn === column ? ($sortPreference.reversed ? "descending" : "ascending") : undefined}>
+          <button type="button" onclick={() => sort.set(title, column === sortColumn && !$sortPreference.reversed)}>
+            {title}{#if sortColumn === column}<span class="sort-arrow" aria-hidden="true">{$sortPreference.reversed ? "▾" : "▴"}</span>{/if}
+          </button>
         </th>
       {/each}</tr></thead>
       <tbody>
@@ -185,6 +181,8 @@
   table { width: 100%; border-collapse: collapse; text-align: left; }
   td, th { padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--color-line); }
   th { white-space: nowrap; }
+  th[aria-sort] { background: rgb(255 255 255 / 8%); }
+  .sort-arrow { margin-inline-start: 0.25rem; }
   tr.selected { background: var(--color-panel-2); }
   .number { text-align: right; font-variant-numeric: tabular-nums; }
   table button { background: none; border: 0; padding: 0; text-align: left; color: inherit; }

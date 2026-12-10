@@ -13,12 +13,21 @@ function sortValue(label: string, index: number): string | number {
   }
   return value + columns.slice(index + 1).join("");
 }
-function compare(left: string | number, right: string | number): number {
-  if (typeof left !== typeof right) return typeof left === "number" ? -1 : 1;
+type SortKey = string | number | bigint;
+
+function compare(left: SortKey, right: SortKey): number {
+  if (typeof left === "string" && typeof right !== "string") return 1;
+  if (typeof left !== "string" && typeof right === "string") return -1;
   return left < right ? -1 : left > right ? 1 : 0;
 }
-export function sortScrollRows<T>(rows: readonly T[], labelOf: (row: T) => string, index: number, reversed: boolean): readonly T[] {
-  const sorted = rows.map(row => { const label = labelOf(row); return { row, value: sortValue(label, index), label: label.toLowerCase() }; });
+export function sortScrollRows<T>(
+  rows: readonly T[], labelOf: (row: T) => string, index: number, reversed: boolean,
+  keyOf?: (row: T, column: number) => SortKey | null,
+): readonly T[] {
+  const sorted = rows.map(row => {
+    const label = labelOf(row);
+    return { row, value: keyOf?.(row, index) ?? sortValue(label, index), label: label.toLowerCase() };
+  });
   sorted.sort((a, b) => compare(a.value, b.value) || compare(a.label, b.label));
   // Native reverses the completed list, including equal-key rows.
   if (reversed) sorted.reverse();
