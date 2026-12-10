@@ -120,7 +120,7 @@ export class ShipInfoScene {
 
   async show(typeID: number, factionID: number | null, coatings: readonly (string | null)[] = [],
     patterns: readonly ShipSkinrPatternPreview[] = [], blendMode: ShipSkinrBlendMode = 1,
-    darkhullChannel?: number, clearedTechCoating = false, skinMaterialSetID: number | null = null): Promise<boolean> {
+    darkhullChannel?: number, clearedTechCoating = false, skinMaterialSetID: number | null = null, retainModelView = false): Promise<boolean> {
     const request = ++this.serial;
     const variant = JSON.stringify([typeID, factionID, skinMaterialSetID, coatings, darkhullChannel, clearedTechCoating, patterns.map(({ layer, material }) =>
       [layer.texture, layer.projectionU, layer.projectionV, material])]);
@@ -136,6 +136,7 @@ export class ShipInfoScene {
       if (model && custom) disposeShipSkinrMaterials(model);
       return false;
     }
+    const keepView = retainModelView && this.model?.userData.typeID === typeID;
     this.removeModel();
     if (!model) return false;
     const data = model.userData as {
@@ -168,8 +169,10 @@ export class ShipInfoScene {
       setControllerVariable(this.background, "Faction", key < 0 ? 99 : key);
       startEffect(this.background);
     }
-    this.resetView();
-    this.arrived = performance.now();
+    if (!keepView) {
+      this.resetView();
+      this.arrived = performance.now();
+    }
     return true;
   }
 

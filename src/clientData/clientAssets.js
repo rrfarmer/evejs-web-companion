@@ -354,8 +354,12 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   const skinCatalog = /^\/firstPartySkins\/(all|licenses|[1-9]\d{0,9})\.json$/.exec(rel);
   if (skinCatalog) {
     const target = skinCatalog[1];
-    const marker = target === "licenses" && canExtract() ? '"materialSetID":' : null;
-    return { file: await ensure(rel.slice(1), ["--first-party-skins", target], marker) };
+    const args = ["--first-party-skins", target];
+    if (target === "licenses") {
+      return { file: await ensure(rel.slice(1), args, canExtract() ? '"materialSetID":' : null) };
+    }
+    const current = `firstPartySkins/${target}.v2.json`;
+    return { file: await ensure(canExtract() || fileExists(path.join(dir, current)) ? current : rel.slice(1), args) };
   }
   if (skin) {
     const [, type, material] = skin;

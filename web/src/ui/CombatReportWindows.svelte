@@ -322,6 +322,7 @@
     {#if typePreview}
       <TypePreviewWindow {store} {flow} typeID={typePreview.typeID} skin={typePreview.skin} rect={typePreview.rect} z={typePreview.z} title={typePreviewTitle}
         onPreviewType={showTypePreview}
+        openParagonHub={host.openParagonHub}
         minimized={Boolean(host.setPreviewWindows && typePreview.minimized)}
         onToggleMinimize={host.setPreviewWindows ? () => setTypePreviewMinimized(true) : undefined}
         onGeometryCommit={() => registerPlace(typePreviewID, typePreview?.rect)}

@@ -3,7 +3,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
   import type { InfoSubject } from "../bridge/infoWindow.ts";
-  import { loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import { firstPartySkinName, loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
   import { bracketIcon, loadBrackets } from "../play/brackets.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName } from "../store/names.ts";
@@ -78,7 +78,7 @@
   const classIcon = $derived(bracketsReady && overview ? bracketIcon({ typeID, groupID: overview.groupID, categoryID: 6 }) : null);
   const shipTraits = $derived($traits.traits.get(typeID) ?? null);
   const visibleTabs = $derived(NAV.filter(item => item.id !== "skills" || overview?.groupID !== 29));
-  const skinName = (skin: FirstPartySkin) => plainText($words.templates[`#${skin.nameID}`] || "SKIN " + skin.skinID);
+  const skinName = (skin: FirstPartySkin) => plainText(firstPartySkinName(skin, $words.templates, $words.language));
   $effect(() => { void typeID; skinSelection = null; });
   $effect(() => {
     if (tab !== "skins") return;
@@ -92,7 +92,7 @@
         if (!current) return;
         skins = catalog;
         ownedSkins = licenses;
-        flow.requestWords([...new Set(catalog.map(skin => `#${skin.nameID}`))]);
+        flow.requestWords([...new Set(catalog.flatMap(skin => skin.nameID ? [`#${skin.nameID}`] : []))]);
       }).catch(() => { if (current) skinReadFailed = true; });
     return () => { current = false; };
   });

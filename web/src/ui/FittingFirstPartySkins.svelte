@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
-  import { loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import { firstPartySkinName, loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
@@ -28,7 +28,7 @@
   let loadError = $state("");
   let actionError = $state("");
   let revision = $state(0);
-  const skinName = (skin: FirstPartySkin) => plainText($words.templates[`#${skin.nameID}`] ?? `SKIN ${skin.skinID}`);
+  const skinName = (skin: FirstPartySkin) => plainText(firstPartySkinName(skin, $words.templates, $words.language));
   const shown = $derived.by(() => {
     const byMaterial = new Map<number, FirstPartySkin>();
     for (const row of rows) {
@@ -54,7 +54,7 @@
       if (!current) return;
       rows = catalog;
       licenses = owned;
-      flow.requestWords([...new Set(catalog.map(row => `#${row.nameID}`))]);
+      flow.requestWords([...new Set(catalog.flatMap(row => row.nameID ? [`#${row.nameID}`] : []))]);
     }, error => {
       if (current) loadError = panelErrorWords(error);
     }).finally(() => { if (current) loading = false; });

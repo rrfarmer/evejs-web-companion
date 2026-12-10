@@ -4,12 +4,21 @@ export interface FirstPartySkin {
   readonly skinID: number;
   readonly materialID: number;
   readonly materialSetID: number | null;
-  readonly nameID: number;
+  readonly nameID: number | null;
+  readonly names?: Readonly<Record<string, string>>;
   readonly visible: boolean;
 }
 
 export interface CharacterSkin extends FirstPartySkin {
   readonly types: readonly number[];
+}
+
+export function firstPartySkinName(
+  skin: FirstPartySkin, templates: Readonly<Record<string, string | null | undefined>>, language: string | null,
+): string {
+  const locale = language?.toLowerCase().split("-")[0] ?? "en";
+  return (skin.nameID ? templates[`#${skin.nameID}`] : null) ||
+    skin.names?.[locale] || skin.names?.en || `SKIN ${skin.skinID}`;
 }
 
 export interface CharacterSkinLicense {

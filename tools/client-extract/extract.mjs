@@ -1921,7 +1921,8 @@ async function main() {
   }
   if (args.firstPartySkins) {
     if (!sde) throw new Error("--first-party-skins needs the matching client export");
-    const file = path.join(outRoot, "firstPartySkins", `${args.firstPartySkins}.json`);
+    const file = path.join(outRoot, "firstPartySkins",
+      args.firstPartySkins === "licenses" ? "licenses.json" : `${args.firstPartySkins}.v2.json`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const rows = args.firstPartySkins === "licenses" ? buildFirstPartySkinLicenseTypes(sde) :
       buildFirstPartySkins(sde, args.firstPartySkins === "all" ? null : args.firstPartySkins);

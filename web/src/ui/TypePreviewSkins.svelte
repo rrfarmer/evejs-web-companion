@@ -1,0 +1,86 @@
+<script lang="ts">
+  import type { AppFlow } from "../app/flow.ts";
+  import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { firstPartySkinName, loadFirstPartySkinCatalog, type FirstPartySkin } from "../bridge/firstPartySkins.ts";
+  import type { ClientStore } from "../store/clientStore.ts";
+  import ShipParagonHub from "./ShipParagonHub.svelte";
+
+  let { store, flow, typeID, shipName, selected, pick, openParagonHub }: {
+    store: ClientStore; flow: AppFlow; typeID: number; shipName: string; selected: number | null;
+    pick: (materialSetID: number | null) => void; openParagonHub?: (typeID: number) => void;
+  } = $props();
+  const words = $derived(store.words);
+  const station = $derived(store.station);
+  const pilot = $derived($station.online?.characterID);
+  const licensedLabel = "UI/ShipCosmetics/LicensedSkins";
+  const unlicensedLabel = "UI/ShipCosmetics/UnlicensedSkins";
+  const emptyLabel = "UI/Skins/NoSkins";
+  let catalog = $state.raw<readonly FirstPartySkin[] | null>(null);
+  let owned = $state.raw<ReadonlySet<number>>(new Set());
+  let failed = $state(false);
+  let list = $state<HTMLElement | null>(null);
+  const word = (path: string, fallback: string) => plainText(formatTemplate(
+    $words.templates[path] ?? fallback, { shipTypeName: shipName }, { nameOf: () => "" },
+  ));
+  const nameOf = (row: FirstPartySkin) => plainText(firstPartySkinName(row, $words.templates, $words.language));
+  const entries = $derived.by(() => {
+    const materials = new Map<number, FirstPartySkin>();
+    for (const skin of catalog ?? []) {
+      if (owned.has(skin.skinID) || (skin.visible && !materials.has(skin.materialID))) materials.set(skin.materialID, skin);
+    }
+    return [...materials.values()].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  });
+
+  $effect(() => {
+    const hull = typeID;
+    if (!pilot) return;
+    let current = true;
+    catalog = null;
+    owned = new Set();
+    failed = false;
+    flow.requestWords([licensedLabel, unlicensedLabel, emptyLabel]);
+    void Promise.all([loadFirstPartySkinCatalog(hull), flow.loadFirstPartySkinLicenses(hull)])
+      .then(([rows, licenses]) => {
+        if (!current) return;
+        owned = licenses;
+        catalog = rows;
+        flow.requestWords([...new Set(rows.flatMap(row => row.nameID ? [`#${row.nameID}`] : []))]);
+      }).catch(() => { if (current) failed = true; });
+    return () => { current = false; };
+  });
+
+  $effect(() => {
+    if (selected === null || !list || !catalog) return;
+    list.querySelector(`[data-preview-skin-material="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+  });
+</script>
+
+<aside class="preview-skins" bind:this={list} aria-label="SKINs" data-preview-skins>
+  {#if openParagonHub}<ShipParagonHub {store} {flow} {typeID} open={openParagonHub} />{/if}
+  {#if failed}
+    <p role="status">The ship’s SKIN catalog is unavailable.</p>
+  {:else if catalog === null}
+    <p role="status">Loading SKINs…</p>
+  {:else}
+    {#each [true, false] as licensed}
+      {@const rows = entries.filter(skin => owned.has(skin.skinID) === licensed)}
+      <section data-preview-skin-group={licensed ? "licensed" : "unlicensed"}>
+        <h3>{word(licensed ? licensedLabel : unlicensedLabel, licensed ? "Licensed {shipTypeName} SKINs" : "Unlicensed {shipTypeName} SKINs")}</h3>
+        {#if !rows.length}<p>{word(emptyLabel, "No SKINs")}</p>{/if}
+        {#each rows as row (row.materialID)}
+          <button type="button" data-preview-skin={row.skinID} data-preview-skin-material={row.materialSetID}
+            aria-pressed={selected !== null && selected === row.materialSetID} disabled={row.materialSetID === null}
+            onclick={() => pick(selected === row.materialSetID ? null : row.materialSetID)}>{nameOf(row)}</button>
+        {/each}
+      </section>
+    {/each}
+  {/if}
+</aside>
+
+<style>
+  .preview-skins { width: min(416px, calc(100% - 180px)); flex: none; overflow: auto; padding: 8px; box-sizing: border-box; background: #ffffff0d; }
+  h3, p { margin: 10px 8px; }
+  p { color: #cdd2d7; }
+  button { display: block; width: 100%; min-height: 32px; margin: 0 0 4px; text-align: start; }
+  button[aria-pressed="true"] { background: #335560; border-color: #74a7b2; }
+</style>

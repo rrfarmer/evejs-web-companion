@@ -52,12 +52,14 @@ export function buildFirstPartySkins(sdeDir, typeID) {
   return readRows(clientTable(sdeDir, ["skins.jsonl"], true)).flatMap(skin => {
     const material = materials.get(skin.skinMaterialID);
     if (typeID === null && (skin.visibleTranquility !== true || skin.isStructureSkin === true)) return [];
-    if (!material?.displayNameID || (typeID !== null && !skin.types?.includes(typeID))) return [];
+    if (!material || (!material.displayNameID && !material.displayName?.en) ||
+        (typeID !== null && !skin.types?.includes(typeID))) return [];
     return [{
       skinID: skin.skinID ?? skin._key,
       materialID: skin.skinMaterialID,
       materialSetID: material.materialSetID ?? null,
-      nameID: material.displayNameID,
+      nameID: material.displayNameID ?? null,
+      ...(material.displayName ? { names: material.displayName } : {}),
       visible: skin.visibleTranquility === true,
       ...(typeID === null ? { types: skin.types ?? [] } : {}),
     }];

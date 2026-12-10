@@ -15,21 +15,29 @@
   import DesktopWindow from "./DesktopWindow.svelte";
   import { ASSET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeDrag, decodeMarketItemDrag, DRAG_MIME, MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
+  import TypePreviewSkins from "./TypePreviewSkins.svelte";
   import { TYPE_ITEM_MENU_WORDS, typeItemMenuEntries } from "./typeItemMenu.ts";
   import type { WindowRect } from "./windowResize.ts";
 
   type PreviewSkin = { licenseTypeID: number; materialSetID: number };
 
   let { store, flow, typeID, skin, rect, z, title, minimized, minWidth, minHeight, focused,
-    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType }: {
+    onFocus, onClose, onMove, onResize, onToggleMinimize, onGeometryCommit, onPreviewType, openParagonHub }: {
     store: ClientStore; flow: AppFlow; typeID: number; skin: PreviewSkin | null; rect: WindowRect; z: number;
     title: string; minimized: boolean; minWidth: number; minHeight: number; focused: boolean;
     onFocus: () => void; onClose: () => void; onToggleMinimize?: () => void; onGeometryCommit: () => void;
     onMove: (x: number, y: number) => void; onResize: (rect: WindowRect) => void;
     onPreviewType: (typeID: number, skin?: PreviewSkin) => void;
+    openParagonHub?: (typeID: number) => void;
   } = $props();
   const names = $derived(store.names);
   const words = $derived(store.words);
+  const station = $derived(store.station);
+  const panelKey = $derived("evejs-preview-skins:" + ($station.online?.characterID ?? "offline"));
+  let panelsExpanded = $state(true);
+  let ship = $state(false);
+  let materialChoice = $state<number | null | undefined>(undefined);
+  const material = $derived(materialChoice === undefined ? skin?.materialSetID ?? null : materialChoice);
   const withRace = "UI/Preview/ShipSubLabel";
   const withoutRace = "UI/Preview/ShipSubLabelNoRace";
   let model = $state<{ typeID: number; diameter: number | null } | null>(null);
@@ -58,12 +66,15 @@
     const id = typeID;
     const request = new AbortController();
     const { signal } = request;
+    ship = skin !== null;
+    materialChoice = undefined;
     flow.requestNames([{ kind: "type", id }, { kind: "typeGroup", id }]);
     if (skin) flow.requestNames([{ kind: "type", id: skin.licenseTypeID }]);
     flow.requestWords([withRace, withoutRace, ...DISTANCE_WORD_LABELS, ...TYPE_ITEM_MENU_WORDS]);
     void (async () => {
       const facts = await flow.typeFacts([id]).catch(() => null);
       if (signal.aborted) return;
+      ship = ship || facts?.get(id)?.categoryID === 6;
       const raceID = facts?.get(id)?.raceID;
       const raceNames = raceID ? await getRaceNameIDs({ signal }).catch(() => null) : null;
       if (signal.aborted) return;
@@ -76,6 +87,10 @@
       pendingDrop?.abort();
       closeMenu();
     };
+  });
+  $effect(() => {
+    try { panelsExpanded = localStorage.getItem(panelKey) !== "0"; }
+    catch { panelsExpanded = true; }
   });
   $effect(() => {
     if (!minimized) return;
@@ -106,6 +121,12 @@
     event.stopPropagation();
     data.dropEffect = "copy";
     return data;
+  }
+
+  function toggleSkins(): void {
+    panelsExpanded = !panelsExpanded;
+    try { localStorage.setItem(panelKey, panelsExpanded ? "1" : "0"); }
+    catch { /* The current window can still toggle the drawer. */ }
   }
 
   function droppedType(data: DataTransfer): number | null {
@@ -141,7 +162,10 @@
         facts && (facts.categoryID === 6 || isCombatReportSpacePreview(facts.categoryID, facts.groupID));
       const available = supported && hull !== undefined && await hasPreviewGraphic(hull, request.signal).catch(() => false);
       if (request.signal.aborted || minimized || typeID !== current) return;
-      if (available && hull !== undefined) onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
+      if (available && hull !== undefined) {
+        materialChoice = undefined;
+        onPreviewType(hull, materialSetID ? { licenseTypeID: next, materialSetID } : undefined);
+      }
       else flow.sayDialog("PreviewNoModel", null, "Cannot show model for this type");
     } finally {
       if (pendingDrop === request) pendingDrop = null;
@@ -151,32 +175,42 @@
 
 <DesktopWindow win={{ id: "previewWnd", ...rect, z, minimized }} {title} {minWidth} {minHeight} {focused}
   {onFocus} {onClose} {onMove} {onToggleMinimize} {onGeometryCommit} onResizeRect={onResize}>
-  <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID}>
-    {#if name}
-      <h2><button type="button" class="type-preview-title" aria-haspopup="menu"
-        onclick={event => openMenuBelow(event.currentTarget)}
-        oncontextmenu={event => {
-          event.preventDefault();
-          void openTitleMenu(event.currentTarget, event.clientX, event.clientY);
-        }}
-        onkeydown={event => {
-          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-          event.preventDefault();
-          openMenuBelow(event.currentTarget);
-        }}>{name}</button></h2>
+  <div class="type-preview" data-preview-type={typeID} data-preview-license={skin?.licenseTypeID} data-preview-material={material}>
+    {#if ship && panelsExpanded}
+      <TypePreviewSkins {store} {flow} {typeID} shipName={name} selected={material} {openParagonHub}
+        pick={choice => materialChoice = choice} />
     {/if}
-    {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
-    <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
-      <ShipInfoPreview {typeID} factionID={null} skinMaterialSetID={skin?.materialSetID} active={!minimized} expanded spaceEntity
-        onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
+    <div class="type-preview-content">
+      {#if name}
+        <h2><button type="button" class="type-preview-title" aria-haspopup="menu"
+          onclick={event => openMenuBelow(event.currentTarget)}
+          oncontextmenu={event => {
+            event.preventDefault();
+            void openTitleMenu(event.currentTarget, event.clientX, event.clientY);
+          }}
+          onkeydown={event => {
+            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+            event.preventDefault();
+            openMenuBelow(event.currentTarget);
+          }}>{name}</button></h2>
+      {/if}
+      {#if subtitle}<p class="type-preview-subtitle">{subtitle}</p>{/if}
+      <div class="type-preview-stage" role="group" ondragover={acceptDrag} ondrop={event => void previewDrop(event)}>
+        {#if ship}<button type="button" class="preview-skins-toggle" aria-label="SKINs" aria-expanded={panelsExpanded}
+          onclick={toggleSkins}>{panelsExpanded ? "‹" : "›"}</button>{/if}
+        <ShipInfoPreview {typeID} factionID={null} skinMaterialSetID={material} active={!minimized} expanded spaceEntity retainModelView
+          onModelDiameter={(id, diameter) => model = { typeID: id, diameter }} />
+      </div>
     </div>
   </div>
 </DesktopWindow>
 
 <style>
-  .type-preview { display: flex; flex-direction: column; height: 100%; }
+  .type-preview { display: flex; height: 100%; }
+  .type-preview-content { display: flex; flex-direction: column; flex: 1; min-width: 0; padding-inline-start: 4px; }
   .type-preview h2 { margin: 0; font-size: 17px; font-weight: 500; }
   .type-preview-title { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
   .type-preview-subtitle { margin: 0; color: #cdd2d7; font-size: 12px; }
-  .type-preview-stage { flex: 1; min-height: 0; margin-top: 6px; }
+  .type-preview-stage { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
+  .preview-skins-toggle { position: absolute; z-index: 1; top: 50%; inset-inline-start: 0; transform: translateY(-50%); width: 20px; height: 80px; padding: 0; }
 </style>

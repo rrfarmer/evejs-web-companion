@@ -4,7 +4,7 @@
   import { isSessionLost, type AppFlow } from "../app/flow.ts";
   import { unixMsToFiletime } from "../bridge/activity.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
-  import { decodeCharacterSkinLicenses, loadCharacterSkinCatalog, type CharacterSkin, type CharacterSkinLicense } from "../bridge/firstPartySkins.ts";
+  import { decodeCharacterSkinLicenses, firstPartySkinName, loadCharacterSkinCatalog, type CharacterSkin, type CharacterSkinLicense } from "../bridge/firstPartySkins.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { intervalParts, shortWrittenInterval, SHORT_INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
   import type { ClientStore } from "../store/clientStore.ts";
@@ -56,7 +56,7 @@
 
   const word = (label: string, fallback: string, args: TemplateArguments = {}) =>
     plainText(formatTemplate($words.templates[label] || fallback, args, { nameOf: () => "" }));
-  const skinName = (skin: CharacterSkin) => plainText($words.templates[`#${skin.nameID}`] || `SKIN ${skin.nameID}`);
+  const skinName = (skin: CharacterSkin) => plainText(firstPartySkinName(skin, $words.templates, $words.language));
   const hullName = (typeID: number) => resolvedName($names.resolved, "type", typeID, `Ship ${typeID}`);
   const compareNames = (a: string, b: string) => a < b ? -1 : Number(a > b);
   function duration(license: CharacterSkinLicense): string {
@@ -89,7 +89,7 @@
       if (!hulls.length) continue;
       let group = materials.get(name);
       if (!group) {
-        group = { name, id: skin.nameID, materialID: skin.materialID, hulls: new Map() };
+        group = { name, id: skin.nameID ?? -skin.materialID, materialID: skin.materialID, hulls: new Map() };
         materials.set(name, group);
       }
       for (const typeID of hulls) {
@@ -113,7 +113,7 @@
       if (request !== readSequence) return;
       licenses = decodeCharacterSkinLicenses(answer);
       rows = catalog;
-      flow.requestWords([...new Set(catalog.map(skin => `#${skin.nameID}`))]);
+      flow.requestWords([...new Set(catalog.flatMap(skin => skin.nameID ? [`#${skin.nameID}`] : []))]);
       flow.requestNames([...new Set(catalog.flatMap(skin => skin.types))].map(id => ({ kind: "type", id })));
     } catch (cause) {
       if (request === readSequence && !isSessionLost(cause)) error = panelErrorWords(cause);
