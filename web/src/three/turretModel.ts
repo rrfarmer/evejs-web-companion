@@ -12,8 +12,8 @@
 // "Sys_*" bones, the target in the turret's own space, by the tracking influence) on top of its animation's pose: the
 // model's Granny animations (Deploy, Active, Fire, FireNN, Pack, Inactive) played as EveTurretSet::PlayAnimation plays
 // them (one once after a delay, then an idle one looping after it), the pose the latest player's; a set's turrets go
-// through EveTurretSet's states (TurretSetState), Reload included. Not yet: bottomClipHeight, the special locator
-// names' sequential fit.
+// through EveTurretSet's states (TurretSetState), Reload included. The Preview renderer applies its own per-mount
+// bottom clip. Fitted ship turrets still use instancing.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -26,6 +26,7 @@ export interface TurretModelInfo {
   turret?: null;
   model?: string | null; locatorName?: string; effect?: string | null; maxCyclingFirePos?: number;
   boundingSphere?: readonly [number, number, number, number] | null;
+  bottomClipHeight?: number;
   textures?: Record<string, string | null>; params?: Record<string, number[]>;
   skeleton?: { bones: TurretBone[]; vertexBones: number[] | null; animations?: TurretAnimation[] } | null;
   aiming?: TurretAimingData | null;
@@ -415,7 +416,8 @@ function turretProto(info: TurretModelInfo, hull: HullTurretData, key: string): 
  * The turrets of a hull's fit, as one group in the hull model's space (EVE's, mirrored in z as the hull's children
  * are): FitTurrets' order (by slot), each set's turrets at its locators. `faction` keys the material cache.
  */
-export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFit[], faction: string | null): Promise<THREE.Group | null> {
+export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFit[], faction: string | null,
+  instance = true): Promise<THREE.Group | null> {
   if (!hull.turretLocators.length || !fits.length) return null;
   const group = new THREE.Group();
   group.name = "turrets";
@@ -456,7 +458,7 @@ export async function buildTurrets(hull: HullTurretData, fits: readonly TurretFi
           setRigs.push(rig);
         }
         if (setRigs.length) sets.push({ state: new TurretSetState(setRigs, info.maxCyclingFirePos ?? 1, info.useRandomFiringDelay !== false, info.maxTrackingTime ?? 1), moduleID: fit.moduleID ?? null });
-        if (setRigs.length > 1) instanceSet(group, setRigs);
+        if (instance && setRigs.length > 1) instanceSet(group, setRigs);
       }));
     }
   }

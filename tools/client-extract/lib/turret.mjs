@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { readBlack } from "./black.mjs";
 import { readTurretStretch3 } from "./children.mjs";
 
-export const TURRET_BUILD = 17;
+export const TURRET_BUILD = 18;
 
 /** The .black of a .red/.black path, where the client has it. */
 function blackOf(rf, res) {
@@ -198,6 +198,7 @@ export function readTurret(rf, graphicFile) {
     geometry: set.geometryResPath ? String(set.geometryResPath).toLowerCase() : null,
     boundingSphere: set.boundingSphere ?? null,
     locatorName: String(set.locatorName ?? ""),
+    bottomClipHeight: Number(set.bottomClipHeight ?? 0),
     maxCyclingFirePos: Number(set.maxCyclingFirePos ?? 1),
     // how many muzzles fire together at each cycling position (EveTurretSet m_cyclingFireGroupCount, default 1)
     cyclingFireGroupCount: Number(set.cyclingFireGroupCount ?? 1),

@@ -165,7 +165,7 @@ async function sceneMaps(dir, resource, ensure) {
 async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   if (rel === "/turretPreviewScene.json") {
     return { file: await ensure("turretPreviewScene.json", ["--scene", "res:/dx9/scene/fitting/previewturrets.red"],
-      canExtract() ? '"carrier":' : undefined) };
+      canExtract() ? '"locator_turret_1b"' : undefined) };
   }
   const bannerLayout = /^\/shipBannerLayouts\/([a-z0-9_]+)\.([a-z0-9_]+)\.json$/.exec(rel);
   if (bannerLayout) return { file: await ensure(rel.slice(1), ["--ship-banner-layout", bannerLayout[1], bannerLayout[2]]) };

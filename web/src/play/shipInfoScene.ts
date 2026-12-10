@@ -46,8 +46,9 @@ async function turretPreviewModel(typeID: number): Promise<THREE.Group | null> {
   const [info, art] = await Promise.all([turretModelInfo(typeID), getTurretAssets()]);
   if (!info || !art) return null;
   const model = await buildTurrets({ turretLocators: art.turretLocators, primary: null },
-    [{ typeID, slot: 1, count: 1 }], null);
+    [{ typeID, slot: 1, count: 1 }], null, false);
   if (!model) return null;
+  model.userData.turretCutoff = info.locatorName?.includes("moonharvester") ? info.bottomClipHeight ?? 0 : 0;
   for (const { state } of model.userData.sets as { state: TurretSetState }[]) {
     state.enterDeactive();
     state.enterIdle();
@@ -76,6 +77,7 @@ export class ShipInfoScene {
   private turretReflection: THREE.WebGLRenderTarget | null = null;
   private turretBackdrop: THREE.CubeTexture | null = null;
   private turretCarrier: THREE.Object3D | null = null;
+  private readonly turretMaterials: THREE.Material[] = [];
   private turretLighting: Promise<void> | null = null;
   private isTurret = false;
   private model: THREE.Object3D | null = null;
@@ -100,6 +102,7 @@ export class ShipInfoScene {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.localClippingEnabled = true;
     this.renderer.domElement.style.cssText = "display:block;width:100%;height:100%;touch-action:none;transform:scaleX(-1)";
     this.renderer.domElement.setAttribute("aria-hidden", "true");
     host.appendChild(this.renderer.domElement);
@@ -229,7 +232,10 @@ export class ShipInfoScene {
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const origin = data.locatorSets?.camera_look_at?.[0] ?? data.shapeEllipsoid?.center;
     model.position.sub(origin ? new THREE.Vector3(origin[0], origin[1], -origin[2]!) : sphere.center);
-    if (turret && this.turretCarrier) this.turretCarrier.position.copy(model.position);
+    if (turret) {
+      if (this.turretCarrier) this.turretCarrier.position.copy(model.position);
+      this.clipTurretMounts(model);
+    }
     this.modelRadius = data.boundingSphere?.[3] || sphere.radius;
     const radius = this.radius = this.modelRadius + 1;
     const size = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
@@ -334,11 +340,38 @@ export class ShipInfoScene {
     this.renderer.render(this.scene, this.camera);
   }
 
+  private clipTurretMounts(model: THREE.Object3D): void {
+    const cutoff: number = model.userData.turretCutoff;
+    model.updateMatrixWorld(true);
+    // The native quad shader compares the animated vertex's height in the mount's frame.
+    for (const rig of model.userData.rigs as TurretRig[]) {
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutoff).applyMatrix4(rig.root.matrixWorld);
+      const materials = new Map<THREE.Material, THREE.Material>();
+      for (const mesh of rig.parts) {
+        const original = mesh.material as THREE.Material;
+        let material = materials.get(original);
+        if (!material) {
+          material = original.clone();
+          material.onBeforeCompile = original.onBeforeCompile;
+          material.customProgramCacheKey = original.customProgramCacheKey;
+          material.onBeforeRender = original.onBeforeRender;
+          material.userData = original.userData;
+          material.clippingPlanes = [plane];
+          materials.set(original, material);
+          this.turretMaterials.push(material);
+        }
+        mesh.material = material;
+      }
+    }
+  }
+
   private removeModel(): void {
     this.shipEmblems.setModel(null);
     this.lightRig?.removeFromParent();
     this.model?.removeFromParent();
     if (this.model) disposeShipSkinrMaterials(this.model);
+    for (const material of this.turretMaterials) material.dispose();
+    this.turretMaterials.length = 0;
     this.model = null;
   }
 

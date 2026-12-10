@@ -129,8 +129,8 @@ export async function extractScene(rf, scenePath, outRoot) {
   if (stem === "res:/dx9/scene/fitting/previewturrets" && scene) {
     const carrier = "res:/dx9/model/ship/iconpreview/previewturretship.black";
     const mount = readBlack(rf.read(carrier), carrier);
-    const turretLocators = mount.locators.filter(({ name }) => name.endsWith("1a"))
-      .map(({ name, transform }) => ({ name, transform: transform ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }));
+    const turretLocators = mount.locators.map(({ name, transform }) =>
+      ({ name, transform: transform ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }));
     const carrierEffect = readEffectFile(rf, carrier, root => ({ type: "EveTransform", children: root.children }));
     if (!carrierEffect?.root) throw new Error(`${carrier}: missing turret Preview carrier effect`);
     await copyChildGraphAssets(rf, [carrierEffect.root], outRoot);
