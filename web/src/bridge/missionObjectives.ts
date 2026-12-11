@@ -116,7 +116,8 @@ export interface MissionObjectives {
   readonly bonusRewards: readonly MissionBonus[];
   readonly collateral: readonly MissionItem[];
   /** A further heading and text of the mission's own, as two messages. */
-  readonly missionExtra: { readonly headerID: number | null; readonly bodyID: number | null } | null;
+  readonly missionExtra: { readonly headerID: number | null; readonly bodyID: number | null } |
+    { readonly header: MissionMessage; readonly body: MissionMessage } | null;
 }
 
 /** appConst: ISK as a type, and a mission that failed. */
@@ -240,6 +241,16 @@ function message(value: Value): MissionMessage | null {
   return number !== null && number > 0 ? { messageID: number, label: null, parameters: null, text: null, contentID } : null;
 }
 
+function missionExtra(value: Value, content: Value): MissionObjectives["missionExtra"] {
+  const extra = items(value);
+  if (extra.length !== 2) return null;
+  const headerID = integer(extra[0]), bodyID = integer(extra[1]);
+  if (headerID !== null && bodyID !== null) return { headerID, bodyID };
+  const header = message([extra[0] ?? null, content ?? null]);
+  const body = message([extra[1] ?? null, content ?? null]);
+  return header && body ? { header, body } : { headerID, bodyID };
+}
+
 function dungeon(value: JsonValue): MissionDungeon | null {
   if (!isDict(value)) {
     return null;
@@ -300,8 +311,8 @@ export function decodeObjectives(result: Value): MissionObjectives | null {
     return null;
   }
   const title = read(result, "missionTitleID");
-  const contentID = integer(read(result, "contentID"));
-  const extra = items(read(result, "missionExtra"));
+  const content = read(result, "contentID");
+  const contentID = integer(content);
   const importantStandings = read(result, "importantStandings");
   return {
     importantStandings: importantStandings === true || (integer(importantStandings) ?? 0) !== 0,
@@ -319,7 +330,7 @@ export function decodeObjectives(result: Value): MissionObjectives | null {
     researchPoints: real(read(result, "researchPoints")) ?? 0,
     bonusRewards: bonuses(read(result, "bonusRewards")),
     collateral: itemsOf(read(result, "collateral")),
-    missionExtra: extra.length === 2 ? { headerID: integer(extra[0]), bodyID: integer(extra[1]) } : null,
+    missionExtra: missionExtra(read(result, "missionExtra"), content),
   };
 }
 

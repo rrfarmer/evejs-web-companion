@@ -6,7 +6,7 @@
   import { authoritativeFleetMemberCharacterIDs } from "../bridge/fleetCenter.ts";
   import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup, type JournalMissionDetails, type JournalMissionMessage } from "../bridge/journalMission.ts";
   import { objectiveSystemIDs } from "../bridge/locationWrapper.ts";
-  import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneNameRefs } from "../bridge/missionObjectivePane.ts";
+  import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneMessages, paneNameRefs } from "../bridge/missionObjectivePane.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { wordsLabels, wordsNameRefs, type ClientWording } from "../bridge/questions.ts";
   import { sessionPlace } from "../bridge/sessionPlace.ts";
@@ -205,16 +205,18 @@
   $effect(() => {
     if (!detail) return;
     const messages = [detail.name, detail.briefing, ...paneMessageIDs(detail.objectives)];
-    const dungeonMessages = detail.objectives.dungeons.flatMap(dungeon => dungeon.briefingMessage ? [dungeon.briefingMessage] : []);
+    const objectiveMessages = paneMessages(detail.objectives);
     const phrases = [
       ...messages.flatMap(value => {
         if (typeof value === "number" && value > 0) return [byNumber(value)];
         return value !== null && typeof value === "object" ? journalMessagePhrases(value) : [];
       }),
-      ...dungeonMessages.flatMap(message => journalMessagePhrases(messageWords(message))),
+      ...objectiveMessages.flatMap(message => journalMessagePhrases(messageWords(message))),
     ];
     flow.requestWords(wordsLabels(phrases));
-    for (const { contentID } of dungeonMessages) if (contentID !== null) flow.requestMissionKeywords(agentID, contentID);
+    if (fleetOwnerID === undefined) {
+      for (const { contentID } of objectiveMessages) if (contentID !== null) flow.requestMissionKeywords(agentID, contentID);
+    }
     const references = wordsNameRefs(phrases, client);
     flow.requestNames(missionItemNameRefs([...paneNameRefs(detail.objectives), ...references]
       .map(ref => ({ ...ref, kind: journalNameKind(ref.kind, ref.id) }))));

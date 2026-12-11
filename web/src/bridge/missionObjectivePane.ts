@@ -210,9 +210,19 @@ export function paneNameRefs(objectives: MissionObjectives): Array<{ kind: NameK
   return refs;
 }
 
-/** The numbers of the messages the pane will ask for: the mission's name. */
+/** Objective messages that use the agent's mission keywords. */
+export function paneMessages(objectives: MissionObjectives): MissionMessage[] {
+  const messages = objectives.dungeons.flatMap(dungeon => dungeon.briefingMessage ? [dungeon.briefingMessage] : []);
+  const extra = objectives.missionExtra;
+  if (extra && "header" in extra) messages.push(extra.header, extra.body);
+  return messages;
+}
+
+/** The numbers of the messages the pane will ask for outside its parameterized messages. */
 export function paneMessageIDs(objectives: MissionObjectives): number[] {
-  return [objectives.missionTitleID, objectives.missionExtra?.headerID, objectives.missionExtra?.bodyID]
+  const extra = objectives.missionExtra;
+  const ids = extra && "headerID" in extra ? [extra.headerID, extra.bodyID] : [];
+  return [objectives.missionTitleID, ...ids]
     .filter((id): id is number => id != null && id > 0);
 }
 
@@ -438,10 +448,13 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
 
   section(PANE_LABELS.collateralTitle, words(PANE_LABELS.collateralHeader), entries(objectives.collateral));
 
-  if (objectives.missionExtra !== null && objectives.missionExtra.headerID !== null && objectives.missionExtra.bodyID !== null) {
+  const extra = objectives.missionExtra;
+  if (extra !== null) {
     const none = { label: null, parameters: null, text: null, contentID: objectives.contentID };
-    const title = context.say({ ...none, messageID: objectives.missionExtra.headerID });
-    const text = context.say({ ...none, messageID: objectives.missionExtra.bodyID });
+    const title = "header" in extra ? context.say(extra.header) :
+      extra.headerID === null ? null : context.say({ ...none, messageID: extra.headerID });
+    const text = "body" in extra ? context.say(extra.body) :
+      extra.bodyID === null ? null : context.say({ ...none, messageID: extra.bodyID });
     if (title !== null && text !== null) blocks.push({ kind: "items", title, text, rows: [] });
   }
   return blocks;

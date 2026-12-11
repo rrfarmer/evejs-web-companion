@@ -33,7 +33,7 @@
   import { LINK_WORDS, missionLinkFollower, startLinkDrag } from "./linkFollowers.ts";
   import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup } from "../bridge/journalMission.ts";
   import { INTERVAL_WORD_LABELS, SHORT_INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
-  import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneNameRefs, type PaneBlock, type PaneMark } from "../bridge/missionObjectivePane.ts";
+  import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneMessages, paneNameRefs, type PaneBlock, type PaneMark } from "../bridge/missionObjectivePane.ts";
   import type { MissionMessage } from "../bridge/missionObjectives.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { formatWholeIsk } from "./isk.ts";
@@ -540,19 +540,21 @@
     if (objectives === null || agentID === null) {
       return;
     }
-    const messages = objectives.dungeons.map((dungeon) => dungeon.briefingMessage).filter((message): message is MissionMessage => message !== null);
+    const messages = paneMessages(objectives);
+    const phrases = messages.flatMap(message => journalMessagePhrases(objectiveWords(message)));
     flow.requestWords([
       ...PANE_WORD_LABELS,
       ...mapLocationMenuWords,
       ...paneMessageIDs(objectives).map((id) => `#${id}`),
-      ...wordsLabels(messages.flatMap(message => journalMessagePhrases(objectiveWords(message)))),
+      ...wordsLabels(phrases),
     ]);
     for (const message of messages) {
       if (message.contentID !== null) {
         flow.requestMissionKeywords(agentID, message.contentID);
       }
     }
-    const refs = paneNameRefs(objectives).map((ref) => (ref.kind === "owner" && isAgentID(ref.id) ? { kind: "agent" as const, id: ref.id } : ref));
+    const refs = [...paneNameRefs(objectives), ...wordsNameRefs(phrases, saysClient)]
+      .map(ref => (ref.kind === "owner" && isAgentID(ref.id) ? { kind: "agent" as const, id: ref.id } : ref));
     if (refs.length > 0) {
       flow.requestNames(missionItemNameRefs(refs));
     }
