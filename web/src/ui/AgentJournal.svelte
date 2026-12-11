@@ -9,6 +9,7 @@
   import { questionText, wordsLabels } from "../bridge/questions.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { noticeBoard } from "./notices.ts";
+  import { clientTexture } from "./skillGroupIcons.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameKind } from "../store/names.ts";
   import type { JournalMission } from "../store/types.ts";
@@ -29,7 +30,11 @@
     talk: "UI/Agents/Commands/StartConversationWith",
     remove: "UI/Agents/Commands/RemoveOffer",
     copied: "UI/Common/EntriesCopied",
+    remoteAccept: "UI/Agents/Dialogue/StandardMission/AcceptRemotelyHint",
+    remoteComplete: "UI/Agents/Dialogue/StandardMission/CompleteRemotelyHint",
   };
+  const remoteIcon = clientTexture("res:/ui/texture/icons/38_16_38.png");
+  const emptyRemoteIcon = clientTexture("res:/ui/texture/icons/38_16_39.png");
   const menu = new ContextMenu();
   // journal.ShowIncursionTab (the incursion info panel's title link): the window opened with no tab selected
   // (skipAutoSelect) and the incursions' global report in its scroll; the Agent Missions tab brings the missions back
@@ -46,8 +51,15 @@
   const openJournalConversation = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalConversation");
   let failure = $state("");
   const missions = $derived([...($agents.journal?.active ?? []), ...($agents.journal?.offered ?? [])]);
+  const hasRemoteMissions = $derived(missions.some(mission => mission.remoteOfferable || mission.remoteCompletable));
   const nameOf = (kind: NameKind, id: number) => resolvedName($names.resolved, kind === "owner" ? "agent" : kind, id, "");
   const word = (path: string, fallback: string) => $words.templates[path] ?? fallback;
+  function remoteHint(mission: JournalMission): string {
+    const lines: string[] = [];
+    if (mission.remoteOfferable) lines.push(plainText(word(labels.remoteAccept, "This mission can be accepted remotely.")));
+    if (mission.remoteCompletable) lines.push(plainText(word(labels.remoteComplete, "This mission can be completed remotely.")));
+    return lines.join("\n");
+  }
   const agentName = (agentID: number) => nameOf("agent", agentID) || "Agent";
   const localizedAgent = (agentID: number) => $names.resolved["localizedAgent:" + agentID] ?? null;
   const preference = $derived(flow.journalEnglishTitlesPreference($session.accountID));
@@ -229,9 +241,15 @@
           }}
           ondblclick={() => { if (mission.agentID !== null) details(mission.agentID); }}
           oncontextmenu={event => rowMenu(event, mission)}>
-          <td class:expired={row.expired || mission.missionState === 3}
+          <td class:remote-slot={hasRemoteMissions} class:expired={row.expired || mission.missionState === 3}
             class:offered={!row.expired && (mission.missionState === 0 || mission.missionState === 1)}
-            class:accepted={!row.expired && mission.missionState === 2}>{cells[0]}</td>
+            class:accepted={!row.expired && mission.missionState === 2}>
+            {#if hasRemoteMissions}
+              {@const hint = remoteHint(mission)}
+              <img class="remote-icon" src={hint ? remoteIcon : emptyRemoteIcon} alt={hint} title={hint || undefined} width="16" height="16" draggable="false" />
+            {/if}
+            <span class="mission-status-label">{cells[0]}</span>
+          </td>
           <td title={mission.agentID !== null && localizedAgent(mission.agentID) ? nameOf("agent", mission.agentID) : undefined}>{cells[1]}</td>
           <td>
             {#if mission.agentID !== null}
@@ -267,6 +285,8 @@
   th[aria-sort] { background: rgb(255 255 255 / 8%); }
   tbody { user-select: none; }
   tr.selected { background: var(--color-panel-2); }
+  .remote-slot { position: relative; padding-inline-start: calc(0.4rem + 16px); }
+  .remote-icon { position: absolute; inset-inline-start: 1px; top: 1px; }
   .english-titles { display: flex; align-items: center; gap: 0.4rem; margin: 0.5rem 0.4rem; }
   .empty { padding: 1rem; text-align: center; }
   .expired { color: #ee897d; }

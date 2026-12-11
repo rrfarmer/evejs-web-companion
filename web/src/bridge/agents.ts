@@ -529,6 +529,7 @@ function decodeJournalRow(row: JsonValue): JournalMission {
     agentID: toNumber(items[4]),
     expirationTime: expiration === "0" ? null : expiration,
     missionID: toNumber(items[9]),
+    ...(items[7] === true || items[7] === 1 ? { remoteOfferable: true } : {}),
     remoteCompletable: items[8] === true || items[8] === 1,
     bookmarks: seqItems(items[6]).map(decodeMissionSpot).filter((spot): spot is MissionSpot => spot !== null),
   };
