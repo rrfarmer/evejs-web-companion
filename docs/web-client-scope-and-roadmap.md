@@ -2,6 +2,13 @@
 
 **Status:** Active — rewritten 2026-07-18. Supersedes the 2026-07-12 planning baseline and its Goal 0A–0F ladder. The old goal ladder, its execution records, and the deleted `docs/progress.md` live in this repository's git history (through commit `8dccc5d`); do not resurrect their retired decisions (section 11).
 
+> **Note, 2026-12-10:** the backend is moving from EveJS to EveSharper (C#); EveSharper is
+> the supported target and EveJS mode (`EVE_BACKEND=evejs`) is legacy and dormant. Read
+> "EveJS" below as "the emulator", and read the section 6 login text (any password, unknown
+> names auto-created through the gateway) as EveJS mode only: EveSharper checks the real
+> password and never creates accounts. The `/fly` Three.js flight view exists, so "Graphical
+> space rendering is not a goal" (section 1) no longer holds.
+
 **Related repositories:** `eve.js` (game server, sole authority) and `evejs-web-poc` (browser client).
 
 ## 1. Goal

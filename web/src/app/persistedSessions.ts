@@ -5,8 +5,9 @@
 // clears when the tab is CLOSED (closing the tab is a deliberate "I'm done"),
 // and it is per-tab — which matches the one-tab multibox model. Only account
 // names + character IDs are kept (the same identities knownCharacters.ts already
-// stores) — NEVER a token. Restore re-signs in (any password) and re-selects, so
-// nothing here is a credential and an XSS read of it grants nothing new.
+// stores) — NEVER a token or a password. Restore re-signs in with the empty
+// password, which api.login backs with the tab's own remembered token for that
+// account (sessionToken.ts), and re-selects; nothing here is a credential.
 
 export interface PersistedPilot {
   readonly accountName: string;

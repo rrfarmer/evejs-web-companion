@@ -1,10 +1,12 @@
 # EveJS Web Client
 
-A **browser-based client for [EveJS](../eve.js)** — play EVE Online through
+A **browser-based client for the EVE emulator** — play EVE Online through
 a web page instead of the retail 3D client, by driving the **same service calls the
-retail client makes** against the same EveJS handlers.
+retail client makes** against the emulator's handlers. The supported emulator is
+**EveSharper** (C#); the original Node emulator [EveJS](../eve.js) is a legacy,
+dormant mode (see [Backends](#backends)).
 
-EveJS is the game server and the sole authority. The workspace presents the game
+The emulator is the game server and the sole authority. The workspace presents the game
 through lists, panels, and a HUD. On `FarmerThreeJSFun`, `/fly` adds a Three.js
 flight view. Both views send retail calls to the server for validation.
 The flight view's Low graphics baseline and measurement procedure are documented in
@@ -13,6 +15,43 @@ The flight view's Low graphics baseline and measurement procedure are documented
 > Full scope, architecture, and per-milestone history live in
 > [docs/web-client-scope-and-roadmap.md](docs/web-client-scope-and-roadmap.md) and
 > [docs/afk-session-log.md](docs/afk-session-log.md).
+
+## Backends
+
+*As of 2026-12-10.* The backend is chosen by `EVE_BACKEND`:
+
+| `EVE_BACKEND` | Emulator | Status |
+| --- | --- | --- |
+| `evesharper` (default) | EveSharper (C#) | **Supported target.** Web Companion is a first-class client of it. |
+| `evejs` | EveJS (Node) | Legacy and dormant. The EveJS gateway code stays in the tree and is selected only by this setting. |
+
+EveSharper exposes only what the retail client uses: the machoNet game port (TCP 26000,
+default `127.0.0.1`) and XMPP chat (5222). It has no EveJS REST gateway (`/_evejs-web/v1` on
+:26002), it checks the real account password at login, and it never creates accounts
+(the EveSharper operator's tools do). In `evesharper` mode nothing on the login →
+character list → select → docked path uses the gateway.
+
+Start against EveSharper (start EveSharper first):
+
+```bash
+# Nothing needs setting: EVE_BACKEND=evesharper, EVEJS_GAME_HOST=127.0.0.1,
+# EVEJS_GAME_PORT=26000 and EVEJS_PILOT_TRANSPORT=gameport are the defaults.
+# Set any of them in .env (or the environment) only to change it.
+npm start
+```
+
+`scripts/start-bff-evesharper.cmd` sets nothing itself (so `.env` values apply) and starts the BFF, logging to `data\bff.log`.
+
+Start against EveJS (legacy): set `EVE_BACKEND=evejs`, start EveJS so its gateway listens
+on `:26002`, then `npm start`. The rest of this README marks what applies to EveJS mode only.
+
+**Not yet working against EveSharper:** bots and pilot-training logins, offline-pilot skill
+and planet reads, the gRPC public gateway features, most GM slash commands (EveSharper has
+`slash.SlashCmd` but few commands registered), and every game feature EveSharper itself has
+not built (industry, contracts, missions, most corporation calls). The list of game-port
+calls and which of them EveSharper implements is
+[`docs/evesharper-gap-list.md`](docs/evesharper-gap-list.md), measured at EveSharper
+`473fdcfc` and already partly out of date.
 
 ## Why a browser client — the vision
 
@@ -46,20 +85,27 @@ disposable.** Closing a tab closes that client — the server never keeps drivin
   Web BFF  (src/server.js, :26500)        ← relay + session holder; deny-by-default
         │  the retail {service, method} call tuple
         ▼
-  EveJS gateway (eve.js, :26002)          ← the retail Handle_* handlers, unchanged
-        │
+  Game port (machoNet, TCP 26000)         ← the retail Handle_* handlers, unchanged
+        │                                   (EveJS mode: also the gateway, :26002)
         ▼
-  EveJS  = the game, the sole authority   ← owns all state + validation + persistence
+  EveSharper = the game, the sole authority ← owns all state + validation + persistence
 ```
 
-- **A chosen pilot is logged in as the retail client logs in.** Once a pilot is chosen, the
-  BFF holds its session on EveJS's **game port** (TCP 26000, machoNet, the port the retail
-  client uses): one connection for each pilot, kept open, with the server's own pushes
-  arriving on it. The gateway on 26002 is still what the BFF asks about the *account*
-  (its characters, an offline pilot's skills and queue) and what it used to hold every
-  pilot through. `EVEJS_PILOT_TRANSPORT=gateway` puts every pilot back on the gateway;
-  `EVEJS_PILOT_TRANSPORT_OVERRIDES="name=gateway"` does it for one account. The plan and
-  where it stands: [`docs/game-port-transport-plan.md`](docs/game-port-transport-plan.md).
+- **Login and pilots go over the game port, as the retail client's do.** With EveSharper
+  (`EVE_BACKEND=evesharper`, the default) `/api/login` validates the account name and
+  password by logging in on the game port (TCP 26000, machoNet): a wrong password is
+  refused and an unknown name is not created. The account id, the character list, the
+  ownership check on select, the roster and the health check all come from the game
+  port. The BFF keeps the password only in process memory, per web session (never on disk
+  or in the token), to log each pilot's game-port connection in; after a BFF restart,
+  players sign in again. A chosen pilot's session is one connection for each pilot, kept
+  open, with the server's own pushes arriving on it.
+- **EveJS mode (legacy).** With `EVE_BACKEND=evejs` the gateway on 26002 is still what the
+  BFF asks about the *account* (its characters, an offline pilot's skills and queue) and
+  what it used to hold every pilot through. `EVEJS_PILOT_TRANSPORT=gateway` puts every
+  pilot back on the gateway; `EVEJS_PILOT_TRANSPORT_OVERRIDES="name=gateway"` does it for
+  one account. The plan and where it stands:
+  [`docs/game-port-transport-plan.md`](docs/game-port-transport-plan.md).
 - **One socket for each pilot in a tab.** Once a pilot's session is under way, the page's
   requests for it and the server's pushes to it go on one WebSocket to the BFF
   (`/api/socket`), each request the same route it would be over HTTP. The routes and the
@@ -72,7 +118,7 @@ disposable.** Closing a tab closes that client — the server never keeps drivin
   login-gated read-only static routes (`/api/map/*`, `/api/names`, `/api/agents/find`)
   that serve EveJS's static reference export the way retail resolves names from its local
   static DB. The web process **never** touches gameplay SQLite.
-- **Deny-by-default, with a large pre-wired surface.** The gateway carries an allowlist of
+- **Deny-by-default, with a large pre-wired surface.** The bridge carries an allowlist of
   `{service, method}` pairs; a call not on it is refused. The checked cross-repo manifest
   currently pins **716 allowlisted pairs**, including **351 writes** that the generic call
   seam refuses and purpose-built BFF routes must own. The older “588/588” sweep was
@@ -120,7 +166,8 @@ tab stops the bot; the server never advances it on its own.
 ## Run
 
 Requires Node ≥ 22.18 (the TypeScript unit tests run natively under `node --test` via type
-stripping). EveJS must be running so its gateway is listening on `:26002`.
+stripping). EveSharper must be running with its game port on `:26000` (in EveJS mode,
+`EVE_BACKEND=evejs`, EveJS must be running so its gateway is listening on `:26002`).
 
 ```bash
 npm install
@@ -128,10 +175,12 @@ npm run build:web   # typecheck (tsc) + Vite build into public/dist/ (git-ignore
 npm start           # the BFF on http://127.0.0.1:26500
 ```
 
-Open `http://127.0.0.1:26500` and sign in with an existing EveJS **account name** and
-**any password** (emulator-style "who cares" login — passwords are not checked; unknown
-names are rejected). The login screen pings the server's health check once on load and
-won't let you attempt a login while EveJS is offline.
+Open `http://127.0.0.1:26500` and sign in with an existing **account name and its real
+password**. The BFF checks them by logging in on the game port; a wrong password is
+refused, and an unknown name is not created (accounts are created by the EveSharper
+operator's tools). In EveJS mode, as before, any password works and unknown names are
+rejected. The login screen pings the server's health check once on load and won't let you
+attempt a login while the game port is not answering (EveJS mode: while EveJS is offline).
 
 For UI iteration, use the hot-reloading dev server instead:
 
@@ -148,7 +197,9 @@ On Windows, start your EveJS server as usual and double-click the setup launcher
 SetupWebClient.bat
 ```
 
-Setup finds your EveJS folder and detects how the server is running. It asks whether
+Setup finds your EveJS folder and detects how the server is running. (Setup, the
+launcher and the Docker sections below were written for EveJS mode. For EveSharper, use
+`scripts/start-bff-evesharper.cmd` or the environment in [Backends](#backends).) It asks whether
 to run Web Companion directly on Windows or in Docker, then lets you select an EVE
 Online installation or continue without one. Enter the folder that contains `tq` and
 `ResFiles`. Setup checks `tq/start.ini`, `ResFiles`, `tq/resfileindex.txt`, and
@@ -188,8 +239,13 @@ to make that catalogue available.
 ## Docker (optional)
 
 Running this BFF in a container is optional — `npm start` above stays fully supported.
-EveJS itself may be native or in Docker independently, so there are four combinations,
-and **all four work**. The table shows the base launch commands.
+**This section and the compose files describe EveJS mode** (`EVE_BACKEND=evejs`): they
+point the BFF at the EveJS gateway. `compose.yaml` passes `EVE_BACKEND` through, defaulting
+to `evejs` (the EveJS overlay sets it); for EveSharper, set `EVE_BACKEND=evesharper` and `EVEJS_GAME_HOST`/`EVEJS_GAME_PORT` in `.env`
+to an address the container can reach (`host.docker.internal` for EveSharper on the host).
+Docker against EveSharper has not been verified. EveJS itself may be native or in Docker
+independently, so there are four combinations in EveJS mode, and **all four work**. The
+table shows the base launch commands.
 
 | EveJS | This BFF | Command | `EVEJS_WEB_GATEWAY_TOKEN` |
 | --- | --- | --- | --- |
@@ -231,6 +287,8 @@ in Docker. To run without client files, omit `compose.eve-client.yaml` and use t
 base commands in the table.
 
 ### Why a token, when you need one, and why the symptom is confusing
+
+*EveJS mode only (`EVE_BACKEND=evejs`).* EveSharper has no gateway, so no token applies.
 
 **The token is optional and setup does not create one.** EveJS's `getGatewayToken()` reads
 `EVEJS_WEB_GATEWAY_TOKEN` from the *server's* process environment and treats an unset value
@@ -310,23 +368,27 @@ Defaults assume both repos live side by side (e.g. under `.../GitHub/eve.js` and
 `.../GitHub/evejs-web-poc`). Optional environment variables:
 
 ```text
+EVE_BACKEND=evesharper         # evesharper (default) or evejs (legacy, dormant); see Backends
 PORT=26500
 HOST=127.0.0.1                 # 0.0.0.0 to host on a LAN/WAN (trusted-environment emulator)
-EVEJS_ROOT=/path/to/eve.js
-EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1
-EVEJS_WEB_GATEWAY_TOKEN=       # optional; only the two Docker-EveJS rows above need one
+EVEJS_ROOT=/path/to/eve.js     # static names and SDE; the checkout is EveJS's
+EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1   # EveJS mode only
+EVEJS_WEB_GATEWAY_TOKEN=       # EveJS mode only; optional; only the two Docker-EveJS rows above need one
 EVEJS_ICON_CACHE_DIR=/path/to/evejs-web-poc/data/icon-cache
 EVEJS_CLIENT_ROOT=             # installed EVE Online folder on the host, needed for MCC readiness and other client data
 EVEJS_CLIENT_LANGUAGE=en-us    # installed text resource code, for example de or fr
 EVEJS_NATIVE_CLIENT=auto       # Windows game-port pilots can use the installed client's Python layer; set off for JS paths
-EVEJS_PILOT_TRANSPORT=gameport # where a chosen pilot's session is held: gameport (default) or gateway
-EVEJS_PILOT_TRANSPORT_OVERRIDES= # single accounts, e.g. "alice=gateway,bob=gameport"
-EVEJS_GAME_HOST=               # the game port's host; default: the gateway's own host
-EVEJS_GAME_PORT=26000
+EVEJS_PILOT_TRANSPORT=gameport # where a chosen pilot's session is held: gameport (default) or gateway (EveJS mode only)
+EVEJS_PILOT_TRANSPORT_OVERRIDES= # EveJS mode only; single accounts, e.g. "alice=gateway,bob=gameport"
+EVEJS_GAME_HOST=               # the game port's host; EveSharper: 127.0.0.1; EveJS mode default: the gateway's own host
+EVEJS_GAME_PORT=26000          # EveSharper and EveJS both use 26000
 EVEJS_HOSTED_BOT_REACH=inprocess # how hosted bots ask this BFF: inprocess (default) or loopback (HTTP, as before)
 ```
 
-`npm run doctor` checks the game port as well as the gateway, and says which one is shut.
+`npm run doctor` follows `EVE_BACKEND`. With `evejs` it checks the gateway (reachability,
+authorization, readiness, push channel) and the game port the pilots use. With `evesharper`
+there is no gateway, so it skips those checks and checks only the game port: a TCP
+connection to `EVEJS_GAME_HOST`:`EVEJS_GAME_PORT` and the hello frame the server sends first.
 
 On Windows, `EVEJS_NATIVE_CLIENT=auto` uses the native layer when an installation,
 Python 3, and the required add-ons are available. The project ships Windows x64

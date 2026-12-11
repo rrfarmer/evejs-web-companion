@@ -9,8 +9,9 @@
 // So this does what Onboarding's "stop that bot" button already does: signs into
 // the account on a THROWAWAY per-session token ({token: ...} keeps the tab's
 // global storage untouched), reads, resolves the IDs it got back into names, and
-// signs that token out again. On a server whose login takes any password the
-// account name IS the credential, and no character is ever selected — nothing
+// signs that token out again. With no password given, the sign-in is a restore
+// of this tab's own earlier sign-in of the account (api.login), so it works only
+// for an account the player has typed the password of; no character is ever selected — nothing
 // undocks, nothing is claimed, and the pilot stays available to be brought
 // online for real a moment later.
 //
@@ -121,6 +122,11 @@ export async function refreshAccount(accountName: string): Promise<AccountRefres
 /**
  * Sign in, read the account's pilots into the roster, sign out. THROWS — each
  * caller decides whether a failure is worth telling the player about.
+ *
+ * A sign-in with a TYPED password is not signed out: that session is where the
+ * BFF keeps the password (in memory) and the tab remembers its token, so the
+ * restores that follow (a refresh, a launch, the next roster refresh) can sign
+ * the account in again without asking for it. It ends at its 12-hour expiry.
  */
 async function readAccountInto(
   accountName: string,
@@ -140,15 +146,15 @@ async function readAccountInto(
     rememberCharacters(accountName, selection.characters, await resolveRosterNames(selection.characters, token));
     return selection.characters;
   } finally {
-    if (token !== null) {
+    if (token !== null && password === "") {
       await apiLogout({ token }).catch(() => {});
     }
   }
 }
 
 /**
- * Add an account to the hangar — the login modal's whole job. Signs in (any
- * password; an unknown name mints a new account, R2) and records its pilots. NO
+ * Add an account to the hangar — the login modal's whole job. Signs in (the
+ * game account's name and password) and records its pilots. NO
  * character is selected: adding an account is not the same decision as bringing
  * a pilot online, and the hangar keeps those two apart.
  *

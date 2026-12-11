@@ -1999,7 +1999,7 @@
     rosterBusy = true;
     error = "";
     try {
-      await pilot.flow.logout();
+      await pilot.flow.logout({ forgetAccount: true });
       if (session !== pilot) return;
       live?.close();
       live = null;

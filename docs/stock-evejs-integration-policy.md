@@ -1,5 +1,11 @@
 # Stock EveJS integration policy
 
+> **Note, 2026-12-10:** Web Companion's target is now EveSharper (C#) over the machoNet
+> game port; EveSharper is the supported backend and Web Companion is a first-class client
+> of it. The policy below describes the legacy EveJS mode (`EVE_BACKEND=evejs`, dormant) and
+> is kept as written. EveSharper has no EveJS gateway, so the gateway-specific parts
+> (`/session/select`, gateway leases, the gateway token) do not apply to it.
+
 Web Companion targets the published stock EveJS interfaces and original game protocol. The clean stock source is authoritative. Do not change EveJS core, add private runtime endpoints, install WC authority patches, or move those patches into a mod. A local `-test` runtime or patched server is not evidence of upstream support. Unsupported authority must produce a deliberate refusal or UNKNOWN observation, never fabricated readiness.
 
 Discuss any proposed server-side extension with Farmer, Tokeiito or the relevant upstream contributor before implementation. Prefer real-client and existing stock semantics. A proper mod may be considered only after explicit upstream agreement; that agreement must establish its optional feature contract rather than making it a hidden dependency of generic WC functionality.

@@ -333,6 +333,13 @@ const BRIDGE_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   EDGE_OWNER_REQUEST_TIMEOUT: "The game server did not answer in time.",
   EDGE_OWNER_OVERLOADED: "The game server is busy right now. Try again in a moment.",
   AUTH_REQUIRED: "You are signed out. Sign in again to carry on.",
+  // --- BFF login with no gateway (src/server.js loginOnGamePort) ---
+  LOGIN_AUTH_FAILED: "The game server refused that account name or password.",
+  LOGIN_PASSWORD_REQUIRED: "Enter the account's password.",
+  SESSION_PASSWORD_LOST: "This server no longer holds that sign-in. Type the password again.",
+  LOGIN_ACCOUNT_BANNED: "The game server says that account is banned.",
+  LOGIN_REFUSED: "The game server refused the login.",
+  GAME_SERVER_UNREACHABLE: "The game server is not answering. Check that it is running.",
   NO_LIVE_SESSION: "No character is online. Pick a character first.",
   SESSION_NOT_FOUND: "The live session ended. Pick your character again.",
 

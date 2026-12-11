@@ -177,6 +177,13 @@ implementation at select time. The default was `gateway` until Phase 5 and is `g
 
 ### 2.3 What stays on HTTP, permanently
 
+> **Note, 2026-12-10:** the list below describes EveJS mode (`EVE_BACKEND=evejs`, now
+> legacy). With EveSharper, the supported backend, nothing stays on the EveJS HTTP gateway:
+> EveSharper has none. Moved to the game port: web login (the real password is checked by
+> logging in on the game port), the account id, the character list, the ownership check on
+> select, the roster, and the health check. Offline-pilot skill and planet reads, the
+> training/bot logins and the public-gateway features have no game-port path yet.
+
 The retail protocol only sees the logged-in character. Management needs more:
 
 - **eve.js gateway, account-level only:** `health`, `status`, `accounts`, `account`,

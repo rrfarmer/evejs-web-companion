@@ -128,8 +128,11 @@
   });
 
   // Restore-on-refresh: bring each retained pilot back online by re-signing in
-  // (any password) and re-selecting — the same tested path as a manual add, so
-  // no token is persisted and a since-expired BFF session just re-selects. Done
+  // and re-selecting — the same tested path as a manual add. No password is
+  // persisted: the empty password sends the token this tab signed that account
+  // in with (api.login), which the BFF accepts while it still holds the
+  // password, and else answers SESSION_PASSWORD_LOST / LOGIN_PASSWORD_REQUIRED,
+  // so the pilot is skipped and the hangar's login dialog takes the password. Done
   // sequentially: the first sign-in warms a cold gateway, and pilots light up in
   // the bar one at a time. A pilot that can't come back (account gone, character
   // taken, server down) is skipped rather than blocking the rest.
@@ -241,7 +244,7 @@
   //
   // The hangar decides WHICH pilots; only this component can create a session,
   // so the doing lives here. It is the restore loop above generalised: sign in
-  // (any password), select, keep the session — one pilot at a time, and for the
+  // (a restore of the typed sign-in), select, keep the session — one pilot at a time, and for the
   // same reason. A browser allows about six connections per origin, and six
   // simultaneous sign-ins fill that pool with sign-ins, so the seventh request
   // of any kind waits behind them. Sequentially, each pilot also LANDS

@@ -10,6 +10,11 @@ browser --POST /api/bridge/call--> web BFF --POST /_evejs-web/v1/call--> EveJS g
 
 ## Gateway route (eve.js)
 
+> **Note, 2026-12-10:** this gateway route is EveJS mode only (`EVE_BACKEND=evejs`, legacy).
+> EveSharper, the supported backend, has no `/_evejs-web/v1` gateway and is reached over
+> the game port; the gateway is not required there. The sections below describe the
+> gateway contract as written.
+
 `POST http://<evejs-host>:26002/_evejs-web/v1/call`
 
 Authorization is the existing gateway rule: tokenless requests are accepted from loopback only; otherwise the `x-evejs-web-token` header (or `Authorization: Bearer`) must match `EVEJS_WEB_GATEWAY_TOKEN`.
@@ -3554,6 +3559,10 @@ to character select).
 The server-side client is `src/eveGatewayClient.js` — since R9b it is the bridge surface plus four v1 reads (`getAccount`, `listCharacters`, `getSnapshot`, `getStatus`/`getGatewayHealth`) and nothing else: `callMethod(service, method, args, kwargs, sessionFields, bridgeSessionID?)`, `selectCharacter(args, kwargs, sessionFields)`, `releaseBridgeSession(bridgeSessionID, sessionFields?)`, `readFlightStatus(bridgeSessionID, sessionFields)` (R5a), `readSpaceSnapshot(bridgeSessionID, sessionFields)` (R11), `readChat(bridgeSessionID, channel, sessionFields, options?)` / `sendChat(bridgeSessionID, channel, message, sessionFields)` (R7), and the R3 bound-object pair `bindObject(service, method, args, kwargs, sessionFields, bridgeSessionID)` / `callBoundMethod(service, method, args, kwargs, sessionFields, bridgeSessionID, boundHandle)`. The TS browser client consumes the BFF routes only and never sees the bridgeSessionID or any boundHandle.
 
 ## Login semantics (who-cares, R1)
+
+> **Note, 2026-12-10:** the semantics below are EveJS mode only. With EveSharper
+> (`EVE_BACKEND=evesharper`, the default) `/api/login` checks the real password by logging
+> in on the game port, refuses a wrong one, and never creates an account.
 
 `POST /api/login` with `{ "username", "password"? }`:
 

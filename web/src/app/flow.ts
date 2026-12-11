@@ -6383,7 +6383,8 @@ export interface AppFlow {
   hearInBackground(): Promise<void>;
   /** Release the persistent session (character offline), back to the select list. */
   releaseSession(): Promise<void>;
-  logout(): Promise<void>;
+  /** `forgetAccount`: a player's own "Sign out" -- the BFF also drops every password it holds for the account. */
+  logout(options?: { forgetAccount?: boolean }): Promise<void>;
   /** The pilot this flow holds, as it is now; null with none online. What another flow attaches to it with. */
   heldPilot(): HeldPilot | null;
   /**
@@ -45865,14 +45866,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     },
 
-    async logout() {
+    async logout(logoutOptions?: { forgetAccount?: boolean }) {
       // The server may refuse logout while recovery is pending. In that case
       // the held pilot, recovery check and push stream must stay usable.
       beginSessionClose();
       try {
         // An unopened onboarding slot has no login to release. In particular it
         // must never ask the server to clear the cookie belonging to another slot.
-        if (!(options.perSessionToken && callOptions.token === null)) await api.logout(callOptions);
+        if (!(options.perSessionToken && callOptions.token === null)) await api.logout(callOptions, logoutOptions?.forgetAccount === true);
         conversations.reset();
         directTrades.reset();
         duelInvitationSignal.set(null);

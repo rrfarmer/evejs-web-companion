@@ -1,5 +1,13 @@
 name: evejs-web-poc
 
+# EveJS MODE (as of 2026-12-10): this file and compose.evejs-docker.yaml were
+# written for EVE_BACKEND=evejs, the legacy dormant mode, and point the BFF at
+# the EveJS gateway; they pass EVE_BACKEND=evejs unless .env says otherwise (the
+# BFF's own default outside Docker is evesharper). EveSharper (the supported
+# target) has no gateway; for it set EVE_BACKEND=evesharper and
+# EVEJS_GAME_HOST/EVEJS_GAME_PORT in .env to an address the container can reach.
+# Not verified in Docker.
+#
 # Running the BFF in a container is OPTIONAL — `npm start` on the host is still
 # fully supported and needs nothing in this file.
 #
@@ -37,7 +45,12 @@ services:
       context: .
       dockerfile: Dockerfile
     environment:
-      # EveJS is on the host, reachable through the published loopback port.
+      # This file is an EveJS setup (the gateway below), so it defaults to evejs
+      # here; the BFF's own default outside Docker is evesharper. Set
+      # EVE_BACKEND=evesharper in .env to point the container at EveSharper.
+      EVE_BACKEND: ${EVE_BACKEND:-evejs}
+      # EveJS mode only: EveJS is on the host, reachable through the published
+      # loopback port.
       EVEJS_GATEWAY_URL: http://host.docker.internal:26002/_evejs-web/v1
       # Unset arrives empty, which EveJS reads as "no token configured".
       EVEJS_WEB_GATEWAY_TOKEN: ${EVEJS_WEB_GATEWAY_TOKEN:-}

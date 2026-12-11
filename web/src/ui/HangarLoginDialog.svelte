@@ -58,11 +58,9 @@
       <button type="button" class="hangar-dialog-close" aria-label="Close" onclick={onClose}>✕</button>
     </div>
     <div class="hangar-dialog-body">
-      <!-- R2: the login is also account creation — an unknown name is minted
-           server-side, so say so here rather than surprising the player. -->
       <p class="hangar-dialog-note">
-        Sign in with your EveJS account name — any password works. A new name
-        creates a new account, and its pilots get their own group here.
+        Sign in with your game account name and password. Its pilots get their
+        own group here.
       </p>
       <form onsubmit={submit}>
         <label class="hangar-field-label" for="hangar-login-account">Account</label>
@@ -71,7 +69,7 @@
           class="hangar-input"
           type="text"
           autocomplete="username"
-          placeholder="EveJS account"
+          placeholder="Account name"
           bind:value={account}
           disabled={busy}
         />
@@ -81,7 +79,7 @@
           class="hangar-input"
           type="password"
           autocomplete="current-password"
-          placeholder="anything"
+          placeholder="Password"
           bind:value={password}
           disabled={busy}
         />

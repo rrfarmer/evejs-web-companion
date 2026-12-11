@@ -1,6 +1,10 @@
 "use strict";
 
-// Account/character lookup for the auth path (slimmed by goal R9b).
+// Account/character lookup for the auth path (slimmed by goal R9b), through EveJS's REST gateway.
+//
+// This is the EVE_BACKEND=evejs store. With EVE_BACKEND=evesharper (the default) the server uses
+// src/evesharperStore.js instead -- the same five functions answered from the game port and the passwords the BFF
+// holds -- and nothing in this file runs.
 //
 // This module used to be the whole legacy "emulation snapshot" store: skill /
 // inventory / industry / planet dashboards, character-control claim/renew/
@@ -11,7 +15,7 @@
 //
 // What survives is exactly what the auth + session surface needs:
 //   - getAccount(username)                     -> requireAuth + POST /api/login
-//   - createAccount(username)                  -> POST /api/login auto-create (R2)
+//   - createAccount(username)                  -> POST /api/login auto-create (R2, evejs only)
 //   - listCharactersForAccount(accountID)      -> the login response payload
 //   - getCharacterForAccount(accountID, id)    -> ownership check in
 //                                                 POST /api/bridge/select

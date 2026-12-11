@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Who-cares login (roadmap section 6): an existing EveJS account username
-  // signs in with any password, including an empty one.
+  // Login: the game server's account name and password. The server checks them by logging in on the game port,
+  // and a wrong pair is refused with its own words (LOGIN_AUTH_FAILED), shown under the form. (A server running the
+  // Node EveJS emulator still takes any password for an existing account.)
   //
   // Gated on the boot health ping (main.ts -> flow.checkHealth, once per page
   // load, never a poll): while the server's state is unknown the form waits, and
@@ -55,18 +56,14 @@
 
     {#if offline}
       <p class="login-status offline" role="alert">
-        The server is offline — login is unavailable. Start EveJS and refresh the page.
+        The server is offline — login is unavailable. Start the game server and refresh the page.
       </p>
     {:else if !online}
       <p class="login-status checking">Checking server…</p>
     {/if}
 
-    <!-- R2: the login is also account creation — an unknown name is minted
-         server-side (emulator devAutoCreateAccounts parity), so say so here
-         rather than surprising the player on the next screen. -->
     <p class="note">
-      Sign in with your EveJS account name — any password works. A new name
-      creates a new account.
+      Sign in with your game account name and password.
     </p>
     <form onsubmit={submit}>
       <label>
@@ -75,7 +72,7 @@
           type="text"
           bind:value={username}
           autocomplete="username"
-          placeholder="EveJS account"
+          placeholder="Account name"
           disabled={!online}
         />
       </label>
@@ -85,7 +82,7 @@
           type="password"
           bind:value={password}
           autocomplete="current-password"
-          placeholder="anything"
+          placeholder="Password"
           disabled={!online}
         />
       </label>

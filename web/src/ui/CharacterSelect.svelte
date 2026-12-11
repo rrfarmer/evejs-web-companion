@@ -56,7 +56,7 @@
   async function logout(): Promise<void> {
     error = "";
     try {
-      await flow.logout();
+      await flow.logout({ forgetAccount: true });
     } catch (cause) {
       error = String(cause);
     }

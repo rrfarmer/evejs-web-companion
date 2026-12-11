@@ -11,10 +11,11 @@
 // SECURITY TRADE, DELIBERATE AND LOCAL TO THIS POC: a token this module can
 // read is a token an XSS bug can steal. `httpOnly` existed to stop exactly
 // that, and moving off it gives that protection up. Acceptable HERE because
-// the BFF is a companion to a local dev emulator whose login accepts ANY
-// password for ANY existing username (src/server.js /api/login, goal R1) —
-// there is no secret left to protect. DO NOT COPY THIS into anything a network
-// can reach; see the matching note above `setSessionCookie` in src/server.js.
+// the BFF is a companion to a local dev emulator. The token never carries the
+// account's password (the BFF holds that in memory, src/heldCredentials.js),
+// but a stolen token still drives its session. DO NOT COPY THIS into anything
+// a network can reach; see the matching note above `setSessionCookie` in
+// src/server.js.
 //
 // There is no per-call token override here on purpose. In a browser each tab is
 // its own JavaScript realm with its own copy of this module, so "the module's
@@ -85,6 +86,77 @@ export function setSessionToken(token: string | null): void {
   } catch {
     // A full or unavailable store costs persistence across a reload, not the
     // session: cachedToken still carries it for the life of this page.
+  }
+}
+
+// The token of each account this TAB signed in with a typed password, so a later sign-in of the same account with no
+// password (a refresh's restore, the hangar's launch and roster refresh) can show the BFF that session and be let
+// back in without typing it again (src/server.js loginOnGamePort). sessionStorage, like the tab's own token: gone
+// with the tab, never the password itself.
+const ACCOUNT_TOKENS_KEY = "evejs_web_poc_account_tokens";
+let accountTokens: Record<string, string> = {};
+
+function readAccountTokens(): Record<string, string> {
+  if (storage) {
+    try {
+      const raw = storage.getItem(ACCOUNT_TOKENS_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...(parsed as Record<string, string>) };
+      }
+    } catch {
+      // Fall through to the in-memory copy.
+    }
+  }
+  return { ...accountTokens };
+}
+
+function writeAccountTokens(next: Record<string, string>): void {
+  accountTokens = next;
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.setItem(ACCOUNT_TOKENS_KEY, JSON.stringify(next));
+  } catch {
+    // Costs persistence across a reload, not the page's own copy.
+  }
+}
+
+/** Remember the token a typed-password sign-in of `username` got. */
+export function rememberAccountToken(username: string, token: string): void {
+  if (token.length === 0) {
+    return;
+  }
+  writeAccountTokens({ ...readAccountTokens(), [username.trim()]: token });
+}
+
+/** The token this tab last signed `username` in with a typed password, or null. */
+export function recallAccountToken(username: string): string | null {
+  const token = readAccountTokens()[username.trim()];
+  return typeof token === "string" && token.length > 0 ? token : null;
+}
+
+/** Forget the token remembered for `username` (the exact name: the game server tells "Farmer" from "farmer"). */
+export function forgetAccountTokenOf(username: string): void {
+  const current = readAccountTokens();
+  const key = username.trim();
+  if (key in current) {
+    const { [key]: _gone, ...kept } = current;
+    void _gone;
+    writeAccountTokens(kept);
+  }
+}
+
+/** Forget a signed-out token wherever an account's entry holds it. */
+export function forgetAccountToken(token: string | null | undefined): void {
+  if (typeof token !== "string" || token.length === 0) {
+    return;
+  }
+  const current = readAccountTokens();
+  const kept = Object.fromEntries(Object.entries(current).filter(([, value]) => value !== token));
+  if (Object.keys(kept).length !== Object.keys(current).length) {
+    writeAccountTokens(kept);
   }
 }
 

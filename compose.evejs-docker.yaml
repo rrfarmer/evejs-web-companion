@@ -1,5 +1,10 @@
 # Overlay for: BFF in Docker AND EveJS in Docker.
 #
+# EveJS MODE ONLY (as of 2026-12-10): this overlay is inherently EveJS-only. It
+# sets the EveJS gateway target and mounts EveJS's own volume, and it applies
+# only with EVE_BACKEND=evejs (the legacy, dormant mode), which it sets below.
+# EveSharper has no gateway and does not use this file.
+#
 #   docker compose -f compose.yaml -f compose.evejs-docker.yaml up --build --detach
 #
 # Bring eve.js/compose.yaml up FIRST. It owns both the evejs-net bridge and the
@@ -17,6 +22,8 @@
 services:
   bff:
     environment:
+      # This overlay is the EveJS setup: the BFF must use its gateway.
+      EVE_BACKEND: evejs
       # `evejs-server` is the network alias eve.js/compose.yaml puts on its
       # `server` service. 26002 is that container's own listener, not a
       # published port.

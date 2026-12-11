@@ -24,8 +24,12 @@ import {
 } from "../bridge/charCreation.ts";
 import {
   clearSessionToken,
+  forgetAccountToken,
+  forgetAccountTokenOf,
   getSessionToken,
   allowSessionCookie,
+  recallAccountToken,
+  rememberAccountToken,
   sessionAuthHeaders,
   setSessionToken,
   tokenAuthHeaders,
@@ -395,13 +399,24 @@ function asNumberOrNull(value: JsonValue | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** Who-cares login (roadmap section 6): any password signs an existing account in. */
+/**
+ * Sign an account in: its game-server name and password (POST /api/login). The server checks them by logging in on
+ * the game port and answers a wrong pair 401 LOGIN_AUTH_FAILED. An EMPTY password is a restore, not a guess: it
+ * carries the token this tab last signed that account in with, which the server accepts while it still holds the
+ * account's password (else 401 SESSION_PASSWORD_LOST or LOGIN_PASSWORD_REQUIRED, and the page shows its login form).
+ * A server running the Node EveJS emulator takes any password for an existing account.
+ */
 export async function login(
   username: string,
   password: string,
   options: ApiOptions = {},
 ): Promise<LoginResult> {
-  const data = await postJson("/api/login", { username, password }, options);
+  const restoreToken = password === "" && !options.token ? recallAccountToken(username) : null;
+  const data = await postJson(
+    "/api/login",
+    { username, password },
+    restoreToken === null ? options : { ...options, token: restoreToken },
+  );
   const sessionToken =
     typeof data.sessionToken === "string" && data.sessionToken.length > 0
       ? data.sessionToken
@@ -416,6 +431,9 @@ export async function login(
   if (sessionToken !== null && !("token" in options)) {
     setSessionToken(sessionToken);
   }
+  if (sessionToken !== null && password !== "") {
+    rememberAccountToken(username, sessionToken);
+  }
   const account = (data.account ?? {}) as { accountID?: JsonValue; username?: JsonValue };
   return {
     accountID: asNumberOrNull(account.accountID) ?? 0,
@@ -425,8 +443,14 @@ export async function login(
   };
 }
 
-export async function logout(options: ApiOptions = {}): Promise<void> {
-  await postJson("/api/logout", {}, options);
+export async function logout(options: ApiOptions = {}, forgetAccount = false): Promise<void> {
+  const data = await postJson("/api/logout", forgetAccount ? { forgetAccount: true } : {}, options);
+  forgetAccountToken("token" in options ? options.token : getSessionToken());
+  // A player's own sign-out also ends the BFF's hold on the account's password: the token this tab remembered for
+  // the account is then no use, so an empty-password sign-in of it must not find one to present.
+  if (forgetAccount && typeof data.forgotten === "string") {
+    forgetAccountTokenOf(data.forgotten);
+  }
   // A rejected logout keeps the pilot held on the BFF. Preserve the carrier
   // so the exact same owner can finish recovery or retry a failed release.
   // Per-session flows clear their own token after this confirmed response.

@@ -88,6 +88,8 @@ const { createMapLocationInfo } = require("./mapLocationInfo");
 const { createFactionInfo } = require("./factionInfo");
 const { retailForm } = require("./gamePort/retailCalls");
 const { gameEndpoint } = require("./gamePort/tcp");
+const { createHeldCredentials } = require("./heldCredentials");
+const { createEvesharperStore } = require("./evesharperStore");
 const { createPublicGateway, publicGatewayUrl } = require("./gamePort/publicGateway");
 const { attachPilotSocket } = require("./pilotSocket");
 const { createInProcessFetch, hostedBotReach } = require("./inProcessFetch");
@@ -168,7 +170,24 @@ function createApp(options = {}) {
 const effectiveCatalog = options.effectiveCatalog || createEffectiveCatalog();
 const staticData = options.staticData || staticDataModule.createStaticData(effectiveCatalog);
 const app = express();
-const store = options.eveStore || eveStore;
+// EVE_BACKEND (src/config.js): "evesharper" has no REST gateway, so accounts and characters come from the game port
+// and the passwords the BFF holds for its web sessions; "evejs" is the gateway as before. An app built around an
+// injected store or gateway client keeps that one.
+if (!["evesharper", "evejs"].includes(config.eveBackend)) {
+  throw new Error(`EVE_BACKEND is "${config.eveBackend}": it is evesharper (the default) or evejs.`);
+}
+const noGateway = config.eveBackend === "evesharper" && !options.eveStore && !options.eveGatewayClient;
+app.locals.noGateway = noGateway;
+// The passwords of this BFF's web sessions, in memory only (src/heldCredentials.js).
+const credentials = options.heldCredentials || createHeldCredentials();
+const store = options.eveStore || (noGateway
+  ? createEvesharperStore({
+    credentials,
+    pilots: () => gateway,
+    probe: () => gamePortPilots.probe(),
+    endpoint: gameEndpoint(options.env || process.env),
+  })
+  : eveStore);
 let replenishment;
 const mutationFence = createPilotMutationFence({ heldSessions: { values: () => bridgeSessions.values() },
   assertWritable: (pilot, lease) => replenishment?.assertWritable(pilot, lease),
@@ -227,8 +246,17 @@ const gamePortPilots = options.gamePortPilots !== undefined
     ? pilotPort.createGamePortPilots({
       ...pilotPort.pilotTypeLookups(() => staticData),
       onLoginProgram: effectiveCatalog.observeLogin,
-      // "Released" is said once the server itself has the character offline.
-      isOnline: async (accountID, characterID) => (await accountGateway.getCharacterStatus(accountID, characterID))?.online,
+      // "Released" is said once the server itself has the character offline. With no gateway there is nothing to ask:
+      // the game port offers no status call, and this BFF's own pilot table is emptied before the wait would start,
+      // so asking it would say "released" at once and mean nothing. So in this mode there is NO wait (isOnline unset):
+      // "released" means this BFF has closed the pilot's connection, and the server is the authority on the rest -- a
+      // reselect that lands while its logoff is still finishing is refused by it as already online, and that refusal
+      // reaches the player (who selects again). No fixed sleep is added.
+      isOnline: noGateway
+        ? undefined
+        : async (accountID, characterID) => (await accountGateway.getCharacterStatus(accountID, characterID))?.online,
+      // EveSharper checks the password: the one this account's web login typed, held in memory (heldCredentials.js).
+      ...(noGateway ? { passwordFor: (userName, accountID) => credentials.passwordFor(userName, accountID) } : {}),
       // Each pilot's public gateway notices, on the connection its gateway requests go on (gamePort/publicGateway.js).
       gatewayNotices: (pilot, onNotice) => sharedPublicGateway().consume(pilot, onNotice),
       gatewayRequest: (pilot, type, payload) => sharedPublicGateway().request(pilot, type, payload),
@@ -363,6 +391,13 @@ const gamePortPilots = options.gamePortPilots !== undefined
     })
     : null;
 app.locals.gamePortPilots = gamePortPilots;
+// With no gateway, the game port is the only door: a setting that sends accounts to the gateway has nowhere to go.
+if (noGateway) {
+  const toGateway = pilotSetting && (pilotSetting.fallback !== "gameport" || [...pilotSetting.overrides.values()].includes("gateway"));
+  if (!gamePortPilots || typeof gamePortPilots.loginAccount !== "function" || toGateway) {
+    throw new Error("EVE_BACKEND=evesharper has no gateway: pilots must be on the game port (EVEJS_PILOT_TRANSPORT=gameport, no gateway override).");
+  }
+}
 // What a socket's hello is checked by (src/pilotSocket.js): whether a token is a web session's. Each operation
 // carried on the socket is then authenticated by its own route, as over HTTP.
 app.locals.verifySessionToken = (token) => (options.webAuth || webAuth).verifySessionToken(token);
@@ -642,13 +677,13 @@ function parseCookies(header) {
 // SECURITY TRADE — DELIBERATE, AND LOCAL TO THIS POC. A token the page's own
 // JavaScript can read is a token an XSS bug can steal; `httpOnly` existed to
 // prevent precisely that, and we are giving it up. That is acceptable HERE and
-// only here: this BFF is a companion to a LOCAL DEV EMULATOR whose login
-// accepts ANY password for ANY existing username (see /api/login below, goal
-// R1) — there is no secret left for httpOnly to protect. DO NOT COPY THIS
-// PATTERN into anything reachable from a network. If this app ever grows real
-// credentials, per-tab identity has to be solved some other way (a per-tab
-// path-scoped cookie, or a session id in the URL path) and the token must go
-// back to being httpOnly.
+// only here: this BFF is a companion to a LOCAL DEV EMULATOR (see /api/login
+// below). The token itself carries no password -- the password the player
+// typed stays in this process's memory (src/heldCredentials.js) -- but a stolen
+// token still drives the session it names for as long as the BFF holds it.
+// DO NOT COPY THIS PATTERN into anything reachable from a network: per-tab
+// identity would have to be solved some other way (a per-tab path-scoped
+// cookie, or a session id in the URL path) and the token go back to httpOnly.
 function setSessionCookie(res, token) {
   res.cookie(config.sessionCookieName, token, {
     httpOnly: true,
@@ -717,6 +752,24 @@ function makeRequireAuth({ allowQueryParam = false, cleanupSession = true } = {}
       return;
     }
 
+    if (noGateway) {
+      // No gateway to ask who this is: the signed token says it, and the BFF's own state must agree. The state is
+      // the password the web session's login left in memory (heldCredentials.js): without it the session cannot
+      // log in on the game port again, so it is as good as signed out.
+      const heldLogin = credentials.get(payload.sessionID);
+      if (!heldLogin || heldLogin.accountID !== Number(payload.accountID) ||
+          heldLogin.username !== String(payload.username || "")) {
+        if (cleanupSession) clearSessionCookie(res);
+        res.status(401).json({ ok: false, error: "AUTH_REQUIRED", reason: heldLogin ? "ACCOUNT_MISMATCH" : "SESSION_PASSWORD_LOST" });
+        return;
+      }
+      req.account = { username: heldLogin.username, accountID: heldLogin.accountID, role: "0", chatRole: "0", banned: false };
+      req.webSessionID = payload.sessionID;
+      const heldPilot = bridgeSessions.get(req.webSessionID);
+      if (heldPilot && req.path.startsWith("/api/bridge/")) assertHeldRequestGeneration(req, heldPilot);
+      next();
+      return;
+    }
     try {
       // Cached for a few seconds (src/accountCache.js). This lookup used to be
       // a gateway round trip on EVERY authenticated request — 51% of all owner
@@ -793,6 +846,8 @@ app.use("/api/bridge", (req, res, next) => {
     next();
   } catch (error) { next(error); }
 });
+// With no gateway (EVE_BACKEND=evesharper) `gateway` below is the game port's status (src/evesharperStore.js): online
+// exactly when the port accepts a connection and opens with its hello. The web reads gateway.runtime.ready.
 app.get("/api/health", async (req, res) => {
   try {
     const storeStatus = await store.getStatus();
@@ -812,18 +867,21 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
-// Who-cares web login (roadmap section 6, goals R1 + R2): an EveJS account
-// username signs in with ANY password, including an empty one — the password
-// is not checked at all — and an UNKNOWN username is auto-created through the
-// gateway. Both halves deliberately mirror the emulator's retail-path
-// dev flags (devSkipPasswordValidation + devAutoCreateAccounts): the web login
-// behaves exactly like a retail client's first login against this dev server.
-// The gateway owns the auto-create policy — when devAutoCreateAccounts is off
-// it refuses with ACCOUNT_CREATE_DISABLED and unknown usernames keep their
-// clear 401. The scrypt web-password store is BYPASSED, NOT DELETED:
-// src/webAuth.js verifyWebPassword/upsertWebPassword, data/web-users.json, and
-// `npm run webpass` stay in place (data-preservation rule) but are deprecated
-// for login.
+// Web login. Two backends (EVE_BACKEND, src/config.js):
+//
+//   evesharper (the default): the account name and its REAL password are checked by logging in on the game port,
+//   as the retail client does (loginOnGamePort below). Nothing is created; the game server owns accounts. The
+//   password is kept in this process's memory for the web session (src/heldCredentials.js), because every later
+//   game-port login of the account needs it.
+//
+//   evejs (the Node emulator with its REST gateway): the who-cares login of roadmap section 6, goals R1 + R2 -- an
+//   existing account signs in with ANY password, including an empty one (the password is not checked), and an
+//   UNKNOWN username is auto-created through the gateway, mirroring the emulator's retail-path dev flags
+//   (devSkipPasswordValidation + devAutoCreateAccounts). The gateway owns the auto-create policy: with
+//   devAutoCreateAccounts off it refuses with ACCOUNT_CREATE_DISABLED and unknown usernames get a clear 401.
+//
+// The scrypt web-password store is BYPASSED, NOT DELETED: src/webAuth.js verifyWebPassword/upsertWebPassword,
+// data/web-users.json, and `npm run webpass` stay in place (data-preservation rule) but are deprecated for login.
 // Training account creation is explicit and never installs a cockpit cookie.
 for (const action of ["create", "recover"]) {
   app.post(`/api/pilot-training/accounts/${action}`, async (req, res, next) => {
@@ -831,9 +889,102 @@ for (const action of ["create", "recover"]) {
     catch (error) { next(error); }
   });
 }
+// POST /api/login with no gateway (EVE_BACKEND=evesharper). Request { username, password }. Answers:
+//   200 { ok, sessionToken, account: { username, accountID, role, banned }, accountCreated: false, characters: [] }
+//   400 ACCOUNT_INVALID          no account name
+//   401 LOGIN_AUTH_FAILED        the game server refused the name or password
+//   401 LOGIN_PASSWORD_REQUIRED  an empty password with no valid token of that account's to restore from
+//   401 SESSION_PASSWORD_LOST    a valid token of that account whose web session no longer holds its password
+//                                (this BFF restarted): sign in again
+//   503 GAME_SERVER_UNREACHABLE  the game port did not answer
+// A RESTORE is an empty password plus a valid token (bearer, else cookie) of the same account whose web session
+// still holds its password: no game login is made, and the answer is a NEW token (its own session id, as every
+// login has) holding a copy of that password, so a caller that signs the new session out leaves the old one alone.
+// A typed password that the BFF already holds for that account (another tab, a restore's source) is not logged in
+// again either: a second game login of an account closes its first.
+async function loginOnGamePort(req, res, next, existingAccountLogin) {
+  const username = String(req.body && req.body.username || "").trim();
+  const password = req.body && typeof req.body.password === "string" ? req.body.password : "";
+  try {
+    if (!username) {
+      res.status(400).json({ ok: false, error: "ACCOUNT_INVALID", message: "Enter the account name." });
+      return;
+    }
+    let accountID;
+    let restoredFrom = null;
+    if (password === "") {
+      const carried = auth.verifySessionToken(readSessionToken(req));
+      // The name is compared exactly: EveSharper tells "Farmer" from "farmer", so one's token is not the other's.
+      const carriedOwn = carried && String(carried.username || "") === username ? carried : null;
+      const heldLogin = carriedOwn ? credentials.get(carriedOwn.sessionID) : null;
+      if (!heldLogin || heldLogin.accountID !== Number(carriedOwn.accountID)) {
+        res.status(401).json(carriedOwn
+          ? { ok: false, error: "SESSION_PASSWORD_LOST", message: "This server no longer holds that sign-in. Type the password again." }
+          : { ok: false, error: "LOGIN_PASSWORD_REQUIRED", message: "Enter the account's password." });
+        return;
+      }
+      accountID = heldLogin.accountID;
+      restoredFrom = carriedOwn.sessionID;
+    } else {
+      accountID = credentials.verifiedAccount(username, password);
+      if (accountID === null) {
+        try {
+          accountID = (await gamePortPilots.loginAccount(username, password)).accountID;
+        } catch (error) {
+          const code = error && error.code;
+          if (code === "LOGIN_AUTH_FAILED") {
+            res.status(401).json({ ok: false, error: "LOGIN_AUTH_FAILED", message: "The game server refused that account name or password." });
+            return;
+          }
+          if (code === "LOGIN_ACCOUNT_BANNED") {
+            res.status(403).json({ ok: false, error: "LOGIN_ACCOUNT_BANNED", message: "The game server says that account is banned." });
+            return;
+          }
+          if (code === "LOGIN_REFUSED") {
+            res.status(403).json({ ok: false, error: "LOGIN_REFUSED", message: "The game server refused the login." });
+            return;
+          }
+          if (code === "EVE_GATEWAY_UNREACHABLE" || code === "EVE_GATEWAY_TIMEOUT") {
+            res.status(503).json({ ok: false, error: "GAME_SERVER_UNREACHABLE", message: "The game server is not answering." });
+            return;
+          }
+          throw error;
+        }
+      }
+    }
+    const account = { username, accountID, role: "0", chatRole: "0", banned: false };
+    // R42: one token, both carriers (see the evejs path below).
+    // A restored copy never outlives its source: its token is minted for what is left of the source's life (less a
+    // second, for the time between reading it and minting), so a token can not be traded for a longer hold forever.
+    // A source with less than a second of life left (after that second) can mint nothing usable: the same 401 as a
+    // lost session, not a 200 with a token that is already dead.
+    const remaining = restoredFrom !== null ? credentials.get(restoredFrom) : null;
+    const restoreTtlMs = remaining ? remaining.expiresAt - Date.now() - 1000 : 0;
+    if (restoredFrom !== null && (!remaining || restoreTtlMs < 1000)) {
+      res.status(401).json({ ok: false, error: "SESSION_PASSWORD_LOST", message: "This server no longer holds that sign-in. Type the password again." });
+      return;
+    }
+    const token = remaining
+      ? auth.createSessionToken(account, { ttlMs: restoreTtlMs })
+      : auth.createSessionToken(account);
+    const minted = auth.verifySessionToken(token);
+    if (restoredFrom !== null) {
+      if (!credentials.copy(restoredFrom, minted.sessionID, Math.min(minted.exp, remaining.expiresAt))) {
+        res.status(401).json({ ok: false, error: "SESSION_PASSWORD_LOST", message: "This server no longer holds that sign-in. Type the password again." });
+        return;
+      }
+    }
+    else credentials.hold({ sessionID: minted.sessionID, username, accountID, password, expiresAt: minted.exp });
+    if (!existingAccountLogin) setSessionCookie(res, token);
+    res.json({ ok: true, sessionToken: token, account: publicAccount(account), accountCreated: false, characters: [] });
+  } catch (error) {
+    next(error);
+  }
+}
 app.post(["/api/login", "/api/pilot-training/login"], async (req, res, next) => {
   // Training authenticates existing accounts without replacing the cockpit cookie.
   const existingAccountLogin = /^\/api\/pilot-training\/login\/?$/i.test(req.path);
+  if (noGateway) return loginOnGamePort(req, res, next, existingAccountLogin);
   const username = String(req.body && req.body.username || "").trim();
   try {
     // An empty username can never name or create an account; refuse it here
@@ -953,8 +1104,29 @@ app.post("/api/logout", async (req, res) => {
     // in the auth cache for the rest of its TTL.
     accountCache.invalidate(payload.username);
   }
+  // The password this session held goes with it. A player's own "Sign out" (forgetAccount) ends the BFF's hold on
+  // the account altogether -- every web session of it that holds the password, the source of a restore included --
+  // so the next empty-password sign-in is refused and the password has to be typed. (A throwaway session's
+  // logout, such as a roster read's, ends only itself.)
+  credentials.drop(payload.sessionID);
+  // An EXPIRED token may release only its own session (above): it has no say over the account's other sessions.
+  const forgetAccount = noGateway && req.body && req.body.forgetAccount === true && Number(payload.exp) > Date.now();
+  if (forgetAccount) {
+    credentials.dropAccount(payload.accountID);
+    // "Signed out" leaves nothing of the account connected. A pilot some other web session holds would otherwise be
+    // left running with no password to its name (every request of that session is then 401 SESSION_PASSWORD_LOST and
+    // the page does not release it), so those are released here, and the account's own game-port line is hung up.
+    // Best effort, each on its own: a pilot that cannot be released now is logged and does not fail the sign-out.
+    for (const [otherSessionID, otherHeld] of [...bridgeSessions.entries()]) {
+      if (!otherHeld || Number(otherHeld.accountID) !== Number(payload.accountID)) continue;
+      try { await releaseHeldBridgeSession(otherSessionID); }
+      catch (error) { errorLogger(error); }
+    }
+    try { gamePortPilots?.closeAccount?.(Number(payload.accountID)); }
+    catch (error) { errorLogger(error); }
+  }
   clearSessionCookie(res);
-  res.json({ ok: true });
+  res.json({ ok: true, ...(forgetAccount ? { forgotten: String(payload.username || "") } : {}) });
 });
 
 // The page makes its own writes by the generic call (the plan's Phase 6b), so that call is a read only where it
@@ -12469,14 +12641,18 @@ app.all("/api/plugins/:pluginID/*rest", requireAuth, async (req, res, next) => {
 
 app.get("/api/roster/characters", requireAuth, async (req, res, next) => {
   try {
-    const outcome = await gateway.callMethod(
-      "charUnboundMgr",
-      "GetCharacterSelectionData",
-      [],
-      null,
-      { userid: Number(req.account.accountID) },
-      undefined,
-    );
+    // With no gateway the account's own game-port connection answers, as it does for the page's own read.
+    const outcome = noGateway
+      ? await gateway.accountCall("charUnboundMgr", "GetCharacterSelectionData", [], null,
+        { accountID: Number(req.account.accountID), userName: String(req.account.username || ""), fields: {} })
+      : await gateway.callMethod(
+        "charUnboundMgr",
+        "GetCharacterSelectionData",
+        [],
+        null,
+        { userid: Number(req.account.accountID) },
+        undefined,
+      );
     res.json({ ok: true, result: outcome ? outcome.result ?? null : null });
   } catch (error) {
     next(error);
@@ -19665,6 +19841,17 @@ app.get(/.*/, (req, res) => {
 
 app.use((error, req, res, next) => {
   void next;
+  // A body that did not parse carries the text it was sent (error.body), and the parser's message quotes a piece of
+  // it: that text can be a password. Neither is logged or answered; the type, status and a fixed message are.
+  if (error && (error.type === "entity.parse.failed" || error.body !== undefined)) {
+    errorLogger(`Request body refused (${error.type || "body error"}, ${error.statusCode || 400}) on ${req.method} ${String(req.path).slice(0, 200)}`);
+    res.status(Number.isFinite(error.statusCode) && error.statusCode >= 400 ? error.statusCode : 400).json({
+      ok: false,
+      error: "REQUEST_BODY_INVALID",
+      message: "The request body could not be read.",
+    });
+    return;
+  }
   errorLogger(error);
   const statusCode =
     Number.isFinite(error && error.statusCode) && error.statusCode >= 400
@@ -19706,7 +19893,12 @@ function startServer(options = {}) {
     const activePort = address && typeof address === "object" ? address.port : port;
     if (options.silent !== true) {
       console.log(`EveJS Web POC listening on http://${host}:${activePort}`);
-      console.log(`Using EveJS gateway: ${process.env.EVEJS_GATEWAY_URL || "http://127.0.0.1:26002/_evejs-web/v1"}`);
+      if (appToStart.locals.noGateway) {
+        const endpoint = gameEndpoint(process.env);
+        console.log(`EVE_BACKEND=evesharper: no gateway, game port ${endpoint.host}:${endpoint.port}`);
+      } else {
+        console.log(`EVE_BACKEND=evejs. Using EveJS gateway: ${process.env.EVEJS_GATEWAY_URL || "http://127.0.0.1:26002/_evejs-web/v1"}`);
+      }
       const said = `EVEJS_PILOT_TRANSPORT=${process.env.EVEJS_PILOT_TRANSPORT || "gameport (the default)"}` +
         ` overrides=${process.env.EVEJS_PILOT_TRANSPORT_OVERRIDES || "none"}`;
       if (appToStart.locals.gamePortPilots) {

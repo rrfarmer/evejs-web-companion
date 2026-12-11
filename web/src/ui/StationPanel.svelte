@@ -2265,7 +2265,7 @@
     <button type="button" class="stn-btn stn-btn-ghost" disabled={busy} onclick={() => run(() => flow.releaseSession())}>
       Go offline
     </button>
-    <button type="button" class="stn-btn stn-btn-danger" disabled={busy} onclick={() => run(() => flow.logout())}>
+    <button type="button" class="stn-btn stn-btn-danger" disabled={busy} onclick={() => run(() => flow.logout({ forgetAccount: true }))}>
       Log out
     </button>
   </p>

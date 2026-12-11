@@ -105,6 +105,9 @@ const STATUS = Object.freeze({
   EVE_GATEWAY_TIMEOUT: 502,
   EVE_GATEWAY_UNREACHABLE: 502,
   PILOT_TRANSPORT_UNAVAILABLE: 501,
+  LOGIN_AUTH_FAILED: 401,
+  LOGIN_ACCOUNT_BANNED: 403,
+  LOGIN_REFUSED: 403,
 });
 
 /** An error with the `code` and `statusCode` the BFF reads off a gateway error. */
@@ -1084,7 +1087,8 @@ function selectionRow(selection, characterID) {
  *
  *   connect()           -> a frame transport to the game server
  *   createSession(t)    -> a GamePortSession on it
- *   passwordFor(name)   -> the password to log in with (a development server takes any)
+ *   passwordFor(name)   -> the password to log in with (the BFF holds the one its player typed, in memory only;
+ *                          EveJS took any, EveSharper checks it)
  *   isOnline(accountID, characterID) -> whether the server still has the character
  *                          in game; asked after a release so "released" means it
  *   allowed             -> the "service.method" pairs a pilot may call
@@ -2478,7 +2482,7 @@ function createGamePortPilots({
     let result;
     let row;
     try {
-      if (!handed) await session.login(userName, passwordFor(userName));
+      if (!handed) await session.login(userName, passwordFor(userName, accountID));
       // The login function the server sends has been answered: if it was the one that frees the client's clock, this pilot's is free.
       clock.loggedIn(session.handshakeAnswer);
       if (positive(session.attributes.userid) !== accountID) {
@@ -4811,7 +4815,7 @@ function createGamePortPilots({
    * creation screens, logged in as the account and nothing more. One for an
    * account, opened by the first thing asked on it.
    */
-  function accountLine(accountID, userName) {
+  function accountLine(accountID, userName, opened = null) {
     const have = accountLines.get(accountID);
     if (have) return have;
     // `read`: what the login read (loginReads), handed to a character chosen on this connection.
@@ -4849,16 +4853,21 @@ function createGamePortPilots({
       return { session, read: line.read ?? {}, selection: line.selection };
     };
     line.opening = (async () => {
-      let transport;
-      try {
-        transport = await connect();
-      } catch {
-        throw fail("EVE_GATEWAY_UNREACHABLE", "The game server is unreachable.");
+      if (opened) {
+        // Already connected and logged in (loginAccount): the login that proved the player's password is this one.
+        line.session = opened;
+      } else {
+        let transport;
+        try {
+          transport = await connect();
+        } catch {
+          throw fail("EVE_GATEWAY_UNREACHABLE", "The game server is unreachable.");
+        }
+        line.session = await sessionOn(transport, session => { line.session = session; });
       }
-      line.session = await sessionOn(transport, session => { line.session = session; });
       // The server hanging up, or anything else that ends it: the next thing asked opens another.
       line.unlisten = line.session.onClose(forget);
-      await line.session.login(userName, passwordFor(userName));
+      if (!opened) await line.session.login(userName, passwordFor(userName, accountID));
       if (positive(line.session.attributes.userid) !== accountID) {
         throw fail("CALL_REFUSED", "The game server logged that name in as a different account.");
       }
@@ -4954,6 +4963,89 @@ function createGamePortPilots({
         // A connection waiting to be closed is nothing to keep the process alive for.
         if (line.timer && typeof line.timer.unref === "function") line.timer.unref();
       }
+    }
+  }
+
+  /**
+   * Log an account in on the game port with the password a player typed, and keep that connection as the account's
+   * (accountLine), so the roster read that follows goes on it. Resolves to { accountID, userName }, the account id
+   * being the server's own (the session's userid). Nothing is created: a name the server does not know, or a wrong
+   * password, is LOGIN_AUTH_FAILED. The password is used here and not kept; whoever calls holds it.
+   * A second login of an account closes the first on the server, so an account's earlier line is let go of first, and
+   * two logins of one name (compared exactly: the server tells "Farmer" from "farmer") run one after the other, never
+   * side by side, or the second would close the first's connection while its roster read is still going.
+   */
+  const loginsInFlight = new Map();
+  async function loginAccount(userName, password) {
+    userName = String(userName || "").trim();
+    if (!userName) throw fail("CALL_INVALID", "A game-port login needs the account's name.");
+    const before = loginsInFlight.get(userName) || Promise.resolve();
+    const mine = before.catch(() => {}).then(() => loginAccountNow(userName, password));
+    const tail = mine.catch(() => {});
+    loginsInFlight.set(userName, tail);
+    try {
+      return await mine;
+    } finally {
+      if (loginsInFlight.get(userName) === tail) loginsInFlight.delete(userName);
+    }
+  }
+
+  async function loginAccountNow(userName, password) {
+    let transport;
+    try {
+      transport = await connect();
+    } catch {
+      throw fail("EVE_GATEWAY_UNREACHABLE", "The game server is unreachable.");
+    }
+    const session = await sessionOn(transport);
+    try {
+      await session.login(userName, String(password ?? ""));
+    } catch (error) {
+      try { session.close(); } catch {}
+      // EveSharper hangs up with LoginAuthFailed for a wrong name or password and with ACCOUNTBANNED for a banned
+      // account; any other refusal of the login is its own thing, not "wrong password".
+      const said = error ? `${error.message || ""} ${error.detail ? JSON.stringify(error.detail) : ""}` : "";
+      if (error && /ACCOUNTBANNED/i.test(said)) {
+        throw fail("LOGIN_ACCOUNT_BANNED", "The game server refused the login: that account is banned.");
+      }
+      if (error && /LoginAuth/i.test(said)) {
+        throw fail("LOGIN_AUTH_FAILED", "The game server refused that account name or password.");
+      }
+      if (error && error.code === "LOGIN_REFUSED") {
+        throw fail("LOGIN_REFUSED", "The game server refused the login.");
+      }
+      throw toPilotError(error, "machoNet", "Login");
+    }
+    const accountID = positive(session.attributes.userid);
+    if (accountID === null) {
+      try { session.close(); } catch {}
+      throw fail("CALL_REFUSED", "The game server logged that name in without an account.");
+    }
+    accountLines.get(accountID)?.hangUp();
+    const line = accountLine(accountID, userName, session);
+    try {
+      await line.opening;
+    } catch (error) {
+      line.hangUp();
+      throw toPilotError(error, "machoNet", "Login");
+    }
+    line.timer = timers.setTimeout(line.hangUp, accountIdleMs);
+    if (line.timer && typeof line.timer.unref === "function") line.timer.unref();
+    return { accountID, userName };
+  }
+
+  /** Whether the game server accepts a connection and opens with its version frame. Resolves true, or rejects. */
+  async function probe(timeoutMs = 2000) {
+    const transport = await connect();
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = timers.setTimeout(() => reject(new Error("The game server did not send its hello.")), timeoutMs);
+        transport.onClose = (error) => { timers.clearTimeout(timer); reject(error || new Error("The game connection closed.")); };
+        transport.onFrame = () => { timers.clearTimeout(timer); resolve(); };
+      });
+      return true;
+    } finally {
+      try { transport.close(); } catch {}
     }
   }
 
@@ -7073,6 +7165,17 @@ function createGamePortPilots({
     openSessionEventStream,
     openDestinyFeed,
     accountCall,
+    loginAccount,
+    probe,
+    /** An account's sign-out: every pilot of it still open ends as a closed client's would, and its account line hangs up. */
+    closeAccount(accountID) {
+      const id = positive(accountID);
+      if (id === null) return;
+      for (const entry of [...sessions.values()]) {
+        if (entry.accountID === id) end(entry, "session_released");
+      }
+      accountLines.get(id)?.hangUp();
+    },
     localizedMessages: (sessionFields, bridgeSessionID, messageIDs) => {
       const kept = held(bridgeSessionID, sessionFields).localizedMessages;
       return Object.fromEntries(messageIDs.filter((id) => kept?.has(id)).map((id) => [id, kept.get(id)]));

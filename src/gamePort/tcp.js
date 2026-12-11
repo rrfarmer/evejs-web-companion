@@ -91,11 +91,15 @@ function connectTcp({ host = "127.0.0.1", port = DEFAULT_GAME_PORT, connect = ne
 }
 
 /**
- * The game server's host and port. Defaults to the gateway's own host - they
- * are the same process. EVEJS_GAME_HOST and EVEJS_GAME_PORT override it.
+ * The game server's host and port. EVEJS_GAME_HOST and EVEJS_GAME_PORT set it.
+ * Unset, the host is 127.0.0.1 for EveSharper (EVE_BACKEND=evesharper, the
+ * default: no gateway, so a leftover EVEJS_GATEWAY_URL says nothing about it)
+ * and the gateway's own host for EveJS (EVE_BACKEND=evejs; same process).
  */
 function gameEndpoint(env = process.env) {
   let host = String(env.EVEJS_GAME_HOST || "").trim();
+  const evejs = String(env.EVE_BACKEND || "").trim().toLowerCase() === "evejs";
+  if (!host && !evejs) host = "127.0.0.1";
   if (!host) {
     try {
       host = new URL(String(env.EVEJS_GATEWAY_URL || "")).hostname || "127.0.0.1";

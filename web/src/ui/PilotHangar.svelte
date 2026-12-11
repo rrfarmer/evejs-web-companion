@@ -84,6 +84,8 @@
     type LaunchTarget,
   } from "../app/hangarLaunch.ts";
   import { refreshRoster } from "../app/rosterRefresh.ts";
+  import { logout as apiLogout } from "../app/api.ts";
+  import { forgetAccountTokenOf, recallAccountToken } from "../app/sessionToken.ts";
   import {
     listActiveServerBots,
     type ActiveServerBot,
@@ -568,6 +570,14 @@
   }
 
   function removeAccount(accountName: string): void {
+    // Removing an account also signs it out of the BFF: with the token this tab remembers for it, the BFF drops the
+    // password it holds for the account (and releases its pilots), so adding it back needs the password typed again.
+    // Only that account's token is used; the other accounts in the hangar are not touched. Best effort: whatever the
+    // BFF answers, the token is forgotten here, and an unreachable BFF drops the password when its token expires.
+    const token = recallAccountToken(accountName);
+    if (token !== null) {
+      void apiLogout({ token }, true).catch(() => {}).finally(() => forgetAccountTokenOf(accountName));
+    }
     const gone = forgetKnownAccount(accountName);
     known = loadKnownCharacters();
     commit(forgetPilots(prefs, gone));

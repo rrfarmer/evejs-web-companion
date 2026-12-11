@@ -133,6 +133,11 @@ module.exports = {
   // when clientRoot names an install. "off" never does; the install's words
   // and data are still read for the page. server.js refuses any other value.
   nativeClient: (process.env.EVEJS_NATIVE_CLIENT || "auto").trim().toLowerCase(),
+  // Which emulator this BFF sits in front of. "evesharper" (the default) has NO REST gateway: the game port is the
+  // only door, accounts sign in with their real password (held in this process's memory only, src/heldCredentials.js)
+  // and nothing on the login -> roster -> select journey calls src/eveGatewayClient.js. "evejs" is the Node
+  // emulator with its /_evejs-web/v1 gateway, as before. server.js refuses any other value.
+  eveBackend: (process.env.EVE_BACKEND || "").trim().toLowerCase() || "evesharper",
   host: process.env.HOST || "127.0.0.1",
   port: Number.parseInt(process.env.PORT || "26500", 10) || 26500,
   sessionCookieName: "evejs_web_poc",

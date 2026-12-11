@@ -102,6 +102,25 @@ function parseGatewayUrl() {
   return { raw, usingDefault, url };
 }
 
+/** TCP connect, then wait for the first bytes the server sends (the game server speaks first: its hello). */
+function helloProbe(host, port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    let connected = false;
+    const done = (result) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(PROBE_TIMEOUT_MS);
+    socket.once("connect", () => { connected = true; });
+    socket.once("data", () => done({ reachable: true, hello: true }));
+    socket.once("timeout", () => done({ reachable: connected, hello: false, reason: "timed out" }));
+    socket.once("close", () => done({ reachable: connected, hello: false, reason: "closed without a hello" }));
+    socket.once("error", (error) => done({ reachable: false, reason: error.code || error.message }));
+  });
+}
+
 function tcpProbe(host, port) {
   return new Promise((resolve) => {
     const socket = net.connect({ host, port });
@@ -230,29 +249,23 @@ function describeCombination(inContainer, gatewayHost) {
   return { label: `BFF on the host -> ${gatewayHost}` };
 }
 
-async function main() {
-  console.log("EveJS Web POC — connection doctor");
-
-  const container = detectContainer();
-  const token = String(process.env.EVEJS_WEB_GATEWAY_TOKEN || "").trim();
+/**
+ * The EveJS gateway half of the checks: target, reachability, authorization, readiness, push channel and the pilot
+ * transport. False when a check ended the run early (the rest cannot say anything more).
+ */
+async function gatewayChecks(container, token) {
   const gateway = parseGatewayUrl();
-
-  heading("Environment");
-  ok("this process runs", container.inContainer
-    ? `in a container (${container.evidence})`
-    : "on the host");
-  console.log(`         EVEJS_ROOT ${config.eveRoot}`);
 
   heading("Gateway target");
   if (!gateway.url) {
     bad("EVEJS_GATEWAY_URL is not a URL", gateway.raw);
     fix("Expected form: http://<host>:26002/_evejs-web/v1");
-    return;
+    return false;
   }
   if (gateway.url.pathname.replace(/\/+$/, "") !== "/_evejs-web/v1") {
     bad("EVEJS_GATEWAY_URL does not target the v1 namespace", gateway.url.pathname);
     fix("The BFF rejects this before it ever opens a socket. Append /_evejs-web/v1.");
-    return;
+    return false;
   }
 
   const baseUrl = gateway.url.toString().replace(/\/$/, "");
@@ -278,7 +291,7 @@ async function main() {
         ? "From a container, the host is host.docker.internal, and on native Linux that address cannot reach a 127.0.0.1-bound host listener at all."
         : "eve.js/compose.yaml publishes 26002 on 127.0.0.1 only — that is deliberate.",
     ]);
-    return;
+    return false;
   }
 
   heading("Gateway authorization");
@@ -297,7 +310,7 @@ async function main() {
       "In Docker: docker compose logs --follow server (in the eve.js folder).",
       "If it stays this way, something else is on that port.",
     ]);
-    return;
+    return false;
   }
   if (health.status === 401) {
     bad("gateway refused this peer (401)", token
@@ -315,12 +328,12 @@ async function main() {
         "Set the SAME EVEJS_WEB_GATEWAY_TOKEN in .env here and in eve.js/.env,",
         "then restart BOTH sides. Safe to leave set for host-only runs too.",
       ]);
-    return;
+    return false;
   }
   if (health.status !== 200) {
     bad(`gateway /health answered ${health.status}`,
       health.body && health.body.error ? health.body.error : "");
-    return;
+    return false;
   }
   // Which RULE let us in is not visible from this side: a token EveJS has not
   // configured is simply ignored, and the request then passes (or not) on the
@@ -400,6 +413,57 @@ async function main() {
     }
   }
 
+  return true;
+}
+
+/**
+ * EveSharper (EVE_BACKEND=evesharper) has no REST gateway: the only door is the machoNet game port, so that is what
+ * is checked -- a TCP connection, then the hello frame the server sends first. The gateway checks are not made.
+ */
+async function gamePortChecks() {
+  heading("Game port (EveSharper has no gateway)");
+  const game = gameEndpoint(process.env);
+  const reached = await helloProbe(game.host, game.port);
+  if (reached.reachable && reached.hello) {
+    ok(`the game port answers at ${game.host}:${game.port}`, "TCP connected and the server's hello frame arrived");
+    return;
+  }
+  if (reached.reachable) {
+    bad(`${game.host}:${game.port} accepts connections but sent no hello`, reached.reason);
+    fix("Something is listening there, but it is not answering like a game server yet. Wait and run this again, or check EVEJS_GAME_HOST and EVEJS_GAME_PORT.");
+    return;
+  }
+  bad(`the game port does not answer at ${game.host}:${game.port}`, reached.reason);
+  fix([
+    "Is the EveSharper Host running? Every login and every pilot of this BFF goes through its game port.",
+    "If it is somewhere else: EVEJS_GAME_HOST and EVEJS_GAME_PORT.",
+  ]);
+}
+
+async function main() {
+  console.log("EveJS Web POC — connection doctor");
+
+  const container = detectContainer();
+  const token = String(process.env.EVEJS_WEB_GATEWAY_TOKEN || "").trim();
+
+  heading("Environment");
+  ok("this process runs", container.inContainer
+    ? `in a container (${container.evidence})`
+    : "on the host");
+  console.log(`         EVEJS_ROOT ${config.eveRoot}`);
+
+  // The server refuses any other value (src/server.js), so say so here instead of checking EveJS's gateway.
+  if (config.eveBackend !== "evesharper" && config.eveBackend !== "evejs") {
+    bad(`EVE_BACKEND is "${config.eveBackend}"`, "the server will not start with it");
+    fix("EVE_BACKEND is evesharper (the default) or evejs.");
+    return;
+  }
+  if (config.eveBackend === "evesharper") {
+    await gamePortChecks();
+  } else if (!(await gatewayChecks(container, token))) {
+    return;
+  }
+
   heading("Static game data (names for types, stations, systems)");
   // The SDE build is derived, not a constant in this repo (src/config.js), so
   // say which build was chosen and from where. A client update on the server
@@ -453,7 +517,7 @@ async function main() {
 
   heading(failures === 0
     ? (warnings === 0
-      ? "All clear — the BFF can reach EveJS."
+      ? `All clear — the BFF can reach ${config.eveBackend === "evesharper" ? "EveSharper" : "EveJS"}.`
       : `Connected, with ${warnings} warning(s) above.`)
     : `${failures} blocking problem(s) above.`);
 }
