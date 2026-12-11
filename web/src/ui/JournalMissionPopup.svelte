@@ -252,8 +252,11 @@
       {#if block.rows.length}
         <ul>
           {#each block.rows as row}
-            <li>
+            {@const bonusCaption = block.kind === "items" ? row.label : null}
+            <li class:reward-row={block.kind === "items"} class:reward-captioned={!!bonusCaption}>
+              {#if bonusCaption}<span class="reward-caption">{plainText(bonusCaption)}</span>{/if}
               {#if row.mark}<span aria-label={row.mark}>{marks[row.mark]}</span>{/if}
+              {#if row.icon}<img class="reward-icon" src={clientTexture(row.icon)} alt="" width="32" height="32" />{/if}
               {#if row.info}
                 {@const url = `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
                 {@const name = row.info.itemID ? nameOf("owner", row.info.itemID) : nameOf("type", row.info.typeID)}
@@ -270,7 +273,7 @@
                 {/if}
               {/if}
               <div>
-                {#if row.label}<strong>{plainText(row.label)}</strong>{/if}
+                {#if row.label && !bonusCaption}<strong>{plainText(row.label)}</strong>{/if}
                 <LabelText markup={missionMarkup(row.text)} {followerOf} />
               </div>
             </li>
@@ -302,6 +305,10 @@
   .complete { color: #83c478; }
   ul { margin: 0.35rem 0 0.75rem; padding: 0; list-style: none; }
   li { display: flex; gap: 0.35rem; align-items: center; margin: 0.25rem 0; }
+  .reward-captioned { flex-wrap: wrap; }
+  .reward-caption { flex-basis: 100%; }
+  .reward-icon { flex: none; }
+  .reward-row :global(.type-icon) { width: 32px; height: 32px; }
   .ended { text-decoration: line-through; }
   .objective-info { padding: 0; border: 0; background: none; color: inherit; }
 </style>

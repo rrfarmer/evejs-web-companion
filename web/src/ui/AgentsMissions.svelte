@@ -825,8 +825,11 @@
         {#if block.rows.length > 0}
           <ul class="mission-rows">
             {#each block.rows as row}
-              <li>
+              {@const bonusCaption = block.kind === "items" ? row.label : null}
+              <li class:reward-row={block.kind === "items"} class:reward-captioned={!!bonusCaption}>
+                {#if bonusCaption}<span class="reward-caption">{plainText(bonusCaption)}</span>{/if}
                 {#if row.mark}<span class="mission-mark {row.mark}" title={MARKS[row.mark][1]}>{MARKS[row.mark][0]}</span>{/if}
+                {#if row.icon}<img class="reward-icon" src={clientTexture(row.icon)} alt="" width="32" height="32" />{/if}
                 {#if row.info}
                   {@const url = `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
                   {@const name = row.info.itemID ? nameWithAgents("owner", row.info.itemID) : nameWithAgents("type", row.info.typeID)}
@@ -846,7 +849,7 @@
                   {/if}
                 {/if}
                 <div class="mission-row-text">
-                  {#if row.label}<span class="mission-row-label">{plainText(row.label)}</span>{/if}
+                  {#if row.label && !bonusCaption}<span class="mission-row-label">{plainText(row.label)}</span>{/if}
                   <LabelText markup={missionMarkup(row.text)} followerOf={objectiveFollower} />
                 </div>
               </li>
@@ -1031,6 +1034,10 @@
   /* GetMissionObjectiveHTML's reduced-payouts banner: the info glyph at 16 px, 6 px before the text in platinum grey. */
   .mission-notice { display: flex; align-items: flex-start; gap: 6px; color: #f2f2f2; margin: 4px 0 8px; }
   .mission-notice img { flex: none; }
+  .reward-captioned { flex-wrap: wrap; }
+  .reward-caption { flex-basis: 100%; }
+  .reward-icon { flex: none; align-self: center; }
+  .reward-row :global(.type-icon) { width: 32px; height: 32px; }
   .agent-header { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: start; gap: 12px; }
   .agent-header-name { display: flex; align-items: center; gap: 0.4rem; font-size: 18px; }
   .agent-header-info { display: inline-flex; padding: 0; border: 0; background: transparent; min-height: 0; }

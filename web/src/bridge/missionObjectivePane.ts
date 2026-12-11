@@ -26,6 +26,8 @@ import type { NameKind } from "../store/names.ts";
 
 const FOLDER = "UI/Agents/StandardMission/";
 const TYPE_LOYALTY_POINTS = 29247;
+const TYPE_RESEARCH = 3403;
+const ISK_REWARD_ICON = "res:/ui/texture/icons/6_64_3.png";
 /** inventorycommon.const.typeLoyaltyPointsHeraldry: a heraldry agent's loyalty points. */
 const TYPE_LOYALTY_POINTS_HERALDRY = 73277;
 /** appConst.corpDivisionHeraldry. */
@@ -80,6 +82,7 @@ export const PANE_LABELS = Object.freeze({
   collateralHeader: `${FOLDER}CollateralHeader`,
   /** FmtISK: takes amount. */
   isk: "UI/Util/FmtIsk",
+  wholeIsk: "UI/Util/FmtIskNoDecimal",
   /** A ship in space to go to: takes typeID and locationID. */
   itemLocation: "UI/Agents/Items/ItemLocation",
   quantityAndItem: QUANTITY_AND_ITEM,
@@ -117,6 +120,7 @@ export interface PaneRow {
   readonly label: string | null;
   readonly text: string;
   readonly info?: { readonly typeID: number; readonly itemID?: number };
+  readonly icon?: string;
 }
 
 export interface PaneBlock {
@@ -207,6 +211,7 @@ export function paneNameRefs(objectives: MissionObjectives): Array<{ kind: NameK
   }
   for (const item of [...objectives.agentGift, ...objectives.normalRewards, ...objectives.bonusRewards, ...objectives.collateral]) thing(item.typeID);
   if (objectives.loyaltyPoints > 0) { thing(TYPE_LOYALTY_POINTS); thing(TYPE_LOYALTY_POINTS_HERALDRY); }
+  if (objectives.researchPoints > 0) thing(TYPE_RESEARCH);
   return refs;
 }
 
@@ -367,7 +372,10 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
   // _ProcessTypeAndQuantity: ISK as the client writes an amount of it; anything else as so many of an item.
   const itemText = (item: MissionItem): string | null => {
     if (item.typeID === null) return null;
-    if (item.typeID === TYPE_CREDITS) return words(PANE_LABELS.isk, { amount: item.quantity });
+    if (item.typeID === TYPE_CREDITS) {
+      const args = { amount: item.quantity };
+      return (context.rich ? words(PANE_LABELS.wholeIsk, args) : null) ?? words(PANE_LABELS.isk, args);
+    }
     if (isCharacter(item.typeID)) return words(PANE_LABELS.referral, { agentID: item.typeID });
     const itemAndQuantity = words(PANE_LABELS.quantityAndItem, { quantity: item.quantity, item: item.typeID });
     // _ProcessTypeAndQuantity 246 to 279: with extra, a specific item or a blueprint's properties follow the name,
@@ -390,7 +398,8 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
   const reward = (item: MissionItem, label: string | null = null): PaneRow[] => {
     const text = itemText(item);
     const info = itemInfo(item.typeID);
-    return text === null ? [] : [{ mark: null, label, text, ...(info ? { info } : {}) }];
+    const icon = context.rich && item.typeID === TYPE_CREDITS ? ISK_REWARD_ICON : null;
+    return text === null ? [] : [{ mark: null, label, text, ...(info ? { info } : {}), ...(icon ? { icon } : {}) }];
   };
   const entries = (items: readonly MissionItem[]): PaneRow[] => items.flatMap(item => reward(item));
   const section = (title: string, detail: string | null, rows: PaneRow[]): void => {
@@ -419,8 +428,10 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
     }
   }
   if (objectives.researchPoints > 0) {
-    const text = words(PANE_LABELS.researchPoints, { rpAmount: Math.round(objectives.researchPoints) });
-    if (text !== null) rewards.push({ mark: null, label: null, text });
+    const rounded = Math.round(objectives.researchPoints);
+    const text = words(PANE_LABELS.researchPoints, { rpAmount: context.rich ? { type: "float", value: rounded } : rounded });
+    const info = itemInfo(TYPE_RESEARCH);
+    if (text !== null) rewards.push({ mark: null, label: null, text, ...(info ? { info } : {}) });
   }
   section(PANE_LABELS.rewardsTitle, words(PANE_LABELS.rewardsHeader), rewards);
 
