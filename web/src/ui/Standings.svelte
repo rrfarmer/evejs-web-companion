@@ -37,7 +37,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { CharStanding, StandingComposition, StandingTransaction } from "../store/types.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
-  import { selectScrollRow } from "../bridge/scrollSelection.ts";
+  import { browseScrollRow, selectScrollRow } from "../bridge/scrollSelection.ts";
   import { noticeBoard } from "./notices.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -650,6 +650,42 @@
     positions: ReadonlyMap<string, number>;
   } | null>(null);
 
+  let historySelection = $state.raw<{
+    source: readonly StandingTransaction[];
+    rows: ReadonlySet<StandingTransaction>;
+    anchor: number | null;
+  } | null>(null);
+
+  function selectHistoryRow(source: readonly StandingTransaction[], rows: readonly StandingTransaction[],
+    index: number, event: MouseEvent | KeyboardEvent): void {
+    const prior = historySelection?.source === source ? historySelection : null;
+    historySelection = {
+      source,
+      ...selectScrollRow(rows, prior?.rows ?? new Set(), prior?.anchor ?? null, index,
+        event.shiftKey, event.ctrlKey || event.metaKey),
+    };
+  }
+
+  function historyShortcut(event: KeyboardEvent, source: readonly StandingTransaction[], rows: readonly StandingTransaction[]): void {
+    if (event.altKey) return;
+    const additive = event.ctrlKey || event.metaKey;
+    const prior = historySelection?.source === source ? historySelection : null;
+    if (additive && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      event.stopPropagation();
+      historySelection = { source, rows: new Set(rows), anchor: prior?.anchor ?? null };
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const next = browseScrollRow(rows, prior?.rows ?? new Set(), prior?.anchor ?? null,
+      event.key === "ArrowUp", event.shiftKey, additive);
+    event.stopPropagation();
+    if (next < 0 || next >= rows.length) return;
+    event.preventDefault();
+    selectHistoryRow(source, rows, next, event);
+    (event.currentTarget as HTMLTableElement).tBodies[0]?.rows[next]?.focus();
+  }
+
   function changeHistorySort(source: readonly StandingTransaction[], rows: readonly HistoryRow[], column: number): void {
     // The native scroll sorts its current nodes. Equal values keep that order before a descending sort reverses it.
     historyOrder = { source, positions: new Map(rows.map(({ transaction }, index) => [transaction.id, index])) };
@@ -693,7 +729,7 @@
       if (column === 2) return transaction.modification;
       return standingChangeWords(transaction, wording).subject;
     });
-    return { rows: ordered, values, hints };
+    return { rows: ordered, transactions: ordered.map(row => row.transaction), values, hints };
   }
 
   const compositionSort = $derived(flow.scrollSortPreference("StandingCompositionScroll"));
@@ -879,7 +915,8 @@
             {@const history = historyOf(ownerID, detail.transactions)}
             <StandingsGraph values={history.values} hints={history.hints} lit={litPoint} onHover={(index) => (litRow = index === null || index === 0 ? null : index - 1)} />
             <!-- StandingsHistoryEntry: the event's icon, its date, its change, and the reason, its body the hint. -->
-            <table class="drill standings-history">
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Native scroll keyboard selection) -->
+            <table class="drill standings-history" onkeydown={event => historyShortcut(event, detail.transactions, history.transactions)}>
               <thead>
                 <tr>
                   {#each historyHeaders as header, column (column)}
@@ -894,10 +931,17 @@
                 </tr>
               </thead>
               <tbody>
-                {#each history.rows as { transaction: tx, point } (tx.id)}
+                {#each history.rows as { transaction: tx, point }, index (tx.id)}
                   {@const reason = standingChangeWords(tx, wording)}
                   {@const change = standingChangeText(roundStandingChange(tx.modification))}
-                  <tr title={plainText(reason.body) || undefined} class:lit={litRow === point - 1} onmouseenter={() => (litPoint = point)} onmouseleave={() => (litPoint = null)}>
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Focus the transaction before browsing the history) -->
+                  <tr tabindex="0" title={plainText(reason.body) || undefined} class:lit={litRow === point - 1}
+                    class:selected={historySelection?.source === detail.transactions && historySelection.rows.has(tx)}
+                    onclick={event => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      selectHistoryRow(detail.transactions, history.transactions, index, event);
+                    }}
+                    onmouseenter={() => (litPoint = point)} onmouseleave={() => (litPoint = null)}>
                     <td><img src={clientTexture(standingEventIcon(tx.eventTypeID))} alt="" width="26" height="26" /></td>
                     <td>{dateText(tx.date)}</td>
                     <td class="num {change.tone}">{change.text}</td>
@@ -1116,8 +1160,8 @@
     font-variant-numeric: tabular-nums;
   }
   .drill th button { display: inline-block; min-width: 22px; padding: 0; text-align: inherit; border: 0; background: none; color: inherit; }
-  .standings-composition tbody { user-select: none; }
-  .standings-composition tr.selected { background: var(--color-panel-2); }
+  .standings-composition tbody, .standings-history tbody { user-select: none; }
+  .standings-composition tr.selected, .standings-history tr.selected { background: var(--color-panel-2); }
   .standings-history img {
     display: block;
   }

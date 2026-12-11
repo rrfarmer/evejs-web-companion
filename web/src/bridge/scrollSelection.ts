@@ -17,3 +17,18 @@ export function selectScrollRow<T>(
   }
   return { rows: next, anchor: index };
 }
+
+/** Scroll.BrowseNodes moves the edge opposite the selection anchor on a Shift press. */
+export function browseScrollRow<T>(
+  rows: readonly T[], selected: ReadonlySet<T>, anchor: number | null,
+  upward: boolean, shift: boolean, additive: boolean,
+): number {
+  const indexes = rows.flatMap((row, index) => selected.has(row) ? [index] : []);
+  const first = indexes[0], last = indexes.at(-1);
+  if (first === undefined || last === undefined) return upward ? rows.length - 1 : 0;
+  if (shift && !additive) {
+    const extendsUp = anchor !== null && first < anchor;
+    return (extendsUp ? first : last) + (upward ? -1 : 1);
+  }
+  return upward ? first - 1 : last + 1;
+}

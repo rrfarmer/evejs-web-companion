@@ -5,7 +5,7 @@
   import { securityStatusReason, type SecurityStatusTransaction } from "../bridge/securityStatusHistory.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
-  import { selectScrollRow } from "../bridge/scrollSelection.ts";
+  import { browseScrollRow, selectScrollRow } from "../bridge/scrollSelection.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
@@ -119,15 +119,7 @@
   function browseRows(event: KeyboardEvent) {
     const upward = event.key === "ArrowUp";
     const additive = event.ctrlKey || event.metaKey;
-    const indexes = ordered.flatMap((row, index) => selectedRows.has(row) ? [index] : []);
-    const first = indexes[0], last = indexes.at(-1);
-    let next: number;
-    if (first === undefined || last === undefined) next = upward ? ordered.length - 1 : 0;
-    else if (event.shiftKey && !additive) {
-      // Shrink or grow the edge opposite the native Scroll's selection anchor.
-      const extendsUp = selectionAnchor !== null && first < selectionAnchor;
-      next = (extendsUp ? first : last) + (upward ? -1 : 1);
-    } else next = upward ? first - 1 : last + 1;
+    const next = browseScrollRow(ordered, selectedRows, selectionAnchor, upward, event.shiftKey, additive);
     event.stopPropagation();
     if (next < 0 || next >= ordered.length) return;
     event.preventDefault();
