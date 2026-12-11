@@ -3,6 +3,7 @@
   import type { AppFlow } from "../app/flow.ts";
   import { loadDungeons, type DungeonData } from "../app/api.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { authoritativeFleetMemberCharacterIDs } from "../bridge/fleetCenter.ts";
   import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup, type JournalMissionDetails } from "../bridge/journalMission.ts";
   import { objectiveSystemIDs } from "../bridge/locationWrapper.ts";
   import { PANE_WORD_LABELS, objectivePane, paneMessageIDs, paneNameRefs } from "../bridge/missionObjectivePane.ts";
@@ -22,8 +23,8 @@
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { store, flow, agentID, openSerial, onClose, onShowSystem, onShowMapBrowser, onFittedRestrictions }: {
-    store: ClientStore; flow: AppFlow; agentID: number; openSerial: number; onClose: () => void;
+  let { store, flow, agentID, fleetOwnerID, openSerial, onClose, onShowSystem, onShowMapBrowser, onFittedRestrictions }: {
+    store: ClientStore; flow: AppFlow; agentID: number; fleetOwnerID?: number; openSerial: number; onClose: () => void;
     onShowSystem: (id: number) => void;
     onShowMapBrowser: (id: number) => void;
     onFittedRestrictions: (listID: number, nameID: number | null) => void;
@@ -60,6 +61,7 @@
   let revision = $state(0);
 
   $effect(() => {
+    if (fleetOwnerID !== undefined) return;
     const source = notices;
     let previous = source.get();
     return source.subscribe(change => {
@@ -71,13 +73,25 @@
     });
   });
   $effect(() => {
+    const owner = fleetOwnerID;
+    if (owner === undefined) return;
+    const fleet = store.fleet;
+    let previous = fleet.get();
+    return fleet.subscribe(snapshot => {
+      if (previous === snapshot) return;
+      previous = snapshot;
+      const members = authoritativeFleetMemberCharacterIDs(snapshot);
+      if (members !== null && !members.includes(owner)) onClose();
+    });
+  });
+  $effect(() => {
     const id = agentID, read = flow;
     void openSerial;
     void revision;
     void stationID;
     let current = true;
     failure = "";
-    void read.loadJournalMission(id).then(value => {
+    void read.loadJournalMission(id, fleetOwnerID).then(value => {
       if (!current) return;
       if (value === null) onClose();
       else detail = value;
@@ -106,9 +120,9 @@
     const record = $agents.agentRecords[agentID];
     return {
       templates: $words.templates,
-      playerID: $station.online?.characterID ?? null,
+      playerID: fleetOwnerID ?? $station.online?.characterID ?? null,
       extra: {
-        ...($agents.missionKeywords[`${agentID}:${detail?.contentID}`] ?? {}) as ClientWording["extra"],
+        ...(fleetOwnerID === undefined ? $agents.missionKeywords[`${agentID}:${detail?.contentID}`] : undefined) as ClientWording["extra"],
         agentID, agentCorpID: record?.corporationID ?? undefined,
         agentStationID: record?.stationID ?? undefined, agentLocation: record?.stationID ?? undefined,
       },
@@ -126,7 +140,7 @@
   }
   function say(message: MissionMessage): string | null {
     if (message.text !== null) return message.text;
-    const keywords = $agents.missionKeywords[`${agentID}:${message.contentID}`] ?? {};
+    const keywords = fleetOwnerID === undefined ? $agents.missionKeywords[`${agentID}:${message.contentID}`] : undefined;
     return journalMessageMarkup(messageWords(message), nameOf, { ...client, extra: { ...client.extra, ...keywords } });
   }
   const title = $derived(plainText(speak(detail?.name ?? null)));

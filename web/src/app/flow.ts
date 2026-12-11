@@ -4196,7 +4196,7 @@ export interface AppFlow {
   loadBriefing(agentID: number): Promise<void>;
   /** Load the mission journal (agentMgr.GetMyJournalDetails). */
   loadJournal(): Promise<void>;
-  loadJournalMission(agentID: number): Promise<JournalMissionDetails | null>;
+  loadJournalMission(agentID: number, fleetOwnerID?: number): Promise<JournalMissionDetails | null>;
   readonly journalMissionChanged: ReadableSignal<MissionChange | null>;
   /** The journal's "Remove Offer" for an agent's offered mission. */
   removeOffer(agentID: number): Promise<void>;
@@ -44805,9 +44805,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadBriefing,
 
     loadJournal,
-    async loadJournalMission(agentID) {
-      const result = decodeJournalMissionDetails(await api.loadJournalMission(agentID, callOptions));
-      if (result?.contentID != null) requestMissionKeywords(agentID, result.contentID);
+    async loadJournalMission(agentID, fleetOwnerID) {
+      const result = decodeJournalMissionDetails(await api.loadJournalMission(agentID, callOptions, fleetOwnerID));
+      if (fleetOwnerID === undefined && result?.contentID != null) requestMissionKeywords(agentID, result.contentID);
       return result;
     },
     journalMissionChanged: readonlySignal(journalMissionChanged),

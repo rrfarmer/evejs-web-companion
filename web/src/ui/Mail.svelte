@@ -101,7 +101,7 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   const health = $derived(store.health);
-  const openJournalMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalMission");
+  const openJournalMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openJournalMission");
   const openSeparateMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID: number) => void) | undefined>("openSeparateMissionDetails");
 
   /** FmtDate's 'ls' (format.py 93 to 94): this label with the date in it. */
@@ -125,9 +125,10 @@
         kind: "showInfo",
         hint: plainText(word(FLEET_MISSION_LINK_HINT, "Open Opportunity")),
         follow: () => {
-          if (!own) openSeparateMission?.(flow, mission.agentID, mission.characterID);
-          else if ($health.jobBoardMode === "full") openAgentMissionJob(mission.agentID);
-          else openJournalMission?.(flow, mission.agentID);
+          if ($health.jobBoardMode !== "full" && openJournalMission) {
+            openJournalMission(flow, mission.agentID, own ? undefined : mission.characterID);
+          } else if (own) openAgentMissionJob(mission.agentID);
+          else openSeparateMission?.(flow, mission.agentID, mission.characterID);
         },
       };
     }

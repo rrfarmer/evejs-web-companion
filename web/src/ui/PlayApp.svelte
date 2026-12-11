@@ -328,7 +328,7 @@
     try { localStorage.setItem(placeKey(win.id), JSON.stringify({ x: win.x, y: win.y, w: win.w, h: win.h, dw, dh })); } catch { /* this visit only */ }
   }
   type JobDetailsWindow = WindowRect & { id: string; z: number; minimized: boolean };
-  type JournalPopupWindow = JobDetailsWindow & { agentID: number; serial: number };
+  type JournalPopupWindow = JobDetailsWindow & { agentID: number; fleetOwnerID?: number; serial: number };
   let journalPopups = $state<JournalPopupWindow[]>([]);
   let journalConversations = $state<JournalPopupWindow[]>([]);
   type MissionDetailsPopup = JournalPopupWindow & {
@@ -523,11 +523,12 @@
     toggleStarMap(true, mode);
     showLocationOnMap(locationID, true);
   });
-  setContext("openJournalMission", (flow: AppFlow, agentID: number) => {
+  setContext("openJournalMission", (flow: AppFlow, agentID: number, fleetOwnerID?: number) => {
     if (session?.flow !== flow) return;
     const existing = journalPopups.find(w => w.agentID === agentID);
     if (existing) {
       existing.minimized = false;
+      existing.fleetOwnerID = fleetOwnerID;
       existing.serial++;
       focusJournal(existing);
       return;
@@ -536,7 +537,7 @@
     const desktop = flightDesktopSize();
     const size = keptPlace(id) ?? { x: 80 + 18 * journalPopups.length, y: 8 + 18 * journalPopups.length, w: 600, h: 800 };
     journalPopups = [...journalPopups, {
-      ...size, id, agentID, w: Math.min(desktop.w, Math.max(420, size.w)), h: Math.min(desktop.h, Math.max(400, size.h)),
+      ...size, id, agentID, fleetOwnerID, w: Math.min(desktop.w, Math.max(420, size.w)), h: Math.min(desktop.h, Math.max(400, size.h)),
       z: topZ() + 1, minimized: false, serial: 0,
     }];
     activeWinKey = id;
@@ -6767,9 +6768,11 @@
         onToggleMinimize={() => toggleJournalMinimize(popup)}
         onMove={(x, y) => Object.assign(popup, { x, y })} onResizeRect={rect => Object.assign(popup, rect)}
         onGeometryCommit={() => keepPlace(popup)} minWidth={420} minHeight={400}>
-        <JournalMissionPopup store={session.store} flow={session.flow} agentID={popup.agentID} openSerial={popup.serial}
-          onClose={() => closeJournal(popup)} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
-          onFittedRestrictions={openFittedRestrictions} />
+        {#key popup.fleetOwnerID}
+          <JournalMissionPopup store={session.store} flow={session.flow} agentID={popup.agentID} fleetOwnerID={popup.fleetOwnerID}
+            openSerial={popup.serial} onClose={() => closeJournal(popup)} onShowSystem={showSystemOnMap}
+            onShowMapBrowser={showSystemInMapBrowser} onFittedRestrictions={openFittedRestrictions} />
+        {/key}
       </DesktopWindow>
     {/each}
     {#each missionDetailsPopups as popup (popup.id)}

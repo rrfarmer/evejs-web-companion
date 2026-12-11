@@ -56,6 +56,8 @@
 
   // svelte-ignore state_referenced_locally
   const chat = store.chat;
+  const health = $derived(store.health);
+  const openJournalMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openJournalMission");
   const openSeparateMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID?: number) => void) | undefined>("openSeparateMissionDetails");
   // svelte-ignore state_referenced_locally
   const conversations = flow.conversations.state;
@@ -265,7 +267,9 @@
         kind: "showInfo",
         hint: linkWord(FLEET_MISSION_LINK_HINT) || "View Opportunity",
         follow: (event?: MouseEvent) => {
-          if (shared.characterID !== pilotID) openSeparateMission?.(flow, shared.agentID, shared.characterID);
+          if ($health.jobBoardMode !== "full" && openJournalMission) {
+            openJournalMission(flow, shared.agentID, shared.characterID === pilotID ? undefined : shared.characterID);
+          } else if (shared.characterID !== pilotID) openSeparateMission?.(flow, shared.agentID, shared.characterID);
           else if (event?.shiftKey && openSeparateMission) openSeparateMission(flow, shared.agentID);
           else openAgentMissionJob(shared.agentID);
         },
