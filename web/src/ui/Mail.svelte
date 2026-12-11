@@ -68,6 +68,8 @@
   import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
   import { FLEET_BROADCAST_SETTINGS_DRAG, fleetBroadcastDragOf } from "../bridge/fleetBroadcastSettingsLink.ts";
   import { LINK_WORDS, linkFollowerOf, startLinkDrag } from "./linkFollowers.ts";
+  import { FLEET_MISSION_LINK_HINT, parseFleetMissionLink } from "../bridge/fleetMissionLink.ts";
+  import { openAgentMissionJob } from "./jobBoardRequests.ts";
   import { dragCharacter } from "./characterDrag.ts";
   import { ASKED_KEEPING_YES, DO_NOT_ASK_AGAIN_LABEL, suppressableKey } from "../bridge/dialogSuppression.ts";
   import { pyIntDictOrder } from "../bridge/pyDict.ts";
@@ -98,6 +100,9 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const station = store.station;
+  const health = $derived(store.health);
+  const openJournalMission = getContext<((flow: AppFlow, agentID: number) => void) | undefined>("openJournalMission");
+  const openSeparateMission = getContext<((flow: AppFlow, agentID: number, fleetOwnerID: number) => void) | undefined>("openSeparateMissionDetails");
 
   /** FmtDate's 'ls' (format.py 93 to 94): this label with the date in it. */
   const DATE_LABEL = "/Carbon/UI/Common/DateTime/DateLongShort";
@@ -113,6 +118,19 @@
    * pane's label follows its links), or null where it is not.
    */
   function followerOf(url: string, text: string) {
+    const mission = parseFleetMissionLink(url);
+    const own = mission?.characterID === $station.online?.characterID;
+    if (mission && (own || openSeparateMission)) {
+      return {
+        kind: "showInfo",
+        hint: plainText(word(FLEET_MISSION_LINK_HINT, "Open Opportunity")),
+        follow: () => {
+          if (!own) openSeparateMission?.(flow, mission.agentID, mission.characterID);
+          else if ($health.jobBoardMode === "full") openAgentMissionJob(mission.agentID);
+          else openJournalMission?.(flow, mission.agentID);
+        },
+      };
+    }
     return linkFollowerOf(url, flow, openSkillPlanLink, (label) => word(label, LINK_WORDS[label] ?? ""), text, openInventoryFilterLink);
   }
 
@@ -2077,7 +2095,7 @@
       ...Object.values(MANAGE_WORDS),
       ...MANAGE_DIALOGS.flatMap((dialog) => [`dialog:${dialog}/title`, `dialog:${dialog}/body`]),
       ...Object.values(ACCESS_WORDS),
-      ...Object.keys(LINK_WORDS),
+      ...Object.keys(LINK_WORDS), FLEET_MISSION_LINK_HINT,
       "dialog:PICKERRORNOTIFY/title",
       "dialog:PICKERRORNOTIFY/body",
       ...Object.values(WELCOME_WORDS),
