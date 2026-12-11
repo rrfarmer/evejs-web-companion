@@ -26,6 +26,7 @@
   import MissionShipRestrictionNotice from "./MissionShipRestrictionNotice.svelte";
   import MissionFittedRestrictionNotice from "./MissionFittedRestrictionNotice.svelte";
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
   import OwnerPicture from "./OwnerPicture.svelte";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
@@ -831,7 +832,7 @@
                 {#if row.mark}<span class="mission-mark {row.mark}" title={MARKS[row.mark][1]}>{MARKS[row.mark][0]}</span>{/if}
                 {#if row.icon}<img class="reward-icon" src={clientTexture(row.icon)} alt="" width="32" height="32" />{/if}
                 {#if row.info}
-                  {@const url = `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
+                  {@const url = row.info.blueprintURL ?? `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
                   {@const name = row.info.itemID ? nameWithAgents("owner", row.info.itemID) : nameWithAgents("type", row.info.typeID)}
                   {@const follower = objectiveFollower(url, name)}
                   {#if follower}
@@ -844,6 +845,7 @@
                       {:else if row.info.itemID}
                         {@const logo = row.info.typeID === 30 ? $logos?.factions[row.info.itemID] : $logos?.corporations[row.info.itemID]}
                         <OwnerPicture {name} urls={logo ? [clientTexture(logo)] : []} size={32} />
+                      {:else if row.info.blueprintURL}<BlueprintIcon typeID={row.info.typeID} {name} size="md" style="copy" />
                       {:else}<TypeIcon typeID={row.info.typeID} {name} size="md" />{/if}
                     </button>
                   {/if}

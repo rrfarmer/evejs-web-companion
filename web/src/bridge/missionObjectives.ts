@@ -87,7 +87,8 @@ export interface MissionItem {
   readonly specificItem: boolean;
   readonly blueprint: boolean;
   /** extra's blueprintInfo, as _ProcessTypeAndQuantity reads it: the runs left, a copy or not, material and productivity levels. */
-  readonly blueprintInfo?: { readonly runs: number; readonly copy: boolean; readonly materialLevel: number; readonly productivityLevel: number } | null;
+  readonly blueprintInfo?: { readonly runs: number; readonly copy: boolean; readonly materialLevel: number; readonly productivityLevel: number;
+    readonly copyOmitted?: true } | null;
 }
 
 export interface MissionBonus extends MissionItem {
@@ -272,7 +273,8 @@ function dungeon(value: JsonValue): MissionDungeon | null {
 function blueprintInfoOf(info: Value): MissionItem["blueprintInfo"] {
   if (!isDict(info)) return null;
   const field = (key: string): number => real(read(info, key)) ?? (read(info, key) === true ? 1 : 0);
-  return { runs: field("licensedProductionRunsRemaining"), copy: field("copy") !== 0, materialLevel: field("materialLevel"), productivityLevel: field("productivityLevel") };
+  return { runs: field("licensedProductionRunsRemaining"), copy: field("copy") !== 0, materialLevel: field("materialLevel"), productivityLevel: field("productivityLevel"),
+    ...(!has(info, "copy") ? { copyOmitted: true } : {}) };
 }
 
 /** (typeID, quantity, extra); kept only for a quantity above nought, as the client keeps them. */

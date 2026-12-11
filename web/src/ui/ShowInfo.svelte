@@ -227,7 +227,7 @@
   function openIndustry(typeID: number) {
     const current = $subject;
     if (current?.kind === "type" && current.itemID) flow.requestItemIndustryBlueprint(current.itemID, typeID);
-    else flow.requestIndustryBlueprintPreview(typeID, footerFacts?.categoryID !== 34);
+    else flow.requestIndustryBlueprintPreview(typeID, linkedBlueprint ? !linkedBlueprint.copy : footerFacts?.categoryID !== 34);
     onOpenIndustry?.();
   }
   /**
@@ -237,12 +237,19 @@
    */
   const pilotIndustry = pilotStore.industry;
   const pilotInventory = pilotStore.inventory;
+  const linkedBlueprint = $derived(headFacts?.categoryID === 9 && headFacts.typeID === typeID && $subject?.kind === "type"
+    ? $subject.blueprintDetails ?? null : null);
+  const blueprintLabels = {
+    original: "UI/Industry/OriginalInfiniteRuns", copy: "UI/Industry/Copy", runs: "UI/Industry/CopyRunsRemaining",
+    material: "UI/Industry/MaterialEfficiency", time: "UI/Industry/TimeEfficiency",
+  };
+  $effect(() => { if (linkedBlueprint) flow.requestWords(Object.values(blueprintLabels)); });
   const headBlueprintStyle = $derived.by(() => {
     if (headFacts === null || headFacts.typeID !== typeID || $subject?.kind !== "type") return null;
     const itemID = $subject.itemID;
     const held = itemID ? $pilotIndustry.blueprints.find((row) => row.itemID === itemID) : undefined;
     const row = itemID ? $pilotInventory.hangar.rows.find((r) => r.itemID === itemID) : undefined;
-    const copy = $subject.blueprintCopy === true || (held ? !held.original : row?.blueprintCopy === true);
+    const copy = linkedBlueprint?.copy ?? ($subject.blueprintCopy === true || (held ? !held.original : row?.blueprintCopy === true));
     return blueprintIconStyle(headFacts.categoryID, headFacts.groupID, copy);
   });
   const headTech = $derived(headFacts !== null && headFacts.typeID === typeID ? techLevelIcon(headFacts.metaGroupID) : null);
@@ -1539,6 +1546,26 @@
       {/if}
       <div class="info-identity">
         <h2>{title}</h2>
+        {#if linkedBlueprint}
+          {@const blueprint = linkedBlueprint}
+          <div class="info-blueprint-caption">
+            {@render markupLines(!blueprint.copy ? word(blueprintLabels.original) || "Original - infinite runs"
+              : blueprint.runs > 0 ? word(blueprintLabels.runs, { runsRemaining: blueprint.runs }) || `Copy - ${blueprint.runs} Runs remaining`
+              : word(blueprintLabels.copy) || "Copy")}
+          </div>
+          {#if headBlueprintStyle !== "reaction"}
+            <div class="info-blueprint-efficiencies">
+              <span title={word(blueprintLabels.material) || "Material Efficiency"}>
+                <img src={clientTexture("res:/UI/Texture/Classes/Industry/iconME.png")} alt={word(blueprintLabels.material) || "Material Efficiency"} width="17" height="17" />
+                <strong data-blueprint-me>{blueprint.materialLevel}%</strong>
+              </span>
+              <span title={word(blueprintLabels.time) || "Time Efficiency"}>
+                <img src={clientTexture("res:/UI/Texture/Classes/Industry/iconTE.png")} alt={word(blueprintLabels.time) || "Time Efficiency"} width="16" height="16" />
+                <strong data-blueprint-te>{blueprint.productivityLevel}%</strong>
+              </span>
+            </div>
+          {/if}
+        {/if}
         {#if npcStationID === null && !showBeltAction && (!stargateRead || entity)}<p class="info-kind">{subjectKindLabel($subject)}</p>{/if}
         {#if typeName && typeName !== title}
           <p class="info-type">{typeName}</p>
@@ -2032,6 +2059,18 @@
 </section>
 
 <style>
+  .info-blueprint-caption { margin: 0.2rem 0; }
+  .info-blueprint-efficiencies { display: flex; gap: 9px; }
+  .info-blueprint-efficiencies span {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-sizing: border-box;
+    width: 71px;
+    height: 30px;
+    padding: 0 8px;
+    background: rgb(255 255 255 / 5%);
+  }
   .info-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 8px; }
   /* infoContentBase techicon: 16 x 16 at the main icon's top left */
   .info-head-icon { position: relative; display: inline-block; flex: none; }

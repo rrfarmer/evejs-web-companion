@@ -18,6 +18,7 @@
   import MissionShipRestrictionNotice from "./MissionShipRestrictionNotice.svelte";
   import MissionFittedRestrictionNotice from "./MissionFittedRestrictionNotice.svelte";
   import TypeIcon from "./TypeIcon.svelte";
+  import BlueprintIcon from "./BlueprintIcon.svelte";
   import { LINK_WORDS, missionLinkFollower, startLinkDrag, type LinkFollower } from "./linkFollowers.ts";
   import { mapLocationMenuWords } from "./mapLocationMenu.ts";
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
@@ -258,7 +259,7 @@
               {#if row.mark}<span aria-label={row.mark}>{marks[row.mark]}</span>{/if}
               {#if row.icon}<img class="reward-icon" src={clientTexture(row.icon)} alt="" width="32" height="32" />{/if}
               {#if row.info}
-                {@const url = `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
+                {@const url = row.info.blueprintURL ?? `showinfo:${row.info.typeID}${row.info.itemID ? `//${row.info.itemID}` : ""}`}
                 {@const name = row.info.itemID ? nameOf("owner", row.info.itemID) : nameOf("type", row.info.typeID)}
                 {@const follower = followerOf(url, name)}
                 {@const image = row.info.itemID ? ownerImage(row.info.typeID, row.info.itemID) : null}
@@ -268,6 +269,7 @@
                     onclick={follower.follow} ondragstart={event => startLinkDrag(event, url, name)}>
                     {#if image}<img src={image} width="32" height="32" alt="" />
                     {:else if row.info.itemID}<span aria-hidden="true">ⓘ</span>
+                    {:else if row.info.blueprintURL}<BlueprintIcon typeID={row.info.typeID} {name} size="md" style="copy" />
                     {:else}<TypeIcon typeID={row.info.typeID} {name} size="md" />{/if}
                   </button>
                 {/if}

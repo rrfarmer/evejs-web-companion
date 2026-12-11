@@ -21,6 +21,28 @@ function pythonInt(text: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+export interface BlueprintLinkData {
+  readonly runs: number;
+  readonly copy: boolean;
+  readonly productivityLevel: number;
+  readonly materialLevel: number;
+}
+
+export function blueprintShowInfoUrl(typeID: number, blueprint: BlueprintLinkData): string {
+  const { runs, copy, productivityLevel, materialLevel } = blueprint;
+  return `showinfo:${typeID}//0//${runs}//${Number(copy)}//${productivityLevel}//${materialLevel}`;
+}
+
+/** The no-item blueprint form used by mission and reward previews. */
+export function parseBlueprintShowInfoUrl(url: string): BlueprintLinkData | null {
+  if (linkScheme(url) !== "showinfo") return null;
+  const parts = url.slice(url.indexOf(":") + 1).split("//");
+  if (parts.length !== 6) return null;
+  const [type, item, runs, copy, productivityLevel, materialLevel] = parts.map(pythonInt);
+  if (!type || type < 0 || item !== 0 || runs == null || copy == null || productivityLevel == null || materialLevel == null) return null;
+  return { runs, copy: copy !== 0, productivityLevel, materialLevel };
+}
+
 /** ShowInfoLinkData.parse: the type and the item; null where the client's own parse raises (the type not a number). */
 export function parseShowInfoUrl(url: string): { readonly typeID: number; readonly itemID: number | null } | null {
   const colon = url.indexOf(":");

@@ -3,7 +3,7 @@
 // following native infosvc rather than a single global subject.
 
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
-import { CHARACTER_TYPES, OWNER_AND_PLACE_TYPES, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+import { CHARACTER_TYPES, OWNER_AND_PLACE_TYPES, parseBlueprintShowInfoUrl, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
 import type { InfoSubject, InfoOpenOptions } from "../bridge/infoWindow.ts";
 export type { InfoSubject, InfoOpenOptions } from "../bridge/infoWindow.ts";
 
@@ -50,7 +50,8 @@ export function subjectOfShowInfoLink(url: string): InfoSubject | null {
   // A faction's link: its info window (infosvc.UpdateDataFaction).
   if (parsed.typeID === TYPE_FACTION) return parsed.itemID === null ? null : { kind: "faction", factionID: parsed.itemID };
   if (OWNER_AND_PLACE_TYPES.has(parsed.typeID)) return null;
-  return { kind: "type", typeID: parsed.typeID };
+  const blueprintDetails = parseBlueprintShowInfoUrl(url);
+  return { kind: "type", typeID: parsed.typeID, ...(blueprintDetails ? { blueprintDetails } : {}) };
 }
 
 /** infoConst.TAB_FREELANCE_PROJECTS: a player corporation's Freelance Projects tab (infosvc.UpdateDataCorp). */

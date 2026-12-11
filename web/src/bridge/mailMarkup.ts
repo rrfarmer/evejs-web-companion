@@ -24,6 +24,7 @@ import { parseHelpPointerUrl } from "./helpPointerLink.ts";
 import { parseHyperNetOfferUrl } from "./hyperNetOfferLink.ts";
 import { parseShipSkinrDesignUrl, parseShipSkinrListingUrl } from "./shipSkinrListingLink.ts";
 import { parsePreviewUrl } from "./previewLink.ts";
+import { parseBlueprintShowInfoUrl } from "./showInfoLink.ts";
 
 /** One run of a line: its text, and how it is marked. */
 export interface MailRun {
@@ -82,7 +83,7 @@ export function isMailDraftLink(url: string): boolean {
   return isMailItemLink(url) || parseHelpPointerUrl(url) !== null || parseShipSkinrListingUrl(url) !== null ||
     parseShipSkinrDesignUrl(url) !== null || parseHyperNetOfferUrl(url) !== null || parseCombatReportUrl(url) !== null ||
     parseFleetBroadcastSettingsUrl(url) !== null || parseFleetAdvertUrl(url) !== null || parseContractUrl(url) !== null ||
-    parsePreviewUrl(url) !== null || parseFleetMissionLink(url) !== null;
+    parsePreviewUrl(url) !== null || parseFleetMissionLink(url) !== null || parseBlueprintShowInfoUrl(url) !== null;
 }
 
 /** Retain complete links on either side of one textarea edit. Editing inside a label makes it plain text. */

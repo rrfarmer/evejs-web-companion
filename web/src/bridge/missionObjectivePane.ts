@@ -22,6 +22,7 @@ import { AGENT_MISSION_STATE_FAILED, TYPE_CREDITS, cargoVolumeArgument, objectiv
 import { INTERVAL_WORD_LABELS, intervalWriters } from "./timeInterval.ts";
 import { LOCATION_WORD_LABELS, missionLocationLink, wrapLocation, wrapLocationRuns } from "./locationWrapper.ts";
 import { labelEscaped } from "./labelMarkup.ts";
+import { blueprintShowInfoUrl } from "./showInfoLink.ts";
 import type { NameKind } from "../store/names.ts";
 
 const FOLDER = "UI/Agents/StandardMission/";
@@ -119,7 +120,7 @@ export interface PaneRow {
   readonly mark: PaneMark | null;
   readonly label: string | null;
   readonly text: string;
-  readonly info?: { readonly typeID: number; readonly itemID?: number };
+  readonly info?: { readonly typeID: number; readonly itemID?: number; readonly blueprintURL?: string };
   readonly icon?: string;
 }
 
@@ -397,7 +398,10 @@ export function objectivePane(objectives: MissionObjectives, context: PaneContex
   };
   const reward = (item: MissionItem, label: string | null = null): PaneRow[] => {
     const text = itemText(item);
-    const info = itemInfo(item.typeID);
+    const subject = itemInfo(item.typeID);
+    const blueprint = item.blueprintInfo;
+    const info = subject && blueprint ? { ...subject, blueprintURL: blueprintShowInfoUrl(subject.typeID,
+      { ...blueprint, copy: blueprint.copy || blueprint.copyOmitted === true }) } : subject;
     const icon = context.rich && item.typeID === TYPE_CREDITS ? ISK_REWARD_ICON : null;
     return text === null ? [] : [{ mark: null, label, text, ...(info ? { info } : {}), ...(icon ? { icon } : {}) }];
   };
