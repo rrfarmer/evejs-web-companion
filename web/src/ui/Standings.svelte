@@ -35,7 +35,7 @@
   import { resolvedName, type NameKind } from "../store/names.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import type { CharStanding, StandingTransaction } from "../store/types.ts";
+  import type { CharStanding, StandingComposition, StandingTransaction } from "../store/types.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
@@ -693,6 +693,31 @@
     return { rows: ordered, values, hints };
   }
 
+  const compositionSort = $derived(flow.scrollSortPreference("StandingCompositionScroll"));
+  const compositionPreference = $derived(compositionSort.value);
+  const compositionHeaders = $derived(["", word("UI/Common/Name"), word("UI/Common/Standing")]);
+  const compositionColumn = $derived(Math.max(0, compositionHeaders.indexOf($compositionPreference.by ?? "")));
+  let compositionOrder = $state.raw<{
+    source: readonly StandingComposition[];
+    positions: ReadonlyMap<number, number>;
+  } | null>(null);
+
+  function changeCompositionSort(source: readonly StandingComposition[], rows: readonly StandingComposition[], column: number): void {
+    compositionOrder = { source, positions: new Map(rows.map(({ ownerID }, index) => [ownerID, index])) };
+    compositionSort.set(compositionHeaders[column]!, column === compositionColumn && !$compositionPreference.reversed);
+  }
+
+  function orderedComposition(source: readonly StandingComposition[]): readonly StandingComposition[] {
+    const members = source.filter(row => !isNpc(row.ownerID));
+    if (compositionOrder?.source === source) {
+      const positions = compositionOrder.positions;
+      members.sort((a, b) => (positions.get(a.ownerID) ?? 0) - (positions.get(b.ownerID) ?? 0));
+    }
+    // StandingCompositionEntry sorts Name by owner ID and Standing by the full numeric value.
+    return sortScrollRows(members, () => "", compositionColumn, $compositionPreference.reversed,
+      (row, column) => column === 1 ? row.ownerID : column === 2 ? row.standing : 0);
+  }
+
   /** The selected owner's entry in its list (whatever the quick filter holds). */
   function entryOf(scope: "char" | "corp", ownerID: number): StandingsListEntry | null {
     const rows = scope === "char" ? $standings.char : $standings.corp;
@@ -828,14 +853,24 @@
           {#if !detail?.compositions}
             <p class="empty">Reading the breakdown…</p>
           {:else}
-            {@const members = detail.compositions.filter((comp) => !isNpc(comp.ownerID))}
+            {@const members = orderedComposition(detail.compositions)}
             {#if members.length === 0}
               <p class="empty">{word("UI/Standings/NoStandingsTransactions", { ownerName: entityName(ownerID) })}</p>
             {:else}
               <!-- StandingCompositionEntry: the member's portrait, its name, its standing. -->
-              <table class="drill">
+              <table class="drill standings-composition">
                 <thead>
-                  <tr><th scope="col"></th><th scope="col">{word("UI/Common/Name")}</th><th scope="col" class="num">{word("UI/Common/Standing")}</th></tr>
+                  <tr>
+                    {#each compositionHeaders as header, column (column)}
+                      <th scope="col" class:num={column === 2}
+                        aria-sort={compositionColumn === column ? ($compositionPreference.reversed ? "descending" : "ascending") : undefined}>
+                        <button type="button" aria-label={column === 0 ? "Portrait" : undefined}
+                          onclick={() => changeCompositionSort(detail.compositions, members, column)}>
+                          {header}{#if compositionColumn === column}<span aria-hidden="true">{$compositionPreference.reversed ? " ▾" : " ▴"}</span>{/if}
+                        </button>
+                      </th>
+                    {/each}
+                  </tr>
                 </thead>
                 <tbody>
                   {#each members as comp (comp.ownerID)}
@@ -1008,7 +1043,7 @@
     font-size: 14px;
     font-variant-numeric: tabular-nums;
   }
-  .standings-history th button { display: inline-block; min-width: 22px; padding: 0; text-align: inherit; border: 0; background: none; color: inherit; }
+  .drill th button { display: inline-block; min-width: 22px; padding: 0; text-align: inherit; border: 0; background: none; color: inherit; }
   .standings-history img {
     display: block;
   }
