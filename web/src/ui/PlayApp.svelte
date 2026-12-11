@@ -6770,7 +6770,8 @@
         onGeometryCommit={() => keepPlace(popup)} minWidth={420} minHeight={400}>
         {#key popup.fleetOwnerID}
           <JournalMissionPopup store={session.store} flow={session.flow} agentID={popup.agentID} fleetOwnerID={popup.fleetOwnerID}
-            openSerial={popup.serial} onClose={() => closeJournal(popup)} onShowSystem={showSystemOnMap}
+            openSerial={popup.serial} onClose={() => closeJournal(popup)}
+            onRestore={() => { if (popup.minimized) toggleJournalMinimize(popup); }} onShowSystem={showSystemOnMap}
             onShowMapBrowser={showSystemInMapBrowser} onFittedRestrictions={openFittedRestrictions} />
         {/key}
       </DesktopWindow>

@@ -23,8 +23,9 @@
   import { portraitDefaultPath, portraitUrl } from "./ownerImages.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
 
-  let { store, flow, agentID, fleetOwnerID, openSerial, onClose, onShowSystem, onShowMapBrowser, onFittedRestrictions }: {
-    store: ClientStore; flow: AppFlow; agentID: number; fleetOwnerID?: number; openSerial: number; onClose: () => void;
+  let { store, flow, agentID, fleetOwnerID, openSerial, onClose, onRestore, onShowSystem, onShowMapBrowser, onFittedRestrictions }: {
+    store: ClientStore; flow: AppFlow; agentID: number; fleetOwnerID?: number; openSerial: number;
+    onClose: () => void; onRestore: () => void;
     onShowSystem: (id: number) => void;
     onShowMapBrowser: (id: number) => void;
     onFittedRestrictions: (listID: number, nameID: number | null) => void;
@@ -59,6 +60,7 @@
   });
   let failure = $state("");
   let revision = $state(0);
+  let readRevision = 0;
 
   $effect(() => {
     if (fleetOwnerID !== undefined) return;
@@ -87,14 +89,19 @@
   $effect(() => {
     const id = agentID, read = flow;
     void openSerial;
-    void revision;
     void stationID;
+    // A mission notice reconstructs with maximize enabled. Opening and station changes manage visibility separately.
+    const restore = revision !== readRevision;
+    readRevision = revision;
     let current = true;
     failure = "";
     void read.loadJournalMission(id, fleetOwnerID).then(value => {
       if (!current) return;
       if (value === null) onClose();
-      else detail = value;
+      else {
+        detail = value;
+        if (restore) onRestore();
+      }
     }).catch(error => {
       if (current) failure = error instanceof Error ? error.message : String(error);
     });
