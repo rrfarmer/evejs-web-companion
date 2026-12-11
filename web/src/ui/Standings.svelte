@@ -35,7 +35,8 @@
   import { resolvedName, type NameKind } from "../store/names.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow } from "../app/flow.ts";
-  import type { CharStanding } from "../store/types.ts";
+  import type { CharStanding, StandingTransaction } from "../store/types.ts";
+  import { sortScrollRows } from "../bridge/scrollSort.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
   import {
@@ -636,14 +637,29 @@
   /** The point of the graph lit (a history row hovered), and the row lit (a point hovered). */
   let litPoint = $state<number | null>(null);
   let litRow = $state<number | null>(null);
+  type HistoryRow = { transaction: StandingTransaction; point: number };
+  const historySort = $derived(flow.scrollSortPreference("StandingsHistoryScroll2"));
+  const historyPreference = $derived(historySort.value);
+  const historyHeaders = $derived(["", word("UI/Common/Date"), word("UI/Common/Change"), word("UI/Common/Reason")]);
+  const historyColumn = $derived(Math.max(0, historyHeaders.indexOf($historyPreference.by ?? "")));
+  let historyOrder = $state.raw<{
+    source: readonly StandingTransaction[];
+    positions: ReadonlyMap<string, number>;
+  } | null>(null);
+
+  function changeHistorySort(source: readonly StandingTransaction[], rows: readonly HistoryRow[], column: number): void {
+    // The native scroll sorts its current nodes. Equal values keep that order before a descending sort reverses it.
+    historyOrder = { source, positions: new Map(rows.map(({ transaction }, index) => [transaction.id, index])) };
+    historySort.set(historyHeaders[column]!, column === historyColumn && !$historyPreference.reversed);
+  }
   /**
    * The pilot's history with the selected owner as the panel holds it, and its graph (StandingsGraph.GetGraphData): the
    * rows the other way about from the server's; the standing before each change and after the last, from the
    * standing kept (GetStanding, without a bonus), each change taken off in turn, nought where it rounds to it; each
    * point's hint (GetPointHint).
    */
-  function historyOf(ownerID: number): { readonly rows: readonly import("../store/types.ts").StandingTransaction[]; readonly values: readonly number[]; readonly hints: readonly string[] } {
-    const rows = [...(detailOf("char")?.transactions ?? [])].reverse();
+  function historyOf(ownerID: number, source: readonly StandingTransaction[]) {
+    const rows = [...source].reverse();
     let standing = ($standings.char ?? []).find((row) => row.fromID === ownerID)?.standing ?? 0.0;
     const back = [standing];
     for (const tx of [...rows].reverse()) {
@@ -663,7 +679,18 @@
       // first, in bold.)
       return [valueText, standingChangeText(roundStandingChange(tx.modification)).text, when, plainText(reason.subject), plainText(reason.body)].join("\n");
     });
-    return { rows, values, hints };
+    const table = rows.map((transaction, index) => ({ transaction, point: index + 1 }));
+    if (historyOrder?.source === source) {
+      const positions = historyOrder.positions;
+      table.sort((a, b) => (positions.get(a.transaction.id) ?? a.point) - (positions.get(b.transaction.id) ?? b.point));
+    }
+    const ordered = sortScrollRows(table, () => "", historyColumn, $historyPreference.reversed, ({ transaction }, column) => {
+      if (column === 0) return transaction.eventTypeID;
+      if (column === 1) return transaction.date ?? 0n;
+      if (column === 2) return transaction.modification;
+      return standingChangeWords(transaction, wording).subject;
+    });
+    return { rows: ordered, values, hints };
   }
 
   /** The selected owner's entry in its list (whatever the quick filter holds). */
@@ -765,18 +792,28 @@
             <!-- The scroll's noContentHint. -->
             <p class="empty">{word("UI/Standings/NoStandingsTransactions", { ownerName: entityName(ownerID) })}</p>
           {:else}
-            {@const history = historyOf(ownerID)}
+            {@const history = historyOf(ownerID, detail.transactions)}
             <StandingsGraph values={history.values} hints={history.hints} lit={litPoint} onHover={(index) => (litRow = index === null || index === 0 ? null : index - 1)} />
             <!-- StandingsHistoryEntry: the event's icon, its date, its change, and the reason, its body the hint. -->
             <table class="drill standings-history">
               <thead>
-                <tr><th scope="col"></th><th scope="col">{word("UI/Common/Date")}</th><th scope="col" class="num">{word("UI/Common/Change")}</th><th scope="col">{word("UI/Common/Reason")}</th></tr>
+                <tr>
+                  {#each historyHeaders as header, column (column)}
+                    <th scope="col" class:num={column === 2}
+                      aria-sort={historyColumn === column ? ($historyPreference.reversed ? "descending" : "ascending") : undefined}>
+                      <button type="button" aria-label={column === 0 ? "Event type" : undefined}
+                        onclick={() => changeHistorySort(detail.transactions, history.rows, column)}>
+                        {header}{#if historyColumn === column}<span aria-hidden="true">{$historyPreference.reversed ? " ▾" : " ▴"}</span>{/if}
+                      </button>
+                    </th>
+                  {/each}
+                </tr>
               </thead>
               <tbody>
-                {#each history.rows as tx, at (tx.id)}
+                {#each history.rows as { transaction: tx, point } (tx.id)}
                   {@const reason = standingChangeWords(tx, wording)}
                   {@const change = standingChangeText(roundStandingChange(tx.modification))}
-                  <tr title={plainText(reason.body) || undefined} class:lit={litRow === at} onmouseenter={() => (litPoint = at + 1)} onmouseleave={() => (litPoint = null)}>
+                  <tr title={plainText(reason.body) || undefined} class:lit={litRow === point - 1} onmouseenter={() => (litPoint = point)} onmouseleave={() => (litPoint = null)}>
                     <td><img src={clientTexture(standingEventIcon(tx.eventTypeID))} alt="" width="26" height="26" /></td>
                     <td>{dateText(tx.date)}</td>
                     <td class="num {change.tone}">{change.text}</td>
@@ -971,6 +1008,7 @@
     font-size: 14px;
     font-variant-numeric: tabular-nums;
   }
+  .standings-history th button { display: inline-block; min-width: 22px; padding: 0; text-align: inherit; border: 0; background: none; color: inherit; }
   .standings-history img {
     display: block;
   }
