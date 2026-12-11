@@ -8,6 +8,7 @@
   import { filetimeOf, journalRowAsks, journalRowText, journalRowWords, sortJournalRows } from "../bridge/journalWords.ts";
   import { questionText, wordsLabels } from "../bridge/questions.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
+  import { noticeBoard } from "./notices.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameKind } from "../store/names.ts";
   import type { JournalMission } from "../store/types.ts";
@@ -27,6 +28,7 @@
     details: "UI/Agents/Commands/ReadDetails",
     talk: "UI/Agents/Commands/StartConversationWith",
     remove: "UI/Agents/Commands/RemoveOffer",
+    copied: "UI/Common/EntriesCopied",
   };
   const menu = new ContextMenu();
   // journal.ShowIncursionTab (the incursion info panel's title link): the window opened with no tab selected
@@ -71,6 +73,62 @@
     });
   });
   const rendered = $derived(sortJournalRows(journalRows, sortColumn, $sortPreference.reversed, row => row.cells));
+  const missionKey = (mission: JournalMission) => mission.agentID === null ? mission :
+    `${mission.agentID}:${mission.missionID ?? mission.missionTitleID ?? mission.missionTitle ?? ""}`;
+  let selection = $state.raw<ReturnType<typeof missionKey> | null>(null);
+  const selected = $derived(missions.find(mission => missionKey(mission) === selection) ?? null);
+  $effect(() => { if (selection !== null && !selected) selection = null; });
+
+  function selectMission(mission: JournalMission, event: MouseEvent | KeyboardEvent): void {
+    selection = (event.ctrlKey || event.metaKey) && selected === mission ? null : missionKey(mission);
+  }
+
+  function journalClipboard(): { count: number; text: string } {
+    const rows = selected ? rendered.filter(row => row.mission === selected) : rendered;
+    return { count: rows.length, text: rows.map(row => row.cells.join("\t")).join("\n") };
+  }
+
+  function copyNotice(count: number): void {
+    noticeBoard.post({ kind: "info", title: plainText(formatTemplate(
+      word(labels.copied, `Copied ${count} ${count === 1 ? "entry" : "entries"} to clipboard`), { numEntries: count }, { nameOf },
+    )) });
+  }
+
+  function copyMissions(event: ClipboardEvent): void {
+    if (!event.clipboardData) return;
+    const { count, text } = journalClipboard();
+    if (!count) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", text);
+    copyNotice(count);
+  }
+
+  function journalShortcut(event: KeyboardEvent): void {
+    if (event.altKey || !rendered.length) return;
+    const additive = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (additive && (key === "c" || key === "a")) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === "c") {
+        const { count, text } = journalClipboard();
+        void navigator.clipboard.writeText(text).then(() => copyNotice(count))
+          .catch(error => { failure = String(error); });
+      }
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const current = rendered.findIndex(row => row.mission === selected);
+    const up = event.key === "ArrowUp";
+    const next = current < 0 ? (up ? rendered.length - 1 : 0) : current + (up ? -1 : 1);
+    event.stopPropagation();
+    const row = rendered[next];
+    if (!row) return;
+    event.preventDefault();
+    selectMission(row.mission, event);
+    const target = (event.currentTarget as HTMLTableElement).tBodies[0]?.rows[next];
+    (target?.querySelector("button") ?? target)?.focus();
+  }
 
   const englishKey = (mission: JournalMission): string => "#en:" + mission.missionTitleID;
 
@@ -143,7 +201,8 @@
   {#if failure}
     <p role="alert">{failure} <button type="button" onclick={() => run(() => flow.loadJournal())}>Retry</button></p>
   {/if}
-  <table>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The native scroll takes keyboard focus) -->
+  <table tabindex="0" onkeydown={journalShortcut} oncopy={copyMissions}>
     {#if missions.length}
       <thead><tr>
         {#each columnTitles as title, index (index)}
@@ -162,7 +221,14 @@
         <tr><td colspan={visibleColumns.length} class="empty">{plainText(word(labels.empty, "No missions currently offered or accepted"))}</td></tr>
       {/if}
       {#each rendered as { mission, row, cells } (mission.agentID ?? mission)}
-        <tr data-agent-journal-row={mission.agentID} oncontextmenu={event => rowMenu(event, mission)}>
+        <tr tabindex="-1" data-agent-journal-row={mission.agentID} class:selected={selected === mission}
+          onclick={event => {
+            const target = event.currentTarget;
+            (target.querySelector("button") ?? target).focus({ preventScroll: true });
+            selectMission(mission, event);
+          }}
+          ondblclick={() => { if (mission.agentID !== null) details(mission.agentID); }}
+          oncontextmenu={event => rowMenu(event, mission)}>
           <td class:expired={row.expired || mission.missionState === 3}
             class:offered={!row.expired && (mission.missionState === 0 || mission.missionState === 1)}
             class:accepted={!row.expired && mission.missionState === 2}>{cells[0]}</td>
@@ -173,7 +239,7 @@
               <button class="mission-name" type="button" onkeydown={event => {
                 if (event.key === "Enter") details(id);
                 else rowMenu(event, mission);
-              }} ondblclick={() => details(id)}>{cells[2]}</button>
+              }}>{cells[2]}</button>
             {:else}{cells[2]}{/if}
           </td>
           {#each cells.slice(3) as cell}<td>{cell}</td>{/each}
@@ -199,6 +265,8 @@
   th { font-weight: 500; white-space: nowrap; }
   th button { display: flex; align-items: center; gap: 0.25rem; width: 100%; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; }
   th[aria-sort] { background: rgb(255 255 255 / 8%); }
+  tbody { user-select: none; }
+  tr.selected { background: var(--color-panel-2); }
   .english-titles { display: flex; align-items: center; gap: 0.4rem; margin: 0.5rem 0.4rem; }
   .empty { padding: 1rem; text-align: center; }
   .expired { color: #ee897d; }

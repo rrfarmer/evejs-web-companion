@@ -277,12 +277,13 @@
    * OnStandingSet (here as the tab is chosen and the journal or standings change).
    */
   let agentSections = $state.raw<{ interest: readonly number[]; available: readonly number[]; unavailable: readonly number[] } | null>(null);
+  const agentJournal = $derived($agents?.journal);
   const AGENT_SECTION_WORDS = ["UI/Station/Lobby/AgentsOfInterest", "UI/Station/Lobby/AvailableToYou", "UI/Station/Lobby/NotAvailableToYou"];
   $effect(() => {
     // (docked at no station - a structure - there are no station agents: the last station's sections are not kept)
     if (stationID === null) { agentSections = null; return; }
     if (tab !== "agents") return;
-    void $agents?.journal;
+    void agentJournal;
     const id = stationID;
     session.flow.requestWords(AGENT_SECTION_WORDS);
     // (a read that comes after the pilot left that station is not shown)
@@ -306,13 +307,11 @@
   // AgentEntry.UpdateMissionStateText: the journal's active mission with the agent (journal.GetActiveMissionForAgent), its
   // GetMissionStateTextColored - agentConst.MISSIONSTATELABELS (allocated and offered: StateOffered, accepted: StateAccepted,
   // failed: StateFailed) in COLOR_OFFERED #e19722 or COLOR_ACCEPTED #6f9e39 (GetMissionStateText's expired branches compare the
-  // expiry itself with nought: never taken) - read for the agents tab once
+  // expiry itself with nought: never taken).
   const MISSION_STATE_WORDS = ["UI/Journal/JournalWindow/Agents/StateOffered", "UI/Journal/JournalWindow/Agents/StateAccepted", "UI/Journal/JournalWindow/Agents/StateFailed"];
-  let lobbyJournalAsked = false;
   $effect(() => {
     if (tab !== "agents") return;
     session.flow.requestWords(MISSION_STATE_WORDS);
-    if (!lobbyJournalAsked && $agents?.journal == null) { lobbyJournalAsked = true; void session.flow.loadJournal().catch(() => {}); }
   });
   function missionStateOf(agentID: number): { readonly text: string; readonly color: string } | null {
     const journal = $agents?.journal;

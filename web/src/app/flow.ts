@@ -44710,7 +44710,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       try {
         await Promise.all([
           store.agents.get().loaded ? Promise.resolve() : loadAgents(),
-          loadJournal().catch(() => undefined),
+          store.agents.get().journal === null ? loadJournal().catch(() => undefined) : Promise.resolve(),
           store.standings.get().char === null ? loadStandings().catch(() => undefined) : Promise.resolve(),
           store.skills.get().skills === null ? loadSkills().catch(() => undefined) : Promise.resolve(),
         ]);
