@@ -227,7 +227,8 @@
   function openIndustry(typeID: number) {
     const current = $subject;
     if (current?.kind === "type" && current.itemID) flow.requestItemIndustryBlueprint(current.itemID, typeID);
-    else flow.requestIndustryBlueprintPreview(typeID, linkedBlueprint ? !linkedBlueprint.copy : footerFacts?.categoryID !== 34);
+    else flow.requestIndustryBlueprintPreview(typeID,
+      footerFacts?.categoryID !== 34 && !linkedBlueprint?.copy, linkedBlueprint ?? undefined);
     onOpenIndustry?.();
   }
   /**

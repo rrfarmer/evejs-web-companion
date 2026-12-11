@@ -980,7 +980,7 @@ export interface CorporationFounding {
   readonly friendlyFireEnabled: boolean;
 }
 import { corporationDecorationsOf, corporationMedalAwardeesOf, medalDetailsInfoOf, type CorporationDecorations, type CorporationMedalAwardee, type MedalInfo, type MedalCreationGraphic } from "../bridge/corporationDecorations.ts";
-import { CHARACTER_TYPES } from "../bridge/showInfoLink.ts";
+import { CHARACTER_TYPES, type BlueprintLinkData } from "../bridge/showInfoLink.ts";
 import { decodeNotifications, notificationRows, type Notification } from "../bridge/notifications.ts";
 import { isCommunicationType } from "../bridge/contactNotifications.ts";
 import { decodeNotificationFormats, type NotificationFormats } from "../bridge/notificationFormats.ts";
@@ -2400,7 +2400,7 @@ interface WalletLpChange {
 }
 
 type IndustryBlueprintPreview =
-  | { readonly kind: "type"; readonly typeID: number; readonly original: boolean }
+  | { readonly kind: "type"; readonly typeID: number; readonly original: boolean; readonly details?: BlueprintLinkData }
   | { readonly kind: "item"; readonly itemID: number; readonly typeID: number }
   | { readonly kind: "trade"; readonly containerID: number; readonly itemID: number; readonly typeID: number };
 
@@ -2859,7 +2859,8 @@ export interface AppFlow {
    */
   industryBlueprintByProduct(productTypeID: number): Promise<number | null>;
   readonly industryBlueprintPreview: ReadableSignal<IndustryBlueprintPreview | null>;
-  requestIndustryBlueprintPreview(typeID: number, original: boolean): void;
+  requestIndustryBlueprintPreview(typeID: number, original: boolean, details?: BlueprintLinkData): void;
+  abstractIndustryManufacturingLimit(typeID: number, timeEfficiency: number): Promise<number | null>;
   requestItemIndustryBlueprint(itemID: number, typeID: number): void;
   requestTradeBlueprintPreview(containerID: number, itemID: number, typeID: number): void;
   clearIndustryBlueprintPreview(request: IndustryBlueprintPreview): void;
@@ -43633,9 +43634,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadIndustryBlueprintDefinitions,
     industryBlueprintByProduct,
     industryBlueprintPreview: readonlySignal(industryBlueprintPreview),
-    requestIndustryBlueprintPreview(typeID, original) {
+    requestIndustryBlueprintPreview(typeID, original, details) {
       requestNames([{ kind: "type", id: typeID }]);
-      industryBlueprintPreview.set({ kind: "type", typeID, original });
+      industryBlueprintPreview.set({ kind: "type", typeID, original, details });
+    },
+    async abstractIndustryManufacturingLimit(typeID, timeEfficiency) {
+      const characterID = store.station.get().online?.characterID;
+      return characterID == null ? null : jobReckonerFor(characterID).abstractManufacturingLimit(typeID, timeEfficiency);
     },
     requestItemIndustryBlueprint(itemID, typeID) {
       requestNames([{ kind: "type", id: typeID }]);

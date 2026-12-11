@@ -84,6 +84,7 @@ import {
   researchJobTax,
   researchServiceID,
   researchStanding,
+  runsThirtyDaysHold,
   type FacilityModifier,
   type JobFee,
   type MaterialsTaken,
@@ -555,7 +556,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
 
   /** The job's time: of the pilot's own time for the work and the facility's, and a manufacturing job's skills and research. */
   async function reckonedTime(
-    job: IndustryJob,
+    job: Pick<IndustryJob, "activity" | "runs" | "timeEfficiency">,
     kind: Kind,
     activity: Activity,
     row: unknown,
@@ -622,6 +623,23 @@ export function createJobReckoner(reads: JobReckoningReads) {
     }
   }
 
+  /** Manufacturing an abstract original starts without a facility but uses the pilot's time modifiers. */
+  async function abstractManufacturingLimit(blueprintTypeID: number, timeEfficiency: number): Promise<number | null> {
+    await definitionsOf([blueprintTypeID], "manufacturing");
+    const activity = definitionsKept.get(blueprintTypeID)?.activities?.manufacturing;
+    if (!activity) return null;
+    const timed = await reckonedTime({ activity: "manufacturing", runs: 1, timeEfficiency },
+      KINDS.manufacturing, activity, null, null, undefined, 1);
+    if (!timed) return null;
+    const runs = runsThirtyDaysHold({
+      activityTime: Number(activity.time),
+      characterAmount: timed.modifiers.reduce((amount, modifier) => amount * modifier.amount, 1),
+      facilityModifiers: [],
+      productType: null,
+    });
+    return runs === null ? null : Math.min(1_000_000, runs);
+  }
+
   /** JobMixin.GetModifiers(MaterialModifier): the job's material modifiers by reference, multiplied (see JobReckoning). */
   function reckonedMaterialModifiers(job: IndustryJob, kind: Kind, row: unknown, productType: ProductType | null): TimeModifierRow[] {
     const byReference = new Map<number, number>();
@@ -667,7 +685,7 @@ export function createJobReckoner(reads: JobReckoningReads) {
     facilities = null;
   }
 
-  return { reckon, facilityReloaded };
+  return { reckon, facilityReloaded, abstractManufacturingLimit };
 }
 
 export type JobReckoner = ReturnType<typeof createJobReckoner>;

@@ -130,6 +130,7 @@ export declare function inventionJobSeconds(job: Timed & { readonly runs: unknow
 export declare function reactionJobSeconds(job: Timed & { readonly runs: unknown }): number | null;
 
 export declare function copyingJobMostRuns(job: Timed): number | null;
+export declare function runsThirtyDaysHold(job: Timed): number | null;
 export declare function researchJobMostRuns(job: Timed & { readonly runsLeft: unknown }): number | null;
 export declare function inventionJobMostRuns(job: Timed): number | null;
 

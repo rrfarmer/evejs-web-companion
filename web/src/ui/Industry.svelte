@@ -116,6 +116,7 @@
   type BlueprintDraft = Omit<IndustryBlueprintRow, "itemID" | "locationID" | "solarSystemID"> & {
     readonly itemID: number | null;
     readonly offeredInTrade?: boolean;
+    readonly abstractManufacturingMaxRuns?: number | null;
   };
 
   let busy = $state(false);
@@ -460,7 +461,12 @@
   const duration = $derived((timePreview ? efficiencyQuote?.timeSeconds : reckonedSeconds) ?? previewTime);
 
   /** The most runs this blueprint could be asked for, of the chosen kind of work (mostRunsToAsk). */
-  const maxRuns = $derived(startingBlueprint ? mostRunsToAsk(chosenActivity, startingBlueprint) : 1);
+  const maxRuns = $derived.by(() => {
+    if (!startingBlueprint) return 1;
+    if (chosenActivity === "manufacturing" && startingBlueprint.abstractManufacturingMaxRuns != null)
+      return startingBlueprint.abstractManufacturingMaxRuns;
+    return mostRunsToAsk(chosenActivity, startingBlueprint);
+  });
 
   /** Whether anything keeps the job from being asked about, as it is chosen now (bridge/industry.ts, jobCannotBeAsked). */
   const cannotAsk = $derived(
@@ -1091,8 +1097,19 @@
       }
       await flow.loadIndustryBlueprintDefinitions([request.typeID]);
       if (!current) return;
+      // IndustryWnd compares the type, item identity and original flag when reusing a preview.
+      if (request.kind === "type" && startingBlueprint?.itemID === null && startingBlueprint.typeID === request.typeID &&
+          startingBlueprint.original === request.original && chosenActivity !== null) {
+        flow.clearIndustryBlueprintPreview(request);
+        return;
+      }
+      const abstractManufacturingMaxRuns = request.kind === "type" && request.details
+        ? request.original
+          ? await flow.abstractIndustryManufacturingLimit(request.typeID, request.details.productivityLevel)
+          : Math.max(0, Math.min(1_000_000, request.details.runs))
+        : null;
+      if (!current) return;
       flow.clearIndustryBlueprintPreview(request);
-      if (request.kind === "type" && startingBlueprint?.itemID === null && startingBlueprint.typeID === request.typeID && chosenActivity !== null) return;
       void flow.industryJobLetGo();
       if (instance !== null) {
         startJobFor(request.kind === "trade" ? { ...instance, offeredInTrade: true } : instance);
@@ -1100,9 +1117,10 @@
         itemID: null,
         typeID: request.typeID,
         original: request.original,
-        runs: 1,
-        materialEfficiency: 0,
-        timeEfficiency: 0,
+        runs: request.details?.runs ?? 1,
+        materialEfficiency: request.details?.materialLevel ?? 0,
+        timeEfficiency: request.details?.productivityLevel ?? 0,
+        abstractManufacturingMaxRuns,
         facilityID: null,
         jobID: null,
       });
@@ -3781,7 +3799,7 @@
               <circle class="value" r="62" stroke="url(#ind-runs-gauge-grad)" stroke-dasharray={`${2 * Math.PI * 62 * runsGaugeValue} ${2 * Math.PI * 62}`} transform="rotate(-90)" />
             </svg>
             <span class="ind-cv-icon" role="img" data-center-blueprint title={typeName(startingBlueprint.typeID)} onmouseenter={() => void playUiEvent("ui_button_soft1_play")} oncontextmenu={(event) => void openCenterBlueprintMenu(event)}><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
-            {#if runsRemainingCaption && viewJobID === null}
+            {#if runsRemainingCaption && runsRemainingValue !== 0 && viewJobID === null}
               <!-- OnRunsRemainingContClicked (blueprintCenter.py 79 to 81): while the runs edit takes input, its value set to the
                    job's maxRuns. -->
               <div class="ind-cv-remaining" role="button" tabindex="-1" data-runs-remaining onclick={() => { if (busy || viewJobID !== null) return; runsBlank = false; chosenRuns = maxRuns; rePreview(); }} onkeydown={() => {}}><small>{runsRemainingCaption}</small><span>{runsRemainingValue}</span></div>

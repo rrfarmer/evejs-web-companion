@@ -996,6 +996,7 @@ export {
   reactionJobMaterials,
   reactionJobSeconds,
   reactionServiceID,
+  runsThirtyDaysHold,
   researchJobCost,
   researchJobFee,
   researchJobMaterials,
