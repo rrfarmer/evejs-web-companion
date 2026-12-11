@@ -31,6 +31,7 @@ export interface JournalMissionDetails {
   readonly briefing: string | number | null;
   readonly expiration: string | null;
   readonly image: string | null;
+  readonly iconID: number | null;
   readonly objectives: MissionObjectives;
 }
 
@@ -48,6 +49,7 @@ export function decodeJournalMissionDetails(raw: unknown): JournalMissionDetails
   const objectives = decodeObjectives(read("objectives"));
   if (objectives === null) return null;
   const markup = read("missionImage");
+  const iconID = number("iconID");
   // The wire carries an EVE image tag. Only use resource paths in the mission art directory.
   const image = typeof markup === "string"
     ? markup.match(/<img\b[^<>]*?\bsrc=["']?(res:\/ui\/netres\/mission_content\/[a-z0-9_]+\.(?:png|jpg|dds))(?=["'\s>])/i)?.[1] ?? null
@@ -59,6 +61,7 @@ export function decodeJournalMissionDetails(raw: unknown): JournalMissionDetails
     briefing: message("briefingTextID"),
     expiration: unwrapLong(read("expirationTime"))?.toString() ?? null,
     image,
+    iconID: iconID !== null && iconID > 0 ? iconID : null,
     objectives,
   };
 }

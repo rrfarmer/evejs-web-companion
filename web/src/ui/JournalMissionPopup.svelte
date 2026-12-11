@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
-  import { loadDungeons, type DungeonData } from "../app/api.ts";
+  import { getDbuffCollections, loadDungeons, type DungeonData } from "../app/api.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { authoritativeFleetMemberCharacterIDs } from "../bridge/fleetCenter.ts";
   import { journalMessageMarkup, journalMessagePhrases, missionItemName, missionItemNameRefs, missionMarkup, type JournalMissionDetails } from "../bridge/journalMission.ts";
@@ -47,6 +47,19 @@
   const closeActions = new Set(["reset", "declined", "completed", "quit", "failed", "offered", "offer_removed"]);
   const marks = { done: "✓", open: "○", failed: "✕" };
   let detail = $state.raw<JournalMissionDetails | null>(null);
+  const iconID = $derived(detail?.iconID ?? null);
+  let headerIcon = $state<string | null>(null);
+  $effect(() => {
+    const id = iconID;
+    headerIcon = null;
+    if (id === null) return;
+    let current = true;
+    // The icon-only read uses the same installed icon table as the buff bar.
+    void getDbuffCollections([], [id], flow.requestOptions()).then(({ iconFiles }) => {
+      if (current) headerIcon = iconFiles.get(id) ?? null;
+    }).catch(() => {});
+    return () => { current = false; };
+  });
   let dungeonData = $state.raw<Readonly<Record<string, DungeonData | null>> | null>(null);
   const dungeonIDs = $derived([...new Set(detail?.objectives.dungeons.flatMap(({ dungeonID }) => dungeonID === null ? [] : [dungeonID]) ?? [])]);
   $effect(() => {
@@ -206,6 +219,9 @@
   {:else if !detail}
     <p role="status">Loading mission details…</p>
   {:else}
+    {#if headerIcon}
+      <img class="mission-header-icon" src={clientTexture(headerIcon)} alt="" width="64" height="64" onerror={() => (headerIcon = null)} />
+    {/if}
     <h2>{title}</h2>
     <hr />
     {#if detail.image}<img class="mission-art" src={clientTexture(detail.image)} alt="" />{/if}
@@ -269,6 +285,7 @@
   h3 { margin: 0.85rem 0 0.2rem; font-size: 0.95rem; }
   p, .briefing, .objective-text { margin: 0.25rem 0 0.65rem; }
   .mission-art { display: block; max-width: 100%; margin: 0.65rem auto; }
+  .mission-header-icon { float: left; margin: 4px; }
   .expiration { opacity: 0.8; }
   .warning, .failed { color: #ee897d; }
   .complete { color: #83c478; }
