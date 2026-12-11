@@ -37,10 +37,13 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { CharStanding, StandingComposition, StandingTransaction } from "../store/types.ts";
   import { sortScrollRows } from "../bridge/scrollSort.ts";
+  import { selectScrollRow } from "../bridge/scrollSelection.ts";
+  import { noticeBoard } from "./notices.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
   import { DATE_LABELS, formatTemplate, plainText } from "../bridge/clientWords.ts";
   import {
     STANDING_CHANGE_WORDS,
+    compositionStandingCopyText,
     compositionStandingText,
     roundStandingChange,
     standingChangeText,
@@ -245,7 +248,7 @@
     } catch {
       // The default stands.
     }
-    flow.requestWords(Object.keys(STANDINGS_WORDS));
+    flow.requestWords([...Object.keys(STANDINGS_WORDS), "UI/Common/EntriesCopied"]);
     // The rows' owners' pictures: the client's own logo tables, and the image server's portraits.
     flow.loadOwnerLogos();
     flow.loadImageServer();
@@ -718,6 +721,62 @@
       (row, column) => column === 1 ? row.ownerID : column === 2 ? row.standing : 0);
   }
 
+  let compositionSelection = $state.raw<{
+    source: readonly StandingComposition[];
+    rows: ReadonlySet<StandingComposition>;
+    anchor: number | null;
+  } | null>(null);
+
+  function selectComposition(source: readonly StandingComposition[], rows: readonly StandingComposition[],
+    index: number, event: MouseEvent | KeyboardEvent): void {
+    const prior = compositionSelection?.source === source ? compositionSelection : null;
+    compositionSelection = {
+      source,
+      ...selectScrollRow(rows, prior?.rows ?? new Set(), prior?.anchor ?? null, index,
+        event.shiftKey, event.ctrlKey || event.metaKey),
+    };
+  }
+
+  function compositionClipboard(source: readonly StandingComposition[], rows: readonly StandingComposition[]) {
+    const selected = compositionSelection?.source === source ? compositionSelection.rows : null;
+    const copied = selected?.size ? rows.filter(row => selected.has(row)) : rows;
+    return {
+      count: copied.length,
+      text: copied.map(row => `${plainText(memberName(row.ownerID))}\t${compositionStandingCopyText(row.standing)}`).join("\n"),
+    };
+  }
+
+  function compositionCopied(count: number): void {
+    noticeBoard.post({ kind: "info", title: word("UI/Common/EntriesCopied", { numEntries: count }) ||
+      `Copied ${count} ${count === 1 ? "entry" : "entries"} to clipboard` });
+  }
+
+  function compositionCopy(event: ClipboardEvent, source: readonly StandingComposition[], rows: readonly StandingComposition[]): void {
+    if (!event.clipboardData) return;
+    const copy = compositionClipboard(source, rows);
+    if (!copy.count) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", copy.text);
+    compositionCopied(copy.count);
+  }
+
+  function compositionShortcut(event: KeyboardEvent, source: readonly StandingComposition[], rows: readonly StandingComposition[]): void {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== "a" && key !== "c") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === "a") {
+      const anchor = compositionSelection?.source === source ? compositionSelection.anchor : null;
+      compositionSelection = { source, rows: new Set(rows), anchor };
+      return;
+    }
+    const copy = compositionClipboard(source, rows);
+    if (!copy.count) return;
+    void navigator.clipboard.writeText(copy.text).then(() => compositionCopied(copy.count))
+      .catch(cause => { error = panelErrorWords(cause); });
+  }
+
   /** The selected owner's entry in its list (whatever the quick filter holds). */
   function entryOf(scope: "char" | "corp", ownerID: number): StandingsListEntry | null {
     const rows = scope === "char" ? $standings.char : $standings.corp;
@@ -858,7 +917,10 @@
               <p class="empty">{word("UI/Standings/NoStandingsTransactions", { ownerName: entityName(ownerID) })}</p>
             {:else}
               <!-- StandingCompositionEntry: the member's portrait, its name, its standing. -->
-              <table class="drill standings-composition">
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Clipboard shortcuts for the member rows) -->
+              <table class="drill standings-composition"
+                onkeydown={event => compositionShortcut(event, detail.compositions, members)}
+                oncopy={event => compositionCopy(event, detail.compositions, members)}>
                 <thead>
                   <tr>
                     {#each compositionHeaders as header, column (column)}
@@ -873,10 +935,20 @@
                   </tr>
                 </thead>
                 <tbody>
-                  {#each members as comp (comp.ownerID)}
+                  {#each members as comp, index (comp.ownerID)}
                     {@const standing = compositionStandingText(comp.standing)}
                     {@const portrait = portraitUrl($imageServer, comp.ownerID, 32)}
-                    <tr>
+                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Focus the row before using the scroll's selection shortcuts) -->
+                    <tr tabindex="0" class:selected={compositionSelection?.source === detail.compositions && compositionSelection.rows.has(comp)}
+                      onclick={event => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        selectComposition(detail.compositions, members, index, event);
+                      }}
+                      onkeydown={event => {
+                        if (event.key !== "Enter" && event.key !== " " || event.ctrlKey || event.metaKey || event.altKey) return;
+                        event.preventDefault();
+                        selectComposition(detail.compositions, members, index, event);
+                      }}>
                       <td><OwnerPicture name={memberName(comp.ownerID)} urls={[...(portrait === null ? [] : [portrait]), clientTexture(portraitDefaultPath(32))]} size={32} /></td>
                       <td>{memberName(comp.ownerID)}</td>
                       <td class="num {standing.tone}">{standing.text}</td>
@@ -1044,6 +1116,8 @@
     font-variant-numeric: tabular-nums;
   }
   .drill th button { display: inline-block; min-width: 22px; padding: 0; text-align: inherit; border: 0; background: none; color: inherit; }
+  .standings-composition tbody { user-select: none; }
+  .standings-composition tr.selected { background: var(--color-panel-2); }
   .standings-history img {
     display: block;
   }

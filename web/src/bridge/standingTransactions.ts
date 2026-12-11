@@ -421,6 +421,11 @@ export function standingChangeText(change: number): { readonly text: string; rea
   return { text: pyFloatText(change), tone: "bad" };
 }
 
+/** StandingCompositionEntry.GetCopyData writes the rounded Python float without the display's plus sign. */
+export function compositionStandingCopyText(standing: number): string {
+  return pyFloatText(pyRound(standing, 2));
+}
+
 /** A composition's standing as its row writes it (round(standing, 2), GetStandingChangeFormatted). */
 export function compositionStandingText(standing: number): { readonly text: string; readonly tone: "good" | "neutral" | "bad" } {
   return standingChangeText(pyRound(standing, 2));
