@@ -24,11 +24,13 @@ export function missionMarkup(text: string): string {
     (_, attr: string, color: string) => `${attr}0xff${color}`);
 }
 
+export type JournalMissionMessage = string | number | QuestionWords;
+
 export interface JournalMissionDetails {
   readonly contentID: number | null;
   readonly state: number | null;
-  readonly name: string | number | null;
-  readonly briefing: string | number | null;
+  readonly name: JournalMissionMessage | null;
+  readonly briefing: JournalMissionMessage | null;
   readonly expiration: string | null;
   readonly image: string | null;
   readonly iconID: number | null;
@@ -44,7 +46,7 @@ export function decodeJournalMissionDetails(raw: unknown): JournalMissionDetails
   };
   const message = (key: string) => {
     const value = read(key);
-    return typeof value === "string" ? value : number(key);
+    return typeof value === "string" ? value : nestedPhrase(value) ?? number(key);
   };
   const objectives = decodeObjectives(read("objectives"));
   if (objectives === null) return null;
