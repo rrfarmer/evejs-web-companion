@@ -6,11 +6,15 @@ export {
   OPPORTUNITY_DRAG_HINT as FLEET_MISSION_DRAG_HINT,
 } from "./opportunityLink.ts";
 
+export function fleetMissionUrl(agentID: number, characterID: number): string {
+  return `fleetmission:${agentID}//${characterID}`;
+}
+
 export function fleetMissionLink(agentID: number, characterID: number, agent: string, mission: string, template?: string): {
   url: string; text: string;
 } {
   return {
-    url: `fleetmission:${agentID}//${characterID}`,
+    url: fleetMissionUrl(agentID, characterID),
     text: opportunityLinkText(`${agent} - ${mission}`, template || "Mission: {title}"),
   };
 }

@@ -4,12 +4,14 @@
   import { journalRequests, serveJournalRequest } from "./journalRequests.ts";
   import type { AppFlow } from "../app/flow.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
+  import { fleetMissionUrl } from "../bridge/fleetMissionLink.ts";
   import { SHORT_INTERVAL_WORD_LABELS } from "../bridge/timeInterval.ts";
   import { filetimeOf, journalRowAsks, journalRowText, journalRowWords, sortJournalRows } from "../bridge/journalWords.ts";
   import { questionText, wordsLabels } from "../bridge/questions.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { noticeBoard } from "./notices.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
+  import { startLinkDrag } from "./linkFollowers.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import { resolvedName, type NameKind } from "../store/names.ts";
   import type { JournalMission } from "../store/types.ts";
@@ -17,6 +19,9 @@
   let { store, flow, openAgents }: { store: ClientStore; flow: AppFlow; openAgents: () => void } = $props();
   const agents = $derived(store.agents), names = $derived(store.names), words = $derived(store.words);
   const station = $derived(store.station), session = $derived(store.session);
+  const fleet = $derived(store.fleet);
+  const characterID = $derived($station.online?.characterID ?? null);
+  const canShareMission = $derived(!!$fleet.authoritativeFleetID && characterID !== null);
   const base = "UI/Journal/JournalWindow/Agents/";
   const columns = [[base + "HeaderStatus", "Status"], ["UI/Agents/Agent", "Agent"], [base + "HeaderMission", "Mission"],
     [base + "HeaderType", "Type"], [base + "HeaderExpiration", "Expires"]] as const;
@@ -32,6 +37,7 @@
     copied: "UI/Common/EntriesCopied",
     remoteAccept: "UI/Agents/Dialogue/StandardMission/AcceptRemotelyHint",
     remoteComplete: "UI/Agents/Dialogue/StandardMission/CompleteRemotelyHint",
+    missionLink: "UI/Agents/MissionJournal",
   };
   const remoteIcon = clientTexture("res:/ui/texture/icons/38_16_38.png");
   const emptyRemoteIcon = clientTexture("res:/ui/texture/icons/38_16_39.png");
@@ -59,6 +65,14 @@
     if (mission.remoteOfferable) lines.push(plainText(word(labels.remoteAccept, "This mission can be accepted remotely.")));
     if (mission.remoteCompletable) lines.push(plainText(word(labels.remoteComplete, "This mission can be completed remotely.")));
     return lines.join("\n");
+  }
+
+  function dragMission(event: DragEvent, mission: JournalMission): void {
+    if (!canShareMission || characterID === null || mission.agentID === null) {
+      event.preventDefault();
+      return;
+    }
+    startLinkDrag(event, fleetMissionUrl(mission.agentID, characterID), plainText(word(labels.missionLink, "Mission Journal")));
   }
   const agentName = (agentID: number) => nameOf("agent", agentID) || "Agent";
   const localizedAgent = (agentID: number) => $names.resolved["localizedAgent:" + agentID] ?? null;
@@ -234,6 +248,7 @@
       {/if}
       {#each rendered as { mission, row, cells } (mission.agentID ?? mission)}
         <tr tabindex="-1" data-agent-journal-row={mission.agentID} class:selected={selected === mission}
+          draggable={canShareMission && mission.agentID !== null} ondragstart={event => dragMission(event, mission)}
           onclick={event => {
             const target = event.currentTarget;
             (target.querySelector("button") ?? target).focus({ preventScroll: true });
