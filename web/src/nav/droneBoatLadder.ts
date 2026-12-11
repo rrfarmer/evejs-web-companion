@@ -497,7 +497,7 @@ function boatEvidence(
     roster.roleOut.length > 0 &&
     num(mem, "dronesOn") === held &&
     (obs.lockedTargetIDs ?? []).includes(held) &&
-    primary.distance <= leashM;
+    primary.surfaceDistance <= leashM;
   return {
     applying,
     // The health rows are facts about the RAT and are handed over whether or not
@@ -698,6 +698,7 @@ function decideDroneBoatCore(inputs: DroneBoatInputs): MacroTick {
     calledTargetID: inputs.calledTargetID ?? null,
     lockRefusals: inputs.lockRefusals ?? NO_LOCK_REFUSALS,
     verdict,
+    leashM,
   });
   return patch === null ? decided : { ...decided, boardPatch: patch };
 }
@@ -717,6 +718,8 @@ type LadderInputs = {
   readonly calledTargetID: number | null;
   readonly lockRefusals: LockRefusals;
   readonly verdict: SiteVerdict;
+  /** Where the drones stop answering (`resolveDroneLeash`), surface to surface. */
+  readonly leashM: number;
 };
 
 /**
@@ -1187,11 +1190,19 @@ function droneBoatLadder(input: LadderInputs): MacroTick {
     // following: an FC re-calls when the first primary stops being the problem.
     targetID = null;
   }
+  // With drones in the fight, a pirate inside the leash comes before one beyond
+  // it: the server refuses an engage beyond drone control range. A held primary
+  // out there is dropped once another is inside; the fleet's call still wins.
+  const withDrones = roster.roleOut.length > 0 || roster.roleBay.length > 0;
+  const droneReach = withDrones ? inReach.filter((row) => row.surfaceDistance <= input.leashM) : [];
+  if (called === null && targetID !== null && droneReach.length > 0 && !droneReach.some((row) => row.itemID === targetID)) {
+    targetID = null;
+  }
   if (targetID === null) {
     const primary =
       called ??
       pickPrimary(
-        inReach,
+        droneReach.length > 0 ? droneReach : inReach,
         (row) => row.typeID,
         (row) => row.distance,
         groupReader(obs),
@@ -1269,7 +1280,14 @@ function droneBoatLadder(input: LadderInputs): MacroTick {
   //
   // Once per target, which is what `dronesOn` is for. Re-issuing an engage every
   // tick would starve every rung below and buy nothing: the order is standing.
-  if (roster.roleOut.length > 0 && num(mem, "dronesOn") !== targetID) {
+  // Not while it sits beyond the leash — the server would refuse the order — so
+  // the guns work it and the drones wait for it to come in.
+  const primaryRow = inReach.find((row) => row.itemID === targetID);
+  const dronesReach = primaryRow !== undefined && primaryRow.surfaceDistance <= input.leashM;
+  if (dronesReach && num(mem, "outOfLeashTicks") !== null) {
+    mem = { ...mem, outOfLeashTicks: null };
+  }
+  if (roster.roleOut.length > 0 && num(mem, "dronesOn") !== targetID && dronesReach) {
     return tick(
       { kind: "engageDrones", droneIDs: roster.roleOut, targetID },
       "Setting the drones on it.",
@@ -1443,6 +1461,24 @@ function droneBoatLadder(input: LadderInputs): MacroTick {
     }
   }
 
+  // The drones wait for a primary beyond the leash; the hold is never given up
+  // to fetch it (a ship was lost closing into a scram, 2026-09-14). With no guns
+  // to work it meanwhile, the wait gets the closing rung's two-minute budget and
+  // the same way out, rather than holding the site for ever.
+  if (roster.roleOut.length > 0 && !dronesReach) {
+    const outOfLeashTicks = (num(mem, "outOfLeashTicks") ?? 0) + 1;
+    if (weapons.length === 0 && outOfLeashTicks > MAX_CLOSE_TICKS) {
+      return leaveGrid(
+        role,
+        mem,
+        roster,
+        "I have waited two minutes for this lot to come within drone range, so I am leaving them.",
+        PHASE_FIGHT,
+      );
+    }
+    return tick(WAIT, "It is beyond drone control range - the drones wait until it comes closer.", PHASE_FIGHT, ACTING, true,
+      { ...mem, outOfLeashTicks });
+  }
   const allGunsEmpty = weapons.length > 0 && weapons.every((id) => (obs.unloadedWeaponIDs ?? []).includes(id));
   return tick(
     WAIT,

@@ -1,0 +1,43 @@
+{
+  "description": "A drone boat never sends its drones at a pirate beyond its leash. The pilot loses Drone Avionics and Advanced Drone Avionics, so its drones reach the 20 km base while the Vexor still locks far past it; three rats are spawned, the ship is moved 50 km from them, and a bot of one 'fight with drones' step runs in the page. A block that locks a rat and sends the drones on the lock is refused with 'That target is out of drone control range.'. The fixed block holds the drones until a rat is inside the leash, and leaves after two minutes if none comes in.",
+  "recipe": "companion-fight",
+  "watch": { "pilot": "e2eflee" },
+  "setup": [
+    { "login": { "user": "e2efc", "name": "Fleet Boss" }, "note": "the held session: never a pilot the web client flies" },
+    "webUp",
+    { "webLogin": "e2eflee" },
+    { "webClick": { "role": "button", "name": "▶ ALL", "index": 0 } },
+    { "webClick": { "role": "button", "name": "Go to first pilot" } },
+    { "wait": 8, "note": "drone recovery checks a pilot that has just signed in" },
+    { "pilotSlash": "/removeskill me 3437", "user": "e2eflee", "note": "Drone Avionics" },
+    { "pilotSlash": "/removeskill me 23566", "user": "e2eflee", "note": "Advanced Drone Avionics: drone control range is now the 20 km base" },
+    { "webClick": { "role": "button", "name": "Bot Manager" } },
+    { "webClick": { "role": "tab", "name": "Saved bots" } },
+    { "webClick": { "role": "button", "name": "New bot" } },
+    { "webFill": { "label": "The bot, as text" }, "value": "{\"format\":\"evejs-bot-script\",\"version\":1,\"name\":\"Drone boat here\",\"notes\":\"Fights the rats where the ship is, as a drone boat.\",\"home\":{\"entity\":\"station\",\"id\":null,\"name\":null,\"systemName\":null,\"starting\":true},\"interrupts\":[],\"program\":[{\"id\":\"s1\",\"kind\":\"macro\",\"macro\":\"fight-with-drones\",\"args\":{}}]}" },
+    { "webClick": { "role": "button", "name": "Load from box" } },
+    { "webClick": { "role": "button", "name": "Save", "exact": true } },
+    { "webExpect": { "text": "Saved \"Drone boat here\"." }, "timeout": 15 },
+    { "webClick": { "role": "button", "name": "Close", "index": 1 }, "note": "the builder, over the manager" },
+    { "webClick": { "role": "button", "name": "Undock", "exact": true } },
+    { "webExpect": { "role": "button", "name": "Undock", "exact": true }, "hidden": true, "timeout": 60, "note": "in space" },
+    { "wait": 5 },
+    { "pilotSlash": "/tr me offset=0,0,2000000000", "user": "e2eflee", "note": "off the station's grid, away from its guns" },
+    { "wait": 8 },
+    { "pilotSlash": "/npc 3 parity_blood_raider_pulse_destroyer", "user": "e2eflee" },
+    { "wait": 2 },
+    { "pilotSlash": "/tr me offset=50000,0,0", "user": "e2eflee", "note": "50 km from the rats: lockable, but far outside the 20 km drone range" },
+    { "wait": 3 },
+    { "webClick": { "role": "tab", "name": "Pilots" } },
+    { "webSelect": { "role": "combobox", "name": "Bot", "exact": true }, "option": "Drone boat here" },
+    { "webClick": { "role": "button", "name": "Run here" } },
+    { "botWait": "e2eflee", "timeout": 240, "note": "the run ends when the grid is clear, or after the two-minute wait on a rat beyond the leash" },
+    { "webShot": "after the fight" }
+  ],
+  "until": { "any": ["BOT what=end"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "BOT what=end", "note": "the run ended" },
+    { "match": "no BOT what=result reason~control", "note": "no drone order was refused as out of drone control range" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

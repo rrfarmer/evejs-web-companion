@@ -289,10 +289,24 @@ test("⚠ an empty band still fights — the rungs below are not starved", () =>
       }),
     ),
   });
-  // Not `done`, not `blocked`, not a wait: an unkitable band is a reason to
-  // brawl, never a reason to stop shooting or to leave the site.
-  assert.equal(out.action.kind, "engageDrones");
+  // Not `done`, not `blocked`: an unkitable band is a reason to brawl, never a
+  // reason to stop shooting or to leave the site. The rat sits at 30 km, past
+  // the 27.5 km leash, so the drones wait for it — the server refuses an engage
+  // beyond drone control range — and they go the moment it is inside.
   assert.equal(out.outcome.kind, "acting");
+  assert.notEqual(out.action.kind, "engageDrones");
+  assert.match(out.why, /beyond drone control range/);
+  const inside = run({
+    mem: { holdM: 26_000, anchorID: 1, targetID: 1, lockIssued: true },
+    obs: obs(
+      emptyBandWorld({
+        snapshot: snapshot([rat(1, 26_000), myDrone(7001)]),
+        lockedTargetIDs: [1],
+        weaponModuleIDs: [5001],
+      }),
+    ),
+  });
+  assert.equal(inside.action.kind, "engageDrones");
 });
 
 test("an empty band with the ship INSIDE the ceiling may still open range outward", () => {
@@ -567,6 +581,32 @@ function engaged(over: Partial<ScriptObservation> = {}) {
     }),
   };
 }
+
+// The fight ladder's 2026-12-08 bug, in this block: a primary inside lock range
+// but beyond drone control range had the drones pressed onto it, refused by the
+// server every time ("That target is out of drone control range.").
+test("the drones are never set on a primary beyond drone control range", () => {
+  const gun = { weaponModuleIDs: [5001] };
+  const fresh = { holdM: 25_000, anchorID: 1, targetID: 1, lockIssued: true, dronesOn: null } as MacroMemory;
+  const far = run({ ...engaged({ ...gun, droneControlRangeM: 20_000 }), mem: fresh });
+  assert.notEqual(far.action.kind, "engageDrones");
+  const near = run({ ...engaged(gun), mem: fresh });
+  assert.ok(near.action.kind === "engageDrones" && near.action.targetID === 1, `got ${near.action.kind}`);
+});
+
+test("a drones-only boat waits two minutes for a primary beyond its leash, then leaves", () => {
+  const world = (outOfLeashTicks: number) => run({
+    mem: { holdM: 30_000, anchorID: 1, targetID: 1, lockIssued: true, outOfLeashTicks },
+    obs: obs(emptyBandWorld({ snapshot: snapshot([rat(1, 30_000), myDrone(7001)]), lockedTargetIDs: [1] })),
+  });
+  const waiting = world(10);
+  assert.equal(waiting.action.kind, "wait");
+  assert.match(waiting.why, /beyond drone control range/);
+  assert.equal(waiting.nextMem["outOfLeashTicks"], 11);
+  const leaving = world(60);
+  assert.match(leaving.why, /waited two minutes/);
+  assert.equal(leaving.nextMem["combatSettling"], true);
+});
 
 test("an unloaded gun is never activated", () => {
   const out = run(engaged({ weaponModuleIDs: [5001, 5002], unloadedWeaponIDs: [5001],
