@@ -3,6 +3,8 @@
 const fs = require("node:fs/promises");
 
 const MAX_BYTES = 2 * 1024 * 1024;
+/** A picture of the client's interface (windowHeaderBackground), as the client names it. */
+const TEXTURE = /^res:\/ui\/texture\/(?!.*\.\.)[a-z0-9_./ -]+\.(?:png|jpg)$/i;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 
 /** Only the presentation data the rewards window understands crosses this boundary. */
@@ -23,7 +25,10 @@ function campaignDefinition(value) {
   };
   const alpha = track(value.alpha);
   const omega = track(value.omega);
-  return alpha === null || omega === null ? null : { name: value.name, retroClaim: value.retroClaim, alpha, omega };
+  if (alpha === null || omega === null) return null;
+  const background = typeof value.background === "string" && value.background.length <= 260 && TEXTURE.test(value.background)
+    ? { background: value.background } : {};
+  return { name: value.name, retroClaim: value.retroClaim, alpha, omega, ...background };
 }
 
 /** Optional operator-owned data. Missing or invalid data never prevents an account claiming its rewards. */

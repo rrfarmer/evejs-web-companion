@@ -315,6 +315,7 @@ const INITIAL_INDUSTRY: IndustryState = Object.freeze({
   jobs: Object.freeze([]) as readonly IndustryJobRow[],
   facilities: Object.freeze([]) as readonly IndustryFacilityRow[],
   slotsUsed: Object.freeze({}) as IndustrySlotUsage,
+  corporation: null,
   definitions: Object.freeze({}) as Readonly<Record<number, IndustryDefinition | null>>,
   loaded: false,
   blueprintsError: null,
@@ -1559,6 +1560,9 @@ export function createClientStore(): ClientStore {
           // A successful load clears any stale action error.
           actionError: null,
         });
+        break;
+      case "industry/corporation-loaded":
+        industry.set({ ...industry.get(), corporation: event.corporation });
         break;
       case "industry/definitions":
         // Recipes MERGE rather than replace: they are static, so one already

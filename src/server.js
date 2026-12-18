@@ -11913,6 +11913,8 @@ function decodeReprocessingQuotes(result) {
   const taxRaw = Number(triple[0]);
   const dictEntries = (value) =>
     value && value.type === "dict" && Array.isArray(value.entries) ? value.entries : [];
+  // quotes.py GetStationEfficiencyForType: the type's own of the second answer, else its None entry.
+  const stationEfficiencies = new Map(dictEntries(triple[1]).map(([typeID, share]) => [Number(typeID) || 0, Number(share)]));
   const quotes = [];
   for (const [itemID, quote] of dictEntries(triple[2])) {
     const entries = keyValEntries(quote);
@@ -11933,13 +11935,29 @@ function decodeReprocessingQuotes(result) {
       // station's, and must never be presented as what the player gets.
       const quantity = Number(readKeyValField(fields, "client")) || 0;
       if (typeID > 0 && quantity > 0) {
-        outputs.push({ typeID, quantity });
+        outputs.push({
+          typeID,
+          quantity,
+          // What is lost of it, and the tax on it: the output item's own hint (outputItemAdder.py GetMaterials).
+          unrecoverable: Number(readKeyValField(fields, "unrecoverable")) || 0,
+          iskCost: Number(readKeyValField(fields, "iskCost")) || 0,
+          // is_reprocessable_type: the output can be reprocessed again, and is marked so.
+          ...(staticDataModule.isReprocessableType(staticDataModule.getType(typeID) || { typeID }) ? { reprocessable: true } : {}),
+        });
       }
     }
+    const quotedTypeID = Number(readKeyValField(entries, "typeID")) || null;
+    const share = (said) => (Number.isFinite(said) && said > 0 ? said : null);
+    const randomized = quotedTypeID === null ? [] : staticDataModule.getTypeRandomizedMaterials(quotedTypeID);
     const iskCost = Number(readKeyValField(entries, "totalISKCost"));
     quotes.push({
       itemID: numericItemID,
-      typeID: Number(readKeyValField(entries, "typeID")) || null,
+      typeID: quotedTypeID,
+      numPortions: quotedAmount(readKeyValField(entries, "numPortions")),
+      // The pilot's whole yield (the station's share with the skills and implants), and the station's alone.
+      efficiency: share(Number(readKeyValField(entries, "efficiency"))),
+      stationEfficiency: share(stationEfficiencies.get(quotedTypeID) ?? stationEfficiencies.get(0)),
+      ...(randomized.length > 0 ? { randomized } : {}),
       quantityToProcess: quotedAmount(readKeyValField(entries, "quantityToProcess")),
       leftOvers: quotedAmount(readKeyValField(entries, "leftOvers")),
       // What this stack costs in ISK, as the station computed it.
@@ -19786,9 +19804,11 @@ app.get(/^\/client-res\/(ui\/fonts\/factions\/[a-z]+\/[a-z0-9_-]+\.ttf)$/, (req,
 
 // A type's picture from the client's own files (evePhotosvc.GetIconByType): its graphic's picture rendered ahead, or
 // its icon's file (staticData.getTypePictureResPaths), or 404. The CCP image server's cache above is another source;
-// this one needs no download. No session: the install's pictures do not vary by player.
-app.get(/^\/client-res\/type-picture\/(\d+)\/(64|128)\.png$/, (req, res) => {
-  for (const resPath of staticData.getTypePictureResPaths(Number(req.params[0]), Number(req.params[1]))) {
+// this one needs no download. No session: the install's pictures do not vary by player. 64_bp and 64_bpc are a
+// blueprint's finished picture, which the client ships for a ship, a drone or a structure.
+app.get(/^\/client-res\/type-picture\/(\d+)\/(64|128|64_bpc?)\.png$/, (req, res) => {
+  const [size, blueprint = null] = req.params[1].split("_");
+  for (const resPath of staticData.getTypePictureResPaths(Number(req.params[0]), Number(size), blueprint)) {
     const file = /\.dds$/.test(resPath) ? null : clientTextures.fileFor(resPath);
     const png = file ? null : /\.dds$/.test(resPath) ? clientTextures.pngFor?.(resPath) : null;
     if (!file && !png) continue;

@@ -34,8 +34,9 @@ const UI_FONT_PATH = /^res:\/ui\/fonts\/evesansneue-[a-z]+\.otf$/;
 // eveLoadingWheel.LoadingWheel: its looped videos by width
 const LOADING_WHEEL_PATH = /^res:\/video\/loading\/loading_(16|32|64)\.webm$/;
 // A graphic's pictures the client renders ahead (eveGraphicIDs iconFolder: res:/dx9/model/.../icons/<graphicID>_64.png),
-// which evePhotosvc.GetRenderPath loads for a renderable type: a drone's, a ship's, a structure's.
-const RENDER_PATH = /^res:\/dx9\/model\/[a-z0-9_./-]+\/icons\/[0-9]+_(?:64|128)\.png$/;
+// which evePhotosvc.GetRenderPath loads for a renderable type: a drone's, a ship's, a structure's. The blueprint and
+// the copy of one have a finished picture of their own beside it (<graphicID>_64_BP.png, _64_BPC.png).
+const RENDER_PATH = /^res:\/dx9\/model\/[a-z0-9_./-]+\/icons\/[0-9]+_(?:64|128|64_bpc?)\.png$/;
 // inventorycommon.typeHelpers.GetHoloIconPath, used for the Ship Tree silhouettes.
 const HOLO_PATH = /^res:\/dx9\/model\/[a-z0-9_./-]+\/icons\/[a-z0-9_-]+_isis\.png$/;
 const PLANET_RESOURCE_RAMP = "res:/dx9/model/worldobject/planet/resource_colorramp.dds";

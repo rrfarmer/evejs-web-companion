@@ -113,6 +113,9 @@
   // ... and the fitting window's ship in the middle of its ring (play/fittingScene.ts), its own scene a window
   setContext("fittingShipScene", (host: HTMLElement) => new FittingShipScene(host));
   import DesktopWindow from "./DesktopWindow.svelte";
+  import WindowMenuButton from "./WindowMenuButton.svelte";
+  import { fittingWindowWidth } from "./fittingPanels.ts";
+  import { windowActions, windowFrame, windowIcon } from "./windowFrames.ts";
   import LabelText from "./LabelText.svelte";
   import { linkFollowerOf } from "./linkFollowers.ts";
   import PanelHost from "./PanelHost.svelte";
@@ -189,6 +192,7 @@
   import { formatWalletCents, formatWholeIsk } from "./isk.ts";
   import { walletSetting, walletShowsCents } from "./walletSettings.ts";
   import { canClaimNow } from "../bridge/loginRewards.ts";
+  import { opensRewardsOnLogin } from "./loginRewardsTrack.ts";
   import { seasonalClaimable } from "../bridge/seasonalCampaigns.ts";
   import { dronesToLaunch, watchLaunches, DRONE_DRAG_TYPE, INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE, type DroneDragPayload, type InvItemsDragPayload } from "./droneGroups.ts";
   import { DSCAN_WORDS } from "../play/dscan.ts";
@@ -1273,6 +1277,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // the fitting browser's Browse button (FittingMgmt.Open)
+  $effect(() => {
+    const show = () => open("fittingManagement");
+    window.addEventListener("evejs:open-fitting-management", show);
+    return () => window.removeEventListener("evejs:open-fitting-management", show);
+  });
   // an item menu's Reprocess (the docked Inventory's): the reprocessing window with its items
   $effect(() => {
     const take = (e: Event) => { const ids = (e as CustomEvent<{ itemIDs?: number[] }>).detail?.itemIDs; if (ids?.length) reprocessSelection(ids); };
@@ -1539,6 +1549,17 @@
    * repair, Show Info) - the docked rack's menu (ModuleRack.svelte) in the shared context menu.
    */
   const moduleContextMenu = new ContextMenu();
+  // fittingWnd.SetFixedWidth as a side panel opens or closes; the left panel's moves the window's left edge, the wheel staying
+  $effect(() => {
+    const size = (event: Event) => {
+      const { w, dx } = (event as CustomEvent<{ w: number; dx: number }>).detail;
+      wins = wins.map((win) => (win.id === "fitting" ? { ...win, w, x: Math.max(0, win.x + dx) } : win));
+    };
+    window.addEventListener("evejs:fitting-size", size);
+    return () => window.removeEventListener("evejs:fitting-size", size);
+  });
+  /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
+  const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat"]);
   async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number): Promise<void> {
     const fit = s.store.fitting.get();
     const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
@@ -2955,10 +2976,12 @@
   // campaigns with a reward to claim now; important while there are any, the hint UI/Neocom/UnseenItemsHint ("1 Unseen
   // Item", g293), ButtonReward blinking as one comes (can_claim_now). The page counts the daily campaign
   // (canClaimNow) and the seasonal one (seasonalClaimable) as its Daily Login Rewards window does; read at entry and
-  // each minute.
+  // each minute. characterSelection._ShouldOpenRewardsWindow: a gift to claim as the pilot comes in opens the window, where
+  // its Show Daily Gifts on log in is ticked.
   $effect(() => {
     const s = session;
     if (!s) return;
+    let entering = true;
     const check = () => {
       void s.flow.loadLoginRewards().then(() => {
         const r = s.store.loginRewards.get();
@@ -2969,11 +2992,13 @@
         const hint = n > 0 ? (typeof t === "string" ? plainText(formatTemplate(t, { numItems: n }, { nameOf: () => "" })) : `${n} Unseen Item${n === 1 ? "" : "s"}`) : null;
         neocomInst?.setUnseen("loginRewards", hint, n);
         view?.neocomUnseen("loginRewards", hint, n);
-      }).catch(() => {});
+        if (entering && n > 0 && opensRewardsOnLogin()) open("loginRewards");
+        entering = false;
+      }).catch(() => { if (entering) { clearTimeout(first); first = setTimeout(check, 3000); } });
     };
-    const first = setTimeout(check, 5000);
+    let first = setTimeout(check, 1000);
     const t = setInterval(check, 60000);
-    return () => { clearTimeout(first); clearInterval(t); };
+    return () => { entering = false; clearTimeout(first); clearInterval(t); };
   });
   // characterSelection.__Confirm: the chosen character's GetUnreaddMailCount above 0 -> mailSvc.CheckNewMessages_thread
   // (3 s on, once in the game) -> BlinkNeocomIfNeeded: neocom.Blink('mail', NewMailReceived) - once per session here
@@ -3340,8 +3365,8 @@
     // the compare tool (compare.TypeCompare 600 x 500) and the route window (autopilotSettings.AutopilotSettings 600 x 450)
     compare: { w: 600, h: 500 }, routeWindow: { w: 600, h: 450 },
     // the redeem window (redeem.window.RedeemWindowDark 760 x 640, its least too; the menu's ToggleRedeemItems opens it at its
-    // default place) and the daily login rewards (loginRewardsWnd.DailyLoginRewardsWnd 1075 x 680, its least too)
-    redeem: { w: 760, h: 640 }, loginRewards: { w: 1075, h: 680 },
+    // default place) and the daily login rewards (loginRewardsWnd.DailyLoginRewardsWnd: its 1075 x 680 content in the frame, not resized)
+    redeem: { w: 760, h: 640 }, loginRewards: { w: 1111, h: 724 },
     pointerWindow: { w: 500, h: 500 },
     marketOrders: { w: 600, h: 500 },
     channels: { w: 440, h: 560 },
@@ -3413,8 +3438,10 @@
     if (!saved) return next.map(w => w.id === tab ? offNeocom(w) : w);
     const desktop = flightDesktopSize();
     const min = flightWindowMinimum(tab);
-    const w = tab === "fitting" && defaultPlace ? defaultPlace.w : Math.max(min.w, Math.min(saved.w, desktop.w));
-    const h = tab === "fitting" && defaultPlace ? defaultPlace.h : Math.max(min.h, Math.min(saved.h, desktop.h));
+    // (the fitting and login rewards windows have one size)
+    const fixed = tab === "fitting" ? defaultPlace : tab === "loginRewards" ? { w: Math.min(1111, desktop.w), h: Math.min(724, desktop.h) } : null;
+    const w = fixed ? fixed.w : Math.max(min.w, Math.min(saved.w, desktop.w));
+    const h = fixed ? fixed.h : Math.max(min.h, Math.min(saved.h, desktop.h));
     const x = Math.max(0, Math.min(saved.x, desktop.w - 48));
     const y = Math.max(0, Math.min(saved.y, desktop.h - 30));
     return next.map(win => win.id === tab ? { ...win, x, y, w, h } : win);
@@ -3441,12 +3468,11 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - 340)), y: Math.max(0, Math.min(Math.floor((H - 128) / 2), H - 400)), w: 340, h: 400 };
     }
-    // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): the 640 base x GetScaleFactor + 8, the right
-    // panel's PANEL_WIDTH_RIGHT 280 (open by default), WND_NORMAL_HEIGHT 676 high; within the desktop
+    // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): 712, its open side panels' widths added
+    // (fittingPanels.ts), WND_NORMAL_HEIGHT 676 high
     if (tab === "fitting") {
-      const scale = Math.min(1, Math.max(0.75, innerWidth / 1400));
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - neocomSide() - 16, Math.round(640 * scale) + 8 + 280), h = Math.min(H - 16, 676);
+      const w = fittingWindowWidth(), h = 676;
       // where the client first puts it (Window.GetDefaultSizeAndPosition: the base default width 256 and its fixed height 676,
       // centred - natively 1152, 382 on 2560 x 1440, then 1392 wide; docked-window-first-place.py, 14543), within the desktop
       return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 676) / 2), H - h)), w, h };
@@ -4278,7 +4304,7 @@
       const close = cmd === "CmdCloseActiveWindow";
       const active = activeWinKey === null ? undefined : wins.find((w) => w.id === activeWinKey && !w.minimized);
       if (active) {
-        if (close) { if (active.id !== "drones") closePlayWindow(active.id, true); }
+        if (close) { if (active.id !== "drones" && active.id !== "chat") closePlayWindow(active.id, true); }
         // (Window.Minimize: SetFocus(None) - none active after)
         else { wins = toggleMinimize(wins, active.id); activeWinKey = null; }
         return true;
@@ -4776,7 +4802,7 @@
       if (!chat) return;
       e.preventDefault();
       if (chat.minimized) wins = toggleMinimize(wins, "chat");
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".send-box input")?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".send-box textarea")?.focus());
       return;
     }
     // CmdZoomIn / CmdZoomOut with the star map open (the starmap view the active one): eveCommands._Zoom - the starmap view's ZoomBy
@@ -7025,9 +7051,11 @@
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
           title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : captions[win.id] ?? tabLabel(win.id)}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
-          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "log" ? clientTexture("res:/ui/Texture/WindowIcons/log.png") : win.id === "journal" ? clientTexture("res:/ui/Texture/WindowIcons/journal.png") : win.id === "help" ? clientTexture("res:/ui/Texture/WindowIcons/help.png") : win.id === "auraGuidance" ? clientTexture("res:/UI/Texture/classes/careerPortal/aura/aura_icon_32x32.png") : win.id === "createContract" ? clientTexture($createContractIcon) : null}
-          killable={win.id !== "drones"}
-          resizable={win.id !== "fitting" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
+          frame={windowFrame(win.id)}
+          showTitle={win.id !== "fitting" && win.id !== "chat"}
+          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "createContract" ? clientTexture($createContractIcon) : windowFrame(win.id) === "small" ? null : windowIcon(win.id)}
+          killable={win.id !== "drones" && win.id !== "chat"}
+          resizable={win.id !== "fitting" && win.id !== "loginRewards" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
           resizeWidth={!sheetCollapsed}
           minWidth={sheetCollapsed ? collapsedWidth : minimum.w}
           minHeight={win.id === "industry" && industryBrowserCollapsed ? Math.min(550, minimum.h) : minimum.h}
@@ -7053,6 +7081,7 @@
             {#if win.id === "inventory" && !inventoryVaultRequested}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "miningScan"}<MiningScanWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if !OWN_WINDOW_MENUS.has(win.id) || (win.id === "scanner" && docked)}<WindowMenuButton id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
           {/snippet}
           <!-- (the drones window in the client's layout: FlyDronesWindow; the workspace keeps DronesPanel) -->
           {#if win.id === "drones"}

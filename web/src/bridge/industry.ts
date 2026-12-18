@@ -22,6 +22,7 @@
 // other, and nothing here recomputes a job outcome — the server stays
 // authoritative for every number a job actually produced.
 
+import { isNpcCorporation } from "./ownerInfo.ts";
 import { isListValue, readKeyVal, unwrapLong, type JsonValue } from "./wire.ts";
 import type {
   IndustryActivity,
@@ -311,7 +312,38 @@ export function decodeBlueprint(row: JsonValue): IndustryBlueprintRow | null {
     facilityID: facilityID && facilityID > 0 ? facilityID : null,
     solarSystemID: systemID > 0 ? systemID : null,
     jobID: jobID && jobID > 0 ? jobID : null,
+    ownerID: toNumber(readKeyVal(row, "ownerID")),
+    flagID: toNumber(readKeyVal(row, "flagID")),
+    locationFlagID: toNumber(readKeyVal(row, "locationFlagID")),
+    locationTypeID: toNumber(readKeyVal(row, "locationTypeID")),
+    isImpounded: readKeyVal(row, "isImpounded") === true,
   };
+}
+
+/** eve.common.lib.appConst: corpRoleFactoryManager, corpRoleCanRentFactorySlot, corpRoleCanRentResearchSlot. */
+const CORPORATION_BLUEPRINT_ROLES = 1024n | 1125899906842624n | 2251799813685248n;
+
+/**
+ * blueprintSvc.CanSeeCorpBlueprints: whether the Industry window offers "Owned by my corporation". Not in an NPC
+ * corporation, and only with one of the three roles (session.corprole).
+ */
+export function canSeeCorporationBlueprints(corporationID: number | null | undefined, corpRole: string | null | undefined): boolean {
+  if (!corporationID || isNpcCorporation(corporationID)) return false;
+  try { return (BigInt(corpRole ?? "0") & CORPORATION_BLUEPRINT_ROLES) !== 0n; } catch { return false; }
+}
+
+/** inventorycommon.const corpDivisionsByFlag: flagCorpSAG1 to flagCorpSAG7 as the hangar divisions 1 to 7; null for another flag. */
+export function hangarDivisionOf(flagID: number | undefined): number | null {
+  return flagID !== undefined && flagID >= 115 && flagID <= 121 ? flagID - 114 : null;
+}
+
+/**
+ * browserBlueprints.GetInvLocations: the inventory location a blueprint is listed under, its location and flag. What
+ * lies in a container is listed under the container, whatever its lock (IsContainerFlag: flagLocked, flagUnlocked).
+ */
+export function inventoryLocationKey(blueprint: Pick<IndustryBlueprintRow, "locationID" | "flagID">): string {
+  const flagID = blueprint.flagID ?? 0;
+  return `${blueprint.locationID}:${flagID === 63 || flagID === 64 ? 4 : flagID}`;
 }
 
 /**
@@ -361,6 +393,8 @@ export function decodeJob(row: JsonValue): IndustryJobRow | null {
     // The runs each copy of a copying job gets (industry.Job licensedRuns), nought for the other activities.
     licensedRuns: toNumber(readKeyVal(row, "licensedRuns")),
     successfulRuns: toNumber(readKeyVal(row, "successfulRuns")),
+    ownerID: toNumber(readKeyVal(row, "ownerID")),
+    installerID: toNumber(readKeyVal(row, "installerID")),
     outputLocationID: toNumber(readKeyVal(row, "outputLocationID")),
     outputFlagID: toNumber(readKeyVal(row, "outputFlagID")),
     cost: toNumber(readKeyVal(row, "cost")),

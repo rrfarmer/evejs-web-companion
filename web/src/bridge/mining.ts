@@ -18,6 +18,7 @@ import type {
   HoldItem,
   InventoryItemRow,
   MiningHold,
+  ReprocessingOutput,
   ReprocessingQuote,
   SurveyResult,
 } from "../store/types.ts";
@@ -168,17 +169,29 @@ export function decodeReprocessingQuotes(
     if (itemID === null) {
       continue;
     }
-    const outputs: { typeID: number; quantity: number }[] = [];
+    const outputs: ReprocessingOutput[] = [];
     if (Array.isArray(value.outputs)) {
       for (const output of value.outputs as JsonValue[]) {
         const row = asObject(output);
         const typeID = idOrNull(row.typeID);
         const quantity = numberOrNull(row.quantity);
         if (typeID !== null && quantity !== null && quantity > 0) {
-          outputs.push({ typeID, quantity: Math.trunc(quantity) });
+          const unrecoverable = numberOrNull(row.unrecoverable), iskCost = numberOrNull(row.iskCost);
+          outputs.push({
+            typeID, quantity: Math.trunc(quantity),
+            ...(unrecoverable === null ? {} : { unrecoverable }),
+            ...(iskCost === null ? {} : { iskCost }),
+            ...(row.reprocessable === true ? { reprocessable: true as const } : {}),
+          });
         }
       }
     }
+    const numPortions = numberOrNull(value.numPortions), efficiency = numberOrNull(value.efficiency), stationEfficiency = numberOrNull(value.stationEfficiency);
+    const randomized = (Array.isArray(value.randomized) ? value.randomized as JsonValue[] : []).flatMap((each) => {
+      const row = asObject(each);
+      const typeID = idOrNull(row.typeID);
+      return typeID === null ? [] : [{ typeID, min: numberOrNull(row.min) ?? 0, max: numberOrNull(row.max) ?? 0 }];
+    });
     quotes.push({
       itemID,
       typeID: idOrNull(value.typeID),
@@ -186,6 +199,10 @@ export function decodeReprocessingQuotes(
       leftOvers: numberOrNull(value.leftOvers),
       iskCost: numberOrNull(value.iskCost),
       outputs,
+      ...(numPortions === null ? {} : { numPortions }),
+      ...(efficiency === null ? {} : { efficiency }),
+      ...(stationEfficiency === null ? {} : { stationEfficiency }),
+      ...(randomized.length === 0 ? {} : { randomized }),
     });
   }
   return quotes;

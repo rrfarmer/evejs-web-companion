@@ -6,7 +6,7 @@
 // The server says only WHICH seasonal campaign is on (seasonalLoginCampaignManager.get_active_campaign answers its
 // ID); the client knows the rest from its static data: res:/staticdata/seasonalcampaignsloginrewards.fsdbinary, read
 // by its seasonalCampaignsLoginRewardsLoader (loginrewards/common/fsdloaders.py), each campaign its name (a message
-// ID), whether an omega clone may claim the days it took as an alpha (retroClaim), and the alpha and the omega
+// ID), its header's picture, whether an omega clone may claim the days it took as an alpha (retroClaim), and the alpha and the omega
 // reward of each day, from 0. The BFF reads this optional operator-owned file at runtime. Generated client data is
 // never written into the web source or committed.
 //
@@ -70,7 +70,9 @@ async function main() {
   const campaigns = Object.fromEntries(ids.map((id) => {
     const campaign = table[String(id)];
     const name = words.message(Number(campaign.campaignName)) || "";
-    const entry = { name, retroClaim: Boolean(campaign.retroClaim), alpha: rewardsOf(campaign.alphaRewards), omega: rewardsOf(campaign.omegaRewards) };
+    const background = typeof campaign.windowHeaderBackground === "string" && campaign.windowHeaderBackground !== ""
+      ? { background: campaign.windowHeaderBackground } : {};
+    const entry = { name, retroClaim: Boolean(campaign.retroClaim), alpha: rewardsOf(campaign.alphaRewards), omega: rewardsOf(campaign.omegaRewards), ...background };
     return [id, entry];
   }));
   writeCampaignData({ version: 1, build: Number(build), campaigns });

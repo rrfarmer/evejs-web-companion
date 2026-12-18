@@ -538,6 +538,7 @@
   const goesUp = $derived(settings.v === "up" ? (upHeight >= 100 || downHeight < 100) : !(downHeight >= 100 || upHeight < 100));
   const goesLeft = $derived(settings.h === "left" ? ax - 300 > 0 : !(ax + 300 < vw));
   const ptr = $derived(clientTexture(goesLeft ? "res:/UI/Texture/classes/Notifications/pointer_right_02.png" : "res:/UI/Texture/classes/Notifications/pointer_left_02.png"));
+  const badgeBase = clientTexture("res:/UI/Texture/classes/Notifications/newItemsBadgeBase.png");
   const drawerHeight = $derived(goesUp ? upHeight : downHeight);
   const boxStyle = $derived([
     goesLeft ? `right: ${cx}px` : `left: ${ax - 32}px`,
@@ -643,11 +644,15 @@
 
 <!-- BadgeContainer (FrameWithPointer badgeStyle, POINT_RIGHT_2): the count bold (EveLabelMedium 0.75) in a box 10 wider
      than it and 20 high, its right edge 2 left of the widget, 6 down its side; newItemsBadgeBase.png (corner 10, offset
-     -6) and pointer_right_02.png 24 at (w - 8, -2), both in COLORTYPE_UIHILIGHTGLOW at 0.95; fades 0.25 (the live client,
+     -6) and pointer_right_02.png 24 at (w - 8, -2), blue textures, both multiplied by COLORTYPE_UIHILIGHTGLOW at 0.95; fades 0.25 (the live client,
      gridcheck g274: "3" 18 x 20 at (2492, 1398), "12" 26 x 20 at (2484, 1398), the widget at (2512, 1392)) -->
 <div class="nf-badge" class:shown={unread > 0 && !open && !dragging} class:right={!goesLeft} style={badgeStyle}>
-  <span class="nf-badge-bg" style={`-webkit-mask-box-image: url("${clientTexture("res:/UI/Texture/classes/Notifications/newItemsBadgeBase.png")}") 10 / 10px`}></span>
-  <span class="nf-badge-ptr" style={`-webkit-mask-image: url("${ptr}"); mask-image: url("${ptr}")`}></span>
+  <span class="nf-badge-skin">
+    <span class="nf-badge-bg" style={`border-image-source: url("${badgeBase}")`}></span>
+    <span class="nf-badge-ptr" style={`background-image: url("${ptr}")`}></span>
+    <span class="nf-badge-tint" style={`-webkit-mask-box-image: url("${badgeBase}") 10 fill / 10px`}></span>
+    <span class="nf-badge-ptr tint" style={`-webkit-mask-image: url("${ptr}"); mask-image: url("${ptr}")`}></span>
+  </span>
   <span class="nf-badge-n">{unread}</span>
 </div>
 <div class="nf-popups" class:down={!goesUp} style={stackStyle}>
@@ -765,14 +770,16 @@
     animation: nf-swoop 0.8s linear forwards; }
   @keyframes nf-swoop { from { --nf-swoop: -106%; } to { --nf-swoop: 106%; } }
   @property --nf-swoop { syntax: "<percentage>"; inherits: false; initial-value: -106%; }
-  .nf-badge { position: fixed; height: 20px; z-index: 25; pointer-events: none; opacity: 0; transition: opacity 0.25s;
+  .nf-badge { position: fixed; height: 20px; z-index: 26; pointer-events: none; opacity: 0; transition: opacity 0.25s;
     font: bold 14px/18px 'EVE Sans Neue', 'Segoe UI', sans-serif; color: rgba(255, 255, 255, 0.75); }
   .nf-badge.shown { opacity: 1; }
-  .nf-badge-bg { position: absolute; inset: -6px; background: var(--theme-focus-glow, #ccf3ff); opacity: 0.95; }
+  .nf-badge-skin { position: absolute; inset: 0; isolation: isolate; opacity: 0.95; }
+  .nf-badge-bg, .nf-badge-tint { position: absolute; inset: -6px; }
+  .nf-badge-bg { border: 10px solid transparent; border-image: none 10 fill; }
+  .nf-badge-ptr { position: absolute; right: -16px; top: -2px; width: 24px; height: 24px; background-size: 24px 24px; -webkit-mask-size: 24px 24px; mask-size: 24px 24px; }
   .nf-badge.right .nf-badge-ptr { left: -16px; right: auto; }
-  .nf-badge-ptr { position: absolute; right: -16px; top: -2px; width: 24px; height: 24px; background: var(--theme-focus-glow, #ccf3ff); opacity: 0.95;
-    -webkit-mask-size: 24px 24px; mask-size: 24px 24px; }
-  .nf-badge-n { position: relative; display: block; padding: 1px 5px; }
+  .nf-badge-tint, .nf-badge-ptr.tint { background-color: var(--theme-focus-glow, #ccf3ff); mix-blend-mode: multiply; }
+  .nf-badge-n { position: relative; display: block; padding: 1px 5px; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6); }
   .nf-list { position: absolute; left: 5px; right: 5px; top: 22px; bottom: 32px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
   .nf-bar { position: absolute; left: 287px; width: 8px; cursor: default; }
   .nf-bar i { position: absolute; left: 3px; top: 3px; bottom: 3px; width: 2px; background: rgba(255, 255, 255, 0.25); }

@@ -51,6 +51,7 @@ export class FittingShipScene {
   private readonly resize: ResizeObserver;
   private shown: number | null = null;
   private shownDna: string | undefined;
+  private shownSkin: number | null = null;
   private simulated = false;
   private modelRequest = 0;
   private releaseHologram: (() => void) | null = null;
@@ -134,34 +135,48 @@ export class FittingShipScene {
   }
 
   /** A new hull plays the entry. A subsystem change on the same hull keeps the camera orientation. */
-  async show(typeID: number | null, dna?: string, simulated = false, showGrid = false): Promise<void> {
+  async show(typeID: number | null, dna?: string, simulated = false, showGrid = false, skinMaterialSetID: number | null = null): Promise<void> {
     const changedType = typeID !== this.shown;
-    if (!changedType && dna === this.shownDna && simulated === this.simulated) return;
+    if (!changedType && dna === this.shownDna && skinMaterialSetID === this.shownSkin && simulated === this.simulated) return;
     const request = ++this.modelRequest;
     this.shown = typeID;
     this.shownDna = dna;
+    this.shownSkin = skinMaterialSetID;
     this.simulated = simulated;
-    this.holder.clear();
-    this.releaseHologram?.();
-    this.releaseHologram = null;
-    this.releaseGrid?.();
-    this.releaseGrid = null;
-    this.model = null;
-    this.turretSets = [];
+    const clear = (): void => {
+      this.holder.clear();
+      this.releaseHologram?.();
+      this.releaseHologram = null;
+      this.releaseGrid?.();
+      this.releaseGrid = null;
+      this.model = null;
+      this.turretSets = [];
+    };
+    // (a new SKIN or subsystem on the same hull: the old ship stays until the new one is there)
+    if (changedType) clear();
     if (typeID === null) return;
     const combined = dna ? await dnaModel(dna).catch(() => null) : null;
     if (this.closed || this.modelRequest !== request) return;
-    const model = combined ?? await typeModel(typeID).catch(() => null);
+    const model = combined ?? await typeModel(typeID, skinMaterialSetID).catch(() => null);
     const art = simulated ? await sceneInfo : null;
     if (!model || this.closed || this.modelRequest !== request) return;
+    clear();
     setThrust(model, 0);
-    const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
-    model.position.sub(sphere.center);
+    // _SetModelOffsetWhenReady: the hull moved by minus its shape ellipsoid's centre (EVE z mirrored); GetBoundingSphere:
+    // its SOF hull's own sphere. Where the assets lack them, the sphere round its box.
+    const box = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+    const art3d = model.userData as { shapeEllipsoid?: { center?: number[] } | null; boundingSphere?: number[] | null };
+    const shape = art3d.shapeEllipsoid?.center;
+    if (shape) model.position.sub(new THREE.Vector3(shape[0], shape[1], -(shape[2] ?? 0)));
+    else model.position.sub(box.center);
+    const authored = art3d.boundingSphere;
+    const radius = fittingGridRadius(model, box.radius);
+    const offCentre = authored ? Math.hypot(authored[0] ?? 0, authored[1] ?? 0, authored[2] ?? 0) : box.center.length();
     if (art?.simulationHologram) this.releaseHologram = applyFittingHologram(model, art.simulationHologram);
     this.holder.add(model);
     this.model = model;
     void this.applyFit();
-    const rad = sphere.radius + sphere.center.length();
+    const rad = radius + offCentre;
     this.nearest = rad + NEAR;
     this.farthest = Math.min(FAR - rad, (rad / Math.tan(FOV / 2)) * 2);
     if (changedType || this.distance < this.nearest || this.distance > this.farthest) {
@@ -171,7 +186,7 @@ export class FittingShipScene {
     this.camera.updateProjectionMatrix();
     this.entry = changedType ? { at: performance.now(), distance: this.distance } : null;
     if (showGrid && art?.simulationGrid) {
-      const grid = await createFittingGrid(art.simulationGrid, fittingGridRadius(model, sphere.radius)).catch(() => null);
+      const grid = await createFittingGrid(art.simulationGrid, radius).catch(() => null);
       if (!grid) return;
       if (this.closed || this.modelRequest !== request) {
         grid.dispose();

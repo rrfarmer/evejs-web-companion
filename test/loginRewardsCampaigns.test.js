@@ -51,6 +51,10 @@ test("optional local definitions validate and reload without preventing unknown 
   write(filePath, { 42: { ...definition, privateField: "never sent" } });
   assert.deepEqual(await definitions.get(42), definition);
   assert.equal(await definitions.get(43), null);
+  const background = "res:/UI/Texture/classes/LoginCampaign/backgrounds/default.png";
+  write(filePath, { 42: { ...definition, background }, 43: { ...definition, background: "res:/UI/Texture/../../start.png" } });
+  assert.deepEqual(await definitions.get(42), { ...definition, background });
+  assert.deepEqual(await definitions.get(43), definition, "a picture that is not the client's own is left out");
   assert.equal(await definitions.get(-1), null);
   write(filePath, { 42: { ...definition, alpha: [[0, 100, -1, 1]] } });
   assert.equal(await definitions.get(42), null, "invalid rewards are not published");

@@ -261,6 +261,15 @@ export function iconAndBackgroundFlags(item: OverviewItem, groupID: number | nul
   if (home) return { icon: { ...(icon ?? FORCED_ON), iconIndex: HOME_STATION_FLAG_ICON - 1, flagColor: CRYO_BLUE, homeStation: true }, background: first(activeBackgroundOrder) };
   return { icon, background: first(activeBackgroundOrder) };
 }
+/** GetStateFlagFromData for a character in a list (the chat's members): the first flag of the active order that holds for them. */
+export function characterFlag(who: { readonly characterID: number; readonly corporationID: number | null; readonly allianceID: number | null },
+  relations: OverviewRelationships): StateFlagLook | null {
+  const CHARACTER = 1;
+  const item: OverviewItem = { isSelf: false, typeID: null, groupID: CHARACTER, categoryID: CHARACTER, name: null, ownerID: who.characterID, ...who };
+  const flag = activeFlagOrder.find((each) => flagHolds(each, item, CHARACTER, CHARACTER, relations));
+  const look = flag === undefined ? undefined : STATE_FLAG_LOOKS.get(flag);
+  return look ? { ...look, flagColor: stateColors[`flag:${look.flag}`] ?? look.flagColor, flagBlink: stateBlinks[`flag:${look.flag}`] ?? look.flagBlink } : null;
+}
 /** state.py's flagForcedOn (65): StateProperty('', 'ForcedOn', 'white', '', 4, Color.WHITE). */
 const FORCED_ON: StateFlagLook = { flag: 65, text: "", iconIndex: 4, flagColor: [1, 1, 1, 1], backgroundColor: [1, 1, 1, 1], flagBlink: false, backgroundBlink: false, iconColor: [1, 1, 1, 1] };
 /** homestation.texture.flag_icon_index: FlagIcon/8/11.png. */

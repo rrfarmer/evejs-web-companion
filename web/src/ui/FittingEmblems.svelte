@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { getContext, untrack } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
   import { panelErrorWords } from "../bridge/refusals.ts";
@@ -11,6 +11,7 @@
   import { openAgencyGroup } from "./agencyRequests.ts";
   import { AGENCY_SCREEN_GROUPS } from "./agencyContentGroups.ts";
   import { allianceLogoUrl } from "./ownerImages.ts";
+  import { clientTexture } from "../play/window.ts";
   import OwnerPicture from "./OwnerPicture.svelte";
   import CorpLogo from "./CorpLogo.svelte";
   import ShipInfoPreview from "./ShipInfoPreview.svelte";
@@ -18,6 +19,8 @@
   import { loadFirstPartySkinCatalog } from "../bridge/firstPartySkins.ts";
 
   let { store, flow, shipID, shipTypeID }: { store: ClientStore; flow: AppFlow; shipID: number; shipTypeID: number } = $props();
+  /** The play page: the list as logos.py LogoSelectionPanel draws it. */
+  const retail = getContext("retailChrome") === true;
   const station = $derived(store.station);
   const words = $derived(store.words);
   const names = $derived(store.names);
@@ -55,7 +58,8 @@
   const kinds = ["alliance", "corporation"] as const;
   $effect(() => {
     flow.requestWords([prefix + "AvailableAllianceEmblems", prefix + "AvailableCorporationEmblems", prefix + "EmblemNotReleased",
-      prefix + "EmblemNoAllianceNotEligible", prefix + "EmblemNoAllianceEligible", "UI/Agents/ParagonAgent"]);
+      prefix + "EmblemNoAllianceNotEligible", prefix + "EmblemNoAllianceEligible", "UI/Agents/ParagonAgent",
+      ...(retail ? [prefix + "EmblemNotPurchased", prefix + "AllianceEmblem", prefix + "CorporationEmblem"] : [])]);
   });
   $effect(() => {
     const refs = [alliance, corporation].flatMap(id => id ? [{ kind: "owner" as const, id }] : []);
@@ -120,6 +124,55 @@
   }
 </script>
 
+{#snippet notice(text: string)}
+  <div class="info-notice"><span>{text}</span></div>
+{/snippet}
+
+{#if retail}
+  {#if emblemImages && Object.keys(emblemImages).length}
+    <!-- (the ring's own ship does not carry its emblems: shown here on a second one) -->
+    <div class="fitting-emblem-preview">
+      {#if design}<ShipSkinrPreview {flow} {design} emblems={emblemImages} />
+      {:else}<ShipInfoPreview typeID={shipTypeID} factionID={null} skinMaterialSetID={materialSet} emblems={emblemImages} active expanded />{/if}
+    </div>
+  {/if}
+  {#if readError}
+    <p role="alert">{readError}</p>
+  {:else if state}
+    {#each kinds as kind (kind)}
+      {@const release = catalog.find(([hull, type]) => hull === shipTypeID && type === SHIP_EMBLEM_TYPES[kind])}
+      {@const id = kind === "alliance" ? alliance : corporation}
+      {@const owned = state.owned.has(kind)}
+      {@const equippedSlot = state.enabled.get(kind)}
+      {@const notPurchased = word(prefix + "EmblemNotPurchased", "Emblem not purchased. Contact your nearest {link} to earn EverMarks and unlock.").split("{link}")}
+      <!-- logoGroups.py LogoGroup: the label, the notice (why not), the emblem -->
+      <div class="logo-group" data-emblem-kind={kind}>
+        <div class="group-label">{word(prefix + (kind === "alliance" ? "AvailableAllianceEmblems" : "AvailableCorporationEmblems"), labels[kind])}</div>
+        {#if !release}
+          {@render notice(word(prefix + "EmblemNotReleased", labels.released))}
+        {:else if kind === "alliance" && !alliance}
+          {@render notice(owned ? word(prefix + "EmblemNoAllianceEligible", labels.ownedNoAlliance) : word(prefix + "EmblemNoAllianceNotEligible", labels.missingAlliance))}
+        {:else if !owned}
+          <div class="info-notice"><span>{notPurchased[0]}<button type="button" class="agent" onclick={() => openAgencyGroup(AGENCY_SCREEN_GROUPS.HERALDRY_AGENTS!)}>{word("UI/Agents/ParagonAgent", "Paragon Agent")}</button>{notPurchased[1] ?? ""}</span></div>
+        {/if}
+        {#if release && id}
+          {@const name = ownerName(id, kind)}
+          <button type="button" class="logo-entry" class:selected={equippedSlot !== undefined} disabled={!owned || pending !== null} aria-pressed={equippedSlot !== undefined}
+            onclick={() => void toggle(kind, equippedSlot ?? release[2], equippedSlot === undefined)}>
+            <span class="logo-back" aria-hidden="true">
+              <img src={clientTexture("res:/UI/Texture/classes/Fitting/Heraldry/logoBackground.png")} alt="" />
+              {#if kind === "corporation" && corpLogo && $library}<span class="logo-mark"><CorpLogo library={$library} logo={corpLogo} {name} /></span>
+              {:else if kind === "alliance" && allianceLogo}<OwnerPicture {name} urls={[allianceLogo]} size={96} />{/if}
+            </span>
+            <span class="logo-text"><strong>{name}</strong><small>{kind === "alliance" ? word(prefix + "AllianceEmblem", "Alliance Emblem") : word(prefix + "CorporationEmblem", "Corporation Emblem")}</small></span>
+            {#if equippedSlot !== undefined}<img class="chosen" src={clientTexture("res:/UI/Texture/classes/SkillPlan/completedIcon.png")} alt="" />{/if}
+          </button>
+        {/if}
+      </div>
+    {/each}
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+{:else}
 <div class="emblems">
   <div class="fitting-emblem-preview">
     {#if design}
@@ -171,6 +224,7 @@
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
 </div>
+{/if}
 
 <style>
   .emblems { display: grid; gap: 12px; padding: 12px 18px; }
@@ -181,4 +235,20 @@
   p { margin: 0 0 8px; }
   .emblem-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .logo { width: 40px; height: 40px; }
+  /* logoGroups.py, infoNotice.py InfoNotice, logoEntries.py LogoEntry (124 high, the emblem 96) */
+  .logo-group { margin: 0 4px 18px; width: 376px; }
+  .group-label { margin-bottom: 10px; font-size: 13px; line-height: 17px; color: rgba(255, 255, 255, 0.7); }
+  .info-notice { position: relative; padding: 11px 24px; font-size: 13px; line-height: 17px; color: rgba(255, 255, 255, 0.9); background: rgba(88, 167, 191, 0.12); }
+  .info-notice::before { content: ""; position: absolute; left: 0; top: 0; border: 4px solid; border-color: #58a7bf transparent transparent #58a7bf; }
+  .info-notice .agent { display: inline; height: auto; min-height: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; font-weight: 700; color: #f39e1f; }
+  .logo-entry { position: relative; display: flex; align-items: center; width: 100%; height: 124px; min-height: 0; padding: 0; border: 0; text-align: left; box-shadow: none; background: rgba(0, 0, 0, 0.25); opacity: 1; }
+  .logo-entry:hover:not(:disabled) { background: rgba(88, 167, 191, 0.2); }
+  .logo-entry.selected { background: rgba(88, 167, 191, 0.2); box-shadow: 0 0 0 1px #8dc169; }
+  .logo-back { position: relative; flex: none; width: 96px; height: 96px; margin: 0 40px 0 32px; }
+  .logo-back > img { position: absolute; inset: 0; width: 96px; height: 96px; opacity: 0.05; filter: sepia(1) saturate(3); }
+  .logo-mark { position: absolute; inset: 0; display: block; }
+  .logo-mark :global(svg), .logo-mark :global(img), .logo-mark :global(canvas) { width: 96px; height: 96px; }
+  .logo-text strong { display: block; font-size: 18px; line-height: 23px; font-weight: 400; color: rgba(255, 255, 255, 0.9); }
+  .logo-text small { display: block; margin-top: 2px; font-size: 13px; line-height: 17px; color: #b0b0b0; }
+  .chosen { position: absolute; top: 0; right: 0; width: 34px; height: 34px; }
 </style>

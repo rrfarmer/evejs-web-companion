@@ -677,9 +677,9 @@ const CATEGORY_STRUCTURE = 65;
 const CATEGORY_STRUCTURE_MODULE = 66;
 const CATEGORY_DRONE = 18;
 /** GetShipGroupByClassType()[GROUP_CAPITALSHIPS] */
-const CAPITAL_GROUPS: ReadonlySet<number> = new Set([547, 5120, 883, 485, 30, 659, 1538, 4594]);
+export const CAPITAL_GROUPS: ReadonlySet<number> = new Set([547, 5120, 883, 485, 30, 659, 1538, 4594]);
 /** inventorycommon/const.py maxNonCapitalModuleSize */
-const MAX_NON_CAPITAL_MODULE_SIZE = 3500;
+export const MAX_NON_CAPITAL_MODULE_SIZE = 3500;
 /** TYPEIDS_NOT_ACTIVE_BY_DEFAULT: the cloaking devices and the mass entanglers, by group. */
 const GROUPS_NOT_ACTIVE_BY_DEFAULT: ReadonlySet<number> = new Set([330, 2008]);
 

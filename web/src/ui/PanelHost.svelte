@@ -391,7 +391,7 @@
 {:else if tab === "mining"}
   <Mining {store} {flow} />
 {:else if tab === "reprocessing" && isDocked}
-  <ReprocessingPlant {store} {flow} inputItems={reprocessingInput} onInputTaken={onReprocessingInputTaken} />
+  <ReprocessingPlant {store} {flow} inputItems={reprocessingInput} onInputTaken={onReprocessingInputTaken} {onClose} />
 {:else if tab === "insurance" && isDocked}
   {@const placeID = $stationSlice.online?.structureID ?? $stationSlice.online?.stationID}
   {#if placeID}
@@ -440,7 +440,7 @@
 {:else if tab === "redeem"}
   <RedeemItems {store} {flow} />
 {:else if tab === "loginRewards"}
-  <LoginRewards {store} {flow} />
+  <LoginRewards {store} {flow} {onClose} onOpenRedeem={onOpen && (() => onOpen?.("redeem"))} onUpgrade={onShowOmegaOffers} />
 {:else if tab === "characterSheet"}
   <CharacterSheet {store} {flow} expanded={characterSheetExpanded} onExpansionChange={onCharacterSheetExpansionChange}
     {vaultStoreActions} />

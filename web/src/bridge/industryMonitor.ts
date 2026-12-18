@@ -100,12 +100,14 @@ export interface JobDumped {
   readonly input: FacilityPlace | null;
   readonly output: FacilityPlace | null;
   readonly productTypeID: number | null;
+  /** The wallet the job is paid from (job.account): its owner and its key. The character's own cash where not given. */
+  readonly account?: readonly [number, number];
 }
 
 /**
  * industry.Job.dump() (job.py 624 to 640), as the client sends its job: the facility's solar system (629: each of its
- * places says it; the pilot's own where it gave none), personal industry paid from the character's own cash
- * (industrySvc._UpdateAccounts), the job's reckonings, its places, and its product where one was chosen.
+ * places says it; the pilot's own where it gave none), the wallet it is paid from, the character's own cash unless
+ * another was chosen (industrySvc._UpdateAccounts), the job's reckonings, its places, and its product where one was chosen.
  */
 export function jobDump(job: JobDumped): Record<string, JsonValue> {
   const place = (each: FacilityPlace | null): JsonValue => (each === null ? null : { ...each });
@@ -117,7 +119,7 @@ export function jobDump(job: JobDumped): Record<string, JsonValue> {
     solarSystemID: (job.input && job.input.solarSystemID) || job.solarSystemID || 0,
     characterID: job.characterID,
     corporationID: job.corporationID || 0,
-    account: [job.characterID, CASH_ACCOUNT_KEY],
+    account: job.account ? [job.account[0], job.account[1]] : [job.characterID, CASH_ACCOUNT_KEY],
     runs: job.runs,
     licensedRuns: job.licensedRuns,
     cost: job.cost || 0,

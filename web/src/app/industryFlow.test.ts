@@ -523,3 +523,84 @@ test("a job that is not among those read is not asked for: its solar system is n
 
 
 
+
+// --- the corporation's ------------------------------------------------------
+
+const CORPORATION_ID = 98_000_001;
+
+function memberStore(corporationID: number, corpRole: string) {
+  const store = createClientStore();
+  store.apply({
+    type: "character/online",
+    character: {
+      characterID: 7,
+      characterName: "Builder",
+      stationID: STATION_ID,
+      solarSystemID: SOLAR_SYSTEM_ID,
+      structureID: null,
+      corporationID,
+      corpRole,
+    },
+    station: null,
+  } as Parameters<typeof store.apply>[0]);
+  return store;
+}
+
+const corporationBlueprint = keyVal({
+  typeID: BLUEPRINT_TYPE_ID, itemID: BLUEPRINT_ITEM_ID + 1, timeEfficiency: 0, materialEfficiency: 0, runs: -1, original: true,
+  ownerID: CORPORATION_ID, facilityID: STATION_ID, locationID: 1_000_000_900, flagID: 116, locationFlagID: 116, jobID: null,
+});
+
+test("the corporation's blueprints and jobs are asked for by its own id, and kept apart from the pilot's", async () => {
+  const store = memberStore(CORPORATION_ID, "1024");
+  const { fetch, requests } = makeFakeFetch(respondOk((path, _method, body) => {
+    if (path !== "/api/bridge/call") return null;
+    if (body.method === "GetBlueprintDataByOwner") return called(body, [list([corporationBlueprint]), dict([[STATION_ID, 1]])]);
+    if (body.method === "GetJobsByOwner") {
+      return called(body, list([keyVal({ activityID: 1, jobID: JOB_ID + 1, blueprintTypeID: BLUEPRINT_TYPE_ID, facilityID: STATION_ID, solarSystemID: SOLAR_SYSTEM_ID, status: 1, runs: 1, ownerID: CORPORATION_ID, installerID: 90000001 })]));
+    }
+    return called(body, null);
+  }));
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadIndustry();
+  assert.equal(store.get().industry.corporation ?? null, null, "nothing is read before the pilot chooses it");
+  await flow.loadCorporationIndustry();
+
+  // blueprintSvc.GetCorporationBlueprints and industrySvc.GetCorporationJobs: (ownerID, facilityID None), (ownerID, includeCompleted)
+  const asked = (method: string) => requests.filter((entry) => entry.body.method === method).map((entry) => [entry.body.service, entry.body.args]);
+  assert.deepEqual(asked("GetBlueprintDataByOwner"), [["blueprintManager", [CORPORATION_ID, null]]]);
+  assert.deepEqual(asked("GetJobsByOwner"), [["industryManager", [CORPORATION_ID, true]]]);
+
+  const { corporation, blueprints } = store.get().industry;
+  assert.deepEqual(corporation?.blueprints.map((row) => [row.itemID, row.ownerID, row.flagID]), [[BLUEPRINT_ITEM_ID + 1, CORPORATION_ID, 116]]);
+  assert.deepEqual(corporation?.jobs.map((row) => [row.jobID, row.ownerID, row.installerID]), [[JOB_ID + 1, CORPORATION_ID, 90000001]]);
+  assert.equal(corporation?.divisionNames.length, 7);
+  assert.deepEqual(blueprints.map((row) => row.itemID), [BLUEPRINT_ITEM_ID]);
+
+  // Read again with the pilot's own from then on.
+  await flow.loadIndustry();
+  assert.equal(asked("GetBlueprintDataByOwner").length, 2);
+});
+
+test("a pilot without one of the three roles asks for nothing of the corporation's", async () => {
+  const store = memberStore(CORPORATION_ID, "0");
+  const { fetch, requests } = makeFakeFetch(respondOk());
+  await createAppFlow(store, { fetch }).loadCorporationIndustry();
+  assert.deepEqual(requests.filter((entry) => entry.path === "/api/bridge/call"), []);
+  assert.equal(store.get().industry.corporation ?? null, null);
+});
+
+test("a refused read of the corporation's jobs leaves its blueprints listed", async () => {
+  const store = memberStore(CORPORATION_ID, "1024");
+  const { fetch } = makeFakeFetch(respondOk((path, _method, body) => {
+    if (path !== "/api/bridge/call") return null;
+    if (body.method === "GetBlueprintDataByOwner") return called(body, [list([corporationBlueprint]), dict([])]);
+    if (body.method === "GetJobsByOwner") return { status: 502, body: { ok: false, errorCode: "CALL_FAILED", error: "No answer." } };
+    return called(body, null);
+  }));
+  await createAppFlow(store, { fetch }).loadCorporationIndustry();
+  const corporation = store.get().industry.corporation;
+  assert.equal(corporation?.blueprints.length, 1);
+  assert.equal(corporation?.blueprintsError, null);
+  assert.ok(corporation?.jobsError);
+});

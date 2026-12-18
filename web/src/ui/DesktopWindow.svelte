@@ -33,8 +33,11 @@
     titleHint = null,
     icon = null,
     killable = true,
+    frame = "default",
     children,
   }: {
+    /** The client's header and content padding (windowFrames.ts), for the play page's styles. */
+    frame?: "default" | "bare" | "small";
     /** Window.killable: false (default_isKillable False - the drones window, the overview, Selected Item) draws no close button. */
     killable?: boolean;
     /** The window's caption icon (Window.default_iconNum), a URL; none where null. */
@@ -128,6 +131,7 @@
   bind:this={el}
   class="win"
   data-win={win.id}
+  data-frame={frame}
   class:focused
   class:ship-tree-window={win.id === "shipTree"}
   style:display={win.minimized ? "none" : undefined}

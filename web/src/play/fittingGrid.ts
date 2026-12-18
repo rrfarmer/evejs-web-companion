@@ -32,6 +32,8 @@ export async function createFittingGrid(art: FittingGridArt, radius: number): Pr
     throw error;
   });
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  // seen almost edge on: without it the lines across the view are blurred away
+  texture.anisotropy = 16;
   texture.needsUpdate = true;
   const geometry = new THREE.PlaneGeometry(1, 1);
   const material = new THREE.ShaderMaterial({
@@ -65,7 +67,9 @@ export async function createFittingGrid(art: FittingGridArt, radius: number): Pr
         float mask = texture2D(maskMap, gridUv).a;
         float facing = clamp(abs(dot(normalize(viewNormal), normalize(viewPosition))), 0.0, 1.0);
         float falloff = min(1.0, fresnel.y * pow(facing, fresnel.x));
-        gl_FragColor = vec4(tint.rgb * grid.rgb * mask * falloff, grid.a);
+        // The lines stand in the texture's colour (0.82 over 0.18), added whole: its alpha is only noise. The strength is
+        // fitted to a picture of the client's window.
+        gl_FragColor = vec4(tint.rgb * grid.rgb * 2.2 * mask * falloff, 1.0);
       }
     `,
   });
