@@ -441,6 +441,9 @@ const clientDataSource = options.clientBuiltData || createClientBuiltData({
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
 const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
+// The client's tables where this computer can read them, else the SDE's.
+const dogmaBuiltData = () =>
+  ((clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.()) === false ? sdeBuiltData : clientBuiltData);
 // Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
 const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
@@ -15873,8 +15876,7 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
     const askedAttributes = listed("attributeIDs", 200);
     // Keep types, attributes, and effects from the same build. Direct client
     // resources can still be read on a platform without a Windows loader.
-    const canLoadClientTables = clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.();
-    const built = canLoadClientTables === false ? sdeBuiltData : clientBuiltData;
+    const built = dogmaBuiltData();
     const [dogmaRows, typeRows, attributeRows, groupCategories, requiredSkills, materialRows, basePrices, portionSizes] = await Promise.all([
       built.rows("typeDogma", wanted),
       built.rows("types", wanted),
