@@ -66,7 +66,8 @@ services:
       # Unset, config.js looks beside the app, where nothing is mounted.
       EVEJS_ROOT: /srv/evejs
       # The installed client's Python layer requires Windows. The optional
-      # compose.eve-client.yaml overlay makes its data files available here.
+      # compose.eve-client.yaml overlay makes its data files available here, and
+      # PrepareClientData.bat decodes those that only Windows can read.
       EVEJS_NATIVE_CLIENT: "off"
       # Where a chosen pilot's session is held: EveJS's game port (the default,
       # the port the retail client logs in on) or the web gateway. Passed on
@@ -98,6 +99,8 @@ services:
       - evejs-web-poc-data:/app/data
       # Keep extracted flight assets and their Brotli variants on this machine.
       - ./_local/client-assets:/app/_local/client-assets
+      # What PrepareClientData.bat decoded on Windows, once for each client build.
+      - ./_local/client-tables:/app/_local/client-tables:ro
       # The native EveJS checkout, for static names only. Read-only: this POC
       # never writes into the gameStore.
       - ${EVEJS_ROOT:-../eve.js}:/srv/evejs:ro

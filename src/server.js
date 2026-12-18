@@ -38,6 +38,7 @@ const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, port
 const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
+const { createPreparedClientData, findPreparedClientData } = require("./clientData/preparedClientData");
 const {
   DUNGEON_OBJECTIVE_GRAPHS, DUNGEON_ARRIVAL_OBJECTIVE_GRAPH, POCHVEN_WORMHOLE_OBJECTIVE_GRAPH, WINTER_NEXUS_OBJECTIVE_GRAPH,
   ELECTION_TRADER_OBJECTIVE_GRAPH, dungeonObjectiveEntryRules, electionTraderObjectiveRules, observatoryConversationIDs,
@@ -425,10 +426,16 @@ const serverSiteNames = options.serverSiteNames || createServerSiteNames({
   eveRoot: config.eveRoot,
   onError: (error, file) => console.warn(`[site-names] ${file} could not be read: ${error && error.message}`),
 });
-// The install supplies direct resources on every platform and FSD loaders on Windows.
+// What only the client's Windows modules can read is run from the install on Windows. Elsewhere it is what
+// tools/Setup/Prepare-ClientData.ps1 read there for this build (src/clientData/preparedClientData.js).
+const preparedData = process.platform === "win32" || !config.clientRoot ? null : findPreparedClientData({ clientRoot: config.clientRoot });
+if (preparedData?.problem) console.warn(`[client-data] ${preparedData.problem} Until then the windows that use it miss data.`);
+const prepared = preparedData?.folder ? createPreparedClientData(preparedData.folder) : null;
+// The install supplies direct resources on every platform.
 const clientDataSource = options.clientBuiltData || createClientBuiltData({
   clientRoot: config.clientRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runLoader } : {}),
   onError: (error) => console.warn(`[client-data] a table of the client's built data could not be read: ${error && error.message}`),
 });
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
@@ -438,17 +445,19 @@ const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
 const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
-const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
+const clientCodeRoot = process.platform === "win32" || prepared ? config.clientRoot : null;
 const clientConstants = options.clientConstants || createClientConstants({
-  clientRoot: windowsLoaderRoot,
+  clientRoot: clientCodeRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runModule } : {}),
   onError: (error) => console.warn(`[client-data] the client's constants could not be read: ${error && error.message}`),
 });
 // How the retail client words each kind of notification, read by running its
 // code from the same install (src/clientData/clientNotificationFormats.js).
 const clientNotificationFormats = options.clientNotificationFormats || createClientNotificationFormats({
-  clientRoot: windowsLoaderRoot,
+  clientRoot: clientCodeRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runFormats } : {}),
   onError: (error) => console.warn(`[client-data] the client's notification formats could not be read: ${error && error.message}`),
 });
 // The retail client's own pictures, by their res: path, from the same install
@@ -19798,11 +19807,14 @@ app.use(config.iconCacheUrlPath, express.static(config.iconCacheDir, {
 app.get(/^\/(?:client-res\/video(?:\/|$)|.*\.(?:webm|mp4|m4v|ogv|mov|bik|avi|wmv|mkv|mpeg|mpg)$)/i, (_req, res) => res.status(404).end());
 
 // Extracted 3D resources and audio are installed alongside the BFF. They use the same URLs in dev and production.
-app.use("/client-assets", options.clientAssets || createClientAssets({
+const clientAssets = options.clientAssets || createClientAssets({
   clientRoot: config.clientRoot,
   fallbackBuild: config.sdeBuild,
+  sdeDir: config.sdeDir,
   errorLogger,
-}));
+});
+app.use("/client-assets", clientAssets);
+app.locals.prepareClientAssets = clientAssets.prepareIndex;
 
 // R45: the Svelte SPA build is the ONLY app, and it is served at the root.
 // Its asset URLs are root-absolute (vite.config.ts `base: "/"`) — the base and
@@ -19915,6 +19927,8 @@ function startServer(options = {}) {
       console.log(hostedBotReach(process.env) === "loopback"
         ? "Hosted bots: EVEJS_HOSTED_BOT_REACH=loopback (they ask this BFF over HTTP, as before)"
         : "Hosted bots: ask this BFF in its own process (EVEJS_HOSTED_BOT_REACH=loopback is the way back)");
+      // The first start on a client build makes the index /fly looks its models up in.
+      void appToStart.locals.prepareClientAssets?.();
     }
     // The ready-made starter bots go into the library once, on first boot.
     // Deliberately here and not from a read: the store's reads never write, and

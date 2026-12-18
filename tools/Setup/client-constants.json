@@ -1,0 +1,283 @@
+[
+ {
+  "set": "dogmaStaticLoadTail",
+  "module": "dogma/const.pyj",
+  "given": [
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   }
+  ],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "attributeFactionID",
+   "inventorycommon.const.groupControlBunker",
+   "inventorycommon.const.categoryModule",
+   "inventorycommon.const.categoryStructureModule",
+   "inventorycommon.const.categoryStarbase"
+  ]
+ },
+ {
+  "set": "dogmaStaticGroups",
+  "module": "inventorycommon/const.pyj",
+  "given": [],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "categoryCharge"
+  ]
+ },
+ {
+  "set": "dogmaStaticEffects",
+  "module": "dogma/const.pyj",
+  "given": [
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   }
+  ],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "effectHiPower",
+   "effectLoPower",
+   "effectMedPower",
+   "effectSkillEffect",
+   "dgmEffPassive",
+   "dgmEffSystem"
+  ]
+ },
+ {
+  "set": "dogmaStaticTypeAttributes",
+  "module": "dogma/const.pyj",
+  "given": [
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   }
+  ],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "attributeMass",
+   "attributeCapacity",
+   "attributeVolume",
+   "attributeRadius"
+  ]
+ },
+ {
+  "set": "dogmaStaticAttributes",
+  "module": "dogma/const.pyj",
+  "given": [
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   }
+  ],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "dgmAttrCatGroup",
+   "dgmAttrCatType",
+   "attributeDataTypeTypeDamage",
+   "attributeHiSlots",
+   "attributeHiSlotModifier",
+   "attributeMedSlots",
+   "attributeMedSlotModifier",
+   "attributeLowSlots",
+   "attributeLowSlotModifier",
+   "attributeTurretSlotsLeft",
+   "attributeTurretHardpointModifier",
+   "attributeLauncherSlotsLeft",
+   "attributeLauncherHardPointModifier",
+   "attributeShieldCharge",
+   "attributeShieldCapacity",
+   "attributeShieldUniformity",
+   "attributeArmorDamage",
+   "attributeArmorHP",
+   "attributeArmorUniformity",
+   "attributeDamage",
+   "attributeHp",
+   "attributeStructureUniformity",
+   "attributeShieldEmDamageResonance",
+   "attributeShieldExplosiveDamageResonance",
+   "attributeShieldKineticDamageResonance",
+   "attributeShieldThermalDamageResonance",
+   "attributeArmorEmDamageResonance",
+   "attributeArmorExplosiveDamageResonance",
+   "attributeArmorKineticDamageResonance",
+   "attributeArmorThermalDamageResonance",
+   "attributeEmDamageResonance",
+   "attributeExplosiveDamageResonance",
+   "attributeKineticDamageResonance",
+   "attributeThermalDamageResonance",
+   "attributeEmDamage",
+   "attributeExplosiveDamage",
+   "attributeKineticDamage",
+   "attributeThermalDamage"
+  ]
+ },
+ {
+  "set": "chatRoles",
+  "module": "carbon/common/script/sys/serviceConst.pyj",
+  "given": [],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "ROLE_CHTADMINISTRATOR",
+   "ROLE_GML",
+   "ROLE_LEGIONEER"
+  ]
+ },
+ {
+  "set": "chatOwnerGroup",
+  "module": "inventorycommon/const.pyj",
+  "given": [],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "groupCharacter"
+  ]
+ },
+ {
+  "set": "corporationRoleLocations",
+  "module": "eve/common/lib/appConst.pyj",
+  "given": [
+   {
+    "name": "carbon.common.lib.const",
+    "module": "carbon/common/lib/const.pyj"
+   },
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   },
+   {
+    "name": "dogma.const",
+    "module": "dogma/const.pyj"
+   }
+  ],
+  "stubs": [
+   "collections",
+   "eveuniverse.security"
+  ],
+  "empty": [
+   "eve.common.lib.infoEventConst",
+   "crimewatch.const",
+   "eveexceptions.const",
+   "probescanning.const",
+   "eve.common.script.util.notificationconst",
+   "evefleet.const",
+   "marketutil.const"
+  ],
+  "names": [
+   "locationalCorpRoles"
+  ]
+ },
+ {
+  "set": "configSynonyms",
+  "module": "monolithconfig/synonyms.pyj",
+  "given": [],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "ENABLED"
+  ]
+ },
+ {
+  "set": "packagedVolumes",
+  "module": "inventorycommon/const.pyj",
+  "given": [],
+  "stubs": [],
+  "empty": [],
+  "names": [
+   "packagedVolumeOverridesPerGroup",
+   "packagedVolumeOverridesPerType",
+   "typePlasticWrap"
+  ]
+ },
+ {
+  "set": "holdAttributes",
+  "module": "eve/common/script/util/inventoryFlagsCommon.pyj",
+  "given": [
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   },
+   {
+    "name": "dogma.const",
+    "module": "dogma/const.pyj"
+   }
+  ],
+  "stubs": [
+   "evetypes",
+   "eveexceptions.const"
+  ],
+  "empty": [],
+  "names": [
+   "inventoryFlagData",
+   "dogma.const.attributeHasShipMaintenanceBay",
+   "dogma.const.attributeHasFleetHangars",
+   "inventorycommon.const.groupStrategicCruiser",
+   "inventorycommon.const.flagCargo",
+   "inventorycommon.const.flagDroneBay",
+   "inventorycommon.const.flagShipHangar",
+   "inventorycommon.const.flagFleetHangar"
+  ]
+ },
+ {
+  "set": "ownerLogos",
+  "module": "eve/client/script/ui/const/eveIconConst.pyj",
+  "given": [],
+  "stubs": [
+   "eve.common.lib.appConst"
+  ],
+  "empty": [],
+  "names": [
+   "IN_ICONS",
+   "IN_CORP_ICONS",
+   "IN_SMALL_ICONS",
+   "CORP_ICONS"
+  ]
+ },
+ {
+  "set": "corpLogoLibrary",
+  "module": "eve/common/lib/appConst.pyj",
+  "given": [
+   {
+    "name": "carbon.common.lib.const",
+    "module": "carbon/common/lib/const.pyj"
+   },
+   {
+    "name": "inventorycommon.const",
+    "module": "inventorycommon/const.pyj"
+   },
+   {
+    "name": "dogma.const",
+    "module": "dogma/const.pyj"
+   }
+  ],
+  "stubs": [
+   "collections",
+   "eveuniverse.security"
+  ],
+  "empty": [
+   "eve.common.lib.infoEventConst",
+   "crimewatch.const",
+   "eveexceptions.const",
+   "probescanning.const",
+   "eve.common.script.util.notificationconst",
+   "evefleet.const",
+   "marketutil.const"
+  ],
+  "names": [
+   "graphicCorpLogoLibShapes",
+   "graphicCorpLogoLibNoShape",
+   "graphicCorpLogoLibColors",
+   "CORPLOGO_BLEND",
+   "CORPLOGO_SOLID",
+   "CORPLOGO_GRADIENT",
+   "CORPLOGO_DEFAULT_COLOR"
+  ]
+ }
+]

@@ -157,30 +157,6 @@ function Test-DockerReady {
   }
 }
 
-function Get-EveClientInstallation {
-  param([string]$Path)
-  $folder = Get-Item -LiteralPath $Path
-  if ($folder.PSProvider.Name -ne "FileSystem" -or -not $folder.PSIsContainer) {
-    throw "Choose the folder containing tq and ResFiles."
-  }
-  $requiredFiles = @("tq/start.ini", "tq/resfileindex.txt", "tq/bin64/staticdata/mapObjects.db")
-  $missing = @(foreach ($file in $requiredFiles) {
-    if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName $file) -PathType Leaf)) { $file }
-  })
-  if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName "ResFiles") -PathType Container)) {
-    $missing += "ResFiles/"
-  }
-  if ($missing.Count) { throw "Missing required client files or folders ($($missing -join ', '))." }
-
-  $startIni = [string](Get-Content -LiteralPath (Join-Path $folder.FullName "tq/start.ini") -Raw -Encoding UTF8)
-  $version = [regex]::Match($startIni, '(?im)^[ \t]*version[ \t]*=[ \t]*([^#;\r\n]+)').Groups[1].Value.Trim()
-  $build = [regex]::Match($startIni, '(?im)^[ \t]*build[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$').Groups[1].Value
-  if (-not $version -or -not $build) {
-    throw "tq/start.ini must contain the EVE client version and numeric build."
-  }
-  return [pscustomobject]@{ Root = $folder.FullName; Version = $version; Build = $build }
-}
-
 # Rewrite one key in place, preserving every other line (comments included) so a
 # user's own edits survive re-running setup.
 function Set-EnvValue {
@@ -503,6 +479,13 @@ try {
       Write-Ok "Web page already built"
     }
   } else {
+    if ($clientInstall) {
+      if (Invoke-ClientDataPreparation $RepoRoot $clientInstall) {
+        Write-Ok "Client data is prepared for Docker" "build $($clientInstall.Build)"
+      } else {
+        Write-Problem "The client data could not be prepared" "some windows will miss data; run PrepareClientData.bat to try again"
+      }
+    }
     Write-Info "Building the client's Docker image (first time takes a few minutes)..."
     & docker compose @composeArgs build
     if ($LASTEXITCODE -ne 0) { throw "Building the Docker image failed." }

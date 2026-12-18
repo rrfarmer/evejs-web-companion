@@ -61,6 +61,7 @@ import { armTattooName, headTattooName, readPortraitArmTattoo, readPortraitArmTa
 import { spawnSync } from "node:child_process";
 import { readMissileModel, groupGraphics, graphicIdsOfType, sdeGraphic } from "./lib/missile.mjs";
 import { readBlack } from "./lib/black.mjs";
+import { clientTable } from "./lib/clientTable.mjs";
 import { readDefaultOverviews, DEFAULT_TAB_NAMES } from "./lib/defaultOverviews.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -384,7 +385,7 @@ export async function extractMissile(rf, clientDir, sdeDir, typeID, outRoot) {
   const names = JSON.parse(fs.readFileSync(path.join(outRoot, "typeNames.json"), "utf8"));
   const tg = JSON.parse(fs.readFileSync(path.join(outRoot, "typeGraphics.json"), "utf8"))[String(typeID)] ?? null;
   const groupID = names.types?.[String(typeID)]?.[1] ?? tg?.groupID ?? null;
-  const ids = groupID === null ? null : graphicIdsOfType(groupGraphics(rf, clientDir, outRoot, REPO), typeID, groupID);
+  const ids = groupID === null ? null : graphicIdsOfType(groupGraphics(rf, clientDir, outRoot), typeID, groupID);
   const missileFile = ids?.length ? sdeGraphic(sdeDir, ids[0])?.graphicFile ?? null : null;
   const model = missileFile ? readMissileModel(rf, missileFile) : null;
   const copy = (res) => (res && rf.has(res) ? copyRes(rf, res, outRoot) : null);
@@ -420,23 +421,11 @@ export function extractCelestial(rf, graphicFile, outRoot) {
   return file;
 }
 
-/** Read just the requested rows with the installed client's cFSD loader. */
-function readClientTable(rf, clientDir, name, keys) {
-  const entry = rf.entry(`res:/staticdata/${name}.fsdbinary`);
-  if (!entry) throw new Error(`The client has no res:/staticdata/${name}.fsdbinary`);
-  const data = path.join(clientDir, "ResFiles", ...entry.blob.split("/"));
-  const args = [path.join(REPO, "scripts", "client-built-data.py"), path.join(clientDir, "tq", "bin64"), name + "Loader", data];
-  if (keys) args.push(`keys=${keys.join(",")}`);
-  const py = spawnSync(process.env.PYTHON ?? "python", args, { encoding: "utf8", maxBuffer: 64 << 20 });
-  if (py.status !== 0) throw new Error(`${name}: client-built-data.py failed: ${py.stderr || py.error?.message}`);
-  return py.stdout;
-}
-
 /** The client's effects table, cached by effect GUID. */
 function effectsTable(rf, clientDir, outRoot) {
   const file = path.join(outRoot, "effects.json");
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-  const json = readClientTable(rf, clientDir, "effects");
+  const json = clientTable(rf, clientDir, "effects");
   writeExtracted(file, json);
   return JSON.parse(json);
 }
@@ -829,10 +818,10 @@ async function extractDrifterCollectionExplosion(rf, outRoot) {
 function extractObservatoryEnvironment(rf, clientDir, outRoot) {
   // ENV_Ancient_Jove_01a's ball, not a room template (dungeon 12260 has no row in dungeonEnvironmentTemplates).
   const anchor = 49106;
-  const mapping = JSON.parse(readClientTable(rf, clientDir, "environmentTemplateAnchorTypeIDs", [anchor]))[anchor];
+  const mapping = JSON.parse(clientTable(rf, clientDir, "environmentTemplateAnchorTypeIDs", { keys: [anchor] }))[anchor];
   const templateID = mapping?.baseEnvironment;
   if (!templateID) throw new Error(`No environment for Observatory anchor ${anchor}`);
-  const template = JSON.parse(readClientTable(rf, clientDir, "environmentTemplates", [templateID]))[templateID];
+  const template = JSON.parse(clientTable(rf, clientDir, "environmentTemplates", { keys: [templateID] }))[templateID];
   const resource = template.postProcess.path.toLowerCase().replace(/\.red$/, ".black");
   const post = readBlack(rf.read(resource), resource);
   const bloom = post.bloom && {
@@ -852,7 +841,7 @@ function extractObservatoryEnvironment(rf, clientDir, outRoot) {
   const sunFlareBySystem = Object.fromEntries(Object.entries(systems)
     .filter(([, row]) => row.sunFlareGraphicID > 0).map(([id, row]) => [id, row.sunFlareGraphicID]));
   const flareIDs = [...new Set(Object.values(sunFlareBySystem))];
-  const graphics = JSON.parse(readClientTable(rf, clientDir, "graphicIDs", flareIDs));
+  const graphics = JSON.parse(clientTable(rf, clientDir, "graphicIDs", { keys: flareIDs }));
   const sunFlares = Object.fromEntries(flareIDs.flatMap((id) => {
     const graphic = graphics[id];
     const file = graphic?.graphicFile?.toLowerCase().replace(/\.red$/, ".black");
@@ -2029,7 +2018,8 @@ async function main() {
   const old = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   writeExtracted(configFile, JSON.stringify({ ...old, ...Object.fromEntries(Object.entries(config).filter(([, v]) => v !== null)) }, null, 2));
 
-  const sde = args.sde ?? old.sde ?? null;
+  // The saved folder can be another machine's: a cache extracted on Windows is also served from a container.
+  const sde = args.sde ?? (old.sde && fs.existsSync(old.sde) ? old.sde : null) ?? process.env.EVEJS_SDE_DIR ?? null;
   if (args.shipBannerTextures) {
     const dir = path.join(outRoot, "shipBannerLayouts");
     fs.mkdirSync(dir, { recursive: true });
@@ -2094,7 +2084,7 @@ async function main() {
   } else if (fs.existsSync(tgFile)) typeGraphics = JSON.parse(fs.readFileSync(tgFile, "utf8"));
 
   if (args.asteroidRules) {
-    const groups = groupGraphics(rf, client, outRoot, REPO);
+    const groups = groupGraphics(rf, client, outRoot);
     const typeGraphicIDs = Object.fromEntries(Object.entries(typeGraphics ?? {}).map(([id, row]) => [id, row.graphicID]));
     const destination = path.join(outRoot, "asteroidRules.json");
     const temporary = `${destination}.${process.pid}.tmp`;
@@ -2155,7 +2145,7 @@ async function main() {
   // --graphic: a SOF graphic that is no type's (a station hangar: hangarRegistry's hangarModelGraphicID), its hull and
   // faction from the SDE's graphics, its model found by the hull's name in the client's index; graphics/<id>.json.
   if (args.graphics.length) {
-    const sdeDir = args.sde ?? old.sde ?? null;
+    const sdeDir = sde;
     if (!sdeDir) throw new Error("--graphic needs the SDE (--sde, or a config.json that names it)");
     const wanted = new Set(args.graphics);
     const found = new Map();
@@ -2433,7 +2423,7 @@ async function main() {
   }
   if (args.ammoColors) {
     if (!sde) throw new Error("--ammo-colors needs the SDE (--sde, or a config.json that names it)");
-    const map = ammoColors(rf, client, sde, REPO);
+    const map = ammoColors(rf, client, sde);
     writeExtracted(path.join(outRoot, "ammoColors.json"), JSON.stringify(map));
     console.log(`ammoColors.json: ${Object.keys(map).length} types`);
   }
@@ -2456,7 +2446,7 @@ async function main() {
     }
     console.log(`overview presets -> ${path.relative(outRoot, file)}`);
   }
-  if (!done.length && !args.shipBannerTextures && !args.shipBannerLayout && !args.shipEmblems && !args.firstPartySkins && !args.typeGraphics && !args.sofDefaults && !args.overview && !args.scenes.length && !args.wormholeNebulas.length && !args.wormholeTransit && !args.warpTunnel && !args.types.length && !args.typeSkins.length && !args.graphics.length && !args.dnas.length && !args.skeletons.length && !args.celestials.length && !args.turrets.length && !args.missiles.length && !args.gfxTurrets && !args.ammoColors && !args.asteroidRules && !args.fx.length && !args.effects.length && !args.starMap && !args.fittingScene && !args.shipInfo && !args.portraitHead && !args.portraitBody && !args.portraitOutfit && !args.portraitPreviewLighting && !args.portraitHands && !args.portraitFeet && !args.drifterCollectionExplosion && !args.observatoryEnvironment && !args.observatoryVortex && !args.dscanHologram && !args.dscanCones && !args.systemCelestials.length) throw new Error("nothing to do: give --hull, --type, --type-skin, --scene or --type-graphics");
+  if (!done.length && !args.shipBannerTextures && !args.shipBannerLayout && !args.shipEmblems && !args.firstPartySkins && !args.typeGraphics && !args.sofDefaults && !args.overview && !args.scenes.length && !args.wormholeNebulas.length && !args.wormholeTransit && !args.warpTunnel && !args.types.length && !args.typeSkins.length && !args.graphics.length && !args.dnas.length && !args.skeletons.length && !args.celestials.length && !args.turrets.length && !args.missiles.length && !args.gfxTurrets && !args.ammoColors && !args.sofMaterials && !args.asteroidRules && !args.fx.length && !args.effects.length && !args.starMap && !args.fittingScene && !args.shipInfo && !args.portraitHead && !args.portraitBody && !args.portraitOutfit && !args.portraitPreviewLighting && !args.portraitHands && !args.portraitFeet && !args.drifterCollectionExplosion && !args.observatoryEnvironment && !args.observatoryVortex && !args.dscanHologram && !args.dscanCones && !args.systemCelestials.length) throw new Error("nothing to do: give --hull, --type, --type-skin, --scene or --type-graphics");
   await compression.prepareAssets(writtenAssets, (file, error) => console.warn(`Brotli ${path.relative(outRoot, file)}: ${error.message}`));
   if (!process.env.EVEJS_DEFER_HULL_COLOR_ENCODING) {
     await hullColorCompression.prepareHullColors(writtenAssets, path.dirname(outRoot),

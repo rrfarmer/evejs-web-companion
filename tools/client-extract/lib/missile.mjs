@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { clientTable } from "./clientTable.mjs";
 import { readBlack } from "./black.mjs";
 import { graphicsFile } from "./assetSde.mjs";
 
@@ -60,18 +60,12 @@ export function readMissileModel(rf, missileFile) {
 
 /**
  * fsdBuiltData's groupGraphics (res:/staticdata/groupgraphics.fsdbinary), read with the client's own loader
- * (scripts/client-built-data.py, groupGraphicsLoader) once and kept as groupGraphics.json in the build folder.
+ * (clientTable.mjs) once and kept as groupGraphics.json in the build folder.
  */
-export function groupGraphics(rf, clientDir, outRoot, repo) {
+export function groupGraphics(rf, clientDir, outRoot) {
   const file = path.join(outRoot, "groupGraphics.json");
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
-  const entry = rf.entry("res:/staticdata/groupgraphics.fsdbinary");
-  if (!entry) throw new Error("the client has no res:/staticdata/groupgraphics.fsdbinary");
-  const data = path.join(clientDir, "ResFiles", ...entry.blob.split("/"));
-  const py = spawnSync(process.env.PYTHON ?? "python", [path.join(repo, "scripts", "client-built-data.py"), path.join(clientDir, "tq", "bin64"), "groupGraphicsLoader", data],
-    { encoding: "utf8", maxBuffer: 64 << 20 });
-  if (py.status !== 0) throw new Error(`groupGraphics: client-built-data.py failed: ${py.stderr || py.error?.message}`);
-  const table = JSON.parse(py.stdout);
+  const table = JSON.parse(clientTable(rf, clientDir, "groupGraphics"));
   fs.writeFileSync(file, JSON.stringify(table));
   return table;
 }

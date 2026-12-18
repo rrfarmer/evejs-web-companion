@@ -430,3 +430,36 @@ test("the installed build generates and caches the Drifter Collection explosion 
     assert.equal(bakes, 1);
   });
 });
+
+test("the first start on a client build makes the asset index from that build's SDE, once", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "client-asset-index-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const clientRoot = path.join(root, "client");
+  const assets = path.join(root, "assets");
+  await put(clientRoot, "tq/start.ini", "build=1000002\n");
+  const runs = [];
+  const errors = [];
+  const create = () => createClientAssets({
+    root: assets, clientRoot, sdeDir: path.join(root, "sde", "eve-online-static-data-1000001-jsonl"), build: "", log() {},
+    errorLogger: error => errors.push(error.message),
+    async extract(args) {
+      runs.push(args);
+      for (const name of ["typeGraphics", "systemScenes", "typeNames", "brackets", "effects"]) await put(assets, `1000002/${name}.json`, "{}");
+    },
+  });
+
+  await put(root, "sde/eve-online-static-data-1000001-jsonl/types.jsonl", "");
+  await create().prepareIndex();
+  assert.deepEqual(runs, [], "another build's SDE is not used");
+  assert.match(errors[0], /needs the SDE of client build 1000002/);
+
+  const sde = path.join(root, "sde", "eve-online-static-data-1000002-jsonl");
+  await put(sde, "types.jsonl", "");
+  await create().prepareIndex();
+  await create().prepareIndex();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].slice(0, 4), ["--client", clientRoot, "--out", path.join(assets, "1000002")]);
+  assert.ok(runs[0].includes("--type-graphics"));
+  assert.deepEqual(runs[0].slice(-2), ["--sde", sde]);
+  assert.equal(errors.length, 1);
+});

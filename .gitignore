@@ -14,6 +14,8 @@ docs/goal-prompts/release-bug-pass.md
 
 # Client assets extracted by tools/client-extract (never distributed)
 _local/client-assets/
+# Client tables decoded by tools/Setup/Prepare-ClientData.ps1 (never distributed)
+_local/client-tables/
 # Destiny feeds made from the test recordings by scripts/destiny-feed.js
 _local/play-feed/
 # The three.js loop brief and log are the loop's own working files

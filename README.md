@@ -215,9 +215,9 @@ saved run mode and installation path.
 
 If you already have a `/fly` asset cache, setup prepares its lossless Brotli
 variants too. The first pass can take several minutes. To run just that step,
-use `npm run compress:assets`. For a fresh flight cache, use the
-[installed-client extractor](tools/client-extract/README.md). Each newly extracted
-asset is prepared automatically.
+use `npm run compress:assets`. The first start on a client build makes the index of
+the [3D assets](tools/client-extract/README.md). Each model is extracted and prepared
+when it is first asked for.
 
 After that, day to day:
 
@@ -235,6 +235,25 @@ localization, textures, and client-sourced static data are unavailable in this m
 catalogue from `mapObjects.db`. Without it, the review can report
 `System belt catalogue is unavailable`. Run Setup again and select an installation
 to make that catalogue available.
+
+### Client data for Docker: two steps
+
+A container reads most of the client's files where they are. It cannot read the
+`.fsdbinary` tables or the lists in the client's code: only the client's own Windows
+modules can. So there are two steps, on the first run and after each client update:
+
+1. On Windows, run `PrepareClientData.bat` and select the EVE Online installation that
+   your EveJS server supports. It decodes that data into `_local/client-tables/<build>`.
+   It takes one to two minutes and about 170 MB. It needs no Python and no Node.js.
+2. Start the container with `StartWebClient.bat`, or with the commands below and
+   `compose.eve-client.yaml`.
+
+`SetupWebClient.bat` and `StartWebClient.bat` do step 1 themselves when Docker mode is
+selected and the build is not prepared yet. Run it by hand only when you start the
+container with `docker compose`. Without it the container starts, its log and
+`StartWebClient.bat check` name the missing build, and some windows miss data.
+
+The output is CCP's data. It is git-ignored, and it must stay on your PC.
 
 ## Docker (optional)
 

@@ -27,6 +27,19 @@ function fixture(t, savedPath, { serverInDocker = true } = {}) {
   for (const name of ["Setup-WebClient.ps1", "Start-WebClient.ps1", "WebClient-Config.ps1"]) {
     fs.copyFileSync(path.join(scripts, name), path.join(scriptDir, name));
   }
+  // The real one loads the client's python27.dll (test/preparedClientData.test.js covers what it has in common with
+  // the readers). This one says which folder it was given and, as the real one, leaves the build prepared.
+  fs.writeFileSync(path.join(scriptDir, "Prepare-ClientData.ps1"), [
+    "param([string]$ClientRoot, [switch]$NonInteractive)",
+    '. (Join-Path $PSScriptRoot "WebClient-Config.ps1")',
+    "$install = Get-EveClientInstallation $ClientRoot",
+    'Write-Host "PREPARING $($install.Build) OF $ClientRoot"',
+    '$folder = Join-Path $PSScriptRoot "..\\..\\_local\\client-tables\\$($install.Build)"',
+    "New-Item -ItemType Directory -Force -Path $folder | Out-Null",
+    '$manifest = "{""format"":$ClientDataFormat,""build"":""$($install.Build)""}"',
+    '[System.IO.File]::WriteAllText((Join-Path $folder "manifest.json"), $manifest)',
+    "exit 0",
+  ].join("\r\n"));
   const token = "EVEJS_WEB_GATEWAY_TOKEN=fixture-token";
   fs.writeFileSync(path.join(eveRoot, ".env"), token + "\n");
   fs.writeFileSync(path.join(eveRoot, "compose.yaml"), "services: {}\n");
@@ -119,4 +132,22 @@ test("Docker Start omits a missing folder for this launch and reuses it when res
   const second = f.start();
   assert.match(second.docker, /compose\.eve-client\.yaml.*up --detach/);
   assert.equal(f.dotenv(), saved);
+});
+
+test("Docker Start prepares the client's data once for each client build, before the container", windowsOnly, t => {
+  const f = fixture(t, "Games/EVE Online", { serverInDocker: false });
+  const client = path.join(f.repo, "Games", "EVE Online");
+  for (const folder of ["tq/bin64/staticdata", "ResFiles"]) fs.mkdirSync(path.join(client, folder), { recursive: true });
+  for (const file of ["tq/resfileindex.txt", "tq/bin64/staticdata/mapObjects.db"]) fs.writeFileSync(path.join(client, file), "");
+  const install = build => fs.writeFileSync(path.join(client, "tq", "start.ini"), `version=24.02\nbuild=${build}\n`);
+
+  install(1000001);
+  const first = f.start();
+  assert.match(first.output, /PREPARING 1000001 OF .*Games.EVE Online/);
+  assert.match(first.docker, /compose\.eve-client\.yaml.*up --detach/);
+  assert.doesNotMatch(f.start().output, /PREPARING/);
+
+  install(1000002);
+  assert.match(f.start().output, /PREPARING 1000002/);
+  assert.doesNotMatch(f.start().output, /PREPARING/);
 });

@@ -20,6 +20,9 @@ const EXTRACTOR = path.join(REPO_ROOT, "tools", "client-extract", "extract.mjs")
 const COLOR_ENCODER = path.join(REPO_ROOT, "tools", "client-extract", "compress-hull-colors.cjs");
 const runFile = promisify(execFile);
 const DNA_ASSET_PATH = /^\/dna\/([A-Za-z0-9_]+(?:;[A-Za-z0-9_]+;[A-Za-z0-9_]+;[A-Za-z0-9_]+)?(?::[A-Za-z0-9_-]*){0,2})$/;
+// What the routes below look types and systems up in. All of it is made by one run of the extractor.
+const INDEX_FILES = ["typeGraphics.json", "systemScenes.json", "typeNames.json", "brackets.json", "effects.json"];
+const INDEX_ARGS = ["--type-graphics", "--gfx-turrets", "--fx", "effects.Laser"];
 const MIME = new Map([
   [".json", "application/json"], [".glb", "model/gltf-binary"], [".dds", "application/octet-stream"], [".png", "image/png"],
   [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".ktx2", "image/ktx2"],
@@ -414,6 +417,13 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   return { file: path.join(dir, rel.slice(1)) };
 }
 
+/** The SDE folder of a client build: the one given, or the one of that build beside it. Null when there is none. */
+function sdeOfBuild(sdeDir, build) {
+  if (!sdeDir || !build) return null;
+  const folder = path.join(path.dirname(sdeDir), `eve-online-static-data-${build}-jsonl`);
+  return fileExists(path.join(folder, "types.jsonl")) ? folder : null;
+}
+
 /**
  * The BFF and Vite's standalone viewers use the same routes and cache layout.
  * The cache is extracted locally and contains both servable files and operator configuration.
@@ -423,11 +433,16 @@ function createClientAssets({
   build = process.env.EVE_CLIENT_BUILD,
   clientRoot = process.env.EVEJS_CLIENT_ROOT,
   fallbackBuild,
-  extract = (args) => runFile(process.execPath, [EXTRACTOR, ...args], {
-    maxBuffer: 16 << 20, env: { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1" },
-  }),
+  sdeDir = null,
+  extract = null,
   errorLogger = console.error,
+  log = console.log,
 } = {}) {
+  const matchingSde = sdeOfBuild(sdeDir, configuredClientBuild(clientRoot));
+  extract ??= (args) => runFile(process.execPath, [EXTRACTOR, ...args], {
+    maxBuffer: 16 << 20,
+    env: { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1", ...(matchingSde ? { EVEJS_SDE_DIR: matchingSde } : {}) },
+  });
   const assets = express();
   assets.disable("x-powered-by");
   const installedBuild = configuredClientBuild(clientRoot);
@@ -478,6 +493,24 @@ function createClientAssets({
     buildQueue.set(dir, work);
     return work;
   }
+
+  /** Makes the index of the installed client's build when it is not there. Never throws: /fly misses models without it. */
+  assets.prepareIndex = async () => {
+    if (!installedBuild || chosenBuild !== installedBuild) return;
+    const dir = path.join(path.resolve(root), installedBuild);
+    if (INDEX_FILES.every((name) => fileExists(path.join(dir, name)))) return;
+    if (!matchingSde) {
+      errorLogger(new Error(`The 3D asset index needs the SDE of client build ${installedBuild}, and there is none beside ${sdeDir}.`));
+      return;
+    }
+    log(`3D assets: making the index of client build ${installedBuild} (the first start only)...`);
+    try {
+      await extractOnce(dir, installedBuild, [...INDEX_ARGS, "--sde", matchingSde]);
+      log(`3D assets: the index of client build ${installedBuild} is ready.`);
+    } catch (error) {
+      errorLogger(error);
+    }
+  };
 
   assets.use(async (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return res.set("Allow", "GET, HEAD").status(405).end();
