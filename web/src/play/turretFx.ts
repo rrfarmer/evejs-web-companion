@@ -15,6 +15,7 @@ import { gpuSystemOf } from "../three/gpuParticles.ts";
 import { hullChildren, startEffect } from "../three/hullChildren.ts";
 import { livePartsOf, placeEveStretch, placeStretch, setVariable, type SofStretch3 } from "../three/behaviorAgents.ts";
 import { offerLights } from "../three/dynamicLights.ts";
+import { requestAsset } from "../three/assetRequests.ts";
 
 interface Firing {
   shooter: number; target: number; moduleID: number; moduleTypeID: number; kind: "projectile" | "hybrid" | "laser" | "mining" | "launcher" | "ewar"; startedAt: number; until: number; lastPulse: number;
@@ -145,7 +146,7 @@ const fxAsked = new Set<string>();
 function fxGraphicOf(guid: string): { data: TurretStretch3; template: THREE.Object3D } | null {
   if (!fxAsked.has(guid) && typeof fetch === "function") {
     fxAsked.add(guid);
-    void fetch(`/client-assets/fx/${guid}.json`).then((r) => r.json()).then(async (fx: { stretches?: TurretStretch3[] }) => {
+    void requestAsset(`/client-assets/fx/${guid}.json`).then((r) => r.json()).then(async (fx: { stretches?: TurretStretch3[] }) => {
       const data = fx.stretches?.[0];
       if (!data?.root) { fxGraphics.set(guid, null); return; }
       const template = await hullChildren([{ res: "", root: data.root, skipped: {} }]);
@@ -166,7 +167,7 @@ const turretAsked = new Set<number>();
 function turretInfo(typeID: number): TurretInfo | null {
   if (!turretAsked.has(typeID) && typeID > 0 && typeof fetch === "function") {
     turretAsked.add(typeID);
-    void fetch(`/client-assets/turret/${typeID}`).then((r) => r.json()).then((t: Partial<TurretInfo> & { turret?: null }) => {
+    void requestAsset(`/client-assets/turret/${typeID}`).then((r) => r.json()).then((t: Partial<TurretInfo> & { turret?: null }) => {
       turretInfos.set(typeID, t && typeof t.impactSize === "number" ? t as TurretInfo : null);
     }).catch(() => undefined);
   }

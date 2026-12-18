@@ -16,6 +16,7 @@ import { CLOUD_FOG, CLOUD_FOG_GLSL } from "./cloudOpacity.ts";
 import { loadDds, loadDds3D } from "./ddsTexture.ts";
 import { logDepth } from "./logDepth";
 import { SOFT_DEPTH } from "./softDepth.ts";
+import { requestAsset } from "./assetRequests.ts";
 
 const PLANET_SHELL_FOG = {
   ...CLOUD_FOG, softDepthSize: SOFT_DEPTH.softDepthSize,
@@ -29,7 +30,7 @@ interface Celestial { type: string; effects: string[]; textures: Record<string, 
 
 const byType = new Map<number, Promise<Celestial | null>>();
 function celestialOf(typeID: number): Promise<Celestial | null> {
-  if (!byType.has(typeID)) byType.set(typeID, fetch(`/client-assets/celestial/${typeID}`).then((r) => (r.ok ? r.json() : null)).then((j) => (j && j.textures ? (j as Celestial) : null)).catch(() => null));
+  if (!byType.has(typeID)) byType.set(typeID, requestAsset(`/client-assets/celestial/${typeID}`).then((r) => (r.ok ? r.json() : null)).then((j) => (j && j.textures ? (j as Celestial) : null)).catch(() => null));
   return byType.get(typeID)!;
 }
 
@@ -91,7 +92,7 @@ export const sceneReflection: { readonly value: THREE.Texture | null } = planetE
 
 export function systemCelestials(solarSystemID: number): Promise<Record<string, CelestialItem>> {
   if (!bySystem.has(solarSystemID)) {
-    bySystem.set(solarSystemID, fetch(`/client-assets/celestials/${solarSystemID}.json`).then((r) => (r.ok ? r.json() : null)).then((j) => (j?.items ?? {}) as Record<string, CelestialItem>).catch(() => ({})));
+    bySystem.set(solarSystemID, requestAsset(`/client-assets/celestials/${solarSystemID}.json`, true).then((r) => (r.ok ? r.json() : null)).then((j) => (j?.items ?? {}) as Record<string, CelestialItem>).catch(() => ({})));
   }
   return bySystem.get(solarSystemID)!;
 }

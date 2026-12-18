@@ -18,6 +18,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { projectSpace } from "virtual:destiny";
 import { LivePark } from "../three/livePark.ts";
+import { assetsWaiting, requestAsset } from "../three/assetRequests.ts";
+import { BallFacings, type FacingBall, type FacingPark } from "../three/ballFacing.ts";
 import { typeModel, setThrust, setShipSpeed, setControllerVariable, sendControllerEvent, setActivationStrength, setDirtLevel, dirtLevelFromTime, warpLightingFor } from "../three/hullModel.ts";
 import { useHullTextureRenderer } from "../three/hullAlbedo";
 import type { WarpHullLighting } from "../three/warpHullLighting.ts";
@@ -625,6 +627,8 @@ function setDefaultDistance(kind: DefaultDistanceKind, value: number): void {
 
 /** The asteroid beam's end: a ray from the shooter to the rock's centre (damageLocatorOf). */
 const surfaceRay = new THREE.Raycaster();
+
+const HALF_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 
 export class SpaceView {
   readonly root = document.createElement("div");
@@ -2515,8 +2519,8 @@ export class SpaceView {
    * first (QuaternionMultiply(rotation, current)), the direction (0, 0, 1) so turned; controlling once yaw or pitch
    * is not 0. TriggerCallback: while controlling, at most once in flightControlsThrottle (400 ms; the live client's
    * global config has none), CmdSteerDirection(direction) and controlling off.
-   * The ship's yaw and pitch are its model's here; the client's are its rotation curve's, eased toward a ball it flies
-   * itself toward the direction (ENGAGE_TIME 6 s), not ported.
+   * The ship's yaw and pitch are its model's, as the client's ball turns (orient); the client flies a ball of its own
+   * toward the direction meanwhile (ENGAGE_TIME 6 s), not ported.
    */
   private steerFrame(ego: Entity | null, dt: number, now: number): void {
     const f = this.flight;
@@ -6081,6 +6085,14 @@ export class SpaceView {
     }
   }
 
+  /** Whether the pilot's own ship and the system's sky are drawn, or could not be read: the loading screen goes then. */
+  entryReady(): boolean {
+    const shipID = this.snapshot?.ship?.itemID;
+    const mark = shipID === undefined ? undefined : this.marks.get(shipID);
+    return !!mark && this.skyDone && mark.userData.loadingModel !== true;
+  }
+  private skyDone = false;
+
   /**
    * The system's space scene, as the client draws it: its region's nebula cube map as the background, and the
    * nebula's reflection map for what the hulls reflect (sceneManager.GetResPathForLocation, EveSpaceScene's
@@ -6089,8 +6101,13 @@ export class SpaceView {
    */
   private async loadScene(solarSystemID: number): Promise<void> {
     this.sceneFor = solarSystemID;
+    this.skyDone = false;
+    try { await this.readScene(solarSystemID); } finally { if (this.sceneFor === solarSystemID) this.skyDone = true; }
+  }
+
+  private async readScene(solarSystemID: number): Promise<void> {
     this.reflectionSky = null;
-    const info = await (await fetch(`/client-assets/scene/${solarSystemID}`)).json() as { name?: string; security?: number; maps?: Record<string, string> | null };
+    const info = await (await requestAsset(`/client-assets/scene/${solarSystemID}`, true)).json() as { name?: string; security?: number; maps?: Record<string, string> | null };
     if (this.stopped || this.sceneFor !== solarSystemID) return;
     this.options.onSystem?.(solarSystemID, typeof info.security === "number" ? info.security : null);
     if (info.name) {
@@ -6299,7 +6316,10 @@ export class SpaceView {
       const rel = tmp.set(e.position.x - origin.x, e.position.y - origin.y, -(e.position.z - origin.z));
       let mark = this.marks.get(e.itemID);
       if (!mark) { mark = this.markFor(e); this.marks.set(e.itemID, mark); this.scene.add(mark); }
-      this.updateMarkModel(mark, e);
+      // (what is too small to be drawn waits with its model until those on the grid have asked for theirs)
+      if (e.isSelf || !assetsWaiting() || e.radius / Math.max(1e-5, rel.distanceTo(this.camera.position)) * asteroidProjection >= asteroidLod.visibility) {
+        this.updateMarkModel(mark, e);
+      }
       if (e.kind === "asteroid") {
         const size = e.radius / Math.max(1e-5, rel.distanceTo(this.camera.position)) * asteroidProjection;
         this.asteroidModels.update(mark, e, bracketSimNow ?? now, size, asteroidLod.lodFactor, asteroidLod.visibility);
@@ -7053,25 +7073,32 @@ export class SpaceView {
       e.kind === "sun" ? new THREE.MeshBasicMaterial({ color: colour }) : new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9, transparent: !e.isSelf && !["planet", "moon", "sun"].includes(e.kind), opacity: 0.35 }));
     holder.add(standIn);
     holder.userData = { kind: e.kind, radius: e.radius, standInRadius };
+    const inPlace = ["planet", "moon", "sun"].includes(e.kind);
     const triggerRange = e.typeID === null ? undefined : PROXIMITY_TRAP_RANGES.get(e.typeID);
     if (triggerRange !== undefined) setControllerVariable(holder, "Blast_Scale", triggerRange);
-    if (["planet", "moon", "sun"].includes(e.kind) && e.typeID) {
+    if (inPlace && e.typeID) {
+      // (drawn only if the model cannot be read; until then its bracket shows it, as the client does)
+      standIn.visible = false;
       // Each planet and moon from its own preset and height maps (the system's celestials), as the client draws it.
       const systemID = this.live.hello?.solarSystemID ?? null;
       const typeID = e.typeID;
       void (systemID ? systemCelestials(systemID) : Promise.resolve({} as Record<string, CelestialItem>))
         .then((items) => celestialModel(typeID, e.kind, e.radius, items[String(e.itemID)] ?? null, e.itemID)).then((model) => {
-        if (!model || !this.marks.has(e.itemID)) return;
+        if (!model) { standIn.visible = true; return; }
+        if (!this.marks.has(e.itemID)) return;
         holder.remove(standIn);
         holder.add(model);
-      }).catch(() => { /* the stand-in stays */ });
+      }).catch(() => { standIn.visible = true; });
     }
     // spaceObject/repository.py loads SOF models for Large Collidable Objects
     // and Structures. The live projection classifies both as celestials.
     const collidable = e.groupID === 226 || e.groupID === 319;
     holder.userData.useAuthoredBounds = collidable && e.dunObjectID != null;
-    const modelled = collidable || !["planet", "moon", "sun", "celestial", "billboard"].includes(e.kind);
-    if (modelled) this.markModels.set(holder, { standIn });
+    const modelled = collidable || (!inPlace && !["celestial", "billboard"].includes(e.kind));
+    if (modelled) {
+      this.markModels.set(holder, { standIn });
+      if (e.typeID) standIn.visible = false;
+    }
     return holder;
   }
 
@@ -7085,7 +7112,8 @@ export class SpaceView {
     if (state.request?.typeID === e.typeID && state.request.skinMaterialSetID === skinMaterialSetID) return;
     const request = state.request = { typeID: e.typeID, skinMaterialSetID };
     if (e.isSelf && !holder.userData.model) holder.userData.loadingModel = true;
-    void typeModel(e.typeID, skinMaterialSetID).then((model) => {
+    void typeModel(e.typeID, skinMaterialSetID, e.isSelf).then((model) => {
+      if (!model && state.standIn) state.standIn.visible = true;
       if (!model || this.stopped || state.request !== request || this.marks.get(e.itemID) !== holder) return;
       if (!holder.userData.useAuthoredBounds) model.rotation.y = Math.PI;
       const previous = holder.userData.model as THREE.Object3D | undefined;
@@ -7110,14 +7138,14 @@ export class SpaceView {
         this.fitTurrets(e.itemID, holder);
       }
     }).catch((error: unknown) => {
-      // The previous model or stand-in stays visible; the failure is said, not swallowed.
+      // The previous model stays visible, or a stand-in is drawn; the failure is said, not swallowed.
+      if (state.standIn) state.standIn.visible = true;
       console.warn(`Type ${e.typeID} model:`, error);
     }).finally(() => {
       if (state.request === request) holder.userData.loadingModel = false;
     });
   }
 
-  /** Point a moving ship's holder along its velocity, easing the turn as the client's ball does not jump. */
   /**
    * A ball's acceleration (three's world, m/s^2) for its engines: its velocity's change over the time since it last
    * changed, held until the next change (the space feed moves once a second).
@@ -7137,6 +7165,7 @@ export class SpaceView {
     return ud.accel as THREE.Vector3;
   }
 
+  /** Turn a ship's holder as the client turns its ball (ballFacing.ts); a fixed thing stands as its dungeon set it. */
   private orient(holder: THREE.Object3D, e: Entity): void {
     if (!["ship", "drone", "fighter"].includes(e.kind)) {
       if (e.dunRotation) {
@@ -7146,9 +7175,13 @@ export class SpaceView {
       }
       return;
     }
-    const v = new THREE.Vector3(e.velocity.x, e.velocity.y, -e.velocity.z);
-    if (v.lengthSq() < 1) return;
-    const want = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.normalize());
-    holder.quaternion.slerp(want, 0.12);
+    const ballpark = this.live.park.ballpark;
+    const ball = ballpark.ball(e.itemID);
+    if (!ball?.isFree) return;
+    const { yaw, pitch, roll } = this.facings.at(ball as unknown as FacingBall, ballpark as unknown as FacingPark, this.live.simNow());
+    // Mirrored in z as the scene is, and half a turn more: the holder's +z is the ship's nose (markFor).
+    holder.quaternion.setFromEuler(this.facingAngles.set(-pitch, -yaw, roll, "YXZ")).multiply(HALF_TURN);
   }
+  private readonly facings = new BallFacings();
+  private readonly facingAngles = new THREE.Euler();
 }

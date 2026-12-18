@@ -448,7 +448,7 @@ function createClientAssets({
   const installedBuild = configuredClientBuild(clientRoot);
   const chosenBuild = build || installedBuild || fallbackBuild;
   const extracting = new Map();
-  const buildQueue = new Map();
+  const buildQueues = new Map();
   const queuedColors = new Set();
   let colorQueue = Promise.resolve();
 
@@ -474,23 +474,48 @@ function createClientAssets({
     return typeof client === "string" && client && configuredClientBuild(client) === version ? client : null;
   }
 
-  function extractOnce(dir, version, args) {
+  // One extraction at a time for each build, because they write the same index files.
+  async function runQueue(dir) {
+    const queue = buildQueues.get(dir);
+    while (queue.length) {
+      const job = queue.shift();
+      let failure = null;
+      try {
+        await job.run();
+      } catch (error) {
+        failure = error;
+      }
+      extracting.delete(job.key);
+      if (failure) job.reject(failure);
+      else job.resolve();
+    }
+    buildQueues.delete(dir);
+  }
+
+  /** `first` puts the work before everything that still waits: a pilot's own ship before the grid around it. */
+  function extractOnce(dir, version, args, first = false) {
     const key = JSON.stringify([dir, ...args]);
+    const queue = buildQueues.get(dir);
     const active = extracting.get(key);
-    if (active) return active;
-    const previous = buildQueue.get(dir);
-    const work = Promise.resolve(previous).catch(() => {}).then(async () => {
+    if (active) {
+      const at = first ? queue.findIndex((job) => job.key === key) : -1;
+      if (at > 0) queue.unshift(...queue.splice(at, 1));
+      return active;
+    }
+    const job = { key, async run() {
       const client = installFor(dir, version);
       if (!client) {
         throw new Error(`No matching client install is configured for extracted build ${version}.`);
       }
       await extract(["--client", client, "--out", dir, ...args]);
-    }).finally(() => {
-      extracting.delete(key);
-      if (buildQueue.get(dir) === work) buildQueue.delete(dir);
-    });
+    } };
+    const work = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
     extracting.set(key, work);
-    buildQueue.set(dir, work);
+    if (!queue) {
+      buildQueues.set(dir, [job]);
+      void runQueue(dir);
+    } else if (first) queue.unshift(job);
+    else queue.push(job);
     return work;
   }
 
@@ -533,12 +558,12 @@ function createClientAssets({
       const candidate = path.resolve(root, version);
       if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return res.status(404).end();
       const dir = fs.realpathSync(candidate);
+      const first = req.query.first === "1";
       const ensure = async (name, args, marker, alsoReady = () => true) => {
         const file = path.resolve(dir, name);
         if (!isWithin(dir, file)) throw new Error("Invalid extracted resource path.");
-        const inflight = extracting.get(JSON.stringify([dir, ...args]));
-        if (inflight) await inflight;
-        else if (!containsVersion(file, marker) || !alsoReady()) await extractOnce(dir, version, args);
+        const inflight = extracting.has(JSON.stringify([dir, ...args]));
+        if (inflight || !containsVersion(file, marker) || !alsoReady()) await extractOnce(dir, version, args, first);
         return file;
       };
       if (rel.endsWith(KTX2_SUFFIX)) {

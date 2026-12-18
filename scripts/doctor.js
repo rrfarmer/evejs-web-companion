@@ -32,6 +32,7 @@ const config = require("../src/config");
 const { findPreparedClientData } = require("../src/clientData/preparedClientData");
 const { pilotTransportSetting } = require("../src/pilotTransport");
 const { gameEndpoint } = require("../src/gamePort/tcp");
+const { publicGatewayUrl } = require("../src/gamePort/publicGateway");
 
 const DEFAULT_GATEWAY_URL = "http://127.0.0.1:26002/_evejs-web/v1";
 const PROBE_TIMEOUT_MS = 4000;
@@ -442,6 +443,21 @@ async function gatewayChecks(container, token) {
         ]);
       }
     }
+  }
+
+  heading("Public gateway (local chat, skill plans)");
+  const publicGateway = new URL(publicGatewayUrl(process.env, gameEndpoint(process.env).host));
+  const publicPort = Number(publicGateway.port) || (publicGateway.protocol === "https:" ? 443 : 80);
+  const publicReached = await tcpProbe(publicGateway.hostname, publicPort);
+  if (publicReached.reachable) {
+    ok(`the public gateway answers at ${publicGateway.hostname}:${publicPort}`);
+  } else {
+    warn(`the public gateway does not answer at ${publicGateway.hostname}:${publicPort}`, publicReached.reason);
+    fix([
+      "Pilots can fly without it, but local chat and the skill plans do not work.",
+      "EveJS listens on 26003. EveJS in Docker publishes that to the host as port 443:",
+      "EVEJS_PUBLIC_GATEWAY_URL=https://host.docker.internal:443 from a container on that host.",
+    ]);
   }
 
   return true;

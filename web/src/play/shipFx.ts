@@ -19,6 +19,7 @@
 import * as THREE from "three";
 import { hullChildren, playEffectSet, type SofChildNode } from "../three/hullChildren.ts";
 import { fxGuid } from "./turretFx.ts";
+import { requestAsset } from "../three/assetRequests.ts";
 
 /** A ShipEffect's graphic as the fx route reads it (extract.mjs extractFxGraphic: its shipEffect). */
 interface ShipEffectData {
@@ -53,7 +54,7 @@ const datas = new Map<string, Promise<ShipEffectData | null>>();
 function shipEffectData(guid: string): Promise<ShipEffectData | null> {
   if (!datas.has(guid)) {
     datas.set(guid, typeof fetch !== "function" ? Promise.resolve(null)
-      : fetch(`/client-assets/fx/${guid}.json`).then((r) => r.json()).then((fx: { shipEffect?: ShipEffectData | null }) => fx.shipEffect ?? null).catch(() => null));
+      : requestAsset(`/client-assets/fx/${guid}.json`).then((r) => r.json()).then((fx: { shipEffect?: ShipEffectData | null }) => fx.shipEffect ?? null).catch(() => null));
   }
   return datas.get(guid)!;
 }

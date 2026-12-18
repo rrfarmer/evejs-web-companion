@@ -250,6 +250,8 @@
   void typeData().then((n) => { if (n) { typeNames = n.types; groupNames = n.groups ?? {}; } });
   import "../play/play.css";
   import { applyClientTint } from "../play/clientTint.ts";
+  import { entryLoaders, readSkyAhead } from "../play/entryLoaders.ts";
+  import { BEFORE_ENTRY_LIMIT_MS, DOCKED_LIMIT_MS, entrySteps, IN_SPACE_LIMIT_MS, runEntrySteps, untilReady, waitAtMost } from "../play/flightEntry.ts";
   import SovReagentBay from "./SovReagentBay.svelte";
   import SovHubWindow from "./SovHubWindow.svelte";
   import ContactActionDialog from "./ContactActionDialog.svelte";
@@ -2035,6 +2037,30 @@
   let spaceClaimed: Session | null = null;
   let entryWarpHistory: Promise<boolean | null> | null = null;
   let chosenCharacterID = $state<number | null>(null);
+  /**
+   * The loading screen: up from the choice of a character until their own ship is drawn, in space or in the hangar.
+   * `skip` ends the wait it is on.
+   */
+  let entry = $state.raw<{ readonly label: string; readonly canSkip: boolean; readonly skip: AbortController } | null>(null);
+  let dockedHangar: HangarView | null = null;
+  // docked in play, not at the entry: a station's hangar read for the first time takes up to a minute
+  let hangarComing = $state(false);
+  let spaceComing = $state(false);
+  // the sky outside, so that an undock shows it at once
+  $effect(() => {
+    if (stage === "game" && docked && !entry && !hangarComing) readSkyAhead($flight?.status?.solarSystemID);
+  });
+  const SKIP_OFFERED_AFTER_MS = 8000;
+  async function waitForEntry(label: string, limitMs: number, work: (say: (label: string) => void, skip: AbortSignal) => Promise<unknown>): Promise<void> {
+    const skip = new AbortController();
+    entry = { label, canSkip: false, skip };
+    const offer = setTimeout(() => { if (entry?.skip === skip) entry = { ...entry, canSkip: true }; }, SKIP_OFFERED_AFTER_MS);
+    const say = (text: string): void => { if (entry?.skip === skip) entry = { ...entry, label: text }; };
+    await waitAtMost(work(say, skip.signal), limitMs, skip.signal);
+    clearTimeout(offer);
+    // (what still runs of it goes on behind the game, but asks nothing new)
+    skip.abort();
+  }
   async function enter(characterID: number) {
     if (!session || stage !== "select" || rosterBusy) return;
     leavePlanetMode(false);
@@ -2049,7 +2075,10 @@
     wins = closeWindow(closeWindow(wins, "metenoxFuel"), "metenoxTransfer");
     stage = "entering";
     error = "";
+    const row = ($characters?.characters ?? []).find((c) => c.characterID === characterID);
     try {
+      if (row) await waitForEntry("Loading your ship", BEFORE_ENTRY_LIMIT_MS, (say, skip) => runEntrySteps(entrySteps(row, entryLoaders), say, () => skip.aborted));
+      entry = { label: "Entering the game", canSkip: false, skip: new AbortController() };
       // The app's own selection: login calls, the lost-drone check, the station panel (flow.pilotSelected).
       await session.flow.selectCharacter(characterID);
       const { online } = session.store.station.get();
@@ -2081,9 +2110,18 @@
       // The client's chat window, with Local, is up from the start.
       open("chat");
       void session.flow.loadFleet(true).catch(() => {});
+      const drawn = (): boolean => {
+        if (stage !== "game") return true;
+        if (!docked) return view?.entryReady() ?? false;
+        // (the exterior of a structure and the structure's own controls have no hangar)
+        return viewingStructureExterior || controllingMetenox || (dockedHangar?.entryReady() ?? false);
+      };
+      void waitForEntry(docked ? "Loading the hangar" : "Loading space", docked ? DOCKED_LIMIT_MS : IN_SPACE_LIMIT_MS,
+        (_say, skip) => untilReady(drawn, skip)).then(() => { entry = null; });
     } catch (err) {
       error = (err as Error).message;
       stage = "select";
+      entry = null;
     }
   }
 
@@ -2381,10 +2419,12 @@
   $effect(() => {
     if (!hangarHost) return;
     const hangar = new HangarView();
+    dockedHangar = hangar;
     hangarHost.appendChild(hangar.root);
     (window as unknown as { __hangar: unknown }).__hangar = hangar;
     hangar.insurgencyReader = () => session?.flow.hangarInsurgencyVariables() ?? Promise.resolve(null);
     hangar.activityReader = () => session?.flow.hangarActivityFacts() ?? Promise.resolve(null);
+    const comingTimer = setInterval(() => { hangarComing = hangar.hangarComing(); }, 400);
     const stop = $effect.root(() => {
       $effect(() => {
         const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID;
@@ -2500,7 +2540,7 @@
           .map((s) => ({ typeID: s.module!.typeID, slot: s.index + 1, count: 1, moduleID: s.module!.itemID })));
       });
     });
-    return () => { stop(); hangar.dispose(); };
+    return () => { clearInterval(comingTimer); hangarComing = false; stop(); hangar.dispose(); if (dockedHangar === hangar) dockedHangar = null; };
   });
   $effect(() => {
     if (!neocomHost) return;
@@ -4675,7 +4715,9 @@
     const cmd = commandForKey(e);
     if (cmd !== UI_POINTER_COMMAND) dismissPointerOverlay();
     const t = e.target as HTMLElement | null;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    // (Escape closes the system menu from any of its settings: the menu opens with the first of them focused)
+    const leavesMenu = cmd === "OnEsc" && systemMenu;
+    if (t && !leavesMenu && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (cmd === UI_POINTER_COMMAND && session && !systemMenu && !e.defaultPrevented) {
       e.preventDefault();
       if (!e.repeat) pointerOverlaySession = session.id;
@@ -5571,6 +5613,7 @@
         if (systemID !== undefined) path.push(systemID);
       }
       routeNextNow = { nextSystemID: path.find((x) => x !== read?.currentSystemID) ?? null, firstWaypoint: read?.waypoints[0]?.id ?? null };
+      readSkyAhead(routeNextNow.nextSystemID);
     }).catch(() => {});
     const stopRouteNext = s.flow.waypoints.subscribe(() => readRouteNext());
     let routeNextSystem: number | null = null;
@@ -6402,6 +6445,7 @@
     });
     host.appendChild(v.root);
     view = v;
+    const comingTimer = setInterval(() => { spaceComing = !v.entryReady(); if (!spaceComing) clearInterval(comingTimer); }, 250);
     v.neocomWalletTip(readWalletTip);
     // the Neocom's character sheet button: the pilot's portrait (ButtonCharacterIcon.UpdateIcon: photo.GetPortrait at 256), the
     // image server asked for and the portrait drawn again as it comes; the silhouette where a picture fails to load
@@ -6436,7 +6480,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { disposed = true; stopDamage(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopDamage(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
@@ -6613,12 +6657,14 @@
         {/key}
       {:else}
         <div class="fly-hangar" class:planet-covered={planetInMode !== null} bind:this={hangarHost}></div>
+        {#if hangarComing && !entry}<div class="scene-coming" role="status">Loading the hangar...</div>{/if}
       {/if}
       <div class="fly-neocom" bind:this={neocomHost}></div>
     </div>
   {:else}
     <!-- navigation.OnDropData: drones dragged from the bay (the drones window) and dropped on space launch; inventory
          items from the active ship deploy where their type has the deploy component (deploy.DeployAction) -->
+    {#if spaceComing && !entry}<div class="scene-coming" role="status">Loading space...</div>{/if}
     <div class="fly-space" class:planet-covered={planetInMode !== null} bind:this={spaceHost} role="application"
       ondragover={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE) || e.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) e.preventDefault(); }}
       ondragenter={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE)) dispatchEvent(new CustomEvent("evejs:drones-space-drag-enter")); }}
@@ -7174,6 +7220,19 @@
       </ErrorBoundary>
     {/each}
   {/if}
+{/if}
+
+{#if entry}
+  {@const row = ($characters?.characters ?? []).find((c) => c.characterID === chosenCharacterID)}
+  <div class="screen entry-screen">
+    <div class="entry-box">
+      <div class="entry-name">{row?.characterName ?? ""}</div>
+      {#if row?.shipName}<div class="entry-ship">{row.shipName}</div>{/if}
+      <progress aria-label={entry.label}></progress>
+      <div class="entry-step" role="status">{entry.label}...</div>
+      <button type="button" class="btn" class:waiting={!entry.canSkip} disabled={!entry.canSkip} onclick={() => entry?.skip.abort()}>Continue without waiting</button>
+    </div>
+  </div>
 {/if}
 
 <style>

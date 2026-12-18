@@ -787,6 +787,12 @@
     if (refs.length > 0) flow.requestNames(refs);
   });
   $effect(() => { if (!$drones.loaded) void flow.loadDrones().catch(() => {}); });
+  // The first read can come before the pilot's space has a state: the drones in space are read again until they are known.
+  $effect(() => {
+    if (!$drones.loaded || $drones.inSpace !== null) return;
+    const again = setTimeout(() => void flow.loadDrones().catch(() => {}), 2000);
+    return () => clearTimeout(again);
+  });
 
   let bayOpen = $state(true);
   let spaceOpen = $state(true);

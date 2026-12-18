@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { requestAsset } from "../three/assetRequests.ts";
 import { typeModel, graphicModel, setThrust, setDirtLevel, setControllerVariable, setActivationStrength, setOwnerActivation, setClipSphere } from "../three/hullModel.ts";
 import type { ApiOptions } from "../app/api.ts";
 import type { ShipSkinrApplication } from "../bridge/shipSkinrCollection.ts";
@@ -74,7 +75,7 @@ const hangarColorSets = new Map<string, Promise<Record<string, number[]> | null>
 function hangarColorSet(graphics: HangarGraphics): Promise<Record<string, number[]> | null> {
   const key = `${graphics.model}:${graphics.modular?.faction ?? ""}:${graphics.modular?.structureTypeID ?? ""}`;
   if (!hangarColorSets.has(key)) {
-    hangarColorSets.set(key, fetch(`/client-assets/graphic/${graphics.model}`).then((r) => r.json())
+    hangarColorSets.set(key, requestAsset(`/client-assets/graphic/${graphics.model}`).then((r) => r.json())
       .then(async (g: { sof?: string | null; faction?: string | null }) => {
         if (!g.sof) return null;
         const faction = graphics.modular ? await hangarFaction(graphics, g.faction ?? null) : g.faction;
@@ -160,6 +161,9 @@ function dockShipOffset(model: THREE.Object3D, hull: THREE.Object3D, kind: "smal
   const display = withDisplay && set?.length === 1 ? set[0] : undefined;
   return new THREE.Vector3((display?.[0] ?? 0) + dx, y0 + yh * height + (display?.[1] ?? 0) + dy, -(z0 + zw * width + (display?.[2] ?? 0) + dz));
 }
+
+/** How bright a station hangar's cube lights it, matched by eye to the client's picture of the same place. */
+const STATION_CUBE_INTENSITY = 0.3;
 
 export class HangarView {
   readonly root = document.createElement("div");
@@ -353,8 +357,24 @@ export class HangarView {
     this.shipEmblems.setImages(images);
   }
 
+  /** Whether the ship and its hangar are drawn, or could not be read: the entry's loading screen goes then. */
+  entryReady(): boolean {
+    return this.showing === 0 && this.vfxFor === null && this.shownType !== null && this.shownHangar !== null;
+  }
+  private showing = 0;
+  /** Whether the pilot looks at nothing yet: the hangar the ship is in still comes. */
+  hangarComing(): boolean {
+    return (this.showing > 0 && this.shownHangar !== null && this.loadedHangar !== this.shownHangar) || this.vfxFor !== null;
+  }
+
   async show(typeID: number | null, hangarGraphics: HangarGraphics | null = null,
     skin: ShipSkinrApplication | null = null, options?: ApiOptions, skinMaterialSetID: number | null = null): Promise<void> {
+    this.showing++;
+    try { await this.showNow(typeID, hangarGraphics, skin, options, skinMaterialSetID); } finally { this.showing--; }
+  }
+
+  private async showNow(typeID: number | null, hangarGraphics: HangarGraphics | null,
+    skin: ShipSkinrApplication | null, options: ApiOptions | undefined, skinMaterialSetID: number | null): Promise<void> {
     const hangarKey = hangarGraphics ? `${hangarGraphics.model}:${hangarGraphics.scene}` : null;
     this.showLog.push({ at: Math.round(performance.now()), stage: "call", item: this.activeItemID, type: typeID, shownType: this.shownType, playerDockItem: this.playerDockItem });
     if (this.showLog.length > 20) this.showLog.shift();
@@ -383,16 +403,16 @@ export class HangarView {
     const currentHangar = loadHangar ? null : this.hangar;
     const modelRead = (async () => {
       const painted = skin ? await appliedShipSkinrModel(typeID, skin, options).catch(() => null) : null;
-      return { model: painted ?? await typeModel(typeID, skinMaterialSetID).catch(() => null), customSkin: painted !== null };
+      return { model: painted ?? await typeModel(typeID, skinMaterialSetID, true).catch(() => null), customSkin: painted !== null };
     })();
     const [{ model, customSkin }, hangar, scene] = await Promise.all([
       modelRead,
-      loadHangar && hangarGraphics ? (hangarGraphics.modular ? modularHangar(hangarGraphics) : graphicModel(hangarGraphics.model)).catch((e: unknown) => {
+      loadHangar && hangarGraphics ? (hangarGraphics.modular ? modularHangar(hangarGraphics) : graphicModel(hangarGraphics.model, true)).catch((e: unknown) => {
         // (for probes: why a hangar did not load)
         this.hangarLoadError = { key: hangarKey, error: String((e as Error)?.stack ?? e).slice(0, 600) };
         return null;
       }) : Promise.resolve(currentHangar),
-      loadHangar && hangarGraphics ? fetch(`/client-assets/graphic/${hangarGraphics.scene}`).then((r) => r.json()).then((g: { scene?: HangarScene }) => g.scene ?? null).catch(() => null) : Promise.resolve(null),
+      loadHangar && hangarGraphics ? requestAsset(`/client-assets/graphic/${hangarGraphics.scene}`, true).then((r) => r.json()).then((g: { scene?: HangarScene }) => g.scene ?? null).catch(() => null) : Promise.resolve(null),
       switching ? new Promise<void>((r) => setTimeout(r, 200)) : null,
     ]);
     if (!model) return;
@@ -441,7 +461,7 @@ export class HangarView {
           if (f.highSec) setControllerVariable(hangar, "enablePropaganda", 1);
         }).catch(() => {});
       }
-      await this.setScene(hangar ? scene : null);
+      await this.setScene(hangar ? scene : null, !!hangarGraphics?.modular);
       if (retired()) return;
     }
     // DefaultHangarShipBehaviour.PlaceShip: turned half round about y, its bounding box's bottom on the hangar's anchor
@@ -476,7 +496,9 @@ export class HangarView {
     if (dock) dock.getWorldQuaternion(model.quaternion);
     else model.rotation.y = Math.PI;
     model.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(model);
+    // (the hull, not its effects: GetBoundingBoxYBottom reads the mesh's own box, and an effect not yet placed stands at
+    // the world's origin)
+    const box = new THREE.Box3().setFromObject(hull);
     const centre = box.getCenter(new THREE.Vector3());
     const a = (hangar?.userData as { anchor?: number[] | null } | undefined)?.anchor ?? null;
     const anchor = hangar ? new THREE.Vector3(a?.[0] ?? 0, a?.[1] ?? SHIP_FLOATING_HEIGHT, -(a?.[2] ?? 0)) : new THREE.Vector3();
@@ -490,10 +512,11 @@ export class HangarView {
     const modularFraming = dock !== undefined && !this.capitalCamera;
     const framingBounds = new THREE.Box3().setFromObject(modularFraming ? hull : model);
     // ModularHangarCamera._CalculateFocalPoint rotates the ship's shape centre into its translated dock pose.
+    // (in a station hangar the camera looks at the ship's own position: HangarCamera.Update, the translation curve)
     const shapeCentre = modularFraming ? (model.userData.shapeEllipsoid as { center: number[] } | null | undefined)?.center : null;
     const look = shapeCentre
       ? model.localToWorld(new THREE.Vector3(shapeCentre[0], shapeCentre[1], -shapeCentre[2]!))
-      : framingBounds.getCenter(new THREE.Vector3());
+      : hangar && !dock ? model.position.clone() : framingBounds.getCenter(new THREE.Vector3());
     this.controls.target.copy(look);
     // HangarCamera.UpdateMinMaxZoom: nearest 1.5 x (bounding radius + its centre off the origin), farthest 2050 m; the
     // hull's own bounding sphere (its SOF hull's, as model.boundingSphereRadius is), else one measured round the meshes
@@ -620,7 +643,7 @@ export class HangarView {
     // a board does no probe work (ShowView turns reflections off - DisableReflectionProbe, reflectionQuality OFF - and
     // the hangar scene's reflectionProbe is None in 3698585, so PlaceReflectionProbe does nothing), where this cube's six
     // faces and PMREM blocked the page's main thread 2.2 s at each board
-    if (hangar && (loadHangar || !this.probeEnv)) this.probe(this.capitalCamera ? model.position : look);
+    if (hangar && !this.ownLights && (loadHangar || !this.probeEnv)) this.probe(this.capitalCamera ? model.position : look);
     void this.placeDockedShips();
   }
 
@@ -792,6 +815,8 @@ export class HangarView {
    */
   private probeTarget: THREE.WebGLCubeRenderTarget | null = null;
   private probeEnv: THREE.Texture | null = null;
+  /** Whether the hangar is lit by its own lights and cube alone (setScene). */
+  private ownLights = false;
   /** The hangar scene's reflection cube, filtered (setScene). */
   private sceneEnv: THREE.Texture | null = null;
   private probe(at: THREE.Vector3): void {
@@ -941,6 +966,16 @@ export class HangarView {
   private async applyVfx(model: THREE.Object3D, radius: number): Promise<void> {
     this.vfx?.removeFromParent();
     this.vfx = null;
+    // (the effect fades the hangar in from black: the hangar is not shown before it)
+    this.vfxFor = model;
+    try { await this.addVfx(model, radius); } finally { if (this.vfxFor === model) this.vfxFor = null; }
+  }
+  /** The ship whose hangar VFX is still read. */
+  private vfxFor: THREE.Object3D | null = null;
+  /** Frames drawn since the VFX came. */
+  private vfxFrames = 0;
+
+  private async addVfx(model: THREE.Object3D, radius: number): Promise<void> {
     const template = await hangarVfxTemplate();
     await this.dockingStarting?.catch(() => null);
     if (!template || this.stopped || this.ship?.model !== model) return;
@@ -961,6 +996,7 @@ export class HangarView {
     setControllerVariable(vfx, "HangarType", this.hangarType);
     this.scene.add(vfx);
     this.vfx = vfx;
+    this.vfxFrames = 0;
     // a switched-to ship: black now, from black 0.5 s on, quickly (_FadeFromBlackHandler(0.5, True))
     if (this.switchFade) {
       this.fadeToFromBlack(true, true);
@@ -1096,8 +1132,13 @@ export class HangarView {
    * The hangar's EveSpaceScene: its reflection cube for what the hulls reflect (as the space view takes a nebula's,
    * a half turn about y), its sun as the key light (sunDiffuseColor along sunDirection), no ambient (ambientColor is
    * black in the race hangars), the studio lights at a third as a fill. Without one, the dark bay's studio light.
+   *
+   * A station's hangar at the high shader quality has neither sun nor fill: the client lights it by the hangar's own
+   * lights (dynamicLights.ts) and the scene's cube, and has no reflection probe there. With them the walls were several
+   * times brighter than the client's (seen side by side in an Amarr, a Minmatar and two Caldari stations).
    */
-  private async setScene(scene: HangarScene | null): Promise<void> {
+  private async setScene(scene: HangarScene | null, modular = false): Promise<void> {
+    this.ownLights = false;
     this.sun.intensity = 0;
     this.exposure?.dispose();
     this.exposure = scene?.postprocess?.dynamicExposure ? new DynamicExposure(scene.postprocess.dynamicExposure) : null;
@@ -1114,9 +1155,11 @@ export class HangarView {
         pmrem.dispose();
         this.scene.environment = this.sceneEnv;
         this.scene.environmentRotation.set(0, Math.PI, 0);
-        this.scene.environmentIntensity = 1;
+        this.ownLights = !modular && gfx().shaderQuality === 3;
+        this.scene.environmentIntensity = this.ownLights ? STATION_CUBE_INTENSITY : 1;
       } catch { /* a cube this GPU cannot take: the studio one stays */ }
     }
+    if (this.ownLights) { for (const l of this.studio) l.intensity = 0; return; }
     // The client lights a docked ship mostly through its live reflection probe of the hangar (hangarView's
     // reflectionProbe; the scenes even turn the sun black where dynamic lights are on, and none of the hangar's own
     // point lights reaches the pad). We have only the scene's static cube, dark in some hangars (ch1's is near black):
@@ -1231,7 +1274,11 @@ export class HangarView {
       }
     }
     // the VFX's fade (its PostProcess.fade.intensity binding)
-    const fade = this.vfx ? effectOutput(this.vfx, "fade.intensity") : null;
+    // (black before the effect has its first say: a hangar without its ship, a ship without the effect, and the few
+    // frames its controllers take to start)
+    const beforeVfx = this.hangar !== null && (this.vfx === null ? this.vfxFor !== null || (this.ship === null && this.showing > 0) : this.vfxFrames < 3);
+    if (this.vfx) this.vfxFrames++;
+    const fade = beforeVfx ? 1 : this.vfx ? effectOutput(this.vfx, "fade.intensity") : 0;
     this.fade.style.opacity = String(Math.min(1, Math.max(0, fade ?? 0)));
     // a hangar scene names a dynamic exposure and no tone map: the tone map is the effect's own default, method 1
     this.bloom ??= bloomFor(this.renderer, this.scene, this.camera, { exposure: () => this.exposure, toneMap: 1, quality: () => spaceRendering(), depthOfField: () => this.depthOfField() });
