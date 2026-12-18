@@ -2377,7 +2377,7 @@
       return;
     }
     const from = payload.from;
-    const ticked = $inventory.selection.length > 0 ? [...$inventory.selection] : [payload.itemID];
+    const ticked = payload.itemIDs?.length ? [...payload.itemIDs] : $inventory.selection.length > 0 ? [...$inventory.selection] : [payload.itemID];
     const selectedRows = rowsIn($inventory, from).filter((row) => ticked.includes(row.itemID));
     const quantity = moveQuantityFor({ inventory: $inventory, destination: to, selection: ticked, selectedRows, typedQuantity: null });
     if (quantity.kind === "refused") {
@@ -2789,8 +2789,14 @@
     // here would be a second path to the same server call — which is precisely
     // what `fittingWindow.test.ts` counts call sites to prevent, and it caught
     // this on the first run.
+    const place = item.from;
+    const ofShipFlown = place.kind === "cargo" || (place.kind === "shipBay" && $inventory.openShip?.itemID === $inventory.activeShipID);
+    if (!simulation && place.kind !== "hangar" && !ofShipFlown) {
+      error = "The page fits modules from the hangar or the holds of the ship you fly so far.";
+      return;
+    }
     pickedItemID = item.itemID;
-    pickedSource = item.from.kind === "cargo" ? "cargo" : "hangar";
+    pickedSource = ofShipFlown ? "cargo" : "hangar";
     fitInto(slot);
   }
 
@@ -4366,9 +4372,11 @@
                   class:drop-target={dropSlot === slotKey(slot)}
                 >
                   {#if slot.module}
-                    {@const moduleLabel = moduleName(slot.module.typeID)}
+                    <!-- slot.py 299: the icon is the loaded charge's, the module's where none is loaded -->
+                    {@const iconTypeID = retail ? slot.module.charge?.typeID ?? slot.module.typeID : slot.module.typeID}
+                    {@const moduleLabel = moduleName(iconTypeID)}
                     <TypeIcon
-                      typeID={slot.module.typeID}
+                      typeID={iconTypeID}
                       name={moduleLabel}
                       size="socket"
                       fallbackText={abbreviate(moduleLabel)}

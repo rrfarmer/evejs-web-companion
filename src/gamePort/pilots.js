@@ -4704,13 +4704,19 @@ function createGamePortPilots({
    * with rig modifiers has it asked for by itself each time the job is made, one asking for each such job, and a
    * job at a facility that is not among the region's has it asked for once.
    *
+   * A facility found kept with no rig modifiers is not looked for again for the jobs after it: nothing would be asked
+   * for them, and a corporation's history is thousands of jobs, each a search of the region's whole list.
+   *
    * Never fails. At the client a facility the server will not answer for fails the making of the jobs; here the
    * jobs are answered all the same, the facility is left not kept, and the rest are given theirs.
    */
   async function jobsGivenTheirFacilities(entry, rows) {
+    const settled = new Set();
     for (const row of rows) {
       const id = rowsFacility(row);
-      if (id !== null) await run(entry, FACILITY_MANAGER, "GetFacility", () => facilityGivenAfresh(entry, id)).catch(() => {});
+      if (id === null || settled.has(id)) continue;
+      const facility = await run(entry, FACILITY_MANAGER, "GetFacility", () => facilityGivenAfresh(entry, id)).catch(() => null);
+      if (facility && !hasRigModifiers(facility)) settled.add(id);
     }
   }
 

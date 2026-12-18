@@ -750,6 +750,8 @@ export interface IndustryCorporation {
   readonly ownerID: number;
   readonly blueprints: readonly IndustryBlueprintRow[];
   readonly jobs: readonly IndustryJobRow[];
+  /** Whether the finished jobs are all among `jobs`: they are read only for the Jobs browser's History. */
+  readonly finishedRead: boolean;
   /** The names of the hangar divisions 1 to 7, in order (svc.corp GetDivisionNames). */
   readonly divisionNames: readonly string[];
   readonly blueprintsError: string | null;

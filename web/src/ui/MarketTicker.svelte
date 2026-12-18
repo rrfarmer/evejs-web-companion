@@ -34,10 +34,19 @@
     return chosen.length ? [...new Set([...chosen, ...ALWAYS])] : USUAL;
   });
   let entries = $state.raw<readonly (TickerFigures & { readonly typeID: number })[] | null>(null);
+  // svelte-ignore state_referenced_locally
+  const flight = store.flight;
+  // svelte-ignore state_referenced_locally
+  const station = store.station;
+  const systemID = $derived($flight.status?.solarSystemID ?? $station.online?.solarSystemID ?? null);
+  let shownTypes: readonly number[] | null = null;
   $effect(() => {
     const asked = typeIDs;
+    // The prices are the region's (flow.marketHistories): looked at again in another system, the line moving on until then.
+    void systemID;
     let current = true;
-    entries = null;
+    if (shownTypes !== asked) entries = null;
+    shownTypes = asked;
     void flow.marketHistories(asked).then((histories) => {
       if (!current) return;
       const shown = asked.flatMap((typeID) => {

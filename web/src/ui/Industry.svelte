@@ -145,7 +145,14 @@
   $effect(() => {
     if (!retail || !$industry.loaded || !corporationShown) return;
     if (untrack(() => $industry.corporation?.ownerID === $station.online?.corporationID)) return;
-    void flow.loadCorporationIndustry().catch(() => {});
+    void flow.loadCorporationIndustry(untrack(() => jobStatus === "history")).catch(() => {});
+  });
+  // browserJobs.py UpdateScroll: the corporation's finished jobs are asked for with History chosen, and not before
+  $effect(() => {
+    if (!corporationShown || jobStatus !== "history") return;
+    const corporation = $industry.corporation;
+    if (!corporation || corporation.finishedRead || corporation.jobsError !== null) return;
+    void flow.loadCorporationIndustry(true).catch(() => {});
   });
   const corporationRows = $derived($industry.corporation ?? null);
   /** The chosen owner's rows, which the browsers list, and everybody's, which the view looks its blueprint and job up in. */
@@ -1054,15 +1061,12 @@
     });
   }
 
-  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Each job's
-  // CompleteJob in turn within one action here (the page's run() takes one action at a time, so delivering each
-  // through deliver() went no further than the first); a refusal stops the rest and plays nothing.
+  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Here each job's
+  // CompleteJob in turn, and the jobs read again once after the last; a refusal stops the rest and plays nothing.
   function deliverAll(jobIDs: readonly number[]): void {
     void run(async () => {
-      for (const jobID of jobIDs) {
-        await flow.deliverIndustryJob(jobID);
-        if (store.industry.get().actionError) return;
-      }
+      await flow.deliverIndustryJobs(jobIDs);
+      if (store.industry.get().actionError) return;
       if (jobIDs.length) void playUiEvent("ind_jobDelivered");
     });
   }
@@ -3463,20 +3467,24 @@
     // industryCommon 89 to 90.
     ["UI/Industry/Errors/MissingMaterial", "You are missing materials required for this job."],
     // industry/job.py _get_errors 512 to 513, 549 to 550 and 569 to 570: no facility, a facility not the blueprint's, and
-    // the job's total cost above the paying account's balance (the pilot's wallet here; not a corporation's division).
+    // the job's total cost above the paying account's balance.
     ["UI/Industry/Errors/MissingFacility", "No facility is selected."],
     ["UI/Industry/Errors/BlueprintWrongFacility", "The blueprint is not in this facility."],
     ["UI/Industry/Errors/AccountFunds", "You cannot afford this job."],
   ];
   // The job's accounts, as industrySvc gives the client's job (job.py 565 to 570 reads accounts[account] against
-  // total_cost): the pilot's wealth, read again for each new job the view shows.
+  // total_cost): the pilot's wealth or the corporation division's, whichever pays, read again for each new job the view
+  // shows and each choice of the other wallet.
   let cashHeld = $state<number | null>(null);
-  let cashReadFor: BlueprintDraft | null = null;
+  let cashReadFor: { readonly draft: BlueprintDraft; readonly division: number | null } | null = null;
   $effect(() => {
     const draft = startingBlueprint;
-    if (draft === null || viewJobID !== null || draft === cashReadFor) return;
-    cashReadFor = draft;
-    void flow.pilotWealth().then((value) => { if (cashReadFor === draft) cashHeld = value; }).catch(() => {});
+    const division = paidByCorporation && corporationAccount ? corporationAccount[1] : null;
+    if (draft === null || viewJobID !== null || (cashReadFor?.draft === draft && cashReadFor.division === division)) return;
+    const reading = cashReadFor = { draft, division };
+    cashHeld = null;
+    void (division === null ? flow.pilotWealth() : flow.corporationWealth(division))
+      .then((value) => { if (cashReadFor === reading) cashHeld = value; }).catch(() => {});
   });
   onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
   const shownMissingSkills = $derived(timePreview ? efficiencyQuote?.missingSkills ?? null : reckonedMissingSkills);

@@ -569,7 +569,7 @@ test("the corporation's blueprints and jobs are asked for by its own id, and kep
   // blueprintSvc.GetCorporationBlueprints and industrySvc.GetCorporationJobs: (ownerID, facilityID None), (ownerID, includeCompleted)
   const asked = (method: string) => requests.filter((entry) => entry.body.method === method).map((entry) => [entry.body.service, entry.body.args]);
   assert.deepEqual(asked("GetBlueprintDataByOwner"), [["blueprintManager", [CORPORATION_ID, null]]]);
-  assert.deepEqual(asked("GetJobsByOwner"), [["industryManager", [CORPORATION_ID, true]]]);
+  assert.deepEqual(asked("GetJobsByOwner"), [["industryManager", [CORPORATION_ID, false]]]);
 
   const { corporation, blueprints } = store.get().industry;
   assert.deepEqual(corporation?.blueprints.map((row) => [row.itemID, row.ownerID, row.flagID]), [[BLUEPRINT_ITEM_ID + 1, CORPORATION_ID, 116]]);
@@ -580,6 +580,81 @@ test("the corporation's blueprints and jobs are asked for by its own id, and kep
   // Read again with the pilot's own from then on.
   await flow.loadIndustry();
   assert.equal(asked("GetBlueprintDataByOwner").length, 2);
+});
+
+const corporationJob = (jobID: number, status: number) => keyVal({
+  activityID: 1, jobID, blueprintTypeID: BLUEPRINT_TYPE_ID, facilityID: STATION_ID, solarSystemID: SOLAR_SYSTEM_ID, status, runs: 1,
+  ownerID: CORPORATION_ID, installerID: 90000001,
+});
+
+/** A corporation's jobs as the server has them: those not finished, or all of them, and a ready one delivered. */
+function corporationJobs(statusByJob: Map<number, number>, refused: number | null = null) {
+  return makeFakeFetch(respondOk((path, _method, body) => {
+    if (path !== "/api/bridge/call") return null;
+    const args = body.args as readonly number[];
+    if (body.method === "GetBlueprintDataByOwner") return called(body, [list([]), dict([])]);
+    if (body.method === "GetJobsByOwner") {
+      return called(body, list([...statusByJob].filter(([, status]) => args[1] || status < 100).map(([jobID, status]) => corporationJob(jobID, status))));
+    }
+    if (body.method === "CompleteJob") {
+      if (args[0] === refused) return { status: 409, body: { ok: false, error: "CALL_REFUSED", message: "That industry job is not ready yet." } };
+      statusByJob.set(args[0]!, 101);
+      return called(body, corporationJob(args[0]!, 101));
+    }
+    return called(body, null);
+  }));
+}
+const statuses = (store: ReturnType<typeof memberStore>) => store.get().industry.corporation?.jobs.map((job) => [job.jobID, job.status]);
+
+test("the corporation's finished jobs are asked for with History alone, and stay listed after", async () => {
+  const store = memberStore(CORPORATION_ID, "1024");
+  const server = new Map([[11, 101], [12, 1], [13, 3]]);
+  const flow = createAppFlow(store, { fetch: corporationJobs(server).fetch });
+
+  await flow.loadCorporationIndustry();
+  assert.deepEqual(statuses(store), [[12, "running"], [13, "ready"]]);
+  assert.equal(store.get().industry.corporation?.finishedRead, false);
+
+  await flow.loadCorporationIndustry(true);
+  assert.deepEqual(statuses(store), [[11, "delivered"], [12, "running"], [13, "ready"]]);
+  assert.equal(store.get().industry.corporation?.finishedRead, true);
+
+  await flow.loadCorporationIndustry();
+  assert.deepEqual(statuses(store), [[11, "delivered"], [12, "running"], [13, "ready"]]);
+  assert.equal(store.get().industry.corporation?.finishedRead, true);
+
+  // Finished by somebody else: not answered any more, so the history is to be read again.
+  server.set(12, 101);
+  await flow.loadCorporationIndustry();
+  assert.deepEqual(statuses(store), [[11, "delivered"], [13, "ready"]]);
+  assert.equal(store.get().industry.corporation?.finishedRead, false);
+});
+
+test("several jobs are delivered with one read of the jobs after the last, each shown as delivered", async () => {
+  const store = memberStore(CORPORATION_ID, "1024");
+  const { fetch, requests } = corporationJobs(new Map([[12, 3], [13, 3], [14, 1]]));
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadIndustry();
+  await flow.loadCorporationIndustry();
+  const before = requests.length;
+  await flow.deliverIndustryJobs([12, 13]);
+  const asked = requests.slice(before).map((entry) => (entry.path === "/api/bridge/call" ? entry.body.method : entry.path));
+  assert.equal(asked.filter((each) => each === "CompleteJob").length, 2);
+  assert.equal(asked.filter((each) => each === "/api/bridge/industry").length, 1);
+  assert.equal(asked.filter((each) => each === "GetJobsByOwner").length, 1);
+  assert.equal(store.get().industry.actionError, null);
+  assert.deepEqual(statuses(store), [[12, "delivered"], [13, "delivered"], [14, "running"]]);
+});
+
+test("a refusal stops the rest of the deliveries, and is said with what was delivered before it shown", async () => {
+  const store = memberStore(CORPORATION_ID, "1024");
+  const { fetch, requests } = corporationJobs(new Map([[12, 3], [13, 3], [14, 3]]), 13);
+  const flow = createAppFlow(store, { fetch });
+  await flow.loadCorporationIndustry();
+  await flow.deliverIndustryJobs([12, 13, 14]);
+  assert.equal(requests.filter((entry) => entry.body?.method === "CompleteJob").length, 2);
+  assert.equal(store.get().industry.actionError, "That industry job is not ready yet.");
+  assert.deepEqual(statuses(store), [[12, "delivered"], [13, "ready"], [14, "ready"]]);
 });
 
 test("a pilot without one of the three roles asks for nothing of the corporation's", async () => {

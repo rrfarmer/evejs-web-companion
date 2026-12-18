@@ -126,6 +126,7 @@ import {
   decodeJobs,
   decodeSlotUsage,
   industryRefusalMessage,
+  isActiveJob,
 } from "../bridge/industry.ts";
 import { decodeInventionTerms, type DecryptorTerms } from "../bridge/industryInvention.ts";
 import { decodeIndustryMaterials } from "../bridge/industryMaterials.ts";
@@ -1003,7 +1004,7 @@ import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
 import { buyUseCorp, setBuyUseCorp } from "./buyUseCorp.ts";
 import type { ClientStore } from "../store/clientStore.ts";
-import type { DroneLimits, FittingResources, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
+import type { DroneLimits, FittingResources, IndustryCorporation, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
 import type {
   ActivityRead,
   AgentAction,
@@ -2541,6 +2542,8 @@ export interface AppFlow {
   selectSafetyDivision(divisionID: number): void;
   /** Goal R40 — expand a ship in the Ships card and read its bays; null closes it. */
   openShipBays(shipID: number | null): Promise<void>;
+  /** A ship's bays, for who asks alone: the ship opened stays as it is. `keys` names the bays wanted, all where none. */
+  readShipBays(shipID: number, keys?: readonly string[]): Promise<readonly ShipBay[]>;
   /** Project the latest loaded fit/dogma/bay observations; performs no IO or actions. */
   readMiningSupportCapabilities(): MiningSupportCapabilities;
   /** Enrich capabilities with the latest successful space service observation; no IO or actions. */
@@ -2870,7 +2873,11 @@ export interface AppFlow {
    * the owner, which the Industry window makes while "Owned by my corporation" is chosen, and the hangar divisions'
    * names. Read again with every loadIndustry after that. Nothing for a pilot who may not see them.
    */
-  loadCorporationIndustry(): Promise<void>;
+  /**
+   * With `finished`, its finished jobs are asked for as well, as the client asks with the Jobs browser's History chosen
+   * (browserJobs.py UpdateScroll: GetJobData(statusFilter == STATUS_COMPLETED)). Those read before stay listed.
+   */
+  loadCorporationIndustry(finished?: boolean): Promise<void>;
   industryCostIndexMaxima(): Promise<Readonly<Partial<Record<IndustryActivity, number>>>>;
   industryFacilitySystems(origin: number, systems: readonly number[]): Promise<ReadonlyMap<number, { readonly jumps: number | null; readonly sameRegion: boolean }>>;
   systemRangeFacts(origin: number, systems: readonly number[]): ReturnType<AppFlow["industryFacilitySystems"]>;
@@ -2946,6 +2953,8 @@ export interface AppFlow {
   industryJobLetGo(): Promise<void>;
   /** DELIVER a finished job (the retail CompleteJob). */
   deliverIndustryJob(jobID: number): Promise<void>;
+  /** DELIVER several, one after another, the window's jobs read again once at the end. A refusal stops the rest. */
+  deliverIndustryJobs(jobIDs: readonly number[]): Promise<void>;
   /**
    * CANCEL a job. Returns the blueprint but NOT the materials or the fee, so
    * this is confirmed twice as well.
@@ -13111,11 +13120,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     for (const job of jobs) {
       typeIDs.add(job.blueprintTypeID);
     }
-    await loadIndustryBlueprintDefinitions([...typeIDs]);
-    if (store.get().industry.corporation) await loadCorporationIndustry();
+    await Promise.all([
+      loadIndustryBlueprintDefinitions([...typeIDs]),
+      store.get().industry.corporation ? loadCorporationIndustry() : undefined,
+    ]);
   }
 
-  async function loadCorporationIndustry(): Promise<void> {
+  async function loadCorporationIndustry(finished = false): Promise<void> {
     const here = store.station.get().online;
     if (!here || !canSeeCorporationBlueprints(here.corporationID, here.corpRole)) {
       if (store.get().industry.corporation) store.apply({ type: "industry/corporation-loaded", corporation: null });
@@ -13125,7 +13136,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const ownerID = online.corporationID;
     const [blueprintsRead, jobsRead, corporationRead] = await Promise.allSettled([
       ask("blueprintManager", "GetBlueprintDataByOwner", [ownerID, null]),
-      ask("industryManager", "GetJobsByOwner", [ownerID, true]),
+      ask("industryManager", "GetJobsByOwner", [ownerID, finished]),
       ask("corpRegistry", "GetCorporation", []),
     ]);
     current();
@@ -13134,12 +13145,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const failure = (read: PromiseSettledResult<unknown>): string | null => read.status === "fulfilled" ? null
       : read.reason instanceof Error ? read.reason.message : "The server did not answer.";
     const blueprints = blueprintsRead.status === "fulfilled" ? decodeBlueprints(blueprintsRead.value) : [];
-    const jobs = jobsRead.status === "fulfilled" ? decodeJobs(jobsRead.value) : [];
+    const read = jobsRead.status === "fulfilled" ? decodeJobs(jobsRead.value) : [];
+    // A corporation's history can be thousands of jobs, and a finished job does not change: without `finished`, those
+    // already held stay. A job that was running and is not answered any more is finished with its end not known here.
+    const held = store.get().industry.corporation;
+    const before = held?.ownerID === ownerID && jobsRead.status === "fulfilled" && !finished ? held : null;
+    const answered = new Set(read.map((job) => job.jobID));
+    const kept = (before?.jobs ?? []).filter((job) => !answered.has(job.jobID));
+    const jobs = [...kept.filter((job) => !isActiveJob(job.status)), ...read].sort((a, b) => a.jobID - b.jobID);
+    const finishedRead = finished ? jobsRead.status === "fulfilled" : before?.finishedRead === true && !kept.some((job) => isActiveJob(job.status));
     const divisionName = roleDivisionNamer(corporationRead.status === "fulfilled" ? corporationRead.value : null, store.words.get().templates);
     store.apply({
       type: "industry/corporation-loaded",
       corporation: {
-        ownerID, blueprints, jobs,
+        ownerID, blueprints, jobs, finishedRead,
         divisionNames: [1, 2, 3, 4, 5, 6, 7].map(divisionName),
         blueprintsError: failure(blueprintsRead), jobsError: failure(jobsRead),
       },
@@ -13211,6 +13230,37 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       throw new Error("That job is not among your jobs as they were last read.");
     }
     return job;
+  }
+
+  /** A delivered or stopped job as the server answered it, put in place of the corporation's: the next read of hers is without it. */
+  function corporationJobAnswered(job: IndustryCorporation["jobs"][number] | null): void {
+    const corporation = store.get().industry.corporation;
+    if (!job || !corporation?.jobs.some((each) => each.jobID === job.jobID)) return;
+    store.apply({
+      type: "industry/corporation-loaded",
+      corporation: { ...corporation, jobs: corporation.jobs.map((each) => (each.jobID === job.jobID ? job : each)) },
+    });
+  }
+
+  async function deliverIndustryJobs(jobIDs: readonly number[]): Promise<void> {
+    if (!jobIDs.length) return;
+    let refusal: { readonly error: unknown } | null = null;
+    await runIndustryAction(async () => {
+      for (const [index, job] of jobIDs.map(jobAsRead).entries()) {
+        try {
+          const change = await deliverIndustryJobCall(bridgeDo, job);
+          corporationJobAnswered(change.job);
+          if (!change.applied) return change;
+        } catch (error) {
+          if (index === 0 || isSessionLost(error)) throw error;
+          // What was delivered before it is read again first, and the refusal is said after.
+          refusal = { error };
+          break;
+        }
+      }
+      return { applied: true };
+    });
+    if (refusal !== null) await runIndustryAction(() => Promise.reject((refusal as { readonly error: unknown }).error));
   }
 
   /**
@@ -13518,8 +13568,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   /** The type ID of PLEX, which the market asks for by calls of its own (does_global_market_apply). */
   const PLEX_TYPE = 44992;
-  const histories = new Map<number, readonly MarketPriceHistoryRow[]>();
+  /**
+   * The price histories and the averages read so far. Both are of one region and one day: the client's market service
+   * drops its own at a change of region (marketsvc.py OnSessionChanged), and a new day adds a row to each history.
+   */
+  interface MarketPrices {
+    readonly key: string;
+    readonly histories: Map<number, readonly MarketPriceHistoryRow[]>;
+    /** Each type's average over the week, as a row of the multibuy, buy or sell window reads it. */
+    readonly averages: Map<number, number>;
+  }
+  let marketPrices: MarketPrices = { key: "", histories: new Map(), averages: new Map() };
+  async function marketPricesHere(): Promise<MarketPrices> {
+    const systemID = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    const regionID = systemID === null ? null
+      : await loadRouteGraph().then((graph) => graph.parentOf?.(graph.parentOf(systemID) ?? 0) ?? null).catch(() => null);
+    const key = `${regionID === null ? `system ${systemID}` : `region ${regionID}`}, day ${Math.trunc(serverNow() / 86_400_000)}`;
+    if (marketPrices.key !== key) marketPrices = { key, histories: new Map(), averages: new Map() };
+    return marketPrices;
+  }
   async function marketHistories(typeIDs: readonly number[]): Promise<ReadonlyMap<number, readonly MarketPriceHistoryRow[]>> {
+    const { histories } = await marketPricesHere();
     const missing = typeIDs.filter(id => id !== PLEX_TYPE && !histories.has(id));
     if (missing.length) {
       const now = BigInt(Math.trunc(serverNow())) * 10000n + 116444736000000000n;
@@ -15974,8 +16043,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // cache), kept for as long as it is open.
   const multiBuyAskedSignal = createSignal<MultiBuyAsk | null>(null);
   const multiBuyBooks = new Map<number, ReturnType<typeof decodeOrderBook>["sells"]>();
-  // And each type's average over the week, as its row reads it as it is made.
-  const multiBuyAverages = new Map<number, number>();
   // And each type's packaged volume (GetPackagedVolume), read once for the window.
   const multiBuyVolumes = new Map<number, number | null>();
   // The orders its buys made, still to run out (activeOrders), and those the server has said ran out, with what was
@@ -16020,7 +16087,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * the portion size where nothing traded. Null where the history could not be read.
    */
   async function averagePriceFor(typeID: number): Promise<number | null> {
-    const kept = multiBuyAverages.get(typeID);
+    const { averages } = await marketPricesHere();
+    const kept = averages.get(typeID);
     if (kept !== undefined) return kept;
     try {
       const [old, fresh, facts] = await Promise.all([
@@ -16033,7 +16101,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         basePrice: facts?.basePrice[typeID] ?? null,
         portionSize: facts?.portionSize[typeID] ?? null,
       });
-      multiBuyAverages.set(typeID, average);
+      averages.set(typeID, average);
       return average;
     } catch {
       return null;
@@ -16492,7 +16560,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       multiBuyFitClicked = false;
       multiBuyFitPending = false;
       multiBuyBooks.clear();
-      multiBuyAverages.clear();
+      marketPrices.averages.clear();
       multiBuyVolumes.clear();
       multiBuyActiveOrders.clear();
       multiBuyExpiredOrders.clear();
@@ -42816,6 +42884,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         safety: { ...container.safety, divisionID } } });
     },
     openShipBays,
+    readShipBays: async (shipID, keys = []) => decodeShipBays((await api.getShipBays(shipID, callOptions, keys)).bays),
     readMiningSupportCapabilities,
     readMiningSupportServices,
     readMiningSupportFleet,
@@ -44037,11 +44106,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     // The page's own calls (bridge/industryWrites.ts), each judged by the job the server answers.
     async deliverIndustryJob(jobID) {
-      await runIndustryAction(() => deliverIndustryJobCall(bridgeDo, jobAsRead(jobID)));
+      await deliverIndustryJobs([jobID]);
     },
 
+    deliverIndustryJobs,
+
     async cancelIndustryJob(jobID) {
-      await runIndustryAction(() => cancelIndustryJobCall(bridgeDo, jobAsRead(jobID)));
+      await runIndustryAction(async () => {
+        const change = await cancelIndustryJobCall(bridgeDo, jobAsRead(jobID));
+        corporationJobAnswered(change.job);
+        return change;
+      });
     },
     loadMarket,
     loadMarketOrders,
