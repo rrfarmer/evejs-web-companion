@@ -20,6 +20,7 @@
     onResize,
     onResizeRect,
     onGeometryCommit,
+    titleActions,
     headerActions,
     loading = false,
     resizable = true,
@@ -33,8 +34,11 @@
     titleHint = null,
     icon = null,
     killable = true,
+    frame = "default",
     children,
   }: {
+    /** The client's header and content padding (windowFrames.ts), for the play page's styles. */
+    frame?: "default" | "bare" | "small";
     /** Window.killable: false (default_isKillable False - the drones window, the overview, Selected Item) draws no close button. */
     killable?: boolean;
     /** The window's caption icon (Window.default_iconNum), a URL; none where null. */
@@ -51,6 +55,8 @@
     /** Update size and origin together when an edge moves. */
     onResizeRect?: (rect: WindowRect) => void;
     onGeometryCommit?: () => void;
+    /** Small buttons straight after the title (DefaultWindowHeader.extra_content). */
+    titleActions?: Snippet;
     headerActions?: Snippet;
     loading?: boolean;
     resizable?: boolean;
@@ -128,6 +134,7 @@
   bind:this={el}
   class="win"
   data-win={win.id}
+  data-frame={frame}
   class:focused
   class:ship-tree-window={win.id === "shipTree"}
   style:display={win.minimized ? "none" : undefined}
@@ -143,7 +150,8 @@
     that survived — see the note on the buttons below.
   -->
   <header class="win-bar" onpointerdown={startDrag} ondblclick={onToggleMinimize}>
-    {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
+    {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" class:beside-actions={!!titleActions} data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
+    {#if titleActions}{@render titleActions()}{/if}
     {#if headerActions}{@render headerActions()}{/if}
     <span class="win-actions">
       <!--

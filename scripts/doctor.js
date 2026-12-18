@@ -29,8 +29,10 @@ const path = require("path");
 const { WebSocket } = require("ws");
 
 const config = require("../src/config");
+const { findPreparedClientData } = require("../src/clientData/preparedClientData");
 const { pilotTransportSetting } = require("../src/pilotTransport");
 const { gameEndpoint } = require("../src/gamePort/tcp");
+const { publicGatewayUrl } = require("../src/gamePort/publicGateway");
 
 const DEFAULT_GATEWAY_URL = "http://127.0.0.1:26002/_evejs-web/v1";
 const PROBE_TIMEOUT_MS = 4000;
@@ -88,6 +90,36 @@ function detectContainer() {
     }
   }
   return { inContainer: false, evidence: null };
+}
+
+/** The installed client: the same build as the server's data, and (in a container) prepared on Windows. */
+function clientDataChecks(container) {
+  heading("EVE Online client files");
+  if (!config.clientRoot) {
+    ok("No client is configured", "optional: textures, sounds, 3D and some lists need one");
+    return;
+  }
+  const found = findPreparedClientData({ clientRoot: config.clientRoot });
+  if (!found.build) {
+    warn("The configured client cannot be read", config.clientRoot);
+    fix("Run SetupWebClient.bat and select the folder that contains tq and ResFiles.");
+    return;
+  }
+  ok(`Client build ${found.build}`, config.clientRoot);
+  if (found.build !== config.sdeBuild) {
+    warn("The client and the server's data are not of the same build", `client ${found.build}, server data ${config.sdeBuild}`);
+    fix("Select the EVE Online client that your EveJS server supports.");
+  }
+  if (process.platform === "win32") return;
+  if (found.folder) {
+    ok("Client data prepared on Windows", found.folder);
+  } else {
+    warn("The client data of this build is not prepared", found.problem);
+    fix([
+      "Run PrepareClientData.bat on Windows, once for each client build. Then restart the client.",
+      ...(container.inContainer ? ["compose.yaml mounts its output, _local/client-tables, into the container."] : []),
+    ]);
+  }
 }
 
 function parseGatewayUrl() {
@@ -413,6 +445,21 @@ async function gatewayChecks(container, token) {
     }
   }
 
+  heading("Public gateway (local chat, skill plans)");
+  const publicGateway = new URL(publicGatewayUrl(process.env, gameEndpoint(process.env).host));
+  const publicPort = Number(publicGateway.port) || (publicGateway.protocol === "https:" ? 443 : 80);
+  const publicReached = await tcpProbe(publicGateway.hostname, publicPort);
+  if (publicReached.reachable) {
+    ok(`the public gateway answers at ${publicGateway.hostname}:${publicPort}`);
+  } else {
+    warn(`the public gateway does not answer at ${publicGateway.hostname}:${publicPort}`, publicReached.reason);
+    fix([
+      "Pilots can fly without it, but local chat and the skill plans do not work.",
+      "EveJS listens on 26003. EveJS in Docker publishes that to the host as port 443:",
+      "EVEJS_PUBLIC_GATEWAY_URL=https://host.docker.internal:443 from a container on that host.",
+    ]);
+  }
+
   return true;
 }
 
@@ -451,6 +498,9 @@ async function main() {
     ? `in a container (${container.evidence})`
     : "on the host");
   console.log(`         EVEJS_ROOT ${config.eveRoot}`);
+
+  // These need no server, so a server that cannot be reached does not hide them.
+  clientDataChecks(container);
 
   // The server refuses any other value (src/server.js), so say so here instead of checking EveJS's gateway.
   if (config.eveBackend !== "evesharper" && config.eveBackend !== "evejs") {

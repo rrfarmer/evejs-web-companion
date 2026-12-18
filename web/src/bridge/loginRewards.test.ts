@@ -17,6 +17,8 @@ const reward = (typeID: number, quantity: number, tier: number) => keyVal([["typ
 const STATE = keyVal([
   ["static_data", keyVal([
     ["campaign_duration", 15], ["campaign_id", 9], ["is_rookie_campaign", true],
+    ["titleMessageID", 598040], ["subtitleMessageID", 598039], ["windowHeaderBackgroundNarrow", "https://example.com/banner.png"],
+    ["windowHeaderBackgroundWide", "res:/UI/Texture/classes/LoginCampaign/backgrounds/dliBackground.png"],
     ["item_rewards_by_day", { type: "dict", entries: Array.from({ length: 15 }, (_, at) => [at + 1, reward(34, 1000 + at, at === 14 ? 4 : 1)]) }],
   ])],
   ["bucket_progress", keyVal([["bucketID", 4]])],
@@ -28,6 +30,9 @@ test("the campaign is its fifteen days in order, the next day, and when it may b
   assert.deepEqual([campaign.campaignID, campaign.duration, campaign.rookie, campaign.nextDay, campaign.claimedCount, campaign.nextClaimAt], [9, 15, true, 4, 3, RESET]);
   assert.deepEqual(campaign.days.map((day) => day.day), Array.from({ length: 15 }, (_, at) => at + 1));
   assert.deepEqual([campaign.days[0], campaign.days[14]], [{ day: 1, typeID: 34, quantity: 1000, tier: 1 }, { day: 15, typeID: 34, quantity: 1014, tier: 4 }]);
+  // Its header's words and picture; a picture that is not the client's own is none.
+  assert.deepEqual([campaign.titleMessageID, campaign.subtitleMessageID, campaign.backgroundWide, campaign.backgroundNarrow],
+    [598040, 598039, "res:/UI/Texture/classes/LoginCampaign/backgrounds/dliBackground.png", undefined]);
   // None, or what is no campaign, is none.
   assert.equal(decodeLoginCampaign(null), null);
   assert.equal(decodeLoginCampaign(keyVal([["item_progress", keyVal([])]])), null);

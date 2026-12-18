@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { clientTable } from "./clientTable.mjs";
 import { readBlack } from "./black.mjs";
 import { readTurretStretch3 } from "./children.mjs";
 
@@ -132,17 +132,11 @@ function readStretch(s, _i, all) {
 
 /**
  * The beam colour each charge gives its turret's firing effect (turretSet.py SetAmmoColorByTypeID: its graphic's
- * ammoColor, fsdBuiltData graphicIDs - read with the client's own loader, scripts/client-built-data.py - set on every
+ * ammoColor, fsdBuiltData graphicIDs - read by clientTable.mjs - set on every
  * "Ammo" constant curve), by charge typeID (the SDE's types' graphicID).
  */
-export function ammoColors(rf, clientDir, sdeDir, repo) {
-  const entry = rf.entry("res:/staticdata/graphicids.fsdbinary");
-  if (!entry) throw new Error("the client has no res:/staticdata/graphicids.fsdbinary");
-  const data = path.join(clientDir, "ResFiles", ...entry.blob.split("/"));
-  const py = spawnSync(process.env.PYTHON ?? "python", [path.join(repo, "scripts", "client-built-data.py"), path.join(clientDir, "tq", "bin64"), "graphicIDsLoader", data, "ammoColor"],
-    { encoding: "utf8", maxBuffer: 64 << 20 });
-  if (py.status !== 0) throw new Error(`ammoColors: client-built-data.py failed: ${py.stderr || py.error?.message}`);
-  const byGraphic = JSON.parse(py.stdout);
+export function ammoColors(rf, clientDir, sdeDir) {
+  const byGraphic = JSON.parse(clientTable(rf, clientDir, "graphicIDs", { attribute: "ammoColor" }));
   const out = {};
   for (const line of fs.readFileSync(path.join(sdeDir, "types.jsonl"), "utf8").split(/\r?\n/)) {
     if (!line) continue;

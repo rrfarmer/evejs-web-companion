@@ -68,6 +68,15 @@ if ($Action -eq "start" -and $clientMode -eq "docker" -and $clientRoot) {
   if (-not (Test-Path -LiteralPath $clientPath -PathType Container -ErrorAction SilentlyContinue)) {
     Write-Warn "Saved EVE Online folder is unavailable ($clientPath). Starting without the client mount."
     $clientRoot = ""
+  } else {
+    # After an EVE update the saved folder holds a new build. Prepare it before the container starts.
+    try {
+      if (-not (Invoke-ClientDataPreparation $RepoRoot (Get-EveClientInstallation $clientPath))) {
+        Write-Warn "The client data could not be prepared. Some windows will miss data."
+      }
+    } catch {
+      Write-Warn "The client data was not prepared: $($_.Exception.Message)"
+    }
   }
 }
 $composeArgs = Get-WebClientComposeArgs $RepoRoot $serverInDocker $clientRoot

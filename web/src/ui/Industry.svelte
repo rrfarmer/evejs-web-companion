@@ -30,6 +30,7 @@
     jobAsChosen,
     jobCannotBeAsked,
     matchesIndustryFilter,
+    MOST_COPIES_A_JOB,
     mostRunsToAsk,
     previewMaterials,
     previewTimeSeconds,
@@ -40,7 +41,11 @@
     researchStanding,
     secondsUntil,
     activityIDOf,
+    canSeeCorporationBlueprints,
+    hangarDivisionOf,
+    inventoryLocationKey,
   } from "../bridge/industry.ts";
+  import { canReceiveCorporationWealth } from "../bridge/corporationWealth.ts";
   import { BridgeCallError } from "../bridge/callMethod.ts";
   import { decryptorEffectWords, type DecryptorTerms } from "../bridge/industryInvention.ts";
   import { placeHasNow } from "../bridge/industryMaterials.ts";
@@ -118,6 +123,48 @@
     readonly offeredInTrade?: boolean;
     readonly abstractManufacturingMaxRuns?: number | null;
   };
+
+  /**
+   * The owner of the Blueprints and Jobs browsers (UpdateOwnerCombo in both, one setting IndustryBlueprintBrowserOwner:
+   * OWNER_ME 1, OWNER_CORP 2): UI/Industry/OwnedByMe, and UI/Industry/OwnedByCorp where blueprintSvc.CanSeeCorpBlueprints
+   * allows it. The corporation's rows are read when the choice is the corporation, and again as the pilot's own are.
+   */
+  const ownerKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryBlueprintBrowserOwner`);
+  let ownerChosen = $state<1 | 2>(1);
+  $effect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(ownerKey); } catch { /* default */ }
+    ownerChosen = saved === "2" ? 2 : 1;
+  });
+  const corporationOffered = $derived(canSeeCorporationBlueprints($station.online?.corporationID, $station.online?.corpRole));
+  const corporationShown = $derived(ownerChosen === 2 && corporationOffered);
+  function chooseOwner(event: Event): void {
+    ownerChosen = (event.currentTarget as HTMLSelectElement).value === "2" ? 2 : 1;
+    try { localStorage.setItem(ownerKey, String(ownerChosen)); } catch { /* kept for the window */ }
+  }
+  $effect(() => {
+    if (!retail || !$industry.loaded || !corporationShown) return;
+    if (untrack(() => $industry.corporation?.ownerID === $station.online?.corporationID)) return;
+    void flow.loadCorporationIndustry(untrack(() => jobStatus === "history")).catch(() => {});
+  });
+  // browserJobs.py UpdateScroll: the corporation's finished jobs are asked for with History chosen, and not before
+  $effect(() => {
+    if (!corporationShown || jobStatus !== "history") return;
+    const corporation = $industry.corporation;
+    if (!corporation || corporation.finishedRead || corporation.jobsError !== null) return;
+    void flow.loadCorporationIndustry(true).catch(() => {});
+  });
+  const corporationRows = $derived($industry.corporation ?? null);
+  /** The chosen owner's rows, which the browsers list, and everybody's, which the view looks its blueprint and job up in. */
+  const ownerBlueprints = $derived(corporationShown ? corporationRows?.blueprints ?? [] : $industry.blueprints);
+  const ownerJobs = $derived(corporationShown ? corporationRows?.jobs ?? [] : $industry.jobs);
+  const knownBlueprints = $derived(corporationRows ? [...$industry.blueprints, ...corporationRows.blueprints] : $industry.blueprints);
+  const knownJobs = $derived(corporationRows ? [...$industry.jobs, ...corporationRows.jobs] : $industry.jobs);
+  /** svc.corp GetHangarDivisionNameFromFlagID: the corporation's own name for a hangar division's flag; "" for another flag. */
+  function divisionName(flagID: number | undefined): string {
+    const division = hangarDivisionOf(flagID);
+    return division === null ? "" : corporationRows?.divisionNames[division - 1] || `Division ${division}`;
+  }
 
   let busy = $state(false);
   let initialLoadFinished = $state(false);
@@ -343,6 +390,8 @@
   const placeHas = $derived(placeHasNow(availableMaterials, previewMonitorID, previewedAtTelling, $industry.materialsSaid));
   /** The seconds the job will take, as the preview reckoned them; null where it reckoned none. */
   let reckonedSeconds = $state<number | null>(null);
+  /** The seconds of one run of it (of one copy of one run, for copying): Activity.job_max_runs counts the runs by it. */
+  let runSeconds = $state<{ readonly activity: IndustryActivity; readonly seconds: number } | null>(null);
   // The reckoned fee's parts, for the cost's tooltip (CostContainerTooltipPanel).
   let reckonedCost = $state.raw<IndustryPreviewResult["costBreakdown"]>(null);
   let reckonedMissingSkills = $state.raw<IndustryPreviewResult["missingSkills"]>(null);
@@ -465,6 +514,12 @@
     if (!startingBlueprint) return 1;
     if (chosenActivity === "manufacturing" && startingBlueprint.abstractManufacturingMaxRuns != null)
       return startingBlueprint.abstractManufacturingMaxRuns;
+    // Activity.job_max_runs (industry/activity.py): as many as begin within MAX_RUN_LENGTH, 30 days; a copy's
+    // manufacturing has its own runs alone.
+    if (startingBlueprint.original && runSeconds !== null && runSeconds.seconds > 0 && runSeconds.activity === chosenActivity) {
+      const most = Math.max(1, Math.ceil(MAX_RUN_LENGTH / runSeconds.seconds));
+      return chosenActivity === "copying" ? Math.min(most, MOST_COPIES_A_JOB) : most;
+    }
     return mostRunsToAsk(chosenActivity, startingBlueprint);
   });
 
@@ -527,12 +582,14 @@
   // (CompleteJob, ind_jobDelivered), blinking. viewJobID: the job the view shows (showJobInView), none for a new job.
   let viewJobID = $state<number | null>(null);
   let stopPending = $state(false);
-  const viewJob = $derived(viewJobID === null ? null : $industry.jobs.find((job) => job.jobID === viewJobID && isActiveJob(job.status)) ?? null);
+  const viewJob = $derived(viewJobID === null ? null : knownJobs.find((job) => job.jobID === viewJobID && isActiveJob(job.status)) ?? null);
+  /** What the viewed job cost: still shown once it is delivered, as the client keeps the job in the view. */
+  const viewJobCost = $derived(viewJobID === null ? null : knownJobs.find((job) => job.jobID === viewJobID)?.cost ?? null);
   onMount(() => { if (retail) flow.requestWords(["UI/Industry/Stop", "UI/Industry/Deliver", "UI/Common/Confirm"]); });
   function pressJobButton(): void {
     const job = viewJob;
     if (!job) return;
-    if (job.status === "ready") { deliverAll([job.jobID]); return; }
+    if (shownStatus(job) === "ready") { deliverAll([job.jobID]); return; }
     if (!stopPending) { stopPending = true; return; }
     stopPending = false;
     cancelJob(job.jobID);
@@ -542,6 +599,7 @@
     stopPending = false;
     efficiencyPreview = {};
     startingBlueprint = blueprint;
+    runSeconds = null;
     confirming = false;
     availableMaterials = null;
     previewMonitorID = null;
@@ -629,7 +687,7 @@
     const payload = decodeDrag(event.dataTransfer?.getData(DRAG_MIME));
     if (!payload || payload.kind === "fittedCharge") return;
     event.preventDefault();
-    const listed = $industry.blueprints.find((b) => b.itemID === payload.itemID);
+    const listed = knownBlueprints.find((b) => b.itemID === payload.itemID);
     if (listed) {
       if (viewCollapsed) setViewCollapsed(false);
       selectBlueprint(listed);
@@ -648,7 +706,7 @@
     // _OnBlueprintSelected 146 to 150: a blueprint in use shows its job where that job is not yet completed
     // (JobDataWithBlueprint), as the Jobs browser's row does.
     if (blueprint.jobID !== null) {
-      const job = $industry.jobs.find((row) => row.jobID === blueprint.jobID);
+      const job = knownJobs.find((row) => row.jobID === blueprint.jobID);
       if (job && isActiveJob(job.status) && !(startingBlueprint?.itemID === blueprint.itemID && chosenActivity === job.activity)) showJobInView(job);
       return;
     }
@@ -932,6 +990,7 @@
       return;
     }
     const tellingsAsAsked = untrack(() => $industry.materialsSaid?.seq ?? 0);
+    const runsAsked = chosenRuns * (activity === "copying" ? Math.max(1, chosenLicensedRuns) : 1);
     void run(async () => {
       const previewed = await flow.previewIndustryJob({
         blueprintItemID: blueprint.itemID,
@@ -944,11 +1003,14 @@
         ...productForJob,
         ...researchOf(blueprint),
         ...untrack(() => placesForJob),
+        ...untrack(() => ownerForJob),
       });
       availableMaterials = previewed.available;
       previewMonitorID = previewed.monitorID;
       previewedAtTelling = tellingsAsAsked;
       reckonedSeconds = previewed.timeSeconds;
+      if ((activity === "manufacturing" || activity === "copying" || activity === "reaction") && previewed.timeSeconds !== null && runsAsked > 0)
+        runSeconds = { activity, seconds: previewed.timeSeconds / runsAsked };
       reckonedTimeModifiers = previewed.timeModifiers ?? null; reckonedTimeSkills = previewed.timeSkills ?? null;
       reckonedMaterialModifiers = previewed.materialModifiers ?? null;
       reckonedFee = previewed.fee;
@@ -979,12 +1041,13 @@
         ...productForJob,
         ...researchOf(blueprint),
         ...placesForJob,
+        ...ownerForJob,
       });
       // submitButton.ClickFunc: ind_jobStarted once InstallJob has gone through (a refusal raises before it)
       if (!store.industry.get().actionError) void playUiEvent("ind_jobStarted");
       // The client's view keeps the job once installed (its jobData's status installed): the button then reads Stop.
       const installed = store.industry.get().actionError ? undefined
-        : store.industry.get().jobs.find((job) => job.blueprintID === blueprint.itemID && isActiveJob(job.status));
+        : [...store.industry.get().jobs, ...store.industry.get().corporation?.jobs ?? []].find((job) => job.blueprintID === blueprint.itemID && isActiveJob(job.status));
       if (installed) showJobInView(installed);
       else closeStartJob();
     });
@@ -998,15 +1061,12 @@
     });
   }
 
-  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Each job's
-  // CompleteJob in turn within one action here (the page's run() takes one action at a time, so delivering each
-  // through deliver() went no further than the first); a refusal stops the rest and plays nothing.
+  // BrowserJobs.DeliverJobs: every ready job in one CompleteManyJobs, then ind_jobDelivered once. Here each job's
+  // CompleteJob in turn, and the jobs read again once after the last; a refusal stops the rest and plays nothing.
   function deliverAll(jobIDs: readonly number[]): void {
     void run(async () => {
-      for (const jobID of jobIDs) {
-        await flow.deliverIndustryJob(jobID);
-        if (store.industry.get().actionError) return;
-      }
+      await flow.deliverIndustryJobs(jobIDs);
+      if (store.industry.get().actionError) return;
       if (jobIDs.length) void playUiEvent("ind_jobDelivered");
     });
   }
@@ -1022,7 +1082,7 @@
   $effect(() => {
     const wanted = $blueprintRequests;
     if (wanted === null || !$industry.loaded) return;
-    const blueprint = $industry.blueprints.find((row) => row.itemID === wanted);
+    const blueprint = knownBlueprints.find((row) => row.itemID === wanted);
     if (blueprint && !(blueprint.typeID in $industry.definitions)) return;
     untrack(() => {
       industryBlueprintTarget.take();
@@ -1042,7 +1102,7 @@
     if (request === null || me === null || request.characterID !== me || !loaded) {
       return;
     }
-    const blueprint = $industry.blueprints.find((row) => row.itemID === request.blueprintItemID);
+    const blueprint = knownBlueprints.find((row) => row.itemID === request.blueprintItemID);
     // Its recipe arrives after the list; wait for it, or the work cannot be chosen.
     if (blueprint && !(blueprint.typeID in $industry.definitions)) {
       return;
@@ -1177,7 +1237,7 @@
   const blinkJobStatus = new Map<number, string>();
   let blinkJobsSeen = false;
   $effect(() => {
-    const jobs = $industry.jobs;
+    const jobs = knownJobs;
     let blink = false;
     for (const job of jobs) {
       const before = blinkJobStatus.get(job.jobID);
@@ -1241,7 +1301,7 @@
     const at = viewHistoryAt + step, entry = viewHistory[at];
     if (!entry) return;
     viewHistoryAt = at;
-    const fresh = entry.draft.itemID !== null ? $industry.blueprints.find((row) => row.itemID === entry.draft.itemID) ?? entry.draft : entry.draft;
+    const fresh = entry.draft.itemID !== null ? knownBlueprints.find((row) => row.itemID === entry.draft.itemID) ?? entry.draft : entry.draft;
     const current = startingBlueprint && chosenActivity ? { draft: startingBlueprint, activity: chosenActivity } : null;
     historyStepping = !current || !sameView(current, { draft: fresh, activity: entry.activity });
     chooseBlueprintActivity(fresh, entry.activity);
@@ -1267,9 +1327,9 @@
    */
   const CLIENT_ACTIVITIES: readonly { id: IndustryActivity; label: string; icon: string }[] = [
     { id: "manufacturing", label: "UI/Industry/ActivityManufacturing", icon: "manufacturing" },
-    { id: "copying", label: "UI/Industry/ActivityCopying", icon: "copying" },
     { id: "research_material", label: "UI/Industry/ActivityMaterialEfficiencyResearch", icon: "researchmaterial" },
     { id: "research_time", label: "UI/Industry/ActivityTimeEfficiencyResearch", icon: "researchtime" },
+    { id: "copying", label: "UI/Industry/ActivityCopying", icon: "copying" },
     { id: "invention", label: "UI/Industry/ActivityInvention", icon: "invention" },
     { id: "reaction", label: "UI/Industry/ActivityReaction", icon: "reaction" },
   ];
@@ -1277,6 +1337,20 @@
   const facilityActivities = CLIENT_ACTIVITY_ORDER.map(id => CLIENT_ACTIVITIES.find(activity => activity.id === id)!);
   let facActivity = $state<IndustryActivity | "">("");
   let facFilter = $state("");
+  // OnOwnerCombo and OnActivityCombo keep BrowserFacilitiesOwner (OWNER_ANY 0, OWNER_NPC 1, OWNER_CORP 2) and
+  // BrowserFacilitiesActivity (the activityID, 0 for all), as the range below.
+  const FAC_OWNERS = ["any", "npc", "corp"] as const;
+  const facChoiceKey = (name: "Owner" | "Activity") => `evejs.user.${$identity.accountID ?? 0}.BrowserFacilities${name}`;
+  $effect(() => {
+    let owner: string | null = null, activity: string | null = null;
+    try { owner = localStorage.getItem(facChoiceKey("Owner")); activity = localStorage.getItem(facChoiceKey("Activity")); } catch { /* all */ }
+    facOwner = FAC_OWNERS[Number(owner)] ?? "any";
+    facActivity = CLIENT_ACTIVITY_ORDER.find((id) => String(activityIDOf(id)) === activity) ?? "";
+  });
+  function keepFacChoice(name: "Owner" | "Activity"): void {
+    const value = name === "Owner" ? FAC_OWNERS.indexOf(facOwner) : facActivity ? activityIDOf(facActivity) : 0;
+    try { localStorage.setItem(facChoiceKey(name), String(value)); } catch { /* kept for the window */ }
+  }
   const FACILITY_RANGES = [
     { value: 0, label: "UI/Generic/CurrentSystem", fallback: "Current System" },
     { value: 5, label: "UI/Industry/RangeWithin5Jumps", fallback: "Within 5 jumps" },
@@ -1334,7 +1408,7 @@
   $effect(() => {
     const origin = facilityOrigin;
     if (!retail || browserTab !== "blueprints" || origin === null) return;
-    const systems = [...new Set($industry.blueprints.map((b) => b.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
+    const systems = [...new Set(ownerBlueprints.map((b) => b.solarSystemID).filter((id): id is number => typeof id === "number" && id !== origin))];
     let current = true;
     if (systems.length) void flow.industryFacilitySystems(origin, systems).then((value) => { if (current) bpSystems = value; }).catch(() => {});
     return () => { current = false; };
@@ -1345,14 +1419,21 @@
    * blueprint sits in the facility's own hangar, else the container's name.
    */
   function blueprintLocationName(b: IndustryBlueprintRow): string {
+    const division = divisionName(b.locationFlagID) || (b.ownerID !== undefined && b.ownerID === corporationRows?.ownerID ? divisionName(b.flagID) : "");
+    if (b.facilityID !== null && division) return division;
     if (b.facilityID !== null && b.locationID === b.facilityID) return industryWord("UI/Inventory/ItemHangar") || "Item hangar";
-    const known = $names.resolved[nameKey("evelocation", b.locationID)];
-    if (known === undefined) flow.requestNames([{ kind: "evelocation", id: b.locationID }]);
-    return known || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+    const known = $names.resolved[nameKey("evelocation", b.locationID)] || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
+    return b.facilityID === null && b.solarSystemID !== null ? `${systemName(b.solarSystemID)} - ${known}` : known;
   }
-  /** GetAvailabilityText (mixins.py 168 to 176): Installed in a job, else Non-facility without a facility, else Available (impounded is not known here). */
+  $effect(() => {
+    if (!retail || browserTab !== "blueprints") return;
+    const refs = [...new Set(ownerBlueprints.filter((b) => b.facilityID === null || (b.locationID !== b.facilityID && !hangarDivisionOf(b.locationFlagID))).map((b) => b.locationID))];
+    if (refs.length) flow.requestNames(refs.map((id) => ({ kind: "evelocation" as const, id })));
+  });
+  /** GetAvailabilityText (mixins.py 168 to 176): Installed in a job, else Impounded, else Non-facility without a facility, else Available. */
   function blueprintAvailability(b: IndustryBlueprintRow): string {
     if (b.jobID !== null) return industryWord("UI/Industry/Installed") || "Installed";
+    if (b.isImpounded) return industryWord("UI/Industry/Impounded") || "Impounded";
     if (b.facilityID === null) return industryWord("UI/Industry/NonFacility") || "Non-facility";
     return industryWord("UI/Industry/Available") || "Available";
   }
@@ -1363,15 +1444,21 @@
   }
 
   // industry/mixins.py GetOutputLocationName: UI/Industry/Hangar where the output goes to the facility itself, else
-  // the output location's cfg.evelocations name (UI/Inventory/UnnamedContainer where it has none); a corporation
-  // hangar flag's division name is not added here
-  function jobOutputName(job: { readonly facilityID: number; readonly outputLocationID: number }): string {
+  // the output location's cfg.evelocations name (UI/Inventory/UnnamedContainer where it has none), with the name of the
+  // hangar division after it where the output goes to one of the corporation's
+  function jobOutputName(job: { readonly facilityID: number; readonly outputLocationID: number; readonly outputFlagID: number }): string {
     if (job.outputLocationID && job.outputLocationID === job.facilityID) return industryWord("UI/Industry/Hangar") || "Hangar";
     if (!job.outputLocationID) return "";
+    const division = divisionName(job.outputFlagID);
     const known = $names.resolved[nameKey("evelocation", job.outputLocationID)];
-    if (known === undefined) flow.requestNames([{ kind: "evelocation", id: job.outputLocationID }]);
+    if (division) return known ? `${known} (${division})` : division;
     return known || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
   }
+  $effect(() => {
+    if (!retail || browserTab !== "jobs") return;
+    const refs = [...new Set(ownerJobs.filter((job) => job.outputLocationID && job.outputLocationID !== job.facilityID).map((job) => job.outputLocationID))];
+    if (refs.length) flow.requestNames(refs.map((id) => ({ kind: "evelocation" as const, id })));
+  });
 
   let securityBySystem = $state<ReadonlyMap<number, number>>(new Map());
   $effect(() => {
@@ -1382,7 +1469,7 @@
   });
   $effect(() => {
     if (!retail || browserTab !== "facilities") return;
-    const refs = $industry.facilities.flatMap((f) => [{ kind: "type" as const, id: f.typeID }, { kind: "owner" as const, id: f.ownerID }]);
+    const refs = $industry.facilities.flatMap((f) => [{ kind: "type" as const, id: f.typeID }, { kind: "typeGroup" as const, id: f.typeID }, { kind: "typeCategory" as const, id: f.typeID }, { kind: "owner" as const, id: f.ownerID }]);
     if (refs.length) flow.requestNames(refs);
   });
   $effect(() => {
@@ -1397,13 +1484,37 @@
     const maximum = costIndexMaxima[activity] ?? 1;
     return Math.min(1, amount / (maximum > 0 ? maximum : 1)) * 100;
   }
-  const shownFacilities = $derived.by(() => {
+  /** mixins.py FacilityData.GetTypeName (280): a station is its category's name, a structure "type - group". */
+  function facilityTypeName(f: { readonly facilityID: number; readonly typeID: number }): string {
+    if (isStation(f.facilityID)) return resolvedName($names.resolved, "typeCategory", f.typeID, "");
+    return `${typeName(f.typeID)} - ${resolvedName($names.resolved, "typeGroup", f.typeID, "")}`;
+  }
+  /** FacilityEntry.GetHeaders, GetDefaultColumnWidth and GetFixedColumns (98 to 162). */
+  const facColumns = $derived.by((): readonly ScrollColumn[] => [
+    { id: "jumps", label: "UI/Common/Jumps", own: "Jumps" }, { id: "security", label: "UI/Common/Security", own: "Security" },
+    { id: "facility", label: "UI/Industry/Facility", own: "Facility", width: 230 },
+    ...facilityActivities.map((a) => ({ id: a.id, label: a.label, own: ACTIVITY_LABELS[a.id], width: viewMode === 1 ? 36 : 22, fixed: true })),
+    ...(facActivity ? [{ id: "tax", label: "UI/Industry/Tax", own: "Tax" }] : []),
+    { id: "type", label: "UI/Industry/FacilityType", own: "Facility Type" }, { id: "owner", label: "UI/Common/Owner", own: "Owner", width: 230 },
+  ]);
+  /** FacilityEntry.GetColumnSortValues (123 to 148): -1 jumps for the facility the pilot is docked in. */
+  function facilitySortValue(f: (typeof usableFacilities)[number], column: string): JobSortValue | undefined {
+    if (column === "jumps") return f.facilityID === $station.online?.stationID ? -1 : f.solarSystemID === facilityOrigin ? 0 : facilitySystems?.get(f.solarSystemID)?.jumps ?? Number.MAX_SAFE_INTEGER;
+    if (column === "security") return securityBySystem.get(f.solarSystemID) ?? 0;
+    if (column === "facility") return facilityName(f.facilityID);
+    if (column === "tax") return Number.parseFloat(facilityTaxTexts.get(`${f.facilityID}:${facActivity}`) ?? "") || f.tax || 0;
+    if (column === "type") return facilityTypeName(f);
+    if (column === "owner") return resolvedName($names.resolved, "owner", f.ownerID, "").toLowerCase();
+    return facilityActivities.some((a) => a.id === column) ? f.systemCostIndexes?.[column as IndustryActivity] ?? -1 : undefined;
+  }
+  const shownFacilities = $derived(sortRows("InstallationBrowser", facColumns, filteredFacilities, facilitySortValue));
+  const filteredFacilities = $derived.by(() => {
     const corp = $station.online?.corporationID ?? null;
     const q = facFilter.trim().toLowerCase();
     return usableFacilities.filter((f) => {
       if (facActivity && !f.activities.includes(facActivity)) return false;
       if (facOwner !== "any" && (f.ownerID === corp) !== (facOwner === "corp")) return false;
-      if (q && !(facilityName(f.facilityID) + resolvedName($names.resolved, "owner", f.ownerID, "") + typeName(f.typeID)).toLowerCase().includes(q)) return false;
+      if (q && !(facilityName(f.facilityID) + resolvedName($names.resolved, "owner", f.ownerID, "") + facilityTypeName(f)).toLowerCase().includes(q)) return false;
       if (f.solarSystemID === facilityOrigin) return true;
       if (f.solarSystemID >= 31000000 && f.solarSystemID < 32000000) return false;
       if (facRange === -2) return true;
@@ -1471,7 +1582,8 @@
    * (GetFilteredBlueprints 509 to 522). The page keys a category or group by its name - it reads names, not IDs.
    */
   let bpGroup = $state("");
-  const bpUserKey = (name: string) => `evejs.user.${$identity.accountID ?? 0}.${name}`;
+  /** browserBlueprints.py: each choice kept for the pilot's own blueprints and, with Corp after its name, for the corporation's. */
+  const bpUserKey = (name: string) => `evejs.user.${$identity.accountID ?? 0}.${name}${corporationShown ? "Corp" : ""}`;
   let bpKindRead = "";
   $effect(() => {
     const key = bpUserKey("BrowserBlueprintsBlueprintType");
@@ -1502,7 +1614,7 @@
   }
   $effect(() => {
     if (!retail || browserTab !== "blueprints") return;
-    const refs = $industry.blueprints.flatMap(b => {
+    const refs = ownerBlueprints.flatMap(b => {
       const product = $industry.definitions[b.typeID]?.productTypeID;
       return [
         { kind: "type" as const, id: b.typeID }, { kind: "typeGroup" as const, id: b.typeID }, { kind: "typeCategory" as const, id: b.typeID },
@@ -1521,7 +1633,7 @@
    */
   const FACILITY_NONE = -2;
   const dockedFacilityID = $derived($station.online?.stationID ?? $station.online?.structureID ?? null);
-  const bpFacilityKey = $derived(`evejs.user.${$identity.accountID ?? 0}.BrowserBlueprintsFacilities`);
+  const bpFacilityKey = $derived(bpUserKey("BrowserBlueprintsFacilities"));
   let bpFacilityRead = "";
   $effect(() => {
     const key = bpFacilityKey;
@@ -1539,7 +1651,7 @@
   }
   const bpFacilityCounts = $derived.by(() => {
     const counts = new Map<number, number>();
-    for (const b of $industry.blueprints) {
+    for (const b of ownerBlueprints) {
       const key = b.facilityID ?? FACILITY_NONE;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
@@ -1555,7 +1667,7 @@
         continue;
       }
       if (id === dockedFacilityID) { rows.push({ id, label: industryWord("UI/Industry/CurrentStation") || "Current Station", sort: -1 }); continue; }
-      const system = $industry.blueprints.find((b) => b.facilityID === id)?.solarSystemID ?? null;
+      const system = ownerBlueprints.find((b) => b.facilityID === id)?.solarSystemID ?? null;
       const jumps = system === null ? undefined : system === facilityOrigin ? 0 : bpSystems?.get(system)?.jumps;
       const name = facilityName(id);
       rows.push(typeof jumps === "number"
@@ -1567,9 +1679,9 @@
   /**
    * BrowserBlueprints.GetSettingsMenu (127 to 132), the cog's menu: Show Blueprints in Use, Show Available Blueprints
    * Only and Show Blueprint Counter, each kept (settings.user.ui industryShowBlueprintsInUse, ...AvailableBlueprintsOnly,
-   * ...BlueprintCounter, all on by default). IsFilteredOut hides a blueprint in a job while the first is off (and an
-   * impounded one while the second is on, which the page cannot tell); the Availability column shows only while the
-   * second is off (showImpounded); the counter under the list (UpdateFilterText) while the third is on.
+   * ...BlueprintCounter, all on by default). IsFilteredOut hides a blueprint in a job while the first is off and an
+   * impounded one while the second is on; the Availability column shows while the second is off or the facility is Other
+   * locations (showImpounded); the counter under the list (UpdateFilterText) while the third is on.
    */
   const BP_SETTINGS = { inUse: "industryShowBlueprintsInUse", availableOnly: "industryShowAvailableBlueprintsOnly", counter: "industryShowBlueprintCounter" } as const;
   type BpSetting = keyof typeof BP_SETTINGS;
@@ -1596,7 +1708,7 @@
     ]);
   }
   /** UpdateFilterText's numbers: the blueprints in the chosen facility (numBpInFacility) and all the pilot's (GetTotalNumBlueprints). */
-  const bpInFacility = $derived($industry.blueprints.filter((b) => bpFacility === null ? b.facilityID !== null : bpFacility === FACILITY_NONE ? b.facilityID === null : b.facilityID === bpFacility).length);
+  const bpInFacility = $derived(ownerBlueprints.filter((b) => bpFacility === null ? b.facilityID !== null : bpFacility === FACILITY_NONE ? b.facilityID === null : b.facilityID === bpFacility).length);
   /** GetFacilityLabelFromID: All Facilities; Current Station for the one docked at; else the facility's name. */
   const bpLocationLabel = $derived(bpFacility === null ? (industryWord("UI/Industry/AllFacilities") || "All Facilities")
     : bpFacility === FACILITY_NONE ? (industryWord("UI/Industry/OtherLocations") || "Other Locations")
@@ -1608,23 +1720,23 @@
   }
   /**
    * BrowserBlueprints' inventory location combo (UpdateInvLocationCombo 327 to 339, GetInvLocations 293 to 302): with a
-   * facility chosen, each location holding its blueprints (by locationID here - the page's rows carry no flag), named by
-   * GetLocationName and sorted, with UI/Industry/AllInventoryLocations first unless there is just one; with All
+   * facility chosen, each location holding its blueprints (its ID and flag, so each of the corporation's hangar divisions
+   * is one - inventoryLocationKey), named by GetLocationName and sorted, with UI/Industry/AllInventoryLocations first unless there is just one; with All
    * Facilities only All. The choice is kept (BrowserBlueprintsInvLocation) and falls back to the first option;
    * IsFilteredOut keeps the chosen location's blueprints; the Location column shows only on All (showLocation).
    */
-  let bpLocationSaved = $state<number | null>(null);
-  const bpLocationKey = $derived(`evejs.user.${$identity.accountID ?? 0}.BrowserBlueprintsInvLocation`);
+  let bpLocationSaved = $state<string | null>(null);
+  const bpLocationKey = $derived(bpUserKey("BrowserBlueprintsInvLocation"));
   $effect(() => {
-    let saved: number | null = null;
-    try { const raw = localStorage.getItem(bpLocationKey); saved = raw ? Number(raw) || null : null; } catch { /* default */ }
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(bpLocationKey) || null; } catch { /* default */ }
     bpLocationSaved = saved;
   });
-  const bpLocationOptions = $derived.by((): readonly { readonly id: number | null; readonly label: string }[] => {
+  const bpLocationOptions = $derived.by((): readonly { readonly id: string | null; readonly label: string }[] => {
     const all = { id: null, label: industryWord("UI/Industry/AllInventoryLocations") || "All inventory locations" };
     if (bpFacility === null || bpFacility === FACILITY_NONE) return [all];
-    const seen = new Map<number, string>();
-    for (const b of $industry.blueprints) if (b.facilityID === bpFacility && !seen.has(b.locationID)) seen.set(b.locationID, blueprintLocationName(b));
+    const seen = new Map<string, string>();
+    for (const b of ownerBlueprints) if (b.facilityID === bpFacility && !seen.has(inventoryLocationKey(b))) seen.set(inventoryLocationKey(b), blueprintLocationName(b));
     const located = [...seen].map(([id, label]) => ({ id, label })).sort((x, y) => x.label.localeCompare(y.label));
     return located.length === 1 ? located : [all, ...located];
   });
@@ -1632,15 +1744,16 @@
   const bpShowLocation = $derived(bpLocation === null);
   function chooseBpLocation(event: Event): void {
     const raw = (event.currentTarget as HTMLSelectElement).value;
-    bpLocationSaved = raw ? Number(raw) : null;
-    try { if (bpLocationSaved === null) localStorage.removeItem(bpLocationKey); else localStorage.setItem(bpLocationKey, String(bpLocationSaved)); } catch { /* kept for the window */ }
+    bpLocationSaved = raw || null;
+    try { if (bpLocationSaved === null) localStorage.removeItem(bpLocationKey); else localStorage.setItem(bpLocationKey, bpLocationSaved); } catch { /* kept for the window */ }
   }
   const bpBeforeGroup = $derived.by(() => {
     const q = bpFilter.trim().toLowerCase();
-    return $industry.blueprints.filter((b) => {
+    return ownerBlueprints.filter((b) => {
       if (bpFacility === FACILITY_NONE ? b.facilityID !== null : bpFacility !== null && b.facilityID !== bpFacility) return false;
-      if (bpLocation !== null && b.locationID !== bpLocation) return false;
+      if (bpLocation !== null && inventoryLocationKey(b) !== bpLocation) return false;
       if (!bpSettings.inUse && b.jobID !== null) return false;
+      if (bpSettings.availableOnly && b.isImpounded) return false;
       if (bpKind === "original" || bpKind === "copy") {
         if (bpIsFormula(b) || bpIsRelic(b)) return false;
         if (b.original !== (bpKind === "original")) return false;
@@ -1649,7 +1762,7 @@
       if (q && !matchesIndustryFilter(q, b.itemID, [
         typeName(b.typeID),
         b.facilityID === null ? "" : facilityName(b.facilityID),
-        resolvedName($names.resolved, "station", b.locationID, ""),
+        blueprintLocationName(b),
         product ? resolvedName($names.resolved, "typeGroup", product, "") : "",
         product ? resolvedName($names.resolved, "typeCategory", product, "") : "",
       ])) return false;
@@ -1674,7 +1787,33 @@
     return rows;
   });
   const bpGroupShown = $derived(bpGroupOptions.some((o) => o.value === bpGroup) ? bpGroup : "");
-  const shownBlueprints = $derived.by(() => {
+  const bpShowAvailability = $derived(!bpSettings.availableOnly || bpFacility === FACILITY_NONE);
+  /** BlueprintEntry.GetHeaders, GetDefaultColumnWidth and GetFixedColumns (187 to 219). */
+  const bpColumns = $derived.by((): readonly ScrollColumn[] => [
+    { id: "blueprint", label: "UI/Industry/Blueprint", own: "Blueprint", width: 230 },
+    { id: "me", label: "UI/Industry/MaterialEfficiency", own: "Material Efficiency", width: 80 },
+    { id: "te", label: "UI/Industry/TimeEfficiency", own: "Time Efficiency", width: 80 },
+    { id: "runs", label: "UI/Industry/RunsRemaining", own: "Runs Remaining", width: 94 },
+    { id: "activities", label: "UI/Industry/Activities", own: "Activities", width: viewMode === 1 ? 157 : 120, fixed: true },
+    ...(bpFacility === null ? [{ id: "jumps", label: "UI/Common/Jumps", own: "Jumps" }, { id: "facility", label: "UI/Industry/Facility", own: "Facility", width: 200 }] : []),
+    ...(bpShowLocation ? [{ id: "location", label: "UI/Industry/InventoryLocation", own: "Location" }] : []),
+    { id: "group", label: "UI/Common/Group", own: "Group" },
+    ...(bpShowAvailability ? [{ id: "availability", label: "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability", own: "Availability" }] : []),
+  ]);
+  /** BlueprintEntry.GetColumnSortValues (223 to 241): an original's runs are -1, so originals come first. */
+  function blueprintSortValue(b: IndustryBlueprintRow, column: string): JobSortValue | undefined {
+    if (column === "blueprint") return typeName(b.typeID).toLowerCase();
+    if (column === "me") return b.materialEfficiency;
+    if (column === "te") return b.timeEfficiency;
+    if (column === "runs") return b.original ? -1 : b.runs;
+    if (column === "activities") return blueprintActivities(b).reduce((sum, activity) => sum + 2 ** (JOB_ACTIVITY_ORDER.length - JOB_ACTIVITY_ORDER.indexOf(activity)), 0);
+    if (column === "jumps") return blueprintJumps(b) ?? Number.MAX_SAFE_INTEGER;
+    if (column === "facility") return b.facilityID === null ? "" : facilityName(b.facilityID).toLowerCase();
+    if (column === "location") return blueprintLocationName(b);
+    if (column === "group") return resolvedName($names.resolved, "typeGroup", bpProductOrBlueprint(b), "");
+    return column === "availability" ? blueprintAvailability(b) : undefined;
+  }
+  const bpInGroup = $derived.by(() => {
     if (!bpGroupShown) return bpBeforeGroup;
     const [kind, category, group] = bpGroupShown.split("\u001f");
     return bpBeforeGroup.filter((b) => {
@@ -1683,6 +1822,7 @@
         : resolvedName($names.resolved, "typeCategory", id, "") === category;
     });
   });
+  const shownBlueprints = $derived(sortRows("BlueprintBrowser", bpColumns, bpInGroup, blueprintSortValue));
   /** An activity's icon pressed on a blueprint's row (BlueprintEntry.OnActivityBtn): the job's view on that work. */
   function chooseBlueprintActivity(blueprint: BlueprintDraft, activity: IndustryActivity): void {
     startJobFor(blueprint);
@@ -1782,7 +1922,7 @@
   let changedJobs = $state(new Map<number, string>());
   const lastJobStatus = new Map<number, IndustryJobStatus>();
   $effect(() => {
-    const jobs = $industry.jobs;
+    const jobs = knownJobs;
     const added = new Map<number, string>();
     for (const job of jobs) {
       const before = lastJobStatus.get(job.jobID);
@@ -1793,19 +1933,41 @@
     }
     if (added.size) changedJobs = new Map([...untrack(() => changedJobs), ...added]);
   });
-  $effect(() => { void jobStatus; void jobActivity; void jobFilter; changedJobs = new Map(); });
+  $effect(() => { void jobStatus; void jobActivity; void jobFilter; void jobInstaller; void corporationShown; changedJobs = new Map(); });
   /** AnimFlash's sweep: from -500 px to the row's width + 500 in width / 600 s. */
   function jobRowSweep(node: HTMLElement): void {
     node.style.setProperty("--sweep-w", `${node.offsetWidth}px`);
     node.style.setProperty("--sweep-dur", `${Math.max(0.5, node.offsetWidth / 600)}s`);
   }
-  const filteredJobs = $derived.by(() => $industry.jobs.filter((job) => {
+  /**
+   * The Installer combo (GetInstallerOptions, UpdateInstallerCombo), only with the corporation chosen: installed by anyone,
+   * by me or by corpmates, kept as IndustryJobsBrowserInstaller (INSTALLER_ANY 1, INSTALLER_ME 2, INSTALLER_CORPMATE 3).
+   */
+  const INSTALLERS = [["1", "UI/Industry/InstalledByAnyone", "Installed by anyone"], ["2", "UI/Industry/InstalledByMe", "Installed by me"],
+    ["3", "UI/Industry/InstalledByCorpmates", "Installed by corpmates"]] as const;
+  let jobInstaller = $state("1");
+  const jobInstallerKey = $derived(`evejs.user.${$identity.accountID ?? 0}.IndustryJobsBrowserInstaller`);
+  $effect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(jobInstallerKey); } catch { /* default */ }
+    jobInstaller = INSTALLERS.find(([value]) => value === saved)?.[0] ?? "1";
+  });
+  function chooseJobInstaller(event: Event): void {
+    jobInstaller = (event.currentTarget as HTMLSelectElement).value;
+    try { localStorage.setItem(jobInstallerKey, jobInstaller); } catch { /* kept for the window */ }
+  }
+  function installerName(job: IndustryJobRow): string {
+    if (!job.installerID || job.installerID === $station.online?.characterID) return $station.online?.characterName ?? "";
+    return resolvedName($names.resolved, "owner", job.installerID, "");
+  }
+  const filteredJobs = $derived.by(() => ownerJobs.filter((job) => {
     if (changedJobs.has(job.jobID)) return true;
     const st = shownStatus(job);
     if (jobActivity && job.activity !== jobActivity) return false;
     if (jobFilter && !matchesIndustryFilter(jobFilter, job.blueprintID, [
-      typeName(job.blueprintTypeID), facilityName(job.facilityID), $station.online?.characterName ?? "",
+      typeName(job.blueprintTypeID), facilityName(job.facilityID), installerName(job),
     ])) return false;
+    if (corporationShown && jobInstaller !== "1" && (job.installerID === $station.online?.characterID) !== (jobInstaller === "2")) return false;
     if (jobStatus === "active") return isActiveJob(job.status);
     if (jobStatus === "history") return !isActiveJob(job.status);
     return st === jobStatus;
@@ -1814,6 +1976,7 @@
    * The jobs scroll's order (carbonui/control/scroll.py): GetJobsByOwner's own order until a column header is clicked;
    * a click sorts by that column's JobEntry.GetColumnSortValues entry, the same column again reverses it
    * (ChangeSortBy), and the choice is kept per scroll id 'JobBrowser' (settings.user.ui scrollsortby).
+   * The blueprints and facilities scrolls ('BlueprintBrowser', 'InstallationBrowser') sort the same way.
    */
   const JOB_STATUS_VALUES: Readonly<Record<IndustryJobStatus, number>> = {
     unsubmitted: 0, running: 1, paused: 2, ready: 3, completed: 100, delivered: 101, cancelled: 102, reverted: 103,
@@ -1822,7 +1985,7 @@
     manufacturing: 1, research_time: 3, research_material: 4, copying: 5, invention: 8, reaction: 11,
   };
   type JobSortValue = number | string | readonly JobSortValue[];
-  /** JobEntry.GetColumnSortValues for a personal job, one value per column; jumps -1 where the job is here. */
+  /** JobEntry.GetColumnSortValues, one value per column, the corporation's Installer last here; jumps -1 where the job is here. */
   function jobSortValues(job: IndustryJobRow): readonly JobSortValue[] {
     const status = JOB_STATUS_VALUES[shownStatus(job)] ?? 0;
     const end = Number(job.endDate ?? 0n);
@@ -1831,14 +1994,8 @@
     return [
       status, [-status, end], job.runs, job.activity ? JOB_ACTIVITY_IDS[job.activity] : 0, typeName(job.blueprintTypeID),
       here ? -1 : distance ?? Number.NEGATIVE_INFINITY, securityBySystem.get(job.solarSystemID) ?? 0,
-      facilityName(job.facilityID), jobOutputSortName(job), Number(job.startDate ?? 0n), end,
+      facilityName(job.facilityID), jobOutputName(job), Number(job.startDate ?? 0n), end, installerName(job),
     ];
-  }
-  /** jobOutputName without its name request: the sort runs inside a $derived, which must not write the name store. */
-  function jobOutputSortName(job: IndustryJobRow): string {
-    if (job.outputLocationID && job.outputLocationID === job.facilityID) return industryWord("UI/Industry/Hangar") || "Hangar";
-    if (!job.outputLocationID) return "";
-    return $names.resolved[nameKey("evelocation", job.outputLocationID)] || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
   }
   /** Python 2's ordering of the sort values: numbers and strings by value, tuples item by item. */
   function compareSortValues(a: JobSortValue, b: JobSortValue): number {
@@ -1851,25 +2008,88 @@
     }
     return a < b ? -1 : a > b ? 1 : 0;
   }
-  const jobSortKey = $derived(`evejs.user.${$identity.accountID ?? 0}.scrollsortby.JobBrowser`);
-  let jobSort = $state<{ column: number; reversed: boolean } | null>(null);
+  type ScrollID = "BlueprintBrowser" | "InstallationBrowser" | "JobBrowser";
+  type ScrollSort = { readonly column: string; readonly reversed: boolean };
+  type ScrollColumn = { readonly id: string; readonly label: string; readonly own: string; readonly width?: number; readonly fixed?: boolean };
+  let scrollSorts = $state<Partial<Record<ScrollID, ScrollSort>>>({});
+  let columnWidths = $state<Record<string, number>>({});
+  const scrollKey = (setting: string, id: string) => `evejs.user.${$identity.accountID ?? 0}.${setting}.${id}`;
   $effect(() => {
-    let saved: unknown = null;
-    try { saved = JSON.parse(localStorage.getItem(jobSortKey) ?? "null"); } catch { /* unsorted */ }
-    const value = saved as { column?: unknown; reversed?: unknown } | null;
-    jobSort = value && typeof value.column === "number" ? { column: value.column, reversed: value.reversed === true } : null;
+    const sorts: Partial<Record<ScrollID, ScrollSort>> = {};
+    for (const id of ["BlueprintBrowser", "InstallationBrowser", "JobBrowser"] as const) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(scrollKey("scrollsortby", id)) ?? "null") as { column?: unknown; reversed?: unknown } | null;
+        if (saved && typeof saved.column === "string") sorts[id] = { column: saved.column, reversed: saved.reversed === true };
+      } catch { /* unsorted */ }
+    }
+    let widths: Record<string, number> = {};
+    try { widths = JSON.parse(localStorage.getItem(scrollKey("columnWidths", "IndustryWindow")) ?? "{}") as Record<string, number>; } catch { /* the defaults */ }
+    scrollSorts = sorts;
+    columnWidths = widths;
   });
-  function sortJobsBy(column: number): void {
-    jobSort = { column, reversed: jobSort?.column === column ? !jobSort.reversed : false };
-    try { localStorage.setItem(jobSortKey, JSON.stringify(jobSort)); } catch { /* keep it for the window */ }
+  /** __LoadHeaders (1107 to 1126): the pilot's kept column where it is among the headers, else the first. */
+  function sortOf(id: ScrollID, columns: readonly ScrollColumn[]): ScrollSort {
+    const kept = scrollSorts[id];
+    return kept && columns.some((column) => column.id === kept.column) ? kept : { column: columns[0]!.id, reversed: kept?.reversed ?? false };
   }
-  const shownJobs = $derived.by(() => {
-    const sort = jobSort;
-    if (!sort) return filteredJobs;
-    const sorted = filteredJobs.map((job) => ({ job, key: jobSortValues(job)[sort.column] }))
-      .sort((a, b) => compareSortValues(a.key, b.key)).map((entry) => entry.job);
+  function sortScroll(id: ScrollID, columns: readonly ScrollColumn[], column: string): void {
+    const now = sortOf(id, columns);
+    const next = { column, reversed: now.column === column ? !now.reversed : false };
+    scrollSorts = { ...scrollSorts, [id]: next };
+    try { localStorage.setItem(scrollKey("scrollsortby", id), JSON.stringify(next)); } catch { /* keep it for the window */ }
+  }
+  function sortRows<Row>(id: ScrollID, columns: readonly ScrollColumn[], rows: readonly Row[], valueOf: (row: Row, column: string) => JobSortValue | undefined): readonly Row[] {
+    const sort = sortOf(id, columns);
+    const keyed = rows.map((row) => ({ row, key: valueOf(row, sort.column) }));
+    if (keyed.some((entry) => entry.key === undefined)) return rows;
+    const sorted = keyed.sort((a, b) => compareSortValues(a.key!, b.key!)).map((entry) => entry.row);
     return sort.reversed ? sorted.reverse() : sorted;
-  });
+  }
+  /**
+   * A scroll's columns (scroll.py UpdateTabStops 1246 to 1275): an entry class's GetFixedColumns, else the width the pilot
+   * dragged its edge to (settings.user.ui columnWidths), else its GetDefaultColumnWidth, else its header's text; 24 at least
+   * (MINCOLUMNWIDTH). A double-click on the edge is ResetColumnWidth.
+   */
+  const MIN_COLUMN_WIDTH = 24;
+  let headerPen: CanvasRenderingContext2D | null = null;
+  function headerWidth(text: string): number {
+    if (headerPen === null && typeof document !== "undefined") {
+      headerPen = document.createElement("canvas").getContext("2d");
+      if (headerPen) headerPen.font = '12px "EVE Sans Neue Expanded", "EVE Sans Neue", sans-serif';
+    }
+    return Math.max(MIN_COLUMN_WIDTH, Math.ceil(headerPen ? headerPen.measureText(text).width : text.length * 6) + 10);
+  }
+  const columnName = (column: ScrollColumn): string => column.label ? industryWord(column.label) || column.own : "";
+  function columnWidth(id: ScrollID, column: ScrollColumn): number {
+    if (column.fixed) return column.width ?? MIN_COLUMN_WIDTH;
+    return Math.max(MIN_COLUMN_WIDTH, columnWidths[`${id}.${column.id}`] ?? column.width ?? headerWidth(columnName(column)));
+  }
+  const columnTemplate = (id: ScrollID, columns: readonly ScrollColumn[]) => columns.map((column) => `${columnWidth(id, column)}px`).join(" ");
+  function setColumnWidth(id: ScrollID, column: ScrollColumn, width: number | null): void {
+    const { [`${id}.${column.id}`]: _old, ...others } = columnWidths;
+    columnWidths = width === null ? others : { ...others, [`${id}.${column.id}`]: Math.max(MIN_COLUMN_WIDTH, Math.round(width)) };
+    try { localStorage.setItem(scrollKey("columnWidths", "IndustryWindow"), JSON.stringify(columnWidths)); } catch { /* kept for the window */ }
+  }
+  function dragColumn(event: PointerEvent, id: ScrollID, column: ScrollColumn): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = event.currentTarget as HTMLElement, from = event.clientX, width = columnWidth(id, column);
+    handle.setPointerCapture(event.pointerId);
+    const move = (at: PointerEvent) => setColumnWidth(id, column, width + at.clientX - from);
+    const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("lostpointercapture", end); };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("lostpointercapture", end);
+  }
+  const jobColumns = $derived.by((): readonly ScrollColumn[] => [
+    { id: "0", label: "", own: "" }, { id: "1", label: "UI/Generic/Status", own: "Status", width: 90 }, { id: "2", label: "UI/Industry/JobRuns", own: "Runs" },
+    { id: "3", label: "UI/Industry/Activity", own: "Activity", width: 32 }, { id: "4", label: "UI/Industry/Blueprint", own: "Blueprint", width: 230 },
+    { id: "5", label: "UI/Common/Jumps", own: "Jumps" }, { id: "6", label: "UI/Common/Security", own: "Security" },
+    { id: "7", label: "UI/Industry/Facility", own: "Facility", width: 230 }, { id: "8", label: "UI/Industry/OutputLocation", own: "Output Location" },
+    ...(corporationShown ? [{ id: "11", label: "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Installer", own: "Installer", width: 120 }] : []),
+    { id: "9", label: "UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", own: "Install Date" },
+    { id: "10", label: "UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate", own: "End Date" },
+  ]);
+  const shownJobs = $derived(sortRows("JobBrowser", jobColumns, filteredJobs, (job, column) => jobSortValues(job)[Number(column)]));
   const readyJobs = $derived(shownJobs.filter((job) => shownStatus(job) === "ready"));
   /** The scroll's selected rows: a click selects one, Ctrl adds or removes one, Shift takes the run from the last. */
   let selectedJobIDs = $state<ReadonlySet<number>>(new Set());
@@ -1916,7 +2136,7 @@
   const FINISHED_JOB_STATUSES: readonly IndustryJobStatus[] = ["delivered", "cancelled", "reverted"];
   function showJobInView(job: IndustryJobRow): void {
     if (!job.activity) return;
-    const held = $industry.blueprints.find((row) => row.itemID === job.blueprintID);
+    const held = knownBlueprints.find((row) => row.itemID === job.blueprintID);
     const blueprint: BlueprintDraft | null = held ?? (FINISHED_JOB_STATUSES.includes(job.status) ? {
       itemID: null, typeID: job.blueprintTypeID, original: !job.blueprintCopy, runs: 1,
       materialEfficiency: 0, timeEfficiency: 0, facilityID: null, jobID: null,
@@ -2039,7 +2259,7 @@
     const entries: (ContextEntry | null)[] = [
       { label: menuWord("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "type", typeID, itemID: itemID ?? undefined }) },
       { label: menuWord("UI/Industry/ViewInIndustry", "View in Industry"), run: () => {
-        const blueprint = $industry.blueprints.find((row) => row.itemID === itemID);
+        const blueprint = knownBlueprints.find((row) => row.itemID === itemID);
         if (blueprint) chooseBlueprint(blueprint);
       } },
     ];
@@ -3247,20 +3467,24 @@
     // industryCommon 89 to 90.
     ["UI/Industry/Errors/MissingMaterial", "You are missing materials required for this job."],
     // industry/job.py _get_errors 512 to 513, 549 to 550 and 569 to 570: no facility, a facility not the blueprint's, and
-    // the job's total cost above the paying account's balance (the pilot's wallet here; not a corporation's division).
+    // the job's total cost above the paying account's balance.
     ["UI/Industry/Errors/MissingFacility", "No facility is selected."],
     ["UI/Industry/Errors/BlueprintWrongFacility", "The blueprint is not in this facility."],
     ["UI/Industry/Errors/AccountFunds", "You cannot afford this job."],
   ];
   // The job's accounts, as industrySvc gives the client's job (job.py 565 to 570 reads accounts[account] against
-  // total_cost): the pilot's wealth, read again for each new job the view shows.
+  // total_cost): the pilot's wealth or the corporation division's, whichever pays, read again for each new job the view
+  // shows and each choice of the other wallet.
   let cashHeld = $state<number | null>(null);
-  let cashReadFor: BlueprintDraft | null = null;
+  let cashReadFor: { readonly draft: BlueprintDraft; readonly division: number | null } | null = null;
   $effect(() => {
     const draft = startingBlueprint;
-    if (draft === null || viewJobID !== null || draft === cashReadFor) return;
-    cashReadFor = draft;
-    void flow.pilotWealth().then((value) => { if (cashReadFor === draft) cashHeld = value; }).catch(() => {});
+    const division = paidByCorporation && corporationAccount ? corporationAccount[1] : null;
+    if (draft === null || viewJobID !== null || (cashReadFor?.draft === draft && cashReadFor.division === division)) return;
+    const reading = cashReadFor = { draft, division };
+    cashHeld = null;
+    void (division === null ? flow.pilotWealth() : flow.corporationWealth(division))
+      .then((value) => { if (cashReadFor === reading) cashHeld = value; }).catch(() => {});
   });
   onMount(() => { if (retail) flow.requestWords(JOB_ERROR_WORDS.map(([label]) => label)); });
   const shownMissingSkills = $derived(timePreview ? efficiencyQuote?.missingSkills ?? null : reckonedMissingSkills);
@@ -3340,11 +3564,13 @@
    * (industry_b:<type>_a:<activity>_f:<facility>_input / _output), else the blueprint's own place (MatchLocation).
    */
   let facilityPlaces = $state.raw<readonly FacilityPlace[]>([]);
+  /** job.ownerID: the blueprint's owner where that is the corporation; undefined for the pilot's own job. */
+  const jobOwnerID = $derived(startingBlueprint?.ownerID !== undefined && startingBlueprint.ownerID === corporationRows?.ownerID ? startingBlueprint.ownerID : undefined);
   $effect(() => {
     const id = chosenFacilityID;
     if (id === null || !retail) { facilityPlaces = []; return; }
     let current = true;
-    void flow.industryFacilityPlaces(id).then((places) => { if (current) facilityPlaces = places; }, () => { if (current) facilityPlaces = []; });
+    void flow.industryFacilityPlaces(id, jobOwnerID).then((places) => { if (current) facilityPlaces = places; }, () => { if (current) facilityPlaces = []; });
     return () => { current = false; };
   });
   $effect(() => {
@@ -3352,6 +3578,8 @@
     if (refs.length) flow.requestNames(refs);
   });
   function placeName(place: FacilityPlace): string {
+    const division = divisionName(place.flagID);
+    if (division) return division;
     if (place.itemID === chosenFacilityID) return industryWord("UI/Inventory/ItemHangar") || "Item hangar";
     return resolvedName($names.resolved, "evelocation", place.itemID, "") || industryWord("UI/Inventory/UnnamedContainer") || "Unnamed container";
   }
@@ -3376,7 +3604,7 @@
     const capacity = placeCapacities.get(place.typeID);
     return capacity == null || outputVolume === null || outputVolume <= capacity;
   }
-  const placeOptions = $derived([...facilityPlaces].map((place) => ({ place, key: `${place.itemID}:${place.flagID}`, container: place.itemID !== chosenFacilityID, name: placeName(place) }))
+  const placeOptions = $derived([...facilityPlaces].map((place) => ({ place, key: `${place.itemID}:${place.flagID}`, container: place.itemID !== chosenFacilityID && hangarDivisionOf(place.flagID) === null, name: placeName(place) }))
     .sort((x, y) => x.place.flagID - y.place.flagID || Number(x.container) - Number(y.container) || x.name.localeCompare(y.name)));
   let placesKept = $state(0);
   function placeKey(kind: "input" | "output"): string | null {
@@ -3394,7 +3622,9 @@
     try { kept = key ? localStorage.getItem(key) : null; } catch { /* the default */ }
     if (kept && placeOptions.some((o) => o.key === kept)) return kept;
     const own = startingBlueprint && "locationID" in startingBlueprint ? (startingBlueprint as { locationID: number }).locationID : null;
-    return placeOptions.find((o) => o.place.itemID === own)?.key ?? placeOptions[0]?.key ?? null;
+    const flagID = startingBlueprint?.locationFlagID;
+    return placeOptions.find((o) => o.place.itemID === own && o.place.flagID === flagID)?.key ?? placeOptions.find((o) => o.place.itemID === own)?.key
+      ?? (jobOwnerID === undefined ? undefined : placeOptions.find((o) => o.place.flagID === flagID)?.key) ?? placeOptions[0]?.key ?? null;
   }
   const chosenInputPlace = $derived(chosenPlace("input"));
   const chosenOutputPlace = $derived(chosenPlace("output"));
@@ -3411,6 +3641,42 @@
     return { ...(input ? { inputPlace: input } : {}), ...(output ? { outputPlace: output } : {}) };
   });
   /**
+   * industrySvc._UpdateAccounts (249 to 266): the wallets a job can be paid from - the pilot's own cash, and the
+   * corporation's wallet division the pilot uses (session.corpAccountKey) where the role to take from it is held - the
+   * owner's own chosen first; CostContainer's walletCombo (OutputCont.py 173 to 194) shows while there is more than one, the
+   * choice kept for the owner (industry_account:<ownerID>). Undefined: the pilot's own cash, as the job is asked without it.
+   */
+  const corporationAccount = $derived.by((): readonly [number, number] | null => {
+    const here = $station.online;
+    return here?.corporationID && here.corpAccountKey && canReceiveCorporationWealth(here.corpRole, here.corpAccountKey) ? [here.corporationID, here.corpAccountKey] : null;
+  });
+  let accountsKept = $state(0);
+  const accountKey = $derived(`evejs.user.${$identity.accountID ?? 0}.industry_account:${jobOwnerID ?? $station.online?.characterID ?? 0}`);
+  const paidByCorporation = $derived.by(() => {
+    void accountsKept;
+    if (!corporationAccount) return false;
+    let kept: string | null = null;
+    try { kept = localStorage.getItem(accountKey); } catch { /* the owner's own */ }
+    return kept === null ? jobOwnerID !== undefined : kept === "corporation";
+  });
+  function chooseAccount(event: Event): void {
+    try { localStorage.setItem(accountKey, (event.currentTarget as HTMLSelectElement).value); } catch { /* the owner's own */ }
+    accountsKept++;
+    if (startingBlueprint && !cannotAsk) rePreview();
+  }
+  const walletName = $derived(summaryWord("UI/Industry/CorporateWallet", { divisionName: corporationAccount && corporationAccount[1] > 1000 ? String(corporationAccount[1] - 999) : "Master Wallet" }, "Corporation wallet"));
+  onMount(() => { if (retail) flow.requestWords(["UI/Industry/PersonalWallet", "UI/Industry/CorporateWallet", ...INSTALLERS.map(([, label]) => label), "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Installer"]); });
+  /** Location.GetIcon: the invController's icon - the item hangar's, a corporation hangar's, else the container's. */
+  function placeIcon(key: string | null): string {
+    const [itemID, flagID] = (key ?? "").split(":").map(Number);
+    const icon = hangarDivisionOf(flagID) !== null ? "corporation" : itemID === chosenFacilityID || itemID === bpFacility ? "itemHangar" : "cargo";
+    return clientTexture(`res:/UI/Texture/WindowIcons/${icon}.png`);
+  }
+  const ownerForJob = $derived({
+    ...(jobOwnerID !== undefined ? { ownerID: jobOwnerID } : {}),
+    ...(paidByCorporation && corporationAccount ? { account: corporationAccount } : {}),
+  });
+  /**
    * BaseFramedContainer.openInventoryBtn (outputFramedContainers.py 49 to 52: TOPRIGHT, 21 x 21 at 1, 1, the 16 px
    * Vgs/Search_icon.png) - nothing on the facility box (81 to 82); on the location boxes OnOpenInventoryBtn 240 to 247
    * opens the chosen place's inventory (Inventory.OpenOrShow of its invController's invID). OnDropData 236 to 238: what is
@@ -3422,12 +3688,14 @@
     return placeOptions.find((o) => o.key === key)?.place ?? null;
   }
   function placeAsInventory(place: FacilityPlace): InventoryPlace {
+    const division = hangarDivisionOf(place.flagID);
+    if (division !== null) return { kind: "corp", division };
     return place.itemID === chosenFacilityID ? { kind: "hangar" } : { kind: "container", itemID: place.itemID };
   }
   function openPlace(kind: "input" | "output"): void {
     const place = chosenPlaceOf(kind);
     if (!place) return;
-    if (place.itemID === chosenFacilityID) onOpenInventory?.();
+    if (place.itemID === chosenFacilityID || hangarDivisionOf(place.flagID) !== null) onOpenInventory?.();
     else void flow.openContainer(place.itemID).catch(() => {});
   }
   function placeDragOver(event: DragEvent): void {
@@ -3470,7 +3738,7 @@
     "UI/Industry/NumTotalBlueprints", "UI/Industry/AllFacilities", "UI/Industry/CurrentStation", "UI/Industry/AllInventoryLocations",
     "UI/Industry/OtherLocations", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/NonFacilityLocationsNumberOfBlueprints",
     "UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprintsNumberOfJumps", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/LocationNumberOfBlueprints",
-    "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/NonFacility", "UI/Industry/Available",
+    "UI/Industry/InventoryLocation", "UI/Inventory/ItemHangar", "UI/Industry/Installed", "UI/Industry/Impounded", "UI/Industry/OwnedByCorp", "UI/Industry/NonFacility", "UI/Industry/Available",
     "UI/Industry/Blueprint", "UI/Industry/MaterialEfficiency", "UI/Industry/TimeEfficiency", "UI/Industry/RunsRemaining",
     "UI/Industry/Activities", "UI/Common/Group", "UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability",
     "UI/Industry/NoBlueprintsFound", "UI/Industry/ActivityNotAvailable"];
@@ -3483,7 +3751,8 @@
   const previewModeHint = $derived(plainText(industryWord("UI/Industry/PreviewModeHint")) || "Preview mode");
 </script>
 
-<section class="panel">
+<section class:panel={!retail} class:ind-notes={retail}>
+  {#if !retail}
   <header class="panel-head">
     <h2 class="panel-title">Industry</h2>
     <p class="controls">
@@ -3492,6 +3761,7 @@
       </button>
     </p>
   </header>
+  {/if}
   {#if error}
     <p class="error">{error}</p>
   {/if}
@@ -3518,6 +3788,7 @@
       <button type="button" class="ind-cv-cog" data-view-settings aria-label="" onclick={openViewSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="18" height="18" /></button>
       <div class="ind-cv-top" data-blueprint-item={startingBlueprint?.itemID}>{startingBlueprint ? typeName(startingBlueprint.typeID) : ""}</div>
       <div class="ind-cv-main" bind:clientWidth={cvMainWidth}>
+        <div class="ind-cv-circle"><span class="border"></span></div>
         <div class="ind-cv-inputs" style={`--bg: url(/client-res/ui/texture/classes/industry/input/${inputGroups.background}.png)`}>
           {#if inputGroups.groups.length === 0}
             <div class="ind-cv-noitems">{startingBlueprint ? industryWord("UI/Industry/NoInputItemsRequired") || "No input items required" : industryWord("UI/Industry/NoBlueprintSelectedCaption") || "No blueprint selected"}</div>
@@ -3637,8 +3908,9 @@
             <span class="name">{chosenFacilityID !== null ? facilityName(chosenFacilityID) : industryWord("UI/Industry/NoneSelected") || "None Selected"}</span>
             {#if viewFacility}<span class="facpic"><TypeIcon typeID={viewFacility.typeID} name={typeName(viewFacility.typeID)} size="md" /></span>{/if}
           </div>
-          <div class="ind-cv-box inloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "input")}>{@render boxOpenButton("input")}<small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
-            {@render placeCombo("input", chosenInputPlace)}</div>
+          <!-- InventoryInputContainer and InventoryOutputContainer.IsVisible: neither for an installed job. -->
+          {#if viewJobID === null}<div class="ind-cv-box inloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.input : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "input")}>{@render boxOpenButton("input")}<small>{industryWord("UI/Industry/InputMaterialLocation") || "Input Material Location"}</small>
+            {@render placeCombo("input", chosenInputPlace)}</div>{/if}
           <!-- OutcomeItemContainer.UpdateState 216 to 223: a job with no product (an invention of several, none chosen) - the icon
                at 0, bgCont's opacity waved 0.3 to 1.0 over 2 s for as long, and the ErrorFrame shown. -->
           <div class="ind-cv-outcome" class:noproduct={startingBlueprint !== null && viewJobID === null && outcome?.typeID == null} data-outcome-noproduct={startingBlueprint !== null && viewJobID === null && outcome?.typeID == null || undefined} style={`--job: ${viewColor}`}>
@@ -3676,7 +3948,7 @@
               <span class="probgrad right" data-probability-gradient style:width={`${inventionOdds.chance * 160}px`} style:--tint={viewColor}></span>
             {/if}
             {#if outcomePreviewShip !== null}{#key outcomePreviewShip}<div class="preview3d" role="group" data-job-outcome data-outcome-preview onmouseenter={(e) => openOutcomeTip(e)} onmouseleave={leaveOutcomeTip} oncontextmenu={(e) => void openOutcomeMenu(e)}><ShipInfoPreview typeID={outcomePreviewShip} factionID={null} active expanded /></div>{/key}
-            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<img class="bpc" data-outcome-bpc alt="" src="/client-res/ui/texture/icons/bpc.png" /><TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" /><img class="bpc over" alt="" src="/client-res/ui/texture/icons/bpc_overlay.png" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
+            {:else if outcome?.typeID != null}<span class="pic" role="group" data-job-outcome draggable="true" ondragstart={(e) => dragType(e, outcome.typeID)} onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip} onclick={clickOutcome} oncontextmenu={(e) => void openOutcomeMenu(e)}>{#if chosenActivity === "research_material" || chosenActivity === "research_time"}<img class="research" data-outcome-research-icon alt="" src={`/client-res/ui/texture/classes/industry/${chosenActivity === "research_material" ? "iconme" : "iconte"}.png`} style:width={chosenActivity === "research_material" ? "17px" : "16px"} style:height={chosenActivity === "research_material" ? "17px" : "16px"} />{:else if chosenActivity === "copying" || chosenActivity === "invention"}<span data-outcome-bpc><BlueprintIcon typeID={outcome.typeID} name={outcome.label} size="lg" style="copy" /></span>{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{:else}<TypeIcon typeID={outcome.typeID} name={outcome.label} size="lg" />{#if outcomeTech}<img class="techlvl" data-outcome-tech alt="" title={outcomeTech.hint} src={clientTexture(outcomeTech.path)} />{/if}{/if}</span>{/if}
             {#if outcome?.typeID == null && productSelectable}<span class="pic" role="group" data-job-outcome data-outcome-empty onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); openOutcomeTip(e); }} onmouseleave={leaveOutcomeTip}></span>{/if}
             {#if outcomeTip && (productSelectable || outcome?.typeID != null)}
               <div class="ind-summary-tip ind-mat-tip" role="tooltip" use:portal style:top={`${outcomeTip.top}px`} style:left={`${outcomeTip.left}px`} data-job-outcome-tip
@@ -3708,13 +3980,13 @@
               </div>
             {/if}
           </div>
-          <div class="ind-cv-box outloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "output")}>{@render boxOpenButton("output")}<small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
-            {@render placeCombo("output", chosenOutputPlace)}</div>
+          {#if viewJobID === null}<div class="ind-cv-box outloc" role="group" data-ui-pointer={startingBlueprint ? INDUSTRY_LOCATION_POINTERS.output : undefined} ondragover={placeDragOver} ondrop={(event) => dropOnPlace(event, "output")}>{@render boxOpenButton("output")}<small>{industryWord("UI/Industry/OutputLocation") || "Output Location"}</small>
+            {@render placeCombo("output", chosenOutputPlace)}</div>{/if}
           <div class="ind-cv-labels">
             <!-- TimeContainer (OutputCont.py 109 to 161): UI/Industry/TimeLeft and the time left, read again every 200 ms, for an
                  installed job; else UI/Industry/JobDuration and the job's time - both GetJobTimeLeftLabel's FormatTimeInterval;
-                 SOUND_BUTTON_HOVER on entering. CostContainer (164 to 252) the same sound; its wallet combo shows only with more
-                 than one account to pay from (the page pays from the pilot's own). -->
+                 SOUND_BUTTON_HOVER on entering. CostContainer (164 to 252) the same sound; its wallet combo (173 to 194, the icon
+                 alone, 48 wide) shows only with more than one account to pay from. -->
             <div role="group" data-job-duration onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("time"); openTimeTip(e); }} onmouseleave={() => leaveTip("time")}><small>{viewJob ? industryWord("UI/Industry/TimeLeft") || "Time Left" : industryWord("UI/Industry/JobDuration") || "Job Duration"}</small><span>{#if viewJob}<LabelText markup={jobTimeMarkup(viewJob)} />{:else if startingBlueprint}<LabelText markup={intervalMarkup(duration)} />{/if}</span></div>
             {#if timeTip && startingBlueprint && (shownTimeModifiers?.length || shownTimeSkills?.length)}
               <div class="ind-summary-tip ind-time-tip" role="tooltip" use:portal style:top={`${timeTip.top}px`} style:left={`${timeTip.left}px`} data-job-time-tip
@@ -3737,7 +4009,7 @@
                 {/if}
               </div>
             {/if}
-            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("cost"); openCostTip(e); }} onmouseleave={() => leaveTip("cost")}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small><span>{startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
+            <div role="group" data-job-cost onmouseenter={(e) => { void playUiEvent("ui_button_soft1_play"); keepTip("cost"); openCostTip(e); }} onmouseleave={() => leaveTip("cost")}><small>{industryWord("UI/Industry/JobCost") || "Job Cost"}</small>{#if startingBlueprint && corporationAccount && viewJobID === null}<span class="ind-combo wallet" title={paidByCorporation ? walletName : industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}><img alt="" src={clientTexture(`res:/UI/Texture/Classes/Industry/${paidByCorporation ? "iconCorp" : "iconPersonal"}.png`)} width="16" height="16" /><select class="client-combo" data-job-wallet aria-label="Wallet" value={paidByCorporation ? "corporation" : "personal"} onchange={chooseAccount}><option value="personal">{industryWord("UI/Industry/PersonalWallet") || "Personal wallet"}</option><option value="corporation">{walletName}</option></select></span>{/if}<span class="amount">{viewJobCost !== null ? formatIsk(String(Math.round(viewJobCost))) : startingBlueprint ? (reckonedFee !== null ? formatIsk(String(Math.round(reckonedFee.total))) : "-") : ""}</span></div>
             {#if costTip && costLines.length}
               <div class="ind-summary-tip ind-cost-tip" role="tooltip" use:portal style:top={`${costTip.top}px`} style:left={`${costTip.left}px`} data-job-cost-tip
                 style:pointer-events="auto" onmouseenter={() => keepTip("cost")} onmouseleave={() => leaveTip("cost")}>
@@ -3751,8 +4023,12 @@
             {/if}
           </div>
         </div>
-        <div class="ind-cv-circle"><span class="border"></span></div>
         <div class="ind-cv-center">
+          {#if !startingBlueprint}
+            <!-- BlueprintCenter's dashesCont with no job: four BlueDashes (blueprintCenter.py 427 to 453), turned pi / 4 and
+                 a quarter each, three blueDash sprites in each running in from its outer end. -->
+            <span class="ind-cv-dashes" aria-hidden="true">{#each [45, 135, 225, 315] as turn (turn)}<span class="dash" style:transform={`rotate(${turn}deg)`}><i></i><i></i><i></i></span>{/each}</span>
+          {/if}
           <div class="ind-cv-wedges">
             {#each ["top", "bottom", "left", "right"] as side (side)}
               <div class={`wedge ${side}`}><span class="lines"></span><span class="dots"></span><span class="bg"></span></div>
@@ -3797,6 +4073,7 @@
               <defs><linearGradient id="ind-runs-gauge-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--job)" /><stop offset="1" stop-color="var(--job)" stop-opacity="0.5" /></linearGradient></defs>
               <circle class="track" r="62" />
               <circle class="value" r="62" stroke="url(#ind-runs-gauge-grad)" stroke-dasharray={`${2 * Math.PI * 62 * runsGaugeValue} ${2 * Math.PI * 62}`} transform="rotate(-90)" />
+              <rect class="marker" x="-1" y="-69" width="2" height="9" transform={`rotate(${360 * runsGaugeValue})`} />
             </svg>
             <span class="ind-cv-icon" role="img" data-center-blueprint title={typeName(startingBlueprint.typeID)} onmouseenter={() => void playUiEvent("ui_button_soft1_play")} oncontextmenu={(event) => void openCenterBlueprintMenu(event)}><BlueprintIcon typeID={startingBlueprint.typeID} name={typeName(startingBlueprint.typeID)} size="lg" style={blueprintStyle(startingBlueprint.typeID, startingBlueprint.original)} /></span>
             {#if runsRemainingCaption && runsRemainingValue !== 0 && viewJobID === null}
@@ -3913,19 +4190,19 @@
           </div>
         {/if}
         {#if viewJob}
-        <button type="button" class="ind-js-submit" class:ready={viewJob.status === "ready"} data-job-state={viewJob.status} style={`--job: ${viewColor}`} disabled={busy}
+        <button type="button" class="ind-js-submit client-btn" class:ready={shownStatus(viewJob) === "ready"} data-job-state={shownStatus(viewJob)} style={`--job: ${viewColor}`} disabled={busy}
           onmouseenter={(event) => { if (!event.currentTarget.disabled) void playUiEvent("ui_button_soft1_play"); }}
-          onclick={() => { void playUiEvent("ui_button_soft4_play"); pressJobButton(); }}>{viewJob.status === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
+          onclick={() => { void playUiEvent("ui_button_soft4_play"); pressJobButton(); }}>{shownStatus(viewJob) === "ready" ? industryWord("UI/Industry/Deliver") || "Deliver" : stopPending ? industryWord("UI/Common/Confirm") || "Confirm" : industryWord("UI/Industry/Stop") || "Stop"}</button>
         {:else}
-        <button type="button" class="ind-js-submit" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
-          title={typePreview || efficiencyOpen ? previewModeHint : confirming ? "" : "Waiting for the job's preview"}
+        <button type="button" class="ind-js-submit client-btn" class:errors={jobErrors.length > 0} data-job-errors={jobErrors.length || undefined} style={`--job: ${jobErrors.length ? "#4d0000" : viewColor}`} disabled={busy || cannotAsk || !confirming || efficiencyOpen || jobErrors.length > 0}
+          title={typePreview || efficiencyOpen ? previewModeHint : confirming || viewJobID !== null ? "" : "Waiting for the job's preview"}
           onmouseenter={(event) => { if (!event.currentTarget.disabled) void playUiEvent("ui_button_soft1_play"); }}
           onclick={() => { void playUiEvent("ui_button_soft4_play"); confirmInstall(); }}>{industryWord("UI/Industry/Start") || "Start"}</button>
         {/if}
       {/if}
     </div>
     {#if !viewCollapsed}<button type="button" class="ind-expand-bottom" class:up={!browserCollapsed} data-industry-expand-browser aria-label="" onclick={() => setBrowserCollapsed(!browserCollapsed)}><img alt="" src={clientTexture("res:/UI/Texture/classes/Neocom/arrowDown.png")} width="7" height="7" /></button>{/if}
-    <nav class="ind-tabs">
+    <nav class="ind-tabs client-tabs">
       {#each INDUSTRY_TABS as t (t.id)}
         {#key t.id === "jobs" ? jobsTabBlink : 0}
         <button type="button" class:active={browserTab === t.id} class:ind-tab-blink={t.id === "jobs" && jobsTabBlink > 0 && browserTab !== "jobs"} data-industry-tab={t.id} title={industryWord(t.hint) || undefined} data-ui-pointer={INDUSTRY_TAB_POINTERS[t.id]} onclick={() => chooseBrowserTab(t.id)}>{industryWord(t.label) || t.own}</button>
@@ -3940,11 +4217,29 @@
   {#snippet placeCombo(kind: "input" | "output", chosen: string | null)}
     {#if startingBlueprint && viewJobID === null}
       {#if optionsFor(kind).length}
-        <select class="combo" data-job-place={kind} value={chosen ?? ""} onchange={(event) => choosePlace(kind, event)}>
+        <span class="ind-combo"><img alt="" src={placeIcon(chosen)} width="16" height="16" /><select class="combo client-combo" data-job-place={kind} value={chosen ?? ""} onchange={(event) => choosePlace(kind, event)}>
           {#each optionsFor(kind) as o (o.key)}<option value={o.key}>{o.container ? "\u00a0\u00a0\u00a0" : ""}{o.name}</option>{/each}
-        </select>
+        </select></span>
       {:else}<span class="combo" data-job-place={kind}>{industryWord("UI/Industry/NoInventoryContainersFound") || "No inventory containers found"}</span>{/if}
     {/if}
+  {/snippet}
+  {#snippet ownerCombo(mark: "data-job-owner-combo" | "data-blueprint-owner-combo", width: number)}
+    <select class="client-combo" style:width={`${width}px`} {...{ [mark]: "" }} value={corporationShown ? "2" : "1"} onchange={chooseOwner}>
+      <option value="1">{industryWord("UI/Industry/OwnedByMe") || "Owned by me"}</option>
+      {#if corporationOffered}<option value="2">{industryWord("UI/Industry/OwnedByCorp") || "Owned by my corporation"}</option>{/if}
+    </select>
+  {/snippet}
+  {#snippet columnHeaders(id: ScrollID, columns: readonly ScrollColumn[])}
+    <!-- scroll.py ColumnHeader: a click sorts; the sorted one's caret at its right, up or down, 0.75; the ScaleHandle at its
+         right edge drags the column wider. -->
+    {@const sorted = sortOf(id, columns)}
+    <thead><tr>
+      {#each columns as column (column.id)}
+        {@const sort = sorted.column === column.id ? sorted : undefined}
+        <th class:sorted={sort !== undefined} data-sort-column={column.id} data-sort-dir={sort ? (sort.reversed ? "descending" : "ascending") : undefined}
+          title={columnName(column) || undefined} onclick={() => sortScroll(id, columns, column.id)}><span class="text">{columnName(column)}</span>{#if sort}<img class="ind-caret" class:down={sort.reversed} alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/caret_up_16px.png")} width="16" height="16" />{/if}{#if !column.fixed}<span class="ind-scale" role="presentation" onclick={(event) => event.stopPropagation()} ondblclick={() => setColumnWidth(id, column, null)} onpointerdown={(event) => dragColumn(event, id, column)}></span>{/if}</th>
+      {/each}
+    </tr></thead>
   {/snippet}
   {#snippet viewModeButtons()}
     <span class="ind-viewmode" role="group">
@@ -3955,44 +4250,37 @@
   {#if retail}
   <section class="ind-jobs ind-jobs-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
-      <select><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
-      <select bind:value={jobStatus} onchange={saveJobStatus} data-job-status>
+      {@render ownerCombo("data-job-owner-combo", 128)}
+      <select class="client-combo" style:width="134px" bind:value={jobStatus} onchange={saveJobStatus} data-job-status>
         <option value="active">{industryWord("UI/Industry/StatusAllActiveJobs") || "All Active Jobs"}</option>
         <option value="running">{industryWord("UI/Industry/StatusInProgress") || "In Progress"}</option>
         <option value="ready">{industryWord("UI/Industry/StatusReady") || "Ready"}</option>
         <option value="paused">{industryWord("UI/Industry/StatusHalted") || "Halted"}</option>
         <option value="history">{industryWord("UI/Industry/StatusHistory") || "History"}</option>
       </select>
-      <select value={jobActivity} onchange={chooseJobActivity} data-job-activity>
+      <select class="client-combo" style:width="120px" value={jobActivity} onchange={chooseJobActivity} data-job-activity>
         <option value="">{industryWord("UI/Industry/AllActivities") || "All Activities"}</option>
         {#each jobActivityOptions as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
       </select>
-      <!-- UpdateInstallerCombo: the installer combo shows only while the owner is the corporation (IsCorpSelected);
-           the page lists the pilot's own jobs, so it is not drawn. -->
+      <!-- UpdateInstallerCombo: the installer combo shows only while the owner is the corporation (IsCorpSelected). -->
+      {#if corporationShown}
+        <select class="client-combo" style:width="140px" value={jobInstaller} onchange={chooseJobInstaller} data-job-installer>
+          {#each INSTALLERS as [value, label, own] (value)}<option {value}>{industryWord(label) || own}</option>{/each}
+        </select>
+      {/if}
       <span class="ind-quick-filter" data-job-filter>
-        <input type="text" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={jobFilterInput}
+        <img class="lens" alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/search_16px.png")} width="16" height="16" />
+        <input type="text" class="client-field" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={jobFilterInput}
           oninput={typeJobFilter} onblur={applyJobFilter} onkeydown={(event) => { if (event.key === "Enter") applyJobFilter(); }} />
         {#if jobFilterInput}<button type="button" class="ind-quick-filter-clear" data-job-filter-clear title={industryWord("UI/Calendar/Hints/Clear") || "Clear"} onclick={clearJobFilter}>×</button>{/if}
       </span>
       {@render viewModeButtons()}
     </div>
-    {#if $industry.jobsError}<p class="error">{$industry.jobsError}</p>{/if}
+    {#if corporationShown ? corporationRows?.jobsError : $industry.jobsError}<p class="error">{corporationShown ? corporationRows?.jobsError : $industry.jobsError}</p>{/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="ind-scroll" tabindex="0" role="grid" onkeydown={jobsKeydown}>
-      <table>
-        <thead><tr>
-          {#each [
-            ["", ""], ["UI/Generic/Status", "Status"], ["UI/Industry/JobRuns", "Runs"], ["UI/Industry/Activity", "Activity"],
-            ["UI/Industry/Blueprint", "Blueprint"], ["UI/Common/Jumps", "Jumps"], ["UI/Common/Security", "Security"],
-            ["UI/Industry/Facility", "Facility"], ["UI/Industry/OutputLocation", "Output Location"],
-            ["UI/ScienceAndIndustry/ScienceAndIndustryWindow/InstallDate", "Install Date"],
-            ["UI/ScienceAndIndustry/ScienceAndIndustryWindow/EndDate", "End Date"],
-          ] as [label, own], column (column)}
-            <th class:r={column === 5} class:sorted={jobSort?.column === column} data-job-sort={column}
-              data-sort-dir={jobSort?.column === column ? (jobSort.reversed ? "descending" : "ascending") : undefined}
-              onclick={() => sortJobsBy(column)}>{label ? industryWord(label) || own : ""}{#if jobSort?.column === column}<span class="ind-sort-arrow">{jobSort.reversed ? "▾" : "▴"}</span>{/if}</th>
-          {/each}
-        </tr></thead>
+      <table class="ind-cols" style:--cols={columnTemplate("JobBrowser", jobColumns)}>
+        {#if shownJobs.length}{@render columnHeaders("JobBrowser", jobColumns)}{/if}
         <tbody>
           {#each shownJobs as job (job.jobID)}
             {@const st = shownStatus(job)}
@@ -4015,7 +4303,7 @@
               <td>x {job.runs}</td>
               <td class="ic">{#if act}<img class="ind-act" alt="" title={industryWord(act.label) || ACTIVITY_LABELS[act.id]} src={`/client-res/ui/texture/classes/industry/${act.icon}.png`} />{/if}</td>
               <td><span class="ind-bp-name">{#if rowTech(job.blueprintTypeID)}{@const jobTech = rowTech(job.blueprintTypeID)!}<img class="ind-row-tech" data-row-tech alt="" title={jobTech.hint} src={clientTexture(jobTech.path)} />{/if}<BlueprintIcon typeID={job.blueprintTypeID} name={typeName(job.blueprintTypeID)} style={blueprintStyle(job.blueprintTypeID, !job.blueprintCopy, job.activity)} />{typeName(job.blueprintTypeID)}</span></td>
-              <td class="r" data-job-jumps={job.jobID}>
+              <td data-job-jumps={job.jobID}>
                 {#if jobJumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
                 {:else}{jobJumps ?? ""}{/if}
@@ -4023,10 +4311,11 @@
               <td>{#if sec !== undefined}<span style={`color: ${securityStatusColor(sec)}`}>{shownSecurity(sec).toFixed(1)}</span>{/if}</td>
               <td>{facilityName(job.facilityID)}</td>
               <td data-job-output={job.jobID}>{jobOutputName(job)}</td>
+              {#if corporationShown}<td data-job-installer-name={job.jobID}>{installerName(job)}</td>{/if}
               <td>{jobDateText(job.startDate)}</td><td>{jobDateText(job.endDate)}</td>
             </tr>
           {:else}
-            <tr><td colspan="11" class="ind-none">{industryWord("UI/Industry/NoJobsFound") || "No jobs found"}</td></tr>
+            <tr class="ind-none-row"><td colspan="12" class="ind-none">{industryWord("UI/Industry/NoJobsFound") || "No jobs found"}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -4034,9 +4323,9 @@
     {#if readyJobs.length}
       <div class="ind-jobs-bottom"><div class="ind-jobs-bottom-group">
         {#if selectedReadyJobs.length}
-          <button type="button" data-deliver="selected" disabled={busy} onclick={() => deliverAll(selectedReadyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverSelectedJobs") || "Deliver Selected"}</button>
+          <button type="button" class="client-btn" data-deliver="selected" disabled={busy} onclick={() => deliverAll(selectedReadyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverSelectedJobs") || "Deliver Selected"}</button>
         {/if}
-        <button type="button" data-deliver="all" disabled={busy} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
+        <button type="button" class="client-btn" data-deliver="all" disabled={busy} onclick={() => deliverAll(readyJobs.map((job) => job.jobID))}>{industryWord("UI/Industry/DeliverAllJobs") || "Deliver All Jobs"}</button>
       </div></div>
     {/if}
   </section>
@@ -4177,44 +4466,33 @@
   <section class="ind-blueprints ind-bp-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
       <button type="button" class="ind-bp-cog" data-blueprint-settings title={industryWord("UI/Common/Settings") || "Settings"} onclick={openBpSettings}><img alt="" src={clientTexture("res:/UI/Texture/SettingsCogwheel.png")} width="16" height="16" /></button>
-      <select data-blueprint-owner-combo><option>{industryWord("UI/Industry/OwnedByMe") || "Owned by Me"}</option></select>
-      <select class="wide" data-blueprint-facility-combo value={bpFacility === null ? "" : String(bpFacility)} onchange={chooseBpFacility}>
+      {@render ownerCombo("data-blueprint-owner-combo", 126)}
+      <select class="client-combo" style:width="200px" data-blueprint-facility-combo value={bpFacility === null ? "" : String(bpFacility)} onchange={chooseBpFacility}>
         {#each bpFacilityOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
       </select>
-      <select class="wide" data-blueprint-location-combo value={bpLocation === null ? "" : String(bpLocation)} onchange={chooseBpLocation}>
-        {#each bpLocationOptions as o (o.id ?? "all")}<option value={o.id === null ? "" : String(o.id)}>{o.label}</option>{/each}
-      </select>
-      <select data-blueprint-type-combo value={bpKind} onchange={chooseBpKind}>
+      <span class="ind-combo" class:plain={bpLocation === null} style:width="180px">{#if bpLocation !== null}<img alt="" src={placeIcon(bpLocation)} width="16" height="16" />{/if}<select class="client-combo" data-blueprint-location-combo value={bpLocation ?? ""} onchange={chooseBpLocation}>
+        {#each bpLocationOptions as o (o.id ?? "all")}<option value={o.id ?? ""}>{o.label}</option>{/each}
+      </select></span>
+      <select class="client-combo" style:width="124px" data-blueprint-type-combo value={bpKind} onchange={chooseBpKind}>
         {#each BP_KINDS as k (k.kind)}<option value={k.kind}>{industryWord(k.label) || k.own}</option>{/each}
       </select>
-      <select data-blueprint-group-combo value={bpGroupShown} onchange={chooseBpGroup}>
+      <select class="client-combo" style:width="104px" data-blueprint-group-combo value={bpGroupShown} onchange={chooseBpGroup}>
         {#each bpGroupOptions as o (o.value)}<option value={o.value}>{o.indent ? "\u00a0\u00a0\u00a0" : ""}{o.label}</option>{/each}
       </select>
       <span class="ind-quick-filter" data-blueprint-filter>
-        <input type="text" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={bpFilterInput}
+        <img class="lens" alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/search_16px.png")} width="16" height="16" />
+        <input type="text" class="client-field" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" value={bpFilterInput}
           oninput={typeBpFilter} onblur={applyBpFilter} onkeydown={(event) => { if (event.key === "Enter") applyBpFilter(); }} />
         {#if bpFilterInput}<button type="button" class="ind-quick-filter-clear" data-blueprint-filter-clear title={industryWord("UI/Calendar/Hints/Clear") || "Clear"} onclick={clearBpFilter}>×</button>{/if}
       </span>
       {@render viewModeButtons()}
     </div>
-    {#if $industry.blueprintsError}<p class="error">{$industry.blueprintsError}</p>{/if}
+    {#if corporationShown ? corporationRows?.blueprintsError : $industry.blueprintsError}<p class="error">{corporationShown ? corporationRows?.blueprintsError : $industry.blueprintsError}</p>{/if}
     <div class="ind-scroll" tabindex="0" role="grid" onkeydown={blueprintsKeydown}>
-      <table>
+      <table class="ind-cols" style:--cols={columnTemplate("BlueprintBrowser", bpColumns)}>
         <!-- BrowserBlueprints.UpdateScroll 466 to 470: with no blueprints at the chosen facility the scroll is loaded with
-             the noContentHint alone (no headers); with some, the headers stay over the hint when the filters leave none. -->
-        {#if bpInFacility > 0}
-        <thead><tr>
-          <th>{industryWord("UI/Industry/Blueprint") || "Blueprint"}</th>
-          <th>{industryWord("UI/Industry/MaterialEfficiency") || "Material Efficiency"}</th>
-          <th>{industryWord("UI/Industry/TimeEfficiency") || "Time Efficiency"}</th>
-          <th>{industryWord("UI/Industry/RunsRemaining") || "Runs Remaining"}</th>
-          <th>{industryWord("UI/Industry/Activities") || "Activities"}</th>
-          {#if bpFacility === null}<th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Industry/Facility") || "Facility"}</th>{/if}
-          {#if bpShowLocation}<th>{industryWord("UI/Industry/InventoryLocation") || "Location"}</th>{/if}
-          <th>{industryWord("UI/Common/Group") || "Group"}</th>
-          {#if !bpSettings.availableOnly}<th>{industryWord("UI/ScienceAndIndustry/ScienceAndIndustryWindow/Availability") || "Availability"}</th>{/if}
-        </tr></thead>
-        {/if}
+             the noContentHint alone; LoadContent (1075 to 1077) puts no headers over the hint when the filters leave none either. -->
+        {#if shownBlueprints.length}{@render columnHeaders("BlueprintBrowser", bpColumns)}{/if}
         <tbody>
           {#each shownBlueprints as b (b.itemID)}
             {@const acts = blueprintActivities(b)}
@@ -4242,21 +4520,20 @@
                 {#each CLIENT_ACTIVITIES as a (a.id)}
                   {@const on = acts.includes(a.id)}
                   {@const sel = inView && chosenActivity === a.id}
-                  <!-- AddColumnActivities: iconEnabledOpacity 0.4 where the blueprint has the activity but its facility cannot do it
-                       (mixins.CanDoActivity: the activity not among the facility's). -->
-                  {@const facilityCannot = on && b.facilityID !== null && (() => { const row = $industry.facilities.find((f) => f.facilityID === b.facilityID); return row !== undefined && !row.activities.includes(a.id as never); })()}
-                  <button type="button" class:on class:sel disabled={!on || b.jobID !== null || busy} data-activity={a.id} data-facility-cannot={facilityCannot || undefined}
+                  <!-- AddColumnActivities asks for 0.4 where the facility cannot do it, but ButtonIcon never reads iconEnabledOpacity:
+                       every activity the blueprint has shows the idle colour. -->
+                  <button type="button" class:on class:sel disabled={!on || b.jobID !== null || busy} data-activity={a.id}
                     title={on ? industryWord(a.label) || ACTIVITY_LABELS[a.id] : industryWord("UI/Industry/ActivityNotAvailable") || "Activity not available"}
-                    onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} style:opacity={facilityCannot ? 0.4 : null} />{/if}</button>
+                    onclick={() => chooseBlueprintActivity(b, a.id)}>{#if sel}<span class="ind-act-sel" style={`--act: ${JOB_COLORS[a.id] ?? "#3372b6"}; --icon: url(/client-res/ui/texture/classes/industry/${a.icon}.png)`}></span>{:else}<img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} />{/if}</button>
                 {/each}
               </td>
-              {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td class="r" data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
+              {#if bpFacility === null}{@const bpJumps = blueprintJumps(b)}<td data-blueprint-jumps={b.itemID}>{#if bpJumps === null}<img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />{:else}{bpJumps ?? ""}{/if}</td><td>{b.facilityID !== null ? facilityName(b.facilityID) : "—"}</td>{/if}
               {#if bpShowLocation}<td data-blueprint-location={b.itemID}>{blueprintLocationName(b)}</td>{/if}
-              <td>{product ? resolvedName($names.resolved, "typeGroup", product, "") : ""}</td>
-              {#if !bpSettings.availableOnly}<td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>{/if}
+              <td>{resolvedName($names.resolved, "typeGroup", product || b.typeID, "")}</td>
+              {#if bpShowAvailability}<td data-blueprint-availability={b.itemID}>{blueprintAvailability(b)}</td>{/if}
             </tr>
           {:else}
-            <tr><td colspan="11" class="ind-none">{industryWord("UI/Industry/NoBlueprintsFound") || "No blueprints found"}</td></tr>
+            <tr class="ind-none-row"><td colspan="11" class="ind-none">{industryWord("UI/Industry/NoBlueprintsFound") || "No blueprints found"}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -4264,7 +4541,7 @@
     {#if bpSettings.counter}
       <div class="ind-bp-counter" data-blueprint-counter>
         <span class="cur"><LabelText markup={bpCounterMarkup("UI/Industry/NumShowingBpInLocation", { numVisible: shownBlueprints.length, numInLocation: bpInFacility, locationName: bpLocationLabel, color: "#FF9A9A9A" }, `${shownBlueprints.length} / ${bpInFacility} in ${bpLocationLabel}`)} /></span>
-        <span class="tot"><LabelText markup={bpCounterMarkup("UI/Industry/NumTotalBlueprints", { numBp: $industry.blueprints.length, color: "#FF9A9A9A" }, `${$industry.blueprints.length} blueprints`)} /></span>
+        <span class="tot"><LabelText markup={bpCounterMarkup("UI/Industry/NumTotalBlueprints", { numBp: ownerBlueprints.length, color: "#FF9A9A9A" }, `${ownerBlueprints.length} blueprints`)} /></span>
       </div>
     {/if}
   </section>
@@ -4537,38 +4814,36 @@
        FacilityEntry 28 high with 20 px activity icons in Details, 20 high with 14 px in List. -->
   <section class="ind-facilities ind-fac-client" class:ind-listmode={viewMode === 2} data-view-mode={viewMode}>
     <div class="ind-fac-top">
-      <select bind:value={facOwner}>
+      <select class="client-combo" style:width="120px" bind:value={facOwner} onchange={() => keepFacChoice("Owner")}>
         <option value="any">{industryWord("UI/Industry/AllFacilities") || "All Facilities"}</option>
         <option value="npc">{industryWord("UI/Industry/PublicFacilities") || "Public Facilities"}</option>
         <option value="corp">{industryWord("UI/Industry/CorpOwnedFacilities") || "Corp-Owned Facilities"}</option>
       </select>
-      <select bind:value={facActivity}>
+      <select class="client-combo" style:width="120px" bind:value={facActivity} onchange={() => keepFacChoice("Activity")}>
         <option value="">{industryWord("UI/Industry/AllActivities") || "All Activities"}</option>
         {#each facilityActivities as a (a.id)}<option value={a.id}>{industryWord(a.label) || ACTIVITY_LABELS[a.id]}</option>{/each}
       </select>
-      <select aria-label="Facility range" value={facRange} onchange={(event) => selectFacilityRange(event.currentTarget.value)}>
+      <select class="client-combo" style:width="140px" aria-label="Facility range" value={facRange} onchange={(event) => selectFacilityRange(event.currentTarget.value)}>
         {#each FACILITY_RANGES as range (range.value)}
           <option value={range.value}>{industryWord(range.label) || range.fallback}</option>
         {/each}
       </select>
-      <input type="search" placeholder="Filter" bind:value={facFilter} />
+      <span class="ind-quick-filter" data-facility-filter>
+        <img class="lens" alt="" src={clientTexture("res:/UI/Texture/eveicon/system_icons/search_16px.png")} width="16" height="16" />
+        <input type="text" class="client-field" aria-label={industryWord("UI/Common/Search") || "Search"} placeholder={industryWord("UI/Common/Search") || "Search"} maxlength="64" bind:value={facFilter} />
+        {#if facFilter}<button type="button" class="ind-quick-filter-clear" title={industryWord("UI/Calendar/Hints/Clear") || "Clear"} onclick={() => { facFilter = ""; }}>×</button>{/if}
+      </span>
       {@render viewModeButtons()}
     </div>
     <div class="ind-scroll">
-      <table>
-        <thead><tr>
-          <th class="r">{industryWord("UI/Common/Jumps") || "Jumps"}</th><th>{industryWord("UI/Common/Security") || "Security"}</th>
-          <th>{industryWord("UI/Industry/Facility") || "Facility"}</th>
-          {#each facilityActivities as a (a.id)}<th class="ic" title={industryWord(a.label) || ACTIVITY_LABELS[a.id]}><img alt="" src={`/client-res/ui/texture/classes/industry/${a.icon}.png`} /></th>{/each}
-          {#if facActivity}<th class="r">{industryWord("UI/Industry/Tax") || "Tax"}</th>{/if}
-          <th>{industryWord("UI/Industry/FacilityType") || "Facility Type"}</th><th>{industryWord("UI/Common/Owner") || "Owner"}</th>
-        </tr></thead>
+      <table class="ind-cols" style:--cols={columnTemplate("InstallationBrowser", facColumns)}>
+        {#if shownFacilities.length}{@render columnHeaders("InstallationBrowser", facColumns)}{/if}
         <tbody>
           {#each shownFacilities as f (f.facilityID)}
             {@const sec = securityBySystem.get(f.solarSystemID)}
             {@const jumps = f.solarSystemID === facilityOrigin ? 0 : facilitySystems?.get(f.solarSystemID)?.jumps}
             <tr class:ind-sel={startingBlueprint !== null && chosenFacilityID === f.facilityID} data-facility-row={f.facilityID} draggable="true" ondragstart={(event) => dragFacility(event, f.facilityID, f.typeID)} onclick={() => chooseFacility(f.facilityID)} oncontextmenu={(event) => openFacilityMenu(event, f.facilityID)}>
-              <td class="r">
+              <td>
                 {#if jumps === null}
                   <img alt={industryWord("UI/Common/LocationTypes/Unreachable") || "Unreachable"} width="11" height="6" src="/client-res/ui/texture/classes/industry/infinity.png" />
                 {:else}{jumps ?? ""}{/if}
@@ -4590,11 +4865,11 @@
                   {#if hasFacilityModifiers(f, a.id)}<img class="ind-fac-plus" data-fac-plus alt="" src={clientTexture("res:/UI/Texture/Icons/plus.png")} width="6" height="6" />{/if}
                 </td>
               {/each}
-              {#if facActivity}<td class="r" data-fac-tax={f.facilityID}>{facilityTaxTexts.get(`${f.facilityID}:${facActivity}`) ?? ""}</td>{/if}
-              <td>{typeName(f.typeID)}</td><td>{resolvedName($names.resolved, "owner", f.ownerID, "")}</td>
+              {#if facActivity}<td data-fac-tax={f.facilityID}>{facilityTaxTexts.get(`${f.facilityID}:${facActivity}`) ?? ""}</td>{/if}
+              <td data-fac-type={f.facilityID}>{facilityTypeName(f)}</td><td>{resolvedName($names.resolved, "owner", f.ownerID, "")}</td>
             </tr>
           {:else}
-            <tr><td colspan="12" class="ind-none">{industryWord("UI/Industry/NoFacilitiesFound") || "No facilities found"}</td></tr>
+            <tr class="ind-none-row"><td colspan="12" class="ind-none">{industryWord("UI/Industry/NoFacilitiesFound") || "No facilities found"}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -4701,7 +4976,7 @@
   .ind-fac-cost-index {
     position: absolute;
     inset: 0 auto 0 0;
-    background: linear-gradient(90deg, #e24b36b3, #e24b3633 22%, transparent);
+    background: linear-gradient(to top, rgb(255, 13, 0) 7.5%, rgba(255, 13, 0, 0.2) 7.5%, transparent 80%);
     pointer-events: none;
   }
   .ind-fac-activity img {
@@ -4718,4 +4993,233 @@
   :global(.ind-fac-client.ind-listmode) td.ind-fac-activity { width: 22px; min-width: 22px; padding: 0; text-align: center; }
   .ind-fac-activity img.enabled { opacity: 1; }
   .ind-fac-activity img.dim { opacity: 0.7; }
+  /* industryWnd.Industry: the view 418 high, the JobsStrip 50, the browser below them taking what is left, its scroll
+     inside it. The page's window is the size; nothing here makes it higher. */
+  :global {
+    .fly-windows .win-body:has(> .ind-layout.retail) { display: flex; flex-direction: column; overflow: hidden; }
+    .fly-windows .ind-notes { flex: none; }
+    .fly-windows .ind-notes p { margin: 0 0 4px; }
+    .fly-windows .ind-layout.retail.retail { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; gap: 0; color: rgba(255, 255, 255, 0.75); font-size: 13.5px;
+      & button { letter-spacing: 0; text-transform: none; }
+      & .ind-cv, & .ind-js { flex: none; }
+      & .ind-cv { height: 418px; margin: 0 2px; background: none; border: 0; }
+
+      /* The browsers: 14 px under the tabs a row 32 high, 6 under it the scroll. */
+      & > section:not(.ind-notes), & > .ind-research { flex: 1 1 0; min-height: 0; min-width: 0; margin: 14px 0 0; padding: 0; border: 0; background: none; }
+      & > section::before, & > section::after { content: none; }
+      & > section.ind-bp-client, & > section.ind-fac-client, & > section.ind-jobs-client, & > .ind-research { display: flex; flex-direction: column; }
+      &[data-tab="blueprints"] > section:is(.ind-jobs, .ind-facilities),
+      &[data-tab="facilities"] > section:is(.ind-jobs, .ind-blueprints),
+      &[data-tab="jobs"] > section:is(.ind-blueprints, .ind-facilities),
+      &[data-tab="research"] > section:is(.ind-jobs, .ind-blueprints, .ind-facilities),
+      &.browser-collapsed > :is(.ind-tabs, section, .ind-research) { display: none; }
+      & .ind-expand-bottom { float: none; align-self: flex-end; flex: none; margin: -2px 2px -14px 0; }
+      & .ind-tabs { align-self: flex-start; flex: none; height: 28px; margin: 0; border: 0; }
+      & .ind-tabs > button { height: 28px; padding: 0; border: 0; font-size: 14px; }
+      & .ind-tabs > button:hover { background: none; border: 0; }
+      & .ind-fac-top { display: flex; align-items: center; gap: 4px; height: 32px; margin: 0 0 6px; flex: none; }
+      & .ind-fac-top select { flex: none; padding: 0 28px 0 8px; font-size: 13.5px; }
+      & .ind-fac-top .ind-bp-cog { width: 20px; height: 18px; margin-right: -4px; padding: 0 2px 0 0; opacity: 0.8; }
+      & .ind-fac-top .ind-bp-cog:hover { opacity: 1; }
+
+      /* Combo with an icon before its value (Combo.UpdateLeftIcon): 16 px at 8, the value at 32. */
+      & .ind-combo { position: relative; display: inline-block; flex: none; }
+      & .ind-combo > img { position: absolute; left: 8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; opacity: 0.9; pointer-events: none; z-index: 1; }
+      & .ind-combo > select { width: 100%; }
+      & .ind-combo:not(.plain) > select { padding-left: 32px; }
+      /* QuickFilterEdit: 144 wide, its 16 px glass 8 in at 0.5, the text at 32. */
+      & .ind-quick-filter { position: relative; flex: none; width: 144px; margin-left: auto; }
+      & .ind-quick-filter > .lens { position: absolute; left: 8px; top: 8px; width: 16px; height: 16px; opacity: 0.5; pointer-events: none; }
+      & .ind-quick-filter > input { width: 144px; height: 32px; margin: 0; padding: 0 20px 0 32px; font-size: 13.5px; }
+      & .ind-viewmode { margin-left: 4px; flex: none; }
+      & .ind-viewmode button { width: 16px; height: 32px; min-width: 0; min-height: 0; opacity: 0.75; }
+      & .ind-viewmode button:hover { opacity: 1; }
+      & .ind-viewmode img { filter: none; }
+      & .ind-viewmode button.sel { opacity: 1; }
+      & .ind-viewmode button.sel img { filter: brightness(0.55) sepia(1) hue-rotate(152deg) saturate(5) brightness(1.4); }
+
+      /* Scroll (carbonui scroll.py): no panel behind it; headers 24 high, 12 px, 8 in, over rows on their own columns. */
+      & .ind-scroll { flex: 1 1 0; min-height: 0; max-height: none; overflow: auto hidden; border: 0; background: none; outline: 0; }
+      & table.ind-cols { display: flex; flex-direction: column; width: max-content; min-width: 100%; height: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: auto; }
+      & table.ind-cols thead { display: block; flex: none; background: none; }
+      & table.ind-cols tbody { display: block; flex: 1 1 0; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; }
+      & table.ind-cols tr { position: relative; display: grid; grid-template-columns: var(--cols); background: none; border: 0; }
+      & table.ind-cols th { position: relative; display: block; box-sizing: border-box; width: auto; min-width: 0; height: 24px; padding: 0 4px 0 8px; overflow: hidden; white-space: nowrap; background: none; border: 0;
+        color: rgba(255, 255, 255, 0.5); font-family: var(--font-small); font-size: 12px; font-weight: 400; line-height: 24px; letter-spacing: 0; text-align: left; text-transform: none; cursor: pointer; user-select: none; }
+      & table.ind-cols th:hover { color: rgba(255, 255, 255, 0.9); }
+      & table.ind-cols th .text { display: block; overflow: hidden; }
+      & table.ind-cols th.sorted { padding-right: 16px; }
+      & table.ind-cols th .ind-caret { position: absolute; right: 2px; top: 4px; width: 16px; height: 16px; opacity: 0.75; }
+      & table.ind-cols th .ind-caret.down { transform: rotate(180deg); }
+      & table.ind-cols th .ind-scale { position: absolute; right: 0; top: 0; width: 5px; height: 100%; cursor: col-resize; touch-action: none; }
+      & table.ind-cols th .ind-scale:hover { border-right: 1px solid rgba(255, 255, 255, 0.3); }
+      & table.ind-cols td { display: flex; align-items: center; box-sizing: border-box; width: auto; min-width: 0; padding: 0 4px 0 8px; overflow: hidden; white-space: nowrap; background: none; border: 0; color: rgba(255, 255, 255, 0.75); font-size: 13.5px; line-height: 16px; }
+      & .ind-bp-client:not(.ind-listmode) table.ind-cols tbody tr, & .ind-jobs-client:not(.ind-listmode) table.ind-cols tbody tr { height: 36px; }
+      /* SE_BaseClassCore: the entry lit white 0.05 under the pointer, in the accent while it is the selected one. */
+      & table.ind-cols tbody tr:not(.ind-none-row):hover { background: rgba(255, 255, 255, 0.05); }
+      & table.ind-cols tbody tr:not(.ind-none-row):is(.selected, .ind-sel) { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 28%, transparent); }
+      & table.ind-cols tbody tr:is(.selected, .ind-sel) td { background: none; }
+      & table.ind-cols tbody tr.ind-none-row { display: block; height: auto; background: none; }
+      /* Scroll.ShowHint: EveCaptionMedium, centred at the top. */
+      & .ind-none-row td.ind-none { display: block; width: 100%; padding: 16px 12px; color: rgba(255, 255, 255, 0.5); font-family: "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; font-size: 25px; line-height: 30px; text-align: center; }
+
+      /* BlueprintEntry: the icon 32 at 2, the name at 36. */
+      & table.ind-cols td:has(> .ind-bp-name) { padding: 0; }
+      & .ind-bp-name { position: relative; display: flex; align-items: center; gap: 2px; padding-left: 2px; }
+      & .ind-listmode .ind-bp-name { padding-left: 4px; }
+      & table.ind-cols td.ind-mete-cell { display: block; min-width: 0; padding: 0; }
+      & .ind-mete { height: 28px; margin: 2px 4px 6px 3px; }
+      & table.ind-cols .ind-mete .ic { left: 2px; top: 3px; width: 17px; height: 17px; }
+      & table.ind-cols .ind-mete[data-mete="te"] .ic { width: 16px; height: 16px; }
+      & .ind-mete .val { font-size: 13.5px; }
+      & .ind-listmode table.ind-cols td.ind-mete-cell { display: flex; }
+      & .ind-listmode .ind-mete { flex: 1; height: 6px; margin: 0 4px 0 3px; }
+      & table.ind-cols td.ind-acts { gap: 0; padding: 0 0 0 6px; }
+      & table.ind-cols td.ind-acts button { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; opacity: 1; }
+      /* ActivityButtonIcon (ButtonIcon): NORMAL idle, DISABLED 0.3 where the blueprint has none; the view's activity in its
+         own colour, lit. */
+      & table.ind-cols td.ind-acts button.on, & table.ind-cols td.ind-acts button.on:disabled { opacity: 0.85; }
+      & table.ind-cols td.ind-acts button.sel { opacity: 1; }
+      & table.ind-cols td.ind-acts button:not(.on) { opacity: 0.3; }
+      & table.ind-cols td.ind-acts button.on:hover { filter: brightness(1.4); }
+      & table.ind-cols td.ind-acts .ind-act-sel { width: 20px; height: 20px; filter: drop-shadow(0 0 4px var(--act)); }
+      & .ind-listmode table.ind-cols td.ind-acts button { width: 18px; height: 18px; }
+      & .ind-listmode table.ind-cols td.ind-acts :is(.ind-act-sel, img) { width: 14px; height: 14px; }
+      & .ind-inf { margin: 0; }
+      /* counterLabels: EveLabelSmall 8 under the scroll, the words SECONDARY. */
+      & .ind-bp-counter { flex: none; box-sizing: border-box; height: 22px; padding: 8px 0 0; font-family: var(--font-small); font-size: 11px; line-height: 14px; }
+
+      /* FacilityEntry: the six costs side by side, 36 wide (22 in List), each with its cost index rising behind it. */
+      & table.ind-cols td.ind-fac-activity { position: relative; justify-content: center; padding: 0; width: auto; min-width: 0; }
+      & table.ind-cols .ind-fac-activity img:not(.enabled, .ind-fac-plus) { opacity: 0.14; }
+
+      /* JobEntry: the gauge under the time left. */
+      & table.ind-cols td.ic { justify-content: center; padding: 0; width: auto; }
+      & table.ind-cols td.ind-job-state { display: flex; flex-direction: column; align-items: stretch; justify-content: center; min-width: 0; }
+      & .ind-jobs-bottom { flex: none; margin: 8px 0 0; }
+      & .ind-jobs-bottom button.client-btn { height: 32px; font-size: 13.5px; padding: 0 16px; }
+      & button.ind-deliver { min-height: 0; height: 24px; }
+      & table.ind-cols td.ind-job-sweep-cell { display: block; position: absolute; }
+
+      /* The view's frame: the dotted fill with its corners lit (BaseView's bgFrame). */
+      & .ind-cv-main { background: rgba(255, 255, 255, 0.035); box-shadow: none; }
+      & .ind-cv-main::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+        background: linear-gradient(#fff, #fff) 0 0 / 2px 1px, linear-gradient(#fff, #fff) 100% 0 / 2px 1px, linear-gradient(#fff, #fff) 0 100% / 2px 1px, linear-gradient(#fff, #fff) 100% 100% / 2px 1px; background-repeat: no-repeat; }
+      & .ind-cv-top { left: 22px; top: 1px; font-size: 13.5px; line-height: 16px; text-transform: uppercase; color: rgba(255, 255, 255, 0.75); }
+      & .ind-cv-cog { left: 0; }
+      & .ind-cv .ind-cv-circle { opacity: 1; z-index: 0; }
+      & .ind-cv:not(.job) .ind-cv-circle { animation: ind-cv-breathe 10s ease-in-out infinite; }
+      & .ind-cv-outputs { opacity: 1; left: 50%; right: 0; transition: none; }
+      & .ind-cv-inputs { left: 0; width: 50%; }
+      & .ind-cv-outputs > :not(.bgflip) { transition: opacity 0.6s; }
+      & .ind-cv-outputs:not(.on) > :not(.bgflip) { opacity: 0; pointer-events: none; }
+      & .ind-cv-noitems { left: 0; right: auto; width: 282px; padding: 0; font-family: "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; font-size: 18.7px; line-height: 26px; opacity: 1; }
+      & .ind-cv-group { left: -6px; }
+      & .ind-cv-mat small { bottom: 0; font-family: var(--font-small); font-size: 10.5px; line-height: 13px; color: rgba(255, 255, 255, 0.75); }
+      /* MaterialBase: the count sits on the plate's dark foot, the gauge over it. */
+      & .ind-cv-mat .gauge { top: 44px; bottom: auto; }
+
+      /* BlueprintCenter.dashesCont: four BlueDashes from the centre, pi / 4 and quarters of a turn; each sprite 49 x 6 runs
+         from 100 to the centre in 0.22 s x 1, 2, 3 and lights to 1.5 and out in 0.44 s; twice 0.88 s, then 1 s of rest. */
+      & .ind-cv-dashes { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+      & .ind-cv-dashes .dash { position: absolute; left: 0; top: -3px; width: 100px; height: 6px; transform-origin: 0 50%; }
+      & .ind-cv-dashes i { position: absolute; left: 0; top: 0; width: 49px; height: 6px; opacity: 0; background: url(/client-res/ui/texture/classes/industry/center/bluedash.png) center / 100% 100%; mix-blend-mode: plus-lighter;
+        animation: ind-dash-1 2.76s linear infinite, ind-dash-light 2.76s linear infinite; filter: brightness(1.5); }
+      & .ind-cv-dashes i:nth-child(2) { animation-name: ind-dash-2, ind-dash-light; }
+      & .ind-cv-dashes i:nth-child(3) { animation-name: ind-dash-3, ind-dash-light; }
+
+      /* BlueprintGaugeCircular: the ring under it in the job's colour, a marker 2 x 9 at its value. */
+      & .ind-cv-gauge .track { stroke: var(--job); stroke-opacity: 0.3; }
+      & .ind-cv-gauge .marker { fill: var(--job); }
+
+      /* RunsCont: EveLabelSmall over a SingleLineEditInteger 76 x 32, its arrows at the right. */
+      & .ind-cv-remaining { top: -110px; }
+      & :is(.ind-cv-remaining, .ind-cv-runs) small { margin-bottom: 2px; font-family: var(--font-small); font-size: 10.2px; line-height: 13px; letter-spacing: 0; color: rgba(255, 255, 255, 0.75); opacity: 0.75; white-space: nowrap; }
+      & .ind-cv-remaining span { font-size: 13.5px; line-height: 16px; }
+      & .ind-cv-runs { top: 77px; text-align: center; }
+      & .ind-cv-runs small { margin: 0 -20px 1px; }
+      & .ind-cv-runs input { width: 76px; height: 32px; min-height: 0; padding: 0 6px 0 8px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.4); color: rgba(255, 255, 255, 0.9); font: inherit; font-size: 13.5px; text-align: left; outline: 0; }
+      & .ind-cv-runs input:disabled { text-align: center; color: rgba(255, 255, 255, 0.75); opacity: 1; }
+      & .ind-cv-runs input::-webkit-inner-spin-button { appearance: none; opacity: 1; width: 12px; height: 18px; margin: 0; cursor: pointer;
+        background: url(/client-res/ui/texture/eveicon/system_icons/caret_up_16px.png) center -2px / 12px 12px no-repeat, url(/client-res/ui/texture/eveicon/system_icons/caret_down_16px.png) center 8px / 12px 12px no-repeat; }
+      /* runsCont is centred at 100: with runsPerCopyCont (padTop 8) both move up. */
+      & .ind-cv-runs:has(~ .percopy) { top: 50px; }
+      & .ind-cv-runs.percopy { top: 104px; }
+
+      /* BaseFramedContainer: boxPattern in the job's colour (corner 5), a frame at 0.3 and a fill at 0.5; the caption 5 in. */
+      & .ind-cv-box { right: 13px; border: 0; padding: 4px 5px 0; background: rgba(8, 11, 13, 0.5); }
+      & .ind-cv-box::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--job);
+        -webkit-mask-box-image: url(/client-res/ui/texture/classes/industry/output/boxpattern.png) 5 fill / 5px; }
+      & .ind-cv-box > small { padding: 0; font-family: var(--font-small); font-size: 10.2px; line-height: 13px; letter-spacing: 0; color: rgba(255, 255, 255, 0.75); opacity: 0.75; text-transform: uppercase; }
+      & .ind-cv-box .name { margin: 1px 0 0 3px; max-width: 237px; font-family: var(--font-small); font-size: 11px; line-height: 14px; color: rgba(255, 255, 255, 0.9); text-overflow: clip; -webkit-mask-image: linear-gradient(to right, #000 88%, transparent); mask-image: linear-gradient(to right, #000 88%, transparent); }
+      & .ind-cv-box.fac > small { margin: 3px 0 0 3px; }
+      & .ind-cv-box.fac .ind-box-open { display: none; }
+      & .ind-cv-box .ind-combo { position: absolute; left: 1px; right: 1px; bottom: 0; display: block; }
+      & .ind-cv-box .ind-combo > select.client-combo { display: block; width: 100%; height: 23px; margin: 0; padding: 0 28px 0 31px; border: 0; font-size: 13.5px; line-height: 22px; background: url(/client-res/ui/texture/icons/38_16_229.png) right 8px center / 16px 16px no-repeat, rgba(0, 0, 0, 0.45); }
+      & .ind-cv-box span.combo { position: absolute; left: 1px; right: 1px; bottom: 0; height: 22px; margin: 0; padding: 0 8px; line-height: 22px; border: 0; }
+      & .ind-cv-box .ind-box-open { top: 1px; right: 1px; opacity: 0.75; }
+      & .ind-cv-box .facpic { right: 1px; top: 1px; }
+      & .ind-cv-outcome .cap b { font-size: 13.5px; line-height: 16px; }
+      & .ind-cv-outcome .cap span { margin-top: 2px; font-size: 13.5px; line-height: 16px; }
+      & .ind-cv-outcome .cap { text-shadow: 0 0 3px #000; }
+      /* OutcomeItemContainer.previewCont: TOALL in the outcome, the scene behind the product. */
+      & .ind-cv-outcome .preview3d { left: 1px; top: 1px; width: 325px; height: 200px; }
+      & .ind-cv-outcome .pattern::after { z-index: 1; }
+      & .ind-cv-outcome:has(.preview3d) .pattern { z-index: 1; pointer-events: none; background: none; }
+      & .ind-cv-outcome:has(.preview3d) :is(.vignette, .itemcolor) { display: none; }
+      & .ind-cv-outcome .qty { z-index: 1; font-size: 14px; font-weight: 700; text-shadow: 0 0 3px #000; pointer-events: none; }
+      & .ind-cv-labels { bottom: 4px; height: 34px; gap: 0; }
+      & .ind-cv-labels > div:last-of-type { position: relative; padding-left: 0; }
+      & .ind-cv-labels small { font-family: var(--font-small); font-size: 10.2px; line-height: 13px; letter-spacing: 0; color: rgba(255, 255, 255, 0.75); opacity: 0.75; }
+      & .ind-cv-labels > div > span:not(.ind-combo) { margin-top: 2px; font-size: 14px; line-height: 17px; color: rgba(255, 255, 255, 0.9); }
+      & .ind-cv-labels > div > span span { display: inline; margin: 0; font-size: inherit; white-space: nowrap; }
+      & .ind-cv-labels .ind-combo.wallet { position: absolute; right: 0; top: 0; width: 48px; }
+      & .ind-cv-labels .ind-combo.wallet > select { height: 32px; padding: 0 0 0 48px; background-position: right 4px center, right 0 bottom 0, 0 0; }
+
+      /* JobsStrip: 50 high, the summary 10 in, the toggles 248 wide in the middle, the button 7 from the right. */
+      & .ind-js { height: 49px; margin: 0 2px 1px; border: 0; background: linear-gradient(to bottom, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)); }
+      & .ind-js-summary { grid-template-columns: auto auto; column-gap: 8px; align-items: center; }
+      & .ind-js-summary :is(small, span) { font-family: var(--font-small); font-size: 11px; line-height: 14px; }
+      & .ind-js-summary small { color: rgba(255, 255, 255, 0.5); }
+      & .ind-js-summary span { color: rgba(255, 255, 255, 0.9); }
+      & .ind-cv.job + .ind-js .ind-js-summary > :is(small, span) { line-height: 20px; }
+      & .ind-cv.job + .ind-js .ind-js-summary > span { font-family: inherit; font-size: 13.5px; }
+      /* ToggleButtonGroupButton: toggle_button_frame in a fill (left, middle, right), 4 apart. */
+      & .ind-js-acts { width: 248px; height: 34px; margin: -18px 0 0 -124px; gap: 4px; }
+      & .ind-js-acts button { position: relative; isolation: isolate; flex: 1 1 0; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; background: none;
+        --toggle: url(/client-res/ui/texture/classes/togglebuttongroup/toggle_button_frame_32px.png); }
+      & .ind-js-acts button:first-child { --toggle: url(/client-res/ui/texture/classes/togglebuttongroup/toggle_button_frame_left_32px.png); }
+      & .ind-js-acts button:last-child { --toggle: url(/client-res/ui/texture/classes/togglebuttongroup/toggle_button_frame_right_32px.png); flex-grow: 1.1; }
+      & .ind-js-acts button::after { content: ""; position: absolute; inset: 0; z-index: -2; background: rgba(255, 255, 255, 0.07); -webkit-mask-box-image: var(--toggle) 9 fill / 9px; }
+      & .ind-js-acts button.on::after { background: color-mix(in srgb, var(--theme-focus-dark, #305665) 45%, transparent); }
+      & .ind-js-acts button.on:hover:not(:disabled)::after { background: color-mix(in srgb, var(--theme-focus-dark, #305665) 80%, transparent); }
+      & .ind-js-acts button.sel { background: none; }
+      & .ind-js-acts button.sel::after { background: var(--sel); }
+      & .ind-js-acts button.unsupported::before { inset: 0; z-index: -1; }
+      & .ind-js-acts button img { opacity: 1; }
+      & .ind-js-acts button:disabled:not(.on) img { opacity: 0.35; }
+      & button.ind-js-submit { position: absolute; right: 7px; top: 9px; width: auto; min-width: 58px; height: 32px; margin: 0; padding: 0 16px; border: 0; background: none; font-size: 13.5px;
+        --btn-bg: color-mix(in srgb, var(--job) 30%, transparent); --btn-stroke: var(--job); }
+      & button.ind-js-submit:hover:not(:disabled) { --btn-bg: color-mix(in srgb, var(--job) 60%, transparent); }
+      & button.ind-js-submit:disabled { color: rgba(255, 255, 255, 0.3); opacity: 1; --btn-bg: rgba(255, 255, 255, 0.05); --btn-stroke: rgba(255, 255, 255, 0.1); }
+      & button.ind-js-submit.errors { background: none; }
+      & .ind-js-submit-hover { right: 7px; top: 9px; width: 58px; height: 32px; margin: 0; }
+
+      /* BrowserResearch's scroll */
+      & .ind-research .ind-scroll { overflow: auto; }
+      & .ind-research table { width: auto; min-width: 0; font-size: 13.5px; }
+      & .ind-research table:has(.ind-none-row) { width: 100%; }
+      & .ind-research th { height: 24px; padding: 0 12px 0 8px; background: none; border: 0; color: rgba(255, 255, 255, 0.5); font-family: var(--font-small); font-size: 12px; text-transform: none; text-align: left; }
+      & .ind-research th button { min-height: 0; }
+      & .ind-research td { height: 24px; padding: 0 12px 0 5px; border: 0; text-align: left; }
+      & .ind-research tr.ind-sel td { background: color-mix(in srgb, var(--theme-focus, #58a7bf) 28%, transparent); }
+      & .ind-research td.ind-none { height: auto; padding: 16px 12px; color: rgba(255, 255, 255, 0.5); font-family: "EVE Sans Neue Condensed", "EVE Sans Neue", sans-serif; font-size: 25px; line-height: 30px; text-align: center; }
+    }
+  }
+  @keyframes -global-ind-dash-1 { 0%, 31.9% { left: 100px; } 8%, 31.8% { left: 0; } 40%, 100% { left: 0; } }
+  @keyframes -global-ind-dash-2 { 0%, 31.9% { left: 100px; } 16%, 31.8% { left: 0; } 48%, 100% { left: 0; } }
+  @keyframes -global-ind-dash-3 { 0%, 31.9% { left: 100px; } 24%, 31.8% { left: 0; } 56%, 100% { left: 0; } }
+  @keyframes -global-ind-dash-light { 0%, 16%, 31.9%, 48%, 100% { opacity: 0; } 8%, 40% { opacity: 1; } }
+  /* BaseView with no job: its circle between 0.98 and 0.95 of its size, 1 and 0.9 of its light, over 10 s. */
+  @keyframes -global-ind-cv-breathe { 0%, 100% { transform: scale(0.98); opacity: 1; } 50% { transform: scale(0.95); opacity: 0.9; } }
 </style>

@@ -20,6 +20,9 @@ const EXTRACTOR = path.join(REPO_ROOT, "tools", "client-extract", "extract.mjs")
 const COLOR_ENCODER = path.join(REPO_ROOT, "tools", "client-extract", "compress-hull-colors.cjs");
 const runFile = promisify(execFile);
 const DNA_ASSET_PATH = /^\/dna\/([A-Za-z0-9_]+(?:;[A-Za-z0-9_]+;[A-Za-z0-9_]+;[A-Za-z0-9_]+)?(?::[A-Za-z0-9_-]*){0,2})$/;
+// What the routes below look types and systems up in. All of it is made by one run of the extractor.
+const INDEX_FILES = ["typeGraphics.json", "systemScenes.json", "typeNames.json", "brackets.json", "effects.json"];
+const INDEX_ARGS = ["--type-graphics", "--gfx-turrets", "--fx", "effects.Laser"];
 const MIME = new Map([
   [".json", "application/json"], [".glb", "model/gltf-binary"], [".dds", "application/octet-stream"], [".png", "image/png"],
   [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".ktx2", "image/ktx2"],
@@ -414,6 +417,13 @@ async function resolveAsset(rel, dir, ensure, canExtract, queueColors) {
   return { file: path.join(dir, rel.slice(1)) };
 }
 
+/** The SDE folder of a client build: the one given, or the one of that build beside it. Null when there is none. */
+function sdeOfBuild(sdeDir, build) {
+  if (!sdeDir || !build) return null;
+  const folder = path.join(path.dirname(sdeDir), `eve-online-static-data-${build}-jsonl`);
+  return fileExists(path.join(folder, "types.jsonl")) ? folder : null;
+}
+
 /**
  * The BFF and Vite's standalone viewers use the same routes and cache layout.
  * The cache is extracted locally and contains both servable files and operator configuration.
@@ -423,17 +433,22 @@ function createClientAssets({
   build = process.env.EVE_CLIENT_BUILD,
   clientRoot = process.env.EVEJS_CLIENT_ROOT,
   fallbackBuild,
-  extract = (args) => runFile(process.execPath, [EXTRACTOR, ...args], {
-    maxBuffer: 16 << 20, env: { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1" },
-  }),
+  sdeDir = null,
+  extract = null,
   errorLogger = console.error,
+  log = console.log,
 } = {}) {
+  const matchingSde = sdeOfBuild(sdeDir, configuredClientBuild(clientRoot));
+  extract ??= (args) => runFile(process.execPath, [EXTRACTOR, ...args], {
+    maxBuffer: 16 << 20,
+    env: { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1", ...(matchingSde ? { EVEJS_SDE_DIR: matchingSde } : {}) },
+  });
   const assets = express();
   assets.disable("x-powered-by");
   const installedBuild = configuredClientBuild(clientRoot);
   const chosenBuild = build || installedBuild || fallbackBuild;
   const extracting = new Map();
-  const buildQueue = new Map();
+  const buildQueues = new Map();
   const queuedColors = new Set();
   let colorQueue = Promise.resolve();
 
@@ -459,25 +474,68 @@ function createClientAssets({
     return typeof client === "string" && client && configuredClientBuild(client) === version ? client : null;
   }
 
-  function extractOnce(dir, version, args) {
+  // One extraction at a time for each build, because they write the same index files.
+  async function runQueue(dir) {
+    const queue = buildQueues.get(dir);
+    while (queue.length) {
+      const job = queue.shift();
+      let failure = null;
+      try {
+        await job.run();
+      } catch (error) {
+        failure = error;
+      }
+      extracting.delete(job.key);
+      if (failure) job.reject(failure);
+      else job.resolve();
+    }
+    buildQueues.delete(dir);
+  }
+
+  /** `first` puts the work before everything that still waits: a pilot's own ship before the grid around it. */
+  function extractOnce(dir, version, args, first = false) {
     const key = JSON.stringify([dir, ...args]);
+    const queue = buildQueues.get(dir);
     const active = extracting.get(key);
-    if (active) return active;
-    const previous = buildQueue.get(dir);
-    const work = Promise.resolve(previous).catch(() => {}).then(async () => {
+    if (active) {
+      const at = first ? queue.findIndex((job) => job.key === key) : -1;
+      if (at > 0) queue.unshift(...queue.splice(at, 1));
+      return active;
+    }
+    const job = { key, async run() {
       const client = installFor(dir, version);
       if (!client) {
         throw new Error(`No matching client install is configured for extracted build ${version}.`);
       }
       await extract(["--client", client, "--out", dir, ...args]);
-    }).finally(() => {
-      extracting.delete(key);
-      if (buildQueue.get(dir) === work) buildQueue.delete(dir);
-    });
+    } };
+    const work = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
     extracting.set(key, work);
-    buildQueue.set(dir, work);
+    if (!queue) {
+      buildQueues.set(dir, [job]);
+      void runQueue(dir);
+    } else if (first) queue.unshift(job);
+    else queue.push(job);
     return work;
   }
+
+  /** Makes the index of the installed client's build when it is not there. Never throws: /fly misses models without it. */
+  assets.prepareIndex = async () => {
+    if (!installedBuild || chosenBuild !== installedBuild) return;
+    const dir = path.join(path.resolve(root), installedBuild);
+    if (INDEX_FILES.every((name) => fileExists(path.join(dir, name)))) return;
+    if (!matchingSde) {
+      errorLogger(new Error(`The 3D asset index needs the SDE of client build ${installedBuild}, and there is none beside ${sdeDir}.`));
+      return;
+    }
+    log(`3D assets: making the index of client build ${installedBuild} (the first start only)...`);
+    try {
+      await extractOnce(dir, installedBuild, [...INDEX_ARGS, "--sde", matchingSde]);
+      log(`3D assets: the index of client build ${installedBuild} is ready.`);
+    } catch (error) {
+      errorLogger(error);
+    }
+  };
 
   assets.use(async (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return res.set("Allow", "GET, HEAD").status(405).end();
@@ -500,12 +558,12 @@ function createClientAssets({
       const candidate = path.resolve(root, version);
       if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return res.status(404).end();
       const dir = fs.realpathSync(candidate);
+      const first = req.query.first === "1";
       const ensure = async (name, args, marker, alsoReady = () => true) => {
         const file = path.resolve(dir, name);
         if (!isWithin(dir, file)) throw new Error("Invalid extracted resource path.");
-        const inflight = extracting.get(JSON.stringify([dir, ...args]));
-        if (inflight) await inflight;
-        else if (!containsVersion(file, marker) || !alsoReady()) await extractOnce(dir, version, args);
+        const inflight = extracting.has(JSON.stringify([dir, ...args]));
+        if (inflight || !containsVersion(file, marker) || !alsoReady()) await extractOnce(dir, version, args, first);
         return file;
       };
       if (rel.endsWith(KTX2_SUFFIX)) {

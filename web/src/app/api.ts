@@ -1199,6 +1199,10 @@ export interface IndustryJobRequest {
   /** The view's chosen input and output places (InventoryInputContainer / InventoryOutputContainer), matched against the facility's (MatchLocation). */
   readonly inputPlace?: { readonly itemID: number; readonly flagID: number };
   readonly outputPlace?: { readonly itemID: number; readonly flagID: number };
+  /** Who the job is for, the blueprint's owner (job.ownerID): the pilot where not given, or the pilot's corporation. */
+  readonly ownerID?: number;
+  /** The wallet the job is paid from (job.account): its owner and its key. The pilot's own cash where not given. */
+  readonly account?: readonly [number, number];
 }
 
 export interface IndustryPreviewResult {

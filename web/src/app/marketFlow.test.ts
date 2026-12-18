@@ -317,7 +317,7 @@ test("the type's price history is both halves the Market read hands on, joined a
   );
   await flow.loadMarket(TYPE_ID);
   // Four and two days ago traded, the day between is carried, yesterday is carried and then the new half's own.
-  assert.deepEqual(store.get().market.priceHistory.map((row) => [Number((midnight - (row.day ?? 0n)) / DAY), row.average, row.volume]), [[4, "5", 100], [3, "5", 2], [2, "6", 100], [1, "6", 2], [1, "7", 100]]);
+  assert.deepEqual(store.get().market.priceHistory.map((row) => [Number((midnight - (row.day ?? 0n)) / DAY), row.average, row.volume]), [[4, "5", 100], [3, "5", 0], [2, "6", 100], [1, "6", 0], [1, "7", 100]]);
   // A read that hands on no old half (an older BFF): the new half, as before.
   const older = makeFlow(respondOk((path) => (path.startsWith("/api/bridge/market") ? { status: 200, body: marketPanel({ priceHistory: { result: half([midnight - DAY, 7]), error: null } }) } : null)));
   await older.flow.loadMarket(TYPE_ID);
@@ -775,4 +775,34 @@ test("the structure the Market read names is kept, and a read that names none ke
   };
   assert.equal(await structureOf(1030000000002), 1030000000002);
   for (const none of [null, undefined, "x"]) assert.equal(await structureOf(none), null, String(none));
+});
+
+test("the price histories and the averages are of one region: another system of it asks nothing, another region asks again", async () => {
+  const [ALPHA, BRAVO, CHARLIE] = [30000001, 30000002, 30000003];
+  const { store, flow, requests } = makeFlow(respondOk((path, _method, body) => {
+    if (path === "/api/map/graph") {
+      return { status: 200, body: { ok: true, systems: { [ALPHA]: "Alpha", [BRAVO]: "Bravo", [CHARLIE]: "Charlie" }, edges: [],
+        within: { [ALPHA]: [20000001, 10000001], [BRAVO]: [20000002, 10000001], [CHARLIE]: [20000003, 10000002] } } };
+    }
+    if (path !== "/api/bridge/call") return null;
+    const result = body.method === "GetHistoryForManyTypeIDs" ? { type: "dict", entries: [[TYPE_ID, [list([]), list([])]]] } : list([]);
+    return { status: 200, body: { ok: true, service: body.service, method: body.method, result, notifications: [] } };
+  }));
+  const inSystem = (solarSystemID: number) => store.apply({
+    type: "character/online",
+    character: { characterID: CHARACTER_ID, characterName: "Synthetic Pilot", stationID: null, structureID: null, solarSystemID, corporationID: 98000001 },
+    station: null,
+  });
+  const asked = (method: string) => requests.filter((entry) => entry.body?.method === method).length;
+  const read = async () => {
+    await flow.marketHistories([TYPE_ID]);
+    await flow.marketAveragePrice(TYPE_ID);
+    return [asked("GetHistoryForManyTypeIDs"), asked("GetNewPriceHistory")];
+  };
+  inSystem(ALPHA);
+  assert.deepEqual(await read(), [1, 1]);
+  inSystem(BRAVO);
+  assert.deepEqual(await read(), [1, 1]);
+  inSystem(CHARLIE);
+  assert.deepEqual(await read(), [2, 2]);
 });

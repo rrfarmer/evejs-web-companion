@@ -20,6 +20,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { loadDds } from "./ddsTexture.ts";
 import { sampleGrannyTrack, type GrannyTrack } from "./grannyTrack.ts";
 import { HULL_TEXTURE_ROLES, sofHullMaterial, type SofArea, type SofMaterial } from "./hullModel.ts";
+import { requestAsset } from "./assetRequests.ts";
 
 /** A turret module's graphic as the extractor reads it (lib/turret.mjs; GET /client-assets/turret/<typeID>). */
 export interface TurretModelInfo {
@@ -321,7 +322,7 @@ function instanceSet(group: THREE.Group, rigs: TurretRig[]): void {
 const LOCATOR_TURRET = "locator_turret_";
 const infos = new Map<number, Promise<TurretModelInfo | null>>();
 export function turretModelInfo(typeID: number): Promise<TurretModelInfo | null> {
-  if (!infos.has(typeID)) infos.set(typeID, fetch(`/client-assets/turret/${typeID}`).then((r) => r.json() as Promise<TurretModelInfo>).then((t) => (t && t.model ? t : null)).catch(() => null));
+  if (!infos.has(typeID)) infos.set(typeID, requestAsset(`/client-assets/turret/${typeID}`).then((r) => r.json() as Promise<TurretModelInfo>).then((t) => (t && t.model ? t : null)).catch(() => null));
   return infos.get(typeID)!;
 }
 

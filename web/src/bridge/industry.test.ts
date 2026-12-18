@@ -23,6 +23,7 @@ import {
   activityIDOf,
   activityIsFor,
   activityOfID,
+  canSeeCorporationBlueprints,
   decodeBlueprints,
   decodeDefinition,
   decodeFacilities,
@@ -31,12 +32,14 @@ import {
   decodeJobs,
   decodeSlotUsage,
   formatDuration,
+  hangarDivisionOf,
   decodeJobFee,
   decodeJobMaterials,
   jobFeeParts,
   materialsToUse,
   industryRefusalMessage,
   inventionChoices,
+  inventoryLocationKey,
   isActiveJob,
   jobAsChosen,
   jobCannotBeAsked,
@@ -721,4 +724,20 @@ test("a job is not asked about while anything is wanting for it: its work, its p
   for (const licensedRuns of [1, 150, 300]) assert.equal(jobCannotBeAsked({ ...job, activity: "copying", licensedRuns }), false, String(licensedRuns));
   // Many runs are the blueprint's and the server's to hold, not this rule's.
   assert.equal(jobCannotBeAsked({ ...job, runs: 100000 }), false);
+});
+
+test("the corporation is offered as the owner only in a player corporation, to a pilot with one of the three roles", () => {
+  // blueprintSvc.CanSeeCorpBlueprints: factory manager, can rent a factory slot, can rent a research slot
+  for (const role of ["1024", "1125899906842624", "2251799813685248", "1026"]) assert.equal(canSeeCorporationBlueprints(98_000_001, role), true, role);
+  assert.equal(canSeeCorporationBlueprints(98_000_001, "2"), false);
+  assert.equal(canSeeCorporationBlueprints(98_000_001, null), false);
+  assert.equal(canSeeCorporationBlueprints(1_000_125, "1024"), false);
+  assert.equal(canSeeCorporationBlueprints(null, "1024"), false);
+});
+
+test("a blueprint is listed under its location and hangar division, a locked one in a container under the container", () => {
+  assert.deepEqual([115, 121, 4, 122, undefined].map((flag) => hangarDivisionOf(flag)), [1, 7, null, null, null]);
+  assert.equal(inventoryLocationKey({ locationID: 10, flagID: 116 }), "10:116");
+  assert.equal(inventoryLocationKey({ locationID: 10, flagID: 63 }), inventoryLocationKey({ locationID: 10, flagID: 4 }));
+  assert.equal(inventoryLocationKey({ locationID: 10, flagID: 64 }), inventoryLocationKey({ locationID: 10, flagID: 4 }));
 });

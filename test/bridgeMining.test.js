@@ -292,7 +292,7 @@ function fakeGateway(overrides = {}) {
           method,
           result: [
             state.taxRate,
-            { type: "dict", entries: [] },
+            { type: "dict", entries: [[null, 0.3], [1230, 0.5]] },
             {
               type: "dict",
               entries: itemIDs.map((itemID) => [
@@ -301,6 +301,8 @@ function fakeGateway(overrides = {}) {
                   ["typeID", itemID === ICE_STACK_ID ? 16262 : 1230],
                   ...[["quantityToProcess", (state.quoted ? state.quoted(itemID) : [500, 0])[0]], ["leftOvers", (state.quoted ? state.quoted(itemID) : [500, 0])[1]]].filter(([, said]) => said !== undefined),
                   ["totalISKCost", 1234.5],
+                  ["numPortions", 5],
+                  ["efficiency", 0.55],
                   // The REAL shape (services/station/reprocessingService.js
                   // buildRecoverableEntry): a LIST of KeyVals, where `client`
                   // is the player's share and `unrecoverable` is the station's.
@@ -869,11 +871,15 @@ test("the quote binds the STATION's refinery and reports the ISK tax separately"
   // What it would actually yield: the PLAYER's share (`client`), never the
   // station's (`unrecoverable`). Reading the wrong field here would put a
   // confidently wrong mineral count in front of the player.
-  assert.deepEqual(payload.quotes[0].outputs, [
+  assert.deepEqual(payload.quotes[0].outputs.map(({ typeID, quantity }) => ({ typeID, quantity })), [
     { typeID: 34, quantity: 1000 },
     { typeID: 35, quantity: 200 },
   ]);
   assert.equal(payload.quotes[0].iskCost, 1234.5, "the station's own ISK cost for this stack");
+  // The window's efficiency bar and its hints: the pilot's whole yield, the station's share of that type, the batches,
+  // and what is lost of each material.
+  assert.deepEqual([payload.quotes[0].efficiency, payload.quotes[0].stationEfficiency, payload.quotes[0].numPortions], [0.55, 0.5, 5]);
+  assert.deepEqual(payload.quotes[0].outputs.map((output) => output.unrecoverable), [250, 50]);
 });
 
 test("a quote is a PURE READ — it never reaches Reprocess", async () => {

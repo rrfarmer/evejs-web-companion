@@ -31,6 +31,8 @@ export interface SeasonalCampaignDefinition {
   readonly retroClaim: boolean;
   readonly alpha: readonly SeasonalReward[];
   readonly omega: readonly SeasonalReward[];
+  /** windowHeaderBackground, a res: path; absent where the campaign names none, or the local data predates it. */
+  readonly background?: string;
 }
 
 /** get_active_campaign's answer. */

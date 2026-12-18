@@ -3,6 +3,7 @@
 // first approximation of the client's quadv5 ship shader; faction colours (MaterialMap / PaintMaskMap) come with the
 // SOF reader.
 
+import { hurryAsset, requestAsset } from "./assetRequests.ts";
 import { boosterGlows, setBoosterIntensity, setGlowGain, volumetricBoosters, type BoosterVolumetricData } from "./boosterVolumetric.ts";
 import * as THREE from "three";
 import { CLOUD_FOG, CLOUD_FOG_SCATTERING, CLOUD_FOG_SCATTERING_GLSL } from "./cloudOpacity.ts";
@@ -880,12 +881,14 @@ const byType = new Map<number, Promise<THREE.Object3D | null>>();
 const bySkin = new Map<string, Promise<THREE.Object3D | null>>();
 
 /** A fresh instance of a type's model (shared geometry and textures), or null when it has none. */
-export async function typeSkinModel(typeID: number, skinMaterialSetID: number, combination?: string): Promise<THREE.Object3D | null> {
+export async function typeSkinModel(typeID: number, skinMaterialSetID: number, combination?: string, first = false): Promise<THREE.Object3D | null> {
   const suffix = combination ? `/${combination}` : "";
   const key = `${typeID}/${skinMaterialSetID}${suffix}`;
+  const url = `/client-assets/type/${typeID}/skin/${skinMaterialSetID}${suffix}`;
   let pending = bySkin.get(key);
+  if (pending && first) hurryAsset(url);
   if (!pending) {
-    pending = fetch(`/client-assets/type/${typeID}/skin/${skinMaterialSetID}${suffix}`).then(async response => {
+    pending = requestAsset(url, first).then(async response => {
       if (!response.ok) throw new Error(`SKIN asset HTTP ${response.status}`);
       return loadModel(await response.json() as TypeModelInfo, typeID);
     }).catch(error => {
@@ -898,10 +901,12 @@ export async function typeSkinModel(typeID: number, skinMaterialSetID: number, c
   return (await pending)?.clone(true) ?? null;
 }
 
-export async function typeModel(typeID: number, skinMaterialSetID: number | null = null): Promise<THREE.Object3D | null> {
-  const variant = skinMaterialSetID ? await typeSkinModel(typeID, skinMaterialSetID) : null;
+/** A type's model. `first` is for the pilot's own ship: it is read before the models that already wait. */
+export async function typeModel(typeID: number, skinMaterialSetID: number | null = null, first = false): Promise<THREE.Object3D | null> {
+  const variant = skinMaterialSetID ? await typeSkinModel(typeID, skinMaterialSetID, undefined, first) : null;
   if (variant) return variant;
-  if (!byType.has(typeID)) byType.set(typeID, loadType(typeID));
+  if (!byType.has(typeID)) byType.set(typeID, loadType(typeID, first).catch((error: unknown) => { byType.delete(typeID); throw error; }));
+  else if (first) hurryAsset(`/client-assets/type/${typeID}`);
   const proto = await byType.get(typeID)!;
   return proto ? proto.clone(true) : null;
 }
@@ -931,8 +936,8 @@ export function updateSkinrProjection(model: THREE.Object3D, layers: readonly So
 }
 
 /** A fresh instance of a SOF graphic's model that is no type's (a station hangar), or null when it has none. */
-export async function graphicModel(graphicID: number): Promise<THREE.Object3D | null> {
-  if (!byGraphic.has(graphicID)) byGraphic.set(graphicID, fetch(`/client-assets/graphic/${graphicID}`).then((r) => r.json()).then((info: TypeModelInfo) => loadModel(info, null)));
+export async function graphicModel(graphicID: number, first = false): Promise<THREE.Object3D | null> {
+  if (!byGraphic.has(graphicID)) byGraphic.set(graphicID, requestAsset(`/client-assets/graphic/${graphicID}`, first).then((r) => r.json()).then((info: TypeModelInfo) => loadModel(info, null)));
   const proto = await byGraphic.get(graphicID)!;
   return proto ? proto.clone(true) : null;
 }
@@ -940,15 +945,15 @@ const byGraphic = new Map<number, Promise<THREE.Object3D | null>>();
 
 /** A fresh instance of a SOF DNA's model that is no graphic's ("hull:faction:race" - a structure's animation state
  * object, graphicIDs.animationStateObjects), or null when it has none. */
-export async function dnaModel(dna: string): Promise<THREE.Object3D | null> {
-  if (!byDna.has(dna)) byDna.set(dna, fetch(`/client-assets/dna/${encodeURIComponent(dna)}`).then((r) => r.json()).then((info: TypeModelInfo) => loadModel(info, null)));
+export async function dnaModel(dna: string, first = false): Promise<THREE.Object3D | null> {
+  if (!byDna.has(dna)) byDna.set(dna, requestAsset(`/client-assets/dna/${encodeURIComponent(dna)}`, first).then((r) => r.json()).then((info: TypeModelInfo) => loadModel(info, null)));
   const proto = await byDna.get(dna)!;
   return proto ? proto.clone(true) : null;
 }
 const byDna = new Map<string, Promise<THREE.Object3D | null>>();
 
-async function loadType(typeID: number): Promise<THREE.Object3D | null> {
-  const info = (await (await fetch(`/client-assets/type/${typeID}`)).json()) as TypeModelInfo;
+async function loadType(typeID: number, first: boolean): Promise<THREE.Object3D | null> {
+  const info = (await (await requestAsset(`/client-assets/type/${typeID}`, first)).json()) as TypeModelInfo;
   return loadModel(info, typeID);
 }
 

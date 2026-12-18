@@ -113,6 +113,9 @@
   // ... and the fitting window's ship in the middle of its ring (play/fittingScene.ts), its own scene a window
   setContext("fittingShipScene", (host: HTMLElement) => new FittingShipScene(host));
   import DesktopWindow from "./DesktopWindow.svelte";
+  import WindowMenuButton from "./WindowMenuButton.svelte";
+  import { fittingWindowWidth } from "./fittingPanels.ts";
+  import { windowActions, windowFrame, windowIcon } from "./windowFrames.ts";
   import LabelText from "./LabelText.svelte";
   import { linkFollowerOf } from "./linkFollowers.ts";
   import PanelHost from "./PanelHost.svelte";
@@ -136,6 +139,11 @@
   import Toasts from "./Toasts.svelte";
   import ServerQuestion from "./ServerQuestion.svelte";
   import ClientDialogs from "./ClientDialogs.svelte";
+  import MarketActionWindow from "./MarketActionWindow.svelte";
+  import SellItemsWindow from "./SellItemsWindow.svelte";
+  import MarketWindowActions from "./MarketWindowActions.svelte";
+  import MarketOrdersHeader from "./MarketOrdersHeader.svelte";
+  import { closeMarketActionWindow, marketActionAsked } from "./buyWindow.ts";
   import RepairShop from "./RepairShop.svelte";
   import PointerOverlay from "./PointerOverlay.svelte";
   import SharedPointerGuide from "./SharedPointerGuide.svelte";
@@ -189,6 +197,7 @@
   import { formatWalletCents, formatWholeIsk } from "./isk.ts";
   import { walletSetting, walletShowsCents } from "./walletSettings.ts";
   import { canClaimNow } from "../bridge/loginRewards.ts";
+  import { opensRewardsOnLogin } from "./loginRewardsTrack.ts";
   import { seasonalClaimable } from "../bridge/seasonalCampaigns.ts";
   import { dronesToLaunch, watchLaunches, DRONE_DRAG_TYPE, INV_FROM_DRAG_TYPE, INV_ITEMS_DRAG_TYPE, type DroneDragPayload, type InvItemsDragPayload } from "./droneGroups.ts";
   import { DSCAN_WORDS } from "../play/dscan.ts";
@@ -250,6 +259,8 @@
   void typeData().then((n) => { if (n) { typeNames = n.types; groupNames = n.groups ?? {}; } });
   import "../play/play.css";
   import { applyClientTint } from "../play/clientTint.ts";
+  import { entryLoaders, readSkyAhead } from "../play/entryLoaders.ts";
+  import { BEFORE_ENTRY_LIMIT_MS, DOCKED_LIMIT_MS, entrySteps, IN_SPACE_LIMIT_MS, runEntrySteps, untilReady, waitAtMost } from "../play/flightEntry.ts";
   import SovReagentBay from "./SovReagentBay.svelte";
   import SovHubWindow from "./SovHubWindow.svelte";
   import ContactActionDialog from "./ContactActionDialog.svelte";
@@ -480,6 +491,14 @@
     w.z = topZ() + 1;
     activeWinKey = w.id;
   }
+  /** The market's buy window (MarketActionWindow.svelte), which is open while the market asks for it. */
+  const marketActionID = "marketbuyaction";
+  let marketActionZ = $state(0);
+  /** The Sell Items window (SellItemsWindow.svelte), open while a sale is asked for (flow.assetSaleAsked). */
+  const sellItemsID = "SellItemsWindow";
+  let sellItemsZ = $state(0);
+  /** The market window's caption: its region's name with it (MarketWindowActions). */
+  let marketCaption = $state("");
   function closeSecurityStatusDetails(): void {
     securityStatusDetails = null;
     if (activeWinKey === securityStatusDetailsID) activeWinKey = null;
@@ -1271,6 +1290,12 @@
     window.addEventListener("evejs:open-fitting", show);
     return () => window.removeEventListener("evejs:open-fitting", show);
   });
+  // the fitting browser's Browse button (FittingMgmt.Open)
+  $effect(() => {
+    const show = () => open("fittingManagement");
+    window.addEventListener("evejs:open-fitting-management", show);
+    return () => window.removeEventListener("evejs:open-fitting-management", show);
+  });
   // an item menu's Reprocess (the docked Inventory's): the reprocessing window with its items
   $effect(() => {
     const take = (e: Event) => { const ids = (e as CustomEvent<{ itemIDs?: number[] }>).detail?.itemIDs; if (ids?.length) reprocessSelection(ids); };
@@ -1537,6 +1562,17 @@
    * repair, Show Info) - the docked rack's menu (ModuleRack.svelte) in the shared context menu.
    */
   const moduleContextMenu = new ContextMenu();
+  // fittingWnd.SetFixedWidth as a side panel opens or closes; the left panel's moves the window's left edge, the wheel staying
+  $effect(() => {
+    const size = (event: Event) => {
+      const { w, dx } = (event as CustomEvent<{ w: number; dx: number }>).detail;
+      wins = wins.map((win) => (win.id === "fitting" ? { ...win, w, x: Math.max(0, win.x + dx) } : win));
+    };
+    window.addEventListener("evejs:fitting-size", size);
+    return () => window.removeEventListener("evejs:fitting-size", size);
+  });
+  /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
+  const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat", "market", "marketOrders"]);
   async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number): Promise<void> {
     const fit = s.store.fitting.get();
     const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
@@ -2035,6 +2071,30 @@
   let spaceClaimed: Session | null = null;
   let entryWarpHistory: Promise<boolean | null> | null = null;
   let chosenCharacterID = $state<number | null>(null);
+  /**
+   * The loading screen: up from the choice of a character until their own ship is drawn, in space or in the hangar.
+   * `skip` ends the wait it is on.
+   */
+  let entry = $state.raw<{ readonly label: string; readonly canSkip: boolean; readonly skip: AbortController } | null>(null);
+  let dockedHangar: HangarView | null = null;
+  // docked in play, not at the entry: a station's hangar read for the first time takes up to a minute
+  let hangarComing = $state(false);
+  let spaceComing = $state(false);
+  // the sky outside, so that an undock shows it at once
+  $effect(() => {
+    if (stage === "game" && docked && !entry && !hangarComing) readSkyAhead($flight?.status?.solarSystemID);
+  });
+  const SKIP_OFFERED_AFTER_MS = 8000;
+  async function waitForEntry(label: string, limitMs: number, work: (say: (label: string) => void, skip: AbortSignal) => Promise<unknown>): Promise<void> {
+    const skip = new AbortController();
+    entry = { label, canSkip: false, skip };
+    const offer = setTimeout(() => { if (entry?.skip === skip) entry = { ...entry, canSkip: true }; }, SKIP_OFFERED_AFTER_MS);
+    const say = (text: string): void => { if (entry?.skip === skip) entry = { ...entry, label: text }; };
+    await waitAtMost(work(say, skip.signal), limitMs, skip.signal);
+    clearTimeout(offer);
+    // (what still runs of it goes on behind the game, but asks nothing new)
+    skip.abort();
+  }
   async function enter(characterID: number) {
     if (!session || stage !== "select" || rosterBusy) return;
     leavePlanetMode(false);
@@ -2049,7 +2109,10 @@
     wins = closeWindow(closeWindow(wins, "metenoxFuel"), "metenoxTransfer");
     stage = "entering";
     error = "";
+    const row = ($characters?.characters ?? []).find((c) => c.characterID === characterID);
     try {
+      if (row) await waitForEntry("Loading your ship", BEFORE_ENTRY_LIMIT_MS, (say, skip) => runEntrySteps(entrySteps(row, entryLoaders), say, () => skip.aborted));
+      entry = { label: "Entering the game", canSkip: false, skip: new AbortController() };
       // The app's own selection: login calls, the lost-drone check, the station panel (flow.pilotSelected).
       await session.flow.selectCharacter(characterID);
       const { online } = session.store.station.get();
@@ -2081,9 +2144,18 @@
       // The client's chat window, with Local, is up from the start.
       open("chat");
       void session.flow.loadFleet(true).catch(() => {});
+      const drawn = (): boolean => {
+        if (stage !== "game") return true;
+        if (!docked) return view?.entryReady() ?? false;
+        // (the exterior of a structure and the structure's own controls have no hangar)
+        return viewingStructureExterior || controllingMetenox || (dockedHangar?.entryReady() ?? false);
+      };
+      void waitForEntry(docked ? "Loading the hangar" : "Loading space", docked ? DOCKED_LIMIT_MS : IN_SPACE_LIMIT_MS,
+        (_say, skip) => untilReady(drawn, skip)).then(() => { entry = null; });
     } catch (err) {
       error = (err as Error).message;
       stage = "select";
+      entry = null;
     }
   }
 
@@ -2381,10 +2453,12 @@
   $effect(() => {
     if (!hangarHost) return;
     const hangar = new HangarView();
+    dockedHangar = hangar;
     hangarHost.appendChild(hangar.root);
     (window as unknown as { __hangar: unknown }).__hangar = hangar;
     hangar.insurgencyReader = () => session?.flow.hangarInsurgencyVariables() ?? Promise.resolve(null);
     hangar.activityReader = () => session?.flow.hangarActivityFacts() ?? Promise.resolve(null);
+    const comingTimer = setInterval(() => { hangarComing = hangar.hangarComing(); }, 400);
     const stop = $effect.root(() => {
       $effect(() => {
         const shipID = $flight?.status?.shipID ?? $fitting?.activeShipID;
@@ -2500,7 +2574,7 @@
           .map((s) => ({ typeID: s.module!.typeID, slot: s.index + 1, count: 1, moduleID: s.module!.itemID })));
       });
     });
-    return () => { stop(); hangar.dispose(); };
+    return () => { clearInterval(comingTimer); hangarComing = false; stop(); hangar.dispose(); if (dockedHangar === hangar) dockedHangar = null; };
   });
   $effect(() => {
     if (!neocomHost) return;
@@ -2915,10 +2989,12 @@
   // campaigns with a reward to claim now; important while there are any, the hint UI/Neocom/UnseenItemsHint ("1 Unseen
   // Item", g293), ButtonReward blinking as one comes (can_claim_now). The page counts the daily campaign
   // (canClaimNow) and the seasonal one (seasonalClaimable) as its Daily Login Rewards window does; read at entry and
-  // each minute.
+  // each minute. characterSelection._ShouldOpenRewardsWindow: a gift to claim as the pilot comes in opens the window, where
+  // its Show Daily Gifts on log in is ticked.
   $effect(() => {
     const s = session;
     if (!s) return;
+    let entering = true;
     const check = () => {
       void s.flow.loadLoginRewards().then(() => {
         const r = s.store.loginRewards.get();
@@ -2929,11 +3005,13 @@
         const hint = n > 0 ? (typeof t === "string" ? plainText(formatTemplate(t, { numItems: n }, { nameOf: () => "" })) : `${n} Unseen Item${n === 1 ? "" : "s"}`) : null;
         neocomInst?.setUnseen("loginRewards", hint, n);
         view?.neocomUnseen("loginRewards", hint, n);
-      }).catch(() => {});
+        if (entering && n > 0 && opensRewardsOnLogin()) open("loginRewards");
+        entering = false;
+      }).catch(() => { if (entering) { clearTimeout(first); first = setTimeout(check, 3000); } });
     };
-    const first = setTimeout(check, 5000);
+    let first = setTimeout(check, 1000);
     const t = setInterval(check, 60000);
-    return () => { clearTimeout(first); clearInterval(t); };
+    return () => { entering = false; clearTimeout(first); clearInterval(t); };
   });
   // characterSelection.__Confirm: the chosen character's GetUnreaddMailCount above 0 -> mailSvc.CheckNewMessages_thread
   // (3 s on, once in the game) -> BlinkNeocomIfNeeded: neocom.Blink('mail', NewMailReceived) - once per session here
@@ -3300,8 +3378,8 @@
     // the compare tool (compare.TypeCompare 600 x 500) and the route window (autopilotSettings.AutopilotSettings 600 x 450)
     compare: { w: 600, h: 500 }, routeWindow: { w: 600, h: 450 },
     // the redeem window (redeem.window.RedeemWindowDark 760 x 640, its least too; the menu's ToggleRedeemItems opens it at its
-    // default place) and the daily login rewards (loginRewardsWnd.DailyLoginRewardsWnd 1075 x 680, its least too)
-    redeem: { w: 760, h: 640 }, loginRewards: { w: 1075, h: 680 },
+    // default place) and the daily login rewards (loginRewardsWnd.DailyLoginRewardsWnd: its 1075 x 680 content in the frame, not resized)
+    redeem: { w: 760, h: 640 }, loginRewards: { w: 1111, h: 724 },
     pointerWindow: { w: 500, h: 500 },
     marketOrders: { w: 600, h: 500 },
     channels: { w: 440, h: 560 },
@@ -3373,8 +3451,10 @@
     if (!saved) return next.map(w => w.id === tab ? offNeocom(w) : w);
     const desktop = flightDesktopSize();
     const min = flightWindowMinimum(tab);
-    const w = tab === "fitting" && defaultPlace ? defaultPlace.w : Math.max(min.w, Math.min(saved.w, desktop.w));
-    const h = tab === "fitting" && defaultPlace ? defaultPlace.h : Math.max(min.h, Math.min(saved.h, desktop.h));
+    // (the fitting and login rewards windows have one size)
+    const fixed = tab === "fitting" ? defaultPlace : tab === "loginRewards" ? { w: Math.min(1111, desktop.w), h: Math.min(724, desktop.h) } : null;
+    const w = fixed ? fixed.w : Math.max(min.w, Math.min(saved.w, desktop.w));
+    const h = fixed ? fixed.h : Math.max(min.h, Math.min(saved.h, desktop.h));
     const x = Math.max(0, Math.min(saved.x, desktop.w - 48));
     const y = Math.max(0, Math.min(saved.y, desktop.h - 30));
     return next.map(win => win.id === tab ? { ...win, x, y, w, h } : win);
@@ -3401,12 +3481,11 @@
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
       return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - 340)), y: Math.max(0, Math.min(Math.floor((H - 128) / 2), H - 400)), w: 340, h: 400 };
     }
-    // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): the 640 base x GetScaleFactor + 8, the right
-    // panel's PANEL_WIDTH_RIGHT 280 (open by default), WND_NORMAL_HEIGHT 676 high; within the desktop
+    // the fitting window (fittingWnd.GetWindowWidth / GetFixedWndHeight): 712, its open side panels' widths added
+    // (fittingPanels.ts), WND_NORMAL_HEIGHT 676 high
     if (tab === "fitting") {
-      const scale = Math.min(1, Math.max(0.75, innerWidth / 1400));
       const W = windowsEl?.clientWidth || innerWidth, H = windowsEl?.clientHeight || innerHeight;
-      const w = Math.min(W - neocomSide() - 16, Math.round(640 * scale) + 8 + 280), h = Math.min(H - 16, 676);
+      const w = fittingWindowWidth(), h = 676;
       // where the client first puts it (Window.GetDefaultSizeAndPosition: the base default width 256 and its fixed height 676,
       // centred - natively 1152, 382 on 2560 x 1440, then 1392 wide; docked-window-first-place.py, 14543), within the desktop
       return { x: Math.max(0, Math.min(Math.floor((W - 256) / 2), W - w)), y: Math.max(0, Math.min(Math.floor((H - 676) / 2), H - h)), w, h };
@@ -4238,10 +4317,17 @@
       const close = cmd === "CmdCloseActiveWindow";
       const active = activeWinKey === null ? undefined : wins.find((w) => w.id === activeWinKey && !w.minimized);
       if (active) {
-        if (close) { if (active.id !== "drones") closePlayWindow(active.id, true); }
+        if (close) { if (active.id !== "drones" && active.id !== "chat") closePlayWindow(active.id, true); }
         // (Window.Minimize: SetFocus(None) - none active after)
         else { wins = toggleMinimize(wins, active.id); activeWinKey = null; }
         return true;
+      }
+      const saleOpen = session?.flow.assetSaleAsked.get();
+      if (session && activeWinKey === sellItemsID && saleOpen && !saleOpen.busy) {
+        if (close) { void playUiEvent("ui_object_close_play"); void session.flow.answerAssetSale(saleOpen.n, null); activeWinKey = null; return true; }
+      }
+      if (activeWinKey === marketActionID && marketActionAsked.get()) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeMarketActionWindow(); activeWinKey = null; return true; }
       }
       if (securityStatusDetails && activeWinKey === securityStatusDetails.id && !securityStatusDetails.minimized) {
         if (close) { void playUiEvent("ui_object_close_play"); closeSecurityStatusDetails(); }
@@ -4323,7 +4409,7 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || journalConversations.length > 0 ||
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || marketActionAsked.get() !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
         corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
@@ -4340,6 +4426,8 @@
       for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
       closeFittedRestrictions();
       closeSecurityStatusDetails();
+      closeMarketActionWindow();
+      { const saleOpen = session?.flow.assetSaleAsked.get(); if (saleOpen) void session!.flow.answerAssetSale(saleOpen.n, null); }
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
         const close = w.querySelector<HTMLElement>(".pw-close");
@@ -4675,7 +4763,9 @@
     const cmd = commandForKey(e);
     if (cmd !== UI_POINTER_COMMAND) dismissPointerOverlay();
     const t = e.target as HTMLElement | null;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    // (Escape closes the system menu from any of its settings: the menu opens with the first of them focused)
+    const leavesMenu = cmd === "OnEsc" && systemMenu;
+    if (t && !leavesMenu && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (cmd === UI_POINTER_COMMAND && session && !systemMenu && !e.defaultPrevented) {
       e.preventDefault();
       if (!e.repeat) pointerOverlaySession = session.id;
@@ -4734,7 +4824,7 @@
       if (!chat) return;
       e.preventDefault();
       if (chat.minimized) wins = toggleMinimize(wins, "chat");
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".send-box input")?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".send-box textarea")?.focus());
       return;
     }
     // CmdZoomIn / CmdZoomOut with the star map open (the starmap view the active one): eveCommands._Zoom - the starmap view's ZoomBy
@@ -5571,6 +5661,7 @@
         if (systemID !== undefined) path.push(systemID);
       }
       routeNextNow = { nextSystemID: path.find((x) => x !== read?.currentSystemID) ?? null, firstWaypoint: read?.waypoints[0]?.id ?? null };
+      readSkyAhead(routeNextNow.nextSystemID);
     }).catch(() => {});
     const stopRouteNext = s.flow.waypoints.subscribe(() => readRouteNext());
     let routeNextSystem: number | null = null;
@@ -6402,6 +6493,7 @@
     });
     host.appendChild(v.root);
     view = v;
+    const comingTimer = setInterval(() => { spaceComing = !v.entryReady(); if (!spaceComing) clearInterval(comingTimer); }, 250);
     v.neocomWalletTip(readWalletTip);
     // the Neocom's character sheet button: the pilot's portrait (ButtonCharacterIcon.UpdateIcon: photo.GetPortrait at 256), the
     // image server asked for and the portrait drawn again as it comes; the silhouette where a picture fails to load
@@ -6436,7 +6528,7 @@
       for (const d of t.damageLog) if (d.id > lastDamageID) { v.showDamage(d); logCombatLine(d); }
       lastDamageID = t.damageLog.at(-1)?.id ?? lastDamageID;
     });
-    return () => { disposed = true; stopDamage(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
+    return () => { clearInterval(comingTimer); spaceComing = false; disposed = true; stopDamage(); stopRouteNext(); stopRouteNextSystem(); stopNeocomPortrait(); v.dispose(); if (view === v) view = null; };
     });
   });
 
@@ -6613,12 +6705,14 @@
         {/key}
       {:else}
         <div class="fly-hangar" class:planet-covered={planetInMode !== null} bind:this={hangarHost}></div>
+        {#if hangarComing && !entry}<div class="scene-coming" role="status">Loading the hangar...</div>{/if}
       {/if}
       <div class="fly-neocom" bind:this={neocomHost}></div>
     </div>
   {:else}
     <!-- navigation.OnDropData: drones dragged from the bay (the drones window) and dropped on space launch; inventory
          items from the active ship deploy where their type has the deploy component (deploy.DeployAction) -->
+    {#if spaceComing && !entry}<div class="scene-coming" role="status">Loading space...</div>{/if}
     <div class="fly-space" class:planet-covered={planetInMode !== null} bind:this={spaceHost} role="application"
       ondragover={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE) || e.dataTransfer?.types.includes(INV_ITEMS_DRAG_TYPE)) e.preventDefault(); }}
       ondragenter={(e) => { if (e.dataTransfer?.types.includes(DRONE_DRAG_TYPE)) dispatchEvent(new CustomEvent("evejs:drones-space-drag-enter")); }}
@@ -6938,6 +7032,10 @@
         </div>
       </DesktopWindow>
     {/if}
+    <MarketActionWindow store={session.store} flow={session.flow} focused={activeWinKey === marketActionID} z={marketActionZ} desktop={flightDesktopSize} place={() => keptPlace(marketActionID)}
+      onFocus={() => { marketActionZ = topZ() + 1; activeWinKey = marketActionID; }} onPlaced={(placed) => keepPlace({ id: marketActionID, ...placed })} onMinimize={() => (activeWinKey = null)} />
+    <SellItemsWindow store={session.store} flow={session.flow} focused={activeWinKey === sellItemsID} z={sellItemsZ} desktop={flightDesktopSize} place={() => keptPlace(sellItemsID)}
+      onFocus={() => { sellItemsZ = topZ() + 1; activeWinKey = sellItemsID; }} onPlaced={(placed) => keepPlace({ id: sellItemsID, ...placed })} onMinimize={() => (activeWinKey = null)} />
     {#if securityStatusDetails}
       {@const popup = securityStatusDetails}
       <DesktopWindow win={popup} title={popup.title} focused={activeWinKey === popup.id}
@@ -6970,6 +7068,7 @@
     <!-- not the each block's only child: an each that is the only child of its element is emptied by clearing the
          element, which would take the space view's own windows (the overview, Selected Item, ...) kept in it too -->
     <span class="fly-windows-anchor" hidden></span>
+    {#snippet marketOrderTabs()}{#if session}<MarketOrdersHeader part="tabs" id="marketOrders" store={session.store} flow={session.flow} offers={windowActions("marketOrders")} />{/if}{/snippet}
     {#each wins as win (win.id)}
       <ErrorBoundary name={tabLabel(win.id)}>
         {@const minimum = flightWindowMinimum(win.id)}
@@ -6977,11 +7076,14 @@
         {@const collapsedWidth = Math.min(396, flightDesktopSize().w)}
         <DesktopWindow
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
-          title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : captions[win.id] ?? tabLabel(win.id)}
+          title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
-          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "log" ? clientTexture("res:/ui/Texture/WindowIcons/log.png") : win.id === "journal" ? clientTexture("res:/ui/Texture/WindowIcons/journal.png") : win.id === "help" ? clientTexture("res:/ui/Texture/WindowIcons/help.png") : win.id === "auraGuidance" ? clientTexture("res:/UI/Texture/classes/careerPortal/aura/aura_icon_32x32.png") : win.id === "createContract" ? clientTexture($createContractIcon) : null}
-          killable={win.id !== "drones"}
-          resizable={win.id !== "fitting" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
+          frame={windowFrame(win.id)}
+          showTitle={win.id !== "fitting" && win.id !== "chat" && win.id !== "marketOrders"}
+          titleActions={win.id === "marketOrders" ? marketOrderTabs : undefined}
+          icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "createContract" ? clientTexture($createContractIcon) : windowFrame(win.id) === "small" ? null : windowIcon(win.id)}
+          killable={win.id !== "drones" && win.id !== "chat"}
+          resizable={win.id !== "fitting" && win.id !== "loginRewards" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
           resizeWidth={!sheetCollapsed}
           minWidth={sheetCollapsed ? collapsedWidth : minimum.w}
           minHeight={win.id === "industry" && industryBrowserCollapsed ? Math.min(550, minimum.h) : minimum.h}
@@ -7006,7 +7108,11 @@
             {#if win.id === "drones"}<DronesWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "inventory" && !inventoryVaultRequested}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if win.id === "market"}<MarketWindowActions id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)}
+              onOpenWallet={() => open("wallet")} onCaption={(caption) => (marketCaption = caption)} />{/if}
+            {#if win.id === "marketOrders"}<MarketOrdersHeader part="menu" id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
             {#if win.id === "miningScan"}<MiningScanWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if !OWN_WINDOW_MENUS.has(win.id) || (win.id === "scanner" && docked)}<WindowMenuButton id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
           {/snippet}
           <!-- (the drones window in the client's layout: FlyDronesWindow; the workspace keeps DronesPanel) -->
           {#if win.id === "drones"}
@@ -7176,6 +7282,19 @@
   {/if}
 {/if}
 
+{#if entry}
+  {@const row = ($characters?.characters ?? []).find((c) => c.characterID === chosenCharacterID)}
+  <div class="screen entry-screen">
+    <div class="entry-box">
+      <div class="entry-name">{row?.characterName ?? ""}</div>
+      {#if row?.shipName}<div class="entry-ship">{row.shipName}</div>{/if}
+      <progress aria-label={entry.label}></progress>
+      <div class="entry-step" role="status">{entry.label}...</div>
+      <button type="button" class="btn" class:waiting={!entry.canSkip} disabled={!entry.canSkip} onclick={() => entry?.skip.abort()}>Continue without waiting</button>
+    </div>
+  </div>
+{/if}
+
 <style>
   .security-status-details { box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .security-status-details-body { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
@@ -7338,72 +7457,6 @@
   .fly-windows :global(.fit-window .fit-readouts dd) { margin: 0; }
   .fly-windows :global(.fit-window .fit-readouts dd button) { margin-left: -32px; padding: 2px 0 0 32px; height: 32px; min-width: 32px; border: none; background: none;
     white-space: pre; text-align: right; font-size: 12px; line-height: 12px; color: rgba(255, 255, 255, 0.75); cursor: pointer; }
-  /* marketbase.MarketBase: the left side 180 wide (its tabs, the search row 24 high padded 0 8 8 8, the tree on a
-     panel underlay), an 8 divider, the right side's sections */
-  .fly-windows :global(.market-layout.retail) { display: grid; grid-template-columns: 180px 8px minmax(0, 1fr); align-items: start; }
-  .fly-windows :global(.market-layout.retail > section.panel:first-child) { grid-column: 1; grid-row: 1 / span 40; background: rgba(255, 255, 255, 0.03);
-    min-width: 0; overflow: hidden; align-self: stretch; }
-  .fly-windows :global(.market-layout.retail > :not(:first-child)) { grid-column: 3; min-width: 0; }
-  .fly-windows :global(.mkt-tabbar) { display: flex; align-items: stretch; height: 32px; margin: 0; padding: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-  .fly-windows :global(.mkt-tabs) { display: flex; }
-  .fly-windows :global(.mkt-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;
-    text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
-  .fly-windows :global(.mkt-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.8); }
-  .fly-windows :global(.mkt-ghosts) { display: flex; gap: 4px; margin-left: auto; padding-left: 24px; align-items: flex-end; padding-bottom: 4px; }
-  .fly-windows :global(.mkt-ghost) { background: none; border: 1px solid rgba(255, 255, 255, 0.2); padding: 1px 8px; font-size: 12px; color: rgba(255, 255, 255, 0.8); cursor: pointer; }
-  .fly-windows :global(.mkt-ghost:hover), .fly-windows :global(.mkt-ghost.active) { background: rgba(255, 255, 255, 0.1); }
-  .fly-windows :global(.mkt-wallet) { display: flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
-  .fly-windows :global(.mkt-wallet img) { width: 16px; height: 16px; padding: 4px; }
-  /* MarketBase.LoadDetails on the play page: the head (the 64 icon, 8 to the text, the name as EveCaptionMedium and
-     its info icon), the Market Data / Price History tabs; our own heading and "pick an item" line give way to it */
-  .fly-windows :global(.mkt-details > h2), .fly-windows :global(.mkt-details > p.note:first-of-type) { display: none; }
-  .fly-windows :global(.mkt-head) { display: flex; align-items: center; min-height: 64px; gap: 8px; margin: 8px 0; }
-  .fly-windows :global(.mkt-head-icon .type-icon), .fly-windows :global(.mkt-head-icon .type-icon img) { width: 64px; height: 64px; }
-  .fly-windows :global(.mkt-head-text) { display: flex; align-items: center; gap: 8px; }
-  .fly-windows :global(.mkt-head-name) { font-size: 20px; color: #fff; }
-  .fly-windows :global(.mkt-group-trace) { background: none; border: 0; padding: 0; color: var(--color-text-muted); font-size: 12px; text-align: left; }
-  .fly-windows :global(.mkt-find-type) { display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; }
-  .fly-windows :global(.mkt-find-type img) { width: 16px; height: 16px; }
-  .fly-windows :global(.mkt-browse-settings) { display: inline-grid; place-items: center; padding: 0; width: 24px; height: 24px; min-height: 0; flex: 0 0 24px; }
-  .fly-windows :global(.mkt-browse-settings img) { width: 16px; height: 16px; }
-  .fly-windows :global(.market-picker .pick-row[aria-current="true"]) { background: rgba(88, 168, 196, 0.25); }
-  .fly-windows :global(.mkt-info) { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.6); background: none; color: #fff;
-    font: italic 700 10px/14px serif; padding: 0; cursor: pointer; }
-  .fly-windows :global(.mkt-dtabs) { display: flex; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 6px; }
-  .fly-windows :global(.mkt-dtabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; font-size: 12px;
-    text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
-  .fly-windows :global(.mkt-dtabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.8); }
-  .fly-windows :global(.mkt-details.detail-marketdata .mkt-history) { display: none; }
-  .fly-windows :global(.mkt-details.detail-pricehistory > :not(.mkt-head):not(.mkt-dtabs):not(.mkt-history)) { display: none; }
-  /* MarketData's two scrolls: a caption each, the columns' header row, rows 1 apart, numbers to the right, the price
-     white (quote.py GetPrice's 0xFFFFFFFF) */
-  .fly-windows :global(.mkt-quote-cap) { font-size: 16px; text-transform: none; letter-spacing: 0; color: #fff; margin: 6px 0 4px; }
-  .fly-windows :global(.mkt-quote-scroll) { max-height: 220px; overflow: auto; border: 1px solid rgba(255, 255, 255, 0.08); }
-  .fly-windows :global(.mkt-quote.empty-book .mkt-quote-scroll) { min-height: clamp(72px, 22vh, 220px); }
-  .fly-windows :global(.mkt-quote.empty-book [data-ui-pointer="unique_UI_buyersList"] .mkt-quote-scroll) { min-height: clamp(64px, 17vh, 170px); }
-  .fly-windows :global(.mkt-history.empty-history) { min-height: clamp(160px, 44vh, 430px); }
-  .fly-windows :global(.mkt-quote-scroll table) { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .fly-windows :global(.mkt-quote-scroll th) { position: sticky; top: 0; background: #1b1d20; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6);
-    padding: 3px 6px; white-space: nowrap; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-  .fly-windows :global(.mkt-quote-scroll td) { padding: 2px 6px; white-space: nowrap; color: rgba(255, 255, 255, 0.75); border-bottom: 1px solid rgba(255, 255, 255, 0.03); }
-  .fly-windows :global(.mkt-quote-scroll .r) { text-align: right; }
-  .fly-windows :global(.mkt-quote-scroll td.price) { color: #fff; }
-  .fly-windows :global(.mkt-quote-scroll tbody tr) { cursor: pointer; }
-  .fly-windows :global(.mkt-quote-scroll tbody tr:hover) { background: rgba(255, 255, 255, 0.06); }
-  .fly-windows :global(.mkt-quote-scroll th button) { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-  .fly-windows :global(.mkt-quote-buttons) { display: flex; justify-content: flex-end; gap: 6px; padding-top: 16px; }
-  .fly-windows :global(.mkt-primary) { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 12px; color: #fff; cursor: pointer;
-    background: rgba(88, 168, 196, 0.35); border: 1px solid rgba(88, 168, 196, 0.8); }
-  .fly-windows :global(.mkt-primary img) { width: 16px; height: 16px; }
-  /* the page's own Offer to buy / to sell row stays (the client's sell goes from the inventory); the Place Buy Order
-     button below the lists is the client's way to the buy draft */
-  /* the browse tree's group rows as listgroup.ListGroup's: 20 high, the expander 16 at 4, the icon 16 at 22, the
-     label after it; no chevron of our own */
-  .fly-windows :global(.market-layout.retail .pick-group) { position: relative; min-height: 20px; padding: 2px 4px 2px 42px; }
-  .fly-windows :global(.market-layout.retail .pick-group .pick-chevron) { display: none; }
-  .fly-windows :global(.market-layout.retail .mkt-expander) { position: absolute; left: 4px; top: calc(50% - 8px); width: 16px; height: 16px;
-    transform: rotate(-90deg); opacity: 0.8; }
-  .fly-windows :global(.market-layout.retail .mkt-group-icon) { position: absolute; left: 22px; top: calc(50% - 8px); width: 16px; height: 16px; }
   /* ContractsWindow's header tabs (TabNavigationWindowHeader): the start page, My Contracts, Contract Search */
   .fly-windows :global(.con-tabs) { display: flex; gap: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
   .fly-windows :global(.con-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 14px; font-size: 13px;

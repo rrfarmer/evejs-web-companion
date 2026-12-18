@@ -43,7 +43,8 @@ own variants, so a fresh cache does not need a separate pass.
   groups, from `res:/staticdata/defaultoverviews.fsdbinary`, decoded by `lib/defaultOverviews.mjs`) and
   its first tabs (General, Mining, WarpTo), named in the client's English from its localization file.
 
-For a new build, pass the matching SDE JSONL directory and regenerate the shared tables:
+The BFF makes the shared tables of a new build at its first start, from the SDE folder of that build beside
+the server's own. To make them by hand, pass the matching SDE JSONL directory:
 
 ```
 node tools/client-extract/extract.mjs --client "<EVE install>" --sde "<matching SDE JSONL>" --type-graphics --gfx-turrets --ammo-colors --sof-materials --overview --star-map --fitting-scene
@@ -64,7 +65,8 @@ play view does, and `?planet=40009082&system=30000142` draws a planet.
 
 The optional BFF container can serve a pre-extracted cache mounted read-only at
 `/app/_local/client-assets`. For on-demand extraction inside the container, the cache must be writable
-and the configured client and SDE paths must be accessible there.
+and the configured client and SDE paths must be accessible there. The `.fsdbinary` tables come from
+`_local/client-tables/<build>`, which `PrepareClientData.bat` makes on Windows (`lib/clientTable.mjs`).
 
 ## What is in `lib/`
 

@@ -51,6 +51,7 @@ import type {
   FleetAction,
   ScannerCenterState,
   IndustryBlueprintRow,
+  IndustryCorporation,
   IndustryDefinition,
   IndustryFacilityRow,
   IndustryJobRow,
@@ -373,6 +374,8 @@ export type FeedEvent =
       readonly jobsError: string | null;
       readonly facilitiesError: string | null;
     }
+  // The corporation's blueprints and jobs ("Owned by my corporation"); null lets them go.
+  | { readonly type: "industry/corporation-loaded"; readonly corporation: IndustryCorporation | null }
   // Static blueprint recipes, merged in after the live read named the types.
   | {
       readonly type: "industry/definitions";

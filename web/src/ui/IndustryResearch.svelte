@@ -126,14 +126,15 @@
 <section class="ind-research" aria-label="Research">
   <div class="ind-scroll" aria-busy={loading}>
     <table>
-      <thead><tr>
+      <!-- Scroll.LoadContent: no headers over the noContentHint. -->
+      {#if projects.length}<thead><tr>
         {#each headers as [label, fallback], index (label)}
           <th scope="col" class:r={index >= 2 && index <= 4}
             aria-sort={index === sortColumn ? (descending ? "descending" : "ascending") : "none"}>
             <button type="button" onclick={() => sortBy(index)}>{word(label, fallback)}</button>
           </th>
         {/each}
-      </tr></thead>
+      </tr></thead>{/if}
       <tbody>
         {#each ordered as { row, values } (row.agentID)}
           <!-- The research row exposes selection and its menu to both pointer and keyboard. -->
@@ -156,7 +157,7 @@
             <td class="r">{values[4]}</td><td>{values[5]}</td>
           </tr>
         {:else}
-          <tr><td class="ind-none" colspan={headers.length}>
+          <tr class="ind-none-row"><td class="ind-none" colspan={headers.length}>
             {loading ? "Loading…" : failed ? "Research data is unavailable." : word(emptyLabel, "You aren't performing any research")}
           </td></tr>
         {/each}

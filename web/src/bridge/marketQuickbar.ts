@@ -126,6 +126,85 @@ export function typesUnderFolder(quickbar: Quickbar, folderID: number): Map<numb
   return new Map(order.map((typeID) => [typeID, counted.get(typeID)!]));
 }
 
+/** The types in the folder itself, not in its folders (quickbarUtil.GetTypIDsInFolder: what the market ticker shows). */
+export function typesInFolder(quickbar: Quickbar, folderID: number): number[] {
+  return quickbar.entries.flatMap((entry) => (entry.parent === folderID && isType(entry) ? [entry.label] : []));
+}
+
+/**
+ * The quickbar as the client writes it to the clipboard (textImporting/exportQuickbar.py): a line each, a folder's begun
+ * by one + more than the folders it is in, a type's by as many - as the folders it is in, and its extra text in [ ].
+ * The folders come before the types, each by name.
+ */
+export function quickbarText(quickbar: Quickbar, typeName: (typeID: number) => string): string {
+  const lines: string[] = [];
+  const write = (parent: number, depth: number): void => {
+    const entries = childrenOf(quickbar, parent);
+    for (const folder of entries.filter(isFolder).sort((a, b) => a.label.localeCompare(b.label))) {
+      lines.push(`${"+".repeat(depth + 1)} ${folder.label}`);
+      write(folder.id, depth + 1);
+    }
+    for (const { name, extraText } of entries.filter(isType).map((entry) => ({ name: typeName(entry.label), extraText: entry.extraText ?? "" }))
+      .sort((a, b) => a.name.localeCompare(b.name))) {
+      lines.push(`${"-".repeat(depth)}${depth > 0 ? " " : ""}${name}${extraText === "" ? "" : ` [${extraText}]`}`);
+    }
+  };
+  write(0, 0);
+  return lines.join("\r\n");
+}
+
+export type QuickbarLine =
+  | { readonly kind: "folder"; readonly depth: number; readonly name: string }
+  | { readonly kind: "type"; readonly depth: number; readonly text: string; readonly extraText: string | number };
+
+/** The lines of a quickbar's text (textImporting/importQuickbar.py), each a folder or a type and how deep it is. */
+export function quickbarLines(text: string): QuickbarLine[] {
+  return text.split(/\r\n|\r|\n/).flatMap((raw): QuickbarLine[] => {
+    const line = raw.trim();
+    if (line === "") return [];
+    const folder = /^(\++)\s*(.*)$/.exec(line);
+    if (folder) return folder[2] === "" ? [] : [{ kind: "folder", depth: folder[1]!.length - 1, name: folder[2]! }];
+    const [, marks, rest] = /^(-*)\s*(.*)$/.exec(line)!;
+    const extra = /^(.*?)\s*\[([^[\]]*)\]\s*$/.exec(rest!);
+    const kept = extra ? extra[2]!.trim() : "";
+    const name = extra ? extra[1]! : rest!;
+    return name === "" ? [] : [{ kind: "type", depth: marks!.length, text: name, extraText: /^\d+$/.test(kept) ? Number(kept) : kept }];
+  });
+}
+
+/**
+ * The quickbar with the lines put in: each folder under the last one a step above it, each type in the folder it is
+ * under. `typeOf` gives the type a line's text names; a line that names none is in `failed`. `replace` empties the
+ * quickbar first.
+ */
+export function importQuickbar(
+  quickbar: Quickbar,
+  lines: readonly QuickbarLine[],
+  typeOf: (text: string) => number | null,
+  replace: boolean,
+): { readonly quickbar: Quickbar; readonly added: number; readonly failed: readonly string[] } {
+  let next: Quickbar = replace ? EMPTY_QUICKBAR : quickbar;
+  let added = 0;
+  const failed: string[] = [];
+  const open: number[] = [];
+  const within = (depth: number): number => open[Math.min(depth, open.length) - 1] ?? 0;
+  for (const line of lines) {
+    if (line.kind === "folder") {
+      const made = addFolder(next, line.name, within(line.depth));
+      next = made.quickbar;
+      open.length = Math.min(open.length, line.depth);
+      open.push(made.folder.id);
+      added += 1;
+      continue;
+    }
+    const typeID = typeOf(line.text);
+    if (typeID === null) { failed.push(line.text); continue; }
+    next = addType(next, typeID, within(line.depth), line.extraText);
+    added += 1;
+  }
+  return { quickbar: next, added, failed };
+}
+
 /** The quickbar as kept (JSON of the entries and the last number); EMPTY_QUICKBAR for anything else. */
 export function quickbarFromJson(text: string | null): Quickbar {
   if (text === null) return EMPTY_QUICKBAR;

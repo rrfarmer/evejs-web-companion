@@ -36,6 +36,12 @@ export interface LoginCampaign {
   /** How many days it runs; null for a campaign without end. */
   readonly duration: number | null;
   readonly rookie: boolean;
+  /** static_data's titleMessageID and subtitleMessageID: the header's two lines, the client's own messages; absent where not said. */
+  readonly titleMessageID?: number;
+  readonly subtitleMessageID?: number;
+  /** windowHeaderBackgroundWide, and the Narrow one the client takes where a seasonal campaign stands beside it: res: paths. */
+  readonly backgroundWide?: string;
+  readonly backgroundNarrow?: string;
   /** Every day's reward, in order of the day. */
   readonly days: readonly LoginRewardDay[];
   /** The day the next claim is of, from 1. */
@@ -60,6 +66,12 @@ const wholeOf = (value: JsonValue | undefined): number | null => {
   const long = unwrapLong(value);
   return long !== null && long >= BigInt(Number.MIN_SAFE_INTEGER) && long <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(long) : null;
 };
+
+/** A picture of the client's own interface; null for anything else a server may say. */
+export function interfaceTexture(wire: unknown): string | null {
+  const value = typeof wire === "object" && wire !== null ? (wire as { value?: unknown }).value : wire;
+  return typeof value === "string" && /^res:\/ui\/texture\/[a-z0-9_./ -]+\.(?:png|jpg|dds)$/i.test(value) && !value.includes("..") ? value : null;
+}
 
 const msOf = (value: JsonValue | undefined): number | null => filetimeToUnixMs(unwrapLong(value));
 
@@ -92,10 +104,18 @@ export function decodeLoginCampaign(result: JsonValue): LoginCampaign | null {
   days.sort((one, other) => one.day - other.day);
   const progress = progressOf(readKeyVal(result, "item_progress"));
   const duration = wholeOf(readKeyVal(staticData, "campaign_duration"));
+  const titleMessageID = wholeOf(readKeyVal(staticData, "titleMessageID"));
+  const subtitleMessageID = wholeOf(readKeyVal(staticData, "subtitleMessageID"));
+  const backgroundWide = interfaceTexture(readKeyVal(staticData, "windowHeaderBackgroundWide"));
+  const backgroundNarrow = interfaceTexture(readKeyVal(staticData, "windowHeaderBackgroundNarrow"));
   return {
     campaignID,
     duration: duration !== null && duration > 0 ? duration : null,
     rookie: unwrapBool(readKeyVal(staticData, "is_rookie_campaign")) === true,
+    ...(titleMessageID !== null && titleMessageID > 0 ? { titleMessageID } : {}),
+    ...(subtitleMessageID !== null && subtitleMessageID > 0 ? { subtitleMessageID } : {}),
+    ...(backgroundWide !== null ? { backgroundWide } : {}),
+    ...(backgroundNarrow !== null ? { backgroundNarrow } : {}),
     days,
     // get_campaign_reward_idx (183 to 187): the first day where the progress says none.
     nextDay: progress.nextDay !== null && progress.nextDay > 0 ? progress.nextDay : 1,

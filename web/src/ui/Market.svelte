@@ -14,7 +14,7 @@
   // client-local service called `marketQuote`; there is no server call for it.
   // So it is implemented client-side here too, which is also why re-sorting the
   // book costs no round-trip.
-  import { getContext, onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { portal } from "./portal.ts";
   import { marketDetailsTarget } from "./marketDetails.ts";
   import {
@@ -40,7 +40,6 @@
   import type { AppFlow } from "../app/flow.ts";
   import type { MarketTypeMatch } from "../app/api.ts";
   import type { MarketOrderRow, MarketOwnOrderRow, MarketSide } from "../store/types.ts";
-  import type { MarketGroupScope } from "../bridge/market.ts";
   import { MARKET_POINTERS } from "../play/uiPointer.ts";
   import { resolvedName, type NameRef } from "../store/names.ts";
   // R27 — the shared item icon: one cached picture per thing, falling back
@@ -50,12 +49,10 @@
   import { blueprintIconStyle } from "./blueprintIconStyle.ts";
   import MarketPriceHistory from "./MarketPriceHistory.svelte";
   import ShipTraits from "./ShipTraits.svelte";
-  import { clientTexture } from "./skillGroupIcons.ts";
   import NamePopup from "./NamePopup.svelte";
+  import { MARKET_WORDS as QUICKBAR_WORDS } from "./marketWords.ts";
   import { marketQuickbar, changeQuickbar } from "./marketQuickbar.ts";
-  import { ASSET_ITEM_DRAG_MIME, MARKET_ITEM_DRAG_MIME, decodeAssetItemDrag, decodeMarketItemDrag } from "./dragDrop.ts";
-  import { LINK_DRAG_TYPE } from "../bridge/skillPlanLink.ts";
-  import { linkScheme, parseShowInfoUrl } from "../bridge/showInfoLink.ts";
+  import { ASSET_ITEM_DRAG_MIME, MARKET_ITEM_DRAG_MIME, decodeAssetItemDrag } from "./dragDrop.ts";
   import {
     addFolder,
     addType,
@@ -75,33 +72,23 @@
   import { assetSearchTextForType } from "../bridge/assetSearch.ts";
   import type { JsonValue } from "../bridge/wire.ts";
   import type { TypeMetaFacts } from "../app/api.ts";
-  import type { RequiredSkills } from "../bridge/missingSkills.ts";
   import { showInfo } from "./showInfo.ts";
-  import { buyMarketType, showMarketDetails } from "./marketDetails.ts";
+  import { showMarketDetails } from "./marketDetails.ts";
   import { findInContracts } from "./contractsSearch.ts";
   import { findInPersonalAssets } from "./assetsSearch.ts";
   import { compareType } from "./typeCompare.ts";
   import PlaceRouteMenu from "./PlaceRouteMenu.svelte";
-  import type { MarketBrowseIndex, MarketGroupNode, MarketTypeLocation } from "../app/api.ts";
+  import type { MarketGroupNode } from "../app/api.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
-  import { celestialRouteEntries, isDeprecatedStationType, isWaypointPlace } from "../nav/waypoints.ts";
-  import { avoidanceItems } from "../nav/autopilotSettings.ts";
-  import { AVOID_WORDS, avoidEntryWords } from "./avoidLocation.ts";
   import { startLinkDrag } from "./linkFollowers.ts";
-  import type { BookmarkPlace } from "../bridge/locationsList.ts";
-  import BookmarkWindow from "./BookmarkWindow.svelte";
-  import HomeStationPanel from "./HomeStationPanel.svelte";
+  import MarketPlaceMenu from "./MarketPlaceMenu.svelte";
   import { fittedColumnWidth } from "./scrollColumnFit.ts";
-  import { hasMoonStationManagerRole } from "../bridge/moonMining.ts";
 
-  let { store, flow, ordersOnly = false, onOpenOrders, onToggleStore, onOpenIndustry, onBuyPlex, onShowSystem, onShowMapBrowser, onOpenStructureProfile }: {
+  let { store, flow, ordersOnly = false, onOpenIndustry, onShowSystem, onShowMapBrowser, onOpenStructureProfile }: {
     store: ClientStore;
     flow: AppFlow;
     ordersOnly?: boolean;
-    onOpenOrders?: () => void;
-    onToggleStore?: () => void;
     onOpenIndustry?: () => void;
-    onBuyPlex?: () => void;
     onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void;
     onOpenStructureProfile?: (structureID: number) => void;
@@ -112,14 +99,11 @@
   // svelte-ignore state_referenced_locally
   const station = store.station;
   // svelte-ignore state_referenced_locally
-  const identity = store.session;
-  // svelte-ignore state_referenced_locally
   const names = store.names;
   // svelte-ignore state_referenced_locally
   const words = store.words;
   const skills = $derived(store.skills);
   const fitting = $derived(store.fitting);
-  const traits = $derived(flow.shipTraits);
   const quickbar = marketQuickbar;
 
   // --- The Quickbar (the market window's left tabs, marketbase.py 378 to 381: Browse and Quickbar) ---------------
@@ -138,140 +122,6 @@
   // Edit Additional Text, Remove; then Show Info, View Market Details, Find in Contracts, Find Personal Assets and
   // Compare as the type's menu offers them (menusvc.GetMenuFromItemIDTypeID). A browsed type's menu (OnTypeMenu, 1489 to
   // 1496): Add to Market Quickbar and Show Info.
-  const QUICKBAR_WORDS: Readonly<Record<string, string>> = {
-    "UI/Market/Browse": "Browse",
-    // (MarketBase's right-side tab bar and the window's WalletBalance, asked with these)
-    "UI/Common/Details": "Details",
-    // MarketData's lists (marketbase.MarketData, quote.py's cells)
-    "UI/Market/Marketbase/Sellers": "Sellers",
-    "UI/Market/Marketbase/Buyers": "Buyers",
-    "UI/Market/Marketbase/Jumps": "Jumps",
-    "UI/Common/Quantity": "Quantity",
-    "UI/Market/Marketbase/Price": "Price",
-    "UI/Common/Location": "Location",
-    "UI/Market/Marketbase/ExpiresIn": "Expires in",
-    "UI/Common/Range": "Range",
-    "UI/Market/MarketQuote/HeaderMinVolumn": "Min Volume",
-    "UI/Common/LocationTypes/Station": "Station",
-    "UI/Common/LocationTypes/System": "System",
-    "UI/Market/Marketbase/PowerRequirementMet": "Powergrid requirement met",
-    "UI/Market/Marketbase/PowerRequirementNotMet": "Powergrid requirement not met",
-    "UI/Market/Marketbase/CpuRequirementMet": "CPU requirement met",
-    "UI/Market/Marketbase/CpuRequirementNotMet": "CPU requirement not met",
-    "UI/ExpertSystem/AssociatedSystemAvailable": "An Expert System is available for this item",
-    "UI/ExpertSystem/AssociatedSystemActive": "An Expert System is active for this item",
-    "UI/Common/LocationTypes/SolarSystem": "Solar System",
-    "UI/Common/LocationTypes/Region": "Region",
-    "UI/Common/LocationTypes/Unreachable": "Unreachable",
-    "UI/Market/MarketQuote/NumberOfJumps": "{[numeric]num} Jumps",
-    "UI/Market/MarketQuote/Expired": "Expired",
-    "UI/Market/Marketbase/CommandPlaceBuyOrder": "Place Buy Order",
-    "UI/Common/Groups": "Groups",
-    "Tooltips/Market/MarketGroupsTab": "Browse items in the selected group",
-    "UI/Market/Marketbase/SelectGroupToBrowse": "Select a market group to browse.",
-    "UI/Market/Marketbase/NoItemsAvailable": "There are no items available in this market group.",
-    "UI/Market/Marketbase/DisableShowOnlyAvailable": 'Try to turn off the "Show only available" check box on the left if you want to browse the items that are in this market group.',
-    "UI/Market/ShowOnlyAvailable": "Show only available",
-    "UI/Market/RangeFilter": "Range Filter",
-    "UI/Market/FiltersDontApply": "Filters don't apply when search is active",
-    "UI/Market/Marketbase/BrowseFilters": "Browse Filters",
-    "UI/Common/Show all": "Show all",
-    "UI/Market/Marketbase/FilterBySkills": "Filter by skills",
-    "UI/Market/Marketbase/FilterByCPUAndPowergrid": "Filter by CPU and powergrid",
-    "UI/Market/Marketbase/FilterByUntrainedSkills": "Filter by untrained skills",
-    "UI/Browser/BrowserSettings/ResetCacheLocation": "Reset",
-    "UI/Common/LocationTypes/Station": "Station",
-    "UI/Common/LocationTypes/SolarSystem": "Solar System",
-    "UI/Common/LocationTypes/Region": "Region",
-    "UI/Market/Marketbase/NoneAvailable": "None available",
-    "UI/Market/Marketbase/BestPriceIn": "Best price in {place} is:",
-    "UI/Market/Marketbase/InThisStation": "in this station",
-    "UI/Market/Marketbase/InThisSystem": "in this system",
-    "UI/Market/Marketbase/JumpsAway": '{jumps} {[numeric]jumps -> "jump", "jumps"} away.',
-    "UI/Market/Marketbase/UnitsAvailable": "Units available: {quantity}, {numberOfJumps}",
-    "UI/Market/Marketbase/UnitsAvailableGlobal": "Units available: {quantity}",
-    "UI/Common/LocationTypes/System": "System",
-    "UI/Market/Marketbase/CommandViewDetails": "View Details",
-    "UI/Market/MarketQuote/CommandBuy": "Buy",
-    "UI/Industry/ViewInIndustry": "View in Industry",
-    "UI/Market/Marketbase/ExportToFile": "Export to File",
-    "Tooltips/Market/MarketDetailsExportFile": "Export the order book to a text file",
-    "UI/Market/MarketWindow/ExportNoData": "There were no buy or sell orders found.",
-    // the Price History tab (pricehistorychart.py, marketGraph.py)
-    "UI/PriceHistory/ShowGraph": "Show Graph",
-    "UI/PriceHistory/ShowTable": "Show Table",
-    "/Carbon/UI/Common/Time": "Time",
-    "UI/Common/DateWords/Month": "Month",
-    "UI/Common/DateWords/Months": "Months",
-    "UI/Common/DateWords/Year": "Year",
-    "UI/Common/DateWords/Days": "Days",
-    "UI/Common/Date": "Date",
-    "UI/Market/PriceHistory": "Orders",
-    "UI/Market/PriceHistory/Quantity": "Quantity",
-    "UI/Market/PriceHistory/LowestPrice": "Lowest",
-    "UI/Market/PriceHistory/HighestPrice": "Highest",
-    "UI/Market/PriceHistory/AveragePrice": "Average",
-    "UI/PriceHistory/MedianDayPrice": "Median Day Price",
-    "UI/PriceHistory/MinMax": "Min/Max",
-    "UI/PriceHistory/MovingAvg": "Moving Avg. ({numDays})",
-    "/Carbon/UI/Common/WrittenDateTimeQuantityShort/Day": "{value}d",
-    "UI/PriceHistory/DonchianChannel": "Donchian Channel",
-    "UI/PriceHistory/Volume": "Volume",
-    "UI/Market/Marketbase/NoTypeSelected": "No Type Selected",
-    "UI/Market/Marketbase/FindInBrowseTab": "Find Group in Browse Tab",
-    "UI/Market/Marketbase/NoTypeToBuy": "You cannot place a buy order when there is no type selected",
-    "UI/Market/MarketData": "Market Data",
-    "UI/Market/Marketbase/PriceHistory": "Price History",
-    "Tooltips/Market/MarketDetailsData": "The orders for the selected item",
-    "Tooltips/Market/MarketDetailsHistory": "The selected item's price history",
-    "Tooltips/StationServices/MarketOrders": "Market Orders",
-    "UI/VirtualGoodsStore/VgsName": "New Eden Store",
-    "UI/VirtualGoodsStore/Buttons/BuyPlex": "Buy PLEX",
-    "Tooltips/Neocom/Vgs_description": "Open the New Eden Store",
-    "UI/Market/Multibuy": "Multibuy",
-    "UI/Market/Multibuy_description": "Buy several items at once",
-    "Tooltips/Market/MarketDetailsTab": "The selected item's orders",
-    "UI/Commands/OpenWallet": "Open the wallet",
-    "UI/Market/WalletBalanceUnavailable": "Unavailable",
-    "UI/Market/QuickBar": "Quickbar",
-    "UI/Market/FactionAndStoryline": "Faction & Storyline",
-    "Tooltips/Market/MarketQuickbarNewFolder": "Make a folder",
-    "Tooltips/Market/MarketQuickbarReset": "Empty it",
-    "UI/Market/Marketbase/FolderName": "Folder",
-    "UI/Market/Marketbase/TypeFolderName": "Its name",
-    "UI/Market/Marketbase/QuickbarTypeNameWithExtraText": "{typeName} [{extraText}]",
-    "UI/Market/Marketbase/NotAvailableOnMarket": "Not sold on the market",
-    "UI/Market/Marketbase/EditAdditionalText": "Change its note",
-    "UI/Market/Marketbase/AddAdditionalText": "Give it a note",
-    "UI/Market/Marketbase/TypeInAdditionalText": "Its note",
-    "UI/Market/Remove": "Take out",
-    "UI/Market/NewFolder": "Make a folder",
-    "/Carbon/UI/Controls/ScrollEntries/ChangeLabel": "Rename",
-    "/Carbon/UI/Controls/ScrollEntries/DeleteFolder": "Delete",
-    "/Carbon/UI/Controls/ScrollEntries/TypeInNewName": "New name",
-    "/Carbon/UI/Controls/ScrollEntries/TypeInNewFolderName": "The folder's new name",
-    "UI/Market/MarketQuote/BuyAll": "Buy them all",
-    "UI/Common/PleaseTypeSomething": "Type something first.",
-    "UI/Common/Expand": "Open it",
-    "UI/Common/Collapse": "Close it",
-    "UI/Common/NothingFound": "Nothing here",
-    "UI/Common/Buttons/OK": "OK",
-    "UI/Common/Buttons/Cancel": "Cancel",
-    "UI/Common/Buttons/Yes": "Yes",
-    "UI/Common/Buttons/No": "No",
-    "UI/Inventory/ItemActions/AddTypeToMarketQuickbar": "Put in the quickbar",
-    "UI/Commands/ShowInfo": "About it",
-    "UI/Inventory/ItemActions/ViewTypesMarketDetails": "Its market",
-    "UI/Inventory/ItemActions/FindInContracts": "Contracts of it",
-    "UI/Inventory/ItemActions/FindPersonalAssets": "Where you have it",
-    "UI/Inventory/AssetSearch/KeywordTypeExact": "typeExact",
-    "UI/Compare/CompareButton": "Side by side",
-    "dialog:ResetQuickbar/title": "Empty the quickbar?",
-    "dialog:ResetQuickbar/body": "Everything in the quickbar goes.",
-    "dialog:ConfirmDeleteFolder/title": "Delete the folder?",
-    "dialog:ConfirmDeleteFolder/body": "The folder and all in it go.",
-    "dialog:cannotTradeOnMarket/body": "{[item]typeID.name} is not traded on the market.",
-  };
   function qbWord(label: string, args: Readonly<Record<string, JsonValue>> = {}): string {
     const template = $words.templates[label];
     const text = typeof template === "string" && template !== "" ? template : QUICKBAR_WORDS[label] ?? "";
@@ -334,7 +184,7 @@
     event.preventDefault();
     qbMenu = { ...menu, x: event.clientX, y: event.clientY };
     qbMenuUp = true;
-    if (menu.kind !== "browse" || !onOpenIndustry || groupFacts?.has(menu.typeID) || qbFacts.has(menu.typeID)) return;
+    if (menu.kind !== "browse" || !onOpenIndustry || qbFacts.has(menu.typeID)) return;
     void flow.typeFacts([menu.typeID]).then(facts => {
       if (qbMenu?.kind === "browse" && qbMenu.typeID === menu.typeID) {
         browseMenuCategory = { typeID: menu.typeID, categoryID: facts?.get(menu.typeID)?.categoryID ?? null };
@@ -476,40 +326,8 @@
     event.dataTransfer.dropEffect = "copy";
   }
 
-  function openMultibuy(wanted = new Map<number, number>()): void {
-    void flow.openMultiBuy(wanted).catch(() => {});
-  }
 
-  function overMultibuy(event: DragEvent): void {
-    const data = event.dataTransfer;
-    if (!data || !data.types.some(type => type === MARKET_ITEM_DRAG_MIME || type === ASSET_ITEM_DRAG_MIME || type === LINK_DRAG_TYPE)) return;
-    event.preventDefault();
-    data.dropEffect = "copy";
-  }
 
-  function dropOnMultibuy(event: DragEvent): void {
-    const data = event.dataTransfer;
-    const wanted = decodeMarketItemDrag(data?.getData(MARKET_ITEM_DRAG_MIME));
-    if (!wanted.size) {
-      for (const { typeID } of decodeAssetItemDrag(data?.getData(ASSET_ITEM_DRAG_MIME))) wanted.set(typeID, 1);
-    }
-    const rawLinks = data?.getData(LINK_DRAG_TYPE);
-    if (!wanted.size && rawLinks) {
-      try {
-        const payload: unknown = JSON.parse(rawLinks);
-        for (const item of Array.isArray(payload) ? payload : [payload]) {
-          if (!item || typeof item !== "object" || !("url" in item) || typeof item.url !== "string" || linkScheme(item.url) !== "showinfo") continue;
-          const typeID = parseShowInfoUrl(item.url)?.typeID;
-          if (typeID && typeID > 0) wanted.set(typeID, 1);
-        }
-      } catch { /* malformed link drag */ }
-    }
-    if (!wanted.size) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (wanted.delete(44992)) flow.sayDialog("CannotPutPlexInMarketMultiBuy", null, "PLEX cannot be added to Multibuy.");
-    openMultibuy(wanted);
-  }
 
   function dragMarketType(event: DragEvent, typeID: number, quantity = 1): void {
     const data = event.dataTransfer;
@@ -557,7 +375,7 @@
   let error = $state("");
 
   /** Which of the four views is showing. */
-  let tab = $state<"book" | "groups" | "orders" | "trades" | "escrow">("book");
+  let tab = $state<"book" | "orders" | "trades" | "escrow">("book");
   let ordersReady = $state(false);
   let orderPage = $state<"orders" | "corporation" | "history">("orders");
   let exportNote = $state("");
@@ -573,10 +391,7 @@
   const orderPilotID = $derived($station.online?.characterID);
   const orderRowMenu = new ContextMenu();
   let orderMenuRequest = 0;
-  let orderBookmark = $state<BookmarkPlace | null>(null);
-  let orderHomeStationID = $state<number | null>(null);
-  /** menuFunctions._SetStructureName's NamePopup: the structure, its fixed "<system> - " prefix and the name it starts with. */
-  let orderNaming = $state<{ readonly structureID: number; readonly prefix: string; readonly value: string } | null>(null);
+  let placeMenu = $state<ReturnType<typeof MarketPlaceMenu>>();
   function closeOrderRowMenu() {
     orderMenuRequest++;
     orderRowMenu.close();
@@ -593,18 +408,6 @@
     compare: ["UI/Compare/CompareButton", "Compare"],
     location: ["UI/Common/Location", "Location"],
     system: ["UI/Common/SolarSystem", "Solar System"],
-    destination: ["UI/Inflight/SetDestination", "Set Destination"],
-    add: ["UI/Inflight/AddWaypoint", "Add Waypoint"],
-    remove: ["UI/Inflight/RemoveWaypoint", "Remove Waypoint"],
-    bookmark: ["UI/Inflight/BookmarkLocation", "Save Location…"],
-    map: ["UI/Commands/ShowLocationOnMap", "Show on Map"],
-    mapBrowser: ["UI/Inflight/ShowInMapBrowser", "Show in Mapbrowser (Solar System)"],
-    home: ["UI/Menusvc/SetHomeStation", "Set Home Station"],
-    travel: ["UI/Fleet/FleetBroadcast/Commands/BroadcastTravelTo", "Broadcast: Travel To"],
-    editProfile: ["UI/Commands/EditProfileForStructure", "Edit Profile for Structure"],
-    setName: ["UI/Commands/SetName", "Set Name"],
-    nameCaption: ["UI/Menusvc/SetName", "Set Name"],
-    nameLabel: ["UI/Menusvc/TypeInNewName", "Type in new name"],
   } as const;
   const orderExportWords = [
     "UI/Market/Orders/MyOrders", "UI/Market/Orders/CorporationOrders", "UI/Market/Orders/MyOrderHistory",
@@ -665,82 +468,6 @@
     const [path, fallback] = orderMenuWords[key];
     return { path, label: qbWord(path) || fallback, run };
   }
-  function runOrderLocationAction(action: () => Promise<void>): void {
-    void action().catch(cause => {
-      if (cause?.code === "SESSION_REQUEST_RETIRED") return;
-      const note = cause instanceof Error ? cause.message : String(cause);
-      flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", note]] }, note);
-    });
-  }
-  function orderLocationActions(place: NonNullable<Awaited<ReturnType<AppFlow["marketOrderLocation"]>>>): ContextEntry[] {
-    const { id, typeID, systemID } = place;
-    const answer: ContextEntry[] = [];
-    const flight = store.flight.get().status;
-    const online = store.station.get().online;
-    const here = flight?.solarSystemID ?? online?.solarSystemID ?? null;
-    const waypoint = isWaypointPlace(id, place.kind === "structure");
-    const route = celestialRouteEntries(id, waypoint, here, flow.waypoints.get());
-    const info = typeID === null ? null : { ...orderMenuEntry("info", () => showInfo(place.kind === "system"
-      ? { kind: "mapLocation", typeID, itemID: id } : { kind: "spaceObject", typeID, itemID: id })), info: true };
-    // OrderEntry.GetMenu's Location submenu (3698585): Show Info leads for a station and a structure alike
-    if (place.kind !== "system" && info) answer.push(info);
-    if (route.setDestination) answer.push(orderMenuEntry("destination", () => flow.setDestination(id)));
-    if (route.addWaypoint) answer.push(orderMenuEntry("add", () => flow.addWaypoint(id)));
-    if (route.removeWaypoint) answer.push(orderMenuEntry("remove", () => flow.clearWaypoints(id)));
-    const deprecated = typeID !== null && isDeprecatedStationType(typeID);
-    const ownStructure = place.structure?.inSpace === true && online != null && place.structure.ownerID === online.corporationID;
-    // celestialCheckers.OfferSetName: the owner corporation's Station Manager (2048) or Director (1), the structure in space
-    const prefixSystem = systemID === null ? "" : resolvedName($names.resolved, "system", systemID, "");
-    if (ownStructure && prefixSystem && (BigInt(online.corpRole ?? "0") & 2049n) !== 0n) {
-      answer.push(orderMenuEntry("setName", () => {
-        orderBookmark = null;
-        orderHomeStationID = null;
-        // deployment.GetStructureNamePrefix: "<solar system> - ", put before a current name that lacks it
-        const prefix = `${prefixSystem} - `;
-        const current = stationName(id);
-        orderNaming = { structureID: id, prefix, value: current.startsWith(prefix) ? current : prefix + current };
-      }));
-    }
-    if (ownStructure && hasMoonStationManagerRole(online!.corpRole) && onOpenStructureProfile) {
-      answer.push(orderMenuEntry("editProfile", () => onOpenStructureProfile(id)));
-    }
-    if (typeID !== null && waypoint && !deprecated && store.fleet.get().availability === "ready") {
-      answer.push({
-        ...orderMenuEntry("travel", () => runOrderLocationAction(() => flow.broadcastTravelToLocation(id, typeID))),
-        icon: "res:/UI/Texture/classes/Fleet/Broadcast/16/travelTo.png",
-      });
-    }
-    // A station's Save Location precedes Set Home Station in the installed menu (13897)
-    if (place.kind !== "structure" && typeID !== null && !deprecated) answer.push(orderMenuEntry("bookmark", () => {
-      orderHomeStationID = null;
-      flow.requestNames([{ kind: "type", id: typeID }]);
-      orderBookmark = { itemID: id, name: () => place.kind === "system" ? systemName(id) : stationName(id), typeName: () => typeName(typeID), askIfKnown: true };
-    }));
-    const docked = flight?.docked ?? (online?.stationID != null || online?.structureID != null);
-    // celestialCheckers.OfferSetHomeStation: a station or an in-space dockable structure, never in a Triglavian system
-    if (place.kind !== "system" && docked && !deprecated && !place.triglavian &&
-        (place.kind !== "structure" || place.structure?.inSpace === true)) answer.push(orderMenuEntry("home", () => {
-      orderBookmark = null;
-      orderHomeStationID = id;
-    }));
-    if (place.kind === "system" && isWaypointPlace(id)) {
-      if (systemID !== null && onShowSystem) answer.push(orderMenuEntry("map", () => onShowSystem?.(systemID)));
-      if (systemID !== null && onShowMapBrowser) {
-        const [path, fallback] = orderMenuWords.mapBrowser;
-        const locationType = qbWord("UI/Common/LocationTypes/SolarSystem") || "Solar System";
-        answer.push({ path, label: qbWord(path, { locationType }) || fallback, run: () => onShowMapBrowser?.(systemID) });
-      }
-      const avoided = avoidanceItems(flow.autopilotSettings()).includes(id);
-      answer.push({
-        path: avoided ? AVOID_WORDS.stopAvoiding : AVOID_WORDS.avoid,
-        label: avoidEntryWords(avoided, id, $words.templates, (kind, key) =>
-          resolvedName($names.resolved, kind, key, kind === "typeGroup" ? "Solar System" : String(key))),
-        run: () => { if (avoided) flow.stopAvoidingLocation(id); else flow.avoidLocation(id); },
-      });
-    }
-    if (place.kind === "system" && info) answer.push(info);
-    return answer;
-  }
   async function openOrderRowMenu(order: MarketOwnOrderRow, row: HTMLElement, x: number, y: number) {
     closeOrderRowMenu();
     const request = orderMenuRequest;
@@ -748,7 +475,7 @@
       flow.typeFacts([order.typeID]).catch(() => null),
       flow.marketOrderLocation(order.stationID, order.solarSystemID),
     ]);
-    const locationActions = place ? orderLocationActions(place) : [];
+    const locationActions = place ? placeMenu?.entries(place) ?? [] : [];
     if (request !== orderMenuRequest || !row.isConnected) return;
     const entries: (ContextEntry | null)[] = [];
     const typeID = order.typeID;
@@ -778,8 +505,6 @@
     dragMarketType(event, typeID);
     startLinkDrag(event, `showinfo:${typeID}`, typeName(typeID));
   }
-  /** MarketBase.LoadDetails' detail tabs (the play page): Market Data (the order lists) or Price History. */
-  let detailTab = $state<"marketdata" | "pricehistory">("marketdata");
 
   // The pilot's trades, as the client's market service keeps them (marketSvc.GetPersonalMarketTransactions): read
   // once as this view is chosen, the same read the wallet's Market Transactions shows, and let go when the pilot's
@@ -802,8 +527,6 @@
   let query = $state("");
   let matches = $state<readonly MarketTypeMatch[]>([]);
   let searchActive = $state(false);
-  let focusedBrowseType = $state<number | null>(null);
-  let browseItems: HTMLElement;
   let chosenName = $state("");
   // The chosen item's book is drawn under the browse tree, and an order's draft under the whole book, out of sight in a
   // window of its first size: choosing an item or pressing Offer to buy looked like a click that did nothing, and what
@@ -839,12 +562,9 @@
     if (wanted !== null) closeDraft();
     void run(async () => {
       await flow.loadMarket(wanted?.typeID ?? null);
-      if (wanted && marketDetailsRequests.get() === revision && (wanted.buy || tab === "groups")) {
+      if (wanted && marketDetailsRequests.get() === revision && wanted.buy) {
         tab = "book";
-        if (wanted.buy) {
-          detailTab = "marketdata";
-          startDraft("buy", true, wanted.quantity);
-        }
+        startDraft("buy", true, wanted.quantity);
       }
     });
   });
@@ -876,43 +596,7 @@
     return resolvedName($names.resolved, "type", typeID, "an unnamed item");
   }
 
-  /**
-   * MarketData's scrolls sort by a column header (eveScroll smartSort, the sort_<header> values quote.py sets): by
-   * price at first - the sellers up, the buyers down - and a header clicked again turns its order round.
-   */
-  type QuoteKey = "jumps" | "qty" | "price" | "location" | "range" | "minvol" | "expires";
-  let sellSort = $state<{ key: QuoteKey; up: boolean }>({ key: "price", up: true });
-  let buySort = $state<{ key: QuoteKey; up: boolean }>({ key: "price", up: false });
-  function quoteSortValue(order: MarketOrderRow, key: QuoteKey): number | string {
-    switch (key) {
-      // (GetJumps: in this station -1)
-      case "jumps": return order.jumps === 0 && (order.stationID === $market.stationID || order.stationID === $market.structureID) ? -1 : order.jumps;
-      case "qty": return order.volumeRemaining;
-      case "price": return Number(order.price);
-      case "location": return stationName(order.stationID).toLowerCase();
-      // (GetRange: station 0, system 0.5, region the most, else the jumps)
-      case "range": return order.range === -1 ? 0 : order.range === 0 ? 0.5 : order.range === 32767 ? Number.MAX_SAFE_INTEGER : order.range;
-      case "minvol": return Math.min(order.volumeRemaining, order.minimumVolume);
-      case "expires": return order.issuedAt === null ? 0 : Number(order.issuedAt) + order.durationDays * 864_000_000_000;
-    }
-  }
-  function quoteSorted(list: readonly MarketOrderRow[], sort: { key: QuoteKey; up: boolean }): MarketOrderRow[] {
-    return [...list].sort((a, b) => {
-      const x = quoteSortValue(a, sort.key), y = quoteSortValue(b, sort.key);
-      const c = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
-      return sort.up ? c : -c;
-    });
-  }
-  function quoteHeader(sort: { key: QuoteKey; up: boolean }, key: QuoteKey): { key: QuoteKey; up: boolean } {
-    return sort.key === key ? { key, up: !sort.up } : { key, up: true };
-  }
 
-  /** quote.py GetJumps: in this station (the session's station or structure) Station, else at 0 System; Unreachable; the number. */
-  function quoteJumps(order: MarketOrderRow): string {
-    if (order.jumps === 0) return qbWord(order.stationID === $market.stationID || order.stationID === $market.structureID ? "UI/Common/LocationTypes/Station" : "UI/Common/LocationTypes/System");
-    if (order.jumps === 1000000) return qbWord("UI/Common/LocationTypes/Unreachable");
-    return String(order.jumps);
-  }
   /** quote.py GetRange: rangeStation -1, rangeSolarSystem 0, rangeRegion 32767, else NumberOfJumps. */
   function quoteRange(order: Pick<MarketOrderRow, "range">): string {
     if (order.range === -1) return qbWord("UI/Common/LocationTypes/Station");
@@ -980,7 +664,6 @@
       matches = [];
       return;
     }
-    focusedBrowseType = null;
     void run(async () => {
       matches = await flow.findMarketTypes(query);
       searchActive = true;
@@ -988,7 +671,6 @@
   }
 
   function chooseItem(match: MarketTypeMatch): void {
-    if (tab === "groups") tab = "book";
     chosenName = match.name;
     exportNote = "";
     matches = [];
@@ -1030,18 +712,6 @@
     });
   }
 
-  function exportBook(typeID: number): void {
-    const name = chosenName || typeName(typeID);
-    exportNote = "";
-    void run(async () => {
-      const result = await flow.exportMarketBook(typeID);
-      if (result === null) {
-        exportNote = qbWord("UI/Market/MarketWindow/ExportNoData");
-        return;
-      }
-      downloadMarketExport(`${result.region}-${name.replaceAll('"', '')}`, result.text, true);
-    });
-  }
 
   function downloadMarketExport(label: string, text: string, includeSeconds: boolean): void {
     const timestamp = new Date().toISOString().slice(0, includeSeconds ? 19 : 16).replaceAll("-", ".").replace("T", " ").replaceAll(":", "");
@@ -1384,14 +1054,6 @@
     void bringToTop("draft");
   }
 
-  function placeBuyOrder() {
-    if ($market.typeID !== null) {
-      startDraft("buy");
-      return;
-    }
-    const note = qbWord("UI/Market/Marketbase/NoTypeToBuy");
-    flow.sayDialog("CustomNotify", { type: "dict", entries: [["notify", note]] }, note, "notify");
-  }
 
   /**
    * R84 — TAKE A PRICE OFF THE BOOK.
@@ -1541,320 +1203,7 @@
   let groupTypesCapped = $state(false);
   let browsing = $state(false);
   let browseRevision = 0;
-  let detailLocation = $state.raw<MarketTypeLocation | null>(null);
-  $effect(() => {
-    const typeID = $market.typeID;
-    detailLocation = null;
-    if (ordersOnly || !retail || typeID === null) return;
-    let active = true;
-    void flow.loadMarketTypeLocation(typeID).then(location => {
-      if (active) detailLocation = location;
-    }).catch(() => {});
-    return () => { active = false; };
-  });
-  let groupAsks = $state.raw<Awaited<ReturnType<AppFlow["marketGroupAsks"]>> | null>(null);
-  let groupDistances = $state.raw<ReadonlyMap<number, number>>(new Map());
-  const routeSettings = $derived(flow.routeSettings);
-  let groupAsksError = $state(false);
-  let groupFacts = $state.raw<ReadonlyMap<number, TypeMetaFacts | null> | null>(null);
-  let groupExpertStates = $state.raw<Awaited<ReturnType<AppFlow["marketExpertSystemStates"]>>>(new Map());
-  const expertSystemsChanged = $derived(flow.expertSystemsChanged);
-  let groupSkillNeeds = $state.raw<RequiredSkills | null>(null);
-  let groupModuleAttributes = $state.raw<Awaited<ReturnType<AppFlow["typeAttributes"]>> | null>(null);
-  const marketSkills = $derived($skills.skills === null ? null : new Map($skills.skills.map(skill => [skill.typeID, skill])));
-  const fittingResources = $derived($fitting.resources);
-  const skillFrames = {
-    missing: ["doNotHaveFrame", "DoNotHave"],
-    partial: ["levelPartiallyTrainedFrame", "PartiallyTrained"],
-    trained: ["levelTrainedFrame", "Trained"],
-    full: ["fullyTrainedFrame", "FullyTrained"],
-  } as const;
-  const skillHintFallback = {
-    missing: "Required skillbooks are missing",
-    partial: "Required skills are partially trained",
-    trained: "Required skills are trained",
-    full: "Required skills are fully trained",
-  } as const;
-  const POWER = 30;
-  const CPU = 50;
-  const LEVELS = [1, 2, 3, 4, 5];
-
-  function groupSkillStatus(typeID: number, categoryID: number | null | undefined) {
-    if (!marketSkills || !groupSkillNeeds) return null;
-    const own = categoryID === 16 ? marketSkills.get(typeID) : undefined;
-    if (own) return { own } as const;
-    const required = groupSkillNeeds[typeID] ?? [];
-    if (!required.length) return null;
-    const levels = required.map(([id, need]) => ({ level: marketSkills?.get(id)?.level, need }));
-    const status = levels.some(({ level }) => level === undefined) ? "missing"
-      : levels.some(({ level, need }) => (level ?? 0) < need) ? "partial"
-      : levels.every(({ level }) => level === 5) ? "full" : "trained";
-    const [frame, suffix] = skillFrames[status];
-    const prefix = categoryID === 6 ? "ShipSkillReq" : categoryID === 16 ? "SkillReq" : "ItemSkillReq";
-    return { frame, label: `UI/InfoWindow/${prefix}${suffix}`, fallback: skillHintFallback[status] } as const;
-  }
-
-  function groupFittingNeeds(typeID: number) {
-    const attrs = groupModuleAttributes?.[typeID];
-    if (!attrs) return [];
-    return [
-      { key: "powergrid", icon: "power", label: "Power", amount: attrs[POWER] ?? 0, reading: fittingResources?.powergrid },
-      { key: "cpu", icon: "cpu", label: "Cpu", amount: attrs[CPU] ?? 0, reading: fittingResources?.cpu },
-    ].map(({ key, icon, label, amount, reading }) => ({
-      key, amount,
-      // An unknown ship total cannot establish either state.
-      state: reading?.known ? reading.total - reading.used >= amount ? "Met" : "NotMet" : null,
-      icon, label,
-    }));
-  }
-
-  $effect(() => {
-    if (tab !== "groups" && (!retail || !anyBrowseRequirement)) return;
-    const online = $station.online;
-    if (!online) return;
-    if ($skills.skills === null && !$skills.error) void flow.loadSkills().catch(() => {});
-    const labels = ["ShipSkillReq", "SkillReq", "ItemSkillReq"].flatMap(prefix =>
-      Object.values(skillFrames).map(([, suffix]) => `UI/InfoWindow/${prefix}${suffix}`));
-    flow.requestWords(labels);
-  });
-
-  $effect(() => {
-    if (tab !== "groups" || browsing || !groupFacts) return;
-    const ids = groupTypes.map(item => item.typeID);
-    const modules = ids.filter(id => [7, 66].includes(groupFacts?.get(id)?.categoryID ?? 0));
-    let current = true;
-    groupSkillNeeds = null;
-    groupModuleAttributes = null;
-    if (ids.length) void flow.requiredSkillsFor(ids).then(needs => { if (current) groupSkillNeeds = needs; }).catch(() => {});
-    if (modules.length) {
-      void flow.typeAttributes(modules, [POWER, CPU]).then(attrs => { if (current) groupModuleAttributes = attrs; }).catch(() => {});
-      void flow.loadFitting().catch(() => {});
-    }
-    return () => { current = false; };
-  });
-
-  $effect(() => {
-    if (tab !== "groups" || browsing || !groupFacts || !marketSkills || !groupSkillNeeds) return;
-    const ships = groupTypes.map(item => item.typeID).filter(id =>
-      groupFacts?.get(id)?.categoryID === 6 && (groupSkillNeeds?.[id]?.length ?? 0) > 0);
-    void $expertSystemsChanged;
-    let current = true;
-    groupExpertStates = new Map();
-    if (ships.length) {
-      const trained = new Map([...marketSkills].map(([id, skill]) => [id, skill.level]));
-      void flow.marketExpertSystemStates(ships, trained).then(states => {
-        if (current) groupExpertStates = states;
-      }).catch(() => {});
-    }
-    return () => { current = false; };
-  });
-  // svelte-ignore state_referenced_locally
-  const flight = store.flight;
-  const groupSystemID = $derived($flight.status ? $flight.status.solarSystemID : $station.online?.solarSystemID);
-  const groupStationID = $derived($flight.status ? ($flight.status.docked ? $flight.status.stationID : null) : $station.online?.stationID);
-  const groupStructureID = $derived($flight.status ? $flight.status.structureID : $station.online?.structureID);
-  const groupDocked = $derived(groupStationID != null || groupStructureID != null);
-  const scopeLabels: Record<MarketGroupScope, string> = {
-    station: "UI/Common/LocationTypes/Station",
-    system: "UI/Common/LocationTypes/SolarSystem",
-    region: "UI/Common/LocationTypes/Region",
-  };
-  const groupPreferenceKey = $derived(`evejs.user.${$identity.accountID ?? 0}.market`);
-  const groupScopeKey = $derived(`${groupPreferenceKey}.${groupDocked ? "marketRangeFilterStation" : "marketRangeFilterSpace"}`);
-  let savedGroupScope = $state<MarketGroupScope>("region");
-  let showOnlyAvailable = $state(true);
-  const groupScope = $derived(savedGroupScope === "station" && !groupDocked ? "region" : savedGroupScope);
-  const browseFilterWords = {
-    showonlyskillsfor: "UI/Market/Marketbase/FilterBySkills",
-    showhavecpuandpower: "UI/Market/Marketbase/FilterByCPUAndPowergrid",
-    shownewskills: "UI/Market/Marketbase/FilterByUntrainedSkills",
-  } as const;
-  type BrowseFilter = keyof typeof browseFilterWords;
-  const browseFilterKeys = Object.keys(browseFilterWords) as BrowseFilter[];
-  let browseFilters = $state({ showonlyskillsfor: false, showhavecpuandpower: false, shownewskills: false });
-  const anyBrowseRequirement = $derived(browseFilterKeys.some(key => browseFilters[key]));
-  const browseSettings = new ContextMenu();
-  onDestroy(() => browseSettings.close());
-
-  function browseSettingsHint() {
-    if (searchActive) return qbWord("UI/Market/FiltersDontApply");
-    const names = browseFilterKeys.filter(key => browseFilters[key]).map(key => qbWord(browseFilterWords[key]));
-    if (showOnlyAvailable) names.unshift(qbWord("UI/Market/ShowOnlyAvailable"));
-    return [qbWord("UI/Market/Marketbase/BrowseFilters"), ...(names.length ? names : [qbWord("UI/Common/Show all")])].join("\n");
-  }
-
-  $effect(() => {
-    let value: string | null = null;
-    try { value = localStorage.getItem(groupScopeKey); } catch { /* defaults */ }
-    savedGroupScope = value === "station" || value === "system" ? value : "region";
-  });
-
-  $effect(() => {
-    let value: string | null = null;
-    try { value = localStorage.getItem(`${groupPreferenceKey}.showonlyavailable`); } catch { /* defaults */ }
-    showOnlyAvailable = value !== "0";
-    for (const key of browseFilterKeys) {
-      try { browseFilters[key] = localStorage.getItem(`${groupPreferenceKey}.${key}`) === "1"; }
-      catch { browseFilters[key] = false; }
-    }
-  });
-
-  function setGroupScope(scope: MarketGroupScope) {
-    savedGroupScope = scope;
-    try { localStorage.setItem(groupScopeKey, scope); } catch { /* lasts the window */ }
-  }
-
-  function setAvailability(available: boolean) {
-    showOnlyAvailable = available;
-    try { localStorage.setItem(`${groupPreferenceKey}.showonlyavailable`, available ? "1" : "0"); } catch { /* lasts the window */ }
-  }
-
-  function setBrowseFilter(key: BrowseFilter, on: boolean) {
-    browseFilters[key] = on;
-    try { localStorage.setItem(`${groupPreferenceKey}.${key}`, on ? "1" : "0"); } catch { /* lasts the window */ }
-  }
-
-  function openBrowseSettings(event: MouseEvent) {
-    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const scopes: MarketGroupScope[] = groupDocked ? ["station", "system", "region"] : ["system", "region"];
-    browseSettings.open(bounds.left, bounds.bottom, [
-      { label: qbWord("UI/Market/ShowOnlyAvailable"), checked: showOnlyAvailable, checkbox: true,
-        run: () => setAvailability(!showOnlyAvailable) },
-      null,
-      { label: qbWord("UI/Market/RangeFilter"), caption: true },
-      ...scopes.map(scope => ({ label: qbWord(scopeLabels[scope]), checked: groupScope === scope, run: () => setGroupScope(scope) })),
-      null,
-      ...browseFilterKeys.map(key => ({ label: qbWord(browseFilterWords[key]), checked: browseFilters[key], checkbox: true,
-        run: () => setBrowseFilter(key, !browseFilters[key]) })),
-      null,
-      { label: qbWord("UI/Browser/BrowserSettings/ResetCacheLocation"), run: () => {
-        for (const key of browseFilterKeys) setBrowseFilter(key, false);
-        setAvailability(true);
-      } },
-    ]);
-  }
-
-  let browseIndex = $state.raw<MarketBrowseIndex | null>(null);
-  $effect(() => {
-    if (retail && !ordersOnly && browseFilters.showhavecpuandpower) void flow.loadFitting().catch(() => {});
-  });
-
-  function passesBrowseRequirements([typeID, , skillbook, requirements, fitting]: MarketBrowseIndex["types"][number]) {
-    if (browseFilters.shownewskills && skillbook && marketSkills?.has(typeID)) return false;
-    if (browseFilters.showonlyskillsfor && marketSkills && requirements?.some(([id, level]) =>
-      (marketSkills.get(id)?.level ?? -1) < level)) return false;
-    if (!browseFilters.showhavecpuandpower || !fitting) return true;
-    const cpu = fittingResources?.cpu;
-    const grid = fittingResources?.powergrid;
-    const [cpuLoad, gridLoad] = fitting;
-    return (!cpu?.known || cpu.total > cpuLoad) && (!grid?.known || grid.total > gridLoad);
-  }
-
-  function isOffered(typeID: number) {
-    return !showOnlyAvailable || !groupAsks || groupAsks.asks.has(typeID);
-  }
-
-  const browseParents = $derived(browseIndex ? new Map(browseIndex.groups) : null);
-  const eligibleBrowse = $derived.by(() => {
-    if (!browseIndex || !browseParents) return null;
-    const types = new Set<number>();
-    const branches = new Set<number>();
-    for (const entry of browseIndex.types) {
-      const [typeID, groupID] = entry;
-      if (!isOffered(typeID) || !passesBrowseRequirements(entry)) continue;
-      types.add(typeID);
-      for (let id = groupID; id && !branches.has(id); id = browseParents.get(id) ?? 0) branches.add(id);
-    }
-    return { types, branches };
-  });
-  const browseGroups = $derived(eligibleBrowse ? groups.filter(group => eligibleBrowse.branches.has(group.marketGroupID)) : groups);
-  const browseTypes = $derived(groupTypes.filter(item =>
-    eligibleBrowse ? eligibleBrowse.types.has(item.typeID) : isOffered(item.typeID)));
-  const groupCards = $derived([...browseTypes].sort((a, b) =>
-    (a.variantGroup?.metaGroupID ?? 0) - (b.variantGroup?.metaGroupID ?? 0) || a.name.localeCompare(b.name)));
-
-  $effect(() => {
-    if (tab !== "groups" || !groupAsks || browsing) return;
-    void $routeSettings;
-    const locations = new Set<number>();
-    for (const item of groupCards) {
-      const stationID = groupAsks.asks.get(item.typeID)?.stationID;
-      if (stationID != null) locations.add(stationID);
-    }
-    let current = true;
-    groupDistances = new Map();
-    if (locations.size) void flow.marketGroupDistances([...locations]).then(distances => {
-      if (current) groupDistances = distances;
-    }).catch(() => {});
-    return () => { current = false; };
-  });
-
-  function groupAvailability(quantity: number, stationID: number | null): string {
-    const jumps = stationID === null ? undefined : groupDistances.get(stationID);
-    if (jumps === undefined) return qbWord("UI/Market/Marketbase/UnitsAvailableGlobal", { quantity });
-    const label = jumps === -1 ? "UI/Market/Marketbase/InThisStation"
-      : jumps === 0 ? "UI/Market/Marketbase/InThisSystem" : "UI/Market/Marketbase/JumpsAway";
-    return qbWord("UI/Market/Marketbase/UnitsAvailable", { quantity, numberOfJumps: qbWord(label, { jumps }) });
-  }
-
-  $effect(() => {
-    if ((tab !== "groups" && (!retail || leftTab !== "browse" || !showOnlyAvailable)) || !$station.online || groupSystemID == null) return;
-    const scope = groupScope;
-    // The station-scoped answer also changes when docking at another station in this system.
-    void groupStationID;
-    void groupStructureID;
-    let current = true;
-    groupAsks = null;
-    groupAsksError = false;
-    void flow.marketGroupAsks(scope).then(asks => {
-      if (current) groupAsks = asks;
-    }).catch(() => {
-      if (current) groupAsksError = true;
-    });
-    return () => { current = false; };
-  });
-
-  $effect(() => {
-    if (tab !== "groups" || browsing || !groupTypes.length) return;
-    let current = true;
-    groupFacts = null;
-    void flow.typeFacts(groupTypes.map(item => item.typeID)).then(facts => {
-      if (!current || facts === null) return;
-      groupFacts = facts;
-      flow.requestWords([...facts.values()].flatMap(fact => fact?.descriptionID ? [`#${fact.descriptionID}`] : []));
-    }).catch(() => {});
-    return () => { current = false; };
-  });
-
-  $effect(() => {
-    if (tab !== "groups" || browsing || !groupCards.length) return;
-    const ids = groupCards.map(item => item.typeID);
-    for (let at = 0; at < ids.length; at += 50) void flow.requestShipTraits(ids.slice(at, at + 50));
-  });
-
-  type VariantFolder = { id: string; metaGroupID: number; name: string; items: MarketTypeMatch[] };
-  function marketRows(items: readonly MarketTypeMatch[], searching: boolean): (MarketTypeMatch | VariantFolder)[] {
-    const rows: (MarketTypeMatch | VariantFolder)[] = [];
-    const folders = new Map<string, VariantFolder>();
-    for (const item of items) {
-      const group = item.variantGroup;
-      if (!retail || !group) { rows.push(item); continue; }
-      const id = `${searching ? group.categoryID ?? 0 : 0}:${group.metaGroupID}`;
-      let folder = folders.get(id);
-      if (!folder) {
-        folder = { id, metaGroupID: group.metaGroupID, name: group.name, items: [] };
-        folders.set(id, folder);
-        rows.push(folder);
-      }
-      folder.items.push(item);
-    }
-    return rows;
-  }
-
-  /** Where in the tree we are — 0 is the root. */
-  const currentGroupID = $derived(crumbs.length === 0 ? 0 : crumbs[crumbs.length - 1]!.marketGroupID);
-
-  async function openGroupID(groupID: number, preferred?: MarketTypeMatch): Promise<void> {
+  async function openGroupID(groupID: number): Promise<void> {
     const revision = ++browseRevision;
     browsing = true;
     try {
@@ -1864,10 +1213,7 @@
       ]);
       if (revision !== browseRevision) return;
       groups = branches;
-      const types = items?.types ?? [];
-      groupTypes = preferred && !types.some(item => item.typeID === preferred.typeID)
-        ? [...types, preferred]
-        : types;
+      groupTypes = items?.types ?? [];
       groupTypesCapped = items?.capped ?? false;
     } catch (cause) {
       // Browsing is reference data; failing it must not blank the prices that
@@ -1879,43 +1225,19 @@
   }
 
   function enterGroup(node: MarketGroupNode): void {
-    focusedBrowseType = null;
     crumbs = [...crumbs, { marketGroupID: node.marketGroupID, name: node.name }];
-    if (retail && node.hasTypes) tab = "groups";
     void openGroupID(node.marketGroupID);
   }
 
   /** Jump to a crumb; -1 is "All items". */
   function goToCrumb(index: number): void {
-    focusedBrowseType = null;
     crumbs = index < 0 ? [] : crumbs.slice(0, index + 1);
     void openGroupID(index < 0 ? 0 : crumbs[index]!.marketGroupID);
   }
 
-  async function revealMarketGroup(groupsPage: boolean) {
-    const location = detailLocation;
-    if (!location || location.item.typeID !== $market.typeID) return;
-    query = "";
-    matches = [];
-    searchActive = false;
-    leftTab = "browse";
-    if (!groupsPage && showOnlyAvailable) setAvailability(false);
-    focusedBrowseType = groupsPage ? null : location.item.typeID;
-    crumbs = [...location.groups];
-    if (groupsPage) tab = "groups";
-    await openGroupID(location.groups[location.groups.length - 1]!.marketGroupID, location.item);
-    await tick();
-    if (focusedBrowseType === location.item.typeID) {
-      const row = browseItems?.querySelector('[aria-current="true"]');
-      const folder = row?.closest("details");
-      if (folder) folder.open = true;
-      row?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }
-
   onMount(() => {
     if (ordersOnly) {
-      flow.requestWords([...orderExportWords, ...Object.values(orderMenuWords).map(([path]) => path), ...Object.values(AVOID_WORDS), ...Object.values(orderHeaderWords)]);
+      flow.requestWords([...orderExportWords, ...Object.values(orderMenuWords).map(([path]) => path), ...Object.values(orderHeaderWords)]);
       refreshOrders();
       return;
     }
@@ -1923,7 +1245,6 @@
     // The tree, so the panel opens on something to look AT rather than an empty
     // search box. Independent of the market read: it is static data.
     void openGroupID(0);
-    if (retail) void flow.loadMarketBrowseIndex().then(index => { browseIndex = index; }).catch(() => {});
     // The hangar, so a sell can name a real stack. Deliberately NOT part of the
     // market load: it is a different panel's read, and failing it must cost the
     // player only the ability to sell, not the whole market page.
@@ -1932,11 +1253,6 @@
     // while the window is open. The figures the window shows are its open orders' (tiedUp).
     return flow.watchMarketProgression();
   });
-  /**
-   * The play page's windows (PlayApp's "retailChrome"): the market laid out as marketbase.MarketBase - the browse side
-   * (Browse / Quickbar, the search, the tree) at the left, 180 wide, an 8 divider, the rest at the right.
-   */
-  const retail = getContext("retailChrome") === true;
   /**
    * A market type's icon (ItemIcon / GetIconByType, no copy: the market trades originals alone): a blueprint framed
    * as BP_ORIGINAL, a reaction formula as BP_REACTION (ui/blueprintIconStyle.ts), any other type plain. The type's
@@ -1960,7 +1276,7 @@
   {#if marketBlueprintStyle(typeID)}<BlueprintIcon {typeID} {name} {size} style={marketBlueprintStyle(typeID) ?? "original"} />{:else}<TypeIcon {typeID} {name} {size} />{/if}
 {/snippet}
 
-<div class="market-layout" class:retail={retail && !ordersOnly} class:orders-only={ordersOnly}>
+<div class="market-layout" class:orders-only={ordersOnly}>
 {#if ordersOnly}
   <nav class="mkt-order-controls" aria-label="Market Orders">
     <button type="button" aria-pressed={orderPage === "orders"} onclick={() => selectOrderPage("orders")}>{qbWord("UI/Market/Orders/MyOrders") || "My Orders"}</button>
@@ -1993,13 +1309,6 @@
         oninput={(event) => { if (!event.currentTarget.value.trim()) { searchActive = false; matches = []; } }}
         onkeydown={(event) => event.key === "Enter" && search()}
       />
-      {#if retail && leftTab === "browse"}
-        <button type="button" class="mkt-browse-settings" data-ui-pointer={MARKET_POINTERS.browseSettings}
-          aria-label="Browse settings" title={browseSettingsHint()}
-          disabled={searchActive} onclick={openBrowseSettings}>
-          <img src="/client-res/ui/texture/eveicon/system_icons/tune_16px.png" alt="" />
-        </button>
-      {/if}
       <button type="button" class="primary" disabled={busy || query.trim().length < 2} onclick={search}>
         Search
       </button>
@@ -2088,7 +1397,7 @@
       {/if}
       {#if menuFor.kind !== "folder" && onOpenIndustry}
         {@const typeID = menuFor.kind === "type" ? Number(menuFor.entry.label) : menuFor.typeID}
-        {@const categoryID = qbFacts.get(typeID)?.categoryID ?? groupFacts?.get(typeID)?.categoryID
+        {@const categoryID = qbFacts.get(typeID)?.categoryID
           ?? (browseMenuCategory?.typeID === typeID ? browseMenuCategory.categoryID : null)}
         {#if isBlueprintCategory(categoryID)}
           <button type="button" role="menuitem" onclick={() => { qbMenuUp = false; viewInIndustry(typeID, categoryID); }}>{qbWord("UI/Industry/ViewInIndustry")}</button>
@@ -2141,8 +1450,7 @@
   {:else}
   {#snippet marketItem(item: MarketTypeMatch)}
     <li>
-      <button type="button" class="pick-row" aria-current={focusedBrowseType === item.typeID ? "true" : undefined}
-        disabled={busy} onclick={() => chooseItem(item)} oncontextmenu={(event) => openQbMenu({ kind: "browse", typeID: item.typeID }, event)}
+      <button type="button" class="pick-row" disabled={busy} onclick={() => chooseItem(item)} oncontextmenu={(event) => openQbMenu({ kind: "browse", typeID: item.typeID }, event)}
         draggable="true" ondragstart={(event) => dragMarketType(event, item.typeID)}>
         {@render marketIcon(item.typeID, item.name)}
         <span class="pick-main">
@@ -2151,23 +1459,6 @@
         </span>
       </button>
     </li>
-  {/snippet}
-  {#snippet marketItems(items: readonly MarketTypeMatch[], searching: boolean)}
-    {#each marketRows(items, searching) as row ("items" in row ? row.id : row.typeID)}
-      {#if "items" in row}
-        <li>
-          <details class="mkt-variant-folder">
-            <summary class="pick-row pick-group">
-              <img class="mkt-expander" alt="" src="/client-res/ui/texture/shared/expanderdown.png" />
-              <span class="pick-name">{row.metaGroupID === 4 ? qbWord("UI/Market/FactionAndStoryline") : row.name}</span>
-            </summary>
-            <ul class="market-picker">{#each row.items as item (item.typeID)}{@render marketItem(item)}{/each}</ul>
-          </details>
-        </li>
-      {:else}
-        {@render marketItem(row)}
-      {/if}
-    {/each}
   {/snippet}
   <nav class="market-crumbs" aria-label="Where you are in the market">
     <button type="button" class="crumb" disabled={busy || browsing} onclick={() => goToCrumb(-1)}>
@@ -2190,26 +1481,20 @@
          above is still the way back to browsing. -->
     <h3>Search results</h3>
     {#if matches.length}
-      <ul class="market-picker">{@render marketItems(matches, true)}</ul>
+      <ul class="market-picker">{#each matches as item (item.typeID)}{@render marketItem(item)}{/each}</ul>
     {:else}
       <p class="empty">{qbWord("UI/Common/NothingFound")}</p>
     {/if}
   {:else if browsing}
     <p class="note">Opening…</p>
   {:else}
-    {#if (retail ? browseGroups : groups).length === 0 && (retail ? browseTypes : groupTypes).length === 0}
+    {#if groups.length === 0 && groupTypes.length === 0}
       <p class="empty">This part of the market holds nothing.</p>
     {/if}
-    <ul class="market-picker" bind:this={browseItems}>
-      {#each retail ? browseGroups : groups as node (node.marketGroupID)}
+    <ul class="market-picker">
+      {#each groups as node (node.marketGroupID)}
         <li>
           <button type="button" class="pick-row pick-group" disabled={busy} onclick={() => enterGroup(node)}>
-            {#if retail}
-              <!-- listgroup.ListGroup (a MarketListGroup row): the expander 16 at 4 (Shared/expanderDown.png, turned while
-                   closed), the group's icon 16 at 22 (its iconID; eveicon.folder where it has none), the label 4 after -->
-              <img class="mkt-expander" alt="" src="/client-res/ui/texture/shared/expanderdown.png" />
-              <img class="mkt-group-icon" alt="" src={node.iconFile ? clientTexture(node.iconFile) : "/client-res/ui/texture/eveicon/system_icons/folder_16px.png"} />
-            {/if}
             <span class="pick-main">
               <span class="pick-name">{node.name}</span>
             </span>
@@ -2217,7 +1502,7 @@
           </button>
         </li>
       {/each}
-      {@render marketItems(retail ? browseTypes : groupTypes, false)}
+      {#each groupTypes as item (item.typeID)}{@render marketItem(item)}{/each}
     </ul>
     {#if groupTypesCapped}
       <!-- Never a silent slice: the panel says it capped so a player can narrow
@@ -2238,35 +1523,7 @@
   {/if}
 </section>
 
-{#if retail}
-  <!-- MarketBase's tab bar (32 high): the Details tab at the left (sr.tabs, UI/Common/Details); the ghost buttons at the
-       right - Market Orders (OpenMarketOrders: our open orders here), and the page's own trades and tied-up views,
-       which the client keeps in the wallet; then the window header's WalletBalance (the ISK icon, its button the
-       wallet, and the balance, TextColor.SECONDARY). -->
-  <section class="mkt-tabbar">
-    {#if $market.loaded}<nav class="mkt-tabs">
-      <button type="button" class:active={tab === "book"} data-ui-pointer={MARKET_POINTERS.details} title={qbWord("Tooltips/Market/MarketDetailsTab")} onclick={() => (tab = "book")}>{qbWord("UI/Common/Details")}</button>
-      <button type="button" class:active={tab === "groups"} aria-pressed={tab === "groups"} title={qbWord("Tooltips/Market/MarketGroupsTab")}
-        onclick={() => (tab = "groups")}>{qbWord("UI/Common/Groups")}</button>
-    </nav>{/if}
-    <span class="mkt-ghosts">
-      {#if onToggleStore}
-        <button type="button" class="mkt-ghost" title={qbWord("Tooltips/Neocom/Vgs_description")} onclick={onToggleStore}>{qbWord("UI/VirtualGoodsStore/VgsName")}</button>
-      {/if}
-      {#if $market.loaded}
-      <button type="button" class="mkt-ghost" class:active={tab === "orders"} onclick={() => { if (onOpenOrders) onOpenOrders(); else tab = "orders"; }}>{qbWord("Tooltips/StationServices/MarketOrders")}</button>
-      <button type="button" class="mkt-ghost" class:active={tab === "trades"} onclick={() => (tab = "trades")}>Your trades</button>
-      <button type="button" class="mkt-ghost" class:active={tab === "escrow"} onclick={() => (tab = "escrow")}>What is tied up</button>
-      {/if}
-      <button type="button" class="mkt-ghost" title={qbWord("UI/Market/Multibuy_description")} onclick={() => openMultibuy()}
-        ondragover={overMultibuy} ondrop={dropOnMultibuy}>{qbWord("UI/Market/Multibuy")}</button>
-    </span>
-    {#if $market.loaded}<span class="mkt-wallet">
-      <img alt="ISK" src="/client-res/ui/texture/eveicon/category_icons/isk_16px.png" />
-      <span>{$market.cashBalance === null || $market.cashBalance === undefined ? qbWord("UI/Market/WalletBalanceUnavailable") : formatIsk($market.cashBalance)}</span>
-    </span>{/if}
-</section>
-{:else if $market.loaded}
+{#if $market.loaded}
   <section>
     <p class="controls">
       <button type="button" class:active={tab === "book"} onclick={() => (tab = "book")}>
@@ -2285,159 +1542,8 @@
   </section>
 {/if}
 
-{#if tab === "groups"}
-  <section class="mkt-group-page" aria-label={qbWord("UI/Common/Groups")}
-    aria-busy={browsing || (currentGroupID !== 0 && groupAsks === null && !groupAsksError)}>
-    <div class="mkt-group-filters">
-      <label>Market scope
-        <select value={groupScope} onchange={(event) => setGroupScope(event.currentTarget.value as MarketGroupScope)}>
-          {#if groupDocked}<option value="station">{qbWord(scopeLabels.station)}</option>{/if}
-          <option value="system">{qbWord(scopeLabels.system)}</option>
-          <option value="region">{qbWord(scopeLabels.region)}</option>
-        </select>
-      </label>
-      <label>
-        <input type="checkbox" checked={showOnlyAvailable} onchange={(event) => setAvailability(event.currentTarget.checked)} />
-        {qbWord("UI/Market/ShowOnlyAvailable")}
-      </label>
-    </div>
-    {#if browsing}
-      <p class="note" role="status">Loading group…</p>
-    {:else if currentGroupID === 0}
-      <p class="note">{qbWord("UI/Market/Marketbase/SelectGroupToBrowse")}</p>
-    {:else if showOnlyAvailable && !groupAsks && !groupAsksError}
-      <p class="note" role="status">Reading market availability…</p>
-    {:else if !groupCards.length}
-      <p class="note">{qbWord("UI/Market/Marketbase/NoItemsAvailable")}</p>
-      {#if showOnlyAvailable && groupAsks}
-        <p class="note">{qbWord("UI/Market/Marketbase/DisableShowOnlyAvailable")}</p>
-      {/if}
-    {:else}
-      <h2>{crumbs.at(-1)?.name}</h2>
-      {#if groupAsksError}<p class="note">Market prices could not be read.</p>{/if}
-      {#each groupCards as item (item.typeID)}
-        {@const fact = groupFacts?.get(item.typeID)}
-        {@const description = fact?.descriptionID ? $words.templates[`#${fact.descriptionID}`] : null}
-        {@const cardTraits = $traits.traits.get(item.typeID)}
-        {@const ask = groupAsks?.asks.get(item.typeID)}
-        {@const scope = groupAsks?.scope ?? groupScope}
-        {@const skill = groupSkillStatus(item.typeID, fact?.categoryID)}
-        {@const expertSystem = groupExpertStates.get(item.typeID)}
-        {@const fittingNeeds = groupFittingNeeds(item.typeID)}
-        <article class="mkt-group-card">
-          {@render marketIcon(item.typeID, item.name, "lg")}
-          <div>
-            <h3>{item.name}
-              <button type="button" class="mkt-info" aria-label={qbWord("UI/Commands/ShowInfo")}
-                onclick={() => showInfo({ kind: "type", typeID: item.typeID })}>i</button>
-            </h3>
-            {#if item.typeID === 44992 && onBuyPlex}
-              <button type="button" class="mkt-primary mkt-buy-plex" onclick={onBuyPlex}>{qbWord("UI/VirtualGoodsStore/Buttons/BuyPlex")}</button>
-            {/if}
-            {#if skill || fittingNeeds.length}
-              <div class="mkt-group-requirements">
-                {#if skill?.own}
-                  <span class="mkt-group-skill-level" role="img" aria-label={`Skill level ${skill.own.level} of 5`}>
-                    {#each LEVELS as level (level)}
-                      <span class:trained={level <= skill.own.level} class:training={level === skill.own.level + 1 && skill.own.inTraining}></span>
-                    {/each}
-                  </span>
-                {:else if skill?.frame}
-                  {@const hint = qbWord(skill.label) || skill.fallback}
-                  <button class="mkt-group-skill-icon" type="button" title={hint} aria-label={hint}
-                    onclick={() => showInfo({ kind: "type", typeID: item.typeID }, { selectRequirements: true })}>
-                    <img src={clientTexture(`res:/UI/Texture/Classes/Skills/${skill.frame}.png`)} alt="" />
-                  </button>
-                  {#if expertSystem}
-                    {@const active = expertSystem === "active"}
-                    {@const expertHint = qbWord(active ? "UI/ExpertSystem/AssociatedSystemActive" : "UI/ExpertSystem/AssociatedSystemAvailable")}
-                    <button class="mkt-group-skill-icon mkt-group-expert-system" type="button" data-state={expertSystem}
-                      title={expertHint} aria-label={expertHint} onclick={() => showInfo({ kind: "type", typeID: item.typeID }, { selectRequirements: true })}>
-                      <img src={clientTexture(`res:/UI/Texture/classes/ExpertSystems/${active ? "badge" : "logo_inactive"}_24.png`)} alt="" />
-                    </button>
-                  {/if}
-                {/if}
-                {#each fittingNeeds as need (need.key)}
-                  {@const hint = need.state ? qbWord(`UI/Market/Marketbase/${need.label}Requirement${need.state}`) : need.label === "Cpu" ? "CPU" : "Powergrid"}
-                  <span class="mkt-group-resource" data-resource={need.key} data-state={need.state} title={hint}>
-                    {#if need.state}
-                      <img src={clientTexture(`res:/UI/Texture/Classes/Market/${need.icon}Requirement${need.state}.png`)} alt={hint} />
-                    {:else}<span>{hint}</span>{/if}
-                    <strong>{need.amount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</strong>
-                  </span>
-                {/each}
-              </div>
-            {/if}
-            {#if cardTraits}
-              <ShipTraits {store} {flow} traits={cardTraits} unitNameIDs={$traits.unitNameIDs} />
-            {:else if description}
-              <p class="mkt-group-description">{plainText(description)}</p>
-            {/if}
-            {#if groupAsks}
-              <p class="mkt-group-ask">
-                <span>{qbWord("UI/Market/Marketbase/BestPriceIn", { place: qbWord(scope === "system" ? "UI/Common/LocationTypes/System" : scopeLabels[scope]) })}</span><br />
-                <strong>{ask ? formatIsk(ask.price) : qbWord("UI/Market/Marketbase/NoneAvailable")}</strong>
-                {#if ask}<br /><span class="mkt-group-availability">{groupAvailability(ask.quantity, ask.stationID)}</span>{/if}
-              </p>
-            {/if}
-            <div class="mkt-group-actions">
-              <button type="button" class="mkt-ghost" disabled={busy}
-                onclick={() => chooseItem(item)}>{qbWord("UI/Market/Marketbase/CommandViewDetails")}</button>
-              {#if fact?.categoryID != null && COMPARE_CATEGORIES.includes(fact.categoryID)}
-                <button type="button" class="mkt-ghost" onclick={() => compareType(item.typeID)}>{qbWord("UI/Compare/CompareButton")}</button>
-              {/if}
-              <button type="button" class="mkt-primary" disabled={busy || (!groupAsks && !groupAsksError)}
-                onclick={() => buyMarketType(item.typeID)}>
-                {qbWord(ask ? "UI/Market/MarketQuote/CommandBuy" : "UI/Market/Marketbase/CommandPlaceBuyOrder")}
-              </button>
-              {#if onOpenIndustry && isBlueprintCategory(fact?.categoryID)}
-                <button type="button" class="mkt-ghost" onclick={() => viewInIndustry(item.typeID, fact?.categoryID)}>{qbWord("UI/Industry/ViewInIndustry")}</button>
-              {/if}
-            </div>
-          </div>
-        </article>
-      {/each}
-    {/if}
-  </section>
-{/if}
-
 {#if $market.loaded && tab === "book"}
-  <section class={retail ? `mkt-details detail-${detailTab}` : undefined}>
-    {#if retail}
-      <!-- MarketBase.LoadDetails: the type's icon, group trace, caption and actions above the detail tabs. -->
-      <div class="mkt-head">
-        {#if $market.typeID !== null}
-          <span class="mkt-head-icon">{#if $market.typeID != null}{@render marketIcon($market.typeID, chosenName || typeName($market.typeID), "lg")}{/if}</span>
-        {/if}
-        <div>
-          {#if detailLocation && detailLocation.item.typeID === $market.typeID}
-            <button type="button" class="mkt-group-trace" disabled={busy || browsing} onclick={() => void revealMarketGroup(true)}>
-              {detailLocation.groups.map(group => group.name).join(" / ")} /
-            </button>
-          {/if}
-          <div class="mkt-head-text">
-            <span class="mkt-head-name">{$market.typeID === null ? qbWord("UI/Market/Marketbase/NoTypeSelected") : chosenName || typeName($market.typeID)}</span>
-            {#if $market.typeID !== null}
-              {@const shownTypeID = $market.typeID}
-              <button type="button" class="mkt-info" aria-label={qbWord("UI/Commands/ShowInfo")} title={qbWord("UI/Commands/ShowInfo")} onclick={() => showInfo({ kind: "type", typeID: shownTypeID })}>i</button>
-              {#if detailLocation?.item.typeID === shownTypeID}
-                {@const hint = qbWord("UI/Market/Marketbase/FindInBrowseTab")}
-                <button type="button" class="mkt-find-type" aria-label={hint} title={hint} data-ui-pointer={MARKET_POINTERS.findInBrowse}
-                  disabled={busy || browsing} onclick={() => void revealMarketGroup(false)}>
-                  <img src="/client-res/ui/texture/classes/mapview/focusicon.png" alt="" />
-                </button>
-              {/if}
-            {/if}
-          </div>
-        </div>
-      </div>
-      <nav class="mkt-dtabs">
-        <button type="button" class:active={detailTab === "marketdata"} aria-pressed={detailTab === "marketdata"} data-ui-pointer={MARKET_POINTERS.data}
-          title={qbWord("Tooltips/Market/MarketDetailsData")} onclick={() => (detailTab = "marketdata")}>{qbWord("UI/Market/MarketData")}</button>
-        <button type="button" class:active={detailTab === "pricehistory"} aria-pressed={detailTab === "pricehistory"} data-ui-pointer={MARKET_POINTERS.history}
-          title={qbWord("Tooltips/Market/MarketDetailsHistory")} onclick={() => (detailTab = "pricehistory")}>{qbWord("UI/Market/Marketbase/PriceHistory")}</button>
-      </nav>
-    {/if}
+  <section>
     <h2 bind:this={bookHeading}>
       {#if $market.typeID === null}
         Pick an item
@@ -2446,7 +1552,7 @@
       {/if}
     </h2>
     {#if $market.typeID === null}
-      {#if !retail}<p class="note">Search for an item above to see who is buying and selling it.</p>{/if}
+      <p class="note">Search for an item above to see who is buying and selling it.</p>
     {:else}
       {#if $market.bookError}
         <p class="error">This item's market could not be read: {$market.bookError}</p>
@@ -2493,69 +1599,7 @@
         numbers you want were already on screen; typing them again by hand was
         the only way to use them.
       -->
-      {#if retail}
-        <!-- marketbase.MarketData: Sellers over Buyers (EveCaptionMedium heads), each an eveScroll of quote.py's columns -
-             sellers Jumps, Quantity, Price, Location, Expires in (by price up); buyers Jumps, Quantity, Price, Location,
-             Range, Min Volume, Expires in (by price down); a row's price carried into the order draft as before. -->
-        <div class="mkt-quote" class:empty-book={$market.typeID === null}>
-          <div data-ui-pointer={MARKET_POINTERS.sellers.list}>
-          <h3 class="mkt-quote-cap">{qbWord("UI/Market/Marketbase/Sellers")}</h3>
-          <div class="mkt-quote-scroll">
-            {#if $market.typeID !== null}
-            <table>
-              <thead><tr>
-                <th class="r" data-ui-pointer={MARKET_POINTERS.sellers.jumps} aria-sort={sellSort.key === "jumps" ? (sellSort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (sellSort = quoteHeader(sellSort, "jumps"))}>{qbWord("UI/Market/Marketbase/Jumps")}{sellSort.key === "jumps" ? (sellSort.up ? " ▲" : " ▼") : ""}</button></th><th class="r" data-ui-pointer={MARKET_POINTERS.sellers.qty} aria-sort={sellSort.key === "qty" ? (sellSort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (sellSort = quoteHeader(sellSort, "qty"))}>{qbWord("UI/Common/Quantity")}{sellSort.key === "qty" ? (sellSort.up ? " ▲" : " ▼") : ""}</button></th>
-                <th class="r" data-ui-pointer={MARKET_POINTERS.sellers.price} aria-sort={sellSort.key === "price" ? (sellSort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (sellSort = quoteHeader(sellSort, "price"))}>{qbWord("UI/Market/Marketbase/Price")}{sellSort.key === "price" ? (sellSort.up ? " ▲" : " ▼") : ""}</button></th><th aria-sort={sellSort.key === "location" ? (sellSort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (sellSort = quoteHeader(sellSort, "location"))}>{qbWord("UI/Common/Location")}{sellSort.key === "location" ? (sellSort.up ? " ▲" : " ▼") : ""}</button></th><th aria-sort={sellSort.key === "expires" ? (sellSort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (sellSort = quoteHeader(sellSort, "expires"))}>{qbWord("UI/Market/Marketbase/ExpiresIn")}{sellSort.key === "expires" ? (sellSort.up ? " ▲" : " ▼") : ""}</button></th>
-              </tr></thead>
-              <tbody>
-                {#each quoteSorted(sells, sellSort) as order (order.orderID)}
-                  <tr title={`Use ${formatIsk(order.price)} as your buy price`} onclick={() => { if (!busy) useOrderPrice(order, "buy"); }}>
-                    <td class="r">{quoteJumps(order)}</td><td class="r">{order.volumeRemaining.toLocaleString()}</td>
-                    <td class="r price">{formatIsk(order.price)}</td><td>{stationName(order.stationID)}</td><td>{quoteExpires(order)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {/if}
-          </div>
-          </div>
-          <div data-ui-pointer={MARKET_POINTERS.buyers.list}>
-          <h3 class="mkt-quote-cap">{qbWord("UI/Market/Marketbase/Buyers")}</h3>
-          <div class="mkt-quote-scroll">
-            {#if $market.typeID !== null}
-            <table>
-              <thead><tr>
-                <th class="r" data-ui-pointer={MARKET_POINTERS.buyers.jumps} aria-sort={buySort.key === "jumps" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "jumps"))}>{qbWord("UI/Market/Marketbase/Jumps")}{buySort.key === "jumps" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th><th class="r" data-ui-pointer={MARKET_POINTERS.buyers.qty} aria-sort={buySort.key === "qty" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "qty"))}>{qbWord("UI/Common/Quantity")}{buySort.key === "qty" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th>
-                <th class="r" data-ui-pointer={MARKET_POINTERS.buyers.price} aria-sort={buySort.key === "price" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "price"))}>{qbWord("UI/Market/Marketbase/Price")}{buySort.key === "price" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th><th aria-sort={buySort.key === "location" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "location"))}>{qbWord("UI/Common/Location")}{buySort.key === "location" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th><th aria-sort={buySort.key === "range" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "range"))}>{qbWord("UI/Common/Range")}{buySort.key === "range" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th>
-                <th class="r" aria-sort={buySort.key === "minvol" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "minvol"))}>{qbWord("UI/Market/MarketQuote/HeaderMinVolumn")}{buySort.key === "minvol" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th><th aria-sort={buySort.key === "expires" ? (buySort.up ? "ascending" : "descending") : undefined}><button type="button" onclick={() => (buySort = quoteHeader(buySort, "expires"))}>{qbWord("UI/Market/Marketbase/ExpiresIn")}{buySort.key === "expires" ? (buySort.up ? " ▲" : " ▼") : ""}</button></th>
-              </tr></thead>
-              <tbody>
-                {#each quoteSorted(buys, buySort) as order (order.orderID)}
-                  <tr title={`Use ${formatIsk(order.price)} as your sell price`} onclick={() => { if (!busy) useOrderPrice(order, "sell"); }}>
-                    <td class="r">{quoteJumps(order)}</td><td class="r">{order.volumeRemaining.toLocaleString()}</td>
-                    <td class="r price">{formatIsk(order.price)}</td><td>{stationName(order.stationID)}</td><td>{quoteRange(order)}</td>
-                    <td class="r">{Math.min(order.volumeRemaining, order.minimumVolume).toLocaleString()}</td><td>{quoteExpires(order)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {/if}
-          </div>
-          </div>
-          <!-- The Market Data footer exports the regional book, including rows outside the display filter. -->
-            <div class="mkt-quote-buttons">
-              <button type="button" class="mkt-primary" disabled={busy} onclick={placeBuyOrder}>
-                <img alt="" src="/client-res/ui/texture/eveicon/category_icons/isk_16px.png" />{qbWord("UI/Market/Marketbase/CommandPlaceBuyOrder")}
-              </button>
-              <button type="button" class="mkt-ghost" onclick={() => findInContracts($market.typeID)}>{qbWord("UI/Inventory/ItemActions/FindInContracts")}</button>
-              <button type="button" class="mkt-ghost mkt-export-book" disabled={busy}
-                title={qbWord("Tooltips/Market/MarketDetailsExportFile")} onclick={() => { if ($market.typeID !== null) void exportBook($market.typeID); }}>
-                {qbWord("UI/Market/Marketbase/ExportToFile")}
-              </button>
-            </div>
-            {#if exportNote}<p class="note" role="status">{exportNote}</p>{/if}
-        </div>
-      {:else if $market.typeID !== null}
+      {#if $market.typeID !== null}
       <h3>On sale (you can buy these)</h3>
       {#if sells.length === 0}
         <p class="empty">Nobody is selling this here right now.</p>
@@ -2622,13 +1666,8 @@
 
       {/if}
 
-      {#if retail && $market.typeID === null}
-        <div class="mkt-history empty-history"></div>
-      {:else if $market.typeID !== null && $market.priceHistory.length > 0}
+      {#if $market.typeID !== null && $market.priceHistory.length > 0}
         <div class="mkt-history">
-        {#if retail}
-          <MarketPriceHistory rows={$market.priceHistory} word={(label, args = {}) => qbWord(label, args)} isk={(v) => formatIsk(v === null ? null : String(v))} />
-        {:else}
         <h3>Price history</h3>
         <div class="table-wrap overflow-x-auto">
           <table class="guests reflow">
@@ -2649,7 +1688,6 @@
             </tbody>
           </table>
         </div>
-        {/if}
         </div>
       {/if}
   </section>
@@ -3065,34 +2103,7 @@
 
 {/if}
 
-{#if orderBookmark}
-  <BookmarkWindow {store} {flow} place={orderBookmark} onDone={() => orderBookmark = null} />
-{/if}
-{#if orderHomeStationID !== null}
-  {#key orderHomeStationID}
-    <HomeStationPanel {store} {flow} targetStationID={orderHomeStationID} onClose={() => orderHomeStationID = null} />
-  {/key}
-{/if}
-{#if orderNaming !== null}
-  {@const held = orderNaming}
-  {#key held.structureID}
-    <NamePopup caption={qbWord(orderMenuWords.nameCaption[0]) || orderMenuWords.nameCaption[1]}
-      label={qbWord(orderMenuWords.nameLabel[0]) || orderMenuWords.nameLabel[1]}
-      value={held.value} prefix={held.prefix} maxLength={32 + held.prefix.length}
-      refusal={null} okWord={qbWord("UI/Common/Buttons/OK")} cancelWord={qbWord("UI/Common/Buttons/Cancel")}
-      onok={(text) => {
-        // _SetStructureName._CheckLen: at least MIN_STRUCTURE_NAME_LEN (3) after the prefix, refused with CharNameTooShort
-        if (text.length - held.prefix.length < 3) {
-          flow.sayDialog("CharNameTooShort", { type: "dict", entries: [] }, "The name is too short.");
-          return;
-        }
-        const structureID = held.structureID;
-        orderNaming = null;
-        runOrderLocationAction(async () => { await flow.renameStructure(structureID, text); });
-      }}
-      oncancel={() => (orderNaming = null)} />
-  {/key}
-{/if}
+<MarketPlaceMenu bind:this={placeMenu} {store} {flow} {onShowSystem} {onShowMapBrowser} {onOpenStructureProfile} />
 
 {#if ordersOnly ? ordersReady && orderPage === "history" : $market.loaded && tab === "orders" && $market.orderHistory.length > 0}
     <section>
@@ -3227,23 +2238,6 @@
 </div>
 
 <style>
-  .mkt-group-page { padding: 8px 12px; }
-  .mkt-group-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
-  .mkt-group-filters label { display: inline-flex; align-items: center; gap: 6px; }
-  .mkt-group-page h2, .mkt-group-card h3 { margin: 0 0 6px; }
-  .mkt-group-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px;
-    padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-  .mkt-group-card p { margin: 0 0 8px; white-space: pre-line; }
-  .mkt-buy-plex { margin-bottom: 6px; }
-  .mkt-group-requirements { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; margin-bottom: 6px; }
-  .mkt-group-skill-icon { padding: 0; width: 24px; height: 24px; background: transparent; border: 0; cursor: pointer; }
-  .mkt-group-requirements img { display: block; width: 24px; height: 24px; }
-  .mkt-group-resource { min-width: 28px; display: grid; justify-items: center; gap: 2px; font-size: 11px; }
-  .mkt-group-skill-level { display: inline-flex; align-items: center; gap: 2px; height: 24px; }
-  .mkt-group-skill-level span { width: 7px; height: 8px; border: 1px solid #778991; }
-  .mkt-group-skill-level span.trained { background: #c3d8de; }
-  .mkt-group-skill-level span.training { background: #719da8; }
-  .mkt-group-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .mkt-order-controls { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; }
   .mkt-order-controls button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 #b8c0c1; }
   .market-layout.orders-only { display: flex; flex-direction: column; height: 100%; }
@@ -3272,9 +2266,6 @@
   .order-column-scaler::after { content: ""; position: absolute; inset: 4px 3px; border-right: 1px solid var(--color-line); }
   .order-column-scaler:hover::after, .order-column-scaler:focus-visible::after { border-color: var(--color-line-strong); }
   .active-order-table td.num { white-space: nowrap; }
-  .mkt-variant-folder summary { cursor: pointer; }
-  .mkt-variant-folder > ul { margin-left: 16px; }
-  .mkt-variant-folder[open] > summary .mkt-expander { transform: none; }
   /* The quickbar (QuickbarItem.Load fades a type the market does not sell), its question and its folders. */
   .qb-type.qb-unsold { opacity: 0.5; }
   .qb-question { border: 1px solid rgba(255, 255, 255, 0.15); padding: 0.5rem 0.75rem; margin: 0.5rem 0; }

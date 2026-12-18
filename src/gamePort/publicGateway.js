@@ -48,6 +48,12 @@ function eveProtoSchema() {
   return defaultSchema;
 }
 
+/**
+ * The server name the TLS greeting says, whatever the address is: the retail client's. EveJS ends a greeting that says a
+ * name it does not know, such as host.docker.internal, which is how a container reaches a server on its host.
+ */
+const RETAIL_SERVER_NAME = "public-gateway.evetech.net";
+
 /** EVEJS_PUBLIC_GATEWAY_URL, else the game host's EveJS public gateway (its port 26003, TLS). */
 function publicGatewayUrl(env = process.env, gameHost = "127.0.0.1") {
   const said = String(env.EVEJS_PUBLIC_GATEWAY_URL || "").trim();
@@ -127,7 +133,7 @@ function createPublicGateway({
   idleCloseMs = IDLE_CLOSE_MS,
   consumeRetryMs = CONSUME_RETRY_MS,
   schema = eveProtoSchema(),
-  connect = (target) => http2.connect(target, { rejectUnauthorized: false }),
+  connect = (target) => http2.connect(target, { rejectUnauthorized: false, servername: RETAIL_SERVER_NAME }),
   now = () => Date.now(),
 } = {}) {
   if (origin === undefined) {

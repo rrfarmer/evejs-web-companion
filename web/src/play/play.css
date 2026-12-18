@@ -63,6 +63,16 @@ button { font: inherit; color: inherit; }
 .char-card .where { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
 .select-title { position: absolute; top: 40px; width: 100%; text-align: center; letter-spacing: 0.4em; text-transform: uppercase; color: var(--text-dim); }
 
+/* The loading screen between the choice of a character and their ship being drawn. It is over every window. */
+.entry-screen { position: fixed; z-index: 100010; }
+.entry-box { display: grid; justify-items: center; gap: 12px; width: 320px; text-align: center; }
+.entry-name { font-size: 22px; letter-spacing: 0.12em; color: #f0f1ee; }
+.entry-ship, .entry-step { color: var(--text-dim); }
+.entry-box progress { width: 100%; height: 4px; accent-color: var(--accent); }
+.entry-box .btn { margin-top: 12px; }
+.entry-box .btn.waiting { visibility: hidden; }
+.scene-coming { position: absolute; z-index: 2; top: 45%; left: 50%; transform: translateX(-50%); color: var(--text-dim); pointer-events: none; }
+
 /* ── station ────────────────────────────────────────────────────────────── */
 .station { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, #202a33 0%, #0a0d10 70%); }
 .station .station-name { position: absolute; top: 18px; left: 64px; font-size: 18px; color: #f0f1ee; }
@@ -579,8 +589,37 @@ button { font: inherit; color: inherit; }
 :is(.ov-add-buttons button, .client-btn):hover { --btn-bg: color-mix(in srgb, var(--theme-focus-dark, #305665) 60%, transparent); --btn-stroke: var(--theme-focus, #58a7bf); }
 :is(.ov-add-buttons button, .client-btn):active { --btn-bg: rgb(217, 217, 217); --btn-stroke: rgb(217, 217, 217); color: #000; }
 :is(.ov-add-buttons button, .client-btn):disabled { --btn-bg: color-mix(in srgb, rgb(48, 48, 48) 20%, transparent); --btn-stroke: color-mix(in srgb, rgb(48, 48, 48) 60%, transparent); color: rgba(255, 255, 255, 0.3); cursor: default; }
+/* RegionalMarket: no padding round its panels (content_padding 0) */
+.fly-windows .win[data-win="market"] > .win-body { padding: 0; }
+/* ButtonVariant.PRIMARY and GHOST (button/styling.py): the primary's fill at 0.6 and its line THEME_FOCUS, the ghost's line alone */
+.client-btn.primary { --btn-bg: color-mix(in srgb, var(--theme-focus-dark, #305665) 60%, transparent); --btn-stroke: var(--theme-focus, #58a7bf); }
+.client-btn.ghost { --btn-bg: transparent; --btn-stroke: color-mix(in srgb, var(--theme-focus-dark, #305665) 60%, transparent); }
+.client-btn.ghost:hover:not(:active, :disabled) { --btn-bg: color-mix(in srgb, var(--theme-focus-dark, #305665) 60%, transparent); --btn-stroke: var(--theme-focus, #58a7bf); }
+/* ButtonGroup (button/group.py 563): square buttons (ButtonFrameType.RECTANGLE), all but the last */
+.client-buttons > .client-btn:not(:last-child)::before { -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/background_rectangle.png) 9 fill / 9px; }
+.client-buttons > .client-btn:not(:last-child)::after { -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/frame_rectangle.png) 9 fill / 9px; }
 /* Density.COMPACT (styling.get_height / get_side_padding): 24 high, 8 in a side */
 :is(.fly-windows, body) .client-btn.compact { box-sizing: border-box; min-height: 0; height: 24px; min-width: 24px; padding: 0 8px; }
+/* TabGroup / Tab (carbonui/control/tab.py): 14 px labels, 24 apart, SECONDARY idle, HIGHLIGHT hovered and selected; a 1 px
+   DividerLine under the row (white 0.1) and the SelectionIndicatorLine under the selected tab: white 0.69 idle window, accent */
+.client-tabs { position: relative; display: flex; align-items: stretch; gap: 24px; height: 32px; flex: none; box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1); }
+.client-tabs.client-tabs > button { position: relative; min-width: 0; min-height: 0; height: 32px; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; letter-spacing: 0; text-transform: none; white-space: nowrap; color: rgba(255, 255, 255, 0.5); cursor: pointer; }
+.client-tabs.client-tabs > button:hover { color: rgba(255, 255, 255, 0.9); background: none; border: 0; }
+.client-tabs.client-tabs > button.active { color: rgba(255, 255, 255, 0.9); }
+.client-tabs > button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--theme-focus, #58a7bf); box-shadow: 0 0 8px var(--theme-focus, #58a7bf); }
+/* Combo (combo.py ComboUnderlay): 32 high, classes/combo/underlay_fill.png black 0.1 (0.5 under the active window) in
+   underlay_stroke.png white 0.1, corner 9; the value 14 px 8 in, the arrow Icons/38_16_229 16 px 8 from the right at 0.8 */
+:is(.fly-windows, body) select.client-combo { --combo-line: rgba(255, 255, 255, 0.1); box-sizing: border-box; appearance: none; height: 32px; min-height: 0; min-width: 0; padding: 0 32px 0 8px; border: 0; border-radius: 0;
+  background: url(/client-res/ui/texture/icons/38_16_229.png) right 8px center / 16px 16px no-repeat, linear-gradient(135deg, transparent calc(50% - 1px), var(--combo-line) calc(50% - 1px) 50%, transparent 50%) right 0 bottom 0 / 9px 9px no-repeat, rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 0 0 1px var(--combo-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+  color: rgba(255, 255, 255, 0.75); font: inherit; font-size: 14px; letter-spacing: 0; text-overflow: ellipsis; cursor: pointer; outline: 0; }
+:is(.fly-windows, body) select.client-combo:hover { --combo-line: rgba(255, 255, 255, 0.2); color: #fff; }
+:is(.fly-windows, body) select.client-combo:disabled { color: rgba(255, 255, 255, 0.25); cursor: default; }
+select.client-combo option { background: #0a0c0e; color: rgba(255, 255, 255, 0.75); }
+/* SingleLineEditText: 32 high, black 0.3 with a white 0.1 line, its text 14 px 8 in, the hint SECONDARY */
+:is(.fly-windows, body) input.client-field { box-sizing: border-box; height: 32px; min-height: 0; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0; background: rgba(0, 0, 0, 0.3); color: rgba(255, 255, 255, 0.9); font: inherit; font-size: 14px; letter-spacing: 0; outline: 0; }
+:is(.fly-windows, body) input.client-field:focus { border-color: var(--theme-focus-dark, #305665); }
+:is(.fly-windows, body) input.client-field::placeholder { color: rgba(255, 255, 255, 0.5); }
 /* ButtonFrameType.CUT_BOTTOM_LEFT_RIGHT (button.py 712): both bottom corners cut */
 .client-btn.cut-blr::before { -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/background_cut_bottom_left_right.png) 9 fill / 9px; }
 .client-btn.cut-blr::after { -webkit-mask-box-image: url(/client-res/ui/texture/classes/button/frame_cut_bottom_left_right.png) 9 fill / 9px; }
@@ -1088,14 +1127,35 @@ body:not(.no-target-crosshair) .bracket.locked .t-line, body:not(.no-target-cros
 .fly-windows .win.win-nolight:not(.focused) .win-title { color: rgba(255, 255, 255, 0.5); }
 .fly-windows .win.win-collapsed { height: auto !important; }
 .fly-windows .win.win-collapsed > .win-body, .fly-windows .win.win-collapsed > .win-resize, .fly-windows .win.win-locked > .win-resize { display: none; }
-.fly-windows .win-icon { width: 24px; height: 24px; flex: none; margin: 0 6px 0 -2px; opacity: .85; }
+.fly-windows .win-icon { width: 32px; height: 32px; flex: none; margin: 0 8px 0 -4px; }
+/* DefaultWindowHeader (gridcheck, the industry window): 48 high, its 32 px icon 12 in from the frame, the caption 18 px, 8 after
+   it, NORMAL is for the light background only: SECONDARY, 0.5, here. The content padded 16 a side and below (Window.content_padding).
+   (:where on the padding: a window's own rule outranks it) */
+.fly-windows .win:is([data-frame="default"], [data-frame="bare"]) > .win-bar { height: 48px; }
+.fly-windows .win:is([data-frame="default"], [data-frame="bare"]) > .win-bar .win-title { font-size: 18px; }
+.fly-windows .win:is([data-frame="default"], [data-frame="bare"]):not(.focused, .win-light, [data-win="log"], [data-win="fleet"]) > .win-bar .win-title { color: rgba(255, 255, 255, 0.5); }
+.fly-windows :where(.win[data-frame="default"]) > :where(.win-body) { padding: 0 16px 16px; }
+/* collapsed (COLLAPSED_HEIGHT): the small header's height and caption, no icon */
+.fly-windows .win.win.win-collapsed > .win-bar { height: 32px; }
+.fly-windows .win.win.win-collapsed > .win-bar .win-title { font-size: 12px; }
+.fly-windows .win.win-collapsed > .win-bar .win-icon { display: none; }
+/* WindowUnderlay.headerAccentLine: a SelectionIndicatorLine 1 px along the top inside the frame, in the accent at 0.5 with its
+   glow, on the active window only; in 0.4 s, out 0.6 */
+.fly-windows .win.win::before { content: ""; display: block; position: absolute; left: 1px; right: 1px; top: 1px; bottom: auto; width: auto; height: 1px; z-index: 2; pointer-events: none;
+  background: color-mix(in srgb, var(--theme-focus, #58a7bf) 70%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--theme-focus, #58a7bf) 45%, transparent); opacity: 0; transition: opacity 0.6s; }
+.fly-windows .win.win.focused::before { opacity: 1; transition-duration: 0.4s; }
+.fly-windows .win.win[data-win="chat"]::before { display: none; }
 /* the WindowControls' buttons edge to edge (gridcheck: menu 290, 314, minimize 338, close 362 on a 400 wide scanner) */
 .fly-windows .win-bar { gap: 0; }
 .fly-windows .win-bar .win-title { margin-right: 8px; }
+/* DefaultWindowHeader.extra_content: straight after the title */
+.fly-windows .win-bar .win-title.beside-actions { flex: 0 1 auto; }
+.fly-windows .win-bar .win-title.beside-actions ~ .win-more { margin-left: auto; }
 .fly-windows .win-actions { gap: 0; }
 .fly-windows .win-btn { width: 24px; min-width: 24px; height: 24px; min-height: 0; padding: 0; border: none; background: center / 16px 16px no-repeat; color: transparent; opacity: .75; overflow: hidden; }
 .fly-windows .win-btn:hover { opacity: .9; background-color: transparent; }
-.fly-windows .win-btn:not(.win-close) { background-image: url(/client-res/ui/texture/eveicon/system_icons/minimize_16px.png); }
+.fly-windows .win-btn.win-more { background-image: url(/client-res/ui/texture/eveicon/system_icons/more_vertical_16px.png); }
+.fly-windows .win-btn:not(.win-close, .win-more) { background-image: url(/client-res/ui/texture/eveicon/system_icons/minimize_16px.png); }
 .fly-windows .win-close { background-image: url(/client-res/ui/texture/eveicon/system_icons/close_16px.png); }
 .fly-windows .win-body { background: transparent; }
 
@@ -1240,12 +1300,7 @@ body.evejs-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibi
 .pw.dscan-compact .pw-head .dscan-filter { order: 9; margin-left: auto; }
 /* LoggerWindow (default_iconNum WindowIcons/log.png): a DefaultWindowHeader 48 high, its caption a Label of 18 px, as the
    inventory's; the content padded 16 a side and below */
-.fly-windows .win:is([data-win="log"], [data-win="fleet"]) > .win-bar { height: 48px; box-sizing: border-box; }
-.fly-windows .win:is([data-win="log"], [data-win="fleet"]) > .win-bar .win-title { font-size: 18px; }
 .fly-windows .win[data-win="fleet"] > .win-bar .fleet-window-actions { background-image: none; }
-/* DefaultWindowHeader's icon 32 px at 14, 10 and its caption 8 after it (54), as the client's logger and inventory */
-.fly-windows .win:is([data-win="log"], [data-win="inventory"]) > .win-bar .win-icon { width: 32px; height: 32px; margin: 0 8px 0 -4px; opacity: 1; }
-.fly-windows .win[data-win="log"] > .win-body { padding: 0 16px 16px; }
 /* LoggerWindow compact (default_isCompactable): the header COLLAPSED_HEIGHT 32 with a 12 px caption and no icon, the content
    padded 8 (none on top: the scroll at 2, 34), and the toolbar's two MenuButtonIcons moved into the header's extra_content, CENTERRIGHT (_get_actions_parent): measured at 270, 6, 48 x 24, 4 before the window controls (DefaultWindowControls at 322, the close at 370: the header inset 4 when compact) */
 .fly-windows .win:is([data-win="log"], [data-win="fleet"]).win-compact > .win-bar { height: 32px; padding-right: 4px; }
@@ -1253,9 +1308,6 @@ body.evejs-ui-hidden .fly-space .space > *:not(canvas):not(.jump-flash) { visibi
 .fly-windows .win:is([data-win="log"], [data-win="fleet"]).win-compact > .win-bar .win-icon { display: none; }
 .fly-windows .win:is([data-win="log"], [data-win="fleet"]).win-compact > .win-body { padding: 0 8px 8px; }
 .fly-windows .win[data-win="log"].win-compact .log-actions { position: absolute; top: -28px; right: 72px; margin: 0; z-index: 2; }
-/* the inventory's big window header (ActiveShipCargo: the header 48 high, its caption a Label of 18 px) */
-.fly-windows .win[data-win="inventory"] > .win-bar { height: 48px; box-sizing: border-box; }
-.fly-windows .win[data-win="inventory"] > .win-bar .win-title { font-size: 18px; }
 /* the inventory compact (invCompact, the window's compact): the header as the logger's compact - 32 high, a 12 px caption, no icon
    - and the content padded 8 a side and below (read natively, 14649: sr.main 580 x 406 at 10, 34) */
 .fly-windows .win[data-win="inventory"]:has(> .win-body .inv.compact) > .win-bar { height: 32px; padding-right: 4px; }

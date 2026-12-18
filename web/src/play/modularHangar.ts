@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { requestAsset } from "../three/assetRequests.ts";
 import { dnaModel, graphicModel } from "../three/hullModel.ts";
 import type { HangarGraphics } from "./hangarRegistry.ts";
 import { gfx } from "./gfxSettings.ts";
@@ -35,22 +36,22 @@ export async function hangarFaction(graphics: HangarGraphics, graphicFaction: st
   if (graphics.modular?.faction) return graphics.modular.faction;
   const typeID = graphics.modular?.structureTypeID;
   if (typeID) {
-    const info = await fetch(`/client-assets/type/${typeID}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { faction?: string | null } | null;
+    const info = await requestAsset(`/client-assets/type/${typeID}`, true).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { faction?: string | null } | null;
     if (info?.faction) return info.faction;
   }
   return graphicFaction;
 }
 
 export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Object3D | null> {
-  const response = await fetch(`/client-assets/graphic/${graphics.model}`);
+  const response = await requestAsset(`/client-assets/graphic/${graphics.model}`, true);
   if (!response.ok) return null;
   const { hangarLayout, faction } = await response.json() as { hangarLayout?: Layout; faction: string };
   // (a faction whose hull is not extracted keeps the graphic's own)
   let material = (await hangarFaction(graphics, faction)) ?? faction;
-  let root = material !== faction && hangarLayout ? await dnaModel(`${hangarLayout.root}:${material}:generic`).catch(() => null) : null;
+  let root = material !== faction && hangarLayout ? await dnaModel(`${hangarLayout.root}:${material}:generic`, true).catch(() => null) : null;
   if (!root) {
     material = faction;
-    root = await graphicModel(graphics.model);
+    root = await graphicModel(graphics.model, true);
   }
   if (!root || !hangarLayout) return root;
   const layout = new THREE.Group();
@@ -63,7 +64,7 @@ export async function modularHangar(graphics: HangarGraphics): Promise<THREE.Obj
       applyPose(attachment, part.pose);
       parent.add(attachment);
       const [model] = await Promise.all([
-        dnaModel(`${part.hull}:${material}:generic`).catch(() => material === faction ? null : dnaModel(`${part.hull}:${faction}:generic`).catch(() => null)),
+        dnaModel(`${part.hull}:${material}:generic`, true).catch(() => material === faction ? null : dnaModel(`${part.hull}:${faction}:generic`, true).catch(() => null)),
         part.children ? addParts(attachment, part.children) : null,
       ]);
       if (!model) return;

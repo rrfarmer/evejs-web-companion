@@ -3363,3 +3363,11 @@ test("the daily login campaign's read and claim are the client's with nothing se
     assert.equal(form(`seasonalLoginCampaignManager.${method}`, [1]).status, "differs", method);
   }
 });
+
+test("many types' histories are asked for as the client's one set of types", () => {
+  const asked = form("marketProxy.GetHistoryForManyTypeIDs", [[34, 35]]);
+  assert.equal(asked.status, "reshaped");
+  assert.equal(asked.args.length, 1);
+  assert.match(asked.source, /marketsvc\.py:\d+$/);
+  assert.equal(form("marketProxy.GetHistoryForManyTypeIDs", []).status, "differs");
+});

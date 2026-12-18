@@ -38,6 +38,7 @@ const { portraitPreviewModifiers, portraitPreviewMorphs, previewSculptRows, port
 const { createMultibuyImport } = require("./clientData/importMultibuy");
 const { createSkillplanImport } = require("./clientData/importSkillplan");
 const { createClientBuiltData } = require("./clientData/clientBuiltData");
+const { createPreparedClientData, findPreparedClientData } = require("./clientData/preparedClientData");
 const {
   DUNGEON_OBJECTIVE_GRAPHS, DUNGEON_ARRIVAL_OBJECTIVE_GRAPH, POCHVEN_WORMHOLE_OBJECTIVE_GRAPH, WINTER_NEXUS_OBJECTIVE_GRAPH,
   ELECTION_TRADER_OBJECTIVE_GRAPH, dungeonObjectiveEntryRules, electionTraderObjectiveRules, observatoryConversationIDs,
@@ -425,30 +426,41 @@ const serverSiteNames = options.serverSiteNames || createServerSiteNames({
   eveRoot: config.eveRoot,
   onError: (error, file) => console.warn(`[site-names] ${file} could not be read: ${error && error.message}`),
 });
-// The install supplies direct resources on every platform and FSD loaders on Windows.
+// What only the client's Windows modules can read is run from the install on Windows. Elsewhere it is what
+// tools/Setup/Prepare-ClientData.ps1 read there for this build (src/clientData/preparedClientData.js).
+const preparedData = process.platform === "win32" || !config.clientRoot ? null : findPreparedClientData({ clientRoot: config.clientRoot });
+if (preparedData?.problem) console.warn(`[client-data] ${preparedData.problem} Until then the windows that use it miss data.`);
+const prepared = preparedData?.folder ? createPreparedClientData(preparedData.folder) : null;
+// The install supplies direct resources on every platform.
 const clientDataSource = options.clientBuiltData || createClientBuiltData({
   clientRoot: config.clientRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runLoader } : {}),
   onError: (error) => console.warn(`[client-data] a table of the client's built data could not be read: ${error && error.message}`),
 });
 const clientBuiltData = effectiveCatalog.withEffectiveCatalog(clientDataSource);
 const sdeDataSource = options.sdeBuiltData || createSdeBuiltData({ jsonl: staticDataModule.buildJsonlIndex });
 const sdeBuiltData = effectiveCatalog.withEffectiveCatalog(sdeDataSource);
+// The client's tables where this computer can read them, else the SDE's.
+const dogmaBuiltData = () =>
+  ((clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.()) === false ? sdeBuiltData : clientBuiltData);
 // Where the client's map cannot be read, a solar system's objects from the SDE (src/clientData/sdeSystemObjects.js).
 const readSdeSystemObjects = options.sdeSystemObjects || createSdeSystemObjects(config.sdeDir);
 // The retail client's own constants, read by running its code from the same
 // install (src/clientData/clientConstants.js).
-const windowsLoaderRoot = process.platform === "win32" ? config.clientRoot : null;
+const clientCodeRoot = process.platform === "win32" || prepared ? config.clientRoot : null;
 const clientConstants = options.clientConstants || createClientConstants({
-  clientRoot: windowsLoaderRoot,
+  clientRoot: clientCodeRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runModule } : {}),
   onError: (error) => console.warn(`[client-data] the client's constants could not be read: ${error && error.message}`),
 });
 // How the retail client words each kind of notification, read by running its
 // code from the same install (src/clientData/clientNotificationFormats.js).
 const clientNotificationFormats = options.clientNotificationFormats || createClientNotificationFormats({
-  clientRoot: windowsLoaderRoot,
+  clientRoot: clientCodeRoot,
   python: config.clientPython,
+  ...(prepared ? { run: prepared.runFormats } : {}),
   onError: (error) => console.warn(`[client-data] the client's notification formats could not be read: ${error && error.message}`),
 });
 // The retail client's own pictures, by their res: path, from the same install
@@ -11901,6 +11913,8 @@ function decodeReprocessingQuotes(result) {
   const taxRaw = Number(triple[0]);
   const dictEntries = (value) =>
     value && value.type === "dict" && Array.isArray(value.entries) ? value.entries : [];
+  // quotes.py GetStationEfficiencyForType: the type's own of the second answer, else its None entry.
+  const stationEfficiencies = new Map(dictEntries(triple[1]).map(([typeID, share]) => [Number(typeID) || 0, Number(share)]));
   const quotes = [];
   for (const [itemID, quote] of dictEntries(triple[2])) {
     const entries = keyValEntries(quote);
@@ -11921,13 +11935,29 @@ function decodeReprocessingQuotes(result) {
       // station's, and must never be presented as what the player gets.
       const quantity = Number(readKeyValField(fields, "client")) || 0;
       if (typeID > 0 && quantity > 0) {
-        outputs.push({ typeID, quantity });
+        outputs.push({
+          typeID,
+          quantity,
+          // What is lost of it, and the tax on it: the output item's own hint (outputItemAdder.py GetMaterials).
+          unrecoverable: Number(readKeyValField(fields, "unrecoverable")) || 0,
+          iskCost: Number(readKeyValField(fields, "iskCost")) || 0,
+          // is_reprocessable_type: the output can be reprocessed again, and is marked so.
+          ...(staticDataModule.isReprocessableType(staticDataModule.getType(typeID) || { typeID }) ? { reprocessable: true } : {}),
+        });
       }
     }
+    const quotedTypeID = Number(readKeyValField(entries, "typeID")) || null;
+    const share = (said) => (Number.isFinite(said) && said > 0 ? said : null);
+    const randomized = quotedTypeID === null ? [] : staticDataModule.getTypeRandomizedMaterials(quotedTypeID);
     const iskCost = Number(readKeyValField(entries, "totalISKCost"));
     quotes.push({
       itemID: numericItemID,
-      typeID: Number(readKeyValField(entries, "typeID")) || null,
+      typeID: quotedTypeID,
+      numPortions: quotedAmount(readKeyValField(entries, "numPortions")),
+      // The pilot's whole yield (the station's share with the skills and implants), and the station's alone.
+      efficiency: share(Number(readKeyValField(entries, "efficiency"))),
+      stationEfficiency: share(stationEfficiencies.get(quotedTypeID) ?? stationEfficiencies.get(0)),
+      ...(randomized.length > 0 ? { randomized } : {}),
       quantityToProcess: quotedAmount(readKeyValField(entries, "quantityToProcess")),
       leftOvers: quotedAmount(readKeyValField(entries, "leftOvers")),
       // What this stack costs in ISK, as the station computed it.
@@ -15864,8 +15894,7 @@ app.get("/api/client-data/dogma-types", requireAuth, async (req, res, next) => {
     const askedAttributes = listed("attributeIDs", 200);
     // Keep types, attributes, and effects from the same build. Direct client
     // resources can still be read on a platform without a Windows loader.
-    const canLoadClientTables = clientBuiltData.tablesAvailable?.() ?? clientBuiltData.available?.();
-    const built = canLoadClientTables === false ? sdeBuiltData : clientBuiltData;
+    const built = dogmaBuiltData();
     const [dogmaRows, typeRows, attributeRows, groupCategories, requiredSkills, materialRows, basePrices, portionSizes] = await Promise.all([
       built.rows("typeDogma", wanted),
       built.rows("types", wanted),
@@ -19775,9 +19804,11 @@ app.get(/^\/client-res\/(ui\/fonts\/factions\/[a-z]+\/[a-z0-9_-]+\.ttf)$/, (req,
 
 // A type's picture from the client's own files (evePhotosvc.GetIconByType): its graphic's picture rendered ahead, or
 // its icon's file (staticData.getTypePictureResPaths), or 404. The CCP image server's cache above is another source;
-// this one needs no download. No session: the install's pictures do not vary by player.
-app.get(/^\/client-res\/type-picture\/(\d+)\/(64|128)\.png$/, (req, res) => {
-  for (const resPath of staticData.getTypePictureResPaths(Number(req.params[0]), Number(req.params[1]))) {
+// this one needs no download. No session: the install's pictures do not vary by player. 64_bp and 64_bpc are a
+// blueprint's finished picture, which the client ships for a ship, a drone or a structure.
+app.get(/^\/client-res\/type-picture\/(\d+)\/(64|128|64_bpc?)\.png$/, (req, res) => {
+  const [size, blueprint = null] = req.params[1].split("_");
+  for (const resPath of staticData.getTypePictureResPaths(Number(req.params[0]), Number(size), blueprint)) {
     const file = /\.dds$/.test(resPath) ? null : clientTextures.fileFor(resPath);
     const png = file ? null : /\.dds$/.test(resPath) ? clientTextures.pngFor?.(resPath) : null;
     if (!file && !png) continue;
@@ -19798,11 +19829,14 @@ app.use(config.iconCacheUrlPath, express.static(config.iconCacheDir, {
 app.get(/^\/(?:client-res\/video(?:\/|$)|.*\.(?:webm|mp4|m4v|ogv|mov|bik|avi|wmv|mkv|mpeg|mpg)$)/i, (_req, res) => res.status(404).end());
 
 // Extracted 3D resources and audio are installed alongside the BFF. They use the same URLs in dev and production.
-app.use("/client-assets", options.clientAssets || createClientAssets({
+const clientAssets = options.clientAssets || createClientAssets({
   clientRoot: config.clientRoot,
   fallbackBuild: config.sdeBuild,
+  sdeDir: config.sdeDir,
   errorLogger,
-}));
+});
+app.use("/client-assets", clientAssets);
+app.locals.prepareClientAssets = clientAssets.prepareIndex;
 
 // R45: the Svelte SPA build is the ONLY app, and it is served at the root.
 // Its asset URLs are root-absolute (vite.config.ts `base: "/"`) — the base and
@@ -19915,6 +19949,8 @@ function startServer(options = {}) {
       console.log(hostedBotReach(process.env) === "loopback"
         ? "Hosted bots: EVEJS_HOSTED_BOT_REACH=loopback (they ask this BFF over HTTP, as before)"
         : "Hosted bots: ask this BFF in its own process (EVEJS_HOSTED_BOT_REACH=loopback is the way back)");
+      // The first start on a client build makes the index /fly looks its models up in.
+      void appToStart.locals.prepareClientAssets?.();
     }
     // The ready-made starter bots go into the library once, on first boot.
     // Deliberately here and not from a read: the store's reads never write, and

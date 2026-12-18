@@ -31,6 +31,10 @@ export interface ContextEntry {
   readonly suffix?: { readonly text: string; readonly color: string };
   /** A caption (MenuData.AddCaption): a heading among the entries, not to be clicked. */
   readonly caption?: boolean;
+  /** A label (MenuData.AddLabel) over the entries below it, not to be clicked. */
+  readonly section?: boolean;
+  /** A slider under its label (MenuData.AddSlider), whole numbers. */
+  readonly slider?: { readonly min: number; readonly max: number; readonly value: number; readonly set: (value: number) => void };
 }
 
 /**
@@ -192,6 +196,8 @@ export class ContextMenu {
   }
 
   close(restoreFocus = false): void {
+    // No menu is open: nothing to take down, and no page to take it from where a component is drawn on the server.
+    if (this.panels.length === 0) return;
     const anchor = this.anchor;
     this.anchor = null;
     anchor?.setAttribute("aria-expanded", "false");
@@ -222,6 +228,7 @@ export class ContextMenu {
       position: "fixed", zIndex: "100001", padding: "8px", minWidth: "160px", boxSizing: "border-box",
       background: "rgba(6,10,12,0.92)", backdropFilter: "blur(8px)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.1)",
       font: "14px 'EVE Sans Neue','Segoe UI',sans-serif", color: "rgba(255,255,255,0.75)", userSelect: "none", whiteSpace: "nowrap",
+      maxHeight: "100vh", overflowY: "auto", scrollbarWidth: "thin",
     } as Partial<CSSStyleDeclaration>);
     // dividers collapse: none leading, trailing or doubled (MenuList)
     const tidy: (ContextEntry | null)[] = [];
@@ -232,7 +239,7 @@ export class ContextMenu {
     while (tidy.length && tidy[tidy.length - 1] === null) tidy.pop();
     // MenuData.HasIcons (any entry with an icon or a group badge): only then do the entries keep the icon's room - the
     // labels at PAD_LEFT 4 + the icon 16 + 8, else at PAD_LEFT 4 (the live client: an icon-less menu's labels at 12, g372)
-    const hasIcons = tidy.some((e) => !!e && !e.caption && (!!e.info || !!e.icon || !!actionIcon(e.path) || !!groupBadge(e.path) || e.checked !== undefined));
+    const hasIcons = tidy.some((e) => !!e && !e.caption && !e.section && !e.slider && (!!e.info || !!e.icon || !!actionIcon(e.path) || !!groupBadge(e.path) || e.checked !== undefined));
     for (const entry of tidy) {
       if (entry === null) {
         const d = document.createElement("div");
@@ -260,6 +267,27 @@ export class ContextMenu {
       // line before it, the entry after it 8 below (padTop 16, _GetHeight textheight + 8: 16 above / 8 below, g378)
       // (a first one: no padTop, _GetHeight textheight + 8 - a compact window's caption, its line, the first entry at 52, g377)
       Object.assign(row.style, { lineHeight: "23px", padding: first ? "0 0 8px 4px" : "16px 0 8px 4px", fontSize: "18px", color: "rgba(255,255,255,0.9)", cursor: "default", whiteSpace: "nowrap" });
+      row.addEventListener("mouseenter", () => this.closeFrom(depth + 1));
+      return row;
+    }
+    if (entry.section || entry.slider) {
+      // AddLabel (the live client's chat menu): 14 px in SECONDARY at PAD_LEFT 4, 33 high with the line over it 6 above
+      const text = document.createElement("div");
+      row.dataset.section = entry.label;
+      Object.assign(text.style, { height: entry.slider ? "22px" : "33px", lineHeight: entry.slider ? "22px" : "33px", padding: `0 8px 0 ${entry.slider && hasIcons ? 28 : 4}px`,
+        color: entry.slider ? "" : "rgba(255,255,255,0.5)", cursor: "default" });
+      const { slider } = entry;
+      text.textContent = slider ? `${entry.label}: ${slider.value}` : entry.label;
+      row.append(text);
+      if (slider) {
+        const range = document.createElement("input");
+        Object.assign(range, { type: "range", min: String(slider.min), max: String(slider.max), step: "1" });
+        range.value = String(slider.value);
+        range.setAttribute("aria-label", entry.label);
+        Object.assign(range.style, { display: "block", boxSizing: "border-box", width: `calc(100% - ${hasIcons ? 36 : 12}px)`, margin: `0 8px 4px ${hasIcons ? 28 : 4}px`, minHeight: "0", height: "16px", accentColor: "var(--theme-focus, #58a7bf)" });
+        range.addEventListener("input", () => { text.textContent = `${entry.label}: ${range.value}`; slider.set(Number(range.value)); });
+        row.append(range);
+      }
       row.addEventListener("mouseenter", () => this.closeFrom(depth + 1));
       return row;
     }

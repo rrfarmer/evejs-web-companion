@@ -23,6 +23,7 @@ import { logDepth } from "../three/logDepth.ts";
 import { perlinNoise1D } from "../three/curves.ts";
 import type { ImpactOverlay } from "../three/impactOverlay.ts";
 import { hullChildren, startEffect, type SofChildNode } from "../three/hullChildren.ts";
+import { requestAsset } from "../three/assetRequests.ts";
 
 /** A warhead as the extractor reads it (tools/client-extract/lib/missile.mjs). */
 interface WarheadData {
@@ -50,7 +51,7 @@ function buildImpact(i: MissileInfo): Promise<THREE.Object3D | null> {
   return hullChildren([{ res: impact.res, root: impact.root, skipped: {} }], impact.childEffects).catch((e) => { console.warn("missile impact", e); return null; });
 }
 function missileInfo(typeID: number): Promise<MissileInfo | null> {
-  if (!infos.has(typeID)) infos.set(typeID, fetch(`/client-assets/missile/${typeID}`).then((r) => r.json() as Promise<MissileInfo>).catch(() => null));
+  if (!infos.has(typeID)) infos.set(typeID, requestAsset(`/client-assets/missile/${typeID}`).then((r) => r.json() as Promise<MissileInfo>).catch(() => null));
   return infos.get(typeID)!;
 }
 

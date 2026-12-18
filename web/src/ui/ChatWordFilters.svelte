@@ -57,7 +57,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="chat-word-filters" aria-label={label("title", "Chat Word Filters")}
+<dialog bind:this={dialog} class="chat-dialog" aria-label={label("title", "Chat Word Filters")}
   oncancel={(event) => { event.preventDefault(); if (!saving) close(); }}>
   <h2>{label("title", "Chat Word Filters")}</h2>
   {#if error}<p role="alert">{error}</p>{/if}
@@ -68,19 +68,12 @@
     <label>{label("highlight", "Highlight words")}
       <textarea bind:value={highlight} disabled={!loaded || saving} placeholder={label("separator", "Separate words with commas")}></textarea>
     </label>
-    <label class="always"><input type="checkbox" bind:checked={alwaysBlink} disabled={!loaded || saving} />
+    <label class="check"><input type="checkbox" bind:checked={alwaysBlink} disabled={!loaded || saving} />
       {label("always", "Always Blink")}
     </label>
     <div class="actions">
-      <button type="submit" disabled={!loaded || saving}>{label("save", "Save")}</button>
-      <button type="button" disabled={saving} onclick={close}>{label("cancel", "Cancel")}</button>
+      <button type="submit" class="client-btn" disabled={!loaded || saving}>{label("save", "Save")}</button>
+      <button type="button" class="client-btn" disabled={saving} onclick={close}>{label("cancel", "Cancel")}</button>
     </div>
   </form>
 </dialog>
-
-<style>
-  dialog { width: min(380px, calc(100vw - 2rem)); color: var(--color-text); background: var(--color-panel); border: 1px solid var(--color-line); }
-  form, label:not(.always) { display: grid; gap: 0.5rem; }
-  textarea { min-height: 6rem; resize: vertical; }
-  .actions { display: flex; justify-content: end; gap: 0.5rem; }
-</style>

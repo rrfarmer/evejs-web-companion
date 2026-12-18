@@ -156,6 +156,12 @@ export interface BuyOrder {
   readonly durationDays: number;
   /** The broker's fee rate the page showed for that station, as a fraction; null where it has none. */
   readonly brokersFeeRate: number | null;
+  /** How far from the station the order takes goods, in jumps (-1 its station, 0 its system, 32767 its region); its station where not said. */
+  readonly range?: number;
+  /** The least one sale to the order may be; 1 where not said. */
+  readonly minVolume?: number;
+  /** Paid from the corporation's wallet. */
+  readonly useCorp?: boolean;
 }
 
 /** One stack sold at the station it lies in. */
@@ -172,10 +178,12 @@ export interface SaleOfAStack {
 
 /** Places a buy order (or buys at once, for a duration of nought). Fails as the call fails. */
 export async function placeBuyOrder(act: Ask, ask: Ask, order: BuyOrder): Promise<MarketWriteChange> {
-  const balance = () => quietly(async () => walletAmount(await ask("account", "GetCashBalance", [0])));
+  const useCorp = order.useCorp === true;
+  const balance = () => quietly(async () => walletAmount(await ask("account", "GetCashBalance", [useCorp ? 1 : 0])));
   const balanceBefore = await balance();
   await act("marketProxy", "PlaceBuyOrder", [
-    order.stationID, order.typeID, roundPrice(order.price), order.quantity, RANGE_STATION, 1, order.durationDays, false, order.brokersFeeRate,
+    order.stationID, order.typeID, roundPrice(order.price), order.quantity, order.range ?? RANGE_STATION, order.minVolume ?? 1,
+    order.durationDays, useCorp, order.brokersFeeRate,
   ]);
   const balanceAfter = await balance();
   const charged = iskDelta(balanceBefore, balanceAfter);
@@ -204,7 +212,7 @@ export async function placePlexSellOrder(act: Ask, ask: Ask, sale: SaleOfAStack)
 /** Sell Items sends all confirmed stacks in a single PlaceMultiSellOrder call. */
 export async function placeSellOrders(
   act: Ask, ask: Ask, sales: readonly Omit<SaleOfAStack, "durationDays" | "brokersFeeRate">[],
-  durationDays: number, brokersFeeRate: number | null,
+  durationDays: number, brokersFeeRate: number | null, useCorp = false,
 ): Promise<MarketWriteChange> {
   const balance = () => quietly(async () => walletAmount(await ask("account", "GetCashBalance", [0])));
   const balanceBefore = await balance();
@@ -212,7 +220,7 @@ export async function placeSellOrders(
     stationID, typeID, itemID, price: roundPrice(price), quantity,
     ...(brokersFeeRate === null ? {} : { rawBrokerFeePercentage: brokersFeeRate }),
   }));
-  const answered = await act("marketProxy", "PlaceMultiSellOrder", [items, false, durationDays, durationDays === 0 ? null : brokersFeeRate]);
+  const answered = await act("marketProxy", "PlaceMultiSellOrder", [items, useCorp, durationDays, durationDays === 0 ? null : brokersFeeRate]);
   const balanceAfter = await balance();
   const applied = answered === true;
   return { applied, declinedSilently: !applied, charged: iskDelta(balanceBefore, balanceAfter), balanceAfter };

@@ -66,7 +66,8 @@ services:
       # Unset, config.js looks beside the app, where nothing is mounted.
       EVEJS_ROOT: /srv/evejs
       # The installed client's Python layer requires Windows. The optional
-      # compose.eve-client.yaml overlay makes its data files available here.
+      # compose.eve-client.yaml overlay makes its data files available here, and
+      # PrepareClientData.bat decodes those that only Windows can read.
       EVEJS_NATIVE_CLIENT: "off"
       # Where a chosen pilot's session is held: EveJS's game port (the default,
       # the port the retail client logs in on) or the web gateway. Passed on
@@ -80,6 +81,14 @@ services:
       EVEJS_PILOT_TRANSPORT_OVERRIDES: ${EVEJS_PILOT_TRANSPORT_OVERRIDES:-}
       EVEJS_GAME_HOST: ${EVEJS_GAME_HOST:-}
       EVEJS_GAME_PORT: ${EVEJS_GAME_PORT:-}
+      # Local chat and the skill plans use EveJS's public gateway, port 26003 on the
+      # game host. EveJS in Docker publishes it to the host as port 443 instead; if
+      # this file is used with such a server, set https://host.docker.internal:443.
+      # Unset arrives empty, which is the default.
+      EVEJS_PUBLIC_GATEWAY_URL: ${EVEJS_PUBLIC_GATEWAY_URL:-}
+      # The sign-in cookie's name. Give a second companion on the same host its own:
+      # a browser does not keep the cookies of two ports apart.
+      EVEJS_SESSION_COOKIE_NAME: ${EVEJS_SESSION_COOKIE_NAME:-}
       # How the bots this BFF hosts ask it things: in its own process (the
       # default), or over loopback HTTP as they did (loopback), which is the
       # way back. Unset arrives empty, which is the default.
@@ -98,6 +107,8 @@ services:
       - evejs-web-poc-data:/app/data
       # Keep extracted flight assets and their Brotli variants on this machine.
       - ./_local/client-assets:/app/_local/client-assets
+      # What PrepareClientData.bat decoded on Windows, once for each client build.
+      - ./_local/client-tables:/app/_local/client-tables:ro
       # The native EveJS checkout, for static names only. Read-only: this POC
       # never writes into the gameStore.
       - ${EVEJS_ROOT:-../eve.js}:/srv/evejs:ro

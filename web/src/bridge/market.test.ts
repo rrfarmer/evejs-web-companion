@@ -18,6 +18,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  sellableAtOnce,
   MAX_ORDER_PRICE,
   MINIMUM_BROKER_FEE,
   STANDARD_BROKER_RATE,
@@ -401,7 +402,7 @@ const DAY = 864000000000n;
 const NOON = 133000000000000000n / DAY * DAY + DAY / 2n;
 const MIDNIGHT = NOON - DAY / 2n;
 const traded = (daysAgo: number, average: string, volume = 100, orders = 7) => ({ day: MIDNIGHT - BigInt(daysAgo) * DAY, low: "1", high: "9", average, volume, orders });
-const carried = (daysAgo: number, price: string) => ({ day: MIDNIGHT - BigInt(daysAgo) * DAY, low: price, high: price, average: price, volume: 2, orders: 2 });
+const carried = (daysAgo: number, price: string) => ({ day: MIDNIGHT - BigInt(daysAgo) * DAY, low: price, high: price, average: price, volume: 0, orders: 0 });
 
 test("a type's history is its old half, the days with no trade filled with the price before them, and then its new half", () => {
   // Days 6, 5 and 3 ago traded; the new half is yesterday's.
@@ -410,7 +411,7 @@ test("a type's history is its old half, the days with no trade filled with the p
   assert.deepEqual(joinPriceHistory(old, fresh, NOON), [
     traded(6, "5"),
     traded(5, "5.5"),
-    // The day between two that traded, at the average before it, with the client's two and two for what was traded.
+    // The day between two that traded, at the average before it, with nothing traded.
     carried(4, "5.5"),
     traded(3, "6"),
     // From the last of the old half up to yesterday's midnight.
@@ -437,7 +438,7 @@ test("nothing is filled in before the first day of the old half, and a new half 
   assert.deepEqual(joinPriceHistory([], [traded(0, "7"), traded(0, "8")], NOON), [traded(0, "7"), traded(0, "8")]);
   // A new half that is older than the days filled in after the old one goes last all the same, as the client has it.
   const stale = joinPriceHistory([traded(5, "5")], [traded(4, "6")], NOON);
-  assert.deepEqual(stale.map((row) => [Number((MIDNIGHT - (row.day ?? 0n)) / DAY), row.volume]), [[5, 100], [4, 2], [3, 2], [2, 2], [1, 2], [4, 100]]);
+  assert.deepEqual(stale.map((row) => [Number((MIDNIGHT - (row.day ?? 0n)) / DAY), row.volume]), [[5, 100], [4, 0], [3, 0], [2, 0], [1, 0], [4, 100]]);
   // A day of the old half that has no date is kept where it stands and counts for nothing.
   assert.deepEqual(joinPriceHistory([traded(3, "5"), { ...traded(0, "9"), day: null }, traded(2, "6")], [traded(0, "7")], NOON).map((row) => row.average), ["5", "9", "6", "6", "7"]);
 });
@@ -733,4 +734,12 @@ test("what a known rate is made of is said for where the order is placed: the pi
   assert.match(structure.madeOf, /skills and standings change nothing/);
   assert.doesNotMatch(`${structure.rate} ${structure.madeOf}`, /Broker Relations|station/);
   assert.match(structure.also, /^ A structure's market also takes the SCC's surcharge.*not shown here\.$/);
+});
+
+test("how many of a stack the bids in reach take at once, the best bid first", () => {
+  const bids = [{ price: "8.00", volumeRemaining: 100, minimumVolume: 1 }, { price: "10.00", volumeRemaining: 30, minimumVolume: 1 }, { price: "9.00", volumeRemaining: 500, minimumVolume: 200 }];
+  assert.equal(sellableAtOnce(bids, 8, 50), 50);
+  assert.equal(sellableAtOnce(bids, 9, 50), 30);
+  assert.equal(sellableAtOnce(bids, 8, 200), 130);
+  assert.equal(sellableAtOnce(bids, 10.01, 5), 0);
 });

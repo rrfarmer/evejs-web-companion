@@ -662,6 +662,15 @@ export interface IndustryBlueprintRow {
   readonly solarSystemID: number | null;
   /** Non-null when this blueprint is busy in a job right now. */
   readonly jobID: number | null;
+  /** The pilot, or the pilot's corporation (ownerID). Absent where the row does not say. */
+  readonly ownerID?: number;
+  /** The blueprint's own flag at its location: a hangar division's, a container's (flagID). */
+  readonly flagID?: number;
+  /** The location's own flag and type: an office's division, the container's hangar (locationFlagID, locationTypeID). */
+  readonly locationFlagID?: number;
+  readonly locationTypeID?: number;
+  /** In an impounded office (isImpounded): listed, and not to be used. */
+  readonly isImpounded?: boolean;
 }
 
 /** One of the player's industry jobs (industryManager.GetJobsByOwner). */
@@ -681,6 +690,9 @@ export interface IndustryJobRow {
   /** A copying job's runs per copy (licensedRuns); nought for the other activities. */
   readonly licensedRuns: number;
   readonly successfulRuns: number;
+  /** Who the job is for, the pilot or the corporation, and who installed it. Absent where the row does not say. */
+  readonly ownerID?: number;
+  readonly installerID?: number;
   /** Where the job's output goes (the facility itself for its hangar), and its flag; nought where the row has none. */
   readonly outputLocationID: number;
   readonly outputFlagID: number;
@@ -733,6 +745,19 @@ export interface IndustryFacilityModifiers {
 /** How many job slots of each activity the character currently has in use. */
 export type IndustrySlotUsage = Partial<Record<IndustryActivity, number>>;
 
+/** What the Industry window lists with "Owned by my corporation" chosen. */
+export interface IndustryCorporation {
+  readonly ownerID: number;
+  readonly blueprints: readonly IndustryBlueprintRow[];
+  readonly jobs: readonly IndustryJobRow[];
+  /** Whether the finished jobs are all among `jobs`: they are read only for the Jobs browser's History. */
+  readonly finishedRead: boolean;
+  /** The names of the hangar divisions 1 to 7, in order (svc.corp GetDivisionNames). */
+  readonly divisionNames: readonly string[];
+  readonly blueprintsError: string | null;
+  readonly jobsError: string | null;
+}
+
 /**
  * The Industry page state (goal R15). Each of the five BFF reads is
  * independent, so each carries its own error and a failed one never blanks the
@@ -746,6 +771,8 @@ export interface IndustryState {
   readonly jobs: readonly IndustryJobRow[];
   readonly facilities: readonly IndustryFacilityRow[];
   readonly slotsUsed: IndustrySlotUsage;
+  /** The corporation's blueprints and jobs, once the Industry window has asked for them; null before. */
+  readonly corporation?: IndustryCorporation | null;
   /** Static recipes keyed by blueprintTypeID, filled in after the live read. */
   readonly definitions: Readonly<Record<number, IndustryDefinition | null>>;
   readonly loaded: boolean;
@@ -834,6 +861,8 @@ export interface MarketOwnOrderRow {
   readonly escrow: string;
   readonly state: MarketOwnFillState;
   readonly issuedAt: bigint | null;
+  /** When a finished order's state last changed, where the server's row has it. */
+  readonly changedAt?: bigint;
   /** True for an order placed from a corporation wallet. */
   readonly isCorp: boolean;
   readonly issuerID?: number;
@@ -2782,7 +2811,23 @@ export interface ReprocessingQuote {
    * station's own share; that is deliberately not here, because presenting it
    * as the player's yield would be a confidently wrong number.
    */
-  readonly outputs: readonly { readonly typeID: number; readonly quantity: number }[];
+  readonly outputs: readonly ReprocessingOutput[];
+  /** The batches it has, the pilot's whole yield (0 to 1) and the station's alone, where the BFF passed them on. */
+  readonly numPortions?: number;
+  readonly efficiency?: number;
+  readonly stationEfficiency?: number;
+  /** What one batch may give of a type whose output is drawn at random (type_has_randomized_materials). */
+  readonly randomized?: readonly { readonly typeID: number; readonly min: number; readonly max: number }[];
+}
+
+/** One material of a quote: what the pilot gets of it, and where the BFF passed them on, what is lost and the tax. */
+export interface ReprocessingOutput {
+  readonly typeID: number;
+  readonly quantity: number;
+  readonly unrecoverable?: number;
+  readonly iskCost?: number;
+  /** It can be reprocessed again (is_reprocessable_type). */
+  readonly reprocessable?: true;
 }
 
 /**

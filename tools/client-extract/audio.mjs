@@ -13,7 +13,7 @@ import { wemToOgg, codebookLibrary, findCodebookLibrary } from "./lib/wwiseVorbi
 import { findPtadpcmTable, decodePtadpcm, wav } from "./lib/ptadpcm.mjs";
 import { readBlack } from "./lib/black.mjs";
 import { sdeGraphic } from "./lib/missile.mjs";
-import { spawnSync } from "node:child_process";
+import { clientTable } from "./lib/clientTable.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
@@ -643,18 +643,18 @@ if (fs.existsSync(effectsFile) && config.sde) {
 // chance and scales; each explosion (explosionIDs: its filePath) is a graphic whose AudEventCurves sound as it plays
 // (SpaceObjectExplosionManager: the GlobalExplosionEmitter's and the child explosions' emitters, their attenuation
 // scaled by the bucket's scales: each sound's k - l local, g global - and each option's ls / gs). Read with the client's
-// own loaders (scripts/client-built-data.py).
-function builtData(loader, resPath) {
-  const entry = res.entry(resPath);
-  if (!entry) return null;
-  const data = path.join(client, "ResFiles", ...entry.blob.split("/"));
-  const py = spawnSync(process.env.PYTHON ?? "python", [path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "client-built-data.py"), path.join(client, "tq", "bin64"), loader, data], { encoding: "utf8", maxBuffer: 256 << 20 });
-  if (py.status !== 0) { console.warn(`${loader}: ${py.stderr || py.error?.message}`); return null; }
-  return JSON.parse(py.stdout);
+// own loaders (lib/clientTable.mjs).
+function builtData(name) {
+  try {
+    return JSON.parse(clientTable(res, client, name));
+  } catch (error) {
+    console.warn(error.message);
+    return null;
+  }
 }
-const graphicIDs = builtData("graphicIDsLoader", "res:/staticdata/graphicids.fsdbinary");
-const buckets = builtData("explosionBucketIDsLoader", "res:/staticdata/explosionbucketids.fsdbinary");
-const explosionIDs = builtData("explosionIDsLoader", "res:/staticdata/explosionids.fsdbinary");
+const graphicIDs = builtData("graphicIDs");
+const buckets = builtData("explosionBucketIDs");
+const explosionIDs = builtData("explosionIDs");
 const typeGraphicsFile = path.join(buildDir, "typeGraphics.json");
 if (graphicIDs && buckets && explosionIDs && fs.existsSync(typeGraphicsFile)) {
   const soundsOfFile = new Map();

@@ -100,7 +100,7 @@ import {
   type FitError,
   type SimulatedShip,
 } from "../bridge/dogma/simulation.ts";
-import { moduleInSlot, moduleKind, moduleState, offlineSlots, RIG_SLOT_FLAGS, switchModuleState } from "../bridge/dogma/moduleStates.ts";
+import { activateSlots, moduleInSlot, moduleKind, moduleState, offlineSlots, onlineSlots, overheatSlots, RIG_SLOT_FLAGS, switchModuleState } from "../bridge/dogma/moduleStates.ts";
 import { affectedBy, type AttributeModification } from "../bridge/dogma/affectedBy.ts";
 import {
   DAMAGE_STATE_ATTRIBUTES,
@@ -119,12 +119,14 @@ import {
 } from "../bridge/dogma/location.ts";
 
 import {
+  canSeeCorporationBlueprints,
   decodeBlueprints,
   decodeDefinition,
   decodeFacilities,
   decodeJobs,
   decodeSlotUsage,
   industryRefusalMessage,
+  isActiveJob,
 } from "../bridge/industry.ts";
 import { decodeInventionTerms, type DecryptorTerms } from "../bridge/industryInvention.ts";
 import { decodeIndustryMaterials } from "../bridge/industryMaterials.ts";
@@ -151,6 +153,7 @@ import {
   joinPriceHistory,
   marketRefusalMessage,
   bestPrices,
+  type SaleBid,
   checkPrice,
   checkQuantity,
   DURATION_CHOICES,
@@ -214,7 +217,8 @@ import { memberRoleGroups, myGrantableRoles, memberTitlesOf, changeMemberTitles,
 import { addressBookOf, corporateAddressBookOf, type AddressBook, type ContactScope, agentFoldersOf, contactLabelsOf, createdLabelOf, labelBitsSent, onlineStatesOf, type AgentFolders, type ContactLabel, type ContactWrite, type NamedAddressBook } from "../bridge/contacts.ts";
 import { sendMail as sendMailCall, type MailToSend } from "../bridge/mailWrites.ts";
 import { mailMarkupOfTyped } from "../bridge/mailMarkup.ts";
-import { reprocess as reprocessCall } from "../bridge/reprocessWrites.ts";
+import { GENERAL_REPROCESSING_SKILLS, REFINING_YIELD_MUTATOR, REPROCESSING_SKILL_TYPE, yieldBonuses, type YieldBonuses } from "../bridge/reprocessingYield.ts";
+import { reprocess as reprocessCall, type RefineryOutput, type ReprocessTo } from "../bridge/reprocessWrites.ts";
 import {
   activityReadError,
   calendarEventsOfMonths,
@@ -1000,7 +1004,7 @@ import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
 import { buyUseCorp, setBuyUseCorp } from "./buyUseCorp.ts";
 import type { ClientStore } from "../store/clientStore.ts";
-import type { DroneLimits, FittingResources, MarketEscrow, MarketOwnOrderRow } from "../store/types.ts";
+import type { DroneLimits, FittingResources, IndustryCorporation, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
 import type {
   ActivityRead,
   AgentAction,
@@ -1623,7 +1627,10 @@ export interface AssetContainerContents extends PersonalAssetSelection {
 export interface AssetSaleAsk {
   readonly n: number;
   readonly stationID: number;
-  readonly rows: readonly (PersonalAssetSelection & { readonly units: number; readonly bid: string | null })[];
+  /** Where the sale is, for the tax of its system; not there where it is not known. */
+  readonly solarSystemID?: number;
+  /** `bid` is the best buy order in reach for the stack, and `bids` are all of them. */
+  readonly rows: readonly (PersonalAssetSelection & { readonly units: number; readonly bid: string | null; readonly bids?: readonly SaleBid[] })[];
   readonly busy: boolean;
   readonly error: string | null;
   readonly plexVault?: { readonly feeRate: number | null };
@@ -1643,6 +1650,14 @@ export interface MarketOrderRequest {
   readonly durationDays: number;
   /** Required for a sell: the stack being handed over. */
   readonly itemID?: number;
+  /** A buy's station, where it is not the one the pilot is docked in. */
+  readonly stationID?: number;
+  /** A buy's reach in jumps (-1 station, 0 system, 32767 region); the station where not said. */
+  readonly range?: number;
+  /** The least one sale to a buy order may be. */
+  readonly minVolume?: number;
+  /** Paid from the corporation's wallet. */
+  readonly useCorp?: boolean;
 }
 
 /**
@@ -2527,6 +2542,8 @@ export interface AppFlow {
   selectSafetyDivision(divisionID: number): void;
   /** Goal R40 — expand a ship in the Ships card and read its bays; null closes it. */
   openShipBays(shipID: number | null): Promise<void>;
+  /** A ship's bays, for who asks alone: the ship opened stays as it is. `keys` names the bays wanted, all where none. */
+  readShipBays(shipID: number, keys?: readonly string[]): Promise<readonly ShipBay[]>;
   /** Project the latest loaded fit/dogma/bay observations; performs no IO or actions. */
   readMiningSupportCapabilities(): MiningSupportCapabilities;
   /** Enrich capabilities with the latest successful space service observation; no IO or actions. */
@@ -2821,6 +2838,8 @@ export interface AppFlow {
   setSimulatedActiveDrones(typeID: number, wanted: number): { readonly warning: "limit" | "bandwidth"; readonly limit: number } | null;
   /** A simulated module clicked (OnClickSimulated): its next state, backwards with shift. */
   switchSimulatedModule(flagID: number, backwards: boolean): void;
+  /** Every simulated module of the slots changed at once (RadialMenuFitting's actions on a rack). */
+  changeSimulatedSlots(flagIDs: readonly number[], change: "online" | "offline" | "activate" | "overheat" | "unfit" | "unload"): void;
   /**
    * Load charges into modules, then re-read the fit so the panel shows what the
    * SERVER put in them. Compatibility is the server's call — an incompatible
@@ -2849,6 +2868,16 @@ export interface AppFlow {
    * recipes for the blueprint types it saw, and the names for everything.
    */
   loadIndustry(): Promise<void>;
+  /**
+   * blueprintSvc.GetCorporationBlueprints and industrySvc.GetCorporationJobs: the same two reads with the corporation as
+   * the owner, which the Industry window makes while "Owned by my corporation" is chosen, and the hangar divisions'
+   * names. Read again with every loadIndustry after that. Nothing for a pilot who may not see them.
+   */
+  /**
+   * With `finished`, its finished jobs are asked for as well, as the client asks with the Jobs browser's History chosen
+   * (browserJobs.py UpdateScroll: GetJobData(statusFilter == STATUS_COMPLETED)). Those read before stay listed.
+   */
+  loadCorporationIndustry(finished?: boolean): Promise<void>;
   industryCostIndexMaxima(): Promise<Readonly<Partial<Record<IndustryActivity, number>>>>;
   industryFacilitySystems(origin: number, systems: readonly number[]): Promise<ReadonlyMap<number, { readonly jumps: number | null; readonly sameRegion: boolean }>>;
   systemRangeFacts(origin: number, systems: readonly number[]): ReturnType<AppFlow["industryFacilitySystems"]>;
@@ -2870,8 +2899,8 @@ export interface AppFlow {
    * the confirm step so the decision is informed.
    */
   previewIndustryJob(request: api.IndustryJobRequest): Promise<api.IndustryPreviewResult>;
-  /** facilityManager.GetFacilityLocations(facilityID, the pilot): the facility's places a job can take from and put into (job.locations). */
-  industryFacilityPlaces(facilityID: number): Promise<readonly FacilityPlace[]>;
+  /** facilityManager.GetFacilityLocations(facilityID, the job's owner): the facility's places a job can take from and put into (job.locations). */
+  industryFacilityPlaces(facilityID: number, ownerID?: number): Promise<readonly FacilityPlace[]>;
   /** A preview with hypothetical ME/TE, reckoned locally without connecting a job monitor. */
   estimateIndustryJob(request: api.IndustryJobRequest): Promise<Pick<api.IndustryPreviewResult, "timeSeconds" | "materials" | "timeModifiers" | "timeSkills" | "missingSkills" | "requiredSkills">>;
   /** Skills' bars as a SkillEntry without a level draws them (skillLevelBoxes, no level needed), by skill. Null where they could not be read. */
@@ -2924,6 +2953,8 @@ export interface AppFlow {
   industryJobLetGo(): Promise<void>;
   /** DELIVER a finished job (the retail CompleteJob). */
   deliverIndustryJob(jobID: number): Promise<void>;
+  /** DELIVER several, one after another, the window's jobs read again once at the end. A refusal stops the rest. */
+  deliverIndustryJobs(jobIDs: readonly number[]): Promise<void>;
   /**
    * CANCEL a job. Returns the blueprint but NOT the materials or the fee, so
    * this is confirmed twice as well.
@@ -2952,6 +2983,14 @@ export interface AppFlow {
     asks: ReadonlyMap<number, { price: string; quantity: number; stationID: number | null }>;
   }>;
   marketGroupDistances(stationIDs: readonly number[]): Promise<ReadonlyMap<number, number>>;
+  /** Many types' price histories at once, for the market ticker (marketsvc.PopulatePriceHistoryCacheForManyTypeIDs). */
+  marketHistories(typeIDs: readonly number[]): Promise<ReadonlyMap<number, readonly MarketPriceHistoryRow[]>>;
+  /** A type's average price over the week (marketQuote.GetAveragePrice), or null where it could not be read. */
+  marketAveragePrice(typeID: number): Promise<number | null>;
+  /** A type's sell and buy orders, read for a window of its own (marketQuote.GetOrders). */
+  marketOrderBook(typeID: number): Promise<{ readonly sells: readonly MarketOrderRow[]; readonly buys: readonly MarketOrderRow[] }>;
+  /** Counts the changes the server says of the pilot's own orders (OnOwnOrdersChanged). */
+  readonly ownMarketOrdersChanged: ReadableSignal<number>;
   requiredSkillsFor(typeIDs: readonly number[]): Promise<RequiredSkills | null>;
   /**
    * clone_grade_svc.is_restricted_for_alpha(typeID) (omega/client/clone_grade_svc.py 151 to 177): a need of the type's
@@ -3011,7 +3050,9 @@ export interface AppFlow {
   corpDeliveryRows(which: "corp" | "capsuleer"): Promise<readonly InventoryItemRow[]>;
   /** A ship type's holds (GetHoldsInType: each hold whose attribute the type has above nought), by holdName. */
   shipTypeHoldNames(typeID: number): Promise<ReadonlySet<string>>;
-  answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void>;
+  /** Takes one stack out of the open sale. */
+  removeAssetSaleRow(n: number, itemID: number): void;
+  answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number; readonly useCorp?: boolean } | null): Promise<void>;
   readonly assetRepairShop: ReadableSignal<AssetRepairShop | null>;
   openAssetRepair(items?: readonly PersonalAssetSelection[]): Promise<void>;
   repairAssetParts(n: number, itemIDs: readonly number[]): Promise<void>;
@@ -5128,7 +5169,11 @@ export interface AppFlow {
    * R23 — ⚠ CONSUMES the stacks and CHARGES the station's ISK tax. The panel
    * confirms first (showing the quote and the tax) and the BFF confirms again.
    */
-  reprocessItems(itemIDs: readonly number[]): Promise<void>;
+  reprocessItems(itemIDs: readonly number[], to?: ReprocessTo): Promise<ReadonlyMap<number, number>>;
+  /** Each type's skills and implants that add to its yield and its portion size, for the reprocessing window's hints (reprocessing/ui/util.py). */
+  reprocessingFacts(typeIDs: readonly number[]): Promise<ReadonlyMap<number, { readonly bonuses: YieldBonuses; readonly portionSize: number | null }>>;
+  /** The corporation's office where the pilot is docked and its seven divisions (a name never given is "", and goes by its label), for the reprocessing window's output combo; null where there is none. */
+  corporationOfficeHere(): Promise<{ readonly officeID: number; readonly divisions: readonly { readonly flagID: number; readonly name: string; readonly label: string }[] } | null>;
   /**
    * ⚠ JETTISON — dumps these stacks into space as a container ANYONE can take.
    *
@@ -5686,6 +5731,12 @@ export interface AppFlow {
   currentFitSkillsText(): Promise<string | null>;
   /** The fitting window's Import from Clipboard, of the clipboard's text (null where the browser would not give it). */
   importFittingFromClipboard(text: string | null): Promise<void>;
+  /** Its Simulate from Clipboard (ImportFittingFromClipboard with simulate): the text's fitting simulated. */
+  simulateFittingFromClipboard(text: string | null): Promise<void>;
+  /** Its Fit Ship (hullAndHardwareTypeBrowser.FitShip): the simulated fitting loaded onto the ship flown. */
+  fitSimulationToShip(): Promise<void>;
+  /** Its Build Ship (hullAndHardwareTypeBrowser.BuildShip): the multifit window opened on the simulated fitting. */
+  buildSimulatedShip(): Promise<void>;
   previewFittingFile(text: string): Promise<readonly FittingFileEntry[]>;
   fittingFileOwners(): Promise<readonly { kind: "character" | "corporation" | "alliance"; id: number }[]>;
   saveFittingFile(ownerID: number, entries: readonly FittingFileEntry[]): Promise<number>;
@@ -7768,7 +7819,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /**
    * The window's job as the client makes it before it sends it, for the pilot online: reckoned by the page, its runs
    * held to the most it can have so that no job of more is sent (job.py 395), its places the facility's for the
-   * pilot (GetFacilityLocations, kept a minute by the client), and its dump (industry.Job.dump(), job.py 624 to 640).
+   * job's owner (GetFacilityLocations, kept a minute by the client), and its dump (industry.Job.dump(), job.py 624 to 640).
    */
   async function windowsJob(request: api.IndustryJobRequest): Promise<{
     readonly characterID: number;
@@ -7784,11 +7835,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         ? `One job copying this blueprint here makes at most ${most} ${most === 1 ? "copy" : "copies"}.`
         : `One job ${request.activity === "invention" ? "inventing from" : "researching"} this blueprint here has at most ${most} ${most === 1 ? "run" : "runs"}.`), { code: "INVALID_RUNS" });
     }
-    const facilityPlaces = decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [request.facilityID, online.characterID]));
+    const ownerID = request.ownerID ?? online.characterID;
+    const facilityPlaces = decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [request.facilityID, ownerID]));
     const defaults = jobPlaces(facilityPlaces);
     const places = {
-      input: matchPlace(facilityPlaces, request.inputPlace, online.characterID) ?? defaults.input,
-      output: matchPlace(facilityPlaces, request.outputPlace, online.characterID) ?? defaults.output,
+      input: matchPlace(facilityPlaces, request.inputPlace, ownerID) ?? defaults.input,
+      output: matchPlace(facilityPlaces, request.outputPlace, ownerID) ?? defaults.output,
     };
     const dump = jobDump({
       blueprintItemID: request.blueprintItemID,
@@ -7807,6 +7859,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       input: places.input,
       output: places.output,
       productTypeID: request.productTypeID ?? null,
+      ...(request.account ? { account: request.account } : {}),
     });
     return { characterID: online.characterID, own, dump };
   }
@@ -9073,6 +9126,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // And the multibuy window's orders that ran out (buyMultiFromBase.OnOwnOrdersChanged).
     if (method === "OnOwnOrdersChanged") {
       marketTransactionsFor = null;
+      ownMarketOrdersChanged.update(revision => revision + 1);
       if (args[2] === true || wholeDigits(args[2]) === "1") corporationMarketChanged.update(revision => revision + 1);
       void multiBuyOrdersChanged(args[0], args[1]).catch(() => {});
     }
@@ -12791,6 +12845,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
   }
 
+  /** ghostFittingSvc OnlineAllInRack, ActivateAllHighSlots, OverheatAllInRack, OfflineAllInRack, UnfitAllInSlotlist. */
+  function changeSimulatedSlots(flagIDs: readonly number[], change: "online" | "offline" | "activate" | "overheat" | "unfit" | "unload"): void {
+    if (!simulation) return;
+    const { location, ship } = simulation.simulated;
+    try {
+      if (change === "online") onlineSlots(location, ship, flagIDs);
+      else if (change === "offline") offlineSlots(location, ship, flagIDs);
+      else if (change === "activate") activateSlots(location, ship, flagIDs);
+      else if (change === "overheat") overheatSlots(location, ship, flagIDs);
+      else {
+        for (const flagID of flagIDs) {
+          const charge = ship.subLocations.get(flagID), module = moduleInSlot(ship, flagID);
+          if (charge) unfitFromSimulation(simulation.simulated, charge);
+          if (change === "unfit" && module) unfitFromSimulation(simulation.simulated, module);
+        }
+      }
+    } finally {
+      showSimulation();
+    }
+  }
+
   /**
    * ToggleGhostFitting out of the simulation: where it has been changed and holds more than the hull and the pilot,
    * the client's question first (ShouldContinueAfterAskingAboutSwitchingShips: ExitSimulationWarning); then the ship's
@@ -13045,7 +13120,55 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     for (const job of jobs) {
       typeIDs.add(job.blueprintTypeID);
     }
-    await loadIndustryBlueprintDefinitions([...typeIDs]);
+    await Promise.all([
+      loadIndustryBlueprintDefinitions([...typeIDs]),
+      store.get().industry.corporation ? loadCorporationIndustry() : undefined,
+    ]);
+  }
+
+  async function loadCorporationIndustry(finished = false): Promise<void> {
+    const here = store.station.get().online;
+    if (!here || !canSeeCorporationBlueprints(here.corporationID, here.corpRole)) {
+      if (store.get().industry.corporation) store.apply({ type: "industry/corporation-loaded", corporation: null });
+      return;
+    }
+    const { ask, current, online } = captureMemberOperation();
+    const ownerID = online.corporationID;
+    const [blueprintsRead, jobsRead, corporationRead] = await Promise.allSettled([
+      ask("blueprintManager", "GetBlueprintDataByOwner", [ownerID, null]),
+      ask("industryManager", "GetJobsByOwner", [ownerID, finished]),
+      ask("corpRegistry", "GetCorporation", []),
+    ]);
+    current();
+    await wordsNow(ROLE_DIVISION_LABELS).catch(() => {});
+    current();
+    const failure = (read: PromiseSettledResult<unknown>): string | null => read.status === "fulfilled" ? null
+      : read.reason instanceof Error ? read.reason.message : "The server did not answer.";
+    const blueprints = blueprintsRead.status === "fulfilled" ? decodeBlueprints(blueprintsRead.value) : [];
+    const read = jobsRead.status === "fulfilled" ? decodeJobs(jobsRead.value) : [];
+    // A corporation's history can be thousands of jobs, and a finished job does not change: without `finished`, those
+    // already held stay. A job that was running and is not answered any more is finished with its end not known here.
+    const held = store.get().industry.corporation;
+    const before = held?.ownerID === ownerID && jobsRead.status === "fulfilled" && !finished ? held : null;
+    const answered = new Set(read.map((job) => job.jobID));
+    const kept = (before?.jobs ?? []).filter((job) => !answered.has(job.jobID));
+    const jobs = [...kept.filter((job) => !isActiveJob(job.status)), ...read].sort((a, b) => a.jobID - b.jobID);
+    const finishedRead = finished ? jobsRead.status === "fulfilled" : before?.finishedRead === true && !kept.some((job) => isActiveJob(job.status));
+    const divisionName = roleDivisionNamer(corporationRead.status === "fulfilled" ? corporationRead.value : null, store.words.get().templates);
+    store.apply({
+      type: "industry/corporation-loaded",
+      corporation: {
+        ownerID, blueprints, jobs, finishedRead,
+        divisionNames: [1, 2, 3, 4, 5, 6, 7].map(divisionName),
+        blueprintsError: failure(blueprintsRead), jobsError: failure(jobsRead),
+      },
+    });
+    requestNames([
+      ...blueprints.flatMap((row): NameRef[] => [{ kind: "type", id: row.typeID }, ...(row.facilityID === null ? [] : [{ kind: "station" as const, id: row.facilityID }])]),
+      ...jobs.flatMap((row): NameRef[] => [{ kind: "type", id: row.blueprintTypeID }, { kind: "type", id: row.productTypeID }, { kind: "station", id: row.facilityID },
+        ...(row.installerID ? [{ kind: "owner" as const, id: row.installerID }] : [])]),
+    ]);
+    await loadIndustryBlueprintDefinitions([...new Set([...blueprints.map((row) => row.typeID), ...jobs.map((row) => row.blueprintTypeID)])]);
   }
 
   const industryBlueprintPreview = createSignal<IndustryBlueprintPreview | null>(null);
@@ -13101,11 +13224,43 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * not among those read is not asked for.
    */
   function jobAsRead(jobID: number): JobAsked {
-    const job = store.get().industry.jobs.find((each) => each.jobID === jobID);
+    const { jobs, corporation } = store.get().industry;
+    const job = jobs.find((each) => each.jobID === jobID) ?? corporation?.jobs.find((each) => each.jobID === jobID);
     if (!job) {
       throw new Error("That job is not among your jobs as they were last read.");
     }
     return job;
+  }
+
+  /** A delivered or stopped job as the server answered it, put in place of the corporation's: the next read of hers is without it. */
+  function corporationJobAnswered(job: IndustryCorporation["jobs"][number] | null): void {
+    const corporation = store.get().industry.corporation;
+    if (!job || !corporation?.jobs.some((each) => each.jobID === job.jobID)) return;
+    store.apply({
+      type: "industry/corporation-loaded",
+      corporation: { ...corporation, jobs: corporation.jobs.map((each) => (each.jobID === job.jobID ? job : each)) },
+    });
+  }
+
+  async function deliverIndustryJobs(jobIDs: readonly number[]): Promise<void> {
+    if (!jobIDs.length) return;
+    let refusal: { readonly error: unknown } | null = null;
+    await runIndustryAction(async () => {
+      for (const [index, job] of jobIDs.map(jobAsRead).entries()) {
+        try {
+          const change = await deliverIndustryJobCall(bridgeDo, job);
+          corporationJobAnswered(change.job);
+          if (!change.applied) return change;
+        } catch (error) {
+          if (index === 0 || isSessionLost(error)) throw error;
+          // What was delivered before it is read again first, and the refusal is said after.
+          refusal = { error };
+          break;
+        }
+      }
+      return { applied: true };
+    });
+    if (refusal !== null) await runIndustryAction(() => Promise.reject((refusal as { readonly error: unknown }).error));
   }
 
   /**
@@ -13409,6 +13564,46 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       else if (jumps) distances.set(id, Math.max(jumps.get(system) ?? 0, 0));
     }
     return distances;
+  }
+
+  /** The type ID of PLEX, which the market asks for by calls of its own (does_global_market_apply). */
+  const PLEX_TYPE = 44992;
+  /**
+   * The price histories and the averages read so far. Both are of one region and one day: the client's market service
+   * drops its own at a change of region (marketsvc.py OnSessionChanged), and a new day adds a row to each history.
+   */
+  interface MarketPrices {
+    readonly key: string;
+    readonly histories: Map<number, readonly MarketPriceHistoryRow[]>;
+    /** Each type's average over the week, as a row of the multibuy, buy or sell window reads it. */
+    readonly averages: Map<number, number>;
+  }
+  let marketPrices: MarketPrices = { key: "", histories: new Map(), averages: new Map() };
+  async function marketPricesHere(): Promise<MarketPrices> {
+    const systemID = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID ?? null;
+    const regionID = systemID === null ? null
+      : await loadRouteGraph().then((graph) => graph.parentOf?.(graph.parentOf(systemID) ?? 0) ?? null).catch(() => null);
+    const key = `${regionID === null ? `system ${systemID}` : `region ${regionID}`}, day ${Math.trunc(serverNow() / 86_400_000)}`;
+    if (marketPrices.key !== key) marketPrices = { key, histories: new Map(), averages: new Map() };
+    return marketPrices;
+  }
+  async function marketHistories(typeIDs: readonly number[]): Promise<ReadonlyMap<number, readonly MarketPriceHistoryRow[]>> {
+    const { histories } = await marketPricesHere();
+    const missing = typeIDs.filter(id => id !== PLEX_TYPE && !histories.has(id));
+    if (missing.length) {
+      const now = BigInt(Math.trunc(serverNow())) * 10000n + 116444736000000000n;
+      for (const [id, pair] of readDictPairs(unwrapCachedResult(await bridgeAsk("marketProxy", "GetHistoryForManyTypeIDs", [[...missing]])))) {
+        const halves = Array.isArray(pair) ? pair : isListValue(pair) ? pair.items : [];
+        histories.set(Number(id), joinPriceHistory(decodePriceHistory(halves[0] ?? null), decodePriceHistory(halves[1] ?? null), now));
+      }
+    }
+    return new Map(typeIDs.flatMap(id => (histories.has(id) ? [[id, histories.get(id)!] as const] : [])));
+  }
+
+  async function marketOrderBook(typeID: number) {
+    const book = decodeOrderBook(await bridgeAsk("marketProxy", typeID === PLEX_TYPE ? "GetPlexOrders" : "GetOrders", typeID === PLEX_TYPE ? [] : [typeID]));
+    requestNames([...book.sells, ...book.buys].flatMap(row => [{ kind: "station" as const, id: row.stationID }, { kind: "system" as const, id: row.solarSystemID }]));
+    return book;
   }
 
   function requestMarketOrderNames(rows: readonly MarketOwnOrderRow[]): void {
@@ -13790,7 +13985,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const buys = plexVaultBids(reads, stationID, balance);
     requestNames([{ kind: locationKind(stationID), id: stationID }, { kind: "type", id: PLEX_TYPE_ID }]);
     assetSaleAskedSignal.set({
-      n, stationID, rows: [{ itemID: 0, typeID: PLEX_TYPE_ID, stationID, units: balance, bid: bestPrices({ sells: [], buys }).bestBuy }],
+      n, stationID, rows: [{ itemID: 0, typeID: PLEX_TYPE_ID, stationID, units: balance, bids: buys, bid: bestPrices({ sells: [], buys }).bestBuy }],
       busy: false, error: null, plexVault: { feeRate: reads.brokersFeeRate },
     });
   }
@@ -13982,8 +14177,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ? await assetSaleRows(stationID, marketStock.map(row => row.selection))
       : packagedAssetRows(marketStock);
     if (assembled.length > 0 && marketable.length === 0) return;
-    const solarSystemID = store.assets.get().stations.find(row => row.stationID === stationID)?.solarSystemID;
     const hereSystem = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID;
+    const solarSystemID = store.assets.get().stations.find(row => row.stationID === stationID)?.solarSystemID ??
+      (stationID === dockedNow() ? hereSystem ?? undefined : undefined);
     const region = solarSystemID === undefined ? null :
       await api.getSystemStations(solarSystemID, callOptions).then(data => data.regionID).catch(() => null);
     const books = new Map(await Promise.all([...new Set(marketable.map(row => row.typeID))].map(async id => {
@@ -13998,14 +14194,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (n !== assetSaleRevision) return;
     requestNames([{ kind: locationKind(stationID), id: stationID }, ...ids.map(id => ({ kind: "type" as const, id }))]);
     assetSaleAskedSignal.set({
-      n, stationID, rows: marketable.map(row => ({
-        ...row, bid: bestPrices({ sells: [], buys: (books.get(row.typeID) ?? []).filter(bid => bid.minimumVolume <= row.units) }).bestBuy,
-      })), busy: false,
+      n, stationID, ...(solarSystemID === undefined ? {} : { solarSystemID }), rows: marketable.map(row => {
+        const bids = books.get(row.typeID) ?? [];
+        return { ...row, bids, bid: bestPrices({ sells: [], buys: bids.filter(bid => Math.min(bid.minimumVolume, bid.volumeRemaining) <= row.units) }).bestBuy };
+      }), busy: false,
       error: marketable.length === 0 ? "There are no packaged market items in the selected hangar." : null,
     });
   }
 
-  async function answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void> {
+  function removeAssetSaleRow(n: number, itemID: number): void {
+    const asked = assetSaleAskedSignal.get();
+    if (asked?.n === n && !asked.busy) assetSaleAskedSignal.set({ ...asked, rows: asked.rows.filter(row => row.itemID !== itemID) });
+  }
+
+  async function answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number; readonly useCorp?: boolean } | null): Promise<void> {
     const asked = assetSaleAskedSignal.get();
     if (asked?.n !== n || asked.busy) return;
     if (order === null) {
@@ -14075,7 +14277,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await runMarketAction("sell", async () => {
         sent = true;
         return {
-          ...await placeSellOrdersCall(bridgeDo, bridgeAsk, sales, order.durationDays, feeRateShownAt(asked.stationID)),
+          ...await placeSellOrdersCall(bridgeDo, bridgeAsk, sales, order.durationDays, feeRateShownAt(asked.stationID), order.useCorp === true),
           ownOrders: null,
         };
       });
@@ -15841,8 +16043,6 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   // cache), kept for as long as it is open.
   const multiBuyAskedSignal = createSignal<MultiBuyAsk | null>(null);
   const multiBuyBooks = new Map<number, ReturnType<typeof decodeOrderBook>["sells"]>();
-  // And each type's average over the week, as its row reads it as it is made.
-  const multiBuyAverages = new Map<number, number>();
   // And each type's packaged volume (GetPackagedVolume), read once for the window.
   const multiBuyVolumes = new Map<number, number | null>();
   // The orders its buys made, still to run out (activeOrders), and those the server has said ran out, with what was
@@ -15887,7 +16087,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * the portion size where nothing traded. Null where the history could not be read.
    */
   async function averagePriceFor(typeID: number): Promise<number | null> {
-    const kept = multiBuyAverages.get(typeID);
+    const { averages } = await marketPricesHere();
+    const kept = averages.get(typeID);
     if (kept !== undefined) return kept;
     try {
       const [old, fresh, facts] = await Promise.all([
@@ -15900,7 +16101,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         basePrice: facts?.basePrice[typeID] ?? null,
         portionSize: facts?.portionSize[typeID] ?? null,
       });
-      multiBuyAverages.set(typeID, average);
+      averages.set(typeID, average);
       return average;
     } catch {
       return null;
@@ -16359,7 +16560,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       multiBuyFitClicked = false;
       multiBuyFitPending = false;
       multiBuyBooks.clear();
-      multiBuyAverages.clear();
+      marketPrices.averages.clear();
       multiBuyVolumes.clear();
       multiBuyActiveOrders.clear();
       multiBuyExpiredOrders.clear();
@@ -18657,6 +18858,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       const info = `<b>${templateWords("UI/SkillQueue/CouldNotReadLines", {}, "These lines were not understood:")}</b><br>${read.errorLines.join("<br>")}`;
       sayDialog("CustomInfo", { type: "dict", entries: [["info", info]] }, info);
     }
+  }
+
+  async function simulateFittingFromClipboard(text: string | null): Promise<void> {
+    const read = text === null ? null : await api.importFitting(text, callOptions);
+    if (read === null || "error" in read) {
+      sayDialog("ImportingErrorFromClipboard", null, "No fitting could be read from the clipboard.");
+      return;
+    }
+    await simulateFitting({
+      shipTypeID: read.shipTypeID, name: read.name,
+      fitData: read.fitData.map(([typeID, flagID, quantity]) => ({ typeID, flagID, quantity })),
+    });
+  }
+
+  async function fitSimulationToShip(): Promise<void> {
+    if (simulation) await fitToActiveShip(await currentShipFitting());
+  }
+
+  async function buildSimulatedShip(): Promise<void> {
+    const fitting = simulation ? await currentShipFitting() : null;
+    if (fitting !== null) await openMultiFitWith(fitting);
   }
 
   /** appConst.maxCharFittings and maxCorpFittings: the most fittings an owner may have. */
@@ -21310,6 +21532,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const marketTransactionsSignal = createSignal<MarketTransactionsRead>({ loaded: false, transactions: [], error: null });
   const corporationBillsChanged = createSignal(0);
   const corporationMarketChanged = createSignal(0);
+  const ownMarketOrdersChanged = createSignal(0);
   let marketTransactionsFor: number | null = null;
 
   async function corporationBills(view: CorporationBillsView): Promise<readonly CorporationBill[]> {
@@ -34677,7 +34900,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * reprocessed was; where an answer did not say, the places are read again, and a stack still there is taken for not
    * reprocessed (null, "could not check", where that read fails).
    */
-  async function reprocessNow(itemIDs: readonly number[]): Promise<{ readonly requested: readonly number[]; readonly moved: readonly number[] | null }> {
+  async function reprocessNow(itemIDs: readonly number[], to: ReprocessTo = "hangar"): Promise<{ readonly requested: readonly number[]; readonly moved: readonly number[] | null; readonly made: ReadonlyMap<number, number> }> {
     const now = decodeFlightStatus((await api.getFlightStatus(callOptions)).flight);
     const dockedAt = now.docked ? now.structureID ?? now.stationID ?? null : null;
     if (dockedAt === null) throw Object.assign(new Error("Dock at a station to use its refinery."), { code: "NOT_DOCKED" });
@@ -34685,22 +34908,35 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (!online) throw new Error("No pilot is online.");
     const requested = [...new Set(itemIDs.filter((itemID) => Number.isSafeInteger(itemID) && itemID > 0))];
     let activeShipID: number | null = now.shipID ?? null;
+    const flags = new Map<number, number>();
     const placesOf = async (wanted: readonly number[]): Promise<Map<number, number>> => {
       const places = new Map<number, number>();
       for (const row of decodeInventoryRows((await api.loadInventory(callOptions)).hangar.list)) {
-        if (wanted.includes(row.itemID)) places.set(row.itemID, dockedAt);
+        if (!wanted.includes(row.itemID)) continue;
+        places.set(row.itemID, dockedAt);
+        if (row.flagID !== null) flags.set(row.itemID, row.flagID);
       }
       if (wanted.every((itemID) => places.has(itemID))) return places;
       const holds = await api.getMiningHolds(callOptions);
       activeShipID = holds.activeShipID ?? activeShipID;
       for (const hold of decodeMiningHolds(holds.holds)) {
         for (const item of hold.items ?? []) {
-          if (wanted.includes(item.itemID) && !places.has(item.itemID) && activeShipID !== null) places.set(item.itemID, activeShipID);
+          if (!wanted.includes(item.itemID) || places.has(item.itemID) || activeShipID === null) continue;
+          places.set(item.itemID, activeShipID);
+          flags.set(item.itemID, BAY_FLAGS[hold.key] ?? 5);
         }
       }
       return places;
     };
-    const outcomes = await reprocessCall(bridgeDo, requested, await placesOf(requested), activeShipID, { dockedAt, ownerID: online.characterID });
+    const places = await placesOf(requested);
+    const hangar: RefineryOutput = { dockedAt, ownerID: online.characterID };
+    // itemReprocessor.py 31 to 41: the first item's own place and flag, or the office's division as the corporation's.
+    const output = to === "hangar" ? hangar
+      : to === "input" ? (first: number): RefineryOutput => ({ ...hangar, dockedAt: places.get(first) ?? dockedAt, flagID: flags.get(first) })
+      : { dockedAt: to.officeID, ownerID: online.corporationID ?? online.characterID, flagID: to.flagID };
+    const outcomes = await reprocessCall(bridgeDo, requested, places, activeShipID, output);
+    const made = new Map<number, number>();
+    for (const outcome of outcomes) for (const [typeID, quantity] of outcome.made) made.set(typeID, (made.get(typeID) ?? 0) + quantity);
     const said = new Set<number>();
     const unsaid: number[] = [];
     for (const outcome of outcomes) {
@@ -34713,24 +34949,59 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         const still = await placesOf(unsaid);
         gone = new Set(unsaid.filter((itemID) => !still.has(itemID)));
       } catch {
-        return { requested, moved: null };
+        return { requested, moved: null, made };
       }
     }
-    return { requested, moved: requested.filter((itemID) => said.has(itemID) || gone.has(itemID)) };
+    return { requested, moved: requested.filter((itemID) => said.has(itemID) || gone.has(itemID)), made };
+  }
+
+  async function reprocessingFacts(typeIDs: readonly number[]): ReturnType<AppFlow["reprocessingFacts"]> {
+    const types = [...new Set(typeIDs)];
+    if (types.length === 0) return new Map();
+    const [skills, implants, own, prices] = await Promise.all([
+      bridgeAsk("skillHandler", "GetSkills", []),
+      bridgeAsk("skillHandler", "GetImplants", []).catch(() => null),
+      api.fetchTypeDogma(types, [REPROCESSING_SKILL_TYPE], callOptions),
+      api.getTypePrices(types, callOptions).catch(() => null),
+    ]);
+    const levels = skillLevelsOf(skills);
+    const worn = implants === null ? [] : decodeImplants(implants).map((row) => Number(row.fields.typeID)).filter((id) => Number.isSafeInteger(id) && id > 0);
+    const oreSkills = types.map((typeID) => own[typeID]?.[REPROCESSING_SKILL_TYPE] ?? 0).filter((id) => id > 0);
+    const adding = await api.fetchTypeDogma([...new Set([...GENERAL_REPROCESSING_SKILLS, ...oreSkills, ...worn])], [REFINING_YIELD_MUTATOR], callOptions);
+    const attributes = { ...adding, ...own };
+    return new Map(types.map((typeID) => [typeID, {
+      bonuses: yieldBonuses(typeID, attributes, (skill) => levels.get(skill)?.effectiveSkillLevel ?? 0, worn),
+      portionSize: prices?.portionSize[typeID] ?? null,
+    }]));
+  }
+
+  async function corporationOfficeHere(): ReturnType<AppFlow["corporationOfficeHere"]> {
+    const dockedAt = dockedNow();
+    if (dockedAt === null) return null;
+    const officeID = await officeAt(bridgeAsk, dockedAt).catch(() => null);
+    if (officeID === null) return null;
+    const named = roleDivisionNamer(await bridgeAsk("corpRegistry", "GetCorporation", []).catch(() => null), {});
+    return { officeID, divisions: [1, 2, 3, 4, 5, 6, 7].map((division) => ({ flagID: corpDivisionFlag(division), name: named(division), label: ROLE_DIVISION_LABELS[division - 1]! })) };
   }
 
   /**
    * ⚠ REPROCESS. This consumes the ore and charges the station's ISK tax. The
    * panel confirms first (showing the quote AND the tax). This method is
    * unconditional by design — the gate is before it, as with destroyRig.
+   * Answers what it made by type, as the plant said it (the window's Output results).
    */
-  async function reprocessItems(itemIDs: readonly number[]): Promise<void> {
+  async function reprocessItems(itemIDs: readonly number[], to: ReprocessTo = "hangar"): Promise<ReadonlyMap<number, number>> {
+    let made: ReadonlyMap<number, number> = new Map();
     // What the quote on the page said of these stacks before they were refined: one with nothing to process is too
     // few for a batch, and is left as the page said it would be.
     const tooFew = new Set(store.mining.get().quotes.filter((quote) => quote.quantityToProcess === 0).map((quote) => quote.itemID));
     await runMiningAction(
       "Reprocess",
-      () => reprocessNow(itemIDs),
+      async () => {
+        const done = await reprocessNow(itemIDs, to);
+        made = done.made;
+        return done;
+      },
       (moved, total) =>
         `Only ${moved} of ${total} stacks were reprocessed. The server did not say why the rest were left.`,
       "Nothing was reprocessed, and the server gave no reason.",
@@ -34739,6 +35010,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     );
     // The previous quote described stacks that may no longer exist.
     store.apply({ type: "mining/quotes", quotes: [], taxRate: null, quotesFor: [] });
+    if (typeof to === "object") await loadCorpHangar().catch(() => {});
+    return made;
   }
 
   /**
@@ -42248,6 +42521,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     currentFitText,
     currentFitSkillsText,
     importFittingFromClipboard,
+    simulateFittingFromClipboard,
+    fitSimulationToShip,
+    buildSimulatedShip,
     previewFittingFile,
     fittingFileOwners,
     saveFittingFile,
@@ -42608,6 +42884,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         safety: { ...container.safety, divisionID } } });
     },
     openShipBays,
+    readShipBays: async (shipID, keys = []) => decodeShipBays((await api.getShipBays(shipID, callOptions, keys)).bays),
     readMiningSupportCapabilities,
     readMiningSupportServices,
     readMiningSupportFleet,
@@ -43487,6 +43764,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     switchSimulatedModule(flagID, backwards) {
       switchSimulatedModule(flagID, backwards);
     },
+    changeSimulatedSlots(flagIDs, change) {
+      changeSimulatedSlots(flagIDs, change);
+    },
     async setModuleOnline(itemID, online) {
       // ⚠ NOT runFittingAction. That helper decides "declined" from the api
       // verb's `applied` flag, and setModuleOnline returns VOID — so its check
@@ -43626,6 +43906,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     loadIndustry,
+    loadCorporationIndustry,
     async industryCostIndexMaxima() {
       // Activity ID to number, in the same wire dictionary shape as GetJobCounts.
       return decodeSlotUsage(await bridgeAsk("facilityManager", "GetMaxActivityModifiers", []));
@@ -43679,10 +43960,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return [typeID, facts === null ? null : { groupID: asNumber(facts.groupID), categoryID: asNumber(facts.categoryID) }] as const;
       }));
     },
-    async industryFacilityPlaces(facilityID) {
+    async industryFacilityPlaces(facilityID, ownerID) {
       const online = store.station.get().online;
       if (!online) return [];
-      return decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [facilityID, online.characterID]));
+      return decodeFacilityPlaces(await bridgeAsk("facilityManager", "GetFacilityLocations", [facilityID, ownerID ?? online.characterID]));
     },
 
     async previewIndustryJob(request) {
@@ -43825,11 +44106,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     // The page's own calls (bridge/industryWrites.ts), each judged by the job the server answers.
     async deliverIndustryJob(jobID) {
-      await runIndustryAction(() => deliverIndustryJobCall(bridgeDo, jobAsRead(jobID)));
+      await deliverIndustryJobs([jobID]);
     },
 
+    deliverIndustryJobs,
+
     async cancelIndustryJob(jobID) {
-      await runIndustryAction(() => cancelIndustryJobCall(bridgeDo, jobAsRead(jobID)));
+      await runIndustryAction(async () => {
+        const change = await cancelIndustryJobCall(bridgeDo, jobAsRead(jobID));
+        corporationJobAnswered(change.job);
+        return change;
+      });
     },
     loadMarket,
     loadMarketOrders,
@@ -43839,6 +44126,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     renameStructure,
     exportMarketBook,
     marketGroupAsks,
+    marketHistories,
+    marketOrderBook,
+    marketAveragePrice: averagePriceFor,
     marketGroupDistances,
     requiredSkillsFor,
     typeRestrictedForAlpha,
@@ -43883,6 +44173,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return new Set(types.filter((typeID) => { const holding = lists[typeID]; return Array.isArray(holding) && !holding.includes(337) && !holding.includes(142); }));
     },
     answerAssetSale,
+    removeAssetSaleRow,
     watchMarketProgression,
     findMarketTypes: (q: string, categoryID?: number) => api.findMarketTypes(q, callOptions, categoryID),
     listOreFamilies: () => api.listOreFamilies(callOptions),
@@ -43915,7 +44206,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return;
       }
       await runMarketAction("buy", async () => {
-        const stationID = marketPlaceNow();
+        const stationID = request.stationID ?? marketPlaceNow();
         return {
           ...await placeBuyOrderCall(bridgeDo, bridgeAsk, {
             stationID,
@@ -43924,6 +44215,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             quantity: request.quantity,
             durationDays: request.durationDays,
             brokersFeeRate: feeRateShownAt(stationID),
+            range: request.range,
+            minVolume: request.minVolume,
+            useCorp: request.useCorp,
           }),
           ownOrders: null,
         };
@@ -45081,6 +45375,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationMarketTransactions,
     corporationWalletDivisionNames,
     corporationMarketChanged: readonlySignal(corporationMarketChanged),
+    ownMarketOrdersChanged: readonlySignal(ownMarketOrdersChanged),
     walletJournal: readonlySignal(walletJournalSignal),
     loadWalletJournal,
     corpWalletJournal: readonlySignal(corpWalletJournalSignal),
@@ -45328,6 +45623,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadReprocessingQuote,
     unloadMiningHolds,
     reprocessItems,
+    reprocessingFacts,
+    corporationOfficeHere,
     jettisonItems,
     abandonLoot,
     compressOre,

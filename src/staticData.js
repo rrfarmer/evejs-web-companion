@@ -382,8 +382,11 @@ function getFactionName(factionID) {
  * rendered ahead, GetRenderPath - the graphic's iconFolder and `<graphicID>_<64 or 128>.png`; any other type's is its
  * icon's file (typeHelpers.GetIcon: the type's iconID's iconFile). The res: paths to try, in that order: [] for none.
  * The SDE's types are scanned once for the two numbers only (the file is large; its other fields are not kept).
+ *
+ * With `blueprint` ("bp" or "bpc") the type is a blueprint and the one path is its finished picture, which the client
+ * ships for a renderable product (GetRenderPath: `<graphicID>_64_BP.png`, `<graphicID>_64_BPC.png`, size 64 only).
  */
-function getTypePictureResPaths(typeID, size = 64) {
+function getTypePictureResPaths(typeID, size = 64, blueprint = null) {
   const numericTypeID = Number(typeID) || 0;
   if (numericTypeID <= 0) return [];
   let types = caches.get("types:graphicAndIcon");
@@ -416,6 +419,7 @@ function getTypePictureResPaths(typeID, size = 64) {
   const [graphicID, iconID] = types.get(numericTypeID) || [0, 0];
   const out = [];
   const folder = graphicID ? folders.get(graphicID) : null;
+  if (blueprint) return folder ? [`${folder.replace(/\/+$/, "")}/${graphicID}_64_${blueprint}.png`.toLowerCase()] : [];
   if (folder) out.push(`${folder.replace(/\/+$/, "")}/${graphicID}_${size > 64 ? 128 : 64}.png`.toLowerCase());
   const iconFile = iconID ? iconFiles.get(iconID) : null;
   if (iconFile) out.push(iconFile.trim().toLowerCase());
@@ -2010,6 +2014,14 @@ function isReprocessableType({ typeID, groupID, categoryID }) {
     Boolean(buildIndex("reprocessingClientRandomizedMaterials", "types", "typeID").get(typeID)?.randomizedMaterials?.length);
 }
 
+/** typematerials/data.py get_type_randomized_materials_by_id: what one batch of this type may give, each with its least and most. */
+function getTypeRandomizedMaterials(typeID) {
+  const rows = buildIndex("reprocessingClientRandomizedMaterials", "types", "typeID").get(Number(typeID) || 0)?.randomizedMaterials;
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => ({ typeID: Number(row.materialTypeID) || 0, min: Number(row.quantityMin) || 0, max: Number(row.quantityMax) || 0 }))
+    .filter((row) => row.typeID > 0);
+}
+
 /** A type's average price, as this server publishes it: its static basePrice. */
 function getTypeAveragePrice(typeID) {
   const entry = getType(typeID);
@@ -2752,6 +2764,7 @@ return {
   getOreValuePerM3,
   getTypeMaterials,
   isReprocessableType,
+  getTypeRandomizedMaterials,
   findMarketTypes,
   listOreFamilies,
   listMiningResources,
