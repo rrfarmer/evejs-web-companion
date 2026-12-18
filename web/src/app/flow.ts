@@ -152,6 +152,7 @@ import {
   joinPriceHistory,
   marketRefusalMessage,
   bestPrices,
+  type SaleBid,
   checkPrice,
   checkQuantity,
   DURATION_CHOICES,
@@ -1002,7 +1003,7 @@ import { BUFF_SLOTS } from "../bridge/dbuffs.ts";
 import { BUFF_BAR_FX_GUIDS, decodeDbuffUpdate, decodeEwarNotice, decodeSpecialFx, ewarNoticed, jamNoticed, jammersReset, jammersWithout, NO_BUFFS, shipEffectNoticed, shipEffectsReset, type BuffBarState } from "../bridge/buffBar.ts";
 import { buyUseCorp, setBuyUseCorp } from "./buyUseCorp.ts";
 import type { ClientStore } from "../store/clientStore.ts";
-import type { DroneLimits, FittingResources, MarketEscrow, MarketOwnOrderRow } from "../store/types.ts";
+import type { DroneLimits, FittingResources, MarketEscrow, MarketOrderRow, MarketOwnOrderRow, MarketPriceHistoryRow } from "../store/types.ts";
 import type {
   ActivityRead,
   AgentAction,
@@ -1625,7 +1626,10 @@ export interface AssetContainerContents extends PersonalAssetSelection {
 export interface AssetSaleAsk {
   readonly n: number;
   readonly stationID: number;
-  readonly rows: readonly (PersonalAssetSelection & { readonly units: number; readonly bid: string | null })[];
+  /** Where the sale is, for the tax of its system; not there where it is not known. */
+  readonly solarSystemID?: number;
+  /** `bid` is the best buy order in reach for the stack, and `bids` are all of them. */
+  readonly rows: readonly (PersonalAssetSelection & { readonly units: number; readonly bid: string | null; readonly bids?: readonly SaleBid[] })[];
   readonly busy: boolean;
   readonly error: string | null;
   readonly plexVault?: { readonly feeRate: number | null };
@@ -1645,6 +1649,14 @@ export interface MarketOrderRequest {
   readonly durationDays: number;
   /** Required for a sell: the stack being handed over. */
   readonly itemID?: number;
+  /** A buy's station, where it is not the one the pilot is docked in. */
+  readonly stationID?: number;
+  /** A buy's reach in jumps (-1 station, 0 system, 32767 region); the station where not said. */
+  readonly range?: number;
+  /** The least one sale to a buy order may be. */
+  readonly minVolume?: number;
+  /** Paid from the corporation's wallet. */
+  readonly useCorp?: boolean;
 }
 
 /**
@@ -2962,6 +2974,14 @@ export interface AppFlow {
     asks: ReadonlyMap<number, { price: string; quantity: number; stationID: number | null }>;
   }>;
   marketGroupDistances(stationIDs: readonly number[]): Promise<ReadonlyMap<number, number>>;
+  /** Many types' price histories at once, for the market ticker (marketsvc.PopulatePriceHistoryCacheForManyTypeIDs). */
+  marketHistories(typeIDs: readonly number[]): Promise<ReadonlyMap<number, readonly MarketPriceHistoryRow[]>>;
+  /** A type's average price over the week (marketQuote.GetAveragePrice), or null where it could not be read. */
+  marketAveragePrice(typeID: number): Promise<number | null>;
+  /** A type's sell and buy orders, read for a window of its own (marketQuote.GetOrders). */
+  marketOrderBook(typeID: number): Promise<{ readonly sells: readonly MarketOrderRow[]; readonly buys: readonly MarketOrderRow[] }>;
+  /** Counts the changes the server says of the pilot's own orders (OnOwnOrdersChanged). */
+  readonly ownMarketOrdersChanged: ReadableSignal<number>;
   requiredSkillsFor(typeIDs: readonly number[]): Promise<RequiredSkills | null>;
   /**
    * clone_grade_svc.is_restricted_for_alpha(typeID) (omega/client/clone_grade_svc.py 151 to 177): a need of the type's
@@ -3021,7 +3041,9 @@ export interface AppFlow {
   corpDeliveryRows(which: "corp" | "capsuleer"): Promise<readonly InventoryItemRow[]>;
   /** A ship type's holds (GetHoldsInType: each hold whose attribute the type has above nought), by holdName. */
   shipTypeHoldNames(typeID: number): Promise<ReadonlySet<string>>;
-  answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void>;
+  /** Takes one stack out of the open sale. */
+  removeAssetSaleRow(n: number, itemID: number): void;
+  answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number; readonly useCorp?: boolean } | null): Promise<void>;
   readonly assetRepairShop: ReadableSignal<AssetRepairShop | null>;
   openAssetRepair(items?: readonly PersonalAssetSelection[]): Promise<void>;
   repairAssetParts(n: number, itemIDs: readonly number[]): Promise<void>;
@@ -9095,6 +9117,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // And the multibuy window's orders that ran out (buyMultiFromBase.OnOwnOrdersChanged).
     if (method === "OnOwnOrdersChanged") {
       marketTransactionsFor = null;
+      ownMarketOrdersChanged.update(revision => revision + 1);
       if (args[2] === true || wholeDigits(args[2]) === "1") corporationMarketChanged.update(revision => revision + 1);
       void multiBuyOrdersChanged(args[0], args[1]).catch(() => {});
     }
@@ -13493,6 +13516,27 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return distances;
   }
 
+  /** The type ID of PLEX, which the market asks for by calls of its own (does_global_market_apply). */
+  const PLEX_TYPE = 44992;
+  const histories = new Map<number, readonly MarketPriceHistoryRow[]>();
+  async function marketHistories(typeIDs: readonly number[]): Promise<ReadonlyMap<number, readonly MarketPriceHistoryRow[]>> {
+    const missing = typeIDs.filter(id => id !== PLEX_TYPE && !histories.has(id));
+    if (missing.length) {
+      const now = BigInt(Math.trunc(serverNow())) * 10000n + 116444736000000000n;
+      for (const [id, pair] of readDictPairs(unwrapCachedResult(await bridgeAsk("marketProxy", "GetHistoryForManyTypeIDs", [[...missing]])))) {
+        const halves = Array.isArray(pair) ? pair : isListValue(pair) ? pair.items : [];
+        histories.set(Number(id), joinPriceHistory(decodePriceHistory(halves[0] ?? null), decodePriceHistory(halves[1] ?? null), now));
+      }
+    }
+    return new Map(typeIDs.flatMap(id => (histories.has(id) ? [[id, histories.get(id)!] as const] : [])));
+  }
+
+  async function marketOrderBook(typeID: number) {
+    const book = decodeOrderBook(await bridgeAsk("marketProxy", typeID === PLEX_TYPE ? "GetPlexOrders" : "GetOrders", typeID === PLEX_TYPE ? [] : [typeID]));
+    requestNames([...book.sells, ...book.buys].flatMap(row => [{ kind: "station" as const, id: row.stationID }, { kind: "system" as const, id: row.solarSystemID }]));
+    return book;
+  }
+
   function requestMarketOrderNames(rows: readonly MarketOwnOrderRow[]): void {
     const refs: NameRef[] = [];
     for (const row of rows) {
@@ -13872,7 +13916,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const buys = plexVaultBids(reads, stationID, balance);
     requestNames([{ kind: locationKind(stationID), id: stationID }, { kind: "type", id: PLEX_TYPE_ID }]);
     assetSaleAskedSignal.set({
-      n, stationID, rows: [{ itemID: 0, typeID: PLEX_TYPE_ID, stationID, units: balance, bid: bestPrices({ sells: [], buys }).bestBuy }],
+      n, stationID, rows: [{ itemID: 0, typeID: PLEX_TYPE_ID, stationID, units: balance, bids: buys, bid: bestPrices({ sells: [], buys }).bestBuy }],
       busy: false, error: null, plexVault: { feeRate: reads.brokersFeeRate },
     });
   }
@@ -14064,8 +14108,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ? await assetSaleRows(stationID, marketStock.map(row => row.selection))
       : packagedAssetRows(marketStock);
     if (assembled.length > 0 && marketable.length === 0) return;
-    const solarSystemID = store.assets.get().stations.find(row => row.stationID === stationID)?.solarSystemID;
     const hereSystem = store.flight.get().status?.solarSystemID ?? store.station.get().online?.solarSystemID;
+    const solarSystemID = store.assets.get().stations.find(row => row.stationID === stationID)?.solarSystemID ??
+      (stationID === dockedNow() ? hereSystem ?? undefined : undefined);
     const region = solarSystemID === undefined ? null :
       await api.getSystemStations(solarSystemID, callOptions).then(data => data.regionID).catch(() => null);
     const books = new Map(await Promise.all([...new Set(marketable.map(row => row.typeID))].map(async id => {
@@ -14080,14 +14125,20 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (n !== assetSaleRevision) return;
     requestNames([{ kind: locationKind(stationID), id: stationID }, ...ids.map(id => ({ kind: "type" as const, id }))]);
     assetSaleAskedSignal.set({
-      n, stationID, rows: marketable.map(row => ({
-        ...row, bid: bestPrices({ sells: [], buys: (books.get(row.typeID) ?? []).filter(bid => bid.minimumVolume <= row.units) }).bestBuy,
-      })), busy: false,
+      n, stationID, ...(solarSystemID === undefined ? {} : { solarSystemID }), rows: marketable.map(row => {
+        const bids = books.get(row.typeID) ?? [];
+        return { ...row, bids, bid: bestPrices({ sells: [], buys: bids.filter(bid => Math.min(bid.minimumVolume, bid.volumeRemaining) <= row.units) }).bestBuy };
+      }), busy: false,
       error: marketable.length === 0 ? "There are no packaged market items in the selected hangar." : null,
     });
   }
 
-  async function answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number } | null): Promise<void> {
+  function removeAssetSaleRow(n: number, itemID: number): void {
+    const asked = assetSaleAskedSignal.get();
+    if (asked?.n === n && !asked.busy) assetSaleAskedSignal.set({ ...asked, rows: asked.rows.filter(row => row.itemID !== itemID) });
+  }
+
+  async function answerAssetSale(n: number, order: { readonly rows: readonly AssetSaleOrder[]; readonly durationDays: number; readonly useCorp?: boolean } | null): Promise<void> {
     const asked = assetSaleAskedSignal.get();
     if (asked?.n !== n || asked.busy) return;
     if (order === null) {
@@ -14157,7 +14208,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       await runMarketAction("sell", async () => {
         sent = true;
         return {
-          ...await placeSellOrdersCall(bridgeDo, bridgeAsk, sales, order.durationDays, feeRateShownAt(asked.stationID)),
+          ...await placeSellOrdersCall(bridgeDo, bridgeAsk, sales, order.durationDays, feeRateShownAt(asked.stationID), order.useCorp === true),
           ownOrders: null,
         };
       });
@@ -21413,6 +21464,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const marketTransactionsSignal = createSignal<MarketTransactionsRead>({ loaded: false, transactions: [], error: null });
   const corporationBillsChanged = createSignal(0);
   const corporationMarketChanged = createSignal(0);
+  const ownMarketOrdersChanged = createSignal(0);
   let marketTransactionsFor: number | null = null;
 
   async function corporationBills(view: CorporationBillsView): Promise<readonly CorporationBill[]> {
@@ -43999,6 +44051,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     renameStructure,
     exportMarketBook,
     marketGroupAsks,
+    marketHistories,
+    marketOrderBook,
+    marketAveragePrice: averagePriceFor,
     marketGroupDistances,
     requiredSkillsFor,
     typeRestrictedForAlpha,
@@ -44043,6 +44098,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       return new Set(types.filter((typeID) => { const holding = lists[typeID]; return Array.isArray(holding) && !holding.includes(337) && !holding.includes(142); }));
     },
     answerAssetSale,
+    removeAssetSaleRow,
     watchMarketProgression,
     findMarketTypes: (q: string, categoryID?: number) => api.findMarketTypes(q, callOptions, categoryID),
     listOreFamilies: () => api.listOreFamilies(callOptions),
@@ -44075,7 +44131,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
         return;
       }
       await runMarketAction("buy", async () => {
-        const stationID = marketPlaceNow();
+        const stationID = request.stationID ?? marketPlaceNow();
         return {
           ...await placeBuyOrderCall(bridgeDo, bridgeAsk, {
             stationID,
@@ -44084,6 +44140,9 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
             quantity: request.quantity,
             durationDays: request.durationDays,
             brokersFeeRate: feeRateShownAt(stationID),
+            range: request.range,
+            minVolume: request.minVolume,
+            useCorp: request.useCorp,
           }),
           ownOrders: null,
         };
@@ -45241,6 +45300,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationMarketTransactions,
     corporationWalletDivisionNames,
     corporationMarketChanged: readonlySignal(corporationMarketChanged),
+    ownMarketOrdersChanged: readonlySignal(ownMarketOrdersChanged),
     walletJournal: readonlySignal(walletJournalSignal),
     loadWalletJournal,
     corpWalletJournal: readonlySignal(corpWalletJournalSignal),

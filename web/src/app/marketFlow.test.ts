@@ -317,7 +317,7 @@ test("the type's price history is both halves the Market read hands on, joined a
   );
   await flow.loadMarket(TYPE_ID);
   // Four and two days ago traded, the day between is carried, yesterday is carried and then the new half's own.
-  assert.deepEqual(store.get().market.priceHistory.map((row) => [Number((midnight - (row.day ?? 0n)) / DAY), row.average, row.volume]), [[4, "5", 100], [3, "5", 2], [2, "6", 100], [1, "6", 2], [1, "7", 100]]);
+  assert.deepEqual(store.get().market.priceHistory.map((row) => [Number((midnight - (row.day ?? 0n)) / DAY), row.average, row.volume]), [[4, "5", 100], [3, "5", 0], [2, "6", 100], [1, "6", 0], [1, "7", 100]]);
   // A read that hands on no old half (an older BFF): the new half, as before.
   const older = makeFlow(respondOk((path) => (path.startsWith("/api/bridge/market") ? { status: 200, body: marketPanel({ priceHistory: { result: half([midnight - DAY, 7]), error: null } }) } : null)));
   await older.flow.loadMarket(TYPE_ID);

@@ -3230,6 +3230,16 @@ const RETAIL_CALLS = Object.freeze({
   "marketProxy.GetPlexOrders": same(`${MARKET_QUOTE}:730-732`, "GetMarketProxy().GetPlexOrders(): the dedicated PLEX book"),
   "marketProxy.GetOldPriceHistory": same(`${MARKET_QUOTE}:338`, "GetMarketProxy().GetOldPriceHistory(typeID): the first half of a type's price history, which the client joins to the other (GetHistoryRowList, 344)"),
   "marketProxy.GetNewPriceHistory": same(`${MARKET_QUOTE}:339`, "GetMarketProxy().GetNewPriceHistory(typeID): the second half of a type's price history, asked right behind the first"),
+  "marketProxy.GetHistoryForManyTypeIDs": Object.freeze({
+    status: "same",
+    source: `${MARKET_QUOTE}:319`,
+    note: "GetMarketProxy().GetHistoryForManyTypeIDs(missingTypeIDs): the two halves of many types' price histories at once, for the market ticker (PopulatePriceHistoryCacheForManyTypeIDs). One argument, a set of type IDs; PLEX is asked apart (GetPlexHistory).",
+    shape: (args, kwargs) => {
+      const types = args.length === 1 ? watchlistSet(args[0]) : null;
+      if (types === null) return { args, kwargs, status: "differs", note: "The client sends one set of type IDs." };
+      return { args: [types], kwargs, status: "reshaped" };
+    },
+  }),
   "marketProxy.PlaceBuyOrder": needing(Object.freeze({
     status: "same",
     source: `${MARKET_QUOTE}:266`,

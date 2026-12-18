@@ -859,6 +859,8 @@ export interface MarketOwnOrderRow {
   readonly escrow: string;
   readonly state: MarketOwnFillState;
   readonly issuedAt: bigint | null;
+  /** When a finished order's state last changed, where the server's row has it. */
+  readonly changedAt?: bigint;
   /** True for an order placed from a corporation wallet. */
   readonly isCorp: boolean;
   readonly issuerID?: number;

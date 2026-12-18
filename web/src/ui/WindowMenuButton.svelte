@@ -5,11 +5,13 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import { onMount } from "svelte";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
-  import { ContextMenu } from "../play/contextMenu.ts";
+  import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
   import { applyWindowFlags, windowActionEntries, WINDOW_ACTION_WORDS } from "./windowFlags.ts";
 
-  let { id, store, flow, offers }: {
+  let { id, store, flow, offers, own }: {
     id: string; store: ClientStore; flow: AppFlow; offers: { lock: boolean; light: boolean; collapse: boolean };
+    /** The window's own entries (Window.GetMenuMoreOptions), under the window actions. */
+    own?: () => readonly ContextEntry[];
   } = $props();
   // svelte-ignore state_referenced_locally
   const words = store.words;
@@ -27,7 +29,7 @@
     const button = event.currentTarget as HTMLButtonElement;
     if (menu.isOpen) { menu.close(); return; }
     const box = button.getBoundingClientRect();
-    menu.open(box.left, box.bottom, windowActionEntries(id, word, offers), button);
+    menu.open(box.left, box.bottom, [...windowActionEntries(id, word, offers), ...(own ? [null, ...own()] : [])], button);
   }
 </script>
 

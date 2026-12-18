@@ -447,6 +447,7 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
       continue;
     }
     const stateCode = toNumber(record.orderState);
+    const changedAt = toFiletime(record.lastStateChange);
     rows.push({
       orderID,
       side: toNumber(record.bid) === 1 ? "buy" : "sell",
@@ -465,6 +466,7 @@ export function decodeOwnOrders(result: JsonValue): readonly MarketOwnOrderRow[]
       escrow: toAmountString(record.escrow) ?? "0",
       state: FILL_STATE_BY_CODE[stateCode] ?? "open",
       issuedAt: toFiletime(record.issueDate),
+      ...(changedAt === null ? {} : { changedAt }),
       isCorp: toNumber(record.isCorp) === 1,
       ...(toNumber(record.isCorp) === 1 ? { issuerID: toNumber(record.charID), walletDivision: toNumber(record.keyID) } : {}),
     });
@@ -558,7 +560,7 @@ export function historyDayText(day: bigint | null): string {
  * marketsvc.GetHistoryRowList (344): a type's price history from the two halves the game asks it in.
  *
  * The old half's days in order, and for each day with no trade between two of them a row at the average of the
- * day before, which the client gives 2 for the quantity and 2 for the orders. Then the same from the last of the
+ * day before, with nothing traded and no orders (read from the running client, 24.02). Then the same from the last of the
  * old half up to yesterday. Then the new half as it came, or, where there is none, one row for now at the last
  * price with nothing traded. `now` is the clock in 100 ns ticks.
  *
@@ -571,8 +573,8 @@ export function joinPriceHistory(
   now: bigint,
 ): readonly MarketPriceHistoryRow[] {
   const history: MarketPriceHistoryRow[] = [];
-  const carried = (day: bigint, price: string, tradedAndOrders: number): MarketPriceHistoryRow =>
-    ({ day, low: price, high: price, average: price, volume: tradedAndOrders, orders: tradedAndOrders });
+  const carried = (day: bigint, price: string): MarketPriceHistoryRow =>
+    ({ day, low: price, high: price, average: price, volume: 0, orders: 0 });
   const midnightToday = (now / DAY_OF_FILETIME) * DAY_OF_FILETIME;
   let lastTime = now;
   let lastPrice = "0";
@@ -583,7 +585,7 @@ export function joinPriceHistory(
     }
     while (lastTime + DAY_OF_FILETIME < entry.day) {
       lastTime += DAY_OF_FILETIME;
-      history.push(carried(lastTime, lastPrice, 2));
+      history.push(carried(lastTime, lastPrice));
     }
     history.push(entry);
     lastTime = entry.day;
@@ -591,12 +593,12 @@ export function joinPriceHistory(
   }
   while (lastTime < midnightToday - DAY_OF_FILETIME) {
     lastTime += DAY_OF_FILETIME;
-    history.push(carried(lastTime, lastPrice, 2));
+    history.push(carried(lastTime, lastPrice));
   }
   if (fresh.length > 0) {
     history.push(...fresh);
   } else {
-    history.push(carried(now, lastPrice, 0));
+    history.push(carried(now, lastPrice));
   }
   return history;
 }
@@ -754,6 +756,21 @@ export function bestPrices(book: {
     bestSell: sells[0]?.price ?? null,
     bestBuy: buys[0]?.price ?? null,
   };
+}
+
+/** What the sale needs of a buy order in reach. */
+export type SaleBid = Pick<MarketOrderRow, "price" | "volumeRemaining" | "minimumVolume">;
+
+/** marketsvc.GetSellCountEstimate: how many of `quantity` the buy orders in reach take at once at `price` or more. */
+export function sellableAtOnce(bids: readonly SaleBid[], price: number, quantity: number): number {
+  let sold = 0, left = quantity;
+  for (const bid of [...bids].sort((a, b) => Number(b.price) - Number(a.price))) {
+    if (Number(bid.price) < price || Math.min(bid.minimumVolume, bid.volumeRemaining) > left) continue;
+    sold += bid.volumeRemaining;
+    left -= bid.volumeRemaining;
+    if (sold > quantity) break;
+  }
+  return Math.min(sold, quantity);
 }
 
 // --- Client-side guards the retail client enforces BEFORE dispatch ----------
@@ -1019,3 +1036,65 @@ export function marketRefusalMessage(error: unknown): string {
   // requested price."). Never reworded.
   return raw;
 }
+
+// --- The pilot's market skills (marketutil/skilllimits.py GetSkillLimits) ----
+
+/** The skills the market goes by, by their type IDs (inventorycommon/const.py). */
+const MARKET_SKILLS = {
+  retail: 3444, trade: 3443, wholesale: 16596, accounting: 16622, broker: 3446, tycoon: 18580,
+  marketing: 16598, procurement: 16594, visibility: 3447, daytrading: 16595, margin: 16597,
+} as const;
+
+/** How far each level of a range skill reaches: the station, the system, then 5, 10, 20 jumps and the region. */
+const RANGE_BY_LEVEL = [RANGE_STATION, RANGE_SOLAR_SYSTEM, 5, 10, 20, RANGE_REGION] as const;
+
+export interface MarketSkillLimits {
+  /** How many orders the pilot may have up. */
+  readonly maxOrders: number;
+  /** How far off the pilot can sell, set a buy order, change an order, and set a buy order's reach. */
+  readonly ask: number;
+  readonly bid: number;
+  readonly modify: number;
+  readonly visibility: number;
+  /** The broker's fee at an NPC station before standings, and the sales tax, each a fraction. */
+  readonly brokerFee: number;
+  readonly salesTax: number;
+  /** How much of the fee a new price on an order is let off. */
+  readonly modificationDiscount: number;
+}
+
+/** What the pilot's skill levels come to at the market. `salesTaxBase` is the tax with no skill. */
+export function marketSkillLimits(levels: ReadonlyMap<number, number>, salesTaxBase = 0.08): MarketSkillLimits {
+  const level = (skill: keyof typeof MARKET_SKILLS): number => Math.max(0, Math.min(5, levels.get(MARKET_SKILLS[skill]) ?? 0));
+  return {
+    maxOrders: 5 + level("trade") * 4 + level("retail") * 8 + level("wholesale") * 16 + level("tycoon") * 32,
+    ask: RANGE_BY_LEVEL[level("marketing")]!,
+    bid: RANGE_BY_LEVEL[level("procurement")]!,
+    modify: RANGE_BY_LEVEL[level("daytrading")]!,
+    visibility: RANGE_BY_LEVEL[level("visibility")]!,
+    brokerFee: STANDARD_BROKER_RATE - level("broker") * 0.003,
+    salesTax: salesTaxBase * (1 - level("accounting") * 0.11),
+    modificationDiscount: 0.5 + 0.06 * level("margin"),
+  };
+}
+
+/**
+ * The fee for a new price on an order (BrokerFeeProvider.GetBrokerFeeInfo with an old amount): the new total at the
+ * rate less the discount, and the whole rate on what the total grew by; at least the server's least fee.
+ */
+export function modificationFee(oldTotal: number, newTotal: number, rate: number, discount: number): number {
+  const fee = newTotal * rate * (1 - discount) + Math.max(0, newTotal - oldTotal) * rate;
+  return Math.max(MINIMUM_BROKER_FEE, roundPrice(fee));
+}
+
+/**
+ * Whether a buy order takes goods from where the pilot is (marketbase.Reload's IsOrderASellWithinReach): within its
+ * jumps, at the pilot's own station, or anywhere in the system for a pilot in space there.
+ */
+export function buyOrderInReach(order: Pick<MarketOrderRow, "jumps" | "range" | "stationID">, dockedAt: number | null): boolean {
+  if (order.jumps <= order.range) return true;
+  return dockedAt === null ? order.jumps === 0 : order.range === RANGE_STATION && order.stationID === dockedAt;
+}
+
+/** The reaches the buy window offers for an order, in its own order (buyThisTypeWindow.py). */
+export const BUY_RANGES: readonly number[] = [RANGE_STATION, RANGE_SOLAR_SYSTEM, RANGE_REGION, 1, 2, 3, 4, 5, 10, 20, 30, 40];

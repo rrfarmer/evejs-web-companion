@@ -196,6 +196,8 @@ export class ContextMenu {
   }
 
   close(restoreFocus = false): void {
+    // No menu is open: nothing to take down, and no page to take it from where a component is drawn on the server.
+    if (this.panels.length === 0) return;
     const anchor = this.anchor;
     this.anchor = null;
     anchor?.setAttribute("aria-expanded", "false");

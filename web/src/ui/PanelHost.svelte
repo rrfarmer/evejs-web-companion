@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { NewEdenStoreRequest } from "../bridge/newEdenStore.ts";
   import { askContractItems } from "./contractCopy.ts";
   import Calculator from "./Calculator.svelte";
@@ -23,6 +24,8 @@
   import ProvisioningPanel from "./ProvisioningPanel.svelte";
   import Industry from "./Industry.svelte";
   import Market from "./Market.svelte";
+  import RegionalMarket from "./RegionalMarket.svelte";
+  import MarketOrdersWindow from "./MarketOrdersWindow.svelte";
   import Activity from "./Activity.svelte";
   import FleetCenter from "./FleetCenter.svelte";
   import FleetBroadcastSettings from "./FleetBroadcastSettings.svelte";
@@ -216,6 +219,8 @@
     onReprocessingInputTaken?: () => void;
     onIndustryBrowserCollapse?: (collapsed: boolean) => void;
   } = $props();
+  /** On the play page, whose windows are laid out as the client's. */
+  const retail = getContext("retailChrome") === true;
 
   // svelte-ignore state_referenced_locally
   const flight = store.flight;
@@ -279,10 +284,14 @@
   <AcademyShips {store} {flow} openShipTree={onOpen ? () => { shipTreeSelection(flow).set(AIR_FACTION); onOpen?.("shipTree"); } : undefined} />
 {:else if tab === "shipTree"}
   <ShipTree {store} {flow} />
-{:else if tab === "market"}
-  <Market {store} {flow} {onToggleStore} onOpenOrders={onOpen ? () => onOpen?.("marketOrders") : undefined}
-    onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined}
+{:else if tab === "market" && retail}
+  <RegionalMarket {store} {flow} {onToggleStore} {onShowSystem} {onShowMapBrowser} {onOpenStructureProfile}
+    onOpenOrders={onOpen ? () => onOpen?.("marketOrders") : undefined} onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined}
     onBuyPlex={onBuyPlex ?? (onOpen ? () => onOpen?.("plexCheckout") : undefined)} />
+{:else if tab === "market"}
+  <Market {store} {flow} onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined} />
+{:else if tab === "marketOrders" && retail}
+  <MarketOrdersWindow {store} {flow} {onShowSystem} {onShowMapBrowser} {onOpenStructureProfile} />
 {:else if tab === "marketOrders"}
   <Market {store} {flow} ordersOnly {onShowSystem} {onShowMapBrowser} {onOpenStructureProfile}
     onOpenIndustry={onOpen ? () => onOpen?.("industry") : undefined} />

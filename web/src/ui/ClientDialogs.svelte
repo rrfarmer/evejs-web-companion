@@ -26,7 +26,7 @@
   // Not done: the dialog's icon, its sound (audio.AudioMessage), the
   // strip's place with the HUD at the top and its being dragged, and the box's holding the rest of the client still
   // (is_modal) for a pilot not in front.
-  import { onDestroy, tick, untrack } from "svelte";
+  import { getContext, onDestroy, tick, untrack } from "svelte";
   import { DO_NOT_ASK_AGAIN_LABEL, DO_NOT_SHOW_AGAIN_LABEL, answerKept, suppressKey } from "../bridge/dialogSuppression.ts";
   import { addGameLogLine, LOGGED_DIALOG_TYPES } from "./gameLog.ts";
   import { playUiEvent } from "../play/uiAudio.ts";
@@ -451,6 +451,8 @@
   // svelte-ignore state_referenced_locally
   const multiBuyAsked = flow.multiBuyAsked;
   const assetSaleAsked = flow.assetSaleAsked;
+  /** The play page has a Sell Items window of its own (SellItemsWindow.svelte). */
+  const retailChrome = getContext("retailChrome") === true;
   const repairShop = flow.assetRepairShop;
   const assetContents = flow.assetContainerContents;
   $effect(() => {
@@ -1492,7 +1494,7 @@
   <ContainerContents store={session.store} {flow} view={$assetContents} />
 {/if}
 
-{#if $assetSaleAsked}
+{#if $assetSaleAsked && !retailChrome}
   {@const sale = $assetSaleAsked}
   <div class="client-dialog-shade" class:modal={inFront}>
     <div class="client-dialog multibuy asset-sale-dialog" role="dialog" aria-label="Sell Items" data-dialog="SellItems">

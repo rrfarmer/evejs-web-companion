@@ -139,6 +139,11 @@
   import Toasts from "./Toasts.svelte";
   import ServerQuestion from "./ServerQuestion.svelte";
   import ClientDialogs from "./ClientDialogs.svelte";
+  import MarketActionWindow from "./MarketActionWindow.svelte";
+  import SellItemsWindow from "./SellItemsWindow.svelte";
+  import MarketWindowActions from "./MarketWindowActions.svelte";
+  import MarketOrdersHeader from "./MarketOrdersHeader.svelte";
+  import { closeMarketActionWindow, marketActionAsked } from "./buyWindow.ts";
   import RepairShop from "./RepairShop.svelte";
   import PointerOverlay from "./PointerOverlay.svelte";
   import SharedPointerGuide from "./SharedPointerGuide.svelte";
@@ -486,6 +491,14 @@
     w.z = topZ() + 1;
     activeWinKey = w.id;
   }
+  /** The market's buy window (MarketActionWindow.svelte), which is open while the market asks for it. */
+  const marketActionID = "marketbuyaction";
+  let marketActionZ = $state(0);
+  /** The Sell Items window (SellItemsWindow.svelte), open while a sale is asked for (flow.assetSaleAsked). */
+  const sellItemsID = "SellItemsWindow";
+  let sellItemsZ = $state(0);
+  /** The market window's caption: its region's name with it (MarketWindowActions). */
+  let marketCaption = $state("");
   function closeSecurityStatusDetails(): void {
     securityStatusDetails = null;
     if (activeWinKey === securityStatusDetailsID) activeWinKey = null;
@@ -1559,7 +1572,7 @@
     return () => window.removeEventListener("evejs:fitting-size", size);
   });
   /** The windows that draw a More menu with entries of their own (headerActions, and the chat in its tab strip). */
-  const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat"]);
+  const OWN_WINDOW_MENUS: ReadonlySet<TabID> = new Set<TabID>(["log", "fleet", "drones", "inventory", "scanner", "miningScan", "chat", "market", "marketOrders"]);
   async function openModuleMenu(s: Session, moduleID: number, typeID: number, x: number, y: number): Promise<void> {
     const fit = s.store.fitting.get();
     const reload = (fit.reloads as Record<number, { startedAtMs: number; durationMs: number }> | undefined)?.[moduleID];
@@ -4309,6 +4322,13 @@
         else { wins = toggleMinimize(wins, active.id); activeWinKey = null; }
         return true;
       }
+      const saleOpen = session?.flow.assetSaleAsked.get();
+      if (session && activeWinKey === sellItemsID && saleOpen && !saleOpen.busy) {
+        if (close) { void playUiEvent("ui_object_close_play"); void session.flow.answerAssetSale(saleOpen.n, null); activeWinKey = null; return true; }
+      }
+      if (activeWinKey === marketActionID && marketActionAsked.get()) {
+        if (close) { void playUiEvent("ui_object_close_play"); closeMarketActionWindow(); activeWinKey = null; return true; }
+      }
       if (securityStatusDetails && activeWinKey === securityStatusDetails.id && !securityStatusDetails.minimized) {
         if (close) { void playUiEvent("ui_object_close_play"); closeSecurityStatusDetails(); }
         else toggleJournalMinimize(securityStatusDetails);
@@ -4389,7 +4409,7 @@
     // (the space view's own windows too: one that can be closed (IsKillable) closed, one that cannot minimized)
     if (cmd === "CmdCloseAllWindows") {
       const guarded = wins.filter(win => closeGuards.has(win.id));
-      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || journalConversations.length > 0 ||
+      const othersOpen = guarded.length !== wins.length || journalPopups.length > 0 || fittedRestrictions !== null || securityStatusDetails !== null || marketActionAsked.get() !== null || journalConversations.length > 0 ||
         missionDetailsPopups.length > 0 || epicArcPopups.length > 0 || dailyGoalPopups.length > 0 ||
         corporationGoalPopups.length > 0 || freelanceJobPopups.length > 0 || dungeonPopups.length > 0 || operationPopups.length > 0;
       if (othersOpen) void playUiEvent("ui_object_close_play");
@@ -4406,6 +4426,8 @@
       for (const popup of freelanceJobPopups) closeFreelanceJobPopup(popup);
       closeFittedRestrictions();
       closeSecurityStatusDetails();
+      closeMarketActionWindow();
+      { const saleOpen = session?.flow.assetSaleAsked.get(); if (saleOpen) void session!.flow.answerAssetSale(saleOpen.n, null); }
       for (const win of guarded) closePlayWindow(win.id, !othersOpen);
       for (const w of spaceWindows()) {
         const close = w.querySelector<HTMLElement>(".pw-close");
@@ -7010,6 +7032,10 @@
         </div>
       </DesktopWindow>
     {/if}
+    <MarketActionWindow store={session.store} flow={session.flow} focused={activeWinKey === marketActionID} z={marketActionZ} desktop={flightDesktopSize} place={() => keptPlace(marketActionID)}
+      onFocus={() => { marketActionZ = topZ() + 1; activeWinKey = marketActionID; }} onPlaced={(placed) => keepPlace({ id: marketActionID, ...placed })} onMinimize={() => (activeWinKey = null)} />
+    <SellItemsWindow store={session.store} flow={session.flow} focused={activeWinKey === sellItemsID} z={sellItemsZ} desktop={flightDesktopSize} place={() => keptPlace(sellItemsID)}
+      onFocus={() => { sellItemsZ = topZ() + 1; activeWinKey = sellItemsID; }} onPlaced={(placed) => keepPlace({ id: sellItemsID, ...placed })} onMinimize={() => (activeWinKey = null)} />
     {#if securityStatusDetails}
       {@const popup = securityStatusDetails}
       <DesktopWindow win={popup} title={popup.title} focused={activeWinKey === popup.id}
@@ -7042,6 +7068,7 @@
     <!-- not the each block's only child: an each that is the only child of its element is emptied by clearing the
          element, which would take the space view's own windows (the overview, Selected Item, ...) kept in it too -->
     <span class="fly-windows-anchor" hidden></span>
+    {#snippet marketOrderTabs()}{#if session}<MarketOrdersHeader part="tabs" id="marketOrders" store={session.store} flow={session.flow} offers={windowActions("marketOrders")} />{/if}{/snippet}
     {#each wins as win (win.id)}
       <ErrorBoundary name={tabLabel(win.id)}>
         {@const minimum = flightWindowMinimum(win.id)}
@@ -7049,10 +7076,11 @@
         {@const collapsedWidth = Math.min(396, flightDesktopSize().w)}
         <DesktopWindow
           win={sheetCollapsed ? { ...win, w: collapsedWidth } : win}
-          title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : captions[win.id] ?? tabLabel(win.id)}
+          title={win.id === "drones" ? ($dronesCompact ? "" : dronesTitle) : win.id === "scanner" && !docked && $scannerCompact ? "" : win.id === "inventory" && !docked ? (inventoryPrimary ? captions[win.id] ?? tabLabel(win.id) : activeShipCaption) : (win.id === "market" && marketCaption) || (captions[win.id] ?? tabLabel(win.id))}
           caption={win.id === "drones" ? dronesTitle : win.id === "scanner" ? captions[win.id] ?? tabLabel(win.id) : null}
           frame={windowFrame(win.id)}
-          showTitle={win.id !== "fitting" && win.id !== "chat"}
+          showTitle={win.id !== "fitting" && win.id !== "chat" && win.id !== "marketOrders"}
+          titleActions={win.id === "marketOrders" ? marketOrderTabs : undefined}
           icon={win.id === "inventory" && !docked ? clientTexture("res:/UI/Texture/WindowIcons/cargo.png") : win.id === "createContract" ? clientTexture($createContractIcon) : windowFrame(win.id) === "small" ? null : windowIcon(win.id)}
           killable={win.id !== "drones" && win.id !== "chat"}
           resizable={win.id !== "fitting" && win.id !== "loginRewards" && win.id !== "medalDesigner" && win.id !== "securityOffice" && win.id !== "calculator" && win.id !== "help" && !(win.id === "industry" && industryBrowserCollapsed)}
@@ -7080,6 +7108,9 @@
             {#if win.id === "drones"}<DronesWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "inventory" && !inventoryVaultRequested}<InventoryWindowActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "scanner" && !docked}<ScannerWindowActions store={session.store} flow={session.flow} />{/if}
+            {#if win.id === "market"}<MarketWindowActions id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)}
+              onOpenWallet={() => open("wallet")} onCaption={(caption) => (marketCaption = caption)} />{/if}
+            {#if win.id === "marketOrders"}<MarketOrdersHeader part="menu" id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
             {#if win.id === "miningScan"}<MiningScanWindowActions store={session.store} flow={session.flow} />{/if}
             {#if !OWN_WINDOW_MENUS.has(win.id) || (win.id === "scanner" && docked)}<WindowMenuButton id={win.id} store={session.store} flow={session.flow} offers={windowActions(win.id)} />{/if}
           {/snippet}
@@ -7426,72 +7457,6 @@
   .fly-windows :global(.fit-window .fit-readouts dd) { margin: 0; }
   .fly-windows :global(.fit-window .fit-readouts dd button) { margin-left: -32px; padding: 2px 0 0 32px; height: 32px; min-width: 32px; border: none; background: none;
     white-space: pre; text-align: right; font-size: 12px; line-height: 12px; color: rgba(255, 255, 255, 0.75); cursor: pointer; }
-  /* marketbase.MarketBase: the left side 180 wide (its tabs, the search row 24 high padded 0 8 8 8, the tree on a
-     panel underlay), an 8 divider, the right side's sections */
-  .fly-windows :global(.market-layout.retail) { display: grid; grid-template-columns: 180px 8px minmax(0, 1fr); align-items: start; }
-  .fly-windows :global(.market-layout.retail > section.panel:first-child) { grid-column: 1; grid-row: 1 / span 40; background: rgba(255, 255, 255, 0.03);
-    min-width: 0; overflow: hidden; align-self: stretch; }
-  .fly-windows :global(.market-layout.retail > :not(:first-child)) { grid-column: 3; min-width: 0; }
-  .fly-windows :global(.mkt-tabbar) { display: flex; align-items: stretch; height: 32px; margin: 0; padding: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-  .fly-windows :global(.mkt-tabs) { display: flex; }
-  .fly-windows :global(.mkt-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 0 12px; font-size: 12px;
-    text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
-  .fly-windows :global(.mkt-tabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.8); }
-  .fly-windows :global(.mkt-ghosts) { display: flex; gap: 4px; margin-left: auto; padding-left: 24px; align-items: flex-end; padding-bottom: 4px; }
-  .fly-windows :global(.mkt-ghost) { background: none; border: 1px solid rgba(255, 255, 255, 0.2); padding: 1px 8px; font-size: 12px; color: rgba(255, 255, 255, 0.8); cursor: pointer; }
-  .fly-windows :global(.mkt-ghost:hover), .fly-windows :global(.mkt-ghost.active) { background: rgba(255, 255, 255, 0.1); }
-  .fly-windows :global(.mkt-wallet) { display: flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
-  .fly-windows :global(.mkt-wallet img) { width: 16px; height: 16px; padding: 4px; }
-  /* MarketBase.LoadDetails on the play page: the head (the 64 icon, 8 to the text, the name as EveCaptionMedium and
-     its info icon), the Market Data / Price History tabs; our own heading and "pick an item" line give way to it */
-  .fly-windows :global(.mkt-details > h2), .fly-windows :global(.mkt-details > p.note:first-of-type) { display: none; }
-  .fly-windows :global(.mkt-head) { display: flex; align-items: center; min-height: 64px; gap: 8px; margin: 8px 0; }
-  .fly-windows :global(.mkt-head-icon .type-icon), .fly-windows :global(.mkt-head-icon .type-icon img) { width: 64px; height: 64px; }
-  .fly-windows :global(.mkt-head-text) { display: flex; align-items: center; gap: 8px; }
-  .fly-windows :global(.mkt-head-name) { font-size: 20px; color: #fff; }
-  .fly-windows :global(.mkt-group-trace) { background: none; border: 0; padding: 0; color: var(--color-text-muted); font-size: 12px; text-align: left; }
-  .fly-windows :global(.mkt-find-type) { display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; }
-  .fly-windows :global(.mkt-find-type img) { width: 16px; height: 16px; }
-  .fly-windows :global(.mkt-browse-settings) { display: inline-grid; place-items: center; padding: 0; width: 24px; height: 24px; min-height: 0; flex: 0 0 24px; }
-  .fly-windows :global(.mkt-browse-settings img) { width: 16px; height: 16px; }
-  .fly-windows :global(.market-picker .pick-row[aria-current="true"]) { background: rgba(88, 168, 196, 0.25); }
-  .fly-windows :global(.mkt-info) { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.6); background: none; color: #fff;
-    font: italic 700 10px/14px serif; padding: 0; cursor: pointer; }
-  .fly-windows :global(.mkt-dtabs) { display: flex; border-bottom: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 6px; }
-  .fly-windows :global(.mkt-dtabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; font-size: 12px;
-    text-transform: uppercase; letter-spacing: 0.05em; color: rgba(255, 255, 255, 0.6); cursor: pointer; }
-  .fly-windows :global(.mkt-dtabs button.active) { color: #fff; border-bottom-color: rgba(255, 255, 255, 0.8); }
-  .fly-windows :global(.mkt-details.detail-marketdata .mkt-history) { display: none; }
-  .fly-windows :global(.mkt-details.detail-pricehistory > :not(.mkt-head):not(.mkt-dtabs):not(.mkt-history)) { display: none; }
-  /* MarketData's two scrolls: a caption each, the columns' header row, rows 1 apart, numbers to the right, the price
-     white (quote.py GetPrice's 0xFFFFFFFF) */
-  .fly-windows :global(.mkt-quote-cap) { font-size: 16px; text-transform: none; letter-spacing: 0; color: #fff; margin: 6px 0 4px; }
-  .fly-windows :global(.mkt-quote-scroll) { max-height: 220px; overflow: auto; border: 1px solid rgba(255, 255, 255, 0.08); }
-  .fly-windows :global(.mkt-quote.empty-book .mkt-quote-scroll) { min-height: clamp(72px, 22vh, 220px); }
-  .fly-windows :global(.mkt-quote.empty-book [data-ui-pointer="unique_UI_buyersList"] .mkt-quote-scroll) { min-height: clamp(64px, 17vh, 170px); }
-  .fly-windows :global(.mkt-history.empty-history) { min-height: clamp(160px, 44vh, 430px); }
-  .fly-windows :global(.mkt-quote-scroll table) { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .fly-windows :global(.mkt-quote-scroll th) { position: sticky; top: 0; background: #1b1d20; text-align: left; font-weight: 400; color: rgba(255, 255, 255, 0.6);
-    padding: 3px 6px; white-space: nowrap; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-  .fly-windows :global(.mkt-quote-scroll td) { padding: 2px 6px; white-space: nowrap; color: rgba(255, 255, 255, 0.75); border-bottom: 1px solid rgba(255, 255, 255, 0.03); }
-  .fly-windows :global(.mkt-quote-scroll .r) { text-align: right; }
-  .fly-windows :global(.mkt-quote-scroll td.price) { color: #fff; }
-  .fly-windows :global(.mkt-quote-scroll tbody tr) { cursor: pointer; }
-  .fly-windows :global(.mkt-quote-scroll tbody tr:hover) { background: rgba(255, 255, 255, 0.06); }
-  .fly-windows :global(.mkt-quote-scroll th button) { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-  .fly-windows :global(.mkt-quote-buttons) { display: flex; justify-content: flex-end; gap: 6px; padding-top: 16px; }
-  .fly-windows :global(.mkt-primary) { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 12px; color: #fff; cursor: pointer;
-    background: rgba(88, 168, 196, 0.35); border: 1px solid rgba(88, 168, 196, 0.8); }
-  .fly-windows :global(.mkt-primary img) { width: 16px; height: 16px; }
-  /* the page's own Offer to buy / to sell row stays (the client's sell goes from the inventory); the Place Buy Order
-     button below the lists is the client's way to the buy draft */
-  /* the browse tree's group rows as listgroup.ListGroup's: 20 high, the expander 16 at 4, the icon 16 at 22, the
-     label after it; no chevron of our own */
-  .fly-windows :global(.market-layout.retail .pick-group) { position: relative; min-height: 20px; padding: 2px 4px 2px 42px; }
-  .fly-windows :global(.market-layout.retail .pick-group .pick-chevron) { display: none; }
-  .fly-windows :global(.market-layout.retail .mkt-expander) { position: absolute; left: 4px; top: calc(50% - 8px); width: 16px; height: 16px;
-    transform: rotate(-90deg); opacity: 0.8; }
-  .fly-windows :global(.market-layout.retail .mkt-group-icon) { position: absolute; left: 22px; top: calc(50% - 8px); width: 16px; height: 16px; }
   /* ContractsWindow's header tabs (TabNavigationWindowHeader): the start page, My Contracts, Contract Search */
   .fly-windows :global(.con-tabs) { display: flex; gap: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
   .fly-windows :global(.con-tabs button) { background: none; border: none; border-bottom: 2px solid transparent; padding: 6px 14px; font-size: 13px;

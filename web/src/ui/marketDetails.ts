@@ -6,6 +6,8 @@
 // type, as Show Info's request is watched (showInfo.ts): asking twice for the same type must still bring the window
 // back to the front.
 
+import { MARKET_ITEM_DRAG_MIME } from "./dragDrop.ts";
+import { openBuyWindow } from "./buyWindow.ts";
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 
 export interface MarketDetailsTarget {
@@ -45,7 +47,18 @@ export function showMarketDetails(typeID: number): void {
   marketDetailsTarget.ask(typeID);
 }
 
-/** menusvc.QuickBuy(typeID, quantity=1): marketutils.Buy, a buy draft of that many (one unless told). */
+/** Drags a type out of the market, as the quickbar and the multibuy window take it. */
+export function dragMarketType(event: DragEvent, typeID: number, quantity = 1): void {
+  if (!event.dataTransfer) return;
+  event.dataTransfer.setData(MARKET_ITEM_DRAG_MIME, JSON.stringify([{ typeID, quantity }]));
+  event.dataTransfer.effectAllowed = "copy";
+}
+
+/**
+ * menusvc.QuickBuy(typeID, quantity=1): marketutils.Buy, the buy window on that many (one unless told); on a page that
+ * draws no such window, a buy draft in the market.
+ */
 export function buyMarketType(typeID: number, quantity?: number): void {
+  if (openBuyWindow(typeID, { quantity })) return;
   marketDetailsTarget.ask(typeID, true, quantity !== undefined && quantity > 0 ? Math.trunc(quantity) : undefined);
 }

@@ -20,6 +20,7 @@
     onResize,
     onResizeRect,
     onGeometryCommit,
+    titleActions,
     headerActions,
     loading = false,
     resizable = true,
@@ -54,6 +55,8 @@
     /** Update size and origin together when an edge moves. */
     onResizeRect?: (rect: WindowRect) => void;
     onGeometryCommit?: () => void;
+    /** Small buttons straight after the title (DefaultWindowHeader.extra_content). */
+    titleActions?: Snippet;
     headerActions?: Snippet;
     loading?: boolean;
     resizable?: boolean;
@@ -147,7 +150,8 @@
     that survived — see the note on the buttons below.
   -->
   <header class="win-bar" onpointerdown={startDrag} ondblclick={onToggleMinimize}>
-    {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
+    {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" class:beside-actions={!!titleActions} data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
+    {#if titleActions}{@render titleActions()}{/if}
     {#if headerActions}{@render headerActions()}{/if}
     <span class="win-actions">
       <!--
