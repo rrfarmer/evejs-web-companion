@@ -140,7 +140,9 @@ module.exports = {
   eveBackend: (process.env.EVE_BACKEND || "").trim().toLowerCase() || "evesharper",
   host: process.env.HOST || "127.0.0.1",
   port: Number.parseInt(process.env.PORT || "26500", 10) || 26500,
-  sessionCookieName: "evejs_web_poc",
+  // A browser sends a cookie to every port of a host. Two companions on one host need two names, or each sign-in
+  // replaces the other one's.
+  sessionCookieName: (process.env.EVEJS_SESSION_COOKIE_NAME || "").trim() || "evejs_web_poc",
   sessionTtlMs: 12 * 60 * 60 * 1000,
   // Farmer's hosted grant is bounded to 72 hours; its token remains valid
   // through the additional bounded home/dock cleanup window.

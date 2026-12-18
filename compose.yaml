@@ -86,6 +86,9 @@ services:
       # this file is used with such a server, set https://host.docker.internal:443.
       # Unset arrives empty, which is the default.
       EVEJS_PUBLIC_GATEWAY_URL: ${EVEJS_PUBLIC_GATEWAY_URL:-}
+      # The sign-in cookie's name. Give a second companion on the same host its own:
+      # a browser does not keep the cookies of two ports apart.
+      EVEJS_SESSION_COOKIE_NAME: ${EVEJS_SESSION_COOKIE_NAME:-}
       # How the bots this BFF hosts ask it things: in its own process (the
       # default), or over loopback HTTP as they did (loopback), which is the
       # way back. Unset arrives empty, which is the default.

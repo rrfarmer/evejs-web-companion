@@ -389,6 +389,7 @@ Defaults assume both repos live side by side (e.g. under `.../GitHub/eve.js` and
 ```text
 EVE_BACKEND=evesharper         # evesharper (default) or evejs (legacy, dormant); see Backends
 PORT=26500
+EVEJS_SESSION_COOKIE_NAME=     # a second companion on the same host needs its own name (default evejs_web_poc)
 HOST=127.0.0.1                 # 0.0.0.0 to host on a LAN/WAN (trusted-environment emulator)
 EVEJS_ROOT=/path/to/eve.js     # static names and SDE; the checkout is EveJS's
 EVEJS_GATEWAY_URL=http://127.0.0.1:26002/_evejs-web/v1   # EveJS mode only
