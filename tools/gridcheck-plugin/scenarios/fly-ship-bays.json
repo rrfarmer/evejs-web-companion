@@ -1,0 +1,27 @@
+{
+  "description": "In the 3D client, docked, the inventory lists the active ship's drone bay under the ship, and the cargo and drone bay buttons of the fitting window each open their own hold: the drone bay with its two drones, and the empty cargo hold. Fails where the docked inventory leaves the ship's bays out, so the drone bay button shows the cargo.",
+  "recipe": "fly-windows",
+  "watch": { "pilot": "e2efly" },
+  "setup": [
+    { "login": { "user": "e2eflyobs", "name": "Window Observer" }, "note": "the held session: never the pilot the web client flies" },
+    "webUp",
+    { "webFly": "e2efly", "pilot": "Window Pilot" },
+    { "webPress": "Alt+c", "note": "the game client's own keys" },
+    { "webExpect": { "role": "treeitem", "name": "Drone Bay", "within": { "role": "region", "name": "Inventory" } }, "timeout": 30, "note": "the ship's bay is in the list" },
+    { "webClick": { "role": "button", "name": "Close", "within": { "role": "region", "name": "Inventory" } } },
+    { "webPress": "Alt+f" },
+    { "webClick": { "role": "button", "name": "Drone bay: 10 / 125.0 m3" }, "timeout": 30 },
+    { "webExpect": { "css": "[role=treeitem][aria-selected=true]", "within": { "role": "region", "name": "Inventory" } }, "text": "Drone Bay", "timeout": 20 },
+    { "webExpect": { "css": ".items", "within": { "role": "region", "name": "Inventory" } }, "text": "Hobgoblin I", "timeout": 20 },
+    { "webShot": "the drone bay" },
+    { "webClick": { "role": "button", "name": "Cargo hold: 0 / 480.0 m3" } },
+    { "webExpect": { "css": "[role=treeitem][aria-selected=true]", "within": { "role": "region", "name": "Inventory" } }, "text": "Vexor", "timeout": 20 },
+    { "webExpect": { "css": ".items", "within": { "role": "region", "name": "Inventory" } }, "text": "Nothing Found", "timeout": 20 },
+    { "webShot": "the cargo hold" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "every step of the setup passed: the checks are there" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

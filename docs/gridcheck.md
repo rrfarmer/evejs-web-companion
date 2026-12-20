@@ -126,9 +126,12 @@ Name the first step's account yourself: a world recipe leaves its last pilot as 
 | --- | --- |
 | `"webUp"`, `{ "webUp": { "build": false, "image": "<tag>" } }` | Builds the checkout's image (a rebuild with nothing changed takes seconds) and starts the web client and a signed-out browser. Fails on a checkout it can't keep to this tree's server. |
 | `{ "webLogin": "<account>" }` | The page's own login form. Any password works there; a new name makes a new account. |
+| `{ "webFly": "<account>", "pilot": "<name>" }` | The 3D client at `/fly`: logs in, chooses that pilot on the character selection screen, and waits until the loading screen has gone. |
 | `{ "webOpen": "/path" }` | Goes to a path. Reloading the page signs every pilot back in, as it does for a player. |
 | `{ "webClick": <node> }` | Clicks it, as a mouse would: a window over it blocks the click, and the error names that window. Dialogs are accepted, and recorded. |
 | `{ "webFill": <node>, "value": "..." }`, `{ "webSelect": <node>, "option": "..." }`, `{ "webPress": "Enter", "node": <node> }` | Types, chooses, presses. |
+| `{ "webDrag": <node>, "to": <node> }` | Drags one thing onto another with the mouse, as a player drags a module onto a slot. |
+| `{ "webCalls": "industryManager.GetJobsByOwner", "last": false, "count": 1 }` | How many calls of that service method the page has asked its backend for, over HTTP or its socket: exactly `count`, or no fewer than `atLeast`. `last` counts only those whose last argument is that. `"forget": true` starts the counting again. For what a player cannot see: that a window asks once, and not for more than it shows. |
 | `{ "webExpect": <node>, "text": "...", "count": 1, "hidden": true, "timeout": 15 }` | Waits until it shows (with that text in it, or that many of it, or none with `hidden`). Fails saying what it found instead. |
 | `{ "webShot": "label" }` | A picture of the page, listed in the report with the client's. |
 | `{ "botWait": "<account>", "timeout": 600 }` | Waits for that pilot's next bot run to end or pause, and puts its flight recorder on the timeline as `BOT` lines. |
@@ -258,6 +261,22 @@ On `mcc-ice`:
 | Scenario | What it checks |
 | --- | --- |
 | `mcc-ice-depletion` | A Mining Command Center operation of the three miners, made and started in the page, mines an ice anomaly; `iceLeave` leaves each chunk 1 unit, then none, so the anomaly leaves the scanner while the miners are on its grid. Nothing may need attention, Stop must end the run, and the final unloads must count as delivered. On master the last cycles, which gained no ice, are never settled: all three pilots show "Full native ice cycle is not proven; activation remains fenced." About seven minutes. |
+
+The recipe `fly-windows` has one pilot with every skill in Amamake, docked at Amamake IV - Republic Fleet Assembly Plant, which has a factory. Its scenarios fly the 3D client at `/fly`, which is not on `master`:
+
+| Account | Pilot | What it holds |
+| --- | --- | --- |
+| `e2efly` | Window Pilot, founder of Gridcheck Industries | An unfitted Vexor with two Hobgoblin I, and in the personal hangar a 150mm Railgun I, Antimatter Charge S and an original 200mm AutoCannon I blueprint with its materials. 1 ISK. The corporation has an office there, a full wallet, two finished jobs to deliver and one delivered. |
+| `e2eflyobs` | Window Observer | Nothing: it holds the server session. |
+
+On `fly-windows`:
+
+| Scenario | What it checks |
+| --- | --- |
+| `fly-fit-by-drag` | A railgun dragged from the hangar onto a high slot is fitted, and ammunition dragged onto it is loaded: the slot shows the ammunition's icon, and the hangar has 40 fewer. |
+| `fly-ship-bays` | Docked, the inventory lists the ship's drone bay, and the fitting window's cargo and drone bay buttons each open their own hold. |
+| `fly-industry-jobs` | The corporation's finished jobs are asked for only when History is chosen. Deliver All Jobs delivers both finished jobs, and the list is read again once. |
+| `fly-industry-corp-wallet` | With 1 ISK a job cannot be started from the pilot's wallet; from the corporation's it starts and is listed as running. |
 
 They live in `tools/gridcheck-plugin/scenarios/`. To check a feature of your own, add a scenario there
 with the feature, or write one in the tree's `tools/gridcheck-scenarios/`, or pass a path.

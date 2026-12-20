@@ -11,22 +11,35 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 
 const config = JSON.parse(process.env.GRIDCHECK_WEB_HOST || "{}");
+const { callsIn } = require("./serviceCalls");
 const { chromium } = createRequire(path.join(config.modulesDir, "package.json"))("playwright-core");
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_EVENTS = 500;
+const MAX_CALLS = 5_000;
 
 let page = null;
 let context = null;
 let seq = 0;
 const events = [];
+// The service calls the page made, since the last time they were forgotten.
+let calls = [];
 
 function record(event) {
   events.push({ seq: ++seq, atMs: Date.now(), ...event });
   if (events.length > MAX_EVENTS) events.shift();
 }
 
+function heard(payload) {
+  calls.push(...callsIn(typeof payload === "string" ? payload : String(payload || "")));
+  if (calls.length > MAX_CALLS) calls = calls.slice(-MAX_CALLS);
+}
+
 function watchPage(target) {
+  target.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/bridge\/call$/.test(new URL(request.url()).pathname)) heard(request.postData());
+  });
+  target.on("websocket", (socket) => socket.on("framesent", ({ payload }) => heard(payload)));
   target.on("pageerror", (error) => record({ what: "exception", text: String(error && error.message || error).slice(0, 500) }));
   target.on("console", (message) => {
     if (message.type() !== "error") return;
@@ -69,6 +82,37 @@ const OPS = {
   async click({ node, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await locate(node).click({ timeout: timeoutMs });
     return {};
+  },
+  // A real mouse drag, so the page's own dragstart, dragover and drop run, at a player's pace: a button let go
+  // before the page has seen the target drops nothing. While the page is busy for a second, as it is when it first
+  // loads a ship's hull, the browser starts no drag at all. A player lets go and takes hold again; so does this,
+  // and says how many tries it took.
+  async drag({ node, to, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+    const deadline = Date.now() + timeoutMs;
+    const onto = locate(to);
+    await page.evaluate(() => {
+      window.gridcheckDrags ??= (document.addEventListener("dragstart", () => { window.gridcheckDrags += 1; }, true), 0);
+    });
+    const begun = () => page.evaluate(() => window.gridcheckDrags);
+    for (let tries = 1; ; tries += 1) {
+      const before = await begun();
+      await locate(node).hover({ timeout: timeoutMs });
+      await page.mouse.down();
+      try {
+        await onto.hover({ timeout: timeoutMs });
+        const { x, y, width, height } = await onto.boundingBox();
+        for (const nudge of [2, 0]) {
+          await page.waitForTimeout(200);
+          await page.mouse.move(x + width / 2 + nudge, y + height / 2);
+        }
+        await page.waitForTimeout(200);
+      } finally {
+        await page.mouse.up();
+      }
+      if (await begun() > before) return { tries };
+      if (Date.now() >= deadline) throw new Error(`no drag began in ${tries} tries: what is dragged may not be draggable`);
+      await page.waitForTimeout(500);
+    }
   },
   async fill({ node, value, timeoutMs = DEFAULT_TIMEOUT_MS }) {
     await locate(node).fill(String(value), { timeout: timeoutMs });
@@ -116,9 +160,10 @@ const OPS = {
       } else if (!visible) {
         last = "none showing";
       } else {
-        const shown = await found.filter({ visible: true }).first().innerText({ timeout: 1_000 }).catch(() => "");
-        if (text === null || shown.toLowerCase().includes(String(text).toLowerCase())) return { text: shown.replace(/\s+/g, " ").slice(0, 300) };
-        last = `showing: ${shown.replace(/\s+/g, " ").slice(0, 300)}`;
+        // As one line, which is how a failure quotes it: a list's cells are on lines of their own.
+        const shown = oneLine(await found.filter({ visible: true }).first().innerText({ timeout: 1_000 }).catch(() => ""));
+        if (text === null || shown.toLowerCase().includes(oneLine(String(text)).toLowerCase())) return { text: shown.slice(0, 300) };
+        last = `showing: ${shown.slice(0, 300)}`;
       }
       if (Date.now() >= deadline) {
         const wanted = hidden ? "to be gone" : count !== null ? `${count} showing` : text !== null ? `to contain "${text}"` : "to show";
@@ -139,6 +184,11 @@ const OPS = {
     await page.setViewportSize({ width: Number(width), height: Number(height) });
     return {};
   },
+  async calls({ name, last, forget = false }) {
+    if (forget) calls = [];
+    const found = calls.filter((call) => call.name === name && (last === undefined || call.args.at(-1) === last));
+    return { count: found.length, calls: found.slice(-5).map((call) => JSON.stringify(call.args).slice(0, 200)) };
+  },
   async events({ since = 0 }) {
     return { events: events.filter((event) => event.seq > since), last: seq };
   },
@@ -146,6 +196,8 @@ const OPS = {
     return { url: page.url(), channel: config.channel || "bundled", last: seq, pid: process.pid };
   },
 };
+
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 
 // Playwright's error with its colours and its retry lines taken out. What blocked a click stays.
 function errorWords(error) {
