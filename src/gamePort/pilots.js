@@ -3458,6 +3458,23 @@ function createGamePortPilots({
     return priming;
   }
 
+  const isNpcCorporation = (corpID) => corpID >= 1000000 && corpID < 2000000;
+
+  /** config.GetMultiCorpTickerNamesEx(corpIDs) on a connection: each row's corporation, its ticker and its logo. */
+  async function corpTickerRows(session, corpIDs) {
+    ledger.note("config", "GetMultiCorpTickerNamesEx", TICKERS_AS_THE_CLIENT_ASKS);
+    const [header, rows] = itemsOf(await session.call("config", "GetMultiCorpTickerNamesEx", [{ type: "list", items: corpIDs }], null));
+    const columns = itemsOf(header).map(textOf);
+    const [corporationID, tickerName] = ["corporationID", "tickerName"].map((column) => columns.indexOf(column));
+    // The row's logo too (eveIcon.CorpIcon.DoLayout: shape1 to shape3, color1 to color3), each a number or none.
+    const logoColumns = ["shape1", "shape2", "shape3", "color1", "color2", "color3"].map((column) => columns.indexOf(column));
+    const wholeOrNull = (value) => (Number.isSafeInteger(Number(value)) && value !== null && value !== undefined ? Number(value) : null);
+    return itemsOf(rows).map(itemsOf).map((row) => {
+      const [s1, s2, s3, c1, c2, c3] = logoColumns.map((at) => (at < 0 ? null : wholeOrNull(row[at])));
+      return { corporationID: positive(row[corporationID]), tickerName: textOf(row[tickerName]), logo: { shapes: [s1, s2, s3], colors: [c1, c2, c3] } };
+    });
+  }
+
   /**
    * cfg.corptickernames (eveCfg.py LoadCrpTickerNames, 479 to 486: a Recordset by corporationID over
    * GetCorpTickerNamesEx and GetMultiCorpTickerNamesEx): the NPC corporations' tickers the client fills from its own
@@ -3474,22 +3491,13 @@ function createGamePortPilots({
    */
   async function corpTickersNamed(corpIDs, each = false, sessionFields = {}, bridgeSessionID = undefined) {
     const entry = held(bridgeSessionID, sessionFields);
-    const isNpcCorporation = (corpID) => corpID >= 1000000 && corpID < 2000000;
     const wanted = [...new Set((Array.isArray(corpIDs) ? corpIDs : []).map(positive).filter((corpID) => corpID !== null && !isNpcCorporation(corpID)))];
     const priming = entry.tickersWork.then(() => run(entry, "config", "GetMultiCorpTickerNamesEx", async () => {
       const unknown = wanted.filter((corpID) => !entry.tickers.has(corpID));
       for (const asked of each ? unknown.map((corpID) => [corpID]) : unknown.length > 0 ? [unknown] : []) {
-        ledger.note("config", "GetMultiCorpTickerNamesEx", TICKERS_AS_THE_CLIENT_ASKS);
-        const [header, rows] = itemsOf(await entry.session.call("config", "GetMultiCorpTickerNamesEx", [{ type: "list", items: asked }], null));
-        const columns = itemsOf(header).map(textOf);
-        const [corporationID, tickerName] = ["corporationID", "tickerName"].map((column) => columns.indexOf(column));
-        // The row's logo too (eveIcon.CorpIcon.DoLayout: shape1 to shape3, color1 to color3), each a number or none.
-        const logoColumns = ["shape1", "shape2", "shape3", "color1", "color2", "color3"].map((column) => columns.indexOf(column));
-        const wholeOrNull = (value) => (Number.isSafeInteger(Number(value)) && value !== null && value !== undefined ? Number(value) : null);
-        for (const row of itemsOf(rows).map(itemsOf)) {
-          entry.tickers.set(positive(row[corporationID]), textOf(row[tickerName]));
-          const [s1, s2, s3, c1, c2, c3] = logoColumns.map((at) => (at < 0 ? null : wholeOrNull(row[at])));
-          entry.corpLogos.set(positive(row[corporationID]), { shapes: [s1, s2, s3], colors: [c1, c2, c3] });
+        for (const row of await corpTickerRows(entry.session, asked)) {
+          entry.tickers.set(row.corporationID, row.tickerName);
+          entry.corpLogos.set(row.corporationID, row.logo);
         }
         for (const corpID of asked) if (!entry.tickers.has(corpID)) entry.tickers.set(corpID, null);
       }
@@ -4936,6 +4944,23 @@ function createGamePortPilots({
         throw failed(error);
       }
     }
+    return onAccountLine(accountID, userName, failed, async (session, line) => {
+      const form = shape(service, method, args, kwargs, {});
+      ledger.note(service, method, form);
+      const result = await byName(session, service, method, form);
+      // The selection screen's data as last answered on this connection: a character chosen on it is chosen from it.
+      if (service === "charUnboundMgr" && method === "GetCharacterSelectionData") line.selection = result;
+      // A character made or deleted, or its deletion begun or let go, and the screen is filled again: asked again.
+      else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) line.selection = undefined;
+      return { service, method, result: wireToBridgeJson(result), notifications: [] };
+    });
+  }
+
+  /**
+   * `work(session, line)` on the account's own connection, which is opened where it is not, and closed when nothing
+   * has been asked on it for a little while. `failed` makes the caller's error of one the server or the socket gave.
+   */
+  async function onAccountLine(accountID, userName, failed, work) {
     const line = accountLine(accountID, userName);
     timers.clearTimeout(line.timer);
     line.timer = null;
@@ -4949,14 +4974,7 @@ function createGamePortPilots({
         throw failed(error);
       }
       try {
-        const form = shape(service, method, args, kwargs, {});
-        ledger.note(service, method, form);
-        const result = await byName(session, service, method, form);
-        // The selection screen's data as last answered on this connection: a character chosen on it is chosen from it.
-        if (service === "charUnboundMgr" && method === "GetCharacterSelectionData") line.selection = result;
-        // A character made or deleted, or its deletion begun or let go, and the screen is filled again: asked again.
-        else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) line.selection = undefined;
-        return { service, method, result: wireToBridgeJson(result), notifications: [] };
+        return await work(session, line);
       } catch (error) {
         // The server saying no is an answer, and the client stays on its screen. Anything else, and the connection is not asked again.
         if (!(error && error.code === "GAME_CALL_REFUSED")) line.hangUp();
@@ -4970,6 +4988,35 @@ function createGamePortPilots({
         if (line.timer && typeof line.timer.unref === "function") line.timer.unref();
       }
     }
+  }
+
+  /**
+   * What the character selection screen draws its pictures with, before a character is chosen: the image server the
+   * login named (the global config's imageserverurl, photo.GetImageServerURL; null where it names none), and the
+   * logos of the player corporations its characters are in (eveIcon.CorpIcon's shapes and colours, a Map by
+   * corporation, null for one with no row). Asked on the account's connection, or, where a pilot of the account is on
+   * the game port, of what that pilot has.
+   */
+  async function selectionPictures(corpIDs, sessionFields = {}) {
+    const accountID = positive(sessionFields && sessionFields.userid);
+    const userName = String((sessionFields && sessionFields.userName) || "").trim();
+    if (accountID === null) throw fail("CALL_INVALID", "Call session requires a positive integer userid.");
+    if (!userName) throw fail("CALL_INVALID", "A game-port login needs the account's name.");
+    const wanted = [...new Set((Array.isArray(corpIDs) ? corpIDs : []).map(positive).filter((corpID) => corpID !== null && !isNpcCorporation(corpID)))];
+    const serverNamed = (source) => packets.text(keptGlobalConfig(source).get("imageserverurl"));
+    const pilot = [...sessions.values()].find((candidate) => candidate.accountID === accountID && !candidate.ended);
+    if (pilot) {
+      return {
+        imageServer: serverNamed(pilot),
+        corpLogos: await corpLogosNamed(wanted, { userid: accountID }, pilot.handle),
+      };
+    }
+    const failed = (error) => toPilotError(error, "config", "GetMultiCorpTickerNamesEx");
+    return onAccountLine(accountID, userName, failed, async (session) => {
+      const corpLogos = new Map(wanted.map((corpID) => [corpID, null]));
+      if (wanted.length > 0) for (const row of await corpTickerRows(session, wanted)) corpLogos.set(row.corporationID, row.logo);
+      return { imageServer: serverNamed({ session }), corpLogos };
+    });
   }
 
   /**
@@ -7171,6 +7218,7 @@ function createGamePortPilots({
     openSessionEventStream,
     openDestinyFeed,
     accountCall,
+    selectionPictures,
     loginAccount,
     probe,
     /** An account's sign-out: every pilot of it still open ends as a closed client's would, and its account line hangs up. */

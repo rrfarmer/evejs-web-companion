@@ -3506,6 +3506,27 @@ test("calls made at once share the one login, and the connection is not closed u
   assert.equal(made[0].closed, false);
 });
 
+test("the selection screen's image server and corporation logos come on the account's connection, with no character chosen", async () => {
+  const tickers = [
+    { type: "list", items: ["corporationID", "tickerName", "shape1", "shape2", "shape3", "color1", "color2", "color3"].map((column) => Buffer.from(column)) },
+    { type: "list", items: [{ type: "list", items: [98000001, Buffer.from("TEST"), 415, null, 560, 674, null, 671] }] },
+  ];
+  const { pilots, made, timers } = accountBuild({ answers: { "config.GetMultiCorpTickerNamesEx": tickers } });
+  // An NPC corporation's logo is the client's own, and is not asked of the server.
+  const pictures = await pilots.selectionPictures([98000001, 1000044, 98000002, 98000001], FIELDS);
+  assert.deepEqual(made[0].calls, [{ service: "config", method: "GetMultiCorpTickerNamesEx", args: [{ type: "list", items: [98000001, 98000002] }], kwargs: null }]);
+  assert.deepEqual([...pictures.corpLogos], [[98000001, { shapes: [415, null, 560], colors: [674, null, 671] }], [98000002, null]]);
+  assert.equal(pictures.imageServer, null, "the login named none");
+  assert.equal(pilots.size, 0);
+
+  // The login's own global config names the image server. With no player corporation nothing is asked.
+  made[0].loginResponse = { type: "dict", entries: [[Buffer.from("config_vals"), { type: "dict", entries: [[Buffer.from("imageserverurl"), Buffer.from("http://images.test/")]] }]] };
+  assert.deepEqual(await pilots.selectionPictures([1000044], FIELDS), { imageServer: "http://images.test/", corpLogos: new Map() });
+  assert.equal(made.length, 1, "one connection");
+  assert.equal(made[0].calls.length, 1);
+  assert.equal(timers.live.length, 1, "which closes when nothing more is asked");
+});
+
 test("an account's own call is sent as the retail client sends it, and counted", async () => {
   const { pilots, session: _unused, made } = accountBuild({ answers: { "charUnboundMgr.ValidateNameEx": 1, "charUnboundMgr.CreateCharacterWithDoll": 140000042 } });
   // The client's second argument: how many names it has checked before this one.

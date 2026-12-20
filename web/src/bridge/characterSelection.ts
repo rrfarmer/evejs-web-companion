@@ -86,6 +86,10 @@ export function decodeCharacterRow(row: unknown): CharacterSummary | null {
     trainingStartTime: unwrapLong(readKeyVal(row, "trainingStartTime")),
     trainingEndTime: unwrapLong(readKeyVal(row, "trainingEndTime")),
     queueEndTime: unwrapLong(readKeyVal(row, "queueEndTime")),
+    trainedSP: unwrapReal(readKeyVal(row, "trainedSP")),
+    finishSP: unwrapReal(readKeyVal(row, "finishSP")),
+    finishedSkills: asNumber(readKeyVal(row, "finishedSkills")),
+    balanceChange: unwrapReal(readKeyVal(row, "balanceChange")),
   };
 }
 

@@ -4784,7 +4784,12 @@ export async function loadCorpLogoLibrary(options: ApiOptions = {}): Promise<Cor
 /** Player corporations' logos (POST /api/corp-logos): each one's, null where the server has none; `unresolved` not asked. */
 export async function corpLogos(corpIDs: readonly number[], options: ApiOptions = {}): Promise<{ readonly logos: Readonly<Record<string, CorpLogoData | null>>; readonly unresolved: readonly number[] }> {
   const data = await postJson("/api/corp-logos", { corpIDs }, options);
-  const raw = data.logos !== null && typeof data.logos === "object" && !Array.isArray(data.logos) ? (data.logos as Record<string, JsonValue>) : {};
+  const unresolved = Array.isArray(data.unresolved) ? data.unresolved.filter((id): id is number => typeof id === "number") : [];
+  return { logos: corpLogosIn(data.logos), unresolved };
+}
+
+function corpLogosIn(value: JsonValue | undefined): Readonly<Record<string, CorpLogoData | null>> {
+  const raw = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, JsonValue>) : {};
   const ids = (value: JsonValue | undefined): (number | null)[] =>
     [0, 1, 2].map((at) => (Array.isArray(value) && typeof value[at] === "number" ? (value[at] as number) : null));
   const logos: Record<string, CorpLogoData | null> = {};
@@ -4792,8 +4797,40 @@ export async function corpLogos(corpIDs: readonly number[], options: ApiOptions 
     const row = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, JsonValue>) : null;
     logos[corpID] = row === null ? null : { shapes: ids(row.shapes), colors: ids(row.colors) };
   }
-  const unresolved = Array.isArray(data.unresolved) ? data.unresolved.filter((id): id is number => typeof id === "number") : [];
-  return { logos, unresolved };
+  return logos;
+}
+
+/** What the character selection screen shows beside the selection data (POST /api/character-selection/details). */
+export interface CharacterSelectionDetails {
+  /** A ship's silhouette, as a texture's res: path, by its type. */
+  readonly shipIcons: Readonly<Record<string, string | null>>;
+  /** A skill's rank, by its type. */
+  readonly skillRanks: Readonly<Record<string, number | null>>;
+  /** A station's planet and moon, by number. */
+  readonly stationPlaces: Readonly<Record<string, { readonly celestialIndex: number | null; readonly orbitIndex: number | null } | null>>;
+  /** The image server the game server names; null where it could not be asked, or names none. */
+  readonly imageServer: string | null;
+  /** The player corporations' logos. */
+  readonly corpLogos: Readonly<Record<string, CorpLogoData | null>>;
+}
+
+export async function loadCharacterSelectionDetails(
+  asked: {
+    readonly shipTypeIDs: readonly number[];
+    readonly skillTypeIDs: readonly number[];
+    readonly corporationIDs: readonly number[];
+    readonly stations: readonly { readonly stationID: number; readonly solarSystemID: number }[];
+  },
+  options: ApiOptions = {},
+): Promise<CharacterSelectionDetails> {
+  const data = await postJson("/api/character-selection/details", asked, options);
+  return {
+    shipIcons: data.shipIcons as CharacterSelectionDetails["shipIcons"],
+    skillRanks: data.skillRanks as CharacterSelectionDetails["skillRanks"],
+    stationPlaces: data.stationPlaces as CharacterSelectionDetails["stationPlaces"],
+    imageServer: typeof data.imageServer === "string" ? data.imageServer : null,
+    corpLogos: corpLogosIn(data.corpLogos),
+  };
 }
 
 /** The owners' logos the client draws from its own tables, each a texture's res: path by the owner (GET /api/client-data/owner-logos). */

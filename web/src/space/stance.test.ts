@@ -92,6 +92,10 @@ function summary(over: Partial<CharacterSummary> = {}): CharacterSummary {
     trainingStartTime: null,
     trainingEndTime: null,
     queueEndTime: null,
+    trainedSP: null,
+    finishSP: null,
+    finishedSkills: null,
+    balanceChange: null,
     ...over,
   };
 }
