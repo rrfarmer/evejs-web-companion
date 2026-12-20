@@ -50,6 +50,7 @@ const { createSdeBuiltData } = require("./clientData/sdeBuiltData");
 const { createSdeSystemObjects } = require("./clientData/sdeSystemObjects");
 const { hullBrowserData } = require("./clientData/hullBrowser");
 const { expandClientTypeList, shipTreeTypeIndex } = require("./clientData/shipTree");
+const { characterSelectionDetails, askedIDs } = require("./characterSelectionDetails");
 const { readFitting } = require("./clientData/importFitting");
 const { createClientConstants } = require("./clientData/clientConstants");
 const { createClientNotificationFormats } = require("./clientData/clientNotificationFormats");
@@ -12684,6 +12685,30 @@ app.get("/api/roster/characters", requireAuth, async (req, res, next) => {
         undefined,
       );
     res.json({ ok: true, result: outcome ? outcome.result ?? null : null });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// What the character selection screen shows beside the account's own selection data (characterSelectionDetails.js),
+// and what the game server alone has of it: the image server's address and the player corporations' logos, asked on the
+// account's connection (pilots.js selectionPictures). Where that cannot be asked the screen is shown without them.
+app.post("/api/character-selection/details", requireAuth, async (req, res, next) => {
+  try {
+    const asked = req.body || {};
+    const account = { userid: Number(req.account.accountID), userName: String(req.account.username || "") };
+    const [details, pictures] = await Promise.all([
+      characterSelectionDetails({ clientBuiltData, staticData }, asked),
+      gamePortPilots?.selectionPictures
+        ? gamePortPilots.selectionPictures(askedIDs(asked.corporationIDs), account).catch(() => null)
+        : null,
+    ]);
+    res.json({
+      ok: true,
+      ...details,
+      imageServer: pictures?.imageServer ?? null,
+      corpLogos: pictures ? Object.fromEntries(pictures.corpLogos) : {},
+    });
   } catch (error) {
     next(error);
   }

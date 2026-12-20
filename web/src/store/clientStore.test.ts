@@ -34,6 +34,10 @@ function summary(characterID: number, characterName: string): CharacterSummary {
     trainingStartTime: null,
     trainingEndTime: null,
     queueEndTime: null,
+    trainedSP: null,
+    finishSP: null,
+    finishedSkills: null,
+    balanceChange: null,
   };
 }
 

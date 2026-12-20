@@ -123,6 +123,18 @@ test("a pilot that comes online has the account's tokens read, by the client's c
   assert.equal(pilot.held(), null);
 });
 
+test("with no pilot chosen the account's tokens are read as the account's: the read does not say it is a pilot's", async () => {
+  const pilot = await online();
+  pilot.store.apply({ type: "character/offline" } as never);
+  assert.equal(pilot.held(), null);
+  await pilot.flow.loadRedeemTokens();
+  assert.deepEqual(pilot.held(), [101, 102]);
+  assert.equal((pilot.reads.at(-1) as { pilot?: unknown }).pilot, undefined);
+  // The selection screen's: a pilot's read refused there says offline once more, and the account's tokens stay.
+  pilot.store.apply({ type: "character/offline" } as never);
+  assert.deepEqual(pilot.held(), [101, 102]);
+});
+
 test("a claim is the redeem window's call for the pilot, and what is left is read after it", async () => {
   const pilot = await online();
   const [first] = pilot.store.redeem.get().tokens!;

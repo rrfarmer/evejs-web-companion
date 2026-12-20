@@ -255,6 +255,20 @@ test("only what the retail client asks before a character is chosen is asked for
   assert.equal(gamePort.calls.length, 0);
 });
 
+test("what the account may redeem is asked before a character is chosen, and nothing else of that service", async () => {
+  const gateway = recorder("gateway");
+  const gamePort = withAccountCall();
+  const seam = createPilotTransport({ gateway, gamePort, transportFor: byName });
+  const account = { accountID: 4, userName: "test" };
+  assert.deepEqual(seam.accountCall("userSvc", "GetRedeemTokens", [], null, account), { via: "gameport" });
+  assert.deepEqual(gamePort.calls.map((call) => [call.name, call.args]), [
+    ["accountCall", ["userSvc", "GetRedeemTokens", [], null, { userid: 4, userName: "test" }]],
+  ]);
+  // A claim gives the items to a character, so it needs one.
+  await assert.rejects(seam.accountCall("userSvc", "ClaimRedeemTokens", [], null, account), { code: "CALL_NOT_ALLOWED", statusCode: 403 });
+  assert.deepEqual([gateway.calls.length, gamePort.calls.length], [0, 1]);
+});
+
 test("with a game port that cannot make an account's call, the account is the gateway's for everything", () => {
   const gateway = recorder("gateway");
   const seam = createPilotTransport({ gateway, gamePort: recorder("gameport"), transportFor: () => "gameport" });

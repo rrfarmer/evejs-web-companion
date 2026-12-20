@@ -3344,6 +3344,13 @@ export interface CharacterSummary {
   readonly trainingStartTime: bigint | null;
   readonly trainingEndTime: bigint | null;
   readonly queueEndTime: bigint | null;
+  /** The points the skill in training has, and those its level in training ends at. */
+  readonly trainedSP: number | null;
+  readonly finishSP: number | null;
+  /** The skills finished since the character was last on. */
+  readonly finishedSkills: number | null;
+  /** What the wallet went up or down by since then. */
+  readonly balanceChange: number | null;
 }
 
 // --- R28 Skills: the character sheet and the training queue -----------------

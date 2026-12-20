@@ -30590,7 +30590,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const current = callOptions.captureRequestGuard!();
     let answer: JsonValue;
     try {
-      answer = await readRedeemTokens(bridgeAsk);
+      // (The character selection screen shows them too, before there is a pilot to ask as.)
+      answer = await readRedeemTokens(onlineCharacterID() === null ? api.accountAsk(callOptions) : bridgeAsk);
       current();
       if (generation !== redeemReadGeneration) return;
     } catch (error) {

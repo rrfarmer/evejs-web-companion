@@ -21,7 +21,8 @@
 //
 // One thing lies between: what the retail client asks BEFORE a character is
 // chosen. On its character selection and creation screens it is logged in as
-// the account, and asks `charUnboundMgr`. That is `accountCall` here, a tenth
+// the account, and asks `charUnboundMgr`, and what the account may redeem
+// (ACCOUNT_CALLS). That is `accountCall` here, a tenth
 // function this seam adds: for an account on the game port it is made there,
 // logged in as the client logs in, and for any other it is the gateway's
 // `callMethod` on a session that names the account and nothing else, exactly
@@ -76,6 +77,8 @@ const TRANSPORTS = new Set(["gateway", "gameport"]);
 
 /** The service the retail client asks before a character is chosen (charUnboundMgr: "unbound" is "no character yet"). */
 const ACCOUNT_SERVICES = new Set(["charUnboundMgr"]);
+/** What its selection screen asks of other services: the redeem panel's items (redeemsvc.py FetchRedeemTokens, 63 to 65). */
+const ACCOUNT_CALLS = new Set(["userSvc.GetRedeemTokens"]);
 
 /**
  * A call the seam will not make. The code and the status are the web gateway's
@@ -186,7 +189,7 @@ function createPilotTransport({ gateway, gamePort = null, transportFor = () => "
    * things shown), and is the gateway's alone.
    *
    * For an account on the game port only the selection screen's services are
-   * asked (ACCOUNT_SERVICES), there. Anything else is refused here: before the
+   * asked (ACCOUNT_SERVICES, ACCOUNT_CALLS), there. Anything else is refused here: before the
    * cutover it went to the gateway, which made the call as a session naming the
    * account and no character. A game port that cannot make an account's call at
    * all leaves the account to the gateway, as an account on the gateway is.
@@ -200,7 +203,7 @@ function createPilotTransport({ gateway, gamePort = null, transportFor = () => "
     if (!onGamePort) {
       return gateway.callMethod(service, method, args, kwargs, { ...shown, userid: accountID });
     }
-    if (!ACCOUNT_SERVICES.has(service)) {
+    if (!ACCOUNT_SERVICES.has(service) && !ACCOUNT_CALLS.has(`${service}.${method}`)) {
       return Promise.reject(notAllowed(`${service}.${method} needs a pilot: with none chosen, an account asks only what the selection screen asks.`));
     }
     return gamePort.accountCall(service, method, args, kwargs, { userid: accountID, userName });

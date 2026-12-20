@@ -1178,6 +1178,9 @@ export function createClientStore(): ClientStore {
         // R28: the skill sheet belongs to the character who was selected, so it
         // goes with them. Leaving it behind would show the NEXT character
         // someone else's skills.
+        // What may be redeemed is the account's: the character selection screen shows it with no pilot online, and a
+        // pilot's read refused there says offline again. Only a pilot that was online takes it along.
+        if (station.get().online !== null) redeem.set(INITIAL_REDEEM);
         skills.set(INITIAL_SKILLS);
         station.set(INITIAL_STATION);
         inventory.set(INITIAL_INVENTORY);
@@ -1196,7 +1199,6 @@ export function createClientStore(): ClientStore {
         rewards.set(INITIAL_REWARDS);
         addressBook.set(INITIAL_ADDRESS_BOOK);
         wallet.set(INITIAL_WALLET);
-        redeem.set(INITIAL_REDEEM);
         loginRewards.set(INITIAL_LOGIN_REWARDS);
         standings.set(INITIAL_STANDINGS);
         characterSheet.set(INITIAL_CHARACTER_SHEET);

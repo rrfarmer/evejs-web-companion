@@ -91,6 +91,7 @@
   import { bridgeDo, corpTickers, getDscanHologramTypes, loadAgentPlaces, loadCharacterCreationState, loadContentTags, type CharacterCreationState } from "../app/api.ts";
   import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
   import CharacterCreate from "./CharacterCreate.svelte";
+  import PlayCharacterSelect from "./PlayCharacterSelect.svelte";
   import { StarMap } from "../play/starMap.ts";
   import { mountStarMapFilterControls } from "../play/starMapFilterControls.ts";
   import type { StarMapColorMode } from "../bridge/starMapFilters.ts";
@@ -1404,7 +1405,6 @@
   let creationState = $state<CharacterCreationState | null>(null);
   let createdCharacterID = $state<number | null>(null);
   let rosterBusy = $state(false);
-  const defaultRosterPortrait = clientTexture(portraitDefaultPath(256));
   let error = $state("");
   let username = $state("");
   let password = $state("");
@@ -2095,7 +2095,10 @@
     // (what still runs of it goes on behind the game, but asks nothing new)
     skip.abort();
   }
-  async function enter(characterID: number) {
+  /** The window asked for on the character selection screen: it stays in front of those that open by themselves. */
+  let askedAtEntry: TabID | null = null;
+  /** `openAfter`: a window asked for on the character selection screen, opened once the character is in. */
+  async function enter(characterID: number, openAfter: TabID | null = null) {
     if (!session || stage !== "select" || rosterBusy) return;
     leavePlanetMode(false);
     chosenCharacterID = characterID;
@@ -2143,6 +2146,8 @@
       stage = "game";
       // The client's chat window, with Local, is up from the start.
       open("chat");
+      askedAtEntry = openAfter;
+      if (openAfter !== null) open(openAfter);
       void session.flow.loadFleet(true).catch(() => {});
       const drawn = (): boolean => {
         if (stage !== "game") return true;
@@ -3005,7 +3010,11 @@
         const hint = n > 0 ? (typeof t === "string" ? plainText(formatTemplate(t, { numItems: n }, { nameOf: () => "" })) : `${n} Unseen Item${n === 1 ? "" : "s"}`) : null;
         neocomInst?.setUnseen("loginRewards", hint, n);
         view?.neocomUnseen("loginRewards", hint, n);
-        if (entering && n > 0 && opensRewardsOnLogin()) open("loginRewards");
+        if (entering && n > 0 && opensRewardsOnLogin()) {
+          open("loginRewards");
+          // (once it is drawn: a window's place is measured over those on the page)
+          void tick().then(() => { if (askedAtEntry !== null) raiseApp(askedAtEntry); });
+        }
         entering = false;
       }).catch(() => { if (entering) { clearTimeout(first); first = setTimeout(check, 3000); } });
     };
@@ -6650,39 +6659,10 @@
       <CharacterCreate flight flow={session.flow} onCancel={() => (stage = "select")} onCreated={characterCreated} />
     </div>
   </div>
-{:else if stage === "select" || stage === "entering"}
-  <div class="screen roster-screen">
-    <div class="select-title">{stage === "entering" ? "Entering…" : "Select character"}</div>
-    <div class="flight-roster">
-      <div class="select">
-        {#each $characters?.characters ?? [] as c (c.characterID)}
-          <button type="button" class="char-card" class:created={c.characterID === createdCharacterID}
-            disabled={stage === "entering" || rosterBusy} onclick={() => enter(c.characterID)}>
-            <img alt="" src={`http://127.0.0.1:26001/Character/${c.characterID}_256.jpg`}
-              onerror={(event) => {
-                if (!event.currentTarget.src.endsWith(defaultRosterPortrait)) event.currentTarget.src = defaultRosterPortrait;
-              }} />
-            <div class="who"><div class="name">{c.characterName}</div><div class="where">{c.shipName ?? ""}</div></div>
-          </button>
-        {:else}
-          <p>This account has no characters yet.</p>
-        {/each}
-      </div>
-      <div class="roster-actions">
-        {#if creationState?.pendingName}
-          <button type="button" class="btn" disabled={stage === "entering" || rosterBusy} onclick={openCharacterCreation}>Check character creation</button>
-        {:else}
-          <button type="button" class="btn primary" disabled={stage === "entering" || rosterBusy || creationState?.freeSlots === 0}
-            onclick={openCharacterCreation}>Create character</button>
-        {/if}
-        <button type="button" class="btn" disabled={stage === "entering" || rosterBusy} onclick={signOut}>Log out</button>
-      </div>
-      {#if creationState}
-        <p class="roster-slots">{creationState.freeSlots} of {creationState.slots} character slots available</p>
-      {/if}
-      {#if error}<div class="error" role="alert">{error}</div>{/if}
-    </div>
-  </div>
+{:else if session && (stage === "select" || stage === "entering")}
+  <PlayCharacterSelect store={session.store} flow={session.flow} {creationState} {error} busy={rosterBusy}
+    enteringID={stage === "entering" ? chosenCharacterID : null} createdID={createdCharacterID}
+    onEnter={(characterID, openAfter) => void enter(characterID, openAfter)} onCreate={openCharacterCreation} onSignOut={() => void signOut()} />
 {:else if session}
   {#if controllingMetenox && docked}
     <div class="station">
@@ -8577,13 +8557,6 @@
   .lobby-svc img { width: 100%; height: 100%; opacity: 0.75; }
   .lobby-svc:hover:enabled img { opacity: 0.9; }
   .lobby-svc:disabled img { opacity: 0.3; }
-  .char-card { padding: 0; text-align: left; color: inherit; font: inherit; }
-  .char-card.created { border-color: var(--accent); }
-  .roster-screen { box-sizing: border-box; padding: 76px 18px 28px; }
-  .flight-roster { max-height: 100%; max-width: 100%; overflow: auto; padding: 4px; text-align: center; }
-  .flight-roster .select, .roster-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-  .roster-actions { margin-top: 16px; }
-  .roster-slots { margin: 10px 0 0; color: var(--text-dim); }
   .creation-screen { align-items: start; overflow: auto; }
   .creation-form { width: min(70rem, calc(100% - 40px)); margin: clamp(16px, 5vh, 48px) 0; }
   /* stacked with the app's windows: over them when opened or clicked, under them when one of theirs was clicked since */
