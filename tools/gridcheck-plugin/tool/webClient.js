@@ -19,6 +19,11 @@ const HOST_FROM_CONTAINER = "host.docker.internal";
 const COMMIT_LABEL = "gridcheck.commit";
 const DIRTY_LABEL = "gridcheck.dirty";
 const BOT_LOGS = "/app/data/bot-logs";
+// The tables PrepareClientData.bat decoded, which the 3D client's windows read, and the 3D assets the BFF
+// extracts as the page asks for them. The assets are kept with this tree, so the next run has them.
+const CLIENT_TABLES = path.join("_local", "client-tables");
+const TABLES_MOUNT = "/app/_local/client-tables";
+const ASSETS_MOUNT = "/app/_local/client-assets";
 // Where the BFF's own code is: src/botHost.js runs web/src, and a plugin's backend is its own process.
 const BFF_CODE = ["src", "web/src", "plugins"];
 // The EVE client install the BFF reads, read-only. Its build is the one the BFF presents to the server.
@@ -104,6 +109,7 @@ const volumeName = (ports) => `gridcheck-web-data-${ports.slot}`;
 function containerEnv(ports, { sdeFolder }) {
   const host = HOST_FROM_CONTAINER;
   return {
+    EVE_BACKEND: "evejs",
     EVEJS_GATEWAY_URL: `http://${host}:${ports.gateway}/_evejs-web/v1`,
     EVEJS_GAME_HOST: host,
     EVEJS_GAME_PORT: String(ports.game),
@@ -305,6 +311,15 @@ async function imageFor(io, checkout, { build = true, image = null } = {}) {
   return tag;
 }
 
+// The mounts for the 3D client's data: its assets always, its tables where the checkout has them. Docker
+// doesn't follow a Windows junction, so a linked folder is mounted as what it points to.
+function clientDataMounts(io, checkout) {
+  const assets = path.join(baseDir(io), "client-assets");
+  fs.mkdirSync(assets, { recursive: true });
+  const tables = path.join(checkout, CLIENT_TABLES);
+  return ["-v", `${assets}:${ASSETS_MOUNT}`, ...(fs.existsSync(tables) ? ["-v", `${fs.realpathSync(tables)}:${TABLES_MOUNT}:ro`] : [])];
+}
+
 // Starts the BFF, replacing one a previous run left. -> { url, commit, dirty, image, checkout }
 async function startWebClient(io, options = {}) {
   const ports = serverPorts(io);
@@ -323,6 +338,7 @@ async function startWebClient(io, options = {}) {
     "--add-host", `${HOST_FROM_CONTAINER}:host-gateway`,
     "-p", `127.0.0.1:${webPort(ports)}:${CONTAINER_PORT}`,
     "-v", `${volume}:/app/data`, "-v", `${reference}:/srv/evejs:ro`, "-v", `${client.root}:${CLIENT_MOUNT}:ro`,
+    ...clientDataMounts(io, checkout),
     ...envArgs, image]);
   if (started.status !== 0) throw new io.CliError(`the web client's container didn't start: ${String(started.stderr).trim()}`);
   const url = webUrl(ports);
@@ -429,6 +445,7 @@ module.exports = {
   builtFrom,
   chooseCheckout,
   chooseClient,
+  clientDataMounts,
   clientInstalls,
   containerEnv,
   containerName,

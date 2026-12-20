@@ -1,0 +1,27 @@
+{
+  "description": "One pilot with every skill in Amamake, docked at Amamake IV - Republic Fleet Assembly Plant, which has a factory, in an unfitted Vexor with two Hobgoblin I in its drone bay. The personal hangar holds a 150mm Railgun I, Antimatter Charge S, and an original 200mm AutoCannon I blueprint with the materials for its runs. The pilot founded a corporation with an office there: its wallet is full and the pilot's holds 1 ISK. The corporation has two finished ammunition jobs to deliver and one delivered already. e2eflyobs holds the server session and flies nothing.",
+  "steps": [
+    "fresh",
+    { "login": { "user": "e2eflyobs", "name": "Window Observer" } },
+    { "slash": "/tr me 60004819" },
+    { "login": { "user": "e2efly", "name": "Window Pilot" } },
+    { "slash": "/allskills" },
+    { "slash": "/setisk 5000000000" },
+    { "slash": "/tr me 60004819" },
+    { "loadout": { "ship": "Vexor", "drones": ["Hobgoblin I x2"] } },
+    { "slash": "/createitem 150mm Railgun I 1" },
+    { "slash": "/createitem Antimatter Charge S 200" },
+    { "slash": "/corpcreate Gridcheck Industries" },
+    { "corpOffice": { "isk": 500000000 } },
+    { "slash": "/bpauto seed module 5 original" },
+    { "slash": "/bpauto owner corp" },
+    { "slash": "/bpauto seed ammo 1" },
+    { "slash": "/bpauto build ammo 1 ready" },
+    { "slash": "/bpauto deliver last" },
+    { "slash": "/bpauto seed ammo 1" },
+    { "slash": "/bpauto build ammo 1 ready" },
+    { "slash": "/bpauto seed ammo 1" },
+    { "slash": "/bpauto build ammo 1 ready" },
+    { "slash": "/setisk 1" }
+  ]
+}

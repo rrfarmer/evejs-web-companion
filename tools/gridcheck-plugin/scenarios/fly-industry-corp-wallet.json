@@ -1,0 +1,28 @@
+{
+  "description": "In the 3D client, a job the corporation's wallet pays for is checked against that wallet. The pilot has 1 ISK and the corporation plenty: with the pilot's wallet chosen the job cannot be started, and with the corporation's it starts and is listed as running. Fails where the job's cost is held against the pilot's wallet whichever pays.",
+  "recipe": "fly-windows",
+  "watch": { "pilot": "e2efly" },
+  "setup": [
+    { "login": { "user": "e2eflyobs", "name": "Window Observer" }, "note": "the held session: never the pilot the web client flies" },
+    "webUp",
+    { "webFly": "e2efly", "pilot": "Window Pilot" },
+    { "webPress": "Alt+s", "note": "the game client's own keys" },
+    { "webExpect": { "css": "[data-blueprint-row]", "within": { "role": "region", "name": "Industry" } }, "text": "Projectile Weapon", "timeout": 30 },
+    { "webExpect": { "role": "region", "name": "Industry" }, "text": "Manufacturing jobs 2 / 21", "timeout": 30, "note": "the window has read the jobs, after which it draws its list again" },
+    { "webClick": { "css": "[data-blueprint-row]", "within": { "role": "region", "name": "Industry" } }, "timeout": 30, "note": "the 200mm AutoCannon I Blueprint, the pilot's own" },
+    { "webExpect": { "css": "[data-job-submit]" }, "timeout": 20, "count": 1, "note": "there only while something stops the job: the pilot cannot pay" },
+    { "webSelect": { "role": "combobox", "name": "Wallet" }, "option": "Corporate wallet - Master Wallet" },
+    { "webExpect": { "css": "[data-job-submit]" }, "hidden": true, "timeout": 15, "note": "the corporation can" },
+    { "webClick": { "role": "button", "name": "Start", "exact": true, "within": { "role": "region", "name": "Industry" } } },
+    { "webExpect": { "role": "button", "name": "Stop", "exact": true, "within": { "role": "region", "name": "Industry" } }, "timeout": 20 },
+    { "webCalls": "industryManager.InstallJob", "count": 1 },
+    { "webClick": { "css": "[data-industry-tab=jobs]" } },
+    { "webExpect": { "css": "[data-job-row]", "within": { "role": "region", "name": "Industry" } }, "text": "200mm AutoCannon I Blueprint", "timeout": 20 },
+    { "webShot": "the job is running" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "every step of the setup passed: the checks are there" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

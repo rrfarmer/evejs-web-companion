@@ -1,0 +1,35 @@
+{
+  "description": "In the 3D client, the corporation's industry jobs are read without its finished ones until History is chosen, as the game client reads them: a corporation's history can be thousands of jobs, and asking for it made the window slow to open. Deliver All Jobs then delivers both finished jobs with one call each, and the jobs are read again once, after the last, not once for each.",
+  "recipe": "fly-windows",
+  "watch": { "pilot": "e2efly" },
+  "setup": [
+    { "login": { "user": "e2eflyobs", "name": "Window Observer" }, "note": "the held session: never the pilot the web client flies" },
+    "webUp",
+    { "webFly": "e2efly", "pilot": "Window Pilot" },
+    { "webPress": "Alt+s", "note": "the game client's own keys" },
+    { "webClick": { "css": "[data-industry-tab=jobs]" }, "timeout": 30 },
+    { "webCalls": "industryManager.GetJobsByOwner", "forget": true },
+    { "webSelect": { "css": "[data-job-owner-combo]" }, "option": "Owned by corp" },
+    { "webExpect": { "role": "button", "name": "Deliver", "exact": true, "within": { "role": "region", "name": "Industry" } }, "count": 2, "timeout": 20, "note": "the two jobs ready to deliver" },
+    { "webCalls": "industryManager.GetJobsByOwner", "last": false, "atLeast": 1 },
+    { "webCalls": "industryManager.GetJobsByOwner", "last": true, "count": 0, "note": "the history was not asked for" },
+    { "webSelect": { "css": "[data-job-status]" }, "option": "History" },
+    { "webExpect": { "css": "[data-job-row]", "within": { "role": "region", "name": "Industry" } }, "count": 1, "timeout": 20, "note": "the job delivered when the world was made" },
+    { "webCalls": "industryManager.GetJobsByOwner", "last": true, "count": 1, "note": "and now it was, once" },
+    { "webSelect": { "css": "[data-job-status]" }, "option": "All active Jobs" },
+    { "webExpect": { "css": "[data-deliver=all]" }, "timeout": 10 },
+    { "webCalls": "industryManager.GetJobsByOwner", "forget": true },
+    { "webClick": { "css": "[data-deliver=all]" } },
+    { "webExpect": { "css": "[data-deliver=all]" }, "hidden": true, "timeout": 30 },
+    { "wait": 5, "note": "time for a second reading, were there one" },
+    { "webCalls": "industryManager.CompleteJob", "count": 2 },
+    { "webCalls": "industryManager.GetJobsByOwner", "count": 1, "note": "one reading, after the last delivery" },
+    { "webExpect": { "role": "button", "name": "Deliver", "exact": true, "within": { "role": "region", "name": "Industry" } }, "hidden": true },
+    { "webShot": "delivered" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "every step of the setup passed: the checks are there" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

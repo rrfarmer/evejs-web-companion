@@ -71,6 +71,18 @@ async function webLogin(io, user, timeoutMs = 30_000) {
   return `signed in as ${user}: ${shown.text}`;
 }
 
+// The 3D client's own sign-in: its form at /fly, the pilot's card, then the loading screen until its ship is drawn.
+async function webFly(io, user, pilot, timeoutMs) {
+  await browserOp(io, "goto", { url: webUrlOf(io, "/fly") });
+  await browserOp(io, "fill", { node: { label: "Username" }, value: user, timeoutMs });
+  await browserOp(io, "fill", { node: { label: "Password" }, value: "test" });
+  await browserOp(io, "click", { node: { role: "button", name: "Log in" } });
+  await browserOp(io, "click", { node: { role: "button", name: pilot }, timeoutMs });
+  await browserOp(io, "expect", { node: { css: ".entry-screen" }, timeoutMs: 30_000 });
+  await browserOp(io, "expect", { node: { css: ".entry-screen" }, hidden: true, timeoutMs });
+  return `${pilot} is in the game at /fly`;
+}
+
 let shots = 0;
 async function webShot(io, label) {
   const runDir = io.runDir();
@@ -154,6 +166,14 @@ const STEPS = {
       return done(io, await webLogin(io, step.user, step.timeoutMs));
     },
   },
+  webFly: {
+    keys: () => ["pilot", "timeout"],
+    parse: (raw, ctx) => ({ user: textField(raw, "webFly", ctx, "the account name"), pilot: textField(raw, "pilot", ctx, "the pilot's name, as its card shows it"), timeoutMs: timeoutOf(raw, ctx, 240) }),
+    describe: (step) => `enter the 3D client as ${step.pilot}`,
+    async run(step, io) {
+      return done(io, await webFly(io, step.user, step.pilot, step.timeoutMs));
+    },
+  },
   webOpen: {
     keys: () => [],
     parse: (raw, ctx) => ({ target: textField(raw, "webOpen", ctx, "a path on the web client, or a URL") }),
@@ -170,6 +190,33 @@ const STEPS = {
     async run(step, io) {
       await browserOp(io, "click", { node: step.locator, timeoutMs: step.timeoutMs });
       return done(io, "clicked");
+    },
+  },
+  webDrag: {
+    keys: () => ["to", "timeout"],
+    parse: (raw, ctx) => ({ locator: nodeField(raw, "webDrag", ctx), target: nodeField(raw, "to", ctx), timeoutMs: timeoutOf(raw, ctx, 15) }),
+    describe: (step) => `drag ${JSON.stringify(step.locator)} onto ${JSON.stringify(step.target)}`,
+    async run(step, io) {
+      const { tries } = await browserOp(io, "drag", { node: step.locator, to: step.target, timeoutMs: step.timeoutMs });
+      return done(io, tries === 1 ? "dragged" : `dragged, on try ${tries}`);
+    },
+  },
+  webCalls: {
+    keys: () => ["last", "count", "atLeast", "forget"],
+    parse: (raw, ctx) => {
+      const named = textField(raw, "webCalls", ctx, '"<service>.<method>"');
+      if (typeof named === "string" && !/^\w+\.\w+$/.test(named)) ctx.problem("webCalls", '"<service>.<method>"');
+      for (const key of ["count", "atLeast"]) if (raw[key] !== undefined && !(Number.isInteger(raw[key]) && raw[key] >= 0)) ctx.problem(key, "how many, 0 or more");
+      if (raw.forget !== undefined && raw.forget !== true) ctx.problem("forget", "true: count from here on");
+      if (raw.forget === undefined && raw.count === undefined && raw.atLeast === undefined) ctx.problem("webCalls", "count, atLeast or forget");
+      return { call: named, last: raw.last, count: raw.count, atLeast: raw.atLeast, forget: raw.forget === true };
+    },
+    describe: (step) => `the page's ${step.call} calls${step.last === undefined ? "" : ` ending in ${JSON.stringify(step.last)}`}`,
+    async run(step, io) {
+      const found = await browserOp(io, "calls", { name: step.call, last: step.last, forget: step.forget });
+      const wrong = (step.count !== undefined && found.count !== step.count) || (step.atLeast !== undefined && found.count < step.atLeast);
+      if (wrong) throw new io.CliError(`the page made ${found.count} of ${step.call}${step.last === undefined ? "" : ` ending in ${JSON.stringify(step.last)}`}, not ${step.count ?? `at least ${step.atLeast}`}: ${found.calls.join(" ")}`);
+      return done(io, step.forget ? "counted from here" : `${found.count} calls`);
     },
   },
   webFill: {
@@ -546,6 +593,7 @@ const WEB_COMMANDS = {
   },
   open: async ([target = "/"], _flags, io) => say(io, (await browserOp(io, "goto", { url: webUrlOf(io, target) })).url),
   login: async ([user], _flags, io) => say(io, await webLogin(io, String(user))),
+  fly: async ([user, ...pilot], flags, io) => say(io, await webFly(io, String(user), pilot.join(" "), Number(number(flags.timeout, 240)) * 1000)),
   click: async (_args, flags, io) => {
     await browserOp(io, "click", { node: nodeArg(io, flags) });
     say(io, "clicked");
@@ -596,7 +644,7 @@ const WEB_COMMANDS = {
 const WEB_USAGE = [
   "web setup [--bundled] | use <checkout> [--reference <tree with _local/sde>] [--client <EVE install, or a folder of installs>] | status",
   "web up [--dir <checkout>] [--reference <tree>] [--client <folder>] [--no-build] [--image <tag>] | down",
-  "web open [<path>] | login <account> | snapshot [<node>] | text <node> | shot [<label>] | errors | viewport <w> <h>",
+  "web open [<path>] | login <account> | fly <account> <pilot> [--timeout 240] | snapshot [<node>] | text <node> | shot [<label>] | errors | viewport <w> <h>",
   "web click <node> | fill <value> <node> | select <option> <node> | press <key> [<node>] | expect <node> [--contains <text>] [--count N] [--hidden] [--timeout 15]",
   "web bot <account> [--json] | plugin-signal <plugin> [SIGKILL|SIGSTOP]",
   "  <node>: --role <role> [--name <words>] | --text <words> | --label | --placeholder | --css <selector>, with --exact, --index N",
@@ -762,7 +810,7 @@ const COLONY_TOOL = {
 const PRIMER = `Web client (plugin companion). Tests the EVE.js web companion against this tree's server, in a real browser. docs/gridcheck.md in the web client is the guide.
 - Once: web setup (Playwright), web use <checkout> --reference <tree with _local/sde> [--client <EVE install of the server's build>]. A worktree of the client is a checkout. The client defaults to the one this tree's Play.bat names; web up refuses when its build isn't the server's.
 - A scenario starts its pilots from the recipe pi-colonies, or its own, and says "watch": { "pilot": "<account>" } to follow the web client's pilot (it may come and go; PILOT lines say so; no client view). Never login as that account: one login closes the other. The implicit login holds e2eagent, which is fine.
-- Steps: webUp (builds the image; docker layer cache makes a rebuild quick), { "webLogin": "<account>" }, { "webOpen": "/path" }, { "webClick": <node> }, { "webFill": <node>, "value": ... }, { "webSelect": <node>, "option": ... }, { "webPress": "Enter" }, { "webExpect": <node>, "text"|"count"|"hidden", "timeout": 15 }, { "webShot": "label" }, { "botWait": "<account>", "timeout": 600 }, { "pluginSignal": "<plugin>", "signal": "SIGKILL" }.
+- Steps: webUp (builds the image; docker layer cache makes a rebuild quick), { "webLogin": "<account>" }, { "webFly": "<account>", "pilot": "<name>" } (the 3D client), { "webOpen": "/path" }, { "webClick": <node> }, { "webDrag": <node>, "to": <node> }, { "webCalls": "<service>.<method>", "last": <its last argument>, "count"|"atLeast"|"forget": true }, { "webFill": <node>, "value": ... }, { "webSelect": <node>, "option": ... }, { "webPress": "Enter" }, { "webExpect": <node>, "text"|"count"|"hidden", "timeout": 15 }, { "webShot": "label" }, { "botWait": "<account>", "timeout": 600 }, { "pluginSignal": "<plugin>", "signal": "SIGKILL" }.
 - A node: { "role": "button", "name": "Refresh" } first; or text, label, placeholder, css; with exact and index; { "within": <node> } narrows it. Two matches are an error that lists them. Find names with web snapshot.
 - Colonies: { "colony": { "planetID": 40161463, "extract": [{ "resource": "Base Metals" }] } } (held character, in a recipe), { "colonyAge": 8, "user": "<account>" }, { "colonyStock": { "planetID", "pin": "launchpad|command", "type": "Base Metals", "quantity": 1000 }, "user" }, { "colonyRead": "<account>" }, { "pilotSlash": "/setisk 5000000", "user": "<account>" }. Age moves stored times back, so production and expiry have happened at the next read, against the same wall clock the page uses.
 - Fights: { "fleetForm": ["<account>"], "boss": "<account>" } (a fleet with that boss, the held character by default, and an invitation to each member, who answers it: a web client pilot with webClick Yes in the page's invitation; every one online), { "shipHealth": { "armor": 0.4 }, "user": "<account>" } (a ship in space left at those fractions of each layer, through the damage notices; never destroys), { "shipCapacitor": 0.2, "user": "<account>" } (its capacitor left at that fraction).

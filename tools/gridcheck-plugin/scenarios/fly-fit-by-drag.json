@@ -1,0 +1,29 @@
+{
+  "description": "In the 3D client, a module dragged from the item hangar onto a high slot is fitted, and ammunition dragged onto that slot is loaded into it. The slot then shows the ammunition's icon, as the game client's does, and the hangar has that much less. Fails where the inventory window's drag does not carry the item as the fitting window reads it, or where a loaded slot keeps the module's icon.",
+  "recipe": "fly-windows",
+  "watch": { "pilot": "e2efly" },
+  "setup": [
+    { "login": { "user": "e2eflyobs", "name": "Window Observer" }, "note": "the held session: never the pilot the web client flies" },
+    "webUp",
+    { "webFly": "e2efly", "pilot": "Window Pilot" },
+    { "webPress": "Alt+f", "note": "the game client's own keys" },
+    { "webExpect": { "role": "button", "name": "High slot 1, empty" }, "timeout": 30 },
+    { "webPress": "Alt+c" },
+    { "webClick": { "css": "[data-tree-node=itemHangar]" } },
+    { "webExpect": { "role": "listitem", "within": { "role": "region", "name": "Inventory" }, "index": 0 }, "text": "150mm Railgun I", "timeout": 30, "note": "the list is sorted once its names are read" },
+    { "webDrag": { "role": "listitem", "within": { "role": "region", "name": "Inventory" }, "index": 0 }, "to": { "css": "[data-fit-slot=\"high:0\"]" }, "note": "the 150mm Railgun I, first by name" },
+    { "webExpect": { "role": "button", "name": "High slot 1, 150mm Railgun I, online" }, "timeout": 20 },
+    { "webExpect": { "role": "img", "name": "150mm Railgun I", "within": { "css": "[data-fit-slot=\"high:0\"]" } } },
+    { "webExpect": { "role": "listitem", "within": { "role": "region", "name": "Inventory" }, "index": 1 }, "text": "Antimatter Charge S", "timeout": 30, "note": "the gun is gone from the list" },
+    { "webDrag": { "role": "listitem", "within": { "role": "region", "name": "Inventory" }, "index": 1 }, "to": { "css": "[data-fit-slot=\"high:0\"]" }, "note": "the Antimatter Charge S, now second, after the blueprint" },
+    { "webExpect": { "role": "button", "name": "High slot 1, 150mm Railgun I, online, loaded with 40 Antimatter Charge S" }, "timeout": 20 },
+    { "webExpect": { "role": "img", "name": "Antimatter Charge S", "within": { "css": "[data-fit-slot=\"high:0\"]" } }, "note": "the slot's icon is the ammunition's" },
+    { "webExpect": { "css": ".items", "within": { "role": "region", "name": "Inventory" } }, "text": "160 Antimatter Charge S", "timeout": 20 },
+    { "webShot": "a loaded gun" }
+  ],
+  "until": { "any": ["WEB what=up"], "from": "start", "timeout": 30, "grace": 1 },
+  "expect": [
+    { "match": "WEB what=up", "note": "every step of the setup passed: the checks are there" },
+    { "match": "no WEB_ERROR what=exception", "note": "the page threw nothing" }
+  ]
+}

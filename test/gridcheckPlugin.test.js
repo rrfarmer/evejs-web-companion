@@ -19,6 +19,7 @@ const plan = require("../tools/gridcheck-plugin/colonyPlan");
 const { botEvents, newestRun, runFinished } = require("../tools/gridcheck-plugin/tool/botLog");
 const { nodeFromFlags, nodeProblems } = require("../tools/gridcheck-plugin/tool/nodes");
 const web = require("../tools/gridcheck-plugin/tool/webClient");
+const { callsIn } = require("../tools/gridcheck-plugin/tool/serviceCalls");
 const { stopBrowser } = require("../tools/gridcheck-plugin/tool/browser");
 const { steps } = require("../tools/gridcheck-plugin/tool");
 const { createCompanionServer } = require("../tools/gridcheck-plugin/server");
@@ -122,6 +123,29 @@ test("the web client presents the mounted client install's build, and doesn't tr
   assert.strictEqual(env.EVEJS_NATIVE_CLIENT, "off");
 });
 
+test("the 3D client gets this tree's server, a place for its assets, and the checkout's tables when it has them", (t) => {
+  const env = web.containerEnv({ game: 33860, gateway: 33862, gatewayTls: 33863, xmpp: 33870 }, { sdeFolder: "sde-jsonl" });
+  assert.strictEqual(env.EVE_BACKEND, "evejs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gridcheck-tables-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const io = { e2eDir: path.join(dir, "gridcheck") };
+  const without = web.clientDataMounts(io, path.join(dir, "checkout"));
+  assert.strictEqual(without.length, 2);
+  assert.match(without[1], /client-assets:\/app\/_local\/client-assets$/);
+  fs.mkdirSync(path.join(dir, "checkout", "_local", "client-tables"), { recursive: true });
+  assert.match(web.clientDataMounts(io, path.join(dir, "checkout"))[3], /client-tables:\/app\/_local\/client-tables:ro$/);
+});
+
+test("the page's service calls are read from a request's body and from a socket's frame", () => {
+  const call = { service: "industryManager", method: "GetJobsByOwner", args: [98000001, true] };
+  const read = [{ name: "industryManager.GetJobsByOwner", args: [98000001, true] }];
+  assert.deepStrictEqual(callsIn(JSON.stringify(call)), read);
+  assert.deepStrictEqual(callsIn(JSON.stringify({ id: 4, path: "/api/bridge/call", body: JSON.stringify(call) })), read);
+  assert.deepStrictEqual(callsIn(JSON.stringify({ calls: [call, { service: "map", method: "GetStationInfo" }] })).map((found) => found.name), ["industryManager.GetJobsByOwner", "map.GetStationInfo"]);
+  assert.deepStrictEqual(callsIn("a method, not JSON"), []);
+  assert.deepStrictEqual(callsIn(null), []);
+});
+
 // A tree whose server speaks `build`, whose Play.bat names `launcher`, beside installs of `installed`.
 function clientTree(t, { build = 3396210, launcher = null, installed = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gridcheck-tree-"));
@@ -219,6 +243,16 @@ test("a step's mistakes are found when it is read", () => {
   assert.strictEqual(problems("webUp", { webUp: true }), "");
   assert.strictEqual(problems("webUp", { webUp: { build: false, image: "x" } }), "");
   assert.match(problems("webUp", { webUp: { biuld: false } }), /biuld: unknown key/);
+  assert.strictEqual(problems("webFly", { webFly: "e2efly", pilot: "Window Pilot" }), "");
+  assert.match(problems("webFly", { webFly: "e2efly" }), /pilot: .*card/);
+  assert.strictEqual(problems("webDrag", { webDrag: { text: "Ammo" }, to: { css: ".slot" } }), "");
+  assert.match(problems("webDrag", { webDrag: { text: "Ammo" } }), /to:/);
+  assert.strictEqual(problems("webCalls", { webCalls: "industryManager.CompleteJob", atLeast: 1 }), "");
+  assert.strictEqual(problems("webCalls", { webCalls: "industryManager.GetJobsByOwner", last: true, count: 0 }), "");
+  assert.strictEqual(problems("webCalls", { webCalls: "industryManager.GetJobsByOwner", forget: true }), "");
+  assert.match(problems("webCalls", { webCalls: "GetJobsByOwner", count: 0 }), /<service>\.<method>/);
+  assert.match(problems("webCalls", { webCalls: "industryManager.GetJobsByOwner" }), /count, atLeast or forget/);
+  assert.match(problems("webCalls", { webCalls: "industryManager.GetJobsByOwner", count: -1 }), /count/);
   assert.match(problems("colonyAge", { colonyAge: 8, planetID: "x" }), /planetID/);
   assert.strictEqual(problems("fleetForm", { fleetForm: ["e2eflee"] }), "");
   assert.match(problems("fleetForm", { fleetForm: "e2eflee" }), /member accounts/);
@@ -355,9 +389,9 @@ test("every shipped scenario and recipe loads, and a step's fields survive the c
     const raw = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, "scenarios", name), "utf8"));
     const scenario = validateScenario(raw, { source: name, defaultName: path.basename(name, ".json"), registry, recipeExists: () => true });
     for (const step of scenario.setup) {
-      if (step.type === "webClick" || step.type === "webExpect" || step.type === "webFill" || step.type === "webSelect") assert.ok(step.locator, `${name}: ${step.type} keeps its node`);
+      if (step.type === "webClick" || step.type === "webDrag" || step.type === "webExpect" || step.type === "webFill" || step.type === "webSelect") assert.ok(step.locator, `${name}: ${step.type} keeps its node`);
       if (step.type === "colonyStock") assert.ok(step.commodity, `${name}: colonyStock keeps its commodity`);
-      if (step.type === "pluginSignal") assert.strictEqual(step.backend, "pi-manager");
+      if (step.type === "pluginSignal") assert.ok(step.backend, `${name}: pluginSignal keeps its plugin`);
     }
   }
   const recipe = loadRecipe("pi-colonies", { registry, resolveSystemID: (text) => text });

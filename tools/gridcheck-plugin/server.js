@@ -301,7 +301,9 @@ function createCompanionServer({ require: serverRequire, log, seams }) {
     if (!corporationID || !stationID) return refused("The pilot must be docked in a station, in a corporation.");
     // The wallet finds a corporation through its saved record, which a corporation made a moment ago
     // (/corpcreate in the same recipe) does not have until the table is next written out.
-    gameStore().flushTableSync("corporationRuntime");
+    // A server that saves only in its own group refuses flushTableSync; there the next group is waited for.
+    if (typeof gameStore().flushDurable === "function") await gameStore().flushDurable();
+    else gameStore().flushTableSync("corporationRuntime");
     const isk = positive(body.isk);
     if (isk) {
       const wallet = serverRequire("services/corporation/corpWalletState");
