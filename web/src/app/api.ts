@@ -2133,6 +2133,11 @@ export function bridgeAsk(options: ApiOptions = {}, clock?: (serverNowMs: number
   return asking(options, clock, false);
 }
 
+/** A read of the account's own, with no pilot chosen: what the character selection screen asks (src/pilotTransport.js). */
+export function accountAsk(options: ApiOptions = {}): Ask {
+  return async (service, method, args, kwargs = null) => (await callMethod(service, method, args, kwargs, options)).result;
+}
+
 /**
  * One write of the server's, made by the generic route as `bridgeAsk` makes a
  * read: a pilot's call, and one the page says it means (`confirm`), which is
