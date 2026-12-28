@@ -7,7 +7,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const { randomUUID, createHash } = require("crypto");
-const { crc32 } = require("node:zlib");
+const { catalogueCheckpoint, readLocalCatalogue } = require("./gamePort/catalogueCheckpoint");
 const { spawn } = require("child_process");
 const eveStore = require("./eveStore");
 const eveGatewayClient = require("./eveGatewayClient");
@@ -16334,15 +16334,11 @@ function registerDefinitionCatalogue({ route, request, payload, asset, decode, c
     const pilot = { userID: held.accountID };
     const gateway = sharedPublicGateway();
     try {
-      const answer = await gateway.request(pilot, request, payload);
-      const checkpoint = answer.payload?.checkpoint;
-      const crc = checkpoint?.crc?.crc;
-      const version = checkpoint?.version;
-      if (answer.statusCode !== 200 || !version || !Number.isInteger(crc)) throw new Error("EveJS did not publish a catalogue checkpoint.");
-      const key = `${version.major ?? 0}.${version.minor ?? 0}.${version.patch ?? 0}:${crc}`;
+      const answer = await gateway.request(pilot, request, { no_local_version_available: true, ...payload });
+      const { key, path, verify } = catalogueCheckpoint(answer, asset, config.localFlight);
       if (cache?.key !== key) {
-        const read = gateway[asset](pilot).then((bytes) => {
-          if (crc32(bytes) !== crc) throw new Error("EveJS's catalogue does not match the checkpoint CRC.");
+        const read = (path ? readLocalCatalogue(path) : gateway[asset](pilot)).then((bytes) => {
+          verify(bytes);
           return decode(bytes);
         });
         cache = { key, read };
@@ -16360,10 +16356,10 @@ registerDefinitionCatalogue({ route: "/api/client-data/character-title-definitio
   request: "eve_public.cosmetic.character.title.definition.api.GetLatestRequest", payload: { language: { code: "en-us" } },
   decode: (bytes) => ({ titles: readCharacterTitleDefinitions(bytes) }), code: "CHARACTER_TITLE_DEFINITIONS_UNAVAILABLE" });
 registerDefinitionCatalogue({ route: "/api/map/phased-fields", asset: "mapTags", request: "eve_public.space.api.cdn.GetUpdateRequest",
-  payload: { no_local_version_available: true }, decode: readPhasedFieldSystems, code: "MAP_TAGS_UNAVAILABLE" });
+  decode: readPhasedFieldSystems, code: "MAP_TAGS_UNAVAILABLE" });
 // The map tags' faction warfare system designations (MapFilterSystemDesignations): [system, occupier, adjacency] and the bulwarks.
 registerDefinitionCatalogue({ route: "/api/map/system-designations", asset: "mapTags", request: "eve_public.space.api.cdn.GetUpdateRequest",
-  payload: { no_local_version_available: true }, decode: readSystemDesignations, code: "MAP_TAGS_UNAVAILABLE" });
+  decode: readSystemDesignations, code: "MAP_TAGS_UNAVAILABLE" });
 app.post("/api/public-gateway/request", requireAuth, async (req, res, next) => {
   try {
     const body = req.body || {};

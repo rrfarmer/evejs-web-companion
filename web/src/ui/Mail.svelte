@@ -1299,6 +1299,12 @@
       tab = "notifications";
       return;
     }
+    if (focus.kind === "newMessage") {
+      mailFocusServed(focus.n);
+      // Same as the Compose button. A repeated shortcut preserves the draft.
+      tab = "compose";
+      return;
+    }
     if (focus.kind === "compose") {
       mailFocusServed(focus.n);
       composeTo(focus.characterID, focus.name);

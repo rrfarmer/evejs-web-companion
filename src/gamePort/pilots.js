@@ -1990,6 +1990,7 @@ function createGamePortPilots({
        * The inventory cache owns each binding. These references keep its key and godma's public location only. */
       godmaLocations: new Map(),
       godmaPrimeVersion: 0,
+      shipBindingVersion: 0,
       /** The last pending notice for each item, and independent asynchronous dogma work. */
       inventoryItemWork: new Map(),
       pendingDogmaWork: new Set(),
@@ -2340,6 +2341,14 @@ function createGamePortPilots({
       }
       // A new place, or a new ship: what dogma said of the old one is not about this one, and nor is what a container listed.
       if (LOCATION_ATTRIBUTES.some((name) => name in changes) || "shipid" in changes) {
+        // A docked board changes ShipLocationBinding without changing the
+        // station. A previous ship's dogma object rejects the next GetAllInfo.
+        entry.shipBindingVersion++;
+        entry.monikers.delete("ship");
+        entry.monikers.delete("dogmaIM");
+        for (const [handle, object] of entry.bound) {
+          if (object.service === "ship" || object.service === "dogmaIM") entry.bound.delete(handle);
+        }
         entry.dogmaLoaded = null;
         entry.godmaPrimeVersion += 1;
         entry.dogma.cancelPrime();
@@ -2357,7 +2366,6 @@ function createGamePortPilots({
         entry.inventory.forget();
       }
       // gameui.GetShipAccess: the ship's moniker it keeps is for the ship the pilot is in.
-      if ("shipid" in changes) entry.monikers.delete("ship");
       // fwWarzoneSvc.OnSessionChanged (34 to 37): in another solar system what is kept of the local occupation is
       // let go; and the location panel, drawn again for the system, has it asked for (localOccupationWanted).
       // (The choosing of the character asks for it itself.)
@@ -2772,6 +2780,13 @@ function createGamePortPilots({
       return { service, method, result: wireToBridgeJson(result ?? null), notifications: drain(entry) };
     }
     assertAllowed(service, method, entry, args, kwargs);
+    if (service === "shipStanceMgr" && method === "SetShipStance") {
+      if (!Array.isArray(args) || args.length !== 2 || kwargs !== null ||
+          !Number.isSafeInteger(args[0]) || args[0] <= 0 || args[0] !== attribute(entry, "shipid") ||
+          ![1, 2, 3].includes(args[1])) {
+        throw fail("CALL_INVALID", "A tactical mode change requires the active ship ID and a stance ID from 1 to 3.");
+      }
+    }
     if (service === "repackagingSvc" && method === "RepackageItems") {
       const where = personalRepackageLocation(args, kwargs);
       if (where === null || where !== (attribute(entry, "structureid") ?? attribute(entry, "stationid"))) {
@@ -5880,6 +5895,7 @@ function createGamePortPilots({
   /** A moniker's bind, with the call it carries or none: known as binding while it is, and its object kept when it answers. */
   async function binds(entry, kept, key, name, service, params, call, dispatchCurrent) {
     const corporationVersion = CORPORATION_SERVICES.has(service) ? entry.corporationVersion : null;
+    const shipVersion = service === "ship" || service === "dogmaIM" ? entry.shipBindingVersion : null;
     const binding = entry.session.bind(service, params, call);
     entry.binding.set(name, binding);
     try {
@@ -5887,7 +5903,9 @@ function createGamePortPilots({
       if (corporationVersion !== null && (entry.ended || entry.corporationVersion !== corporationVersion))
         throw fail("SESSION_REQUEST_RETIRED", "This binding belongs to the pilot's previous corporation.");
       dispatchCurrent?.();
-      kept.set(key, bound.objectID);
+      // A carried Board can itself change ship. Its answer is valid, the
+      // object bound before the switch is no longer valid for another call.
+      if (shipVersion === null || shipVersion === entry.shipBindingVersion) kept.set(key, bound.objectID);
       return bound;
     } finally {
       if (entry.binding.get(name) === binding) entry.binding.delete(name);

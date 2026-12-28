@@ -31,7 +31,7 @@
 // A skill held by a lent level alone (an expert system's) has no level or points
 // of its own and is left out, as the gateway's sheet leaves it out.
 
-const { skillInTraining } = require("./pilotSkills");
+const { skillFields, skillInTraining } = require("./pilotSkills");
 
 /** characterskills/const.py */
 const MAX_SKILL_LEVEL = 5;
@@ -96,7 +96,7 @@ function buildSkillSheet({ characterID, characterName = "", skills, allSkills, q
   const rows = [];
   let inTrainingRow = null;
   for (const [typeID, entry] of entriesOf(skills)) {
-    const fields = entry && Array.isArray(entry.header) && Array.isArray(entry.header[1]) ? entry.header[1] : null;
+    const fields = skillFields(entry);
     const level = fields ? number(fields[1]) : null;
     if (level === null) continue;
     const type = number(typeID);
@@ -124,7 +124,7 @@ function buildSkillSheet({ characterID, characterName = "", skills, allSkills, q
   }
 
   const free = Math.max(0, number(freeSkillPoints) ?? 0);
-  const trained = entriesOf(allSkills).reduce((sum, [, entry]) => sum + (number(entry && Array.isArray(entry.header) && Array.isArray(entry.header[1]) ? entry.header[1][2] : null) ?? 0), 0);
+  const trained = entriesOf(allSkills).reduce((sum, [, entry]) => sum + (number(skillFields(entry)?.[2]) ?? 0), 0);
   return {
     characterID,
     characterName,

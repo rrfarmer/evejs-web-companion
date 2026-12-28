@@ -59,8 +59,28 @@ const items = (value) => (Array.isArray(value) ? value : value && Array.isArray(
 const isDict = (value) => Boolean(value && value.type === "dict" && Array.isArray(value.entries));
 const isKeyVal = (value) => Boolean(value && value.type === "object" && isDict(value.args));
 
-/** A CharacterSkillEntry's own arguments: (typeID, trainedSkillLevel, trainedSkillPoints, skillRank, virtualSkillLevel). Null where it is none. */
-const skillFields = (entry) => (entry && Array.isArray(entry.header) && Array.isArray(entry.header[1]) ? entry.header[1] : null);
+const SKILL_FIELDS = ["_typeID", "_trainedSkillLevel", "_skillPoints", "_skillRank", "_virtualSkillLevel"];
+/** Preserve the raw entry for subsequent bridge reads. ObjectEx2 carries the
+ * skill's instance state, ObjectEx1 carries positional arguments. */
+function skillFields(entry) {
+  if (!Array.isArray(entry?.header)) return null;
+  const [name, state] = entry.header;
+  if (Array.isArray(state)) return state;
+  if (entry.type !== "objectex2" || !Array.isArray(name) ||
+      text(name[0]?.value ?? name[0]) !== "characterskills.common.character_skill_entry.CharacterSkillEntry" || !isDict(state)) return null;
+  const fields = new Map(state.entries.map(([key, value]) => [text(key), value]));
+  return SKILL_FIELDS.every(field => fields.has(field)) ? SKILL_FIELDS.map(field => fields.get(field)) : null;
+}
+
+/** A virtual grant can outlive the trained skill. The event uses -1 for a
+ * removed level, the subsequent read uses None. Keep the original encoding. */
+function virtualOnly(entry, fields) {
+  const [name, state] = entry.header;
+  const held = Array.isArray(state) ? [fields[0], null, null, fields[3], fields[4]]
+    : { ...state, entries: state.entries.map(([key, value]) =>
+      [key, ["_trainedSkillLevel", "_skillPoints"].includes(text(key)) ? null : value]) };
+  return { ...entry, header: [name, held] };
+}
 /** One field of a queue entry (a KeyVal), or undefined. */
 const queueField = (entry, name) => (isKeyVal(entry) ? (entry.args.entries.find(([key]) => text(key) === name) ?? [])[1] : undefined);
 
@@ -109,7 +129,7 @@ function createPilotSkills() {
       if (current && current.timeStamp > timeStamp) continue;
       // A skill held by its virtual level alone is kept as a copy with no level or points of its own
       // (GetCopyWithNewSkillPoints(None)): a new entry, with nothing but what an entry is made from.
-      const held = lapsed ? { ...entry, header: [entry.header[0], [fields[0], null, null, fields[3], fields[4]]] } : entry;
+      const held = lapsed ? virtualOnly(entry, fields) : entry;
       skills.set(type, { key: typeID, entry: held, timeStamp });
       allSkills.set(type, { key: typeID, entry: held, timeStamp });
     }
@@ -214,4 +234,4 @@ function createPilotSkills() {
   };
 }
 
-module.exports = { createPilotSkills, skillInTraining };
+module.exports = { createPilotSkills, skillFields, skillInTraining };

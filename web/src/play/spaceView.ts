@@ -107,6 +107,8 @@ import { probeNumber } from "../bridge/scannerWrites.ts";
 import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type BracketOverride, type OverviewRelationships, stateFlagColor } from "./overviewFilters.ts";
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
+import { StanceButtons } from "./stanceButtons.ts";
+import type { ShipStances } from "../bridge/shipStance.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
 import { DynamicExposure } from "../three/exposure.ts";
 import { CombatMessage } from "./combatMessage.ts";
@@ -204,6 +206,7 @@ export interface SpaceViewOptions {
   jumpBridge?: (itemID: number) => Promise<void>;
   wormholePolarization?: (itemID: number) => Promise<WormholePolarization | null>;
   onNeocom?: (id: string) => void;
+  stances?: ShipStances;
   chatRailEntries?: () => readonly ChatRailEntry[];
   /** The system the view is in, with its security, as its scene is loaded (the music's switch). */
   onSystem?: (solarSystemID: number, security: number | null) => void;
@@ -1152,6 +1155,7 @@ export class SpaceView {
   private neocom: Neocom | null = null;
   /** The Neocom's character sheet button portrait (ButtonCharacterIcon). */
   setHyperNetAvailable(available: boolean): void { this.neocom?.setHyperNetAvailable(available); }
+  setProjectDiscoveryAvailable(available: boolean): void { this.neocom?.setProjectDiscoveryAvailable(available); }
 
   setNeocomPortrait(url: string | null, fallback: string | null = null): void { this.neocom?.setPortrait(url, fallback); }
   /** The Neocom's skills button gauges (ButtonSkills). */
@@ -1170,6 +1174,7 @@ export class SpaceView {
   neocomSkillCompleted(): void { this.neocom?.playSkillCompletion(); }
   neocomPlanCompleted(): void { this.neocom?.playPlanCompletion(); }
   private readonly shipHud: ShipHud | NewShipHud = hudSettingNow("shipHudNew_preview") ? new NewShipHud() : new ShipHud({ slots: { hi: 0, med: 0, low: 0 } });
+  private readonly stanceButtons?: StanceButtons;
   private readonly targetBar = new TargetBar();
   /** Lock requests awaiting a response, keyed by target ID and local start time. */
   private readonly lockingIDs = new Map<number, number>();
@@ -1705,6 +1710,9 @@ export class SpaceView {
     this.actions = actions;
     this.modeEl = this.root.querySelector(".ship-mode")!;
     this.root.insertBefore(this.shipHud.root, this.modeEl);
+    if (options.stances) {
+      this.stanceButtons = new StanceButtons(this.shipHud.root, options.stances, cmd => this.actions.runCommand?.(cmd));
+    }
     this.shipHud.onStop = () => void this.stopShip();
     this.shipHud.onFullSpeed = () => void this.fullSpeed();
     if (this.shipHud instanceof NewShipHud) {
@@ -2193,6 +2201,7 @@ export class SpaceView {
 
   dispose(): void {
     this.offHudTop?.();
+    this.stanceButtons?.dispose();
     this.neocom?.dispose();
     for (const panel of this.jumpBridgePanels.values()) panel.destroy();
     this.jumpBridgePanels.clear();
@@ -6561,6 +6570,7 @@ export class SpaceView {
     for (const [id, g] of this.gone) if (performance.now() - g.at > 5000) this.gone.delete(id);
 
     const cap = this.options.rack?.capacitor?.().ratio ?? ego?.capacitorRatio ?? null;
+    this.stanceButtons?.update(ego?.itemID ?? null);
     // ShipAlertController.OnCapacitorChange hears CapacitorCore.Update's ScatterEvent: the HUD's own charge on its 500 ms pump
     const alertCap = this.shipHud instanceof NewShipHud ? (this.shipHud.capacitorShown ?? cap) : cap;
     this.updateShipAlerts(ego, alertCap, performance.now());

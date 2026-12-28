@@ -1,5 +1,5 @@
 import { filetimeToUnixMs } from "./activity.ts";
-import { isListValue, readRowField, unwrapLong } from "./wire.ts";
+import { isListValue, readCRowset, readRowField, unwrapLong } from "./wire.ts";
 
 export interface MiningLedgerYield {
   readonly atMs: number;
@@ -37,7 +37,7 @@ export const LEDGER_DAYS = 90;
 const MOON_ORE_GROUPS = new Set([1884, 1920, 1921, 1922, 1923]);
 
 function ledgerList(raw: unknown): readonly unknown[] {
-  const rows = isListValue(raw) ? raw.items : Array.isArray(raw) ? raw : null;
+  const rows = isListValue(raw) ? raw.items : Array.isArray(raw) ? raw : readCRowset(raw);
   if (!rows) throw new Error("The mining ledger returned an unexpected list.");
   return rows;
 }

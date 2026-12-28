@@ -19,7 +19,8 @@
 // WIRE SHAPES (captured LIVE 2026-07-22, Farmer 140000005 unless noted):
 //
 //  GetSkills / GetAllSkills (identical): {type:"dict", entries:[[typeID,
-//    CharacterSkillEntry], …]} where each value is an objectex1:
+//    CharacterSkillEntry], …]} with named ObjectEx2 state (readSkillFields)
+//    or positional ObjectEx1 constructor arguments:
 //      {type:"objectex1", header:[
 //         {type:"token", value:"…CharacterSkillEntry"},
 //         [typeID, trainedSkillLevel, trainedSkillPoints, skillRank, virtualLevel],
@@ -56,7 +57,7 @@
 // "util.KeyVal", so a util.KeyVal-only reader would silently drop every queue
 // field. The local readObjectDict below is NAME-AGNOSTIC on purpose.
 
-import { readRowField, unwrapLong, type JsonValue } from "./wire.ts";
+import { readRowField, readSkillFields, unwrapLong, type JsonValue } from "./wire.ts";
 
 // --- local coercions (do NOT import from market*.ts — separate session) -----
 
@@ -180,7 +181,8 @@ function decodeSkillEntry(
 ): BoundSkillRow | null {
   const obj = asObject(value);
   const header = Array.isArray(obj.header) ? (obj.header as readonly JsonValue[]) : [];
-  const positional = Array.isArray(header[1]) ? (header[1] as readonly JsonValue[]) : [];
+  const positional = readSkillFields(value);
+  if (!positional) return null;
   const meta = header[2];
   const typeID = smallInt(positional[0] ?? typeIDKey, 0);
   if (typeID <= 0) {

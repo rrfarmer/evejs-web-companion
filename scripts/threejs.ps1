@@ -2,9 +2,10 @@
 # Windows development world. All generated state and credentials stay outside Git.
 [CmdletBinding()]
 param(
-    [ValidateSet('init', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test')]
+    [ValidateSet('init', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test', 'audit')]
     [string] $Action = 'up',
-    [string] $ServerRoot = $env:EVESHARPER_ROOT
+    [string] $ServerRoot = $env:EVESHARPER_ROOT,
+    [string] $ClientSource = $env:EVE_CLIENT_SOURCE
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This script uses Windows credential protection. Run it in PowerShell 7 on Windows.' }
@@ -80,6 +81,31 @@ function Test-Flight {
 
 Push-Location $root
 try {
+    if ($Action -eq 'audit') {
+        if (!$ClientSource -or !(Test-Path -LiteralPath "$ClientSource\eve\client\script\ui\eveCommands.py")) {
+            throw 'Set -ClientSource to the matching decompiled python directory.'
+        }
+        if (!(Test-Path -LiteralPath $hostDll)) { throw 'Build the server first with prepare.' }
+        # Inspect RPC metadata without starting the world or executing the decompile.
+        $dir = Split-Path -Parent (Resolve-Path -LiteralPath $hostDll).Path
+        $assembly = [Reflection.Assembly]::LoadFrom("$dir\EveSharper.Services.dll")
+        $services = $assembly.GetTypes() | Where-Object { !$_.IsAbstract -and $_.BaseType.Name -in ('RpcService', 'RpcTarget') }
+        $info = foreach ($type in $services) {
+            $owner = $type
+            while ($owner.DeclaringType) { $owner = $owner.DeclaringType }
+            $attr = $owner.GetCustomAttributes($false) | Where-Object { $_.GetType().Name -eq 'RpcServiceAttribute' } | Select-Object -First 1
+            $calls = @(foreach ($method in $type.GetMethods([Reflection.BindingFlags]'Instance,NonPublic,Public,Static,DeclaredOnly')) {
+                $rpc = $method.GetCustomAttributesData() | Where-Object { $_.AttributeType.Name -eq 'RpcMethodAttribute' } | Select-Object -First 1
+                if ($rpc) {
+                    if ($rpc.ConstructorArguments[0].Value) { $rpc.ConstructorArguments[0].Value } else { $method.Name }
+                }
+            })
+            [pscustomobject]@{ name = $attr.Name; aliases = $attr.Aliases; calls = $calls }
+        }
+        $info | ConvertTo-Json -Depth 5 -Compress | & node.exe "$web\scripts\audit-flight.js" $ClientSource "$local\parity-index.json"
+        if ($LASTEXITCODE) { throw 'Could not build the flight parity index.' }
+        return
+    }
     if ($Action -eq 'login') {
         if (!(Test-Path $login)) { throw 'No local login yet. Run init first.' }
         $credential = Import-Clixml $login
@@ -145,6 +171,8 @@ try {
         $env:EVESHARPER_PASSWORD = (Import-Clixml $login).GetNetworkCredential().Password
         try { Invoke-WorldTool create-account $world 'pilot@example.invalid' local-pilot }
         finally { Remove-Item Env:EVESHARPER_PASSWORD }
+        # This is the dedicated test identity in the local development world.
+        Invoke-WorldTool set-identity-operator $world 'pilot@example.invalid' grant
         Invoke-WorldTool add-roster-pilot $world local-pilot 'Local Pilot' $cache 0 1373 1 1 1000009 60008494 601
         Invoke-WorldTool list-world-roster $world
         return

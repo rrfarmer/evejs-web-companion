@@ -18,11 +18,11 @@ export const DAILY_GOAL_NOTICES = new Set([
 ]);
 
 export async function contributionMethodTags(flow: AppFlow): Promise<ReadonlyMap<string, readonly string[]>> {
-  const [table, creation] = await Promise.all([
+  const [table, definitions] = await Promise.all([
     loadContributionMethods().catch(() => null),
-    flow.freelanceCreation().catch(() => null),
+    flow.freelanceDefinitions().catch(() => null),
   ]);
-  const tags = new Map<string, readonly string[]>((creation?.methods ?? []).map(method => [method.name, method.contentTags]));
+  const tags = new Map<string, readonly string[]>((definitions?.methods ?? []).map(method => [method.name, method.contentTags]));
   for (const [key, row] of Object.entries(table ?? {})) {
     if (Array.isArray(row?.contentTags)) tags.set(key, row.contentTags);
   }

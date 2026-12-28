@@ -114,6 +114,7 @@ const ORGANIZATION_ENLISTMENT_METHODS = Object.freeze([
   "WithdrawJoinFactionAsCorporation", "WithdrawJoinFactionAsAlliance", "WithdrawLeaveFactionAsCorporation", "WithdrawLeaveFactionAsAlliance",
 ]);
 const FEATURE_WRITE_METHODS = freezeMethodMap({
+  shipStanceMgr: ["SetShipStance"],
   shipCosmeticsMgr: ["ActivateSkinLicense"],
   FastCheckoutService: ["BuyOffer"],
   ownerGroupManager: ["Create", "UpdateName", "UpdateDescription", "Delete", "AddMembers", "UpdateMembershipTypes", "DeleteMembers"],
@@ -972,6 +973,7 @@ const FLEET_CONFIGURATION_WRITES = ["fleetObjectHandler.SetFleetMaxSize", "fleet
 const FLEET_BOSS_WRITES = ["fleetObjectHandler.RejectJoinRequest", "fleetObjectHandler.DisbandFleet"];
 const FLEET_HIERARCHY_WRITES = ["ChangeWingName", "ChangeSquadName", "SetAutoJoinSquadID", "LoadFleetSetup"].map(method => `fleetObjectHandler.${method}`);
 const PAGE_WRITE_PAIR_KEYS = Object.freeze([
+  "shipStanceMgr.SetShipStance",
   ...FLEET_PARTICIPATION_CALLS,
   ...FLEET_CONFIGURATION_WRITES,
   ...FLEET_BOSS_WRITES,

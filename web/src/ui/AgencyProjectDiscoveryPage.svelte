@@ -17,6 +17,12 @@
   const words = store.words;
   // svelte-ignore state_referenced_locally
   const names = store.names;
+  let available = $state<boolean | null>(null);
+  $effect(() => {
+    let active = true;
+    void flow.projectDiscoveryEnabled().catch(() => false).then(value => { if (active) available = value; });
+    return () => { active = false; };
+  });
   const P = "UI/Agency/ProjectDiscovery/";
   const markup = (label: string) => formatTemplate($words.templates[label] ?? "", {} as never, { nameOf: (kind, id) => resolvedName($names.resolved, kind, id, "") });
   const word = (label: string) => plainText(markup(label));
@@ -29,7 +35,13 @@
   <section class="apd-sec apd-right"><h4>{word(`${P}CurrentProject`)}</h4>
     <div class="apd-head"><img alt="" src={clientTexture(ICON)} /><div><b>{word(`${P}Covid/Covid`)}</b><div class="apd-desc"><LabelText markup={markup(`${P}Covid/Description`)} /></div></div></div>
     <img class="apd-image" alt="" src={clientTexture("res:/UI/Texture/classes/agency/ActivityImages/projectDiscovery_Covid.png")} />
-    <div class="apd-btn"><button type="button" onclick={onOpen}><img alt="" src={clientTexture(ICON)} />{word(`${P}OpenProjectDiscovery`) || "Open Project Discovery"}</button></div>
+    <div class="apd-btn">
+      {#if available}
+        <button type="button" onclick={onOpen}><img alt="" src={clientTexture(ICON)} />{word(`${P}OpenProjectDiscovery`) || "Open Project Discovery"}</button>
+      {:else}
+        <span role="status">{available === null ? "Checking availability…" : "Project Discovery is unavailable on this server."}</span>
+      {/if}
+    </div>
   </section>
 </div>
 

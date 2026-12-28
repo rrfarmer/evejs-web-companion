@@ -407,6 +407,21 @@ button { font: inherit; color: inherit; }
 .new-hud-root :is(button, input) { min-height: 0; }
 .new-hud-speed-edit::selection { background: rgba(255, 255, 255, 0.35); color: #fff; }
 .new-hud-on.new-hud-top .ship-mode { bottom: auto; top: 300px; }
+.tactical-modes:not([hidden]) {
+  display: flex; gap: 2px; position: absolute; left: 695px; bottom: calc(100% + 3px);
+  padding: 2px; background: rgb(7 15 22 / 85%); pointer-events: auto;
+}
+.new-hud-root .tactical-modes { left: 356px; }
+.new-hud-top .tactical-modes { top: calc(100% + 3px); bottom: auto; }
+.tactical-modes button {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  width: 77px; min-height: 0; height: 29px; padding: 0; border: 1px solid transparent;
+  border-radius: 0; color: #c6d5de; font-size: 11px; background: rgb(162 203 231 / 10%);
+}
+.tactical-modes img { width: 21px; height: 21px; }
+.tactical-modes button:disabled { opacity: 0.76; cursor: default; }
+.tactical-modes button[aria-pressed="true"] { opacity: 1; color: #efffff; background: #205264; border-bottom: 2px solid #65d7ee; }
+.tactical-modes button:enabled:is(:hover, :focus-visible) { background: #304a58; border-color: #accedd; }
 .ship-hud-vignette { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
 .ship-hud-vignette::before, .ship-hud-vignette::after { content: ""; position: absolute; left: 50%; width: min(1024px, 100%); height: 256px;
   transform: translateX(-50%); background-color: red;

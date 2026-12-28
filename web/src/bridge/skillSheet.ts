@@ -30,7 +30,7 @@
 // (skillTraining.ts: GetEstimatedSkillPointsTrained and GetAllTrainingLengths).
 // The BFF's making (the web gateway's sheet) does neither.
 
-import type { JsonValue } from "./wire.ts";
+import { readSkillFields as skillFields, type JsonValue } from "./wire.ts";
 import { allTrainingLengths, estimatedPointsTrained, trainingEstimate, type SkillAccelerator, type TrainingFacts } from "./skillTraining.ts";
 
 /** characterskills/const.py */
@@ -77,12 +77,6 @@ function epochMs(filetime: unknown): number | null {
   const digits = longDigits(filetime);
   const ticks = digits !== null ? BigInt(digits) : typeof filetime === "number" ? BigInt(Math.trunc(filetime)) : null;
   return ticks !== null && ticks > 0n ? Number((ticks - FILETIME_EPOCH) / 10000n) : null;
-}
-
-/** A CharacterSkillEntry's own arguments: (typeID, trainedSkillLevel, trainedSkillPoints, skillRank, virtualSkillLevel). Null where it is none. */
-function skillFields(entry: unknown): readonly unknown[] | null {
-  const header = entry !== null && typeof entry === "object" ? (entry as { header?: unknown }).header : null;
-  return Array.isArray(header) && Array.isArray(header[1]) ? (header[1] as unknown[]) : null;
 }
 
 /** A queue entry's fields by name (it is a KeyVal), with none where it has none. */

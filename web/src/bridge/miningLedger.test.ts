@@ -20,6 +20,25 @@ test("personal ledger rows retain native FILETIME, zero yield, and residue", () 
   assert.throws(() => decodeMiningLedger([record({ quantity: 42 })]), /incomplete entry/);
 });
 
+test("the three mining ledger replies accept native CRowsets and distinguish an empty result from a bad reply", () => {
+  const rows = (...list: unknown[]) => ({
+    type: "objectex2", header: [[{ type: "token", value: "carbon.common.script.sys.crowset.CRowset" }], {}], list,
+  });
+  const day = { eventDate: filetime(midnight), solarsystemID: 30000144, typeID: 1228, quantity: 11 };
+  const parsed = { atMs: midnight, systemID: day.solarsystemID, typeID: 1228, quantity: 11 };
+  const asPacked = (fields: Record<string, unknown>) => ({ type: "packedrow", fields });
+  assert.deepEqual(decodeMiningLedger(rows()), []);
+  assert.deepEqual(decodeMiningLedger(rows(asPacked({ ...day, quantityWasted: 0 }))), [{ ...parsed, wasted: 0 }]);
+  assert.deepEqual(decodeCorporationMiningLedger(rows(asPacked({ ...day, characterID: 42, corporationID: 77 }))),
+    [{ ...parsed, characterID: 42, corporationID: 77 }]);
+  assert.deepEqual(decodeMiningObservers(rows({
+    type: "packedrow", columns: [["itemID", 20], ["itemName", 130], ["solarsystemID", 3]],
+    values: [1000000000123, { type: "wstring", value: "Observer" }, day.solarsystemID],
+  })), [{ itemID: 1000000000123, systemID: day.solarsystemID, name: "Observer" }]);
+  assert.throws(() => decodeMiningLedger({ ...rows(), header: [] }), /unexpected list/);
+  assert.throws(() => decodeMiningLedger(rows(asPacked({ ...day }))), /incomplete entry/);
+});
+
 test("the ledger filters inclusive UTC days and retains native ore group and moon family priorities", () => {
   const scordite: MiningLedgerFacts = { groupID: 462, baseTypeID: null, metaLevel: 1, volume: 0.15, price: 12 };
   const moon: MiningLedgerFacts = { groupID: 1884, baseTypeID: 45490, metaLevel: 2, volume: 10, price: 100 };

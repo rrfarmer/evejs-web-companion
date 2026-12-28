@@ -5,6 +5,8 @@
 // it stays framework-agnostic and unit-testable under node:test.
 
 import { isFlightPage } from "./pageRoute.ts";
+import { dailyRewardIDs } from "../bridge/dailyRewards.ts";
+import { ShipStances } from "../bridge/shipStance.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
   decodeShipSkinrEarlyPricing, shipSkinrSequencingCapacity, type ShipSkinrDesign, type ShipSkinrEarlyPrice,
@@ -4406,7 +4408,7 @@ export interface AppFlow {
   hasEverWarped(): Promise<boolean | null>;
   recordCameraTask(event: CameraTaskEvent): void;
   /** Undock from the station (the session enters space). */
-  undock(): Promise<void>;
+  undock(beforeDeparture?: () => Promise<boolean>): Promise<void>;
   /**
    * Warp to a chosen gate/celestial through the bound park. `minRange` null is
    * the autopilot warp; a number warps to that distance from the target (R13).
@@ -4559,6 +4561,8 @@ export interface AppFlow {
    * (GetMyCorporationsOffices; the office's station's system, as GetOfficeSolarSystem) and the active wallet division
    * (session.corpAccountKey, its name and GetCorpWealth). */
   freelanceCreation(): Promise<FreelanceCreation>;
+  /** The public definitions needed by opportunity tags, without any corporation administration reads. */
+  freelanceDefinitions(): Promise<Pick<FreelanceCreation, "methods" | "version">>;
   /** FreelanceProjectsMessenger.create: CreateRequest from the draft; null on success, else the error's label
    * (error_messages.get_create_error_label: UI/Corporations/FreelanceProjects/Errors/Create/<error class>) and its
    * arguments. */
@@ -5065,6 +5069,7 @@ export interface AppFlow {
   shipDefaultSkin(typeID: number): ShipDefaultSkin | null;
   setShipDefaultSkin(typeID: number, skin: ShipDefaultSkin | null): void;
   readonly shipEmblemsChanged: ReadableSignal<number>;
+  readonly shipStances: ShipStances;
   enabledShipEmblems(shipID: number): Promise<ReadonlyMap<ShipEmblemKind, number>>;
   loadShipEmblemImages(kinds: readonly ShipEmblemKind[]): Promise<ShipEmblemImages>;
   loadShipEmblems(shipID: number, shipTypeID: number): Promise<ShipEmblemState>;
@@ -5084,6 +5089,7 @@ export interface AppFlow {
   buyShipSkinrListing(listing: string, quantity: number, version: string): Promise<string>;
   loadShipSkinrComponentOffers(): Promise<readonly ShipSkinrComponentOffer[]>;
   loadHyperNetAvailability(): Promise<boolean>;
+  projectDiscoveryEnabled(): Promise<boolean>;
   readonly hyperNetOfferLink: ReadableSignal<number | null>;
   followHyperNetOfferLink(url: string): void;
   takeHyperNetOfferLink(): number | null;
@@ -6801,6 +6807,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   const bridgeDo: Ask = (service, method, args, kwargs, of) => service === "invbroker" && of != null
     ? inventoryPasswordScope().act(service, method, args, kwargs, of) : rawBridgeDo(service, method, args, kwargs, of);
+  const shipStances = new ShipStances(bridgeAsk, bridgeDo);
 
   async function writeAccessGroupMembers(method: string, args: JsonValue[]): Promise<void> {
     const result = await bridgeDo("ownerGroupManager", method, args);
@@ -8531,6 +8538,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     receivedAtMs: number,
     insideMultiEvent = false,
   ): void {
+    if (method === "OnStanceActive") {
+      if (shipStances.onActive(args)) void loadFitting().catch(() => {});
+      return;
+    }
     if (method === "OnFleetEscalatingPathMessage") {
       const characterID = store.station.get().online?.characterID ?? null;
       const senderID = Number(unwrapLong(args[0]) ?? 0n);
@@ -25312,15 +25323,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function setCorporationGoalProgress(goal: CorporationGoal, progress: number): Promise<boolean> {
     return goalWrite("eve_public.goal.api.SetCurrentProgressRequest", { goal: { uuid: bytesFromUuid(goal.goalID) }, current_progress: goal.current, new_progress: Math.min(progress, goal.desired) });
   }
-  async function freelanceCreation(): Promise<FreelanceCreation> {
-    const scope = captureMemberOperation();
+  async function freelanceDefinitions(): Promise<Pick<FreelanceCreation, "methods" | "version">> {
     const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
     const int = (value: unknown) => Number(typeof value === "string" || typeof value === "number" ? value : 0) || 0;
     const seq = (value: unknown) => int(record(value).sequential);
-    const isk = (value: unknown) => { const c = record(value); return int(c.units) + int(c.nanos) / 1e9; };
-    const ask = async (request: string, payload: Record<string, JsonValue>) => { const a = await api.publicGatewayRequest(request, payload, callOptions); scope.current(); return a; };
     let methods: FreelanceMethod[] = [], version: FreelanceCreation["version"] = null;
-    const defs = await ask("eve_public.freelance.contributionmethod.definition.api.GetAllLatestRequest", { no_known_version: true }).catch(() => null);
+    const defs = await api.publicGatewayRequest("eve_public.freelance.contributionmethod.definition.api.GetAllLatestRequest",
+      { no_known_version: true }, callOptions).catch(() => null);
     if (defs && defs.statusCode === 200) {
       const payload = record(defs.payload), v = record(payload.version);
       version = { major: int(v.major), minor: int(v.minor), patch: int(v.patch) };
@@ -25341,6 +25350,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
           maxProgress: maxP ? { default: maxP.default_value === undefined ? null : int(maxP.default_value) } : null };
       }).filter((m) => m.name);
     }
+    return { methods, version };
+  }
+  async function freelanceCreation(): Promise<FreelanceCreation> {
+    const scope = captureMemberOperation();
+    const { methods, version } = await freelanceDefinitions();
+    scope.current();
+    const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+    const int = (value: unknown) => Number(typeof value === "string" || typeof value === "number" ? value : 0) || 0;
+    const isk = (value: unknown) => { const c = record(value); return int(c.units) + int(c.nanos) / 1e9; };
+    const ask = async (request: string, payload: Record<string, JsonValue>) => { const a = await api.publicGatewayRequest(request, payload, scope.options); scope.current(); return a; };
     let baseFeePerDay: number | null = null, broadcastFeePerDay: number | null = null, limits: FreelanceCreation["limits"] = null;
     const prices = await ask("eve_public.freelance.project.api.GetCreationPricesRequest", {}).catch(() => null);
     if (prices && prices.statusCode === 200) { const p = record(record(prices.payload).prices); baseFeePerDay = isk(p.base_fee_per_day); broadcastFeePerDay = isk(p.broadcasting_fee_per_day_per_location); }
@@ -25555,10 +25574,14 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function dailyGoals(): Promise<readonly DailyGoal[] | null> {
     const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
     const int = (v: unknown) => Number(typeof v === "string" || typeof v === "number" ? v : 0) || 0;
-    const ask = (request: string) => api.publicGatewayRequest(request, {}, callOptions).catch(() => null);
-    const [current, withRewards] = await Promise.all([ask("eve_public.dailygoal.api.GetAllCurrentRequest"), ask("eve_public.dailygoal.api.GetAllWithRewardsRequest")]);
+    const guard = callOptions.captureRequestGuard!();
+    const [current, claimable] = await Promise.all([
+      api.publicGatewayRequest("eve_public.dailygoal.api.GetAllCurrentRequest", {}, callOptions).catch(() => null),
+      dailyRewardIDs(page => api.publicGatewayRequest("eve_public.dailygoal.api.GetAllWithRewardsRequest", page, callOptions),
+        guard).catch(() => new Set<string>()),
+    ]);
+    guard();
     if (!current || current.statusCode !== 200) return null;
-    const claimable = new Set((Array.isArray(record(withRewards?.payload).ids) ? record(withRewards?.payload).ids as unknown[] : []).map((x) => String(record(x).uuid ?? "")));
     const CAREERS: Record<string, number> = { CAREER_EXPLORATION: 4, CAREER_EXPLORER: 4, CAREER_INDUSTRIALIST: 5, CAREER_ENFORCER: 6, CAREER_SOLDIER_OF_FORTUNE: 7 };
     const goals = Array.isArray(record(current.payload).goals) ? record(current.payload).goals as unknown[] : [];
     const out = goals.map((raw): DailyGoal => {
@@ -44829,6 +44852,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     corporationGoals,
     corporationFreelanceProjects,
     freelanceCreation,
+    freelanceDefinitions,
     createFreelanceProject,
     freelanceParticipants,
     freelanceManagerAction,
@@ -45284,7 +45308,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
     loadFlightStatus,
 
-    async undock() {
+    async undock(beforeDeparture) {
       // The retail client's _DoUndockAttempt (ui/station/base.py 488): undock
       // with the contraband warning armed; if the server answers with the
       // warning, ask, and on OK undock again ignoring it. On Cancel the ship
@@ -45306,6 +45330,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (!await okToUndockInHighSecIfMilitiaMember(undockStation, undockStructure, undockSystem)) return;
       if (!await okToUndockStandingsRestriction(undockStation)) return;
       if (undockStation !== null && !await okToUndockWithMissingCargo(undockStation)) return;
+      if (beforeDeparture && !await beforeDeparture()) return;
       let first: Promise<FlightStepResult> | null = orderedStep((flightNow) => undockCall(bridgeDo, flightNow, false));
       try {
         await first;
@@ -45534,6 +45559,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     shipDefaultSkin,
     setShipDefaultSkin,
     shipEmblemsChanged: readonlySignal(shipEmblemsChanged),
+    shipStances,
     async enabledShipEmblems(shipID) {
       return decodeEnabledShipEmblems(await bridgeAsk("shipCosmeticsMgr", "GetEnabledCosmetics", [shipID]));
     },
@@ -45555,6 +45581,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     buyShipSkinrListing,
     loadShipSkinrComponentOffers,
     loadHyperNetAvailability: () => api.getHyperNetAvailability(callOptions),
+    projectDiscoveryEnabled: async () => unwrapBool(await bridgeAsk("ProjectDiscovery", "is_enabled", [])) === true,
     hyperNetOfferLink: readonlySignal(hyperNetOfferLink),
     followHyperNetOfferLink,
     takeHyperNetOfferLink,

@@ -44,6 +44,7 @@
   import { COMPARE_CATEGORIES } from "../bridge/dogmaAttributeGroups.ts";
   import { clientTexture } from "./skillGroupIcons.ts";
   import { shipHoldTarget } from "./shipHold.ts";
+  import { deliveryAccess } from "../play/dockedInventory.ts";
   import { get as getStore } from "svelte/store";
   import { tempInvLocations, treeShownContainer, removeTempInvLocation } from "./invTemp.ts";
   import { fmtDist, surfaceDistanceMeters } from "../space/overview.ts";
@@ -115,15 +116,17 @@
   let corpDeliveries = $state.raw<{ here: number; corp: readonly import("../store/types.ts").InventoryItemRow[] | null; capsuleer: readonly import("../store/types.ts").InventoryItemRow[] | null } | null>(null);
   $effect(() => {
     const here = docked ? ($inventoryState.structureID ?? $inventoryState.stationID) : null;
-    const role = BigInt($stationState.online?.corpRole ?? "0");
-    const deliveryRoles = 256n | 4503599627370496n | 18014398509481984n, managerRoles = 1n | 1152921504606846976n;
-    const wantCorp = (role & deliveryRoles) > 0n, wantCapsuleer = (role & managerRoles) > 0n;
+    const access = deliveryAccess($stationState.online?.corpRole);
+    const wantCorp = access.corpDeliveries && (!bayMode || bayMode === "corpDeliveries");
+    const wantCapsuleer = access.capsuleerDeliveries && (!bayMode || bayMode === "capsuleerDeliveries");
     if (here == null || (!wantCorp && !wantCapsuleer)) { corpDeliveries = null; return; }
     void $inventoryState.hangar.rows;
+    let active = true;
     void Promise.all([
       wantCorp ? flow.corpDeliveryRows("corp").catch(() => null) : Promise.resolve(null),
       wantCapsuleer ? flow.corpDeliveryRows("capsuleer").catch(() => null) : Promise.resolve(null),
-    ]).then(([corp, capsuleer]) => { corpDeliveries = { here, corp: wantCorp ? corp ?? [] : null, capsuleer: wantCapsuleer ? capsuleer ?? [] : null }; });
+    ]).then(([corp, capsuleer]) => { if (active) corpDeliveries = { here, corp, capsuleer }; });
+    return () => { active = false; };
   });
   // svelte-ignore state_referenced_locally
   const names = store.names;
@@ -192,7 +195,7 @@
   const dockedOfficeLocation = $derived(docked ? ($flightState.status?.structureID ?? $flightState.status?.stationID ??
     $stationState.online?.structureID ?? $stationState.online?.stationID ?? null) : null);
   $effect(() => {
-    if (dockedOfficeLocation !== null) void flow.loadCorpHangar().catch(() => {});
+    if (dockedOfficeLocation !== null && (!bayMode || bayMode === "corpHangar")) void flow.loadCorpHangar().catch(() => {});
   });
 
   // docked, the active ship is the hangar's row of the inventory's activeShipID (its own name where it has one)
@@ -486,6 +489,10 @@
   /** The bay shown (the tree's selected node): the one a hold button asked for, else the cargo. */
   // svelte-ignore state_referenced_locally
   let current = $state(containerMode ? "container" : bayMode ?? "cargo");
+  $effect(() => {
+    if (bayMode !== "corpHangar" || corpBays.some(b => b.key === current)) return;
+    current = corpBays[0]?.key ?? "corpHangar";
+  });
   // invWindow.history (HistoryBuffer(HISTORY_LENGTH 50)): each container shown is appended - what lay ahead of the place
   // dropped, the same one twice not - and OnBack / OnForward (CmdBack / CmdForward, Mouse 4 / Mouse 5, to the active
   // window) show the one before / after, branchHistory off; one no longer in the tree is stepped over (GoForward again)
@@ -520,8 +527,16 @@
     if (asked) current = asked.key;
   }
   const requests = shipHoldTarget.requests;
-  $effect(() => { void $requests; untrack(takeRequest); });
-  const bay = $derived(bays.find((b) => b.key === current) ?? (current.startsWith("temp:") ? { key: current, label: "", items: null, capacity: null, used: null } : null) ?? bays.find((b) => b.key === "cargo") ?? null);
+  $effect(() => {
+    if (containerMode || bayMode) return;
+    void $requests;
+    untrack(takeRequest);
+  });
+  // A secondary window must never silently display or act on the active
+  // ship's cargo while the requested hangar is unavailable or loading.
+  const bay = $derived(bays.find((b) => b.key === current) ??
+    (current.startsWith("temp:") ? { key: current, label: "", items: null, capacity: null, used: null } : null) ??
+    (bayMode ? null : bays.find((b) => b.key === "cargo") ?? null));
   /** The temporary locations still on the grid, as the tree shows them: TreeDataInv.GetLabelWithDistance (the name and,
    *  in 0.4 white, FmtDist of its surface distance to 1 decimal) and the controller's icon - ItemFloatingCargo's
    *  containerCargo_20x20, a wreck's bracket. */
@@ -1500,6 +1515,13 @@
   </div>
   {/if}
   <div class="right">
+    {#if bayMode === "corpHangar" && corpBays.length}
+      <select aria-label="Corporation division" bind:value={current}>
+        {#each corpBays as division (division.key)}
+          <option value={division.key}>{division.label}</option>
+        {/each}
+      </select>
+    {/if}
     <!-- _ShowInvContLoadingWheel: the right pane's LoadingWheel centred after 500 ms until the container is shown -->
     {#if dockedLoading && wheelDue}<span class="load-wheel" aria-hidden="true"></span>{/if}
     <!-- _top_action_container: gone in compact mode (_get_top_action_container_display), the search in the header -->
@@ -1539,7 +1561,9 @@
     <div class="items" role="list" tabindex="-1" onclick={(e) => { selected = []; (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); e.stopPropagation(); selected = shown.map((i) => i.itemID); } else if (!e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { if (viewMode !== "icons") { e.preventDefault(); e.stopPropagation(); browseItems(e.key === "ArrowUp", e.shiftKey, e.currentTarget as HTMLElement); } } else if (!e.ctrlKey && !e.altKey && (e.key === "Home" || e.key === "End")) { e.preventDefault(); e.stopPropagation(); scrollListHomeEnd(e.currentTarget.firstElementChild as HTMLElement ?? e.currentTarget, e.key === "End"); } }} oncontextmenu={(e) => { e.preventDefault(); menu.open(e.clientX, e.clientY, containerMenu()); }}
       ondragover={areaDragOver} ondragleave={areaDragLeave}
       ondrop={(e) => { addStacks = null; if (dragging && dragging.from !== areaKey) void dropOn(areaKey, e); }}>
-      {#if bay && bay.items === null}
+      {#if !bay && bayMode && docked && !dockedLoading}
+        <p role="status" class="none">{bayMode === "corpHangar" ? $inventoryState.corp.reason || "No accessible corporation hangar here." : "This inventory location is unavailable."}</p>
+      {:else if dockedLoading || bay && bay.items === null}
         <p class="none">…</p>
       {:else if !shown.length}
         <!-- UpdateHint: with items filtered out UI/Inventory/NothingFoundFiltered, else UI/Common/NothingFound -->

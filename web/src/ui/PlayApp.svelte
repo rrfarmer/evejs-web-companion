@@ -83,7 +83,7 @@
   import NotificationFeed from "./NotificationFeed.svelte";
   import CrimewatchTimers from "./CrimewatchTimers.svelte";
   import { get as storeGet } from "svelte/store";
-  import { isListValue, readDictPairs, readRowField, unwrapLong } from "../bridge/wire.ts";
+  import { isListValue, readDictPairs, readRowField, readSkillFields, unwrapLong } from "../bridge/wire.ts";
   import { trackStorage, itemChanged as badgeItemChanged, unseenItems, inventoryWindowsOpen } from "../play/inventoryBadging.ts";
   import { hudSetting, hudSettingNow, setHudSetting, slotOrderOf } from "../store/hudSettings.ts";
   import { createSession, type Session } from "../app/sessions.ts";
@@ -174,7 +174,10 @@
   import { journalRequests } from "./journalRequests.ts";
   import { openTheatersOfWar, theatersOfWarRequests } from "./theatersOfWarRequests.ts";
   import { militiaStationFactions, relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
-  import { agencyRequests } from "./agencyRequests.ts";
+  import { agencyRequests, openAgencyGroup } from "./agencyRequests.ts";
+  import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
+  import { stanceCommands } from "../bridge/shipStance.ts";
+  import { UNDOCK_STEPS, waitForDeparture } from "../play/undock.ts";
   import { skillPlanCareerRequests } from "./skillPlanCareerRequests.ts";
   import { skillPlanTemplateTarget } from "./skillPlanTemplate.ts";
   import { achievementRequest } from "./achievementRequests.ts";
@@ -1243,9 +1246,55 @@
     fittedRestrictions = null;
     if (activeWinKey === FITTED_RESTRICTIONS_WINDOW) activeWinKey = null;
   }
-  let bayWindows = $state<{ key: string; title: string; win: { id: string; x: number; y: number; w: number; h: number; z: number; minimized: boolean } }[]>([]);
+  type BayWindow = { key: string; title: string; icon: string; win: JobDetailsWindow };
+  let bayWindows = $state<BayWindow[]>([]);
+
+  function closeBay(key: string) {
+    bayWindows = bayWindows.filter(w => w.key !== key);
+    if (activeWinKey === `bay:${key}`) activeWinKey = null;
+  }
+
+  function focusBay(bay: BayWindow) {
+    bay.win.minimized = false;
+    if (bayWindows.at(-1) !== bay) bayWindows = [...bayWindows.filter(w => w !== bay), bay];
+    activeWinKey = bay.win.id;
+  }
+
+  function toggleBay(key: string, title: string, icon = "cargo") {
+    const existing = bayWindows.find(w => w.key === key);
+    if (existing) {
+      if (existing.win.minimized || activeWinKey !== existing.win.id) focusBay(existing);
+      else closeBay(key);
+      return;
+    }
+    const id = `bay:${key}`;
+    const n = bayWindows.length;
+    const { w, h } = flightDesktopSize();
+    const rect = keptPlace(id) ?? {
+      x: Math.max(0, Math.min(260 + 24 * n, w - 600)), y: Math.max(0, Math.min(180 + 24 * n, h - 450)),
+      w: Math.min(w, 600), h: Math.min(h, 450),
+    };
+    bayWindows = [...bayWindows, { key, title, icon, win: { id, ...rect, z: 25, minimized: false } }];
+    activeWinKey = id;
+  }
+
+  function dockedWindow(target: DockedInventoryTarget) {
+    if (!docked || !session || inventoryLocation === null) return;
+    const { key, label, title, icon } = target;
+    if ((key === "corpDeliveries" || key === "capsuleerDeliveries") &&
+        !deliveryAccess(session.store.station.get().online?.corpRole)[key]) {
+      notify({ kind: "info", title, detail: "Your corporation roles do not grant access to these deliveries." });
+      return;
+    }
+    const text = session.store.words.get().templates[label];
+    toggleBay(key, typeof text === "string" && text ? plainText(text) : title, icon);
+  }
+
   $effect(() => {
-    const show = (e: Event) => { const d = (e as CustomEvent<{ key: string; title: string }>).detail; if (!d) return; const open = bayWindows.find((w) => w.key === d.key); if (open) { /* Inventory.OpenOrShow(toggle=True) -> Window.ToggleOpenClose: a minimised or obscured window comes up and takes focus, one already up front closes */ if (!open.win.minimized && activeWinKey === open.win.id) { bayWindows = bayWindows.filter((w) => w !== open); return; } open.win.minimized = false; bayWindows = [...bayWindows.filter((w) => w !== open), open]; activeWinKey = open.win.id; return; } const n = bayWindows.length; bayWindows = [...bayWindows, { key: d.key, title: d.title, win: { id: `bay:${d.key}`, x: 260 + 24 * n, y: 180 + 24 * n, w: 600, h: 450, ...keptPlace(`bay:${d.key}`), z: 25, minimized: false } }]; activeWinKey = `bay:${d.key}`; };
+    const show = (e: Event) => {
+      const d = (e as CustomEvent<{ key: string; title: string }>).detail;
+      if (d && stage === "game") toggleBay(d.key, d.title);
+    };
     window.addEventListener("evejs:open-bay-window", show);
     return () => window.removeEventListener("evejs:open-bay-window", show);
   });
@@ -1682,6 +1731,17 @@
     stationServicesPlace = pilot ? untrack(() => keptPlace(stationServicesID)) : null;
   });
   const dockedStructureID = $derived(docked ? ($flight?.status ? $flight.status.structureID : $station?.online?.structureID) ?? null : null);
+  const inventoryLocation = $derived(docked ? dockedStructureID ?? $flight?.status?.stationID ?? $station?.online?.stationID ?? null : null);
+  const bayScope = $derived(stage === "game" ? `${$station?.online?.characterID}:${inventoryLocation ?? "space"}` : null);
+  $effect(() => {
+    // Secondary inventories belong to a particular location and pilot.
+    void bayScope;
+    untrack(() => {
+      if (bayWindows.some(b => b.win.id === activeWinKey)) activeWinKey = null;
+      bayWindows = [];
+      filterWindow = null;
+    });
+  });
   let dockedHangarStructure = $state<{ id: number; typeID: number | null; ownerID: number | null } | null>(null);
   $effect(() => {
     const id = dockedStructureID;
@@ -2068,6 +2128,12 @@
   }
 
   let live: LivePark | null = null;
+  $effect(() => {
+    const ship = stage === "game" && !docked && !controllingStructure ? $flight?.status : null;
+    const duration = ship && $fitting?.activeShipID === ship.shipID ? $fitting?.shipAttributes?.[1985] : null;
+    void session?.flow.shipStances.attach(ship?.shipID ?? null, ship?.shipTypeID ?? null,
+      () => live?.simNow() ?? 0, typeof duration === "number" ? duration : undefined);
+  });
   let spaceClaimed: Session | null = null;
   let entryWarpHistory: Promise<boolean | null> | null = null;
   let chosenCharacterID = $state<number | null>(null);
@@ -2617,6 +2683,23 @@
   });
   let neocomInst = $state<Neocom | null>(null);
   let hyperNetAvailable = $state(false);
+  let discoveryAvailable = $state(false);
+  $effect(() => {
+    const s = session;
+    discoveryAvailable = false;
+    if (stage !== "game" || !s || !$station?.online?.characterID) return;
+    let active = true;
+    void s.flow.projectDiscoveryEnabled().then(enabled => {
+      if (!active) return;
+      discoveryAvailable = enabled;
+      if (!enabled) closePlayWindow("projectDiscovery");
+    }).catch(() => {});
+    return () => { active = false; };
+  });
+  $effect(() => {
+    neocomInst?.setProjectDiscoveryAvailable(discoveryAvailable);
+    view?.setProjectDiscoveryAvailable(discoveryAvailable);
+  });
   $effect(() => {
     const s = session;
     const pilot = $station?.online?.characterID;
@@ -2977,9 +3060,11 @@
   // read at entry and each minute.
   $effect(() => {
     const s = session;
-    if (!s) return;
+    if (!s || stage !== "game") return;
+    let active = true;
     const check = () => {
       void s.flow.achievementRewards().then((r) => {
+        if (!active) return;
         const has = r.length > 0;
         const hint = has ? (plainText(s.store.words.get().templates["UI/Neocom/UnclaimedRewards"] ?? "") || "You have unclaimed rewards") : null;
         neocomInst?.setUnseen("achievements", hint);
@@ -2988,7 +3073,7 @@
     };
     const first = setTimeout(check, 4000);
     const t = setInterval(check, 60000);
-    return () => { clearTimeout(first); clearInterval(t); };
+    return () => { active = false; clearTimeout(first); clearInterval(t); };
   });
   // loginRewards/neocomBtn.RewardsBtnData.GetItemCount: len(loginCampaignService.get_rewards_available()) - the
   // campaigns with a reward to claim now; important while there are any, the hint UI/Neocom/UnseenItemsHint ("1 Unseen
@@ -2998,10 +3083,13 @@
   // its Show Daily Gifts on log in is ticked.
   $effect(() => {
     const s = session;
-    if (!s) return;
+    // Account sign-in also creates a session. The campaign RPCs need the selected pilot.
+    if (!s || stage !== "game") return;
+    let active = true;
     let entering = true;
     const check = () => {
       void s.flow.loadLoginRewards().then(() => {
+        if (!active) return;
         const r = s.store.loginRewards.get();
         const now = Date.now();
         const n = (r.campaign !== null && canClaimNow(r.campaign, now) ? 1 : 0)
@@ -3020,7 +3108,7 @@
     };
     let first = setTimeout(check, 1000);
     const t = setInterval(check, 60000);
-    return () => { entering = false; clearTimeout(first); clearInterval(t); };
+    return () => { active = entering = false; clearTimeout(first); clearInterval(t); };
   });
   // characterSelection.__Confirm: the chosen character's GetUnreaddMailCount above 0 -> mailSvc.CheckNewMessages_thread
   // (3 s on, once in the game) -> BlinkNeocomIfNeeded: neocom.Blink('mail', NewMailReceived) - once per session here
@@ -3223,10 +3311,7 @@
           const levels: [number, number][] = [];
           for (const [key, info] of readDictPairs(n.args[0])) {
             const typeID = Number(key);
-            // a CharacterSkillEntry (objectex1): its header's args (typeID, trainedSkillLevel, skillPoints, ...)
-            const header = (info as { header?: unknown } | null)?.header;
-            const args = Array.isArray(header) ? header[1] : null;
-            const level = Array.isArray(args) ? Number(args[1]) : NaN;
+            const level = Number(readSkillFields(info)?.[1] ?? NaN);
             if (Number.isFinite(level) && held.has(typeID) && level > (held.get(typeID) ?? 0)) {
               trained = true;
               for (let l = (held.get(typeID) ?? 0) + 1; l <= level; l += 1) levels.push([typeID, l]);
@@ -3311,7 +3396,8 @@
   // the skills button: the skill queue's head, its gauges again each second (ButtonSkills.UpdateThread)
   $effect(() => {
     const s = session;
-    if (!s) return;
+    if (!s || stage !== "game") return;
+    let active = true;
     // the queue read again every 30 s while it is not known (a read made as the session starts can fail)
     let triedAt = 0;
     // ButtonSkills.UpdateSkillPlanData: the tracked skill plan (GetTrackedSkillPlan), read again each minute; its
@@ -3326,7 +3412,12 @@
       if (sk.queue === null && Date.now() - triedAt > 30000) { triedAt = Date.now(); void s.flow.loadSkills().catch(() => {}); }
       if (Date.now() - plansAt > 60000) {
         plansAt = Date.now();
-        void s.flow.personalSkillPlans().then((r) => { tracked = r?.plans.find((p) => p.id === r.trackedID) ?? null; trackedPlanKept = tracked; if (!tracked) plansAt = Date.now() - 50000; }).catch(() => {});
+        void s.flow.personalSkillPlans().then((r) => {
+          if (!active) return;
+          tracked = r?.plans.find((p) => p.id === r.trackedID) ?? null;
+          trackedPlanKept = tracked;
+          if (!tracked) plansAt = Date.now() - 50000;
+        }).catch(() => {});
       }
       // the skill in training: its description asked for as it starts, for the Skills tooltip (the client has it at hand)
       const headType = sk.queue?.active ? sk.queue.entries[0]?.typeID ?? null : null;
@@ -3352,7 +3443,7 @@
     paint();
     const stop = s.store.skills.subscribe(paint);
     const timer = setInterval(paint, 1000);
-    return () => { stop(); clearInterval(timer); };
+    return () => { active = false; trackedPlanKept = null; stop(); clearInterval(timer); };
   });
 
   /** The Neocom's width: a window opens right of it, as the eve-cs mirror's windows never sit on its Neocom. */
@@ -3585,6 +3676,10 @@
   function open(tab: TabID, force = false) {
     if (tab === "journal" && jobBoardMode === "full" && !force || tab === "jobBoard" && jobBoardMode === "disabled") return;
     if (tab === "hyperNet" && !hyperNetAvailable) return;
+    if (tab === "projectDiscovery" && !discoveryAvailable) {
+      notify({ kind: "info", title: "Project Discovery", detail: "Project Discovery is unavailable on this server." });
+      return;
+    }
     if (tab === "newEdenStore") storeCategoryRequest = null;
     if (tab === "pvpFilamentEvents" && !wins.some(win => win.id === tab)) provingGroundsFilament = null;
     if (tab === "reprocessing" && (!docked || !reprocessingAvailable)) return;
@@ -3895,6 +3990,7 @@
   // shortcuts (clientShortcuts.ts, matched by shortcutKeys.ts) - Alt-E People & Places, L Locations, as the client has
   // them. OpenDirectionalScanner (Alt-D) and CmdRefreshDirectionalScan (V) are the space view's own.
   const WINDOW_COMMANDS: Record<string, TabID> = {
+    OpenFleet: "fleet", OpenManageRoute: "routeWindow", OpenMoonMining: "moonMining",
     ToggleProbeScanner: "scanner", OpenInventory: "inventory", OpenFitting: "fitting", OpenMail: "mail", OpenMarket: "market", OpenMarketOrders: "marketOrders",
     OpenWallet: "wallet", OpenCharactersheet: "characterSheet", OpenSkillsWindow: "skills", OpenPeopleAndPlaces: "contacts",
     OpenLocations: "locations", OpenAgencyNew: "finder", OpenJobBoardWindow: "jobBoard", OpenJournal: "journal", OpenMyMercenaryDens: "mercenaryDens", OpenAssets: "assets", OpenIndustry: "industry", OpenLedger: "miningLedger",
@@ -4317,6 +4413,17 @@
   function playWindowCommand(cmd: string): boolean {
     const s = session;
     if (!s || planetInMode) return false;
+    const inventory = dockedInventoryCommand(cmd);
+    if (inventory) { dockedWindow(inventory); return true; }
+    if (cmd === "CmdOpenNewMessage") {
+      open("mail");
+      focusMail({ kind: "newMessage" });
+      return true;
+    }
+    if (cmd === "OpenCombatAnomaliesInAgency" || cmd === "OpenFactionWarfareInAgency" || cmd === "OpenEncounterSurveillanceSystemInAgency") {
+      openAgencyGroup(cmd === "OpenCombatAnomaliesInAgency" ? 38 : cmd === "OpenFactionWarfareInAgency" ? 46 : 65);
+      return true;
+    }
     // carbonui command.py's window commands on the page's windows, the active one the one on top that is not minimized:
     // CmdCloseActiveWindow (Ctrl-W) its close (CloseByUser), CmdMinimizeActiveWindow its minimize, CmdCloseAllWindows
     // (Ctrl-Alt-W) every window closed, CmdToggleMinimizeMaximizeAllWindows all minimized where any is open, else all back
@@ -4404,7 +4511,7 @@
       }
       const bay = bayWindows.find((b) => b.win.id === activeWinKey);
       if (bay) {
-        if (close) { void playUiEvent("ui_object_close_play"); bayWindows = bayWindows.filter((b) => b !== bay); } else { bay.win.minimized = true; activeWinKey = null; }
+        if (close) { void playUiEvent("ui_object_close_play"); closeBay(bay.key); } else { bay.win.minimized = true; activeWinKey = null; }
         return true;
       }
       if (activeWinKey === containerWin.id && spaceContainer) {
@@ -4464,6 +4571,11 @@
     if (cmd === "CmdCycleFleetBroadcastScope") { s.flow.cycleBroadcastScope(); return true; }
     if (docked) return false;
     const say = (title: string) => (cause: unknown) => notify({ kind: "danger", title, detail: cause instanceof Error ? cause.message : String(cause) });
+    const stance = stanceCommands.find(mode => mode.command === cmd);
+    if (stance) {
+      void s.flow.shipStances.change(stance.id).catch(say("Tactical modes"));
+      return true;
+    }
     if (cmd === "OpenMiningScanResultsWindow") {
       if (wins.some(win => win.id === "miningScan")) wins = closeWindow(wins, "miningScan");
       else open("miningScan");
@@ -4781,6 +4893,21 @@
       return;
     }
     if (cmd === null || (cmd === "OpenRaffleWindow" && !hyperNetAvailable)) return;
+    if (cmd === "OpenConfigMenu") {
+      if (!e.defaultPrevented && !e.repeat) toggleSystemMenu();
+      e.preventDefault();
+      return;
+    }
+    if (cmd === "CmdExitStation" || cmd === "CmdAbortUndock" || cmd === "CmdLogOff" || cmd === "OpenAuraGuidance") {
+      if (!session || systemMenu || e.defaultPrevented || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (cmd === "CmdAbortUndock") abortUndock();
+      else if (cmd === "CmdExitStation") { if (docked && !planetInMode) void undock(); }
+      else if (cmd === "CmdLogOff") { if (!undockPending) neocomOpen("logoff"); }
+      else open("auraGuidance");
+      return;
+    }
     if (cmd === "CmdEnterStructure" || cmd === "CmdEnterHangar") {
       if (dockedStructureID === null || systemMenu || e.defaultPrevented) return;
       e.preventDefault();
@@ -4863,6 +4990,8 @@
       void quitGame();
       return;
     }
+    if (e.repeat && (dockedInventoryCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" ||
+      stanceCommands.some(mode => mode.command === cmd))) { e.preventDefault(); return; }
     if (playWindowCommand(cmd) || spaceCommand(cmd)) { e.preventDefault(); return; }
     if (cmd === "OnEsc") {
       e.preventDefault();
@@ -4875,13 +5004,7 @@
     const tab = WINDOW_COMMANDS[cmd];
     if (!tab) return;
     e.preventDefault();
-    if (tab === "shipSkinr") {
-      toggleAppWindow(tab);
-      return;
-    }
-    const shown = wins.find((w) => w.id === tab);
-    if (shown) closePlayWindow(tab);
-    else wins = openFly(wins, tab);
+    toggleAppWindow(tab);
   }
 
   /**
@@ -6267,6 +6390,7 @@
       covered: () => planetInMode !== null,
       mapInFront: () => !!starMap,
       onNeocom: neocomOpen,
+      stances: s.flow.shipStances,
       chatRailEntries,
       flightSnapshot: () => s.store.space.get().snapshot,
       warpSpeedMultiplier: (typeID) => factsOf(typeID)?.attributes.find(([id]) => id === WARP_SPEED_MULTIPLIER_ATTRIBUTE)?.[1] ?? null,
@@ -6502,6 +6626,8 @@
     });
     host.appendChild(v.root);
     view = v;
+    v.setProjectDiscoveryAvailable(discoveryAvailable);
+    v.setHyperNetAvailable(hyperNetAvailable);
     const comingTimer = setInterval(() => { spaceComing = !v.entryReady(); if (!spaceComing) clearInterval(comingTimer); }, 250);
     v.neocomWalletTip(readWalletTip);
     // the Neocom's character sheet button: the pilot's portrait (ButtonCharacterIcon.UpdateIcon: photo.GetPortrait at 256), the
@@ -6595,6 +6721,12 @@
 
   let undockedAt = -Infinity;
   let undockPending = $state(false);
+  let undockStep = $state<number | null>(null);
+  let departure: AbortController | null = null;
+  function abortUndock() {
+    if (undockStep !== null) departure?.abort();
+  }
+  onDestroy(() => departure?.abort());
   let corvettePending = $state(false);
   async function boardLobbyCorvette() {
     const pilot = session;
@@ -6611,20 +6743,37 @@
   }
 
   async function undock() {
-    if (!session || undockPending || controllingStructure || structureControlPending || corvettePending) return;
+    if (!session || !docked || undockPending || controllingStructure || structureControlPending || corvettePending) return;
     const pilot = session;
+    const ship = $flight?.status?.shipID;
+    const location = inventoryLocation;
+    const attempt = new AbortController();
+    departure = attempt;
+    const current = () => !attempt.signal.aborted && session === pilot && stage === "game" && docked &&
+      !controllingStructure && location === inventoryLocation && ship === $flight?.status?.shipID;
     undockPending = true;
     error = "";
-    undockedAt = performance.now();
-    fadeTo(1, 500);
-    dockingSound("start");
+    let started = false;
     try {
-      await pilot.flow.undock();
+      await pilot.flow.undock(async () => {
+        if (!current()) return false;
+        started = true;
+        dockingSound("start");
+        const go = await waitForDeparture(attempt.signal, step => { undockStep = step; },
+          () => pilot.store.space.get().snapshot?.timeDilation);
+        undockStep = null;
+        if (!go || !current()) return false;
+        undockedAt = performance.now();
+        fadeTo(1, 500);
+        return true;
+      });
     } catch (err) {
-      error = (err as Error).message;
+      if (session === pilot) error = (err as Error).message;
     } finally {
+      departure = null;
+      undockStep = null;
       undockPending = false;
-      if (session === pilot && pilot.store.flight.get().status?.inSpace !== true) {
+      if (started && session === pilot && pilot.store.flight.get().status?.inSpace !== true) {
         undockedAt = -Infinity;
         fadeTo(0, 300);
         dockingSound("end");
@@ -6817,7 +6966,18 @@
                   onclick={() => changeDockedView(viewingStructureExterior ? "hangar" : "exterior")}>{dockViewCaption}</button>
               </div>
             {/if}
-            <button class="undock" data-ui-pointer={LOBBY_POINTERS.undock} disabled={undockPending || structureControlPending || corvettePending} onclick={undock}>{dockedViewWord("UI/Neocom/UndockBtn", "Undock")}</button>
+            <button class="undock" data-ui-pointer={LOBBY_POINTERS.undock}
+              disabled={(undockPending && undockStep === null) || structureControlPending || corvettePending}
+              onclick={() => undockStep !== null ? abortUndock() : void undock()}>
+              {#if undockStep !== null}
+                {dockedViewWord("UI/Station/AbortUndock", "Abort undock")}
+                <span class="departure-progress" aria-hidden="true">
+                  {#each Array(UNDOCK_STEPS) as _, index}<i class:lit={index <= undockStep}></i>{/each}
+                </span>
+              {:else}
+                {dockedViewWord("UI/Neocom/UndockBtn", "Undock")}
+              {/if}
+            </button>
             <button type="button" class="academy-service lobby-corvette" data-ui-pointer={LOBBY_POINTERS.corvette} onmouseenter={(event) => corvetteTip(event.currentTarget)} onmouseleave={hideLabelShortcutTooltip}
               disabled={corvettePending || undockPending || structureControlPending || aboardCorvette || !$flight?.status?.shipID}
               onclick={boardLobbyCorvette}>{corvetteLabel}</button>
@@ -7200,7 +7360,6 @@
       </DesktopWindow>
     </div>
   {/if}
-  {#if !docked}
     {#if filterWindow}
       {@const fw = filterWindow}
       <div class="space-container-layer">
@@ -7215,16 +7374,15 @@
       </div>
     {/if}
     {#each bayWindows as b (b.key)}
-      <div class="space-container-layer">
-        <DesktopWindow win={b.win} title={b.title} icon={clientTexture("res:/UI/Texture/WindowIcons/cargo.png")} focused={activeWinKey === b.win.id} onFocus={() => {}}
-          onClose={() => (bayWindows = bayWindows.filter((w) => w.key !== b.key))} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
+      <div class="space-container-layer" class:behind={activeWinKey !== b.win.id}>
+        <DesktopWindow win={b.win} title={b.title} icon={clientTexture(`res:/UI/Texture/WindowIcons/${b.icon}.png`)} focused={activeWinKey === b.win.id} onFocus={() => focusBay(b)}
+          onClose={() => closeBay(b.key)} onMove={(x, y) => { b.win.x = x; b.win.y = y; keepPlace(b.win); }}
           minWidth={300} minHeight={200} onResizeRect={(rect) => Object.assign(b.win, rect)}
           onGeometryCommit={() => keepPlace(b.win)}>
-          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} />
+          <FlyInventoryWindow store={session.store} flow={session.flow} bayMode={b.key} {docked} />
         </DesktopWindow>
       </div>
     {/each}
-  {/if}
   {#if shipPasswordAsk}
     {@const t = session.store.words.get().templates}
     {@const w = (label: string, own: string) => (typeof t[label] === "string" && t[label] ? plainText(String(t[label])) : own)}
@@ -8526,6 +8684,9 @@
      the frame THEME_FOCUS, the glow 0.6 and the background THEME_FOCUSDARK 0.6 */
   .lobby-body .undock, .lobby-body button.academy-service:is(.lobby-corvette, .lobby-academy) { position: relative; top: auto; right: auto; isolation: isolate; padding: 0 16px; background: none; border: 0; border-radius: 0; box-shadow: none;
     font: 14px/18px var(--font); letter-spacing: normal; text-transform: none; color: rgba(255, 255, 255, 0.75); }
+  .departure-progress { position: absolute; display: flex; gap: 3px; left: 8px; right: 8px; bottom: 4px; }
+  .departure-progress i { height: 3px; flex: 1; background: #ffffff37; }
+  .departure-progress .lit { background: #f2d395; }
   .lobby-body .undock::before, .lobby-body .undock::after, .lobby-body :is(.lobby-corvette, .lobby-academy)::before, .lobby-body :is(.lobby-corvette, .lobby-academy)::after {
     content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; transition: opacity 0.2s, background-color 0.2s, filter 0.2s; }
   .lobby-body .undock::before, .lobby-body :is(.lobby-corvette, .lobby-academy)::before { background: var(--theme-focus-dark, #305665); opacity: 0.6;

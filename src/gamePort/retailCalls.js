@@ -733,6 +733,7 @@ const TRANSPORT_OWN_CALLS = Object.freeze([
  * (importExportUI.py 549), and the gateway never had it.
  */
 const GAME_PORT_ONLY_CALLS = Object.freeze([
+  "shipStanceMgr.SetShipStance",
   "shipCosmeticsMgr.GetEnabledCosmetics",
   "shipCosmeticsMgr.GetLicencedSkins", "shipCosmeticsMgr.GetLicencedSkinsForShipType", "shipCosmeticsMgr.ApplySkinToShip", "shipCosmeticsMgr.ActivateSkinLicense",
   "invbroker.WithdrawPlexFromVault", "invbroker.DepositPlexToVault", "marketProxy.GetPlexOrders", "marketProxy.PlacePlexSellOrder",
@@ -2339,6 +2340,7 @@ function scanProbes(given) {
 }
 
 const RETAIL_CALLS = Object.freeze({
+  "shipStanceMgr.SetShipStance": same("eve/client/script/ui/inflight/shipstance.py:31", "SetShipStance(shipID, stanceID) on the service by name."),
   "shipCosmeticsMgr.GetEnabledCosmetics": same("shipcosmetics/client/fittingsgateway/quasar.py:35", "GetEnabledCosmetics(shipID)"),
   "shipCosmeticsMgr.GetLicencedSkinsForShipType": same("cosmetics/client/cosmeticsSvc.py:128", "GetLicencedSkinsForShipType(characterID, typeID)"),
   "shipCosmeticsMgr.GetLicencedSkins": judged("cosmetics/client/cosmeticsSvc.py:117", sentWithNothing,

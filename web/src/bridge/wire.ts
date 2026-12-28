@@ -303,6 +303,32 @@ function tokenText(value: unknown): string {
   return "";
 }
 
+/** CharacterSkillEntry has two wire forms. EveSharper sends named instance
+ * state. Positional constructor arguments also occur in saved sessions.
+ * Preserve null trained levels for virtual skills and exact SP values. */
+export function readSkillFields(value: unknown): readonly JsonValue[] | null {
+  if (!value || typeof value !== "object") return null;
+  const { type, header } = value as { type?: unknown; header?: unknown };
+  if (!Array.isArray(header)) return null;
+  if (Array.isArray(header[1])) return header[1];
+  if (type !== "objectex2" || !Array.isArray(header[0]) ||
+      tokenText(header[0][0]) !== "characterskills.common.character_skill_entry.CharacterSkillEntry") return null;
+  const fields = new Map(readDictPairs(header[1]).map(([key, item]) => [tokenText(key), item]));
+  const names = ["_typeID", "_trainedSkillLevel", "_skillPoints", "_skillRank", "_virtualSkillLevel"];
+  if (!names.every(name => fields.has(name))) return null;
+  return names.map(name => fields.get(name)!);
+}
+
+/** A native CRowset carries packed rows in ObjectEx's list. Distinguish a
+ * valid empty result from the wrong container (including indexed rowsets). */
+export function readCRowset(value: unknown): readonly PackedRowValue[] | null {
+  if (!value || typeof value !== "object") return null;
+  const { type, header, list } = value as { type?: unknown; header?: unknown; list?: unknown };
+  if (type !== "objectex2" || !Array.isArray(header) || !Array.isArray(header[0]) ||
+      tokenText(header[0][0]) !== "carbon.common.script.sys.crowset.CRowset") return null;
+  return Array.isArray(list) && list.every(isPackedRowValue) ? list : null;
+}
+
 /**
  * Read the rows of a marshaled Rowset as {column: value} records.
  *

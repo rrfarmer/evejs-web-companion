@@ -435,6 +435,24 @@ async function selected(sessionOptions, pilotOptions) {
   return { ...built, session: built.session, outcome, handle: outcome.bridgeSessionID };
 }
 
+test("tactical mode is a confirmed write on the active ship, by service name with two numbers", async () => {
+  const pair = "shipStanceMgr.SetShipStance";
+  const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
+  const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
+  assert.ok(GAME_PORT_ONLY_CALLS.includes(pair));
+  assert.ok(isBridgeWritePair("shipStanceMgr", "SetShipStance"));
+  assert.ok(isPageWritePair("shipStanceMgr", "SetShipStance"));
+  const { pilots, session, handle } = await selected({ answers: { [pair]: 2 } }, { allowed: new Set([pair]) });
+  const call = (args, kwargs = null) => pilots.callMethod("shipStanceMgr", "SetShipStance", args, kwargs, FIELDS, handle);
+  for (const args of [[SHIP + 1, 1], [SHIP, 0], [SHIP, 4], [SHIP, true], [SHIP, "1"], [SHIP], [SHIP, 2, 3]]) {
+    await assert.rejects(call(args), { code: "CALL_INVALID" });
+  }
+  await assert.rejects(call([SHIP, 1], { force: true }), { code: "CALL_INVALID" });
+  assert.equal((await call([SHIP, 3])).result, 2);
+  assert.deepEqual(session.calls.filter(c => c.service === "shipStanceMgr"),
+    [{ service: "shipStanceMgr", method: "SetShipStance", args: [SHIP, 3], kwargs: null }]);
+});
+
 const rejects = (promise, code, message) => assert.rejects(promise, (error) => {
   assert.ok(error instanceof GamePortPilotError, `a GamePortPilotError, not ${error && error.stack}`);
   assert.equal(error.code, code);
@@ -5974,6 +5992,19 @@ test("with no skill handler answered there is nothing to ask, and the next read 
   answer = skillMoniker("skillHandler", null);
   assert.deepEqual((await read()).result, implantsOf());
   assert.deepEqual([session.binds, session.carried, ledgerOf(pilots, "skillHandler.GetImplants")[0]], [[{ service: "skillHandler", params: PILOT }], ["GetImplants"], { same: 1 }]);
+});
+
+test("a docked ship change retires the old dogma binding without discarding the pilot's skill handler", async () => {
+  const { pilots, session, handle } = await selected({ answers: handlerAnswers({ "bound:ItemGetInfo": { type: "list", items: [] } }) }, SKILL_PAIRS);
+  const read = () => pilots.callMethod("dogmaIM", "ItemGetInfo", [session.attributes.shipid], null, FIELDS, handle);
+  await read();
+  await read();
+  session.attributes.shipid = SHIP + 1;
+  session.change({ shipid: [SHIP, SHIP + 1] });
+  await read();
+  await skillRead(pilots, handle, "GetSkillPoints");
+  await read();
+  assert.deepEqual(session.binds.map(bind => bind.service), ["skillHandler", "dogmaIM", "dogmaIM"]);
 });
 
 test("the skill handler's object is the character's wherever it is: kept when the pilot moves, and bound again only when the server lets it go", async () => {

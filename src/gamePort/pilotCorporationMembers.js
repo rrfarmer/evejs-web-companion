@@ -11,13 +11,29 @@ const id = value => {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 };
 
-function corporationMemberIDsOf(answer) {
-  if (answer?.type !== "list" || !Array.isArray(answer.items)) {
-    throw new Error("Your corporation's members could not be read (the server did not answer with a list).");
+function ownerIDOf(row) {
+  if (row?.type === "packedrow") {
+    const column = row.columns?.findIndex(([name]) => text(name) === "ownerID");
+    return row.fields?.ownerID ?? row.values?.[column];
   }
-  return answer.items.map(row => {
+  if (row?.type === "object") {
     const header = items(field(row?.args, "header")), line = items(field(row?.args, "line"));
-    const ownerID = id(line[header.findIndex(key => text(key) === "ownerID")]);
+    return line[header.findIndex(key => text(key) === "ownerID")];
+  }
+}
+
+function corporationMemberIDsOf(answer) {
+  // GetEveOwners is iterable in the client. EveSharper sends a CRowset of
+  // packed rows on the bound registry, also when the corporation is empty.
+  const cls = answer?.header?.[0]?.[0];
+  const packed = answer?.type === "objectex2" && cls?.type === "token" &&
+    cls.value === "carbon.common.script.sys.crowset.CRowset";
+  const rows = packed ? answer.list : answer?.type === "list" ? answer.items : null;
+  if (!Array.isArray(rows)) {
+    throw new Error("Your corporation's members could not be read (expected a rowset or list).");
+  }
+  return rows.map(row => {
+    const ownerID = id(ownerIDOf(row));
     if (ownerID === null) throw new Error("A corporation member's owner ID could not be read.");
     return ownerID;
   });

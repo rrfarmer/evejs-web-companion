@@ -718,13 +718,26 @@ export class Neocom {
     this.portrait.style.visibility = url ? "" : "hidden";
   }
 
-  private hyperNetAvailable = false;
+  // BtnDataNode.IsButtonInScope. Preserve unavailable pins in the saved layout.
+  private readonly unavailable = new Set(["hyperNet", "projectDiscovery"]);
+  private refreshAvailability = () => {};
+
+  private setAvailable(id: string, available: boolean): void {
+    if (available === !this.unavailable.has(id)) return;
+    if (available) this.unavailable.delete(id);
+    else this.unavailable.add(id);
+    for (const { el, ids, sub } of this.menuEntries) {
+      if (sub && ids.includes(id)) el.style.display = available ? "" : "none";
+    }
+    this.refreshAvailability();
+  }
+
+  setProjectDiscoveryAvailable(available: boolean): void {
+    this.setAvailable("projectDiscovery", available);
+  }
 
   setHyperNetAvailable(available: boolean): void {
-    this.hyperNetAvailable = available;
-    for (const { el, ids, sub } of this.menuEntries) {
-      if (sub && ids.includes("hyperNet")) el.style.display = available ? "" : "none";
-    }
+    this.setAvailable("hyperNet", available);
   }
 
   constructor(open: (id: string, from?: "button") => void, chatEntries?: () => readonly ChatRailEntry[], jobBoardMode: JobBoardMode = "full") {
@@ -1106,7 +1119,7 @@ export class Neocom {
         const row = entry(cmd.label, cmd.icon, false);
         row.dataset.ncRow = cmd.id;
         tintIcon(row, cmd.id);
-        if (cmd.id === "hyperNet" && !this.hyperNetAvailable) row.style.display = "none";
+        if (this.unavailable.has(cmd.id)) row.style.display = "none";
         wireRowMenu(row, EVE_MENU_FOOTER.some((i) => i.id === cmd.id) ? "footer" : "command", cmd.id);
         row.addEventListener("click", () => { close(); open(cmd.id); });
         functions.appendChild(row);
@@ -1143,7 +1156,7 @@ export class Neocom {
           if (item.id) {
             const id = item.id;
             c.dataset.uiPointer = neocomPointerName(id);
-            if (id === "hyperNet" && !this.hyperNetAvailable) c.style.display = "none";
+            if (this.unavailable.has(id)) c.style.display = "none";
             this.menuEntries.push({ el: c, ids: [id], sub: true });
             // PanelEntryBase.OnMouseExit: SetHasNewActivityOff, ClearBlinkHint, SetBlinkingOff
             c.addEventListener("mouseleave", () => { neocomTipOff(); if (!this.buttons.has(id) && this.blinks.delete(id)) this.paintIndicators(); });
@@ -1423,7 +1436,7 @@ export class Neocom {
       panel.replaceChildren();
       for (const id of this.overflowIDs) {
         const b = defaults.get(id) ?? pinnable.get(id);
-        if (!b) continue;
+        if (!b || this.unavailable.has(id)) continue;
         const c = document.createElement("button");
         c.className = "eve-menu-entry";
         c.dataset.uiPointer = neocomPointerName(id);
@@ -1562,12 +1575,12 @@ export class Neocom {
         groupPanel.replaceChildren();
         for (const id of g.ids) {
           const b = defaults.get(id) ?? pinnable.get(id);
-          if (!b) continue;
+          if (!b || this.unavailable.has(id)) continue;
           const c = entry(b.label, b.icon, false);
           c.addEventListener("click", () => { groupPanel.hidden = true; open(id); });
           groupPanel.appendChild(c);
         }
-        if (!g.ids.length) {
+        if (!groupPanel.childElementCount) {
           const empty = document.createElement("div");
           empty.className = "nc-group-empty";
           empty.textContent = this.word("UI/Neocom/GroupEmpty", "Group is empty");
@@ -1615,6 +1628,7 @@ export class Neocom {
         if (!b || mainIDs.has(id) || (id === "jobboard" && !boardAvailable)) continue;
         const el = makeButton(b);
         el.dataset.ncId = id;
+        if (this.unavailable.has(id)) el.style.display = "none";
         wireButtonDrag(el);
         mainIDs.add(id);
         mainEls.push(el);
@@ -1661,6 +1675,14 @@ export class Neocom {
         list.appendChild(el);
       }
       this.paintIndicators();
+    };
+    this.refreshAvailability = () => {
+      groupPanel.hidden = panel.hidden = true;
+      for (const el of mainEls) {
+        if (el.dataset.ncId) el.style.display = this.unavailable.has(el.dataset.ncId) ? "none" : "";
+      }
+      if (!functions.hidden) runFilter();
+      requestAnimationFrame(check);
     };
     renderButtons();
     requestAnimationFrame(check);

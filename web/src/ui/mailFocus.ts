@@ -14,6 +14,7 @@
 import { createSignal, readonlySignal, type ReadableSignal } from "../store/signals.ts";
 
 export type MailFocus =
+  | { readonly kind: "newMessage"; readonly n: number }
   | { readonly kind: "mail"; readonly messageID: number; readonly n: number }
   | { readonly kind: "compose"; readonly characterID: number; readonly name: string; readonly n: number }
   | { readonly kind: "notification"; readonly notificationID: number; readonly typeID: number; readonly n: number };
@@ -26,6 +27,7 @@ export const mailFocus: ReadableSignal<MailFocus | null> = readonlySignal(focus)
 /** Ask the mail window to show a mail, or a notification. */
 export function focusMail(
   next:
+    | { readonly kind: "newMessage" }
     | { readonly kind: "mail"; readonly messageID: number }
     | { readonly kind: "compose"; readonly characterID: number; readonly name: string }
     | { readonly kind: "notification"; readonly notificationID: number; readonly typeID: number },
