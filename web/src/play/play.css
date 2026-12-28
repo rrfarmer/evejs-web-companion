@@ -413,6 +413,18 @@ button { font: inherit; color: inherit; }
 }
 .new-hud-root .tactical-modes { left: 356px; }
 .new-hud-top .tactical-modes { top: calc(100% + 3px); bottom: auto; }
+.ship-hud-root .flight-camera-button {
+  position: absolute; left: 425px; bottom: 17px; padding: 0; pointer-events: auto; display: grid; place-items: center;
+  width: 32px; height: 32px; min-height: 0; border-radius: 50%; background: #0d1823bc; border: 1px solid #a8c2cd6b;
+}
+.flight-camera-button[data-auto-tracking="true"]::after {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; position: absolute; right: -1px; top: -1px; background: #66dfec;
+}
+.flight-camera-button:is(:hover, :focus-visible) { outline: 1px solid #cde7ef; }
+.pov-instrument {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: 260px; height: 220px; pointer-events: none; filter: drop-shadow(0 1px 1px #040f16);
+}
 .tactical-modes button {
   display: flex; align-items: center; justify-content: center; gap: 4px;
   width: 77px; min-height: 0; height: 29px; padding: 0; border: 1px solid transparent;

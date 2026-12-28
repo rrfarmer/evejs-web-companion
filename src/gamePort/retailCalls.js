@@ -1452,10 +1452,21 @@ const oneBubbleBroadcast = (args, kwargs, context) => {
  * src/Marshal.cpp WriteObjectReduce; set.__reduce_ex__(2) in the client's Python), its items in the set's own order.
  * The page says a list, of pilots' numbers. Null where what was given is no such list.
  */
-const watchlistSet = (given) => {
+const integerIDSet = (given) => {
   const listed = Array.isArray(given) ? given : given && given.type === "list" && Array.isArray(given.items) ? given.items : null;
   if (listed === null || !listed.every((id) => Number.isSafeInteger(id) && id > 0)) return null;
-  return { type: "objectex1", header: [token("__builtin__.set"), [{ type: "list", items: dictOrder(listed) }]], list: [], dict: [] };
+  return { type: "objectex1", header: [token("__builtin__.set"), [{ type: "list", items: dictOrder([...new Set(listed)]) }]], list: [], dict: [] };
+};
+
+// bountySvc sends a set of stale owner IDs and, for the combined read,
+// a separate list from the kill-right tracker. Never turn that list into a set.
+const bountyTargets = (combined) => (args, kwargs) => {
+  const owners = integerIDSet(args[0]);
+  if (!owners || args.length !== (combined ? 2 : 1) || Object.keys(kwargs).length ||
+      (combined && (args[1]?.type !== "list" || !Array.isArray(args[1].items)))) {
+    return { args, kwargs, status: "differs", note: "Expected an owner ID set and optional character ID list." };
+  }
+  return { args: combined ? [owners, args[1]] : [owners], kwargs };
 };
 /**
  * fleetSvc.AddFavorite (640 to 682): fleetMgr.AddToWatchlist(newCharsAdded, fav), the pilots just added (a list) and
@@ -1464,7 +1475,7 @@ const watchlistSet = (given) => {
  */
 const addingToWatchlist = (args, kwargs, context) => {
   const [added, favorites] = args;
-  const set = watchlistSet(favorites);
+  const set = integerIDSet(favorites);
   if (!(args.length === 2 && Array.isArray(added) && added.length > 0 && added.every((id) => Number.isSafeInteger(id) && id > 0) && set !== null && Object.keys(kwargs).length === 0)) {
     return { args, kwargs, status: "differs", note: "The client sends the pilots it added, as a list, and every favourite, as its set: AddToWatchlist(newCharsAdded, favorites)." };
   }
@@ -1475,7 +1486,7 @@ const addingToWatchlist = (args, kwargs, context) => {
 /** fleetSvc.RemoveFavorite (715 to 723): fleetMgr.RemoveFromWatchlist(charID, favs), the pilot taken off and every favourite left (the set). */
 const removingFromWatchlist = (args, kwargs, context) => {
   const [taken, favorites] = args;
-  const set = watchlistSet(favorites);
+  const set = integerIDSet(favorites);
   if (!(args.length === 2 && Number.isSafeInteger(taken) && taken > 0 && set !== null && Object.keys(kwargs).length === 0)) {
     return { args, kwargs, status: "differs", note: "The client sends the pilot it took off and every favourite left, as its set: RemoveFromWatchlist(charID, favorites)." };
   }
@@ -1489,7 +1500,7 @@ const removingFromWatchlist = (args, kwargs, context) => {
  * port makes as it keeps the watchlist. No recording has one.
  */
 const registeringForDamage = (args, kwargs, context) => {
-  const set = watchlistSet(args[0]);
+  const set = integerIDSet(args[0]);
   if (!(args.length === 1 && set !== null && Object.keys(kwargs).length === 0)) {
     return { args, kwargs, status: "differs", note: "The client sends every favourite, as its set: RegisterForDamageUpdates(favorites)." };
   }
@@ -2341,6 +2352,8 @@ function scanProbes(given) {
 
 const RETAIL_CALLS = Object.freeze({
   "shipStanceMgr.SetShipStance": same("eve/client/script/ui/inflight/shipstance.py:31", "SetShipStance(shipID, stanceID) on the service by name."),
+  "bountyProxy.GetBounties": reshaped("eve/client/script/ui/shared/bountySvc.py:148", bountyTargets(false), "Send the distinct owners as a set."),
+  "bountyProxy.GetBountiesAndKillRights": reshaped("eve/client/script/ui/shared/bountySvc.py:292", bountyTargets(true), "Owner set and character list."),
   "shipCosmeticsMgr.GetEnabledCosmetics": same("shipcosmetics/client/fittingsgateway/quasar.py:35", "GetEnabledCosmetics(shipID)"),
   "shipCosmeticsMgr.GetLicencedSkinsForShipType": same("cosmetics/client/cosmeticsSvc.py:128", "GetLicencedSkinsForShipType(characterID, typeID)"),
   "shipCosmeticsMgr.GetLicencedSkins": judged("cosmetics/client/cosmeticsSvc.py:117", sentWithNothing,
@@ -3237,7 +3250,7 @@ const RETAIL_CALLS = Object.freeze({
     source: `${MARKET_QUOTE}:319`,
     note: "GetMarketProxy().GetHistoryForManyTypeIDs(missingTypeIDs): the two halves of many types' price histories at once, for the market ticker (PopulatePriceHistoryCacheForManyTypeIDs). One argument, a set of type IDs; PLEX is asked apart (GetPlexHistory).",
     shape: (args, kwargs) => {
-      const types = args.length === 1 ? watchlistSet(args[0]) : null;
+      const types = args.length === 1 ? integerIDSet(args[0]) : null;
       if (types === null) return { args, kwargs, status: "differs", note: "The client sends one set of type IDs." };
       return { args: [types], kwargs, status: "reshaped" };
     },

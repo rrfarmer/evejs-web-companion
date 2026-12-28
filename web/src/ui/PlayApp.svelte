@@ -176,6 +176,8 @@
   import { militiaStationFactions, relevantMilitiaPage } from "../bridge/militiaEnlistment.ts";
   import { agencyRequests, openAgencyGroup } from "./agencyRequests.ts";
   import { deliveryAccess, dockedInventoryCommand, type DockedInventoryTarget } from "../play/dockedInventory.ts";
+  import { activeHoldCommand, holdAccess, type HoldTarget } from "../play/activeHolds.ts";
+  import { isModularShip } from "../bridge/fittingLoad.ts";
   import { stanceCommands } from "../bridge/shipStance.ts";
   import { UNDOCK_STEPS, waitForDeparture } from "../play/undock.ts";
   import { skillPlanCareerRequests } from "./skillPlanCareerRequests.ts";
@@ -1278,6 +1280,29 @@
     activeWinKey = id;
   }
 
+  async function activeHoldWindow(s: Session, target: HoldTarget) {
+    const status = s.store.flight.get().status;
+    const shipID = status?.shipID;
+    if (!shipID) return;
+    const { key, title, label, attributeID } = target;
+    let fit = s.store.fitting.get();
+    if (attributeID !== null && (fit.activeShipID !== shipID || !fit.shipAttributes)) {
+      await s.flow.loadFitting().catch(() => {});
+      fit = s.store.fitting.get();
+      if (stage !== "game" || session !== s || s.store.flight.get().status?.shipID !== shipID) return;
+      if (fit.activeShipID !== shipID || !fit.shipAttributes) {
+        notify({ kind: "info", title, detail: "Could not read this ship’s holds." });
+        return;
+      }
+    }
+    const access = holdAccess(target, fit.shipAttributes, isModularShip(status.shipGroupID));
+    if (access === "open") {
+      const text = s.store.words.get().templates[label];
+      toggleBay(key, typeof text === "string" && text ? plainText(text) : title);
+    } else if (access !== "unavailable") {
+      s.flow.sayDialog(access, null, access === "ShipHasNoDroneBay" ? "Your ship has no drone bay." : "Your ship has no fighter bay.");
+    }
+  }
   function dockedWindow(target: DockedInventoryTarget) {
     if (!docked || !session || inventoryLocation === null) return;
     const { key, label, title, icon } = target;
@@ -1733,6 +1758,16 @@
   const dockedStructureID = $derived(docked ? ($flight?.status ? $flight.status.structureID : $station?.online?.structureID) ?? null : null);
   const inventoryLocation = $derived(docked ? dockedStructureID ?? $flight?.status?.stationID ?? $station?.online?.stationID ?? null : null);
   const bayScope = $derived(stage === "game" ? `${$station?.online?.characterID}:${inventoryLocation ?? "space"}` : null);
+  const bayHull = $derived($flight?.status?.shipID ?? null);
+  $effect(() => {
+    void bayHull;
+    untrack(() => {
+      // Station locations stay open while boarding. A ship hold belongs to the old hull.
+      for (const b of bayWindows) {
+        if (b.key === "cargo" || SHIP_HOLDS.some(h => h.bayKey === b.key)) closeBay(b.key);
+      }
+    });
+  });
   $effect(() => {
     // Secondary inventories belong to a particular location and pilot.
     void bayScope;
@@ -2683,6 +2718,7 @@
   });
   let neocomInst = $state<Neocom | null>(null);
   let hyperNetAvailable = $state(false);
+  let bountiesAvailable = $state(false);
   let discoveryAvailable = $state(false);
   $effect(() => {
     const s = session;
@@ -2704,10 +2740,17 @@
     const s = session;
     const pilot = $station?.online?.characterID;
     hyperNetAvailable = false;
+    bountiesAvailable = false;
+    bountyOffice = null;
     if (stage !== "game" || !s || !pilot) return;
     let revision = 0;
-    const stop = s.flow.hyperNetAvailabilityChanged.subscribe(() => {
+    const stop = s.flow.globalConfigChanged.subscribe(() => {
       const requested = ++revision;
+      void s.flow.loadBountyOfficeAvailability().then(available => {
+        if (requested !== revision) return;
+        bountiesAvailable = available;
+        if (!available) bountyOffice = null;
+      }).catch(() => {});
       void s.flow.loadHyperNetAvailability().then(available => {
         if (requested !== revision) return;
         hyperNetAvailable = available;
@@ -2719,6 +2762,8 @@
   $effect(() => {
     neocomInst?.setHyperNetAvailable(hyperNetAvailable);
     view?.setHyperNetAvailable(hyperNetAvailable);
+    neocomInst?.setBountyOfficeAvailable(bountiesAvailable);
+    view?.setBountyOfficeAvailable(bountiesAvailable);
   });
   const chatStore = $derived(session?.store.chat);
   const chatConversations = $derived(session?.flow.conversations.state);
@@ -4172,6 +4217,7 @@
     else if (tab) open(tab);
   }
   function toggleBountyOffice() {
+    if (!bountiesAvailable) return;
     bountyOffice = bountyOffice ? null : { target: null };
   }
   let storeCategoryRequest = $state.raw<NewEdenStoreRequest | null>(null);
@@ -4415,6 +4461,8 @@
     if (!s || planetInMode) return false;
     const inventory = dockedInventoryCommand(cmd);
     if (inventory) { dockedWindow(inventory); return true; }
+    const hold = activeHoldCommand(cmd);
+    if (hold) { void activeHoldWindow(s, hold); return true; }
     if (cmd === "CmdOpenNewMessage") {
       open("mail");
       focusMail({ kind: "newMessage" });
@@ -4664,32 +4712,6 @@
       }));
       void s.flow.moveScannerProbes(moves).catch(say("Probe Scanner"));
       void playUiEvent("msg_newscan_probe_scale_play");
-      return true;
-    }
-    // eveCommands.py's Open...OfActiveShip: the active ship's hold opened (Inventory.OpenOrShow) - the cargo hold always;
-    // the drone and fighter bays where the type has the capacity, else ShipHasNoDroneBay / ShipHasNoFighterBay; the
-    // special holds (_OpenSpecialHoldOfActiveship) where the type's capacity attribute is set, else nothing
-    const HOLD_COMMANDS: Record<string, readonly [key: string, attributeID: number | null, refusal: string | null]> = {
-      OpenCargoHoldOfActiveShip: ["cargo", null, null],
-      OpenDroneBayOfActiveShip: ["drone", 283, "ShipHasNoDroneBay"],
-      OpenFighterBayOfActiveShip: ["fighter", 2055, "ShipHasNoFighterBay"],
-      OpenFuelBayOfActiveShip: ["fuel", 1549, null],
-      OpenGeneralMiningHoldOfActiveShip: ["ore", 1556, null],
-      OpenMineralHoldOfActiveShip: ["mineral", 1558, null],
-      OpenPlanetaryCommoditiesHoldOfActiveShip: ["planetary", 1653, null],
-      OpenAmmoHoldOfActiveShip: ["ammo", 1573, null],
-      OpenFleetHangarOfActiveShip: ["fleet", 911, null],
-      OpenShipMaintenanceOfBayActiveShip: ["shipMaintenance", 907, null],
-      OpenInfrastructureBayOfActiveShip: ["colony", 5646, null],
-    };
-    const hold = HOLD_COMMANDS[cmd];
-    if (hold) {
-      const [key, attributeID, refusal] = hold;
-      const shipID = s.store.space.get().snapshot?.ship?.itemID ?? s.store.flight.get().status?.shipID ?? null;
-      if (shipID === null) return true;
-      const capacity = attributeID === null ? 1 : s.store.fitting.get().shipAttributes?.[attributeID] ?? 0;
-      if (typeof capacity === "number" && capacity > 0) shipHoldTarget.ask(key, shipID);
-      else if (refusal) s.flow.sayDialog(refusal, null, refusal === "ShipHasNoDroneBay" ? "Your ship has no drone bay." : "Your ship has no fighter bay.");
       return true;
     }
     // CmdFleetBroadcast_EnemySpotted (Z): fleetSvc.SendBroadcast_EnemySpotted with GetNearestBall - the nearest belt, moon,
@@ -4990,7 +5012,7 @@
       void quitGame();
       return;
     }
-    if (e.repeat && (dockedInventoryCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" ||
+    if (e.repeat && (dockedInventoryCommand(cmd) || activeHoldCommand(cmd) || WINDOW_COMMANDS[cmd] || cmd === "CmdOpenNewMessage" ||
       stanceCommands.some(mode => mode.command === cmd))) { e.preventDefault(); return; }
     if (playWindowCommand(cmd) || spaceCommand(cmd)) { e.preventDefault(); return; }
     if (cmd === "OnEsc") {
@@ -5248,7 +5270,7 @@
     };
     const name = nameOf(characterID);
     const showInfoEntry = { label: w("UI/Commands/ShowInfo", "Show Info"), info: true, run: () => showInfo({ kind: "character", characterID }) };
-    const bountyEntry = { label: w("UI/Station/BountyOffice/PlaceBounty", "Place Bounty"), run: () => { bountyOffice = { target: { ownerID: characterID, corporationID: affiliation?.corporationID ?? null, allianceID: affiliation?.allianceID ?? null } }; } };
+    const bountyEntry = { label: w("UI/Station/BountyOffice/PlaceBounty", "Place Bounty"), run: () => { if (bountiesAvailable) bountyOffice = { target: { ownerID: characterID, corporationID: affiliation?.corporationID ?? null, allianceID: affiliation?.allianceID ?? null } }; } };
     // CapturePortrait: the portrait at its largest size saved as <characterID>.jpg
     const portraitEntry = { label: w("UI/Commands/CapturePortrait", "Capture Portrait"), run: () => downloadPilotPortraits(s, [characterID]) };
     // _CharacterMenu of oneself (read through gridcheck on the client pilot's own ship): Show Info, Fleet >, View
@@ -5363,9 +5385,9 @@
       return { path: "UI/Common/Pilot", label: w("UI/Common/Pilot", `Pilot (${name})`, { character: characterID }), icon: "res:/UI/Texture/eveicon/system_icons/person_16px.png",
         sub: lobby
           ? [showInfoEntry, null, ...fleetSubmenu, null, ...(director ? [] : [memberDetailsEntry]), null,
-            bountyEntry, null, ...lobby.contacts, null, portraitEntry, ...formFleetEntry, null, ...lobby.other, null,
+            ...(bountiesAvailable ? [bountyEntry, null] : []), ...lobby.contacts, null, portraitEntry, ...formFleetEntry, null, ...lobby.other, null,
             ...(director ? [memberDetailsEntry] : []), ...lobby.corporation]
-          : [showInfoEntry, null, memberDetailsEntry, null, bountyEntry, null, portraitEntry, ...fleetSubmenu, ...formFleetEntry] };
+          : [showInfoEntry, null, memberDetailsEntry, null, ...(bountiesAvailable ? [bountyEntry, null] : []), portraitEntry, ...fleetSubmenu, ...formFleetEntry] };
     }
     const guest = inLobby && !isNpcOwner(characterID)
       ? stationState.guests.find(row => row.characterID === characterID) : undefined;
@@ -5408,10 +5430,10 @@
       sub: lobby
         ? [showInfoEntry, null, ...fleetSubmenu, null,
           moneyEntry, ...tradeEntries, ...(sameCorp && !director ? [memberDetailsEntry] : []), null,
-          ...(blocked ? [blockEntry] : []), bountyEntry, null, ...contacts, ...(blocked ? [] : [blockEntry]), ...lobby.contacts, null,
+          ...(blocked ? [blockEntry] : []), ...(bountiesAvailable ? [bountyEntry, null] : []), ...contacts, ...(blocked ? [] : [blockEntry]), ...lobby.contacts, null,
           ...socialEntries, ...formFleetEntry, null, ...lobby.other, null, ...invite, null, ...(sameCorp && director ? [memberDetailsEntry] : []),
           ...lobby.corporation, null, ...lobby.expel]
-        : [showInfoEntry, null, moneyEntry, null, bountyEntry, null, ...contacts, blockEntry, null,
+        : [showInfoEntry, null, moneyEntry, null, ...(bountiesAvailable ? [bountyEntry, null] : []), ...contacts, blockEntry, null,
           ...socialEntries, ...invite, ...fleetSubmenu, ...formFleetEntry, null, duelEntry],
     };
   }
@@ -6628,6 +6650,7 @@
     view = v;
     v.setProjectDiscoveryAvailable(discoveryAvailable);
     v.setHyperNetAvailable(hyperNetAvailable);
+    v.setBountyOfficeAvailable(bountiesAvailable);
     const comingTimer = setInterval(() => { spaceComing = !v.entryReady(); if (!spaceComing) clearInterval(comingTimer); }, 250);
     v.neocomWalletTip(readWalletTip);
     // the Neocom's character sheet button: the pilot's portrait (ButtonCharacterIcon.UpdateIcon: photo.GetPortrait at 256), the
@@ -7343,7 +7366,7 @@
   {#if damageAlertsOpen}
     <ErrorBoundary name="Ship health alerts"><DamageAlertSettings store={session.store} onClose={() => (damageAlertsOpen = false)} /></ErrorBoundary>
   {/if}
-  {#if bountyOffice}
+  {#if bountiesAvailable && bountyOffice}
     <ErrorBoundary name="Bounty Office"><BountyOfficeWindow store={session.store} flow={session.flow} target={bountyOffice.target} onClose={() => (bountyOffice = null)}
       showInfo={(id, kind) => showInfo(kind === "corp" ? { kind: "corporation", corporationID: id } : kind === "alliance" ? { kind: "alliance", allianceID: id } : { kind: "character", characterID: id })} /></ErrorBoundary>
   {/if}

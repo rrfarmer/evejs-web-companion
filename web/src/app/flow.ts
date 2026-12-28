@@ -5089,11 +5089,12 @@ export interface AppFlow {
   buyShipSkinrListing(listing: string, quantity: number, version: string): Promise<string>;
   loadShipSkinrComponentOffers(): Promise<readonly ShipSkinrComponentOffer[]>;
   loadHyperNetAvailability(): Promise<boolean>;
+  loadBountyOfficeAvailability(): Promise<boolean>;
   projectDiscoveryEnabled(): Promise<boolean>;
   readonly hyperNetOfferLink: ReadableSignal<number | null>;
   followHyperNetOfferLink(url: string): void;
   takeHyperNetOfferLink(): number | null;
-  readonly hyperNetAvailabilityChanged: ReadableSignal<number>;
+  readonly globalConfigChanged: ReadableSignal<number>;
   loadHyperNetOffers(constraints?: HyperNetConstraints, item?: HyperNetItem | null, scope?: HyperNetBrowseScope): Promise<readonly HyperNetOffer[]>;
   loadHyperNetSimilarOffers(typeID: number): Promise<readonly HyperNetOffer[]>;
   loadHyperNetActiveTickets(): Promise<ReadonlyMap<number, number>>;
@@ -6864,7 +6865,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   const hyperNetCreationListeners = new Set<(notice: HyperNetCreationNotice) => void>();
   const hyperNetDetailWatches = new Map<number, { listeners: Set<() => void>; attempted: boolean }>();
   let hyperNetSubscriptionQueue = Promise.resolve();
-  const hyperNetAvailabilityChanged = createSignal(0);
+  const globalConfigChanged = createSignal(0);
   const logonSkillsTrainedSignal = createSignal<{ readonly n: number; readonly args: readonly unknown[] } | null>(null);
   const moonExtractionChanged = createSignal(0);
   const characterAttributesChanged = createSignal(0);
@@ -9093,7 +9094,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     }
     // fittingSvc.OnCommunityFittingsUpdated and OnGlobalConfigChanged (machoNet's, at OnGlobalConfigUpdated): the
     // community's fittings let go, and read again.
-    if (method === "OnGlobalConfigUpdated") hyperNetAvailabilityChanged.update(revision => revision + 1);
+    if (method === "OnGlobalConfigUpdated") globalConfigChanged.update(revision => revision + 1);
     if (method === "OnCommunityFittingsUpdated" || method === "OnGlobalConfigUpdated") {
       void communityFittingsChanged().catch(() => {});
       if (method === "OnCommunityFittingsUpdated") return;
@@ -45581,11 +45582,16 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     buyShipSkinrListing,
     loadShipSkinrComponentOffers,
     loadHyperNetAvailability: () => api.getHyperNetAvailability(callOptions),
+    async loadBountyOfficeAvailability() {
+      const { available, values } = await api.getGlobalConfig(["hide_player_bounties"], callOptions);
+      const hidden = values.hide_player_bounties;
+      return available && hidden !== "1" && hidden !== 1 && hidden !== true;
+    },
     projectDiscoveryEnabled: async () => unwrapBool(await bridgeAsk("ProjectDiscovery", "is_enabled", [])) === true,
     hyperNetOfferLink: readonlySignal(hyperNetOfferLink),
     followHyperNetOfferLink,
     takeHyperNetOfferLink,
-    hyperNetAvailabilityChanged: readonlySignal(hyperNetAvailabilityChanged),
+    globalConfigChanged: readonlySignal(globalConfigChanged),
     loadHyperNetOffers,
     loadHyperNetSimilarOffers,
     loadHyperNetActiveTickets,

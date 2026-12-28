@@ -11474,6 +11474,7 @@ const SHIP_BAYS = Object.freeze([
   Object.freeze({ key: "corpse", flag: 174, label: "Corpse bay" }),
   Object.freeze({ key: "booster", flag: 176, label: "Booster bay" }),
   Object.freeze({ key: "subsystem", flag: 177, label: "Subsystem bay" }),
+  Object.freeze({ key: "frigateEscape", flag: 179, label: "Frigate escape bay" }),
   Object.freeze({ key: "ice", flag: 181, label: "Ice hold" }),
   Object.freeze({ key: "asteroid", flag: 182, label: "Asteroid hold" }),
   Object.freeze({ key: "mobileDepot", flag: 183, label: "Mobile depot hold" }),

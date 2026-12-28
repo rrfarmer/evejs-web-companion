@@ -328,6 +328,7 @@ export class NewShipHud {
   onDropOnCargo: (data: DataTransfer) => void = () => {};
   /** A client command run from a HUD button (the scanner pill's, CmdToggleAutopilot): the page runs it as its shortcut would. */
   onCommand: (cmd: string) => void = () => {};
+  readonly cameraButton = document.createElement("button");
   private autopilotOn = false;
   private readonly autopilotRing = document.createElement("div");
   private readonly autopilotDisc = document.createElement("div");
@@ -1098,10 +1099,9 @@ export class NewShipHud {
     Object.assign(heat.style, { position: "absolute", left: `${cx + OVERLOAD_CENTRE[0] - 8}px`, top: `${cy + OVERLOAD_CENTRE[1] - 8}px`, width: "16px", height: "16px",
       pointerEvents: "none", backgroundColor: css(WHITE, 0.75), webkitMask: `url("${heatTex}") center / 16px 16px no-repeat`, mask: `url("${heatTex}") center / 16px 16px no-repeat` });
     // the camera flyout's header: the orbit camera's glyph (idle 0.8)
-    const cam = document.createElement("button");
+    const cam = this.cameraButton;
     cam.type = "button";
-    cam.addEventListener("mouseenter", () => { void playUiEvent("ui_button_soft1_play"); this.due(() => this.showCommandTooltip(cam, "CmdSetCameraOrbit")); });
-    cam.addEventListener("mouseleave", () => this.closeTooltip());
+    cam.addEventListener("mouseenter", () => { void playUiEvent("ui_button_soft1_play"); });
     Object.assign(cam.style, {
       position: "absolute", left: `${25 - 16}px`, top: `${158 - 16}px`, width: "32px", height: "32px", padding: "0", borderRadius: "50%",
       border: "0", background: "radial-gradient(circle, rgba(0,0,0,0.1) 0 14px, transparent 14.5px), radial-gradient(circle, rgba(0,0,0,0.4) 0 15px, transparent 15.5px)",

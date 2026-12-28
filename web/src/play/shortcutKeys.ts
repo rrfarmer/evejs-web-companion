@@ -150,6 +150,7 @@ export function shortcutFromKey(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "alt
  * The modifier-only ones (Ctrl lock, Ctrl+Shift unlock, Shift select, Alt look at) are a click with the modifiers held.
  */
 export const COMBAT_COMMANDS = [
+  "CmdToggleCameraTracking",
   "CmdApproachItem", "CmdOrbitItem", "CmdKeepItemAtRange", "CmdWarpToItem", "CmdDockOrJumpOrActivateGate", "CmdAlignToItem",
   "CmdShowItemInfo", "CmdLockTargetItem", "CmdUnlockTargetItem", "CmdSelectTargetItem", "CmdToggleLookAtItem", "CmdToggleTargetItem", "CmdOpenSelectedCargoContainer", "CmdGetLocationMenuForNavigation", "CmdOpenRadialMenu", "CmdOpenBroadcastRadialMenu", "CmdSendBroadcast_Target",
   "CmdSendBroadcast_HealTarget", "CmdSendBroadcast_WarpToItemID", "CmdSendBroadcast_AlignToItemID", "CmdSendBroadcast_JumpToItemID",

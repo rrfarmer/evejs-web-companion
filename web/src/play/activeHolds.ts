@@ -1,0 +1,46 @@
+import { CARGO_HOLD, SHIP_HOLDS } from "../bridge/shipHolds.ts";
+
+// eveCommands.Open…OfActiveShip opens a separate, toggleable view. Keep flag,
+// attribute and localization lookups in the same table as the cargo tracker.
+const commands = {
+  OpenCargoHoldOfActiveShip: ["cargo", "Cargo hold"],
+  OpenDroneBayOfActiveShip: ["drone", "Drone bay"],
+  OpenFighterBayOfActiveShip: ["fighter", "Fighter bay"],
+  OpenFuelBayOfActiveShip: ["fuel", "Fuel bay"],
+  OpenGeneralMiningHoldOfActiveShip: ["ore", "Mining hold"],
+  OpenMineralHoldOfActiveShip: ["mineral", "Mineral hold"],
+  OpenPlanetaryCommoditiesHoldOfActiveShip: ["planetary", "Planetary commodities hold"],
+  OpenAmmoHoldOfActiveShip: ["ammo", "Ammo hold"],
+  OpenFleetHangarOfActiveShip: ["fleet", "Fleet hangar"],
+  OpenShipMaintenanceOfBayActiveShip: ["shipMaintenance", "Ship maintenance bay"],
+  OpenInfrastructureBayOfActiveShip: ["colony", "Infrastructure hold"],
+  OpenFrigateEscapeBay: ["frigateEscape", "Frigate escape bay"],
+} as const;
+
+export function activeHoldCommand(cmd: string) {
+  if (!Object.hasOwn(commands, cmd)) return null;
+  const [key, title] = commands[cmd as keyof typeof commands];
+  const def = key === "cargo" ? CARGO_HOLD : SHIP_HOLDS.find(h => h.bayKey === key)!;
+  return { key, title, label: def.label, attributeID: def.attributeID };
+}
+
+export type HoldTarget = NonNullable<ReturnType<typeof activeHoldCommand>>;
+type Attributes = Readonly<Record<number, number | null>>;
+
+export function holdAccess(hold: HoldTarget, attributes: Attributes | null | undefined, modular = false) {
+  if (hold.attributeID === null || (attributes?.[hold.attributeID] ?? 0) > 0 ||
+      (hold.key === "drone" && modular)) return "open";
+  if (hold.key === "drone") return "ShipHasNoDroneBay";
+  if (hold.key === "fighter") return "ShipHasNoFighterBay";
+  return "unavailable";
+}
+
+// These already arrive in loadMiningHolds and loadDrones in space.
+const separateReads = new Set(["cargo", "ore", "gas", "ice", "asteroid", "drone"]);
+export function additionalSpaceBays(attributes: Attributes | null | undefined, only: string | null) {
+  return SHIP_HOLDS.flatMap(hold => {
+    const key = hold.bayKey;
+    if (!key || separateReads.has(key) || (only && key !== only)) return [];
+    return only || (attributes?.[hold.attributeID!] ?? 0) > 0 ? [key] : [];
+  });
+}

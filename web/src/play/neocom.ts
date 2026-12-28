@@ -719,7 +719,7 @@ export class Neocom {
   }
 
   // BtnDataNode.IsButtonInScope. Preserve unavailable pins in the saved layout.
-  private readonly unavailable = new Set(["hyperNet", "projectDiscovery"]);
+  private readonly unavailable = new Set(["hyperNet", "projectDiscovery", "bountyOffice"]);
   private refreshAvailability = () => {};
 
   private setAvailable(id: string, available: boolean): void {
@@ -734,6 +734,9 @@ export class Neocom {
 
   setProjectDiscoveryAvailable(available: boolean): void {
     this.setAvailable("projectDiscovery", available);
+  }
+  setBountyOfficeAvailable(available: boolean): void {
+    this.setAvailable("bountyOffice", available);
   }
 
   setHyperNetAvailable(available: boolean): void {

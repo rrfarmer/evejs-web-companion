@@ -108,6 +108,8 @@ import { aggressorFlagHolds, gridBracketWanted, iconAndBackgroundFlags, type Bra
 import { panelErrorWords } from "../bridge/refusals.ts";
 import { PlayWindow, clientTexture } from "./window.ts";
 import { StanceButtons } from "./stanceButtons.ts";
+import { alternateCamerasAllowed, cameraChoices, FlightCamera, type CameraMode } from "./flightCamera.ts";
+import { PovInstrument } from "./povInstrument.ts";
 import type { ShipStances } from "../bridge/shipStance.ts";
 import { bloomFor, type Bloom } from "../three/bloom.ts";
 import { DynamicExposure } from "../three/exposure.ts";
@@ -659,6 +661,10 @@ export class SpaceView {
     return m;
   }
   private readonly controls: OrbitControls;
+  private readonly flightCamera = new FlightCamera();
+  private readonly attitude = new PovInstrument();
+  private readonly cameraButton: HTMLButtonElement;
+  private autoTracking = false;
   private readonly brackets = document.createElement("div");
   /** The sensor overlay's layer (uicore.layer.sensorSuite) and its site brackets by scan id. */
   private readonly sensorLayer = document.createElement("div");
@@ -1156,6 +1162,7 @@ export class SpaceView {
   /** The Neocom's character sheet button portrait (ButtonCharacterIcon). */
   setHyperNetAvailable(available: boolean): void { this.neocom?.setHyperNetAvailable(available); }
   setProjectDiscoveryAvailable(available: boolean): void { this.neocom?.setProjectDiscoveryAvailable(available); }
+  setBountyOfficeAvailable(available: boolean): void { this.neocom?.setBountyOfficeAvailable(available); }
 
   setNeocomPortrait(url: string | null, fallback: string | null = null): void { this.neocom?.setPortrait(url, fallback); }
   /** The Neocom's skills button gauges (ButtonSkills). */
@@ -1665,6 +1672,7 @@ export class SpaceView {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.root.appendChild(this.renderer.domElement);
+    this.root.appendChild(this.attitude.root);
     // HANDEDNESS: the image mirrored into the client's
     this.renderer.domElement.style.transform = "scaleX(-1)";
     this.brackets.className = "brackets";
@@ -1710,6 +1718,17 @@ export class SpaceView {
     this.actions = actions;
     this.modeEl = this.root.querySelector(".ship-mode")!;
     this.root.insertBefore(this.shipHud.root, this.modeEl);
+    this.cameraButton = this.shipHud instanceof NewShipHud ? this.shipHud.cameraButton : document.createElement("button");
+    if (!(this.shipHud instanceof NewShipHud)) {
+      this.cameraButton.type = "button";
+      this.cameraButton.appendChild(document.createElement("img"));
+      this.shipHud.root.appendChild(this.cameraButton);
+    }
+    this.cameraButton.classList.add("flight-camera-button");
+    this.cameraButton.setAttribute("aria-haspopup", "menu");
+    this.cameraButton.addEventListener("click", () => this.showCameras());
+    try { this.autoTracking = localStorage.getItem(this.trackingKey()) === "true"; } catch { /* session setting only */ }
+    this.refreshCameraButton();
     if (options.stances) {
       this.stanceButtons = new StanceButtons(this.shipHud.root, options.stances, cmd => this.actions.runCommand?.(cmd));
     }
@@ -2129,14 +2148,23 @@ export class SpaceView {
     // ExplosionCameraController yields to the primary camera on a left release,
     // left drag, or wheel input over the scene.
     this.renderer.domElement.addEventListener("pointerup", e => {
+      if (e.button === 0) this.flightCamera.center();
       if (e.button === 0) this.endExplosionCamera();
     });
+    this.renderer.domElement.addEventListener("lostpointercapture", () => this.flightCamera.center());
     this.renderer.domElement.addEventListener("pointermove", e => {
+      if (this.flightCamera.mode === "pov" && (e.buttons & 1)) this.flightCamera.freeLook(this.camera, e.movementX, e.movementY);
       if (e.buttons & 1) this.endExplosionCamera();
     });
     this.renderer.domElement.addEventListener("wheel", e => {
+      if (this.flightCamera.mode === "pov") {
+        e.preventDefault();
+        this.flightCamera.zoomPOV(this.camera, e.deltaY);
+        e.stopImmediatePropagation();
+        return;
+      }
       if (this.endExplosionCamera()) e.stopImmediatePropagation();
-    }, { capture: true, passive: true });
+    }, { capture: true, passive: false });
     // a click in space: with a combat command loaded, on the object under it (its pick); else the selection cleared
     // navigation.CheckStartMoveCommand / OnMouseMove / OnMouseExit: the move command started with Approach held and no
     // button down, dropped by a left drag, and on leaving space before its first point
@@ -2574,6 +2602,11 @@ export class SpaceView {
     if (this.moveCmd || (e.buttons & 2)) return;
     const from = this.lastLeftPress;
     if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 6) return;
+    if (this.flightCamera.mode === "pov") {
+      const heading = this.camera.getWorldDirection(new THREE.Vector3());
+      void this.act("Move", () => this.actions.gotoDirection(heading.x, heading.y, -heading.z));
+      return;
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
@@ -2596,6 +2629,10 @@ export class SpaceView {
 
   /** stateSvc.SetState(itemID, selected, 1): the object selected, with no click's combat command or scan run on it. */
   private setSelectedState(itemID: number | null): void {
+    if (itemID !== this.selected && itemID !== null && this.autoTracking && this.flightCamera.mode === "orbit" &&
+        !this.combat && !this.modifierCombat() && !this.dscanKey) {
+      this.trackObject(itemID);
+    }
     this.selected = itemID;
     this.options.onSelectionChange?.(itemID);
     // overviewWindow.OnScrollSelectionChange and inSpaceBracket.OnClick:
@@ -2749,10 +2786,7 @@ export class SpaceView {
   }
 
   trackObjectiveTarget(itemID: number): void {
-    if (this.selected === itemID) {
-      this.endExplosionCamera();
-      this.trackedObjective = itemID;
-    }
+    if (this.selected === itemID) this.trackObject(itemID);
   }
 
   highlightObjectiveTarget(itemID: number, on: boolean): void {
@@ -2795,8 +2829,74 @@ export class SpaceView {
     return entries.map(({ title, run }) => ({ title, run: () => { void this.act(title, run).then(() => this.refreshTargets()); } }));
   }
 
+  private trackingKey(): string {
+    return "flight.pilot." + (this.options.overviewPilotID ?? "guest") + ".orbitCameraAutoTracking";
+  }
+
+  private toggleAutoTracking(): void {
+    this.autoTracking = !this.autoTracking;
+    try { localStorage.setItem(this.trackingKey(), String(this.autoTracking)); } catch { /* session setting only */ }
+    if (!this.autoTracking) this.trackedObjective = null;
+    this.refreshCameraButton();
+    this.toast("Automatic camera tracking " + (this.autoTracking ? "on" : "off"));
+  }
+
+  private refreshCameraButton(): void {
+    const active = cameraChoices.find(choice => choice.mode === this.flightCamera.mode)!;
+    const button = this.cameraButton;
+    button.dataset.camera = active.mode;
+    button.dataset.autoTracking = String(this.autoTracking);
+    button.setAttribute("aria-label", "Camera controls");
+    button.title = active.name + " · Camera controls";
+    const icon = button.querySelector("img");
+    if (icon) {
+      icon.alt = "";
+      icon.width = icon.height = 16;
+      icon.src = clientTexture("res:/UI/Texture/eveicon/category_icons/" + active.icon + "_camera_16px.png");
+    }
+  }
+
+  private showCameras(): void {
+    const rect = this.cameraButton.getBoundingClientRect();
+    const other = alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null);
+    const label = (text: string, cmd: string) => text + (shortcutOf(cmd) ? "   (" + shortcutOf(cmd) + ")" : "");
+    this.contextMenu.open(rect.right, rect.top, [
+      ...cameraChoices.map(choice => ({
+        label: label(choice.name, choice.command),
+        checked: this.flightCamera.mode === choice.mode,
+        disabled: choice.mode !== "orbit" && !other ? "Camera unavailable in this system" : null,
+        run: () => this.switchCamera(choice.mode),
+      })),
+      null,
+      { label: label("Automatic tracking", "CmdToggleAutoTracking"), checked: this.autoTracking,
+        checkbox: true, run: () => this.toggleAutoTracking() },
+    ]);
+  }
+
+  private switchCamera(mode: CameraMode): void {
+    if (this.gateJump && !this.gateJump.returned) return;
+    if (mode !== "orbit" && !alternateCamerasAllowed(this.live.hello?.solarSystemID ?? null)) return;
+    this.endExplosionCamera();
+    this.stopEntryCamera();
+    this.undockCam = null;
+    this.trackedObjective = null;
+    if (mode === "orbit" && this.lookAt !== null) this.framedFor = null;
+    this.lookAt = this.framedLook = null;
+    this.flightCamera.change(mode, this.camera, this.controls);
+    this.attitude.root.hidden = mode !== "pov";
+    this.refreshCameraButton();
+  }
+
+  private trackObject(itemID: number | null): void {
+    if (this.flightCamera.mode === "pov" || this.gateJump && !this.gateJump.returned) return;
+    this.endExplosionCamera();
+    this.stopEntryCamera();
+    this.undockCam = null;
+    this.trackedObjective = itemID === (this.lookAt ?? this.snapshot?.ship?.itemID) ? null : itemID;
+  }
+
   private aimSpaceCamera(direction: THREE.Vector3): void {
-    if (!this.controls.enabled) return;
+    if (!this.controls.enabled || this.flightCamera.mode === "pov") return;
     const dist = this.camera.position.distanceTo(this.controls.target);
     if (setCameraDistance(this.camera.position, this.controls.target, direction.clone().negate(), dist)) this.controls.update();
   }
@@ -2905,7 +3005,7 @@ export class SpaceView {
     out.push({ key: "look", title: "Look At", icon: icon("look_at"), run: async () => this.focusOn(id) });
     // UI/Inflight/SetAsCameraInterest: the camera tracks it (actionConst: camera_track)
     out.push({ key: "track", title: this.actions.word?.("UI/Inflight/SetAsCameraInterest") ?? "Track", icon: icon("camera_track"),
-      run: async () => { this.endExplosionCamera(); this.trackedObjective = id; } });
+      run: async () => this.trackObject(id) });
     const showInfo = this.options.showInfo;
     if (showInfo) out.push({ key: "info", title: "Show Info", icon: icon("show_info"), run: async () => showInfo(id, e.typeID ?? null) });
     const drill = this.autoMoonMinerEntry(e);
@@ -3148,6 +3248,8 @@ export class SpaceView {
 
   private focusOn(id: number | null): void {
     this.endExplosionCamera();
+    if (this.flightCamera.mode === "pov") this.switchCamera("orbit");
+    this.trackedObjective = null;
     this.lookAt = id;
   }
 
@@ -3157,6 +3259,7 @@ export class SpaceView {
   }
 
   private beginExplosionCamera(entity: Entity, start: Promise<number | null>): void {
+    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
     this.stopEntryCamera();
     this.undockCam = null;
     this.trackedObjective = null;
@@ -3344,6 +3447,7 @@ export class SpaceView {
   }
 
   private beginJumpCamera(wormholeEndpoint?: number): void {
+    if (this.flightCamera.mode !== "orbit") this.switchCamera("orbit");
     this.endExplosionCamera();
     this.stopEntryCamera();
     const eye = this.camera.position, target = this.controls.target;
@@ -3909,6 +4013,15 @@ export class SpaceView {
     const scanFromSlider = cmd === "CmdRefreshDirectionalScan" && t instanceof HTMLInputElement
       && t.type === "range" && this.dscan?.window.root.contains(t);
     if (!scanFromSlider && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const camera = cameraChoices.find(choice => choice.command === cmd);
+    if (camera || cmd === "CmdToggleAutoTracking") {
+      if (this.options.mapInFront?.() || this.systemMap?.isActive || e.defaultPrevented) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (camera) this.switchCamera(camera.mode);
+      else this.toggleAutoTracking();
+      return;
+    }
     // ResetTagSequences: commandMemory cleared; a CmdTagItem_* outside a fleet does nothing (not loaded)
     if (cmd === "ResetTagSequences") { e.preventDefault(); this.tagMemory.clear(); return; }
     if (cmd.startsWith("CmdTagItem_") && !this.actions.inFleet?.()) { e.preventDefault(); return; }
@@ -4011,6 +4124,7 @@ export class SpaceView {
       if (this.options.mapInFront?.()) return;
       const direction = cmd === "CmdZoomIn" ? -1 : 1;
       if (this.systemMap?.isActive) { this.systemMap.zoomStep(direction); return; }
+      if (this.flightCamera.mode === "pov") { this.flightCamera.zoomPOV(this.camera, direction); return; }
       if (!this.controls.enabled || !this.controls.enableZoom) return;
       const r = this.renderer.domElement.getBoundingClientRect();
       this.renderer.domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: direction * 100, deltaMode: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
@@ -4385,6 +4499,7 @@ export class SpaceView {
       }
       case "CmdShowItemInfo": this.options.showInfo?.(id, e?.typeID ?? null); break;
       case "CmdToggleLookAtItem": this.focusOn(this.lookAt === id ? null : id); break;
+      case "CmdToggleCameraTracking": this.trackObject(this.trackedObjective === id ? null : id); break;
       case "CmdSelectTargetItem": break;
       // CmdSendBroadcast_Target (X): fleetSvc.SendBroadcast_Target - SendBubbleBroadcast('Target') on the thing clicked
       case "CmdSendBroadcast_Target": this.actions.broadcastOnItem?.("Target", id, e?.typeID ?? null); break;
@@ -4520,7 +4635,7 @@ export class SpaceView {
       ? { label: say("UI/Inflight/ResetCamera", "Look At My Ship"), icon: RADIAL_ICON("res:/UI/Texture/classes/RadialMenuActions/resetCamera.png"), run: () => this.focusOn(null) }
       : { label: say("UI/Inflight/LookAtObject", "Look At"), icon: icon(20), run: () => this.focusOn(id) };
     // setInterestOption (44_32_65): the camera tracks it; bookMarkOption (bookmark.png): Save Location
-    const setInterest: RadialOption = { label: say("UI/Inflight/SetAsCameraInterest", "Set as Camera Interest"), icon: icon(65), run: () => { this.endExplosionCamera(); this.trackedObjective = id; } };
+    const setInterest: RadialOption = { label: say("UI/Inflight/SetAsCameraInterest", "Set as Camera Interest"), icon: icon(65), run: () => this.trackObject(id) };
     const bookmark: RadialOption = { label: say("UI/Inflight/BookmarkLocation", "Save Location..."), icon: RADIAL_ICON("res:/UI/Texture/Icons/bookmark.png"), disabled: !this.actions.saveLocation, run: () => this.actions.saveLocation?.(id, e.typeID ?? null) };
     let options: (RadialOption | null)[];
     if (e.isSelf) {
@@ -5679,7 +5794,7 @@ export class SpaceView {
         ...(this.actions.autopilotOn?.() ? [] : [{ path: "UI/Inflight/ActivateAutopilot", label: word("UI/Inflight/ActivateAutopilot", "Activate Autopilot"), run: () => this.actions.runCommand?.("CmdToggleAutopilot") }]),
         // (one group with Track and Look At My Ship: the menu as menuDataFactory.CreateMenuDataWithEntries shows it, read
         // through gridcheck on the client's own ship - no line between Activate Autopilot and Track)
-        ...(this.trackedObjective === id ? [] : [{ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => { this.endExplosionCamera(); this.trackedObjective = id; } }]),
+        ...(this.trackedObjective === id ? [] : [{ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => this.trackObject(id) }]),
         { path: "UI/Inflight/ResetCamera", label: word("UI/Inflight/ResetCamera", "Look At My Ship"), run: () => this.focusOn(null) },
         null,
         showInfo,
@@ -5822,7 +5937,7 @@ export class SpaceView {
     // camera already looks at
     if (!warping && this.lookAt === id) out.push({ path: "UI/Inflight/ResetCamera", label: word("UI/Inflight/ResetCamera", "Look At My Ship"), run: () => this.focusOn(null) });
     else if (!warping && group !== 7 && group !== 8) out.push({ path: "UI/Inflight/LookAtObject", label: word("UI/Inflight/LookAtObject", "Look at"), run: () => this.focusOn(id) });
-    out.push({ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => { this.endExplosionCamera(); this.trackedObjective = id; } });
+    out.push({ path: "UI/Inflight/SetAsCameraInterest", label: word("UI/Inflight/SetAsCameraInterest", "Track"), run: () => this.trackObject(id) });
     // (OfferCancelLockTarget: a lock being made offers no Lock Target here, its Cancel Locking Attempt at the menu's end)
     const lockingNow = !this.locked.has(id) && (this.lockingIDs.has(id) || this.acquiringTargets.has(id));
     if (this.locked.has(id)) out.push({ path: "UI/Inflight/UnlockTarget", label: word("UI/Inflight/UnlockTarget", "Unlock Target"), icon: I("target"), run: run("Unlock Target", () => this.actions.unlock(id)) });
@@ -6517,7 +6632,8 @@ export class SpaceView {
       if (this.lookAt !== null && !seen.has(this.lookAt)) this.lookAt = null;
       const looked = this.lookAt === null ? null : this.marks.get(this.lookAt);
       const want = looked?.position ?? new THREE.Vector3();
-      const shift = want.clone().sub(this.controls.target);
+      const shift = this.flightCamera.mode === "pov" ? new THREE.Vector3()
+        : this.flightCamera.pivotShift(want, this.controls.target, this.lookAt !== this.framedLook);
       const focused = shift.lengthSq() === 0
         || translateCameraPose(this.camera.position, this.controls.target, shift);
       // Authored landmarks can have a much smaller collision ball than their visual model.
@@ -6528,7 +6644,7 @@ export class SpaceView {
           ? (model?.userData.boundingSphere as number[] | null | undefined)?.[3] ?? (model?.userData.radius as number | undefined)
           : undefined;
         const size = visualRadius ?? (this.lookAt !== null ? snap?.entities.find((e) => e.itemID === this.lookAt)?.radius ?? null : ego?.radius ?? null);
-        if (size !== null) this.frameShip(size);
+        if (size !== null && this.flightCamera.mode !== "pov") this.frameShip(size, this.flightCamera.mode === "tactical");
       }
       if (this.trackedObjective !== null) {
         const tracked = seen.has(this.trackedObjective) ? this.marks.get(this.trackedObjective) : null;
@@ -6814,7 +6930,14 @@ export class SpaceView {
       const e = active !== null ? this.snapshot?.entities.find((x) => x.itemID === active) : undefined;
       activeTargetName.set(e ? this.nameOf(e) : null);
     }
-    if (this.controls.enabled) this.controls.update();
+    if (this.flightCamera.mode === "pov" && ego) {
+      const holder = this.marks.get(ego.itemID);
+      if (holder) {
+        const model = holder.userData.model as THREE.Object3D | undefined;
+        const size = model?.userData.boundingSphere?.[3] ?? model?.userData.radius;
+        this.flightCamera.updatePOV(this.camera, this.controls, holder, Number.isFinite(size) && size > 0 ? size : ego.radius * 1.2);
+      }
+    } else if (this.controls.enabled) this.controls.update();
     // the shake: the point looked at moved across the view for this frame (the controls look at their target again next)
     const shakeSim = bracketSimNow ?? now;
     this.shake.updateWarp(settings.cameraShakeEnabled && ego?.mode === "WARP", egoSpeed, ego?.maxVelocity ?? 0, shakeSim);
@@ -6844,6 +6967,7 @@ export class SpaceView {
     const across = (this.camera.projectionMatrix.elements[0] ?? 1) * this.renderer.domElement.width;
     let culled = 0, boostersHidden = 0, boostersFar = 0, childMeshesHidden = 0, outOfView = 0;
     this.camera.updateMatrixWorld();
+    if (!this.attitude.root.hidden) this.attitude.draw(this.camera, h);
     const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     const lod = lodSettings(settings), ahead = this.camera.getWorldDirection(new THREE.Vector3()), centre = new THREE.Vector3();
     for (const [id, m] of this.marks) {

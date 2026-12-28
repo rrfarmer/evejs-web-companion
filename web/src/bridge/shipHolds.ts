@@ -42,7 +42,7 @@ export const SHIP_HOLDS: readonly ShipHold[] = Object.freeze([
   { holdName: "ShipColonyResourcesHold", attributeID: 5646, flag: 185, label: "UI/Ship/InfrastructureHold", bayKey: "colony" },
   { holdName: "ShipIceHold", attributeID: 3136, flag: 181, label: "UI/Ship/IceHold", bayKey: "ice" },
   { holdName: "ShipIndustrialShipHold", attributeID: 1564, flag: 142, label: "UI/Ship/IndustrialShipHold", bayKey: "industrialShip" },
-  { holdName: "ShipFrigateEscapeBay", attributeID: 3020, flag: 179, label: "UI/Ship/FrigateEscapeBay", bayKey: null },
+  { holdName: "ShipFrigateEscapeBay", attributeID: 3020, flag: 179, label: "UI/Ship/FrigateEscapeBay", bayKey: "frigateEscape" },
   { holdName: "ShipSubsystemHold", attributeID: 2675, flag: 177, label: "UI/Ship/SubsystemBay", bayKey: "subsystem" },
   { holdName: "ShipSmallShipHold", attributeID: 1561, flag: 139, label: "UI/Ship/SmallShipHold", bayKey: "smallShip" },
   { holdName: "ShipShipHold", attributeID: 1560, flag: 138, label: "UI/Ship/ShipHold", bayKey: "ship" },

@@ -52,6 +52,7 @@
   import { resolvedName, nameKey, type NameRef } from "../store/names.ts";
   import { CORP_PROJECTS_DIVISION, divisionLabel } from "../bridge/inventoryShip.ts";
   import { SHIP_HOLDS, CARGO_HOLD } from "../bridge/shipHolds.ts";
+  import { additionalSpaceBays } from "../play/activeHolds.ts";
   // TreeViewEntry.OnMouseEnter: PlaySound(uiconst.SOUND_ENTRY_HOVER), ui_button_soft2_play
   import { playUiEvent } from "../play/uiAudio.ts";
   import type { ShipConfig } from "../bridge/shipConfig.ts";
@@ -212,6 +213,25 @@
   // with each read of the station's inventory, which every move and every change of the ship's items brings
   let activeBays = $state.raw<{ readonly shipID: number; readonly bays: readonly ShipBay[] } | null>(null);
   let activeBaysRead = 0;
+  let activeBaysPending = $state(false);
+  const spaceHull = $derived(!docked && !containerMode ? ship?.itemID ?? null : null);
+  // A new scene snapshot does not imply a new inventory. Observe the hull,
+  // supported bay keys and inventory updates independently of movement.
+  const spaceBays = $derived(spaceHull === null ? "" : additionalSpaceBays(
+    $fitting.activeShipID === spaceHull ? $fitting.shipAttributes : null, bayMode).join(","));
+  $effect(() => {
+    const id = spaceHull, keys = spaceBays;
+    if (!id || !keys) return;
+    void $mining.holds;
+    let current = true;
+    activeBaysPending = true;
+    void flow.readShipBays(id, keys.split(",")).then(bays => {
+      if (current) activeBays = { shipID: id, bays };
+    }).catch(() => {
+      if (current) activeBays = null;
+    }).finally(() => { if (current) activeBaysPending = false; });
+    return () => { current = false; activeBaysPending = false; };
+  });
   $effect(() => {
     if (!docked || containerMode || !ship) return;
     void $inventoryState.cargo.rows;
@@ -220,7 +240,11 @@
     const keys = held?.filter((bay) => bay.present !== false && bay.key !== "cargo").map((bay) => bay.key) ?? [];
     if (held && !keys.length) return; // a hull with no bay but its cargo
     const read = ++activeBaysRead;
-    void flow.readShipBays(shipID, keys).then((bays) => { if (read === activeBaysRead) activeBays = { shipID, bays }; }).catch(() => {});
+    activeBaysPending = true;
+    void flow.readShipBays(shipID, keys).then((bays) => { if (read === activeBaysRead) activeBays = { shipID, bays }; })
+      .catch(() => { if (read === activeBaysRead) activeBays = null; })
+      .finally(() => { if (read === activeBaysRead) activeBaysPending = false; });
+    return () => { activeBaysRead++; activeBaysPending = false; };
   });
   /** A place in the flown ship is judged by the ship opened (store.inventory.openShip), which a hangar ship may be. */
   async function activeShipOpened(...keys: readonly string[]): Promise<void> {
@@ -254,7 +278,7 @@
   type BayItem = NonNullable<Bay["items"]>[number];
   // treeData.TreeDataShip.GetChildren: the ship's bays in this order (the drone bay first, then the holds as its checks run)
   const TREE_ORDER = ["drone", "fighter", "shipMaintenance", "fleet", "fuel", "ore", "asteroid", "ice", "gas", "mineral", "salvage", "ship", "smallShip",
-    "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse", "booster", "subsystem", "mobileDepot", "colony", "expedition"];
+    "mediumShip", "largeShip", "industrialShip", "ammo", "commandCenter", "planetary", "quafe", "corpse", "booster", "subsystem", "frigateEscape", "mobileDepot", "colony", "expedition"];
   const JETTISONABLE_FLAGS: ReadonlySet<number> = new Set([5, 134, 136, 143, 149, 182, 135, 181, 185, 188]);
   const treeRank = (key: string) => { const i = TREE_ORDER.indexOf(key); return key === "cargo" ? -1 : i < 0 ? TREE_ORDER.length : i; };
   const droneBayCapacity = $derived(($fitting.shipAttributes?.[283] as number | undefined) ?? null);
@@ -345,6 +369,16 @@
       const items = ($drones.bay ?? []).map((d) => ({ itemID: d.itemID, typeID: d.typeID, quantity: d.quantity < 0 ? 1 : d.quantity, singleton: d.quantity < 0, categoryID: 18 }));
       const used = items.reduce((n, i) => n + (volumes[String(i.typeID)] ?? 0) * i.quantity, 0);
       out.push({ key: "drone", label: word("UI/Ship/DroneBay", "Drone Bay"), items, capacity: droneBayCapacity, used });
+    }
+    if (spaceHull && spaceBays && activeBays?.shipID === spaceHull) {
+      const keys = new Set(spaceBays.split(","));
+      for (const sb of activeBays.bays) {
+        if (!keys.has(sb.key) || sb.present !== true) continue;
+        const def = SHIP_HOLDS.find(h => h.bayKey === sb.key);
+        out.push({ key: sb.key, label: def ? word(def.label, sb.label) : sb.label,
+          items: sb.items?.map(i => ({ ...i, quantity: i.quantity < 0 ? 1 : i.quantity })) ?? null,
+          capacity: sb.capacity?.capacity ?? null, used: sb.capacity?.used ?? null });
+      }
     }
     return out.sort((a, b) => treeRank(a.key) - treeRank(b.key));
   });
@@ -1561,8 +1595,10 @@
     <div class="items" role="list" tabindex="-1" onclick={(e) => { selected = []; (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }} onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); e.stopPropagation(); selected = shown.map((i) => i.itemID); } else if (!e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { if (viewMode !== "icons") { e.preventDefault(); e.stopPropagation(); browseItems(e.key === "ArrowUp", e.shiftKey, e.currentTarget as HTMLElement); } } else if (!e.ctrlKey && !e.altKey && (e.key === "Home" || e.key === "End")) { e.preventDefault(); e.stopPropagation(); scrollListHomeEnd(e.currentTarget.firstElementChild as HTMLElement ?? e.currentTarget, e.key === "End"); } }} oncontextmenu={(e) => { e.preventDefault(); menu.open(e.clientX, e.clientY, containerMenu()); }}
       ondragover={areaDragOver} ondragleave={areaDragLeave}
       ondrop={(e) => { addStacks = null; if (dragging && dragging.from !== areaKey) void dropOn(areaKey, e); }}>
-      {#if !bay && bayMode && docked && !dockedLoading}
-        <p role="status" class="none">{bayMode === "corpHangar" ? $inventoryState.corp.reason || "No accessible corporation hangar here." : "This inventory location is unavailable."}</p>
+      {#if !bay && bayMode && !dockedLoading && !activeBaysPending && (docked || spaceBays)}
+        <p role="status" class="none">{bayMode !== "corpHangar" ? "This inventory location is unavailable." :
+          $inventoryState.corp.reason === "NO_CORP_OFFICE" ? "Your corporation has no office here." :
+          "No accessible corporation hangar here."}</p>
       {:else if dockedLoading || bay && bay.items === null}
         <p class="none">…</p>
       {:else if !shown.length}

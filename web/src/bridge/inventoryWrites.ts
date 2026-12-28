@@ -101,7 +101,7 @@ export async function mergeStacks(
 export const BAY_FLAGS: Readonly<Record<string, number>> = Object.freeze({
   cargo: 5, drone: 87, shipMaintenance: 90, fuel: 133, ore: 134, gas: 135, mineral: 136, salvage: 137, ship: 138,
   smallShip: 139, mediumShip: 140, largeShip: 141, industrialShip: 142, ammo: 143, commandCenter: 148,
-  planetary: 149, quafe: 154, fleet: 155, fighter: 158, corpse: 174, booster: 176, subsystem: 177, ice: 181,
+  planetary: 149, quafe: 154, fleet: 155, fighter: 158, corpse: 174, booster: 176, subsystem: 177, frigateEscape: 179, ice: 181,
   asteroid: 182, mobileDepot: 183, colony: 185, expedition: 188,
 });
 
