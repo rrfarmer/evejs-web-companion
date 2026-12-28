@@ -105,7 +105,8 @@ const sdeDir = localFlight ? path.join(eveRoot, "_local", "sde", "eve-online-sta
     path.join(sdeRoot, `eve-online-static-data-${SDE_BUILD}-jsonl`),
 );
 // The local asset reader runs as a child process and needs the same export.
-if (localFlight) process.env.EVEJS_SDE_DIR = sdeDir;
+if (localFlight) process.env.EVE_LOCAL_SDE_DIR = sdeDir;
+const clientPath = localFlight ? process.env.EVE_LOCAL_RESOURCES : process.env.EVEJS_CLIENT_ROOT;
 
 module.exports = {
   localFlight,
@@ -131,16 +132,16 @@ module.exports = {
   // holding `tq` and `ResFiles`). Its localisation data is read from there, at
   // run time, for the text of the labels the server sends. Unset: no client's
   // words, and the web client words what it can itself.
-  clientRoot: process.env.EVEJS_CLIENT_ROOT ? path.resolve(process.env.EVEJS_CLIENT_ROOT) : null,
+  clientRoot: clientPath ? path.resolve(clientPath) : null,
   clientLanguage: (process.env.EVEJS_CLIENT_LANGUAGE || "en-us").trim().toLowerCase(),
   // The 64-bit Python 3 that hosts the client's own Python when one of the
   // client's built data tables is read (src/clientData/clientBuiltData.js).
-  clientPython: process.env.EVEJS_PYTHON || "python",
+  clientPython: (localFlight ? process.env.EVE_LOCAL_PYTHON : process.env.EVEJS_PYTHON) || "python",
   // Whether game-port pilots run that client's own Python, the native client
   // layer (docs/native-layer-optional-plan.md). "auto", the default, runs it
   // when clientRoot names an install. "off" never does; the install's words
   // and data are still read for the page. server.js refuses any other value.
-  nativeClient: (process.env.EVEJS_NATIVE_CLIENT || "auto").trim().toLowerCase(),
+  nativeClient: localFlight ? "off" : (process.env.EVEJS_NATIVE_CLIENT || "auto").trim().toLowerCase(),
   // Which emulator this BFF sits in front of. "evesharper" (the default) has NO REST gateway: the game port is the
   // only door, accounts sign in with their real password (held in this process's memory only, src/heldCredentials.js)
   // and nothing on the login -> roster -> select journey calls src/eveGatewayClient.js. "evejs" is the Node
@@ -150,7 +151,7 @@ module.exports = {
   port: Number.parseInt(process.env.PORT || "26500", 10) || 26500,
   // A browser sends a cookie to every port of a host. Two companions on one host need two names, or each sign-in
   // replaces the other one's.
-  sessionCookieName: (process.env.EVEJS_SESSION_COOKIE_NAME || "").trim() || "evejs_web_poc",
+  sessionCookieName: localFlight ? "local_flight" : (process.env.EVEJS_SESSION_COOKIE_NAME || "").trim() || "evejs_web_poc",
   sessionTtlMs: 12 * 60 * 60 * 1000,
   // Farmer's hosted grant is bounded to 72 hours; its token remains valid
   // through the additional bounded home/dock cleanup window.

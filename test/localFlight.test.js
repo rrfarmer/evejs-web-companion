@@ -5,7 +5,9 @@ const test = require("node:test");
 const { EventEmitter } = require("node:events");
 const { configureLocalFlight, flightHeaders, localImage } = require("../src/localFlight");
 const { worldGateway, WORLD_GATEWAY } = require("../src/gamePort/worldGateway");
-const { createPublicGateway } = require("../src/gamePort/publicGateway");
+const { createPublicGateway, publicGatewayUrl } = require("../src/gamePort/publicGateway");
+const { gameEndpoint } = require("../src/gamePort/tcp");
+const { pilotTransportSetting } = require("../src/pilotTransport");
 const { createFlightTables } = require("../src/clientData/flightTables");
 const { overviewFilters, compressionPairs } = require("../scripts/flight-assets");
 
@@ -39,16 +41,37 @@ test("offline flight ignores old deployment endpoints, tokens and native mode", 
   env.EVEJS_ICON_CACHE_DIR = "stale";
   configureLocalFlight(env);
   assert.deepEqual([env.HOST, env.PORT, env.EVE_BACKEND], ["127.0.0.1", "26500", "evesharper"]);
-  assert.equal(env.EVEJS_GAME_HOST, env.HOST);
-  assert.equal(env.EVEJS_XMPP_HOST, env.HOST);
-  assert.equal(env.EVEJS_NATIVE_CLIENT, "off");
-  assert.equal(env.EVEJS_PILOT_TRANSPORT, "gameport");
-  assert.equal(env.EVEJS_PILOT_TRANSPORT_OVERRIDES, "");
-  assert.equal(env.EVEJS_PUBLIC_GATEWAY_URL, WORLD_GATEWAY);
-  assert.equal(env.EVEJS_GATEWAY_URL, undefined);
-  assert.equal(env.EVEJS_WEB_GATEWAY_TOKEN, undefined);
-  assert.equal(env.EVEJS_GAMESTORE_DB, undefined);
-  assert.equal(env.EVEJS_ICON_CACHE_DIR, undefined);
+  assert.equal(env.EVE_LOCAL_FLIGHT, "1");
+  assert.deepEqual(Object.keys(env).filter(k => /^EVEJS_/i.test(k)), []);
+  // Even a stale .env loaded after configuration cannot reroute the pilot.
+  Object.assign(env, {
+    EVEJS_GAME_HOST: "outside.invalid", EVEJS_GAME_PORT: "1234", EVEJS_PILOT_TRANSPORT: "gateway",
+    EVEJS_PUBLIC_GATEWAY_URL: "https://outside.invalid", EVEJS_PILOT_TRANSPORT_OVERRIDES: "first=gateway",
+  });
+  assert.deepEqual(gameEndpoint(env), { host: "127.0.0.1", port: 26000 });
+  assert.equal(publicGatewayUrl(env, "outside.invalid"), WORLD_GATEWAY);
+  const policy = pilotTransportSetting(env);
+  assert.equal(policy.fallback, "gameport");
+  assert.equal(policy.transportFor({ userName: "first" }), "gameport");
+  assert.equal(policy.overrides.size, 0);
+});
+
+test("local resources, cookie and XMPP use the flight profile in a clean process", () => {
+  const { execFileSync } = require("node:child_process");
+  const path = require("node:path");
+  const script = `
+    const config = require("./src/config");
+    const chat = require("./src/evejsXmppChat");
+    process.env.EVEJS_XMPP_HOST = "outside.invalid";
+    process.env.EVEJS_XMPP_PORT = "1234";
+    console.log(JSON.stringify([config.clientRoot, config.clientPython, config.sessionCookieName,
+      config.nativeClient, config.sdeDir === process.env.EVE_LOCAL_SDE_DIR, chat.xmppHost(), chat.xmppPort()]));
+  `;
+  const root = path.resolve(__dirname, "..");
+  const env = { ...process.env, EVE_LOCAL_FLIGHT: "1", EVE_LOCAL_RESOURCES: "test-res", EVE_LOCAL_PYTHON: "test-python",
+    EVEJS_CLIENT_ROOT: "legacy", EVEJS_PYTHON: "legacy", EVEJS_SESSION_COOKIE_NAME: "legacy", EVEJS_NATIVE_CLIENT: "auto" };
+  const result = execFileSync(process.execPath, ["-e", script], { cwd: root, env, windowsHide: true, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(result), [path.join(root, "test-res"), "test-python", "local_flight", "off", true, "127.0.0.1", 5222]);
 });
 
 test("flight page and image relay only allow local origins", () => {

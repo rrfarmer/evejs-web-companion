@@ -499,7 +499,7 @@
         {#if briefing}
           <h2>Cell population analysis</h2>
           <p>Each dot represents a cell. Look for groups of dots that cluster together. Draw a closed outline around each distinct population.</p>
-          <p>EveJS uses local training samples and tracks your results on this pilot.</p>
+          <p>Training samples are local. Your results are saved for this pilot.</p>
           <div class="actions">
             <button type="button" disabled={loading} onclick={() => void loadSample()}>{progress.finishedTutorial ? "Open sample" : progress.tutorialLevel > 0 ? "Resume training" : "Start training"}</button>
             {#if !progress.finishedTutorial}

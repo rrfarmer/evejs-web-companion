@@ -28,7 +28,7 @@ const crypto = require("crypto");
 const http2 = require("http2");
 const { createSchema } = require("./protoCodec");
 const { retailClientProfile } = require("./session");
-const { worldGateway } = require("./worldGateway");
+const { worldGateway, WORLD_GATEWAY } = require("./worldGateway");
 
 const SEND_PATH = "/eve_public.gateway.Requests/Send";
 const CONSUME_PATH = "/eve_public.gateway.Notices/Consume";
@@ -57,6 +57,7 @@ const RETAIL_SERVER_NAME = "public-gateway.evetech.net";
 
 /** EVEJS_PUBLIC_GATEWAY_URL, else the game host's EveJS public gateway (its port 26003, TLS). */
 function publicGatewayUrl(env = process.env, gameHost = "127.0.0.1") {
+  if (env.EVE_LOCAL_FLIGHT === "1") return WORLD_GATEWAY;
   const said = String(env.EVEJS_PUBLIC_GATEWAY_URL || "").trim();
   return said || `https://${gameHost}:26003`;
 }

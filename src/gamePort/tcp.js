@@ -103,6 +103,7 @@ function connectTcp({ host = "127.0.0.1", port = DEFAULT_GAME_PORT, connect = ne
  * and the gateway's own host for EveJS (EVE_BACKEND=evejs; same process).
  */
 function gameEndpoint(env = process.env) {
+  if (env.EVE_LOCAL_FLIGHT === "1") return { host: "127.0.0.1", port: DEFAULT_GAME_PORT };
   let host = String(env.EVEJS_GAME_HOST || "").trim();
   const evejs = String(env.EVE_BACKEND || "").trim().toLowerCase() === "evejs";
   if (!host && !evejs) host = "127.0.0.1";

@@ -5,7 +5,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { RETAIL_CALLS, GAME_PORT_ONLY_CALLS, TRANSPORT_OWN_CALLS } = require("../src/gamePort/retailCalls");
-const { gatewayAllowlist } = require("../contracts/evejs-web-bridge-contract.json");
+const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
 const web = path.resolve(__dirname, "../web/src");
 const read = file => fs.readFileSync(file, "utf8");
 const source = file => read(path.join(web, file));
@@ -56,12 +56,16 @@ function compareMenus(python) {
 }
 
 function commandIndex(python) {
-  const native = new Set(matches(read(path.join(python, "eve/client/script/ui/eveCommands.py")),
-    /^    def ((?:Cmd)?(?:Toggle|Open|Show)\w+)\(/gm));
+  const commands = read(path.join(python, "eve/client/script/ui/eveCommands.py"));
+  const native = new Set(matches(commands, /^    def ((?:Cmd)?(?:Toggle|Open|Show)\w+)\(/gm));
+  const mapping = commands.split("    def SetDefaultShortcutMappingGAME(")[1]?.split(/\r?\n    def /)[0];
+  if (!mapping) throw Error("Missing native keyboard mapping.");
+  const nativeShortcuts = new Set(matches(mapping, /\bc\(self\.(\w+)\s*,/g));
   const shortcuts = source("play/clientShortcuts.ts").split(/\r?\n/).filter(line => line.trim().startsWith('{"cmd":'))
     .map(line => JSON.parse(line.trim().replace(/,$/, "")));
   if (!native.size || !shortcuts.length) throw Error("Could not read commands.");
-  const wanted = new Set([...native, ...shortcuts.map(c => c.cmd)]);
+  const declared = new Set(shortcuts.map(c => c.cmd));
+  const wanted = new Set([...native, ...nativeShortcuts, ...declared]);
   const found = new Set();
   for (const file of fs.readdirSync(web, { recursive: true })) {
     if (!/\.(ts|svelte)$/.test(file) || /(\.test\.|\.d\.ts$|clientShortcuts\.ts$)/.test(file)) continue;
@@ -80,16 +84,41 @@ function commandIndex(python) {
     cat.total++;
     if (!found.has(row.cmd)) cat.unreferenced.push(row.cmd);
   }
-  return { menuDefinitions: native.size, noLiteral: except(native, found), shortcutCount: shortcuts.length, byCategory };
+  return { menuDefinitions: native.size, noLiteral: except(native, found), shortcutCount: shortcuts.length, byCategory,
+    nativeDirectMappings: nativeShortcuts.size, noShortcutDeclaration: except(nativeShortcuts, declared) };
 }
 
-function rpcIndex(types) {
+// Bound RPC targets can implement Invoke and delegate to explicit dispatch
+// instead of declaring a method attribute. Matching a quoted method name in
+// the owning class (including partial files) is a lead for manual review.
+function dispatchEvidence(types, folder) {
+  const owners = new Map(types.map(t => [t.owner, t.name]));
+  const evidence = new Map();
+  if (!folder) return evidence;
+  for (const file of fs.readdirSync(folder, { recursive: true })) {
+    if (!file.endsWith(".cs") || file.split(path.sep).some(p => p === "obj" || p === "bin")) continue;
+    const code = read(path.join(folder, file)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, s => s.replace(/[^\n]/g, " "));
+    const services = new Set(matches(code, /\bclass\s+(\w+)/g).map(owner => owners.get(owner)).filter(Boolean));
+    if (services.size !== 1) continue;
+    const [name] = services;
+    const lines = code.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      for (const token of matches(lines[i], /"(\w+)"/g)) {
+        const key = name + "." + token;
+        if (!evidence.has(key)) evidence.set(key, file.split(path.sep).join("/") + ":" + (i + 1));
+      }
+    }
+  }
+  return evidence;
+}
+
+function rpcIndex(types, folder) {
   if (!Array.isArray(types) || !types.some(t => t.calls?.length && t.name)) throw Error("Missing service metadata.");
   const exported = new Set();
   for (const service of types) for (const name of [service.name, ...(service.aliases ?? [])]) {
     for (const method of service.calls) exported.add(name + "." + method);
   }
-  const allowed = new Set([...gatewayAllowlist.pairs, ...GAME_PORT_ONLY_CALLS]);
+  const allowed = pilotCallSet();
   const surfaces = new Set([...allowed, ...TRANSPORT_OWN_CALLS, ...Object.keys(RETAIL_CALLS)]);
   const byStatus = {};
   for (const [pair, entry] of Object.entries(RETAIL_CALLS)) (byStatus[entry.status] ??= []).push(pair);
@@ -97,28 +126,42 @@ function rpcIndex(types) {
   // A name match says nothing about arguments, permissions or response shapes.
   const local = new Set([...(byStatus.local ?? []), ...(byStatus["web-only"] ?? [])]);
   const candidates = except(surfaces, local);
+  const unmatched = except(candidates, exported);
+  const evidence = dispatchEvidence(types, folder);
+  const attributedViaOtherService = {}, sourceOnly = {}, needsReview = [];
+  for (const pair of unmatched) {
+    // pilots.js obtains a skillMgr2 bound object and selects the configured
+    // achievement service in the local profile. Preserve the exact-name count.
+    const wire = pair.replace(/^skillHandler\./, "skillMgr2.")
+      .replace(/^achievementTrackerMgr\.GetCompletedAchievementsAndClientEventCount$/, "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount");
+    if (exported.has(wire)) attributedViaOtherService[pair] = wire;
+    else if (evidence.has(wire)) sourceOnly[pair] = { wire, location: evidence.get(wire) };
+    else needsReview.push(pair);
+  }
   return {
     methodDeclarations: types.reduce((n, t) => n + t.calls.length, 0), exportedNames: exported.size,
-    sharedPolicy: gatewayAllowlist.pairs.length, gamePortOnly: GAME_PORT_ONLY_CALLS.length,
+    basePolicy: BASE_PILOT_CALLS.length, gamePortOnly: GAME_PORT_ONLY_CALLS.length,
     policyUnion: allowed.size, inventoried: surfaces.size, compared: candidates.length,
     exactNameMatches: candidates.filter(pair => exported.has(pair)).length,
-    withoutAttributeMatch: except(candidates, exported),
+    withoutAttributeMatch: unmatched, attributedViaOtherService, sourceOnly, needsReview,
     retailClassification: Object.fromEntries(Object.entries(byStatus).map(([status, list]) => [status, list.length])),
     webOnlyOrLocal: [...local].sort(), differs: byStatus.differs ?? [],
   };
 }
 
 if (require.main === module) {
-  const [python, reportFile] = process.argv.slice(2);
-  const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, ""))) };
+  const [python, reportFile, services] = process.argv.slice(2);
+  const report = { menu: compareMenus(python), commands: commandIndex(python), rpc: rpcIndex(JSON.parse(read(0).replace(/^\uFEFF/, "")), services) };
   fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
   console.log("Neocom IDs (including feature variants)", report.menu);
   const { byCategory, shortcutCount, menuDefinitions, noLiteral } = report.commands;
   console.log("Open, Show and Toggle definitions", menuDefinitions, "without literal reference", noLiteral.length);
+  console.log("Native direct mappings missing a shortcut declaration", report.commands.noShortcutDeclaration);
   console.log("Shortcut declarations", shortcutCount, "without a reference or rack handler",
     Object.values(byCategory).reduce((n, group) => n + group.unreferenced.length, 0));
   const rpc = report.rpc;
   console.log("RPC name matches", rpc.exactNameMatches, "of", rpc.compared, "after excluding known local and web-only helpers.");
+  console.log("Different service", Object.keys(rpc.attributedViaOtherService).length, "source leads", Object.keys(rpc.sourceOnly).length, "unresolved", rpc.needsReview.length);
   console.log("This is an index of candidates for review. It cannot verify functional parity.");
   console.log("Local report", reportFile);
 }

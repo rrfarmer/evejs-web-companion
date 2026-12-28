@@ -3,31 +3,19 @@
 // The local Three.js profile has one world. Don't inherit endpoints from a
 // previous deployment, or load a native client, plugins or saved bot sessions.
 function configureLocalFlight(env) {
-  // Ignore deployment-specific paths as well as endpoints. The shared
-  // transport modules still read a few older names, filled in below.
+  // Ignore legacy deployment paths and endpoints. Each transport also
+  // enforces loopback itself, regardless of module initialization order.
   for (const key of Object.keys(env)) {
     if (/^EVEJS_/i.test(key)) delete env[key];
   }
   Object.assign(env, {
+    EVE_LOCAL_FLIGHT: "1",
     EVE_BACKEND: "evesharper",
     HOST: "127.0.0.1",
     PORT: "26500",
-    EVEJS_GAME_HOST: "127.0.0.1",
-    EVEJS_GAME_PORT: "26000",
-    EVEJS_PILOT_TRANSPORT: "gameport",
-    EVEJS_PILOT_TRANSPORT_OVERRIDES: "",
-    EVEJS_XMPP_HOST: "127.0.0.1",
-    EVEJS_XMPP_PORT: "5222",
-    EVEJS_XMPP_TLS: "0",
-    EVEJS_PUBLIC_GATEWAY_URL: "http://127.0.0.1:26003",
-    EVEJS_NATIVE_CLIENT: "off",
-    EVEJS_CLIENT_ROOT: env.EVE_LOCAL_RESOURCES || "",
-    EVEJS_CLIENT_CODE: env.EVE_LOCAL_CODE || "",
-    EVEJS_PYTHON: env.EVE_LOCAL_PYTHON || "python",
     PYTHON: env.EVE_LOCAL_PYTHON || "python",
     PYTHONDONTWRITEBYTECODE: "1",
     EVE_CLIENT_BUILD: "3724492",
-    EVEJS_SESSION_COOKIE_NAME: "local_flight",
   });
 }
 

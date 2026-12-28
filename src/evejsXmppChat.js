@@ -159,6 +159,7 @@ function trimmedEnv(name) {
  * a second port on it. `EVEJS_XMPP_HOST` overrides for the split case.
  */
 function xmppHost() {
+  if (process.env.EVE_LOCAL_FLIGHT === "1") return "127.0.0.1";
   const explicit = trimmedEnv("EVEJS_XMPP_HOST");
   if (explicit) {
     return explicit;
@@ -175,6 +176,7 @@ function xmppHost() {
 }
 
 function xmppPort() {
+  if (process.env.EVE_LOCAL_FLIGHT === "1") return 5222;
   const configured = Number(trimmedEnv("EVEJS_XMPP_PORT"));
   return Number.isInteger(configured) && configured > 0
     ? configured
@@ -223,6 +225,9 @@ function xmppConferenceDomain() {
  * identical either way.
  */
 function connectChatSocket(host, port, onReady, domain = xmppDomain()) {
+  if (process.env.EVE_LOCAL_FLIGHT === "1") {
+    return net.createConnection({ host: xmppHost(), port: xmppPort() }, onReady);
+  }
   if (trimmedEnv("EVEJS_XMPP_TLS") === "0") {
     return net.createConnection({ host, port }, onReady);
   }
@@ -251,6 +256,7 @@ const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
  * either way, as it always has.
  */
 function dialHostFor(address) {
+  if (process.env.EVE_LOCAL_FLIGHT === "1") return xmppHost();
   const explicit = trimmedEnv("EVEJS_XMPP_HOST");
   if (explicit) {
     return explicit;

@@ -1,0 +1,47 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { rpcIndex } = require("../scripts/audit-flight");
+const { BASE_PILOT_CALLS, pilotCallSet } = require("../src/gamePort/callPolicy");
+const { GAME_PORT_ONLY_CALLS } = require("../src/gamePort/retailCalls");
+
+test("a pilot gets an independent, explicit policy, without implicit transport calls", () => {
+  const calls = pilotCallSet();
+  assert.equal(BASE_PILOT_CALLS.length, new Set(BASE_PILOT_CALLS).size);
+  assert.deepEqual(calls, new Set([...BASE_PILOT_CALLS, ...GAME_PORT_ONLY_CALLS]));
+  assert.equal(calls.has("shipStanceMgr.SetShipStance"), true);
+  assert.equal(calls.has("shipStanceMgr.Unknown"), false);
+  calls.clear();
+  assert.equal(pilotCallSet().has("shipStanceMgr.SetShipStance"), true);
+});
+
+test("the audit keeps exact matches, alternate bindings, manual leads and unresolved calls separate", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flight-audit-"));
+  t.after(() => {
+    fs.unlinkSync(path.join(dir, "Skills.cs"));
+    fs.rmdirSync(dir);
+  });
+  fs.writeFileSync(path.join(dir, "Skills.cs"), [
+    "partial class Skills {",
+    '// "GetSkillQueue"',
+    'if (call.Method == "GetSkills") Read();',
+    "}",
+  ].join("\n"));
+  const report = rpcIndex([
+    { name: "skillMgr2", owner: "Skills", calls: ["GetMySkillHandler"] },
+    { name: "monolithTaskTrackerMgr", owner: "Achievements", calls: ["GetCompletedAchievementsAndClientEventCount"] },
+    { name: "port", aliases: ["shipStanceMgr"], calls: ["SetShipStance"] },
+  ], dir);
+  assert.ok(!report.withoutAttributeMatch.includes("shipStanceMgr.SetShipStance"));
+  assert.equal(report.attributedViaOtherService["achievementTrackerMgr.GetCompletedAchievementsAndClientEventCount"],
+    "monolithTaskTrackerMgr.GetCompletedAchievementsAndClientEventCount");
+  assert.deepEqual(report.sourceOnly["skillHandler.GetSkills"], { wire: "skillMgr2.GetSkills", location: "Skills.cs:3" });
+  assert.ok(report.needsReview.includes("skillHandler.GetSkillQueue"));
+  assert.equal(report.exactNameMatches + Object.keys(report.attributedViaOtherService).length +
+    Object.keys(report.sourceOnly).length + report.needsReview.length, report.compared);
+  assert.equal(report.compared + report.webOnlyOrLocal.length, report.inventoried);
+});

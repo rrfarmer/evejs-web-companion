@@ -128,7 +128,8 @@ export function mapSdeDir(sdeDir, tables) {
   const build = sourceBuild(sdeDir);
   if (build) {
     const sibling = path.resolve(sdeDir, "..", `eve-online-static-data-${build}-jsonl`);
-    for (const dir of [sibling, process.env.EVEJS_SDE_DIR].filter(Boolean)) {
+    const configured = process.env.EVE_LOCAL_FLIGHT === "1" ? process.env.EVE_LOCAL_SDE_DIR : process.env.EVEJS_SDE_DIR;
+    for (const dir of [sibling, configured].filter(Boolean)) {
       if (sourceBuild(dir) === build && hasTables(dir)) return dir;
     }
   }

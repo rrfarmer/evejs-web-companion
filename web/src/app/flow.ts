@@ -17041,7 +17041,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function achievementRead(request: string, payload: Record<string, JsonValue>): Promise<Record<string, unknown>> {
     const answer = await api.publicGatewayRequest(`eve_public.achievement.${request}`, payload, callOptions);
     if (answer.statusCode === 404) return {};
-    if (answer.statusCode !== 200) throw new Error(answer.statusMessage || `EveJS returned ${answer.statusCode}.`);
+    if (answer.statusCode !== 200) throw new Error(answer.statusMessage || `The server returned ${answer.statusCode}.`);
     return achievementObject(answer.payload);
   }
   async function achievementCategoryScore(id: string): Promise<number> {
@@ -25883,13 +25883,13 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ? await bridgeDo("seasonManager", "claim_challenge_rewards", [id, "Challenge Card"])
       : await bridgeDo("seasonManager", "claim_goal_reward", [id]);
     current();
-    if (reply === false) throw new Error("EveJS refused the seasonal reward claim.");
+    if (reply === false) throw new Error("The server refused the seasonal reward claim.");
     const after = await agencySeasonProgress();
     current();
     if (after?.seasonID !== seasonID || (kind === "goal"
       ? !after.rewards.some(reward => reward.index === id && reward.claimed)
       : after.challenges.some(challenge => challenge.id === id && challenge.claimable))) {
-      throw new Error("EveJS did not confirm the seasonal reward claim.");
+      throw new Error("The server did not confirm the seasonal reward claim.");
     }
     agencySeasonProgressChanged.update(n => n + 1);
     return after;
@@ -26913,7 +26913,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
 
   async function vanguardConvoys(templates: readonly number[]): Promise<StarMapActivity[]> {
     const results = await Promise.all(templates.map(id => bridgeAsk("taleMgr", "get_active_tales_by_template", [id])));
-    if (results.some(result => !Array.isArray(result) && !isListValue(result))) throw new Error("EveJS did not return the active tales.");
+    if (results.some(result => !Array.isArray(result) && !isListValue(result))) throw new Error("The server did not return the active tales.");
     return convoyActivities(results);
   }
 
@@ -26987,7 +26987,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       ]);
       const field = (key: string) => Number(unwrapReal(readDictEntry(settings, key)) ?? readDictEntry(settings, key));
       const min = field("minOutput"), max = field("maxOutput"), eq = field("equilibriumValue");
-      if (![min, max, eq].every(Number.isFinite) || max <= min) throw new Error("EveJS did not answer the dynamic bounty settings.");
+      if (![min, max, eq].every(Number.isFinite) || max <= min) throw new Error("The server did not answer the dynamic bounty settings.");
       const outputs = new Map(readDictPairs(data).flatMap(([id, value]) => {
         const systemID = Number(id), output = Number(unwrapReal(value as JsonValue) ?? value);
         return Number.isSafeInteger(systemID) && systemID > 0 && Number.isFinite(output) ? [[systemID, output] as const] : [];
@@ -27034,7 +27034,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // theft-vulnerable skyhooks, then each system's skyhooks with their window start and expiry
     if (mode === "skyhooks") {
       const listed = await api.publicGatewayRequest("eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest", {}, callOptions);
-      if (listed.statusCode !== 200) throw new Error("EveJS did not answer the vulnerable skyhooks.");
+      if (listed.statusCode !== 200) throw new Error("The server did not answer the vulnerable skyhooks.");
       const record = (value: unknown) => (value && typeof value === "object" ? value as Record<string, unknown> : {});
       const systemIDs = (Array.isArray(record(listed.payload).solar_systems) ? record(listed.payload).solar_systems as unknown[] : [])
         .map((row) => Number(record(row).sequential)).filter((id) => Number.isSafeInteger(id) && id > 0);
@@ -27451,7 +27451,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       bridgeAsk("dungeonInstanceCacheMgr", "GetOreAnomalyInstances", []),
       bridgeAsk("charMgr", "GetHomeStationRow", []).catch(() => null),
     ]);
-    if (counts === null || precise === null) throw new Error("EveJS did not return the ore anomalies.");
+    if (counts === null || precise === null) throw new Error("The server did not return the ore anomalies.");
     const systems = oreActivities(counts, precise, here);
     requestWords([...new Set(systems.flatMap(row => row.dungeonNameIDs ?? []))].map(id => `#${id}`));
     const homeSystem = readKeyVal(home, "solarSystemID");

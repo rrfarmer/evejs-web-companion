@@ -112,6 +112,9 @@ function isGamePortHandle(handle) {
  */
 const DEFAULT_TRANSPORT = "gameport";
 function pilotTransportSetting(env = process.env) {
+  if (env.EVE_LOCAL_FLIGHT === "1") {
+    return { fallback: "gameport", overrides: new Map(), transportFor: () => "gameport" };
+  }
   const read = (value, where) => {
     const transport = String(value || "").trim().toLowerCase();
     if (!TRANSPORTS.has(transport)) {

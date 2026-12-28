@@ -32,7 +32,7 @@
       error =
         cause instanceof BridgeCallError
           ? cause.code === "UNKNOWN_EVEJS_ACCOUNT"
-            ? "Unknown EveJS account."
+            ? "Unknown account."
             : panelErrorWords(cause)
           : String(cause);
     } finally {

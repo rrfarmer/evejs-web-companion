@@ -100,9 +100,11 @@ try {
                     if ($rpc.ConstructorArguments[0].Value) { $rpc.ConstructorArguments[0].Value } else { $method.Name }
                 }
             })
-            [pscustomobject]@{ name = $attr.Name; aliases = $attr.Aliases; calls = $calls }
+            if ($attr) {
+                [pscustomobject]@{ owner = $owner.Name; name = $attr.Name; aliases = $attr.Aliases; calls = $calls }
+            }
         }
-        $info | ConvertTo-Json -Depth 5 -Compress | & node.exe "$web\scripts\audit-flight.js" $ClientSource "$local\parity-index.json"
+        $info | ConvertTo-Json -Depth 5 -Compress | & node.exe "$web\scripts\audit-flight.js" $ClientSource "$local\parity-index.json" "$root\src\EveSharper.Services"
         if ($LASTEXITCODE) { throw 'Could not build the flight parity index.' }
         return
     }

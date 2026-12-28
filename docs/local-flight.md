@@ -13,6 +13,7 @@ Run these from the Web Companion root in PowerShell.
 | `.\ThreeJS.cmd status` | Check the database, loopback listeners, game port and built page. |
 | `.\ThreeJS.cmd doctor` | Check the resource folder, generated indexes, export version and game port greeting. |
 | `.\ThreeJS.cmd test` | Run the flight, station, transport, clock and offline profile tests. |
+| `.\ThreeJS.cmd audit -ClientSource 'D:\SSDSync\EVE-RE\3724492\python'` | Compare menu IDs, shortcuts and RPC names with your local source and assembly. See the [parity review](threejs-evesharper-parity.md). |
 | `.\ThreeJS.cmd dev` | Start Vite in this terminal while the bridge runs. Press Ctrl+C to stop Vite. |
 | `.\ThreeJS.cmd build` | Type-check and rebuild the served files. Reload the browser when it finishes. |
 | `.\ThreeJS.cmd down` | Stop this setup's bridge and request a graceful world shutdown. Shared PostgreSQL stays running. |
@@ -22,11 +23,19 @@ Open the [built flight page](http://127.0.0.1:26500/fly) or [Vite flight page](h
 ## Check a flight
 
 1. Run `.\ThreeJS.cmd up` and `.\ThreeJS.cmd doctor`. A cold world can take a minute or more to load its static data.
-2. Sign in as `local-pilot`. Check that the station shows **Local Pilot** under **Guests** and an active **Ibis** under **Hangars**. Open **Inventory** and check the ship and item hangars.
+2. Sign in as `local-pilot`. Check that the station shows **Local Pilot** under **Guests** and the current ship under **Hangars**. A fresh world starts with an Ibis. Open **Inventory** and check the ship and item hangars.
 3. Choose **Undock**. Wait for the overview to populate and the grid counter to advance. Right-click **Amarr VIII – Emperor Family Academy** in the overview and choose **Dock**. The ship may need to approach the station first.
 4. Verify that the hangar returns. The test changes the saved pilot's location. If you close the page in space, sign in again and use the same Dock command.
 
 The browser's Network tab should show only 127.0.0.1, including the image service. The bridge reads the world's clock on the same game connection as the pilot's other messages. A missing overview or a dropped connection during undock warrants checking the bridge and world logs together.
+
+## Test identity
+
+`init` grants the local account EveSharper’s in-game Operator role. This is a personal test world. Leave the operator account and its Windows-protected credential on this machine. The grant does not change Windows permissions.
+
+On a fresh world, enter `/setallskills` in the local command input for the test pilot. Use `/create 34317 1` for a Confessor, then assemble and board it in station. The first command changes the pilot’s skill levels. The second creates another hull each time. These changes persist in the save and are separate from normal sign-in.
+
+When an upstream baseline refuses an old world, stop the world and check which PostgreSQL database belongs to its `player.store`. Keep the credential separate. Only recreate a disposable world after confirming the reset. The Docker volume may contain other worlds.
 
 ## Prepare a new checkout
 

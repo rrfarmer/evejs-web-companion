@@ -431,7 +431,7 @@ function sdeOfBuild(sdeDir, build) {
 function createClientAssets({
   root = path.join(REPO_ROOT, "_local", "client-assets"),
   build = process.env.EVE_CLIENT_BUILD,
-  clientRoot = process.env.EVEJS_CLIENT_ROOT,
+  clientRoot = process.env.EVE_LOCAL_FLIGHT === "1" ? process.env.EVE_LOCAL_RESOURCES : process.env.EVEJS_CLIENT_ROOT,
   fallbackBuild,
   sdeDir = null,
   extract = null,
@@ -441,7 +441,9 @@ function createClientAssets({
   const matchingSde = sdeOfBuild(sdeDir, configuredClientBuild(clientRoot));
   extract ??= (args) => runFile(process.execPath, [EXTRACTOR, ...args], {
     maxBuffer: 16 << 20,
-    env: { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1", ...(matchingSde ? { EVEJS_SDE_DIR: matchingSde } : {}) },
+    env: process.env.EVE_LOCAL_FLIGHT === "1"
+      ? { ...process.env, EVE_LOCAL_DEFER_HULL_COLOR_ENCODING: "1", EVE_LOCAL_SDE_DIR: matchingSde || sdeDir || process.env.EVE_LOCAL_SDE_DIR }
+      : { ...process.env, EVEJS_DEFER_HULL_COLOR_ENCODING: "1", ...(matchingSde ? { EVEJS_SDE_DIR: matchingSde } : {}) },
   });
   const assets = express();
   assets.disable("x-powered-by");

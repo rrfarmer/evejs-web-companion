@@ -682,7 +682,8 @@ export async function extractSystemCelestials(rf, sdeDir, solarSystemID, outRoot
  * CATEGORY_NAME_LABELS; CATEGORY_ORDER 0 - 5), its groups and states; five tabs named by YAML_OVERVIEWS' tab_name_ids.
  * Where that tree is not had: the FSD defaultoverviews.fsdbinary ('old_default', lib/defaultOverviews.mjs).
  */
-export function extractOverviewPresets(rf, clientDir, outRoot, clientCode = process.env.EVEJS_CLIENT_CODE) {
+const clientCodePath = () => process.env.EVE_LOCAL_FLIGHT === "1" ? process.env.EVE_LOCAL_CODE : process.env.EVEJS_CLIENT_CODE;
+export function extractOverviewPresets(rf, clientDir, outRoot, clientCode = clientCodePath()) {
   const { createClientWords } = createRequire(import.meta.url)("../../src/clientData/clientWords.js");
   const words = createClientWords({ clientRoot: clientDir });
   const file = path.join(outRoot, "overviewPresets.json");
@@ -2019,7 +2020,11 @@ async function main() {
   writeExtracted(configFile, JSON.stringify({ ...old, ...Object.fromEntries(Object.entries(config).filter(([, v]) => v !== null)) }, null, 2));
 
   // The saved folder can be another machine's: a cache extracted on Windows is also served from a container.
-  const sde = args.sde ?? (old.sde && fs.existsSync(old.sde) ? old.sde : null) ?? process.env.EVEJS_SDE_DIR ?? null;
+  const localFlight = process.env.EVE_LOCAL_FLIGHT === "1";
+  // The build cache may name the graphics export with a sibling map export.
+  // The world-wide default is only a fallback for a build without that pair.
+  const cachedSde = old.sde && fs.existsSync(old.sde) ? old.sde : null;
+  const sde = args.sde ?? cachedSde ?? (localFlight ? process.env.EVE_LOCAL_SDE_DIR : process.env.EVEJS_SDE_DIR) ?? null;
   if (args.shipBannerTextures) {
     const dir = path.join(outRoot, "shipBannerLayouts");
     fs.mkdirSync(dir, { recursive: true });
@@ -2437,7 +2442,7 @@ async function main() {
     console.log(`system ${systemID} -> ${path.relative(outRoot, file)}`);
   }
   if (args.overview) {
-    const configuredCode = process.env.EVEJS_CLIENT_CODE || old.clientCode;
+    const configuredCode = clientCodePath() || (!localFlight && old.clientCode);
     const clientCode = configuredCode ? path.resolve(configuredCode) : undefined;
     const file = extractOverviewPresets(rf, client, outRoot, clientCode);
     if (clientCode && clientCode !== old.clientCode) {
@@ -2448,7 +2453,7 @@ async function main() {
   }
   if (!done.length && !args.shipBannerTextures && !args.shipBannerLayout && !args.shipEmblems && !args.firstPartySkins && !args.typeGraphics && !args.sofDefaults && !args.overview && !args.scenes.length && !args.wormholeNebulas.length && !args.wormholeTransit && !args.warpTunnel && !args.types.length && !args.typeSkins.length && !args.graphics.length && !args.dnas.length && !args.skeletons.length && !args.celestials.length && !args.turrets.length && !args.missiles.length && !args.gfxTurrets && !args.ammoColors && !args.sofMaterials && !args.asteroidRules && !args.fx.length && !args.effects.length && !args.starMap && !args.fittingScene && !args.shipInfo && !args.portraitHead && !args.portraitBody && !args.portraitOutfit && !args.portraitPreviewLighting && !args.portraitHands && !args.portraitFeet && !args.drifterCollectionExplosion && !args.observatoryEnvironment && !args.observatoryVortex && !args.dscanHologram && !args.dscanCones && !args.systemCelestials.length) throw new Error("nothing to do: give --hull, --type, --type-skin, --scene or --type-graphics");
   await compression.prepareAssets(writtenAssets, (file, error) => console.warn(`Brotli ${path.relative(outRoot, file)}: ${error.message}`));
-  if (!process.env.EVEJS_DEFER_HULL_COLOR_ENCODING) {
+  if (!(localFlight ? process.env.EVE_LOCAL_DEFER_HULL_COLOR_ENCODING : process.env.EVEJS_DEFER_HULL_COLOR_ENCODING)) {
     await hullColorCompression.prepareHullColors(writtenAssets, path.dirname(outRoot),
       (file, error) => console.warn(`ETC1S ${path.relative(outRoot, file)}: ${error.message}`));
   }

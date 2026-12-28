@@ -60,7 +60,7 @@ const { longKeptToBridgeJson, notificationToBridgeJson, sessionChangeToBridgeJso
 const { noticeTargetMatches } = require("./publicGateway");
 const { NativeLocalChat } = require("./localChat");
 const { GAME_PORT_HANDLE_PREFIX } = require("../pilotTransport");
-const { GAME_PORT_ONLY_CALLS, ON_AN_ANSWERED_OBJECT, ON_THE_PARK, couldBeAPilot, createCallLedger, madeAfresh, retailForm, retailNeeds } = require("./retailCalls");
+const { ON_AN_ANSWERED_OBJECT, ON_THE_PARK, couldBeAPilot, createCallLedger, madeAfresh, retailForm, retailNeeds } = require("./retailCalls");
 const { createPilotSpace } = require("./pilotSpace");
 const { feedItem } = require("./destiny/feed");
 const { bannedInChat } = require("./chatSpam");
@@ -88,7 +88,7 @@ const { createPilotInventory, rowsOf: listingRows, CONTAINER_HANGAR: INVENTORY_H
 const { buildSkillSheet } = require("./skillSheet");
 const { projectFlight, projectSpace } = require("./spaceProjection");
 const { MODE: BALL_MODE } = require("./destiny/state");
-const contract = require("../../contracts/evejs-web-bridge-contract.json");
+const { pilotCallSet } = require("./callPolicy");
 
 /** The gateway's own codes and statuses (WEB_CALL_ERROR_STATUS_CODES), plus the gateway client's two. */
 const STATUS = Object.freeze({
@@ -1103,7 +1103,7 @@ function createGamePortPilots({
   createSession = (transport) => new GamePortSession({ transport, onLoginProgram, onWorldLogin, provisionalWaitLimitMs: PROVISIONAL_WAIT_LIMIT_MS }),
   passwordFor = () => "",
   isOnline = null,
-  allowed = new Set([...contract.gatewayAllowlist.pairs, ...GAME_PORT_ONLY_CALLS]),
+  allowed = pilotCallSet(),
   shape = retailForm,
   selectSettleMs = 5000,
   releaseSettleMs = 5000,

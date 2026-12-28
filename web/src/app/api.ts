@@ -6671,7 +6671,7 @@ export async function loadArchetypeTitles(ids: readonly number[], options: ApiOp
 export async function loadAchievementCatalogue(options: ApiOptions = {}): Promise<AchievementCatalogue> {
   const data = await getJson("/api/client-data/achievement-definitions", options);
   if (!data.roots || !Array.isArray(data.categories) || !Array.isArray(data.achievements)) {
-    throw new Error("EveJS did not return an achievement catalogue.");
+    throw new Error("The server did not return an achievement catalogue.");
   }
   return data as unknown as AchievementCatalogue;
 }
@@ -6685,7 +6685,7 @@ export async function recordCameraTaskEvents(events: readonly CameraTaskEvent[],
 export interface CharacterTitleDefinition { readonly id: string; readonly name: string; readonly visibility: number; readonly releasedAt: number }
 export async function loadCharacterTitleDefinitions(options: ApiOptions = {}): Promise<readonly CharacterTitleDefinition[]> {
   const data = await getJson("/api/client-data/character-title-definitions", options);
-  if (!Array.isArray(data.titles)) throw new Error("EveJS did not return a title catalogue.");
+  if (!Array.isArray(data.titles)) throw new Error("The server did not return a title catalogue.");
   return data.titles as unknown as readonly CharacterTitleDefinition[];
 }
 
