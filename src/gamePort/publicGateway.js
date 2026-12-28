@@ -28,6 +28,7 @@ const crypto = require("crypto");
 const http2 = require("http2");
 const { createSchema } = require("./protoCodec");
 const { retailClientProfile } = require("./session");
+const { worldGateway } = require("./worldGateway");
 
 const SEND_PATH = "/eve_public.gateway.Requests/Send";
 const CONSUME_PATH = "/eve_public.gateway.Notices/Consume";
@@ -125,6 +126,7 @@ function noticeTargetMatches(targetGroup, pilot) {
  */
 function createPublicGateway({
   url = publicGatewayUrl(),
+  localWorld = false,
   tenant = "tranquility",
   clientRoot,
   client,
@@ -142,6 +144,9 @@ function createPublicGateway({
   }
   const sanitizedTenant = String(tenant).replace(/\./g, "_").toLowerCase();
   const lines = new Map();
+  const world = localWorld ? worldGateway(url, (id) => {
+    for (const [key, line] of lines) if (line.userID === id) closeLine(key);
+  }) : null;
 
   function closeLine(key, error) {
     const line = lines.get(key);
@@ -155,20 +160,25 @@ function createPublicGateway({
     line.waiting.clear();
     try { line.stream.close(); } catch {}
     try { line.session.close(); } catch {}
+    // A graceful HTTP/2 close alone leaves long-lived notice streams open.
+    if (world) line.session.destroy();
   }
 
-  function lineFor(key) {
+  function lineFor({ key, userID }) {
+    const headers = world?.headers(userID);
     const open = lines.get(key);
-    if (open) return open;
+    if (open && open.userID === userID) return open;
+    if (open) closeLine(key);
     const session = connect(url);
     const stream = session.request({
+      ...headers,
       ":method": "POST",
       ":path": SEND_PATH,
       "content-type": "application/grpc+proto",
       te: "trailers",
       "grpc-accept-encoding": "identity",
     });
-    const line = { session, stream, waiting: new Map(), idle: null, consumers: 0, applicationInstance: crypto.randomUUID() };
+    const line = { userID, session, stream, waiting: new Map(), idle: null, consumers: 0, applicationInstance: crypto.randomUUID() };
     const read = frameReader((message) => {
       let response;
       try {
@@ -184,9 +194,12 @@ function createPublicGateway({
       waiting.resolve(response);
     });
     stream.on("data", (chunk) => {
+      if (lines.get(key) !== line) return;
       try { read(chunk); } catch (error) { closeLine(key, gatewayError("GATEWAY_UNREADABLE", error.message)); }
     });
-    const lost = (error) => closeLine(key, error ? gatewayError("GATEWAY_UNREACHABLE", `The public gateway at ${url}: ${error.message}`) : undefined);
+    const lost = (error) => {
+      if (lines.get(key) === line) closeLine(key, error ? gatewayError("GATEWAY_UNREACHABLE", `The public gateway at ${url}: ${error.message}`) : undefined);
+    };
     stream.on("error", lost);
     stream.on("close", () => lost());
     session.on("error", lost);
@@ -199,6 +212,7 @@ function createPublicGateway({
   function touch(key, line) {
     clearTimeout(line.idle);
     line.idle = setTimeout(() => {
+      if (lines.get(key) !== line) return;
       if (line.consumers > 0) {
         touch(key, line);
         return;
@@ -242,7 +256,7 @@ function createPublicGateway({
   async function request(pilot, typeName, payload = {}) {
     if (!schema.hasMessage(typeName)) throw gatewayError("GATEWAY_UNKNOWN_REQUEST", `No message ${typeName} in the client's schema.`);
     const who = pilotOf(pilot);
-    const line = lineFor(who.key);
+    const line = lineFor(who);
     touch(who.key, line);
     const correlation = newCorrelation();
     const message = envelope(line, who, correlation, { type_url: `${TYPE_URL_PREFIX}${typeName}`, value: schema.encode(typeName, payload) });
@@ -289,7 +303,7 @@ function createPublicGateway({
       if (stopped) return;
       let line;
       try {
-        line = lineFor(who.key);
+        line = lineFor(who);
       } catch {
         retry = setTimeout(open, consumeRetryMs);
         if (retry.unref) retry.unref();
@@ -298,6 +312,7 @@ function createPublicGateway({
       line.consumers += 1;
       touch(who.key, line);
       const stream = line.session.request({
+        ...world?.headers(who.userID),
         ":method": "POST",
         ":path": CONSUME_PATH,
         "content-type": "application/grpc+proto",
@@ -331,6 +346,7 @@ function createPublicGateway({
         }
       });
       stream.on("data", (chunk) => {
+        if (lines.get(who.key) !== line || current !== mine) return;
         try { read(chunk); } catch { try { stream.close(); } catch {} }
       });
       const lost = () => {
@@ -355,10 +371,10 @@ function createPublicGateway({
 
   // The checkpoint advertises the public CDN hostname, which can differ
   // from the name the BFF uses on the Docker network. Read the same resource
-  // over the configured EveJS connection; never follow arbitrary URLs.
+  // over the configured gateway connection; never follow arbitrary URLs.
   function readCatalogue(pilot, path) {
     const who = pilotOf(pilot);
-    const line = lineFor(who.key);
+    const line = lineFor(who);
     touch(who.key, line);
     return new Promise((resolve, reject) => {
       const stream = line.session.request({ ":method": "GET", ":path": path });
@@ -372,29 +388,30 @@ function createPublicGateway({
       let status;
       stream.on("response", (headers) => {
         status = headers[":status"];
-        if (status !== 200) fail("GATEWAY_ASSET_STATUS", `EveJS's catalogue CDN answered ${status}.`);
+        if (status !== 200) fail("GATEWAY_ASSET_STATUS", `The catalogue endpoint answered ${status}.`);
       });
       stream.on("data", (chunk) => {
         size += chunk.length;
-        if (size > limit) fail("GATEWAY_ASSET_TOO_LARGE", "EveJS's catalogue exceeds 4 MiB.");
+        if (size > limit) fail("GATEWAY_ASSET_TOO_LARGE", "The catalogue exceeds 4 MiB.");
         else chunks.push(chunk);
       });
       stream.on("end", () => {
         if (status === 200 && size <= limit) resolve(Buffer.concat(chunks, size));
-        else fail("GATEWAY_ASSET_STATUS", "EveJS did not return the catalogue.");
+        else fail("GATEWAY_ASSET_STATUS", "The gateway did not return the catalogue.");
       });
-      stream.setTimeout(timeoutMs, () => fail("GATEWAY_TIMEOUT", "EveJS's catalogue CDN timed out."));
+      stream.setTimeout(timeoutMs, () => fail("GATEWAY_TIMEOUT", "The catalogue request timed out."));
       stream.on("error", (error) => reject(gatewayError("GATEWAY_UNREACHABLE", error.message)));
-      stream.on("close", () => reject(gatewayError("GATEWAY_CLOSED", "EveJS closed the catalogue CDN response.")));
+      stream.on("close", () => reject(gatewayError("GATEWAY_CLOSED", "The gateway closed the catalogue response.")));
       stream.end();
     });
   }
 
   function close() {
+    world?.close();
     for (const key of [...lines.keys()]) closeLine(key);
   }
 
-  return { request, consume, achievementDefinitions: pilot => readCatalogue(pilot, ACHIEVEMENT_DEFINITIONS_PATH),
+  return { request, consume, bindWorldLogin: world?.bind, achievementDefinitions: pilot => readCatalogue(pilot, ACHIEVEMENT_DEFINITIONS_PATH),
     mapTags: pilot => readCatalogue(pilot, MAP_TAGS_PATH),
     characterTitleDefinitions: pilot => readCatalogue(pilot, TITLE_DEFINITIONS_PATH), close, STATUS_OK };
 }

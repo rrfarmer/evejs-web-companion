@@ -16,10 +16,10 @@
     type PortraitSurfaceFinish } from "../three/portraitImplant.ts";
   import { applyPortraitHairFinish } from "../three/portraitHairFinish.ts";
   import { applyPortraitMorphs, loadOutfitMorphNames } from "../three/portraitMorphs.ts";
-  import { compressedSupport, loadDds } from "../three/ddsTexture";
-  import { bindPortraitHeadTattoo, loadPortraitHeadTattoo } from "../three/portraitHeadTattoo";
+  import { compressedSupport, loadDds } from "../three/ddsTexture.ts";
+  import { bindPortraitHeadTattoo, loadPortraitHeadTattoo } from "../three/portraitHeadTattoo.ts";
   import { applyPortraitArmTattooPose, bindPortraitArmTattoos, loadPortraitArmTattoos, portraitArmTattooPath,
-    type PortraitArmTattoos } from "../three/portraitArmTattoo";
+    type PortraitArmTattoos } from "../three/portraitArmTattoo.ts";
   import { loadPortraitBackdrop } from "../three/portraitBackdrop.ts";
   import { bindPortraitIdle, type PortraitAdditiveLayer, type PortraitIdle } from "../three/portraitIdle.ts";
   import { capturePointer } from "./pointerCapture.ts";

@@ -296,7 +296,7 @@ const keptCharacterSettings = (service, method, form) => service === "charMgr" &
 const ACHIEVEMENT_MGR = "achievementTrackerMgr";
 const ACHIEVEMENT_STATUS = "GetCompletedAchievementsAndClientEventCount";
 /** Whether a call is the achievement service's read, asked as the client asks it: with nothing. */
-const keptAchievementStatus = (service, method, form) => service === ACHIEVEMENT_MGR && method === ACHIEVEMENT_STATUS && form.args.length === 0 && form.kwargs === null;
+const keptAchievementStatus = (service, method, form, manager) => (service === ACHIEVEMENT_MGR || service === manager) && method === ACHIEVEMENT_STATUS && form.args.length === 0 && form.kwargs === null;
 /** The non-diminishing injection service's read of how many the character has left (eve/client/script/ui/services/nonDiminishingInjectionService.py 49 to 51). */
 const INJECTION_MGR = "nonDiminishingInjectionMgr";
 const INJECTIONS_LEFT = "GetAvailableNonDiminishingInjections";
@@ -1098,7 +1098,9 @@ function createGamePortPilots({
   endpoint = gameEndpoint(),
   connect = () => connectTcp(endpoint),
   onLoginProgram = null,
-  createSession = (transport) => new GamePortSession({ transport, onLoginProgram, provisionalWaitLimitMs: PROVISIONAL_WAIT_LIMIT_MS }),
+  onWorldLogin = null,
+  achievementManager = ACHIEVEMENT_MGR,
+  createSession = (transport) => new GamePortSession({ transport, onLoginProgram, onWorldLogin, provisionalWaitLimitMs: PROVISIONAL_WAIT_LIMIT_MS }),
   passwordFor = () => "",
   isOnline = null,
   allowed = new Set([...contract.gatewayAllowlist.pairs, ...GAME_PORT_ONLY_CALLS]),
@@ -2191,6 +2193,12 @@ function createGamePortPilots({
     if (godmaAuthentication) keepDogmaWork(entry, entry.dogma.initializeNativeFreshness());
     session.clientCalls = (call) => answerClientCall(call, characterID, (question) => askUser(entry, call, question));
     session.onClientCall((call) => onClientCall(call, characterID));
+    session.onGridClock?.((event) => {
+      const delta = clock.followGrid(event, session.clockOffsetMs);
+      if (delta && entry.space) entry.space.park.adjustTimes(delta);
+      if (delta && entry.structureObserver) entry.structureObserver.space.park.adjustTimes(delta);
+      if (entry.space && entry.spaceListeners.size) tellSpace(entry, false);
+    });
     session.onNotification((notification) => {
       if (notification.method === "OnWormholeJumpCancel") {
         entry.wormholeJumpCancels = (entry.wormholeJumpCancels ?? 0) + 1;
@@ -2500,7 +2508,7 @@ function createGamePortPilots({
       for (const method of [...(selectionKept === undefined ? ["GetCharacterSelectionData"] : []), "GetCharacterLockType", "SelectCharacterID"]) {
         ledger.note("charUnboundMgr", method, shape("charUnboundMgr", method, [], null));
       }
-      const selection = wireToBridgeJson(selectionKept !== undefined ? selectionKept : await session.call("charUnboundMgr", "GetCharacterSelectionData", []));
+      const selection = selectionKept ?? await selectionForPage(session, await session.call("charUnboundMgr", "GetCharacterSelectionData", []), accountID, userName);
       row = selectionRow(selection, characterID);
       if (!row) throw fail("CALL_REFUSED", "That character is not on this account.");
       entry.selection = selection;
@@ -2955,7 +2963,7 @@ function createGamePortPilots({
     }
     // What the character has done of the client's achievements is the achievement service's to answer, where it is
     // asked as the client asks it: with nothing.
-    if (keptAchievementStatus(service, method, form)) {
+    if (keptAchievementStatus(service, method, form, achievementManager)) {
       const kept = await run(entry, service, method, () => achievementStatusRead(entry));
       return { service, method, result: wireToBridgeJson(kept === undefined ? null : kept), notifications: drain(entry) };
     }
@@ -3750,9 +3758,9 @@ function createGamePortPilots({
   function achievementStatusRead(entry) {
     const reading = entry.achievementStatusWork.then(async () => {
       if (entry.achievementStatus === undefined) {
-        const form = shape(ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, [], null, contextFor(entry));
-        ledger.note(ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, form);
-        entry.achievementStatus = await byName(entry.session, ACHIEVEMENT_MGR, ACHIEVEMENT_STATUS, form);
+        const form = shape(achievementManager, ACHIEVEMENT_STATUS, [], null, contextFor(entry));
+        ledger.note(achievementManager, ACHIEVEMENT_STATUS, form);
+        entry.achievementStatus = await byName(entry.session, achievementManager, ACHIEVEMENT_STATUS, form);
       }
       return entry.achievementStatus;
     });
@@ -4936,7 +4944,8 @@ function createGamePortPilots({
       if (selectionRead && pilot.selection !== undefined) return { service, method, result: pilot.selection, notifications: [] };
       ledger.note(service, method, form);
       try {
-        const result = wireToBridgeJson(await byName(pilot.session, service, method, form));
+        const raw = await byName(pilot.session, service, method, form);
+        const result = selectionRead ? await selectionForPage(pilot.session, raw, accountID, userName) : wireToBridgeJson(raw);
         if (selectionRead) pilot.selection = result;
         else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) pilot.selection = undefined;
         return { service, method, result, notifications: [] };
@@ -4947,13 +4956,43 @@ function createGamePortPilots({
     return onAccountLine(accountID, userName, failed, async (session, line) => {
       const form = shape(service, method, args, kwargs, {});
       ledger.note(service, method, form);
-      const result = await byName(session, service, method, form);
+      const raw = await byName(session, service, method, form);
+      const selectionRead = service === "charUnboundMgr" && method === "GetCharacterSelectionData";
+      const result = selectionRead ? await selectionForPage(session, raw, accountID, userName) : wireToBridgeJson(raw);
       // The selection screen's data as last answered on this connection: a character chosen on it is chosen from it.
-      if (service === "charUnboundMgr" && method === "GetCharacterSelectionData") line.selection = result;
+      if (selectionRead) line.selection = result;
       // A character made or deleted, or its deletion begun or let go, and the screen is filled again: asked again.
       else if (service === "charUnboundMgr" && /^(Create|Delete|Prepare|Cancel)/.test(method)) line.selection = undefined;
-      return { service, method, result: wireToBridgeJson(result), notifications: [] };
+      return { service, method, result, notifications: [] };
     });
+  }
+
+  // Build 3724492 sends IDs in the roster. Prime their names on the same
+  // authenticated connection before handing the selection to the page.
+  async function selectionForPage(session, raw, accountID, userName) {
+    const selection = wireToBridgeJson(raw);
+    if (positive(session.attributes.userid) !== accountID) throw fail("CALL_REFUSED", "The selection belongs to a different account.");
+    const account = selection?.[0]?.items?.[0];
+    if (account?.name === "util.KeyVal" && Array.isArray(account.args?.entries) && keyValField(account, "userName") === undefined) {
+      account.args.entries.push(["userName", userName]);
+    }
+    const rows = itemsOf(selection?.[2]).filter(row => row?.name === "util.KeyVal" &&
+      positive(keyValField(row, "characterID")) && keyValField(row, "characterName") === undefined);
+    const ids = [...new Set(rows.map(row => positive(keyValField(row, "characterID"))))];
+    if (!ids.length) return selection;
+    ledger.note("config", "GetMultiOwnersEx", OWNERS_AS_THE_CLIENT_ASKS);
+    const answer = await session.call("config", "GetMultiOwnersEx", [{ type: "list", items: ids }], null);
+    const [header, owners] = itemsOf(answer);
+    const columns = itemsOf(header).map(textOf);
+    const id = columns.indexOf("ownerID"), name = columns.indexOf("ownerName"), type = columns.indexOf("typeID");
+    const byID = new Map(itemsOf(owners).map(itemsOf).map(owner => [positive(owner[id]), owner]));
+    for (const row of rows) {
+      const owner = byID.get(positive(keyValField(row, "characterID")));
+      if (!owner || !textOf(owner[name])) continue;
+      row.args.entries.push(["characterName", textOf(owner[name])]);
+      if (positive(owner[type]) && keyValField(row, "typeID") === undefined) row.args.entries.push(["typeID", positive(owner[type])]);
+    }
+    return selection;
   }
 
   /**

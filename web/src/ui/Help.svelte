@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isFlightPage } from "../app/pageRoute.ts";
   import { onMount } from "svelte";
   import type { AppFlow } from "../app/flow.ts";
   import { plainText } from "../bridge/clientWords.ts";
@@ -38,10 +39,12 @@
     <button type="button" disabled={joining} onclick={joinHelp}>{word(labels.join, "Join Channel")}</button>
     {#if error}<p role="alert">{error}</p>{/if}
   </section>
+  {#if !isFlightPage()}
   <section>
     <p>{word(labels.supportHint, "Browse the Help Center or contact EVE Online support.")}</p>
     <a href="https://support.eveonline.com/hc/en-us/requests/new" target="_blank" rel="noopener noreferrer">{word(labels.support, "Open Help Center")}</a>
   </section>
+  {/if}
 </div>
 
 <style>

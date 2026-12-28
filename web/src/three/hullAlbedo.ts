@@ -1,6 +1,6 @@
 import { LinearFilter, RepeatWrapping, SRGBColorSpace, type CompressedTexture, type Texture, type WebGLRenderer } from "three";
 import type { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
-import { loadDds, mipRange, mipSkipFor } from "./ddsTexture";
+import { loadDds, mipRange, mipSkipFor } from "./ddsTexture.ts";
 
 let capableRenderer: WeakRef<WebGLRenderer> | undefined;
 let loader: Promise<KTX2Loader> | undefined;

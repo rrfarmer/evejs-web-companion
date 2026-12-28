@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { gfx } from "../play/gfxSettings.ts";
 import { CLOUD_FOG, CLOUD_FOG_GLSL } from "./cloudOpacity.ts";
 import { loadDds } from "./ddsTexture.ts";
-import { logDepth } from "./logDepth";
+import { logDepth } from "./logDepth.ts";
 import { followActivation } from "./activation.ts";
 import { SOFT_DEPTH, SOFT_DEPTH_GLSL, useHighSoftDepth } from "./softDepth.ts";
 

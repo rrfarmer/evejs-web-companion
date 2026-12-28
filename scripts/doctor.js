@@ -95,6 +95,25 @@ function detectContainer() {
 /** The installed client: the same build as the server's data, and (in a container) prepared on Windows. */
 function clientDataChecks(container) {
   heading("EVE Online client files");
+  if (config.localFlight) {
+    const build = config.clientRoot && findPreparedClientData({ clientRoot: config.clientRoot }).build;
+    if (build !== config.sdeBuild || !fs.existsSync(path.join(config.clientRoot, "ResFiles"))) {
+      bad("Missing or mismatched local resources", "Check EVE_LOCAL_RESOURCES for build " + config.sdeBuild);
+    } else {
+      ok("Local resources for build " + build, config.clientRoot);
+    }
+    const folder = path.join(config.repoRoot, "_local", "client-assets", config.sdeBuild);
+    const required = ["typeGraphics", "gfxTurrets", "effects", "overviewPresets", "overviewStates", "overviewStateOrders",
+      "overviewFilterGroups", "deployableTypes", "compressibleTypes", "asteroidCounts/dungeons", "audio/events", "audio/music"];
+    const missing = required.filter(name => !fs.statSync(path.join(folder, name + ".json"), { throwIfNoEntry: false })?.size);
+    if (missing.length) {
+      bad("Missing flight data", missing.join(", "));
+      fix("Run ThreeJS.cmd assets from the web checkout.");
+    } else {
+      ok("Local graphics, overview and audio indexes", folder);
+    }
+    return;
+  }
   if (!config.clientRoot) {
     ok("No client is configured", "optional: textures, sounds, 3D and some lists need one");
     return;
@@ -468,7 +487,7 @@ async function gatewayChecks(container, token) {
  * is checked -- a TCP connection, then the hello frame the server sends first. The gateway checks are not made.
  */
 async function gamePortChecks() {
-  heading("Game port (EveSharper has no gateway)");
+  heading("EveSharper game port");
   const game = gameEndpoint(process.env);
   const reached = await helloProbe(game.host, game.port);
   if (reached.reachable && reached.hello) {
@@ -488,7 +507,7 @@ async function gamePortChecks() {
 }
 
 async function main() {
-  console.log("EveJS Web POC — connection doctor");
+  console.log("Web Companion — connection doctor");
 
   const container = detectContainer();
   const token = String(process.env.EVEJS_WEB_GATEWAY_TOKEN || "").trim();
@@ -497,7 +516,7 @@ async function main() {
   ok("this process runs", container.inContainer
     ? `in a container (${container.evidence})`
     : "on the host");
-  console.log(`         EVEJS_ROOT ${config.eveRoot}`);
+  console.log(`         ${config.localFlight ? "EVESHARPER_ROOT" : "EVEJS_ROOT"} ${config.eveRoot}`);
 
   // These need no server, so a server that cannot be reached does not hide them.
   clientDataChecks(container);
@@ -515,6 +534,20 @@ async function main() {
   }
 
   heading("Static game data (names for types, stations, systems)");
+  if (config.localFlight) {
+    const metadata = path.join(config.sdeDir, "_sde.jsonl");
+    const required = ["types", "groups", "categories", "npcStations", "mapSolarSystems", "mapRegions", "mapStargates",
+      "stationOperations", "npcCorporations", "npcCharacters", "factions", "typeDogma", "dogmaEffects", "compressibleTypes"];
+    if (!fs.existsSync(metadata) || JSON.parse(fs.readFileSync(metadata, "utf8").trim()).buildNumber !== 3720952) {
+      bad("Expected static data export 3720952", config.sdeDir);
+    } else {
+      const missing = required.filter(name => !fs.existsSync(path.join(config.sdeDir, name + ".jsonl")));
+      if (missing.length) bad("Incomplete static data export", missing.join(", "));
+      else ok(`Export 3720952 for client build ${config.sdeBuild}`, config.sdeDir);
+    }
+    heading(failures ? `${failures} blocking problem(s) above.` : "Local flight ready.");
+    return;
+  }
   // The SDE build is derived, not a constant in this repo (src/config.js), so
   // say which build was chosen and from where. A client update on the server
   // side moving this number is the normal case, not a problem.

@@ -10,8 +10,12 @@ const net = require("node:net");
 
 const DEFAULT_GAME_PORT = 26000;
 const CONNECT_TIMEOUT_MS = 10_000;
-/** eve.js's own ceiling for one frame. A longer one is a protocol error. */
+/** EveSharper's ceiling for one ordinary frame. */
 const MAX_FRAME_LENGTH = 10_000_000;
+// BlueNetClockFrame has its own bit in the length word. The payload consists
+// of a 4-byte routing size, at most 32 routing bytes and at most 25 clock bytes.
+const CLOCK_FLAG = 0x10000000;
+const MAX_CLOCK_LENGTH = 4 + 32 + 25;
 
 /**
  * Connect to a game port and resolve to a frame transport:
@@ -43,7 +47,7 @@ function connectTcp({ host = "127.0.0.1", port = DEFAULT_GAME_PORT, connect = ne
       get onFrame() { return frameHandler; },
       set onFrame(handler) {
         frameHandler = handler;
-        while (frameHandler && early.length > 0) frameHandler(early.shift());
+        while (frameHandler && early.length > 0) frameHandler(...early.shift());
       },
       get onClose() { return closeHandler; },
       set onClose(handler) { closeHandler = handler; },
@@ -67,16 +71,18 @@ function connectTcp({ host = "127.0.0.1", port = DEFAULT_GAME_PORT, connect = ne
     socket.on("data", (chunk) => {
       buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
       while (buffer.length >= 4) {
-        const length = buffer.readUInt32LE(0);
-        if (length > MAX_FRAME_LENGTH) {
+        const header = buffer.readUInt32LE(0);
+        const nativeClock = (header & CLOCK_FLAG) !== 0;
+        const length = (header & ~CLOCK_FLAG) >>> 0;
+        if (length > (nativeClock ? MAX_CLOCK_LENGTH : MAX_FRAME_LENGTH)) {
           fail(new Error(`The game server announced a ${length}-byte frame.`));
           return;
         }
         if (buffer.length < 4 + length) return;
         const payload = buffer.subarray(4, 4 + length);
         buffer = buffer.subarray(4 + length);
-        if (frameHandler) frameHandler(payload);
-        else early.push(payload);
+        if (frameHandler) frameHandler(payload, nativeClock);
+        else early.push([payload, nativeClock]);
       }
     });
     socket.on("error", (error) => {

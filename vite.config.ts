@@ -14,7 +14,7 @@
 // (default http://127.0.0.1:26500), so the TS app can iterate with hot reload
 // while the BFF keeps owning auth, the bridge proxy, and static vanilla pages.
 // Override the proxy target with EVEJS_WEB_BFF_URL if the BFF runs elsewhere.
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -29,7 +29,9 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 // no change to the store, flow, or bridge.
 import tailwindcss from "@tailwindcss/vite";
 
-const bffTarget = process.env.EVEJS_WEB_BFF_URL || "http://127.0.0.1:26500";
+const localFlight = loadEnv("development", __dirname, "EVE_LOCAL_FLIGHT").EVE_LOCAL_FLIGHT === "1";
+const bffTarget = (!localFlight && process.env.EVEJS_WEB_BFF_URL) || "http://127.0.0.1:26500";
+const { flightHeaders, flightNavigation } = createRequire(path.join(__dirname, "vite.config.ts"))("./src/localFlight.js");
 
 // Keep the standalone viewers usable with their own selected build.
 function localClientAssets(): Plugin {
@@ -37,7 +39,8 @@ function localClientAssets(): Plugin {
     name: "client-assets",
     configureServer(server) {
       const { createClientAssets } = createRequire(path.join(__dirname, "vite.config.ts"))("./src/clientData/clientAssets.js");
-      server.middlewares.use("/client-assets", createClientAssets());
+      if (localFlight) server.middlewares.use(flightNavigation);
+      else server.middlewares.use("/client-assets", createClientAssets());
 
       // Recorded Destiny feeds are dev-only.
       const feeds = path.resolve(__dirname, "_local", "play-feed");
@@ -109,7 +112,8 @@ export default defineConfig({
     // Vite does not read PORT on its own. Honouring it lets a second dev server
     // run alongside one that already holds 5173 (two sessions iterating at once)
     // without either having to be stopped. Unset, it is the usual 5173.
-    port: Number(process.env.PORT) || 5173,
+    port: localFlight ? 5173 : Number(process.env.PORT) || 5173,
+    ...(localFlight ? { host: "127.0.0.1", strictPort: true, headers: flightHeaders(5173) } : {}),
     proxy: {
       // ws: the page's requests go on its socket (/api/socket, app/pageFetch.ts) unless told otherwise; a proxy
       // that does not carry the upgrade leaves every socket request waiting.
@@ -117,6 +121,7 @@ export default defineConfig({
       "/icon-cache": bffTarget,
       // The installed client's own pictures, as the BFF serves them (src/clientData/clientTextures.js).
       "/client-res": bffTarget,
+      ...(localFlight ? { "/client-assets": bffTarget } : {}),
     },
   },
 });

@@ -1,8 +1,8 @@
 {
-  "name": "evejs-web-poc",
+  "name": "web-companion",
   "version": "0.1.0",
   "private": true,
-  "description": "Minimal browser companion POC for EveJS.",
+  "description": "Web Companion and offline Three.js client for EveSharper.",
   "main": "src/server.js",
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
@@ -11,6 +11,7 @@
     "build:web": "tsc -p tsconfig.json && vite build",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test",
+    "test:flight": "node --test --test-concurrency=4 \"web/src/play/*.test.ts\" \"web/src/three/*.test.ts\" web/src/ui/dockPanelStates.test.ts web/src/ui/stationPanel.test.ts test/localFlight.test.js test/gridClock.test.js test/gamePortTcp.test.js test/pilotClock.test.js test/simClock.test.js test/clientAssets.test.js test/cameraTasks.test.js \"test/destiny*.test.js\"",
     "audit:game-port": "node scripts/game-port-audit.js",
     "webpass": "node scripts/set-web-password.js",
     "cache-icons": "node scripts/cache-icons.js",

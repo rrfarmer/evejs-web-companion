@@ -1,6 +1,6 @@
 import { BufferAttribute, Matrix4, SkinnedMesh, Vector3, type Object3D, type Texture,
   type WebGLProgramParametersWithUniforms } from "three";
-import type { PortraitMakeup } from "../app/api";
+import type { PortraitMakeup } from "../app/api.ts";
 
 interface ProjectorAsset {
   texture: string;

@@ -41,6 +41,7 @@ const {
 const { caseFold, cryptoHash, passwordHash, randomBytes } = require("./placebo");
 const { keywordOrder, monikerKeywordOrder, orderEntries } = require("./py27");
 const { wireToBridgeJson } = require("./bridgeJson");
+const { decodeGridClock } = require("./gridClock");
 
 // Blue unmarshalling keeps integer and float objects distinct, even for 40.0
 // and 0.0. Preserve that provenance on decoded containers for raw consumers;
@@ -158,6 +159,16 @@ function carriedCall([method, args, kwargs]) {
 /** A Python unicode object, as opposed to a byte string. */
 const unicode = (value) => ({ type: "wstring", value });
 const bytes = (buffer) => ({ type: "bytes", value: buffer });
+
+// CachedCall.ObjectId contains text, numbers and nested tuples/lists. The
+// decoder represents a Python 2 str with a Buffer, which sent back directly
+// would become a PyBuffer and no longer match the world's cache key.
+function cacheIdentity(value) {
+  if (Buffer.isBuffer(value)) return bytes(value);
+  if (Array.isArray(value)) return value.map(cacheIdentity);
+  if (value?.type === "list") return { type: "list", items: value.items.map(cacheIdentity) };
+  return value;
+}
 
 class GamePortError extends Error {
   constructor(code, message, detail = null) {
@@ -328,6 +339,7 @@ class GamePortSession {
     languageID = "EN",
     handshakeFunctions = KNOWN_HANDSHAKE_FUNCTIONS,
     onLoginProgram = null,
+    onWorldLogin = null,
     journeyID = crypto.randomUUID(),
     now = () => Date.now(),
     timers = { setTimeout, clearTimeout },
@@ -346,6 +358,7 @@ class GamePortSession {
     }
     this.languageID = languageID;
     this.onLoginProgram = onLoginProgram;
+    this.onWorldLogin = onWorldLogin;
     this.handshakeFunctions = handshakeFunctions;
     this.journeyID = journeyID;
     this.now = now;
@@ -420,10 +433,10 @@ class GamePortSession {
     this.lastSentAt = this.now();
     this.counters = { sent: 0, received: 0, compressedSent: 0, compressedReceived: 0, unknownPackets: 0 };
 
-    this.listeners = { notification: new Set(), sessionChange: new Set(), sessionAttributes: new Set(), connectAttempt: new Set(), close: new Set(), packet: new Set(), clientCall: new Set() };
+    this.listeners = { notification: new Set(), sessionChange: new Set(), sessionAttributes: new Set(), connectAttempt: new Set(), close: new Set(), packet: new Set(), clientCall: new Set(), gridClock: new Set() };
     this.backgroundTimers = new Set();
 
-    transport.onFrame = (payload) => this._onFrame(payload);
+    transport.onFrame = (payload, nativeClock) => this._onFrame(payload, nativeClock);
     // The connection went away without our closing it: the server dropped us
     // (a takeover of the character does exactly this, with no notice) or the
     // network did.
@@ -464,6 +477,7 @@ class GamePortSession {
    * call the server made to this client, after it was answered or left alone.
    */
   onClientCall(listener) { return this._listen("clientCall", listener); }
+  onGridClock(listener) { return this._listen("gridClock", listener); }
 
   _listen(kind, listener) {
     this.listeners[kind].add(listener);
@@ -571,6 +585,7 @@ class GamePortSession {
 
     // From here every frame is a packet.
     this.loggedIn = true;
+    this.onWorldLogin?.(this, Array.isArray(signedFunction) ? signedFunction[0] : signedFunction);
     this._emit("sessionAttributes", Object.freeze({ source: "login", revision: this.sessionAttributeRevision, records: Object.freeze(loginRecords) }));
     for (const value of this.handshakeInbox.splice(0)) this._dispatch(value);
 
@@ -1033,12 +1048,15 @@ class GamePortSession {
     const kept = this.cachedObjects.get(key);
     if (kept && !(kept.checksum !== checksum && kept.stamp < stamp)) return kept.value;
 
+    // Older explicit replay profiles used the decoder's Buffer form on this
+    // leg. Preserve their recorded wire format independently of this build.
+    const wireID = this.client.build === RETAIL_CLIENT.build ? cacheIdentity(objectID) : objectID;
     const remote = await this._call({
       destination: nodeAddress(shared ? this.proxyNodeID : integer(nodeID), "objectCaching"),
       boundObject: null,
       service: "objectCaching",
       method: "GetCachableObject",
-      args: [shared, objectID, objectVersion, nodeID],
+      args: [shared, wireID, objectVersion, nodeID],
       kwargs: null,
     });
     const container = stateOfClass(remote, "objectCaching.CachedObject");
@@ -1155,9 +1173,18 @@ class GamePortSession {
 
   // ── frames ─────────────────────────────────────────────────────────────────
 
-  _onFrame(payload) {
+  _onFrame(payload, nativeClock = false) {
     if (this.closed) return;
     this.counters.received += 1;
+    if (nativeClock) {
+      try {
+        if (!this.loggedIn || this.clientID == null) throw new Error("Grid clock before login.");
+        this._emit("gridClock", decodeGridClock(payload, this.clientID));
+      } catch (error) {
+        this._onClosed(new GamePortError("BAD_FRAME", error.message));
+      }
+      return;
+    }
     let data = payload;
     // machoNetTransport.Read: anything not starting '~' or '}' is zlib.
     if (data.length > 0 && data[0] !== 0x7e && data[0] !== 0x7d) {

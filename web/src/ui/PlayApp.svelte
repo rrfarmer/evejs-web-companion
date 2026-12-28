@@ -6647,7 +6647,7 @@
 
 {#if stage === "login"}
   <div class="screen"><form class="login-box" onsubmit={signIn}>
-    <h1>EVE</h1>
+    <h1>EveSharper</h1>
     <label for="pu">Username</label><input id="pu" bind:value={username} autocomplete="username" />
     <label for="pp">Password</label><input id="pp" type="password" bind:value={password} autocomplete="current-password" />
     <button class="btn primary" type="submit">Log in</button>

@@ -20,10 +20,10 @@ import { applyWarpHullLighting, WarpHullLighting } from "./warpHullLighting.ts";
 import { impactAnchor, type SofImpact } from "./impactOverlay.ts";
 import { hullFx,type SofSpriteSet, type SofPlaneSet, type SofSpotlightSet, type SofHazeSet } from "./hullFx.ts";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { loadHullAlbedo } from "./hullAlbedo";
+import { loadHullAlbedo } from "./hullAlbedo.ts";
 import { loadDds } from "./ddsTexture.ts";
 import type { ShipSkinrBlendMode } from "../bridge/shipSkinrPatterns.ts";
-import { logDepth } from "./logDepth";
+import { logDepth } from "./logDepth.ts";
 import { SOFT_DEPTH } from "./softDepth.ts";
 import { distortionMaterial, DISTORTION_LAYER } from "./distortion.ts";
 

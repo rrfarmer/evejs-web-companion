@@ -62,7 +62,8 @@ export function readBank(bytes) {
   return { chunks, sounds };
 }
 
-let written = 0, failed = 0;
+let written = 0, failed = 0, prefetched = 0, controls = 0;
+const localStream = id => ["media", "essential_media"].map(dir => `res:/audio/${dir}/${id}.wem`).find(file => res.has(file));
 const failures = new Map();
 const fail = (e) => { failed++; const m = e instanceof Error ? e.message : String(e); failures.set(m, (failures.get(m) ?? 0) + 1); };
 // --bank all: every soundbank under essential_media
@@ -77,11 +78,19 @@ for (const bank of bankNames) {
   fs.mkdirSync(dir, { recursive: true });
   for (const s of sounds.slice(0, limit)) {
     if (existing(dir, s.id)) continue;
+    // Banks also contain MIDI and plugin records, and prefixes of streams.
+    // Only skip an incomplete RIFF when the full local source exists.
+    const tag = s.bytes.toString("ascii", 0, 4);
+    if (tag === "MIDI" || tag === "PLUG") { controls++; continue; }
+    if (tag === "RIFF" && s.bytes.length >= 8 && s.bytes.readUInt32LE(4) + 8 > s.bytes.length) {
+      const stream = localStream(s.id);
+      if (stream && res.entry(stream).size >= s.bytes.readUInt32LE(4) + 8) { prefetched++; continue; }
+    }
     try { const c = convert(s.bytes); fs.writeFileSync(path.join(dir, `${s.id}.${c.ext}`), c.bytes); written++; } catch (e) { fail(e); }
   }
   console.log(`${bank}: ${sounds.length} embedded sounds`);
 }
-console.log(`embedded: written ${written}, failed ${failed}`, Object.fromEntries(failures));
+console.log(`embedded: written ${written}, prefetched ${prefetched}, control records ${controls}, failed ${failed}`, Object.fromEntries(failures));
 
 // The events (HIRC across every bank, bank version 150): an Event (type 4: its id the FNV-1 hash of its lowercase
 // name; a u8 count of action ids) whose Play action (type 3, action type 0x0403: its target id) plays a Sound (type 2:
@@ -525,7 +534,7 @@ function sourceFile(stream, source) {
   let ext = existing(dir, source);
   if (!ext) {
     // (streamed files are under res:/audio/media, prefetched ones mostly under essential_media)
-    const wem = [`res:/audio/media/${source}.wem`, `res:/audio/essential_media/${source}.wem`].find((r) => res.has(r));
+    const wem = localStream(source);
     if (!wem) return null;
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -704,7 +713,7 @@ if (graphicIDs && buckets && explosionIDs && fs.existsSync(typeGraphicsFile)) {
 // The types' ambient sounds (typeSounds.json: typeID -> its Wwise event): spaceobjaudio.GetSoundUrl - the type's
 // soundID (the SDE's types) -> the client's soundIDs table (wwiseEvent), played at a ship as it is looked at
 // (Ship.CheckAmbientAudio / SetupAmbientAudio).
-const soundIDs = builtData("soundIDsLoader", "res:/staticdata/soundids.fsdbinary");
+const soundIDs = builtData("soundIDs");
 if (soundIDs && config.sde) {
   const typeSounds = {};
   for (const line of fs.readFileSync(path.join(config.sde, "types.jsonl"), "utf8").split(/\r?\n/)) {
@@ -736,8 +745,8 @@ function fnv1(name) {
   for (const c of name.toLowerCase()) h = ((Math.imul(h, 16777619) >>> 0) ^ c.charCodeAt(0)) >>> 0;
   return h;
 }
-const nodeGraphs = builtData("nodeGraphsLoader", "res:/staticdata/nodegraphs.fsdbinary");
-const musicTriggers = builtData("musicTriggersLoader", "res:/staticdata/musictriggers.fsdbinary");
+const nodeGraphs = builtData("nodeGraphs");
+const musicTriggers = builtData("musicTriggers");
 if (nodeGraphs && musicTriggers) {
   const triggers = new Set();
   const graphsSeen = new Set();

@@ -4,6 +4,7 @@
 // is a pure reader of the store; this module owns all fetch/decode logic so
 // it stays framework-agnostic and unit-testable under node:test.
 
+import { isFlightPage } from "./pageRoute.ts";
 import { getCharacterSelectionData } from "../bridge/characterSelection.ts";
 import { SHIP_SKINR_GATEWAY, decodeShipSkinrCapacity, decodeShipSkinrDesign, decodeShipSkinrEntries, decodeShipSkinrEntry,
   decodeShipSkinrEarlyPricing, shipSkinrSequencingCapacity, type ShipSkinrDesign, type ShipSkinrEarlyPrice,
@@ -9990,8 +9991,11 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function refreshStationPanel(): Promise<void> {
+    const online = store.station.get().online;
+    // Character selection and resuming a held pilot can both start in space.
+    if (!online?.stationID && !online?.structureID) return;
     const assertCurrent = callOptions.captureRequestGuard?.();
-    const structureID = store.station.get().online?.structureID;
+    const structureID = online.structureID;
     if (structureID) {
       await refreshStructureServices(structureID);
       // dockedUI/guests.py (98 to 101): the lobby's guests panel asks for the structure's guests as it comes
@@ -15792,6 +15796,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   async function followWebLink(url: string): Promise<void> {
+    if (isFlightPage()) {
+      sayDialog("uiwarning03", null, "External links are disabled during offline play.");
+      return;
+    }
     if (!(await askDialog("ExternalLinkWarning", { type: "dict", entries: [["url", url]] }, `Open ${url} in a tab of its own?`, "okcancel"))) return;
     window.open(url, "_blank", "noopener,noreferrer");
   }

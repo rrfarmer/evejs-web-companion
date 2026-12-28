@@ -1,5 +1,7 @@
 "use strict";
 
+const config = require("./config");
+const { flightHeaders, flightNavigation, localImage } = require("./localFlight");
 const express = require("express");
 const fs = require("fs");
 const http = require("http");
@@ -103,7 +105,6 @@ const { createCharacterCreation } = require("./characterCreation");
 const { createCreationAttemptJournal } = require("./creationAttemptJournal");
 const { createBridgeSessionJournal } = require("./bridgeSessionJournal");
 const { journaledPilotTransport } = require("./journaledPilotTransport");
-const config = require("./config");
 const { createSeasonalCampaignDefinitions } = require("./seasonalCampaignDefinitions");
 const botScriptStoreModule = require("./botScriptStore");
 const { lazyCompanionDb } = require("./companionDb");
@@ -172,6 +173,11 @@ function createApp(options = {}) {
 const effectiveCatalog = options.effectiveCatalog || createEffectiveCatalog();
 const staticData = options.staticData || staticDataModule.createStaticData(effectiveCatalog);
 const app = express();
+if (config.localFlight) {
+  const headers = flightHeaders(config.port);
+  app.use((_req, res, next) => { res.set(headers); next(); });
+  app.use(flightNavigation);
+}
 // EVE_BACKEND (src/config.js): "evesharper" has no REST gateway, so accounts and characters come from the game port
 // and the passwords the BFF holds for its web sessions; "evejs" is the gateway as before. An app built around an
 // injected store or gateway client keeps that one.
@@ -248,6 +254,8 @@ const gamePortPilots = options.gamePortPilots !== undefined
     ? pilotPort.createGamePortPilots({
       ...pilotPort.pilotTypeLookups(() => staticData),
       onLoginProgram: effectiveCatalog.observeLogin,
+      achievementManager: config.localFlight ? "monolithTaskTrackerMgr" : undefined,
+      onWorldLogin: config.localFlight ? (session, program) => sharedPublicGateway().bindWorldLogin(session, program) : null,
       // "Released" is said once the server itself has the character offline. With no gateway there is nothing to ask:
       // the game port offers no status call, and this BFF's own pilot table is emptied before the wait would start,
       // so asking it would say "released" at once and mean nothing. So in this mode there is NO wait (isOnline unset):
@@ -261,7 +269,8 @@ const gamePortPilots = options.gamePortPilots !== undefined
       ...(noGateway ? { passwordFor: (userName, accountID) => credentials.passwordFor(userName, accountID) } : {}),
       // Each pilot's public gateway notices, on the connection its gateway requests go on (gamePort/publicGateway.js).
       gatewayNotices: (pilot, onNotice) => sharedPublicGateway().consume(pilot, onNotice),
-      gatewayRequest: (pilot, type, payload) => sharedPublicGateway().request(pilot, type, payload),
+      // The local development world keeps Local and Corporation on XMPP.
+      gatewayRequest: config.localFlight ? null : (pilot, type, payload) => sharedPublicGateway().request(pilot, type, payload),
       // A pilot's ballpark runs in its own time; nobody is waiting on it to hear that something went wrong.
       onSpaceError: (error, what, characterID) => console.warn(`[game-port] pilot ${characterID}: ballpark ${what} failed: ${error && error.message}`),
       // The client's travel effects, from its own data (clientBuiltData, made below; asked for once a pilot is in space).
@@ -875,7 +884,7 @@ app.get("/api/health", async (req, res) => {
     res.status(500).json({
       ok: false,
       error: error.message,
-      gatewayUrl: process.env.EVEJS_GATEWAY_URL || "http://127.0.0.1:26002/_evejs-web/v1",
+      gatewayUrl: noGateway ? undefined : process.env.EVEJS_GATEWAY_URL || "http://127.0.0.1:26002/_evejs-web/v1",
     });
   }
 });
@@ -3121,7 +3130,7 @@ app.get("/api/bridge/inventory", requireAuth, async (req, res, next) => {
     const listOf = (spec, flag) => (spec ? boundCall(held, req.webSessionID, spec, "List", [flag], null) : noShip());
     const askedOf = (spec, flag) => (spec ? boundCall(held, req.webSessionID, spec, "GetCapacity", [flag], null) : noShip());
     const onGamePort = Boolean(gamePortPilots) && isGamePortHandle(held.bridgeSessionID);
-    const packaged = onGamePort ? await clientConstants.packagedVolumes() : null;
+    const packaged = onGamePort ? await packagedTablesOrNull() : null;
     // A packaged stack's volume, the client's, for the rows (readTypeVolumes): read on either transport where it can be.
     const packagedForVolumes = packaged ?? await packagedTablesOrNull();
     let hangarList;
@@ -4173,7 +4182,7 @@ app.get("/api/bridge/inventory/container/:itemID", requireAuth, async (req, res,
     const asked = () => boundCall(held, req.webSessionID, spec, "GetCapacity", [], null);
     const listed = boundCall(held, req.webSessionID, spec, "List", [], null);
     const reckoned = async () => {
-      const packaged = await clientConstants.packagedVolumes();
+      const packaged = await packagedTablesOrNull();
       if (!packaged) return asked();
       // A List that fails is the route's answer by itself, below; no capacity goes with it.
       const own = reckonedContainerCapacity((await listed).result, containerTypeID, packaged);
@@ -7407,9 +7416,10 @@ function readTypeVolumes(result, packaged = null) {
   return volumes;
 }
 
-/** The client's packaged volumes (src/clientData/clientConstants.js), or null where they cannot be read. */
-function packagedTablesOrNull() {
-  return clientConstants.packagedVolumes().catch(() => null);
+/** A flight world can use the matching export when no local constants are available. */
+async function packagedTablesOrNull() {
+  const installed = await clientConstants.packagedVolumes().catch(() => null);
+  return installed ?? (config.localFlight ? staticData.exportPackagedVolumes() : null);
 }
 
 /**
@@ -11487,7 +11497,7 @@ async function hangarShipTypeID(held, webSessionID, shipID) {
 /** Effective Dogma belongs to the ship being flown. Keep its readings independent of the hull catalog. */
 async function shipHoldsAsTheClient(held, webSessionID, shipID, bays) {
   if (!gamePortPilots || !isGamePortHandle(held.bridgeSessionID) || typeof gamePortPilots.ship !== "function") return null;
-  const [holds, packaged] = await Promise.all([clientConstants.holdAttributes(), clientConstants.packagedVolumes()]);
+  const [holds, packaged] = await Promise.all([clientConstants.holdAttributes(), packagedTablesOrNull()]);
   if (!holds) return null;
   const sessionFields = { userid: held.accountID };
   const flown = await gamePortPilots.ship(sessionFields, held.bridgeSessionID);
@@ -16307,7 +16317,9 @@ const PUBLIC_GATEWAY_WRITES = new Set([
 let publicGatewayClient = null;
 /** The one public gateway client: the page's requests and each pilot's notices go on its connections. */
 function sharedPublicGateway() {
-  if (!publicGatewayClient) publicGatewayClient = createPublicGateway({ url: publicGatewayUrl(process.env, gameEndpoint(process.env).host) });
+  if (!publicGatewayClient) publicGatewayClient = createPublicGateway({
+    url: publicGatewayUrl(process.env, gameEndpoint(process.env).host), localWorld: config.localFlight,
+  });
   return publicGatewayClient;
 }
 
@@ -16811,6 +16823,7 @@ app.get("/api/client-data/portrait-capture", requireAuth, async (req, res, next)
     let base = configured === "" ? "http://xxx.dev.image/" : configured.trim();
     if (!base.endsWith("/")) base += "/";
     const url = new URL(`${base}Character/${characterID}_${size}.jpg`);
+    if (config.localFlight && !localImage(url)) return res.json({ ok: true, image: null });
     if (!["http:", "https:"].includes(url.protocol)) { res.json({ ok: true, image: null }); return; }
     const modifiedSince = Number(req.query.modifiedSince);
     const headers = Number.isFinite(modifiedSince) && modifiedSince > 0
@@ -16845,6 +16858,7 @@ app.get("/api/client-data/ship-emblem-image", requireAuth, async (req, res, next
     const base = typeof values.imageserverurl === "string" ? values.imageserverurl.trim() : "";
     if (!base) return res.json({ ok: true, image: null });
     const url = new URL(`${base.replace(/\/+$/, "")}/${kind}/${owner}_512.png`);
+    if (config.localFlight && !localImage(url)) return res.json({ ok: true, image: null });
     if (!["http:", "https:"].includes(url.protocol)) return res.json({ ok: true, image: null });
     const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5000) }).catch(() => null);
     if (!response?.ok || !response.headers.get("content-type")?.startsWith("image/png")) {
@@ -18864,7 +18878,7 @@ const ICON_REMOTE_VARIATIONS = new Set(["icon", "bp", "bpc"]);
 let iconSettings = { autoDownload: false };
 try {
   const parsed = JSON.parse(fs.readFileSync(ICON_SETTINGS_PATH, "utf8"));
-  iconSettings = { autoDownload: parsed && parsed.autoDownload === true };
+  iconSettings = { autoDownload: !config.localFlight && parsed && parsed.autoDownload === true };
 } catch {
   // No settings file yet — the off-by-default stands.
 }
@@ -18910,7 +18924,7 @@ function countCachedIcons() {
 // mount serve the now-present file. ANY failure just falls through, so the R27
 // 404 contract is preserved unchanged when auto-fill is off or the CDN misses.
 app.get(/^\/icon-cache\/types\/(\d+)\/([a-z]+)\/(\d+)\.png$/, async (req, res, next) => {
-  if (!iconSettings.autoDownload) {
+  if (config.localFlight || !iconSettings.autoDownload) {
     next();
     return;
   }
@@ -18967,12 +18981,14 @@ app.get("/api/icons/status", requireAuth, (req, res) => {
 
 app.post("/api/icons/settings", requireAuth, (req, res) => {
   const autoDownload = Boolean(req.body && req.body.autoDownload);
+  if (config.localFlight && autoDownload) return res.status(403).json({ ok: false, error: "OFFLINE" });
   iconSettings = { autoDownload };
   saveIconSettings();
   res.json({ ok: true, autoDownload });
 });
 
 app.post("/api/icons/cache", requireAuth, (req, res) => {
+  if (config.localFlight) return res.status(403).json({ ok: false, error: "OFFLINE" });
   if (iconCacheJob.running) {
     res.status(409).json({ ok: false, error: "ICON_CACHE_BUSY", message: "An icon pull is already running." });
     return;
@@ -19951,16 +19967,18 @@ function startServer(options = {}) {
     const address = server.address();
     const activePort = address && typeof address === "object" ? address.port : port;
     if (options.silent !== true) {
-      console.log(`EveJS Web POC listening on http://${host}:${activePort}`);
+      console.log(`Web Companion listening on http://${host}:${activePort}${config.localFlight ? "/fly" : ""}`);
       if (appToStart.locals.noGateway) {
         const endpoint = gameEndpoint(process.env);
-        console.log(`EVE_BACKEND=evesharper: no gateway, game port ${endpoint.host}:${endpoint.port}`);
+        console.log(`EveSharper game port ${endpoint.host}:${endpoint.port}`);
       } else {
         console.log(`EVE_BACKEND=evejs. Using EveJS gateway: ${process.env.EVEJS_GATEWAY_URL || "http://127.0.0.1:26002/_evejs-web/v1"}`);
       }
       const said = `EVEJS_PILOT_TRANSPORT=${process.env.EVEJS_PILOT_TRANSPORT || "gameport (the default)"}` +
         ` overrides=${process.env.EVEJS_PILOT_TRANSPORT_OVERRIDES || "none"}`;
-      if (appToStart.locals.gamePortPilots) {
+      if (config.localFlight) {
+        console.log("Offline flight uses local resources, chat and the world gateway. Native client and plugins are off.");
+      } else if (appToStart.locals.gamePortPilots) {
         const game = gameEndpoint(process.env);
         console.log(`Pilot transport: ${said} (pilots log in on the game port, ${game.host}:${game.port}; EVEJS_PILOT_TRANSPORT=gateway is the way back)`);
         console.log(appToStart.locals.nativeClientOn
@@ -19971,7 +19989,7 @@ function startServer(options = {}) {
       } else {
         console.log(`Pilot transport: ${said} (pilots log in through the web gateway)`);
       }
-      console.log(hostedBotReach(process.env) === "loopback"
+      if (!config.localFlight) console.log(hostedBotReach(process.env) === "loopback"
         ? "Hosted bots: EVEJS_HOSTED_BOT_REACH=loopback (they ask this BFF over HTTP, as before)"
         : "Hosted bots: ask this BFF in its own process (EVEJS_HOSTED_BOT_REACH=loopback is the way back)");
       // The first start on a client build makes the index /fly looks its models up in.
@@ -19984,7 +20002,7 @@ function startServer(options = {}) {
     // the next restart. A failure to seed is logged and otherwise ignored; it
     // must never stop the server coming up.
     try {
-      appToStart.locals.botScripts.seedStarterBots();
+      if (!config.localFlight) appToStart.locals.botScripts.seedStarterBots();
     } catch (error) {
       console.error(error);
     }
@@ -20039,7 +20057,9 @@ function startServer(options = {}) {
 }
 
 const app = createApp();
-const server = require.main === module ? startServer({ app }) : null;
+const server = require.main === module ? startServer(config.localFlight
+  ? { app, plugins: false, resumeServerBots: false }
+  : { app }) : null;
 
 module.exports = {
   app,

@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const config = require("./config");
 const { createEffectiveCatalog } = require("./effectiveCatalog");
+const { createFlightTables } = require("./clientData/flightTables");
 
 // Resolved in config.js, which defaults both to the native
 // <eveRoot>/_local/... layout and lets EVEJS_GAMESTORE_DATA_DIR /
@@ -31,6 +32,7 @@ const VALID_ICON_SIZES = new Set([32, 64, 128, 256, 512, 1024]);
  * always guarded exactly this way; this is the same rule applied to its twin.
  */
 function readStaticTable(tableName) {
+  if (config.localFlight) return flightTables(tableName);
   const filePath = path.join(DATA_DIR, tableName, "data.json");
   if (!fs.existsSync(filePath)) {
     return {};
@@ -2712,6 +2714,7 @@ function getDogmaUnitDisplayName(unitID) {
 
 return {
   buildJsonlIndex,
+  exportPackagedVolumes: () => config.localFlight ? flightTables("packagedVolumes") : null,
   getDbuffCollection,
   getDogmaUnitDisplayName,
   getSkillGroupCertificates,
@@ -2828,4 +2831,6 @@ return {
 };
 }
 
-module.exports = { ...createStaticData(), createStaticData };
+const shared = createStaticData();
+const flightTables = config.localFlight ? createFlightTables(shared) : null;
+module.exports = { ...shared, createStaticData };

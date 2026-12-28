@@ -4,9 +4,13 @@ const fs = require("fs");
 const path = require("path");
 
 const repoRoot = path.resolve(__dirname, "..");
+const localFlight = process.env.EVE_LOCAL_FLIGHT === "1";
+if (localFlight) require("./localFlight").configureLocalFlight(process.env);
 const defaultEveRoot = path.resolve(repoRoot, "..", "eve.js");
-const eveRoot = path.resolve(process.env.EVEJS_ROOT || defaultEveRoot);
-const dataDir = path.resolve(process.env.EVEJS_WEB_POC_DATA_DIR || path.join(repoRoot, "data"));
+const eveRoot = localFlight ? path.resolve(process.env.EVESHARPER_ROOT || path.join(repoRoot, "..", "EveSharper"))
+  : path.resolve(process.env.EVEJS_ROOT || defaultEveRoot);
+const dataDir = localFlight ? path.join(repoRoot, "data", "local-flight")
+  : path.resolve(process.env.EVEJS_WEB_POC_DATA_DIR || path.join(repoRoot, "data"));
 
 // The SDE build this POC's static reads are pinned to.
 //
@@ -86,7 +90,8 @@ const sdeRoot = path.resolve(
 
 // The gameStore manifest sits beside the data directory it describes, in both
 // layouts, and names the build its tables were generated from.
-const SDE_BUILD =
+// The export revision (3720952) isn't the build spoken on the game port.
+const SDE_BUILD = localFlight ? FALLBACK_SDE_BUILD :
   buildFromJson(path.join(gamestoreDataDir, "..", "manifest.json"), (m) => m.build) ||
   buildFromJson(
     path.join(eveRoot, "tools", "ClientUpdate", "pins.json"),
@@ -95,12 +100,15 @@ const SDE_BUILD =
   newestSdeBuild(sdeRoot) ||
   FALLBACK_SDE_BUILD;
 
-const sdeDir = path.resolve(
+const sdeDir = localFlight ? path.join(eveRoot, "_local", "sde", "eve-online-static-data-3720952-jsonl") : path.resolve(
   process.env.EVEJS_SDE_DIR ||
     path.join(sdeRoot, `eve-online-static-data-${SDE_BUILD}-jsonl`),
 );
+// The local asset reader runs as a child process and needs the same export.
+if (localFlight) process.env.EVEJS_SDE_DIR = sdeDir;
 
 module.exports = {
+  localFlight,
   repoRoot,
   dataDir,
   // Optional local client-derived seasonal rewards. Generated data stays in ignored operator storage.

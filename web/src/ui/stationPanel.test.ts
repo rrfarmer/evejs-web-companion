@@ -267,14 +267,24 @@ function panel(options: Scene = {}): string {
   }
   return render(StationPanel as never, {
     props: { store, flow: fakeFlow(), onCollapse: () => {} },
-  } as never).body;
+  // Svelte scopes the lobby's CSS with a generated class on each styled element.
+  } as never).body.replace(/ svelte-[a-z0-9]+(?=")/g, "");
+}
+
+// Svelte gives each StationPanel instance its own ID. Use the same prefix for
+// its tabs and views, including the views hidden until a tab is selected.
+function panelID(body: string): string {
+  const id = /\bid="([^"]+)-tab-ship"/.exec(body)?.[1];
+  assert.ok(id, "the ship tab has a panel ID");
+  return id;
 }
 
 /** One location's markup. Every location renders; the inactive ones are hidden. */
 function locationView(body: string, id: string): string {
-  const start = body.indexOf(`id="stn-view-${id}"`);
+  const prefix = `id="${panelID(body)}-view-`;
+  const start = body.indexOf(`${prefix}${id}"`);
   assert.notEqual(start, -1, `there is no "${id}" location`);
-  const next = body.indexOf('id="stn-view-', start + 10);
+  const next = body.indexOf(prefix, start + prefix.length);
   return body.slice(start, next === -1 ? body.length : next);
 }
 
@@ -523,8 +533,8 @@ test("every location is reachable from a tab row AND from a dropdown", () => {
   assert.match(body, /role="tablist"/);
   assert.match(body, /class="stn-picker"/);
   for (const id of ["ship", "ships", "hangar", "corp", "container", "services"]) {
-    assert.match(body, new RegExp(`id="stn-tab-${id}"`), `no tab for ${id}`);
-    assert.match(body, new RegExp(`id="stn-view-${id}"`), `no view for ${id}`);
+    assert.ok(body.includes(`id="${panelID(body)}-tab-${id}"`), `no tab for ${id}`);
+    assert.ok(body.includes(`id="${panelID(body)}-view-${id}"`), `no view for ${id}`);
   }
 });
 
@@ -699,8 +709,12 @@ test("⚠ a completed move leaves no selection behind, in the store or on screen
   // cannot act on.
   assert.match(SOURCE, /function finishAction\(\): void \{[\s\S]{0,200}flow\.clearSelection\(\)/);
   assert.match(SOURCE, /const selectedCount = \$derived\(selectedRows\.length\)/);
+  // The earlier "loot all" transfer has no selection. Check the actions
+  // that operate on the panel selection, beginning with its confirmation.
+  const confirm = SOURCE.indexOf("async function confirmPending(");
+  assert.notEqual(confirm, -1);
   for (const call of ["transferItems", "trashItems", "mergeStacks"]) {
-    const at = SOURCE.indexOf(`flow.${call}(`);
+    const at = SOURCE.indexOf(`flow.${call}(`, confirm);
     assert.notEqual(at, -1, `${call} is not called`);
     assert.match(
       SOURCE.slice(at, at + 260),
@@ -710,19 +724,17 @@ test("⚠ a completed move leaves no selection behind, in the store or on screen
   }
 });
 
-test("⚠ a drop with nothing ticked offers no confirm at all", () => {
-  // Found by driving the panel: a drag carries the SELECTION rather than its own
-  // item list, so a drop that arrives with nothing ticked has nothing to move —
-  // and it asked "Move 0 stacks · 0 m³ to Ore hold?" behind a Confirm that could
-  // not act.
+test("a drop must still have the dragged item before offering a move", () => {
+  // Inventory drags carry IDs. A stale drag must never ask to move zero
+  // stacks, even if something else was selected after the drag began.
   const at = SOURCE.indexOf("function dropOnPlace(");
   assert.notEqual(at, -1);
   const body = SOURCE.slice(at, SOURCE.indexOf("\n  }", at));
-  assert.match(body, /selectedCount === 0/, "a drop must check it has something to move");
-  assert.ok(
-    body.indexOf("selectedCount === 0") < body.indexOf('pending = { kind: "move"'),
-    "the check must come before the confirm is opened",
-  );
+  const confirm = body.indexOf('pending = { kind: "move"');
+  assert.notEqual(confirm, -1);
+  const before = body.slice(0, confirm);
+  assert.match(before, /if \(!sourceRows\.some\(row => row\.itemID === payload\.itemID\)\) return;/);
+  assert.match(before, /flow\.clearSelection\(\)[\s\S]*for \(const row of sourceRows\) flow\.toggleSelection\(row\.itemID\)/);
 });
 
 test("the quantity column carries the NUMBER, and the state column the word", () => {
@@ -876,14 +888,14 @@ function officeButtons(body: string): string[] {
 const listed = (more: object) => panel({ offices: { available: true, corporationIDs: [OFFICE_CORP_ELYSIAN], freeOffices: 17, ...more } });
 
 test("the rent button is there for a pilot who may rent, whose corporation has no office here", () => {
-  assert.deepEqual(officeButtons(listed({ canRent: true, canGiveUp: true, ownOffice: false })), ["Rent an office"]);
+  assert.deepEqual(officeButtons(listed({ canRent: true, canGiveUp: true, ownOffice: false })), ["Rent Office"]);
   // With an office here already there is nothing to rent; without the role there is no button.
   assert.deepEqual(officeButtons(listed({ canRent: true, ownOffice: true })), []);
   assert.deepEqual(officeButtons(listed({ canRent: false, ownOffice: false })), []);
 });
 
 test("the giving up button is there for a director whose corporation has an office here", () => {
-  assert.deepEqual(officeButtons(listed({ canGiveUp: true, canRent: true, ownOffice: true })), ["Give up the office"]);
+  assert.deepEqual(officeButtons(listed({ canGiveUp: true, canRent: true, ownOffice: true })), ["Unrent Office"]);
   assert.deepEqual(officeButtons(listed({ canGiveUp: true, ownOffice: false })), []);
   assert.deepEqual(officeButtons(listed({ canGiveUp: false, ownOffice: true })), []);
 });
@@ -893,11 +905,13 @@ test("⚠ no office button is on the page before the offices are listed, or wher
   assert.deepEqual(officeButtons(panel({ offices: { available: false, corporationIDs: [], freeOffices: null, canRent: true, canGiveUp: true, ownOffice: true } })), []);
 });
 
-test("the block says whether the pilot's corporation has an office here, and when it has items impounded", () => {
+test("the block shows office ownership and offers directors the release of impounded items", () => {
   assert.match(officesBlock(listed({ ownOffice: true })), /Your corporation has an office here/);
   const none = officesBlock(listed({ ownOffice: false }));
   assert.doesNotMatch(none, /Your corporation has an office here|impounded/);
-  assert.match(officesBlock(listed({ ownOffice: false, impounded: true })), /Your corporation has items impounded here/);
+  assert.deepEqual(officeButtons(listed({ ownOffice: false, impounded: true, canGiveUp: true })), ["Release Items"]);
+  assert.deepEqual(officeButtons(listed({ ownOffice: false, impounded: true, canGiveUp: false })), []);
+  assert.deepEqual(officeButtons(listed({ ownOffice: false, impounded: false, canGiveUp: true })), []);
   assert.doesNotMatch(officesBlock(listed({ ownOffice: true, impounded: false })), /impounded/);
 });
 
@@ -924,18 +938,19 @@ test("a structure's services have the Offices block where the structure has offi
 });
 
 test("in a structure the rent button and the giving up are the lobby's, as in a station", () => {
-  assert.deepEqual(officeButtons(inStructure({ canRent: true, canGiveUp: true, ownOffice: false, corporationIDs: [] })), ["Rent an office"]);
-  assert.deepEqual(officeButtons(inStructure({ canRent: true, canGiveUp: true, ownOffice: true })), ["Give up the office"]);
+  assert.deepEqual(officeButtons(inStructure({ canRent: true, canGiveUp: true, ownOffice: false, corporationIDs: [] })), ["Rent Office"]);
+  assert.deepEqual(officeButtons(inStructure({ canRent: true, canGiveUp: true, ownOffice: true })), ["Unrent Office"]);
   assert.deepEqual(officeButtons(inStructure({ canRent: false, canGiveUp: false, ownOffice: false })), []);
   assert.match(officesBlock(inStructure({ ownOffice: true })), /Your corporation has an office here\./);
-  // The question before the giving up is drawn only after a press: its words name what the pilot is docked in.
-  assert.match(SOURCE, /Give up your corporation's office in this \{dockedPlace\}\?/);
-  assert.match(SOURCE, /const dockedPlace = \$derived\(\$station\.online\?\.structureID \? "structure" : "station"\);/);
+  const actions = readFileSync(path.join(UI_DIR, "StationOfficeActions.svelte"), "utf8");
+  assert.match(actions, /const place = \$derived\(\$station\.online\?\.structureID \?\? \$station\.online\?\.stationID/);
+  assert.match(actions, /resolvedName\(\$names\.resolved, "evelocation", place,/);
+  assert.match(actions, /flow\.askDialog\("crpUnrentOffice", .*?\["officeName", officeName\]/);
 });
 
 test("a structure that has no offices for the pilot has no Offices block, and says its offices are unavailable", () => {
   const services = locationView(inStructure({ canRent: true }, { structureOffices: false }), "services");
-  assert.doesNotMatch(services, /stn-offices-head|Rent an office/);
+  assert.doesNotMatch(services, /stn-offices-head|Rent Office/);
   assert.match(visibleText(services), /Corporation offices: unavailable/);
   // Where it has them the line says so, and says no more than that: the block below it has the rest.
   assert.match(visibleText(locationView(inStructure({}), "services")), /Corporation offices: available/);
@@ -947,7 +962,7 @@ test("a station's Offices block is as it was: named for a station, with its coun
   assert.match(officesBlock(body), /1 rented · 17 free/);
   assert.match(locationView(body, "services"), /<button[^>]*aria-label="List the offices in this station"/);
   assert.doesNotMatch(locationView(body, "services"), /this structure/);
-  assert.deepEqual(officeButtons(body), ["Rent an office"]);
+  assert.deepEqual(officeButtons(body), ["Rent Office"]);
 });
 
 // --- The lobby's guests in a structure ----------------------------------------

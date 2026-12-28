@@ -43,7 +43,8 @@ const DOCK_PANEL_SOURCE = readFileSync(path.join(UI_DIR, "DockPanel.svelte"), "u
 
 /** No panel may call the flow during a server render — every read no-ops. */
 function fakeFlow(): unknown {
-  return new Proxy({}, { get: () => async () => {} });
+  const empty = { subscribe(fn: (value: null) => void) { fn(null); return () => {}; } };
+  return new Proxy({}, { get: (_, key) => key === "safetyDeliveries" || key === "cargoShown" ? empty : async () => {} });
 }
 
 const STATION_ID = 60003760;
@@ -84,7 +85,7 @@ function dockPanel(options: {
       onToggleExpand: () => {},
       onResize: () => {},
     },
-  } as never).body;
+  } as never).body.replace(/ svelte-[a-z0-9]+(?=")/g, "");
 }
 
 // --- 1. what the in-space branch renders ------------------------------------

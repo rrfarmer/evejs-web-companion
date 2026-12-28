@@ -19,8 +19,9 @@ export class LivePark {
   resets = 0;
   status: "connecting" | "live" | "ended" | "error" = "connecting";
   private source: EventSource | null = null;
-  /** The pilot's sim clock less performance.now(), from the BFF's latest reading. */
+  /** The pilot's sim clock less performance.now() at the current grid rate. */
   private offset: number | null = null;
+  private rate = 1;
   private effectClock: { time: number; readAt: number; rate: number } | null = null;
   private lastSim = -Infinity;
   private readonly listeners = new Set<() => void>();
@@ -43,10 +44,15 @@ export class LivePark {
         // _HandleSessionChangeInSpace makes that ship the park's ego, at once or as its ball comes (Park.egoIs).
         this.park.egoIs(this.hello.shipID);
       }
+      // A new grid clock can rebase a running park. The feed reports the
+      // cumulative adjustment, including any rebases we already received.
+      const delta = (this.hello.timeAdjusted ?? this.park.timeAdjusted) - this.park.timeAdjusted;
+      if (delta) this.park.adjustTimes(delta);
+      if (this.hello.reset || delta) {
+        this.offset = null;
+        this.lastSim = -Infinity;
+      }
       this.setClock(this.hello.simTime, this.hello.simDilation);
-      // Joining in flight: the BFF's park has been moved by every sim-clock rebase so far, and this one, which
-      // heard none of them, is moved as much before its first update (Park.timeAdjusted).
-      if (this.items === 0 && this.hello.timeAdjusted) this.park.adjustTimes(this.hello.timeAdjusted);
       this.status = "live";
       this.changed();
     });
@@ -102,7 +108,9 @@ export class LivePark {
 
   private setClock(simTime: number, simDilation = 1): void {
     const receivedAt = performance.now();
-    const offset = simTime - receivedAt;
+    const offset = simTime - receivedAt * simDilation;
+    if (this.offset !== null) this.offset += receivedAt * (this.rate - simDilation);
+    this.rate = simDilation;
     // Readings arrive late by the trip from the BFF; keep the latest, never letting the clock run back.
     this.offset = this.offset === null ? offset : Math.max(this.offset - 50, Math.min(this.offset + 1000, offset));
     this.effectClock = { time: simTime, readAt: receivedAt, rate: simDilation };
@@ -117,7 +125,7 @@ export class LivePark {
   /** The pilot's sim clock now, in milliseconds; never earlier than a reading already used. */
   simNow(): number {
     if (this.offset === null) return 0;
-    this.lastSim = Math.max(this.lastSim, performance.now() + this.offset);
+    this.lastSim = Math.max(this.lastSim, performance.now() * this.rate + this.offset);
     return this.lastSim;
   }
 

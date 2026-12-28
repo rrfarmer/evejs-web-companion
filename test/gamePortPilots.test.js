@@ -3432,6 +3432,39 @@ function accountBuild(sessionOptions = {}, pilotOptions = {}) {
 }
 const creationInfo = (pilots, fields = FIELDS) => pilots.accountCall("charUnboundMgr", "GetCharCreationInfo", [], null, fields);
 
+test("a roster of IDs is named once on the account connection and survives selection", async () => {
+  const roster = selectionData([
+    keyVal([["characterID", PILOT], ["stationID", STATION], ["solarSystemID", SYSTEM]]),
+    characterRow({ characterID: PILOT + 1 }),
+    keyVal([["characterID", PILOT + 2]]),
+  ]);
+  roster[0].items.push(keyVal([["userID", ACCOUNT]]));
+  const { pilots, made } = accountBuild({ answers: {
+    "charUnboundMgr.GetCharacterSelectionData": roster,
+    "config.GetMultiOwnersEx": [
+      ["typeID", "ownerID", "ownerName"],
+      [[1373, PILOT, Buffer.from("Local Pilot")], [1375, PILOT + 1, "Another Name"]],
+    ],
+  } }, { allowed: new Set([...ACCOUNT_PAIRS, "charUnboundMgr.GetCharacterSelectionData"]),
+    achievementManager: "monolithTaskTrackerMgr" });
+  const read = () => pilots.accountCall("charUnboundMgr", "GetCharacterSelectionData", [], null, FIELDS);
+  const { result } = await read();
+  const [named, kept, missing] = result[2].items.map(row => Object.fromEntries(row.args.entries));
+  assert.equal(Object.fromEntries(result[0].items[0].args.entries).userName, FIELDS.userName);
+  assert.equal(named.characterName, "Local Pilot");
+  assert.equal(named.typeID, 1373);
+  assert.equal(kept.characterName, "Test Pilot");
+  assert.equal(missing.characterName, undefined);
+  assert.deepEqual(made[0].calls.at(-1), { service: "config", method: "GetMultiOwnersEx",
+    args: [{ type: "list", items: [PILOT, PILOT + 2] }], kwargs: null });
+  await pilots.selectCharacter([PILOT, null, true], null, FIELDS);
+  assert.deepEqual((await read()).result, result);
+  assert.equal(made.length, 1);
+  assert.equal(made[0].calls.filter(call => call.method === "GetCharacterSelectionData").length, 1);
+  assert.deepEqual(made[0].calls.filter(call => call.method === "GetCompletedAchievementsAndClientEventCount")
+    .map(call => call.service), ["monolithTaskTrackerMgr"]);
+});
+
 test("an account's own call logs in as the account and asks, with no character chosen", async () => {
   const info = { type: "dict", entries: [[Buffer.from("races"), { type: "list", items: [] }]] };
   const { pilots, made, timers } = accountBuild({ answers: { "charUnboundMgr.GetCharCreationInfo": info } });

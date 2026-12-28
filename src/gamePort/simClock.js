@@ -19,8 +19,7 @@
 //             one pace to another by an event two real seconds ahead, so that
 //             whoever follows it can change pace at the same moment. A CCP
 //             server's clock is so; a client's is after EnableSimDilation.
-//   following the clock follows a master's events, sent over CCP's own
-//             network layer. NOT PORTED: nothing on the game port sends them.
+//   following the clock follows the grid master's BlueNet events.
 //
 // Times are milliseconds, as numbers. blue keeps 100 ns counts; nothing here
 // needs finer than a number holds.
@@ -41,6 +40,7 @@ class SimClock {
     this.syncBaseSimTime = realTime;
     this.dynamic = false;
     this.locked = true;
+    this.master = null;
     this.lastOverloadedTime = realTime;
     this.lastUnderloadedTime = realTime;
     this.minSimDilation = 0.1;
@@ -69,6 +69,28 @@ class SimClock {
     this.dynamic = true;
   }
 
+  // The grid's wall stamps are in server time. Convert once to the local
+  // clock used by frame(). A detach keeps the current reading at full speed.
+  followGrid(event, realTime, offset = 0) {
+    if (event.kind !== "attach" && this.master !== event.master) return 0;
+    const before = this.frame(realTime);
+    const wall = event.realTime - offset;
+    if (event.kind === "update" && wall > this.realTime) {
+      this.pending.push({ realTime: wall, simTime: event.simTime, factor: event.factor });
+      this.pending.sort((a, b) => a.realTime - b.realTime);
+      return 0;
+    }
+    if (event.kind !== "update") this.pending.length = 0;
+    this.locked = this.dynamic = false;
+    const detached = event.kind === "detach";
+    this.master = detached ? null : event.master;
+    this.simDilation = this.desiredSimDilation = detached ? 1 : event.factor;
+    this.syncBaseRealTime = detached ? this.realTime : wall;
+    this.syncBaseSimTime = detached ? before : event.simTime;
+    this.simTime = this.syncBaseSimTime + (this.realTime - this.syncBaseRealTime) * this.simDilation;
+    return event.kind === "attach" ? this.simTime - before : 0;
+  }
+
   /**
    * One frame at the real time `realTime`: the clock is brought up to it
    * (BlueOS.cpp 556-602), then decides whether its pace should change
@@ -82,7 +104,7 @@ class SimClock {
       if (this.locked) {
         this.simTime = realTime;
       } else {
-        while (this.pending.length > 0 && realTime > this.pending[0].realTime) {
+        while (this.pending.length > 0 && (this.master === null ? realTime > this.pending[0].realTime : realTime >= this.pending[0].realTime)) {
           // The event becomes the base the clock counts from.
           const event = this.pending.shift();
           this.simDilation = event.factor;

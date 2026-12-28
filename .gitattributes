@@ -3,3 +3,6 @@
 
 # Shell scripts run under Git Bash/Linux: never CRLF.
 *.sh text eol=lf
+
+# Svelte source assertions and compiler snapshots use LF on every developer machine.
+*.svelte text eol=lf

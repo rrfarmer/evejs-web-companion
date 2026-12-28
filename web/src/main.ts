@@ -29,9 +29,11 @@ installErrorOverlay();
 // are registered first, and a plugin that fails to load fails only itself
 // (plugins/loadPlugins.ts; the Plugins window says how each went). Whatever comes
 // of them, the client is drawn: the catch is for a fault in loading itself.
-const pluginsReady = activatePagePlugins(PLUGINS, PLUGIN_VIEWS).catch((error) => console.error(error));
+// Flight owns its own UI and has no companion plugin windows to register.
+const flight = isFlyPath(window.location.pathname);
+const pluginsReady = flight ? Promise.resolve() : activatePagePlugins(PLUGINS, PLUGIN_VIEWS).catch((error) => console.error(error));
 const target = document.getElementById("app");
-if (target && isFlyPath(window.location.pathname)) {
+if (target && flight) {
   const screen = document.createElement("div");
   screen.className = "flight-startup";
   const status = document.createElement("p");
@@ -45,7 +47,7 @@ if (target && isFlyPath(window.location.pathname)) {
     progress.max = total;
     progress.value = finished;
   });
-  void Promise.all([pluginsReady, prepared, import("./ui/PlayApp.svelte")]).then(([, , { default: Play }]) => {
+  void Promise.all([prepared, import("./ui/PlayApp.svelte")]).then(([, { default: Play }]) => {
     screen.remove();
     mount(Play, { target });
   });

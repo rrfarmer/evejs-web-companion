@@ -2,9 +2,12 @@
 
 // A pilot's sim clock, and what the server does to it.
 //
-// The clock itself is the client engine's (simClock.js). What sets its pace on
+// EveSharper sends native grid clock frames. An attach takes ownership of the
+// clock and subsequent changes take effect at the supplied wall times.
+//
+// Legacy notification handling for other profiles: what sets the pace on
 // an eve.js server is not CCP's: a CCP server slows its clients' clocks over
-// its own network layer, which nothing on the game port speaks. eve.js does it
+// its own network layer. eve.js does it
 // with the function it sends every client at login, which the client runs
 // (session.js, KNOWN_HANDSHAKE_FUNCTIONS). That function
 //
@@ -90,6 +93,7 @@ function createPilotClock({ now = Date.now, handshakeAnswer = null } = {}) {
   return {
     clock,
     simTime,
+    followGrid: (event, offset) => clock.followGrid(event, now(), offset),
     loggedIn,
     feed,
     /** blue.os.desiredSimDilation: the pace the clock is meant to hold now, which is what the client shows a pilot. */

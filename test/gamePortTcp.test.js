@@ -116,8 +116,10 @@ test("a server that is not there rejects the connect", { timeout: 3000 }, async 
   void port;
 });
 
-test("the game endpoint follows the gateway's host unless told otherwise", () => {
+test("EveSharper defaults to loopback even with a stale gateway URL", () => {
   assert.deepEqual(gameEndpoint({}), { host: "127.0.0.1", port: 26000 });
-  assert.deepEqual(gameEndpoint({ EVEJS_GATEWAY_URL: "http://evejs.internal:26002/_evejs-web/v1" }), { host: "evejs.internal", port: 26000 });
+  const stale = { EVEJS_GATEWAY_URL: "http://old-marked.invalid:26002" };
+  assert.deepEqual(gameEndpoint(stale), { host: "127.0.0.1", port: 26000 });
+  assert.deepEqual(gameEndpoint({ ...stale, EVE_BACKEND: "evejs" }), { host: "old-marked.invalid", port: 26000 });
   assert.deepEqual(gameEndpoint({ EVEJS_GAME_HOST: "10.0.0.5", EVEJS_GAME_PORT: "26010" }), { host: "10.0.0.5", port: 26010 });
 });

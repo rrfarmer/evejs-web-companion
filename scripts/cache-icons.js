@@ -2,6 +2,8 @@
 
 const fs = require("fs");
 const path = require("path");
+const envFile = path.join(__dirname, "..", ".env");
+if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 const Database = require("better-sqlite3");
 const config = require("../src/config");
 const staticData = require("../src/staticData");
@@ -546,6 +548,9 @@ async function main() {
   if (options.help) {
     printHelp();
     return;
+  }
+  if (config.localFlight && !options.dryRun) {
+    throw new Error("Icon downloads are disabled for offline flight. Use the local resource directory.");
   }
 
   const candidates = buildCandidates(options);

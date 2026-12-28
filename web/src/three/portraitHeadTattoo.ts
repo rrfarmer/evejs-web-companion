@@ -1,6 +1,6 @@
 import { Color, SRGBColorSpace, Vector2, Vector3, type Texture, type WebGLProgramParametersWithUniforms } from "three";
-import { loadDds } from "./ddsTexture";
-import type { PortraitMakeup } from "../app/api";
+import { loadDds } from "./ddsTexture.ts";
+import type { PortraitMakeup } from "../app/api.ts";
 
 export interface PortraitHeadTattoo {
   readonly texture: Texture;

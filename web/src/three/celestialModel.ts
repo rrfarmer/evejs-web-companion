@@ -14,7 +14,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { gfx } from "../play/gfxSettings.ts";
 import { CLOUD_FOG, CLOUD_FOG_GLSL } from "./cloudOpacity.ts";
 import { loadDds, loadDds3D } from "./ddsTexture.ts";
-import { logDepth } from "./logDepth";
+import { logDepth } from "./logDepth.ts";
 import { SOFT_DEPTH } from "./softDepth.ts";
 import { requestAsset } from "./assetRequests.ts";
 

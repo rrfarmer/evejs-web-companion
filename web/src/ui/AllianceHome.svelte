@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isFlightPage } from "../app/pageRoute.ts";
   // Alliances/all_ui_home.py FormAlliancesHome (Alliances > General > My Alliance): with an alliance, the top - its
   // logo 128, the name (TextHeadline) and its info icon; the Details group (ListGroup, locked open): AllianceName,
   // Executor ('-' with none), ShortName, URL (a link), Description (LabelTextTop), CreatedByCorporation, CreatedBy,
@@ -135,7 +136,7 @@
       <div class="ah-row"><span>{fill(H + "AllianceName")}</span><button type="button" class="ah-link" onclick={() => showInfo({ kind: "alliance", allianceID: a.allianceID ?? 0 })}>{ownerName(a.allianceID)}</button></div>
       <div class="ah-row"><span>{fill(H + "Executor")}</span>{#if a.executorCorpID}<button type="button" class="ah-link" onclick={() => showInfo({ kind: "corporation", corporationID: a.executorCorpID! })}>{ownerName(a.executorCorpID)}</button>{:else}<span>-</span>{/if}</div>
       <div class="ah-row"><span>{fill(H + "ShortName")}</span><span>{a.shortName}</span></div>
-      <div class="ah-row"><span>{fill("UI/Common/URL")}</span>{#if a.url}<a href={a.url} target="_blank" rel="noopener noreferrer">{a.url}</a>{:else}<span></span>{/if}</div>
+      <div class="ah-row"><span>{fill("UI/Common/URL")}</span>{#if a.url && !isFlightPage()}<a href={a.url} target="_blank" rel="noopener noreferrer">{a.url}</a>{:else}<span>{a.url ?? ""}</span>{/if}</div>
       <div class="ah-top-row"><small>{fill("UI/Common/Description")}</small><span>{a.description}</span></div>
       <div class="ah-row"><span>{fill(H + "CreatedByCorporation")}</span><button type="button" class="ah-link" onclick={() => showInfo({ kind: "corporation", corporationID: a.creatorCorpID ?? 0 })}>{ownerName(a.creatorCorpID)}</button></div>
       <div class="ah-row"><span>{fill(H + "CreatedBy")}</span><button type="button" class="ah-link" onclick={() => showInfo({ kind: "character", characterID: a.creatorCharID ?? 0 })}>{ownerName(a.creatorCharID)}</button></div>

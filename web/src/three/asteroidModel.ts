@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { graphicModel } from "./hullModel.ts";
 import { readFlightMetadata } from "../play/flightAssets.ts";
 
 interface RadiusBand {
@@ -120,6 +119,8 @@ interface StockRock {
 }
 
 async function loadRockSurfaces(graphicID: number): Promise<StockRock | null> {
+  // Selecting a variant and generating geometry don't need the ship renderer.
+  const { graphicModel } = await import("./hullModel.ts");
   const model = await graphicModel(graphicID);
   if (!model) return null;
   const lods: THREE.LOD[] = [];

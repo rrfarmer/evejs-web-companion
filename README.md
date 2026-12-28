@@ -1,4 +1,11 @@
-# EveJS Web Client
+# Web Companion for EveSharper
+
+For the local Three.js setup on `FarmerThreeJSFun`, see
+[Offline flight development](docs/local-flight.md). From the configured Windows checkout,
+run `.\ThreeJS.cmd up` and open [the flight page](http://127.0.0.1:26500/fly).
+Use `.\ThreeJS.cmd login` to show the local development credentials in your terminal.
+This profile uses EveSharper's game port, XMPP, image service and public gateway on loopback.
+It keeps the native client closed.
 
 A **browser-based client for the EVE emulator** — play EVE Online through
 a web page instead of the retail 3D client, by driving the **same service calls the

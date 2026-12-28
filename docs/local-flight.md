@@ -1,0 +1,61 @@
+# Offline Three.js development
+
+Use the `FarmerThreeJSFun` checkout of Web Companion beside an EveSharper checkout on `main`. The Windows launcher uses PowerShell 7, Docker Desktop with Linux containers, Node.js 24, 64-bit Python 3 and the .NET SDK pinned by EveSharper. It looks in `%LOCALAPPDATA%\EveSharper\ThreeJS-Dev` for the portable Node, .NET and Python installations before using PATH. It makes no permanent PATH changes.
+
+## Start a configured checkout
+
+Run these from the Web Companion root in PowerShell.
+
+| Command | What it does |
+| --- | --- |
+| `.\ThreeJS.cmd up` | Bring up PostgreSQL, the saved world and the bridge, then check the page. Safe to repeat. |
+| `.\ThreeJS.cmd login` | Show the local account name and password in this terminal. Keep the output private. |
+| `.\ThreeJS.cmd status` | Check the database, loopback listeners, game port and built page. |
+| `.\ThreeJS.cmd doctor` | Check the resource folder, generated indexes, export version and game port greeting. |
+| `.\ThreeJS.cmd test` | Run the flight, station, transport, clock and offline profile tests. |
+| `.\ThreeJS.cmd dev` | Start Vite in this terminal while the bridge runs. Press Ctrl+C to stop Vite. |
+| `.\ThreeJS.cmd build` | Type-check and rebuild the served files. Reload the browser when it finishes. |
+| `.\ThreeJS.cmd down` | Stop this setup's bridge and request a graceful world shutdown. Shared PostgreSQL stays running. |
+
+Open the [built flight page](http://127.0.0.1:26500/fly) or [Vite flight page](http://127.0.0.1:5173/fly). Choose one page per pilot. Select **Local Pilot**. A new world starts in an Ibis at Amarr VIII – Emperor Family Academy. The first visit builds a local graphics cache and can take longer. After changing bridge or server code, stop the world, rebuild what changed and start it again.
+
+## Check a flight
+
+1. Run `.\ThreeJS.cmd up` and `.\ThreeJS.cmd doctor`. A cold world can take a minute or more to load its static data.
+2. Sign in as `local-pilot`. Check that the station shows **Local Pilot** under **Guests** and an active **Ibis** under **Hangars**. Open **Inventory** and check the ship and item hangars.
+3. Choose **Undock**. Wait for the overview to populate and the grid counter to advance. Right-click **Amarr VIII – Emperor Family Academy** in the overview and choose **Dock**. The ship may need to approach the station first.
+4. Verify that the hangar returns. The test changes the saved pilot's location. If you close the page in space, sign in again and use the same Dock command.
+
+The browser's Network tab should show only 127.0.0.1, including the image service. The bridge reads the world's clock on the same game connection as the pilot's other messages. A missing overview or a dropped connection during undock warrants checking the bridge and world logs together.
+
+## Prepare a new checkout
+
+1. Keep the repos side by side, or set `EVESHARPER_ROOT` to the EveSharper directory. Start Docker Desktop. Run `.\ThreeJS.cmd prepare` while the world is stopped. This uses the locked npm dependencies, builds the web app and compiles EveSharper. Package restore and Git synchronization are separate from gameplay.
+2. Follow the server checkout's static data instructions for client build **3724492**. The launcher expects the extracted JSONL export **3720952** in `EveSharper/_local/sde/eve-online-static-data-3720952-jsonl/` and the matching server cache in `EveSharper/_local/cached-static-3724492/static.evescache`. The two different revision numbers are intentional.
+3. In the web checkout, create the ignored `.env` below. Use local paths. The resource directory contains `tq/start.ini` and `ResFiles`, and the Python source directory contains `eve/client/script`. `EVE_LOCAL_PYTHON` is optional when the launcher finds Python. Use forward slashes in paths.
+4. Run `.\ThreeJS.cmd assets` once to generate the graphics, overview, space menu, inventory, asteroid and audio indexes. Allow several GB of disk space. On-demand 3D resources use the same ignored cache. The built-in data readers use the install's local table loaders. The game executable stays closed.
+5. Run `.\ThreeJS.cmd init` once, then `.\ThreeJS.cmd up`. Initialization refuses to overwrite the development world. The credential in `EveSharper/_local/threejs/login.xml` is protected for the Windows user who ran initialization.
+
+```dotenv
+EVE_LOCAL_FLIGHT=1
+EVE_LOCAL_RESOURCES="D:/path/to/install"
+EVE_LOCAL_CODE="D:/path/to/3724492/python"
+```
+
+To build the server cache from an existing local archive, run the following in the EveSharper checkout after compiling. Substitute the same resource directory as above and use a new output location if preserving an old cache.
+
+```powershell
+$archive = '_local/sde/eve-online-static-data-3720952-jsonl.zip'
+$folder = '_local/sde/eve-online-static-data-3720952-jsonl'
+$cache = '_local/cached-static-3724492/static.evescache'
+New-Item -ItemType Directory -Force -Path $folder, (Split-Path $cache)
+tar.exe -xf $archive -C $folder
+dotnet run --no-build --project src/EveSharper.Tools -- build-static-cache $archive 'D:/path/to/install' $cache
+```
+
+## Local boundaries and diagnostics
+
+- Use only `127.0.0.1`. The bridge signs in on TCP 26000, uses XMPP on 5222, reads local images on 26001 and carries the world's own login grant on HTTP/2 port 26003. The server also reserves 26002 and 26004. PostgreSQL uses 55432. Local transport is plaintext and intended for this machine only.
+- The profile ignores legacy backend and endpoint overrides, disables icon downloads and plugin startup, and sends a Content Security Policy for the local page. It does not modify the Windows firewall or the original install. Never start the game executable for this workflow.
+- The bridge uses the public JSONL export for names, map and inventory lookups. It needs no legacy emulator, REST token or access to the gameplay database. The server handles account and pilot state.
+- Keep `.env`, `data/local-flight/`, `_local/client-assets/`, the server's `_local/` and any resource files private. Inspect `EveSharper/_local/threejs/{web,world}.log` and the corresponding `.err.log` files if startup fails. The world store and Docker volume belong together. Do not reset the volume to troubleshoot a login.

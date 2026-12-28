@@ -58,7 +58,10 @@ export class PlayWindow {
   private lightOff = false;
   private minWidthNow: number;
 
-  constructor(private readonly options: WindowOptions, onClose?: () => void) {
+  private readonly options: WindowOptions;
+
+  constructor(options: WindowOptions, onClose?: () => void) {
+    this.options = options;
     const at = { ...options, ...kept(options.id) };
     this.minWidthNow = options.minWidth ?? 180;
     this.root.className = options.chrome ? `pw pw-${options.chrome}` : "pw";
