@@ -157,7 +157,7 @@ export function decodeCharacterStructureDirectory(result: JsonValue): StructureD
   return rows;
 }
 
-// --- structure directory info (GetMyCorporationStructures / GetCorporationStructures)
+// --- structure directory info (GetMyCorporationStructures)
 
 /**
  * One structure from the OWNED-corp directory. Carries the operational fields
@@ -247,7 +247,7 @@ function decodeCorporationStructureRow(kv: JsonValue): CorporationStructure | nu
 }
 
 /**
- * Decode GetMyCorporationStructures / GetCorporationStructures -> the session
+ * Decode GetMyCorporationStructures -> the session
  * corp's OWN structures. The wire is a bare marshaled dict keyed by structureID
  * -> util.KeyVal. `[]` is a real "no structures" (or, when the read threw
  * CrpAccessDenied because the character lacks the manager role, the route reports

@@ -19,7 +19,7 @@ import type { JsonValue } from "./wire.ts";
 
 // --- real captured bytes ----------------------------------------------------
 
-// GetMyCorporationStructures / GetCorporationStructures: dict[structureID -> KeyVal].
+// GetMyCorporationStructures: dict[structureID -> KeyVal].
 // The session corp's OWN structure (ownerID 98000001) — operational fields are the
 // corp's own, role-gated. Captured verbatim (services trimmed to 3 entries).
 const CORP_STRUCTURES: JsonValue = {
@@ -147,7 +147,7 @@ const EMPTY_LIST: JsonValue = { type: "list", items: [] };
 // GetJumpBridgesWithMyAccess -> a bare 3-element ARRAY, all empty live.
 const JUMP_BRIDGES_EMPTY: JsonValue = [EMPTY_LIST, EMPTY_LIST, EMPTY_LIST];
 
-// --- GetMyCorporationStructures / GetCorporationStructures -------------------
+// --- GetMyCorporationStructures -------------------
 
 test("decodeCorporationStructures decodes the session corp's own structure from real bytes", () => {
   const rows = decodeCorporationStructures(CORP_STRUCTURES);

@@ -13,6 +13,18 @@ const { keywordOrder } = require("../src/gamePort/py27");
 const { pilotCallSet } = require("../src/gamePort/callPolicy");
 const { isBridgeWritePair, isPageWritePair } = require("../src/bridgeCallPolicy");
 
+test("the structure directory uses the pilot's corporation and keeps local helper names off the wire", () => {
+  const allowed = pilotCallSet();
+  assert.equal(allowed.has("structureDirectory.GetCorporationStructures"), false);
+  assert.equal(allowed.has("corpRegistry.UpdateBulletin"), false);
+  assert.equal(allowed.has("corpRegistry.AddBulletin"), true);
+  for (const method of ["GetMyCorporationStructures", "GetMyCharacterStructures"]) {
+    assert.equal(allowed.has("structureDirectory." + method), true);
+    const read = retailForm("structureDirectory", method, [], null);
+    assert.deepEqual([read.status, read.args, read.kwargs], ["same", [], null]);
+  }
+});
+
 test("fleet damage calls distinguish a disabled subscription from an empty or populated Python set", () => {
   for (const [method, prefix] of [
     ["RegisterForDamageUpdates", []],

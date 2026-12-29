@@ -3847,7 +3847,7 @@ export interface AppFlow {
    * no_*_color - as CorpColors.to_proto makes it (rgb_8bit: round(c x 255)). Answers the gateway's status: 200 done, 403
    * the role missing (UnableToSetCorpColorsRoleMissing), else it could not be done. */
   setOwnCorporationColors(primary: readonly [number, number, number], color2: readonly [number, number, number] | null, color3: readonly [number, number, number] | null): Promise<number>;
-  /** CorpStructureDesignPanel._fetch_data: structureDirectory.GetCorporationStructures and the public gateway's
+  /** CorpStructureDesignPanel._fetch_data: structureDirectory.GetMyCorporationStructures and the public gateway's
    * GetAllOwnedByCorporationRequest (licences by attributes.structure.sequential); a structure without a licence is
    * left out. Each row as CorpStructureData and StructurePaintworkLicense have it - the remaining seconds as
    * get_remaining_time counts them (duration - (now - issued)). The type names of PAINT_ELIGIBLE_STRUCTURE_TYPE_IDS are
@@ -3858,7 +3858,7 @@ export interface AppFlow {
   revokeStructureLicense(licenseID: string): Promise<void>;
   /** The paint tool's DesignApplicationPage: the licence catalogue (GetCatalogueRequest: each structure type's price in
    * EverMarks by duration; the durations sorted), the corporation's structures (structureDirectory.
-   * GetCorporationStructures) each with its licence where it has one (GetAllOwnedByCorporationRequest), and the
+   * GetMyCorporationStructures) each with its licence where it has one (GetAllOwnedByCorporationRequest), and the
    * corporation's EverMark balance (LPSvc.GetAllMyCorporationWalletLPBalances, corpHeraldry's). Throws where the
    * catalogue could not be read (CatalogueLoadingError). */
   paintToolApplication(): Promise<PaintToolApplication>;
@@ -13739,7 +13739,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     allowed();
     await scope.write("structureDeployment", "RenameStructure", [structureID, name]);
     allowed();
-    const rows = decodeCorporationStructures(await scope.ask("structureDirectory", "GetCorporationStructures", []));
+    const rows = decodeCorporationStructures(await scope.ask("structureDirectory", "GetMyCorporationStructures", []));
     scope.current();
     const saved = rows.find(row => row.structureID === structureID)?.itemName;
     // sovPlayerDeployment.normalizeStructureName: line breaks and runs of white space become one space, then trimmed
@@ -28138,7 +28138,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
   async function corporationStructureLicenses(): Promise<readonly CorporationStructureLicense[]> {
     const scope = captureMemberOperation();
-    const structures = decodeCorporationStructures(await scope.ask("structureDirectory", "GetCorporationStructures", []) as JsonValue); scope.current();
+    const structures = decodeCorporationStructures(await scope.ask("structureDirectory", "GetMyCorporationStructures", []) as JsonValue); scope.current();
     const answer = await api.publicGatewayRequest("eve_public.cosmetic.structure.paintwork.license.api.GetAllOwnedByCorporationRequest", {}, callOptions); scope.current();
     if (answer.statusCode !== 200) throw new Error(answer.statusMessage || `The licences could not be read (${answer.statusCode}).`);
     const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
@@ -28174,7 +28174,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       durations.add(seconds);
     }
     const [structuresRaw, owned, lp] = await Promise.all([
-      scope.ask("structureDirectory", "GetCorporationStructures", []),
+      scope.ask("structureDirectory", "GetMyCorporationStructures", []),
       api.publicGatewayRequest("eve_public.cosmetic.structure.paintwork.license.api.GetAllOwnedByCorporationRequest", {}, callOptions).catch(() => null),
       scope.ask("LPSvc", "GetAllMyCorporationWalletLPBalances", []).catch(() => null),
     ]);
@@ -32798,7 +32798,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   async function loadStructureBrowser(systemID: number, corporation = false): Promise<StructureBrowserDirectory> {
     const scope = captureMemberOperation();
     const [reply, graph, distances, profiles, canEditDescriptions] = await Promise.all([
-      scope.ask("structureDirectory", corporation ? "GetCorporationStructures" : "GetMyCharacterStructures", []),
+      scope.ask("structureDirectory", corporation ? "GetMyCorporationStructures" : "GetMyCharacterStructures", []),
       loadRouteGraph().catch(() => null),
       autopilotDistancesFrom(systemID).catch(() => null),
       corporation ? scope.ask("structureProfiles", "GetProfiles", []).catch(() => null) : null,
@@ -34023,7 +34023,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     async function readOwnedStructure() {
       scope.current();
       if ((BigInt(role() ?? "0") & 1n) === 0n) throw new Error("Changing decommission requires a Director.");
-      const answer = await scope.ask("structureDirectory", "GetCorporationStructures", []);
+      const answer = await scope.ask("structureDirectory", "GetMyCorporationStructures", []);
       scope.current();
       const row = decodeCorporationStructures(answer).find(item => item.structureID === structureID &&
         item.ownerID === scope.online.corporationID);
@@ -34064,7 +34064,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       if (!hasMoonStationManagerRole(store.station.get().online?.corpRole ?? null)) {
         throw new Error("Changing reinforcement timing requires a Station Manager.");
       }
-      const answer = await scope.ask("structureDirectory", "GetCorporationStructures", []);
+      const answer = await scope.ask("structureDirectory", "GetMyCorporationStructures", []);
       scope.current();
       const rows = decodeCorporationStructures(answer)
         .filter(row => row.ownerID === scope.online.corporationID && ids.has(row.structureID));
@@ -34138,7 +34138,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     requireStructureProfileManager(scope);
     const [profiles, directory] = await Promise.all([
       scope.ask("structureProfiles", "GetProfiles", []),
-      scope.ask("structureDirectory", "GetCorporationStructures", []),
+      scope.ask("structureDirectory", "GetMyCorporationStructures", []),
     ]);
     requireStructureProfileManager(scope);
     const target = decodeStructureProfiles(profiles).get(profileID);
@@ -34296,7 +34296,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
       }
     }
     async function readSelection() {
-      const answer = await scope.ask("structureDirectory", "GetCorporationStructures", []);
+      const answer = await scope.ask("structureDirectory", "GetMyCorporationStructures", []);
       checkRole();
       const rows = decodeCorporationStructures(answer)
         .filter(row => row.ownerID === scope.online.corporationID && ids.has(row.structureID));
@@ -34326,7 +34326,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     const corporationID = scope.online.corporationID;
     const [pullsRaw, directoryRaw, profilesRaw] = await Promise.all([
       scope.ask("moonExtractions", "GetExtractionsForCorp", []),
-      scope.ask("structureDirectory", "GetCorporationStructures", []),
+      scope.ask("structureDirectory", "GetMyCorporationStructures", []),
       scope.ask("structureProfiles", "GetProfiles", []).catch(() => null),
     ]);
     current();

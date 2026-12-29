@@ -98,7 +98,7 @@ const services = {
     "KickOutMembers", "MoveCompanyShares", "MovePrivateShares", "PayoutDividend",
     "RegisterNewAcceptStructureSettings", "RegisterNewAggressionSettings", "RegisterNewCorpMailRestrictionSettings",
     "RemoveCorporateContacts", "RemoveLabels", "ResignFromCEO", "SetAccountKey", "SetCorpWelcomeMail",
-    "SetStructureReinforceDefault", "UpdateApplicationOffer", "UpdateBulletin", "UpdateBulletinOrder",
+    "SetStructureReinforceDefault", "UpdateApplicationOffer", "UpdateBulletinOrder",
     "UpdateCorporation", "UpdateCorporationAbilities", "UpdateDivisionNames", "UpdateLogo", "UpdateMember",
     "UpdateMembers", "UpdateTitle", "UpdateTitles",
   ],
@@ -258,7 +258,7 @@ const services = {
     "MoveCorpAssetsToSafety", "MovePersonalAssetsToSafety", "MoveSafetyWrapToStructure",
   ],
   structureDirectory: [
-    "CheckMyDockingAccessToStructures", "GetCorporationStructures", "GetJumpBridgesWithMyAccess",
+    "CheckMyDockingAccessToStructures", "GetJumpBridgesWithMyAccess",
     "GetMyAccessibleOnlineCynoBeaconStructures", "GetMyCorporationStructures", "GetMyDockableStructures",
     "GetSolarSystemsWithBeacons", "GetStructureDescription", "GetStructureInfo", "GetStructureMapData",
     "GetValidWarHQs", "SetStructureDescription",

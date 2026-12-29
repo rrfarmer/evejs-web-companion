@@ -925,9 +925,7 @@ const GAME_PORT_ONLY_CALLS = Object.freeze([
   // Everything of the pilot's, for the assets window's search (invCache.py 880). The web gateway refuses it on purpose
   // (a wider read than its assets panel wanted: evejsWebGatewayRuntime.js), so it goes on the game port alone.
   "charMgr.ListIncludingContainers",
-  // The structures and NPC stations the pilot may dock at in its region (structureDirectory.py 65: the region's
-  // markets, GetMarketDockableLocationsInRegion, which the multibuy's station list reads). The web gateway refuses it
-  // (it once carried owners' timers; eve.js b5f7b0009 answers as Tranquility does), so it goes on the game port alone.
+  // Regional stations and structures available to the character, also used in the market location list.
   "structureDirectory.GetMyCharacterStructures",
   // The dungeon a character is in, the keeper's (dungeonTracking.py 66), asked as its session starts in space.
   "keeper.GetCurrentDungeonForCharacter",
@@ -2713,6 +2711,8 @@ const RETAIL_CALLS = Object.freeze({
   "station.GetGuests": same("eve/client/script/ui/station/base.py:103", "RemoteSvc('station').GetGuests(), no arguments, once for a station and kept, then changed at OnCharNowInStation and OnCharNoLongerInStation (86, 93); the transport keeps it so (pilotStation.js)"),
   "map.GetStationInfo": same("eve/client/script/ui/services/uisvc.py:246", "RemoteSvc('map').GetStationInfo(), no arguments"),
   "structureDirectory.GetMyCharacterStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:65", "RemoteSvc('structureDirectory').GetMyCharacterStructures(), no arguments, kept by the client per region (GetMarketDockableLocationsInRegion) and for five seconds by the structure browser (GetStructures)"),
+  "structureDirectory.GetMyCorporationStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:50",
+    "The corporation directory uses the current pilot's roles. GetMyCorporationStructures() takes no arguments."),
   "structureDirectory.GetStructureMapData": same("eve/client/script/ui/services/structure/structureDirectory.py:76", "RemoteSvc('structureDirectory').GetStructureMapData(solarsystemID), the system's structures for its items (mapSvc.GetSolarsystemItems), kept three minutes (Memoize(3))"),
   "structureDirectory.GetMyAccessibleOnlineCynoBeaconStructures": same("eve/client/script/ui/services/structure/structureDirectory.py:80",
     "Capital navigation lists online beacons available to the selected pilot. The service takes no arguments."),

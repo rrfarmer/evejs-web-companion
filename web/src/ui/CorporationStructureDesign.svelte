@@ -2,7 +2,7 @@
   // corporation/corp_ui_structure_design.py CorpStructureDesignPanel - Brand Management's Structure SKINR card,
   // Details, in the brand panel's overlay (PanelOverlayCont: Back, the colour icon, ColorPalette - the overlay is made
   // once with that label). The top row (64 high): the corporation's logo, CorpNamePlaceholder, an info icon; then a
-  // LicenseLoadingContainer 40 below: _fetch_data - structureDirectory.GetCorporationStructures and the corporation's
+  // LicenseLoadingContainer 40 below: _fetch_data - structureDirectory.GetMyCorporationStructures and the corporation's
   // licences (GetAllOwnedByCorporationRequest), a structure without one left out. A failure: the SKINR header
   // (skinr_banner.png, TrySKINRTitle, TrySKINRDescription, Open SKINR) over GetAllLicensesLoadingErrorTitle (upper case,
   // orange), its description and Retry. No structure: CorpStructureDesignNoLicensesPanel - skinr.png scaled to the
