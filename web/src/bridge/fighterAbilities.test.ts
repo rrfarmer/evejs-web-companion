@@ -77,6 +77,103 @@ test("a roster rehydrates charge and cooldown dictionaries, preserves early noti
   assert.equal(readAbilityStates([[], [], dict()], [], restored).size, 0);
 });
 
+const rearm = (count: number, second: number, end?: number): JsonValue => [deployed[0]!, deployed[1]!,
+  dict(...([[a, count], [b, second]] as const).map(([id, charges]) => [id, [dict([2, charges]),
+    end ? dict([2, [time(end - 4000), time(end)]]) : dict()]]))];
+
+function magazines(initial: JsonValue) {
+  let answer: Promise<JsonValue> = Promise.resolve(initial);
+  const requests: unknown[][] = [], holds: number[] = [];
+  const panel = new FighterControls({
+    ask: async (service, method, args) => { requests.push([service, method, args]); return answer; },
+    bay: async (hull) => { holds.push(hull); return []; },
+    act: async () => { throw new Error("reading charges must never fire an ability"); },
+    slots: async () => new Map([[typeID, [gun, drive, bombs]]]),
+    dialog: () => {}, refusal: () => "Refused",
+  });
+  const slot = (id = a, index = 2) => panel.state.get().abilities.get(slotKey(id, index));
+  return { panel, slot, requests, holds, reply(next: JsonValue | Promise<JsonValue>) { answer = Promise.resolve(next); } };
+}
+
+test("the first recharge after an empty magazine and later rounds use the next server deadline for both squadrons", async () => {
+  const { panel, slot, requests, holds, reply } = magazines(rearm(0, 5, now));
+  await panel.attach(ship, 2, true);
+  panel.toggle(159);
+  await panel.refreshRearmed(now - 1);
+  assert.equal(slot()?.charges, 0);
+  assert.equal(requests.length, 1);
+  reply(rearm(1, 6, now + 4000));
+  await Promise.all([panel.refreshRearmed(now), panel.refreshRearmed(now + 1)]);
+  assert.deepEqual(requests, Array(2).fill(["fighterMgr", "GetFightersForShip", []]));
+  assert.deepEqual(holds, [ship]);
+  assert.equal(slot()?.charges, 1);
+  assert.equal(slot(b)?.charges, 6);
+  assert.equal(slot()?.cooldown?.[1], now + 4000);
+  assert.ok(panel.state.get().selected.has(a));
+  await panel.refreshRearmed(now + 3999);
+  assert.equal(requests.length, 2);
+  reply(rearm(18, 18));
+  await panel.refreshRearmed(now + 90_000);
+  assert.equal(slot()?.charges, 18);
+  assert.equal(slot()?.cooldown, null);
+  await panel.refreshRearmed(now + 140_000);
+  assert.equal(requests.length, 3);
+});
+
+test("charge refresh preserves newer cycles and ignores a reply after a ship swap", async () => {
+  const { panel, slot, reply, requests } = magazines(rearm(16, 17, now));
+  await panel.attach(ship, 2, true);
+  let resolve!: (data: JsonValue) => void;
+  reply(new Promise<JsonValue>(send => { resolve = send; }));
+  const read = panel.refreshRearmed(now + 9);
+  assert.equal(panel.state.get().loading, false);
+  panel.notice("OnFighterAbilitySlotActivated", [a, 2, 15, time(now + 13), 10000, cooldown]);
+  resolve(rearm(17, 18));
+  await read;
+  assert.equal(slot()?.charges, 15);
+  assert.equal(slot()?.cycle?.start, now + 13);
+  assert.equal(slot(b)?.charges, 18);
+  await panel.refreshRearmed(now + 75_000);
+  assert.equal(requests.length, 2);
+  panel.notice("OnFighterAbilitySlotDeactivated", [a, 2, null]);
+  reply(new Promise<JsonValue>(send => { resolve = send; }));
+  const last = panel.refreshRearmed(now + 75_001);
+  assert.equal(requests.length, 3);
+  await panel.attach(null, 0, false);
+  resolve(rearm(18, 18));
+  await last;
+  assert.equal(panel.state.get().abilities.size, 0);
+});
+
+test("a stale or failed charge read is retried once on simulation time, with no speculative ammunition", async () => {
+  const { panel, slot, requests, reply } = magazines(rearm(0, 17, now));
+  await panel.attach(ship, 2, true);
+  await panel.refreshRearmed(now);
+  await panel.refreshRearmed(now + 500);
+  assert.equal(requests.length, 2);
+  reply(Promise.reject(new Error("offline")));
+  await panel.refreshRearmed(now + 2_000);
+  await panel.refreshRearmed(now + 22_000);
+  assert.equal(slot()?.charges, 0);
+  assert.equal(slot(b)?.charges, 17);
+  assert.equal(requests.length, 3);
+  assert.match(panel.state.get().warning ?? "", /[Rr]efresh/);
+  reply(rearm(18, 18));
+  await panel.refresh();
+  assert.equal(slot()?.charges, 18);
+  assert.equal(slot()?.cooldown, null);
+  assert.equal(panel.state.get().warning, null);
+});
+
+test("no recharge reads for propulsion or charged slots without a timer", async () => {
+  const { panel, requests } = magazines(deployed);
+  await panel.attach(ship, 2, true);
+  panel.notice("OnFighterAbilitySlotActivated", [a, 1, null, time(now), 10000, cooldown]);
+  panel.notice("OnFighterAbilitySlotDeactivated", [a, 1, null]);
+  await panel.refreshRearmed(now + 80_000);
+  assert.equal(requests.length, 1);
+});
+
 function fixture(result: JsonValue = dict([a, null], [b, null])) {
   const writes: unknown[][] = [], errors: unknown[][] = [];
   const panel = new FighterControls({

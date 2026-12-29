@@ -7,6 +7,8 @@ export type AimPoint = readonly [number, number, number];
 export interface AbilityState {
   readonly charges: number | null;
   readonly cooldown: readonly [number, number] | null;
+  /** One retry if a roster sampled before the next simulation step still has the old count. */
+  readonly retryAt?: number;
   /** Activation notices carry the timing, while the command supplies the assigned item. */
   readonly cycle: { start: number; duration: number; readonly targetID?: number } | null;
   /** A distinct reference for each order, retained across roster reads until its notice arrives. */
@@ -51,7 +53,10 @@ export function readAbilityStates(answer: JsonValue, inSpace: readonly ShipSquad
         const slot = slotOf(rawSlot);
         if (slot == null) continue;
         const key = slotKey(id, slot), state = result.get(key);
-        if (state) result.set(key, index ? { ...state, cooldown: timer(value) } : { ...state, charges: whole(value) });
+        // Charged slots without a new window have finished rearming. The next
+        // dictionary supplies the window for those that still have rounds to gain.
+        if (state) result.set(key, index ? { ...state, cooldown: timer(value) } :
+          { ...state, charges: whole(value), cooldown: null, retryAt: undefined });
       }
     }
   }
@@ -84,6 +89,11 @@ export function abilityUpdate(current: AbilityStates, active: boolean, args: rea
 export function cycleRemaining(cycle: NonNullable<AbilityState["cycle"]>, now: number): number {
   const elapsed = Math.max(0, now - cycle.start);
   return cycle.duration - elapsed % cycle.duration;
+}
+
+export function rearmAt(row: AbilityState): number | null {
+  if (row.cycle || row.pending || row.charges === null || !row.cooldown) return null;
+  return row.retryAt ?? row.cooldown[1];
 }
 
 export function cooldownRemaining(state: AbilityState | undefined, now: number): number {

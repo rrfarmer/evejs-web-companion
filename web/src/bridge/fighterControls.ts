@@ -2,7 +2,7 @@ import type { Ask } from "./ask.ts";
 import type { EwarNotice } from "./buffBar.ts";
 import { filetimeToUnixMs } from "./activity.ts";
 import type { FighterAbilitySlot } from "./dogma/fighters.ts";
-import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, restrictedAbility, slotKey,
+import { abilityArgs, abilityUpdate, cooldownRemaining, readAbilityStates, rearmAt, restrictedAbility, slotKey,
   type AbilityStates, type AimPoint, type FighterSlots } from "./fighterAbilities.ts";
 import { FIGHTER_TUBE_FLAGS } from "./dogma/fighters.ts";
 import { decodeShipFighters, squadronsByTube, type ShipSquadron } from "./shipFighters.ts";
@@ -59,6 +59,7 @@ const cleanState = (): FighterPanel => ({
   abilities: new Map(), slots: new Map(), incoming: [],
   busy: false, loading: false, warning: null, error: null,
 });
+const rearmWarning = "Could not confirm remaining fighter charges. Refresh the squadron tray to check.";
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
 const list = (items: readonly number[]): JsonValue => ({ type: "list", items: [...items] });
 const deployed = (tube: FighterTube) => tube.task === "INSPACE" || tube.task === "RECALLING" || tube.task === "LANDING";
@@ -88,6 +89,7 @@ export class FighterControls {
   readonly state = readonlySignal(this.panel);
   private generation = 0;
   private readVersion = 0;
+  private rearmRead: number | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly confirmations = new Set<ReturnType<typeof setTimeout>>();
   private readonly released = new Map<number, number>();
@@ -190,12 +192,52 @@ export class FighterControls {
       });
       const abilities = readAbilityStates(answer, controlled, state.abilities);
       this.update({ tubes, stock, slots: slots ?? state.slots, abilities,
+        warning: state.warning === rearmWarning ? null : state.warning,
         selected: new Set(tubes.filter(hasItem).map(t => t.squadron.itemID).filter(id => state.selected.has(id))), error: null });
     } catch {
       if (version === this.readVersion) this.update({ error: "Could not read squadron assignments. Refresh to try again." });
     } finally {
       if (version === this.readVersion) this.update({ loading: false });
     }
+  }
+
+  /** A spent charge has a server deadline but no later notification. Read all due
+   * magazines together, without reloading the bay or locking unrelated orders. */
+  async refreshRearmed(now: number): Promise<void> {
+    const state = this.state.get(), version = this.readVersion;
+    if (!state.inSpace || !state.shipID || state.busy || state.loading || state.error ||
+        version === this.rearmRead || !Number.isFinite(now) || now <= 0) return;
+    const due = [...state.abilities].filter(([, row]) => (rearmAt(row) ?? Infinity) <= now);
+    if (!due.length) return;
+
+    this.rearmRead = version;
+    let answer: JsonValue = null;
+    try { answer = await this.ports.ask("fighterMgr", "GetFightersForShip", []); }
+    catch { /* bounded retry below */ }
+    finally { if (this.rearmRead === version) this.rearmRead = null; }
+    if (version !== this.readVersion) return;
+    const current = this.state.get();
+    const deployed = decodeShipFighters(answer)?.inSpace.filter(squad =>
+      current.tubes.some(t => t.flag === squad.tubeFlagID && t.squadron?.itemID === squad.itemID &&
+        t.squadron.typeID === squad.typeID));
+    const roster = readAbilityStates(answer, deployed ?? [], new Map());
+    const abilities = new Map(current.abilities);
+    let missed = false;
+    for (const [key, row] of due) {
+      // A new activation, an order or a release during the read takes precedence.
+      if (!row.cooldown || abilities.get(key) !== row) continue;
+      const fresh = roster.get(key);
+      if (fresh?.charges != null && (!fresh.cooldown || fresh.cooldown[1] > row.cooldown[1])) {
+        abilities.set(key, fresh);
+      } else if (!row.retryAt) {
+        // The simulation can still be one step behind the interpolated display clock.
+        abilities.set(key, { ...row, retryAt: now + 1_200 });
+      } else {
+        missed = true;
+        abilities.set(key, { ...row, cooldown: null, retryAt: undefined });
+      }
+    }
+    this.update({ abilities, ...(missed && !current.warning ? { warning: rearmWarning } : {}) });
   }
 
   /** A release notification names the exact item and tube. Discard navigation and ability

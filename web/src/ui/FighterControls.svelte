@@ -13,7 +13,7 @@
   import { fighterSafety, type FighterSafetyInput } from "../play/fighterSafety.ts";
   import type { SpaceView } from "../play/spaceView.ts";
   import type { FighterAbilitySlot } from "../bridge/dogma/fighters.ts";
-  import { cooldownRemaining, cycleRemaining, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
+  import { cooldownRemaining, cycleRemaining, rearmAt, restrictedAbility, slotKey } from "../bridge/fighterAbilities.ts";
   import { ATTRIBUTE_FIGHTER_SQUADRON_MAX_SIZE as MAX_SIZE } from "../bridge/dogma/fighters.ts";
   import TypeIcon from "./TypeIcon.svelte";
   import { hudSettingNow } from "../store/hudSettings.ts";
@@ -40,10 +40,14 @@
     flow.requestWords(entries.flatMap(([name, text]) => [name, text].filter(Boolean).map(id => "#" + id)));
   });
   const timing = $derived($panel.tubes.some(tube => !!tube.timing) ||
-    [...$panel.abilities.values()].some(row => row.cycle || cooldownRemaining(row, now) > 0));
+    [...$panel.abilities.values()].some(row => row.cycle || rearmAt(row) !== null || cooldownRemaining(row, now) > 0));
   $effect(() => {
     if (!timing) return;
-    const tick = () => now = sim?.() ?? 0;
+    const tick = () => {
+      const clock = sim?.() ?? 0;
+      now = clock;
+      void controls.refreshRearmed(clock);
+    };
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);

@@ -53,6 +53,7 @@ New browser profiles start with the classic round ship HUD. A saved preview choi
 * Click a squadron to select it. **Ctrl-click** changes one selection and **Shift-click** selects a range. Click the capacitor to return navigation to the ship. **Ctrl-click** it to include or exclude the ship alongside selected fighters.
 * Icons beside a deployed squadron show incoming effects on that squadron. Hover to see up to six sources and their module counts. Right-click for the full list and open an attacker’s ship commands.
 * Use the ability icons or **F1** through **F3**. A second press can end an active cycle even if the cooldown has started. **Shift-click** an icon to act on matching selected squadrons. Targeted attacks still require the correct lock and safety level.
+* For abilities that use charges, the number on the icon updates when EveSharper confirms a rearm. Right-click the squadron and use **Refresh** if the count could not be confirmed.
 * Drag the small handle to place the tray separately and keep the ship rack visible. Click the handle to attach it again. Right-click the blue button to reset the detached position.
 * Use **Abandon Fighter** only if you intend to release the squadron. Cancel keeps control. To retrieve an abandoned squadron, right-click its overview row and choose **Scoop to Fighter Bay**, cargo or the fleet hangar if available. EveSharper checks range, capacity and control.
 
