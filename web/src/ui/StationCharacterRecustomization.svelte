@@ -114,6 +114,22 @@
   const resculpt = $derived(options?.state === 1);
   const firstPortrait = $derived(initial || (fly && options?.state === 0 && options.backgroundID === null));
   const canEditBaseSkin = $derived(initial || resculpt || Boolean(options?.starter));
+  const activations = $derived(flow.resculptActivated);
+  let observed = $state.raw<{ characterID: number } | null>(null);
+
+  // The inventory may be open beside this window. Preserve unsaved camera, outfit and face edits.
+  $effect(() => {
+    const notice = $activations;
+    if (!notice || notice === observed || notice.characterID !== characterID || !options || busy) return;
+    observed = notice;
+    if (resculpt) return;
+    void flow.readDockedPortraitOptions().then(data => {
+      if (notice.characterID !== characterID || !options || data.state !== 1) return;
+      options = { ...options, state: data.state, faceSculpts: data.faceSculpts,
+        bodyRegions: data.bodyRegions, bodySculpt: data.bodySculpt };
+      faceRegionID = data.faceSculpts[0]?.id ?? 0;
+    }).catch(() => { saveStatus = "Reopen Character Recustomization to load the resculpt controls."; });
+  });
   const faceRegion = $derived(options?.faceSculpts.find(region => region.id === faceRegionID));
   const faceSculpts = $derived(Object.values(faceEdits));
   const bodySculpts = $derived(Object.values(bodyRegionEdits));
@@ -420,6 +436,7 @@
   }
 
   onMount(() => {
+    observed = flow.resculptActivated.get();
     flow.requestWords([eyebrowsLabel, eyebrowStyleLabel, facialHairLabel, beardLabel, undoHistoryLabel,
       ...dockedBodyDetailSlots.map(slot => bodyDetailLabels[slot].key), ...Object.values(bodyLabels)]);
     if (characterID !== null) {
@@ -547,6 +564,8 @@
         if (edit && saved) options = { ...options, [kind]: { ...saved, ...edit }, [`${kind}Layer`]: layer };
       }
       yaw = pitch = rise = 0;
+      if (panel === "Sculpt") panel = "Camera";
+      if (paid) showOutfit = false;
       faceEdits = {};
       bodyEdits = {};
       bodyRegionEdits = {};

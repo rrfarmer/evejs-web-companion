@@ -4984,6 +4984,7 @@ export interface AppFlow {
   readDockedPortraitOptions(): Promise<DockedPortraitOptions>;
   saveDockedPortrait(draft: DockedPortraitDraft): Promise<void>;
   activateResculptCertificate(itemID: number): Promise<void>;
+  readonly resculptActivated: ReadableSignal<{ characterID: number } | null>;
   publishDockedPortraitImage(jpeg: string): Promise<void>;
   warpToPlanetLaunch(launchID: number): Promise<void>;
   removePlanetLaunch(launchID: number): Promise<void>;
@@ -11503,18 +11504,33 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     return gender === 0 ? "female" : gender === 1 ? "male" : null;
   }
 
+  const resculptActivated = createSignal<{ characterID: number } | null>(null);
+  let resculptPending = false;
   async function activateResculptCertificate(itemID: number): Promise<void> {
     const pilot = store.station.get().online;
     const location = dockedNow();
-    if (!pilot || location === null) return;
+    if (!pilot || location === null || resculptPending) return;
     const current = callOptions.captureRequestGuard!();
-    if (!await askDialog("ActivateCharacterReSculpt", { type: "dict", entries: [["charName", pilot.characterName]] },
-      `Use one character resculpt certificate for ${pilot.characterName}?`)) return;
-    current();
-    await api.activateResculptCertificate(itemID, location, callOptions);
-    current();
-    allAssetsKept = null;
-    await refreshOpenPlaces();
+    resculptPending = true;
+    try {
+      if (!await askDialog("ActivateCharacterReSculpt", { type: "dict", entries: [["charName", pilot.characterName]] },
+        `Use one character resculpt certificate for ${pilot.characterName}?`)) return;
+      current();
+      if (dockedNow() !== location) throw new Error("The docked location changed.");
+      await api.activateResculptCertificate(itemID, location, callOptions);
+      current();
+      allAssetsKept = null;
+      const state = await bridgeAsk("charMgr", "GetPaperdollState", []).catch(() => null);
+      current();
+      await refreshOpenPlaces();
+      current();
+      if (state !== 1) throw new Error("Open Character Recustomization to check the certificate before using another one.");
+      resculptActivated.set({ characterID: pilot.characterID });
+      const message = "A resculpt is available in Character Recustomization.";
+      sayDialog("CustomNotify", { type: "dict", entries: [["notify", message]] }, message, "notify");
+    } finally {
+      resculptPending = false;
+    }
   }
 
   async function saveDockedPortrait({ skinToneID, complexionID = null, ...draft }: DockedPortraitDraft): Promise<void> {
@@ -45972,6 +45988,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     readDockedPortraitOptions,
     saveDockedPortrait,
     activateResculptCertificate,
+    resculptActivated: readonlySignal(resculptActivated),
     publishDockedPortraitImage,
 
     async approachPlanetLaunch(containerID) {

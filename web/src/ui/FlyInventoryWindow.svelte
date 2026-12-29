@@ -77,6 +77,7 @@
   import { typeCompareTarget } from "./typeCompare.ts";
   import { insuranceTarget } from "./insuranceTarget.ts";
   import { IMPLANT_CATEGORY, PLUG_IN_LABEL } from "../bridge/implants.ts";
+  import { offersResculpt, RESCULPT_CERTIFICATE_LABEL } from "../bridge/resculpt.ts";
   import { industryBlueprintTarget } from "./industryBlueprintTarget.ts";
   import { askContractItems } from "./contractCopy.ts";
   import { canRepackageAssetType } from "../bridge/assetRepackage.ts";
@@ -140,7 +141,8 @@
   const MENU = { market: "UI/Inventory/ItemActions/ViewTypesMarketDetails", buy: "UI/Inventory/ItemActions/BuyThisType", buyAll: "UI/Market/MarketQuote/BuyAll", compare: "UI/Compare/CompareButton",
     jettison: "UI/Inventory/ItemActions/Jettison", launch: "UI/Drones/LaunchDrone", info: "UI/Commands/ShowInfo", contracts: "UI/Inventory/ItemActions/FindInContracts",
     assets: "UI/Inventory/ItemActions/FindPersonalAssets", quickbar: "UI/Inventory/ItemActions/AddTypeToMarketQuickbar", compress: "UI/Commands/Compress",
-    plugIn: PLUG_IN_LABEL, compressNone: "UI/Compression/FailureToCompressAny", moveToDroneBay: "UI/Drones/MoveToDroneBay", loadCharges: "UI/Inventory/ItemActions/LoadCharges" } as const;
+    plugIn: PLUG_IN_LABEL, resculpt: RESCULPT_CERTIFICATE_LABEL, compressNone: "UI/Compression/FailureToCompressAny",
+    moveToDroneBay: "UI/Drones/MoveToDroneBay", loadCharges: "UI/Inventory/ItemActions/LoadCharges" } as const;
   // godma hasShipMaintenanceBay (attribute 907) of the ship types on the grid, read once each
   const maintenanceBayTypes = new Map<number, boolean>();
   $effect(() => {
@@ -1027,8 +1029,12 @@
       SHIP_HOLDS.some(hold => hold.bayKey === from);
     return docked && personalBay && isOwnedPvpFilament(item.groupID, item.ownerID, $stationState.online?.characterID);
   }
-  function openFilament(itemID: number, from: string): void {
+  function activateItem(itemID: number, from: string): void {
     const item = current === from ? shown.find(row => row.itemID === itemID) : null;
+    if (item && offersResculpt(item, $stationState.online?.characterID, docked, from)) {
+      void act(() => flow.activateResculptCertificate(item.itemID));
+      return;
+    }
     if (item && canUsePvpFilament(item, from)) filament = { itemID, typeID: item.typeID };
   }
   function filamentActionLabel(typeID: number): string {
@@ -1067,9 +1073,13 @@
         run: () => void act(() => flow.plugInImplants(available)),
       }, 1);
     }
+    if (!multi && offersResculpt(first, $stationState.online?.characterID, docked, fromBay)) entries.push({
+      path: MENU.resculpt, label: word(MENU.resculpt, "Activate Resculpt Certificate"),
+      run: () => activateItem(first.itemID, fromBay),
+    }, 14);
     if (!multi && canUsePvpFilament(first, fromBay)) entries.push({
       path: PVP_FILAMENT_ACTIVATE_LABEL, label: filamentActionLabel(first.typeID),
-      run: () => openFilament(first.itemID, fromBay),
+      run: () => activateItem(first.itemID, fromBay),
     }, 14);
     entries.push({ label: word(MENU.market, "View Market Details"), path: MENU.market, run: () => showMarketDetails(first.typeID) }, 10);
     entries.push(multi
@@ -1621,7 +1631,7 @@
           <tbody>
             {#each shown as i (i.itemID)}
               {@const fa = facts[i.typeID]}
-              <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => openFilament(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+              <tr class:selected={selected.includes(i.itemID)} class:unseen={viewMode !== "details" && current === "cargo" && $unseenCargo.includes(i.itemID)} draggable="true" onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
                 <td class="nm" class:hid={hiddenCols.includes(0)}>{#if viewMode === "details"}<span class="ricon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="md" />{/if}{@render techBadge(i.typeID)}{#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}</span>{:else}<span class="ltl">{@render techBadge(i.typeID)}</span>{/if}{typeName(i.typeID)}</td>
                 <!-- uix columns (read through gridcheck): QUANTITY GetItemQty - none for a singleton; META_LEVEL FmtAmt where the
                      type has one (0 blank); TECH_LEVEL FmtAmt, and where evetypes has none the client prints None -->
@@ -1641,7 +1651,7 @@
       {:else}
         {#each shown as i (i.itemID)}
           <div class="item" class:selected={selected.includes(i.itemID)} onmouseenter={(e) => { hoverSound(e); itemTip(i, e); }} onmouseleave={itemTipOff} role="listitem" draggable="true"
-            onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => openFilament(i.itemID, current)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
+            onclick={(e) => clickItem(i.itemID, e)} ondblclick={() => activateItem(i.itemID, current)} onkeydown={() => {}} ondragstart={(e) => dragStart(i.itemID, e)} oncontextmenu={(e) => itemMenu(i.itemID, e)}>
             <span class="icon">{#if blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true)}<BlueprintIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" style={blueprintIconStyle(i.categoryID, i.groupID, i.blueprintCopy === true) ?? "original"} />{:else}<TypeIcon typeID={i.typeID} name={typeName(i.typeID)} size="lg" />{/if}
               <!-- InvItem.AddTag: newItemTagLine, 2 px TOTOP_NOPUSH over the icon in the important colour -->
               {#if current === "cargo" && $unseenCargo.includes(i.itemID)}<span class="newtag" aria-hidden="true"></span>{/if}

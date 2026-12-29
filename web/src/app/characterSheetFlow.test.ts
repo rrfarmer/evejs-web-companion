@@ -71,6 +71,7 @@ const IMPLANTS: JsonValue = dict([
 const SLOTS: Record<number, number> = { 9941: 1, 9899: 6 };
 
 interface SheetBody {
+  readonly appearanceState?: number;
   readonly corporationMemberIDs?: readonly number[];
   readonly publicInfo?: JsonValue;
   readonly description?: JsonValue;
@@ -100,6 +101,7 @@ function sheetFetch(
 ): typeof fetch {
   let chosen = false;
   const answers: Record<string, JsonValue> = {
+    GetPaperdollState: body.appearanceState ?? 0,
     GetPublicInfo: body.publicInfo ?? null,
     GetMySecurityStatus: body.securityStatus ?? 0.1404,
     GetCharacterDescription: body.description ?? null,
@@ -183,6 +185,35 @@ function implantWrites(asked: Asked[]) {
   return asked.filter(({ body }) => body.service === "dogmaIM" && body.confirm === true)
     .map(({ body }) => [body.method, body.args, body.pilot]);
 }
+
+test("resculpt checks the entitlement after activation, with one confirmation even for repeated clicks", async () => {
+  const { flow, asked } = await withPilot({ appearanceState: 1 });
+  const uses = () => asked.filter(({ path }) => path.endsWith("/resculpt-certificate"));
+  const click = () => flow.activateResculptCertificate(8101);
+  const cancelled = click();
+  const dialog = flow.dialogsSaid.get()[0]!;
+  assert.equal(dialog.dialog, "ActivateCharacterReSculpt");
+  await click();
+  assert.equal(flow.dialogsSaid.get().length, 1);
+  flow.answerDialog(dialog.n, false);
+  await cancelled;
+  assert.deepEqual(uses(), []);
+  assert.equal(flow.resculptActivated.get(), null);
+  const activated = click();
+  flow.answerDialog(flow.dialogsSaid.get()[0]!.n, true);
+  await activated;
+  assert.deepEqual(uses().map(entry => entry.body), [{ itemID: 8101, dockedLocationID: 60015249, confirm: true }]);
+  assert.equal(asked.filter(({ body }) => body.method === "GetPaperdollState").length, 1);
+  assert.deepEqual(flow.resculptActivated.get(), { characterID: PILOT });
+});
+
+test("a successful request without a confirmed entitlement keeps the sculpt editor locked", async () => {
+  const { flow } = await withPilot({ appearanceState: 0 });
+  const activation = flow.activateResculptCertificate(8101);
+  flow.answerDialog(flow.dialogsSaid.get()[0]!.n, true);
+  await assert.rejects(activation, /check the certificate/);
+  assert.equal(flow.resculptActivated.get(), null);
+});
 
 test("plugging in skips occupied slots, duplicates in a selection, and non-implants", async () => {
   const { flow, asked } = await withPilot({ implants: dict([[1, keyval([["typeID", 9941], ["itemID", 990000001]])]]) });

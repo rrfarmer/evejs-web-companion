@@ -136,6 +136,7 @@
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, PersonalAssetSelection } from "../app/flow.ts";
   import { IMPLANT_CATEGORY, PLUG_IN_LABEL, type ImplantItem } from "../bridge/implants.ts";
+  import { offersResculpt, RESCULPT_CERTIFICATE_LABEL } from "../bridge/resculpt.ts";
   import type {
     CapacityInfo,
     InventoryItemRow,
@@ -294,11 +295,11 @@
   function assemblable(row: InventoryItemRow, place: InventoryPlace): boolean {
     return offersAssembleContainer(row, isDocked, inPilotLocation(place));
   }
-  const RESCULPT_CERTIFICATE_LABEL = "UI/Commands/ActivateCharacterReSculptToken";
   function offersResculptCertificate(row: InventoryItemRow, place: InventoryPlace): boolean {
-    if (!isDocked || (row.typeID !== 34132 && row.typeID !== 89956)) return false;
-    return place.kind === "hangar" || place.kind === "cargo" ||
+    const activeCargo = place.kind === "cargo" ||
       (place.kind === "shipBay" && place.bay === "cargo" && openShip?.itemID === $inventory.activeShipID);
+    return offersResculpt(row, $station.online?.characterID, isDocked,
+      place.kind === "hangar" ? "itemHangar" : activeCargo ? "cargo" : "");
   }
   function assembleWords(): string {
     const template = $words.templates[ASSEMBLE_CONTAINER_LABEL];
