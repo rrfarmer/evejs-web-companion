@@ -906,7 +906,23 @@ export class LockingIndicator {
 
 // ── the bar ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface TargetBarAnchor { left: number; top: number; width: number }
+export interface TargetBarAnchor { left: number; top: number; width: number; reservedTop?: number }
+
+/** GetOriginPosition uses the Selected Item window. Keep top-down rows below a docked gunner's controls. */
+export function targetBarOrigin(anchor: TargetBarAnchor | null, width: number, height: number) {
+  let x = width - 300, y = 16;
+  if (anchor) {
+    const left = anchor.left - 15;
+    if (left + anchor.width < width / 2) { x = left + anchor.width; y = anchor.top; }
+    else if (left >= width / 2) { x = left; y = anchor.top; }
+  }
+  const toLeft = x > width / 2, toTop = y > height / 2;
+  return {
+    baseLeft: toLeft ? width - x : x,
+    baseTop: toTop ? height - y : Math.max(y, anchor?.reservedTop ?? 0),
+    toLeft, toTop,
+  };
+}
 
 export class TargetBar {
   readonly root = document.createElement("div");
@@ -1089,27 +1105,16 @@ export class TargetBar {
 
   private layout(force: boolean): void {
     const W = innerWidth, H = innerHeight;
-    // GetOriginPosition, with no position of the player's own: from the Selected Item window
-    let cX: number, cY: number;
-    const a = this.anchor;
-    if (a) {
-      const left = a.left - 15;
-      cY = a.top;
-      if (left + a.width < W / 2) cX = left + a.width;
-      else if (left >= W / 2) cX = left;
-      else { cX = W - 300; cY = 16; }
-    } else { cX = W - 300; cY = 16; }
-    const toLeft = cX / W > 0.5, toTop = cY / H > 0.5;
-    const baseLeft = toLeft ? W - cX : cX;
-    const baseTop = toTop ? H - cY : cY;
-    const key = `${W}x${H}:${baseLeft},${baseTop},${toLeft},${toTop}`;
+    const { baseLeft, baseTop, toLeft, toTop } = targetBarOrigin(this.anchor, W, H);
+    const space = H - baseTop - (toTop ? this.anchor?.reservedTop ?? 0 : 0);
+    const key = `${W}x${H}:${baseLeft},${baseTop},${toLeft},${toTop},${space}`;
     if (!force && key === this.layoutKey) return;
     this.layoutKey = key;
 
     // rows of targets; a target keeps its row, a new one goes to the first row it fits in (FindRow, DoesTargetFit)
     const parSize = W - baseLeft;
     const fits = (n: number) => n * MAX_TARGET_WIDTH + MAX_TARGET_WIDTH < parSize;
-    const maxRows = Math.max(1, Math.floor((H - baseTop) / 200)); // AVG_TARGET_HEIGHT
+    const maxRows = Math.max(1, Math.floor(space / 200)); // AVG_TARGET_HEIGHT
     this.rows = this.rows.map((r) => r.filter((id) => this.targets.has(id)));
     const placed = new Set(this.rows.flat());
     for (const id of this.targets.keys()) {

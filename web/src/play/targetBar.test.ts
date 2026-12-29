@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { miningGaugeSegments } from "./targetBar.ts";
+import { miningGaugeSegments, targetBarOrigin } from "./targetBar.ts";
+
+test("the gunner's first lock clears the structure controls, including after wrapping", () => {
+  const item = { left: 858, top: 16, width: 566 };
+  assert.deepEqual(targetBarOrigin(item, 1440, 900), { baseLeft: 597, baseTop: 16, toLeft: true, toTop: false });
+  assert.deepEqual(targetBarOrigin({ ...item, reservedTop: 68 }, 1440, 900),
+    { baseLeft: 597, baseTop: 68, toLeft: true, toTop: false });
+  assert.equal(targetBarOrigin({ ...item, left: 390, reservedTop: 116 }, 960, 650).baseTop, 116);
+  assert.equal(targetBarOrigin({ ...item, top: 140, reservedTop: 68 }, 1440, 900).baseTop, 140);
+});
+
+test("bottom and left Selected Item positions keep their own direction", () => {
+  const item = { left: 50, top: 820, width: 407, reservedTop: 70 };
+  assert.deepEqual(targetBarOrigin(item, 1440, 900), { baseLeft: 442, baseTop: 80, toLeft: false, toTop: true });
+  assert.equal(targetBarOrigin(null, 1440, 900).baseTop, 16);
+});
 
 test("the mining gauge separates yield, residue and critical bonus from remaining ore", () => {
   const reading = {

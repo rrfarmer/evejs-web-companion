@@ -43,6 +43,7 @@
   import { probeScannerCompact } from "./scannerWindowSettings.ts";
   const scannerCompact = probeScannerCompact;
   import { droneWindowCompact } from "./droneSettings.ts";
+  import { droneWindowShouldClose } from "../play/droneWindow.ts";
   // the drones window in compact mode shows no caption (DronesWindow: SmallWindowHeader show_caption not compact)
   const dronesCompact = droneWindowCompact;
   import { combatFlag, combatFontSize, damageMessageShown } from "./combatSettings.ts";
@@ -2025,6 +2026,16 @@
   const structureControlCorpRole = $derived($station?.online?.corpRole ?? null);
   let moonRefinery = $state.raw<MoonRefinery | null>(null);
   let schedulableRefineryID = $state<number | null>(null);
+  // The bar wraps at narrow widths and can grow when the server gives a reason for refusing a change.
+  let gunnerBottom = 0;
+  function measureGunnerControls(node: HTMLElement) {
+    const measure = () => { gunnerBottom = Math.ceil(node.getBoundingClientRect().bottom) + 8; };
+    const resize = new ResizeObserver(measure);
+    resize.observe(node);
+    measure();
+    return { destroy() { resize.disconnect(); gunnerBottom = 0; } };
+  }
+
   let structureControlPending = $state(false);
   let structureControlError = $state("");
   let structureControlAllowed = $state<boolean | null>(null);
@@ -4093,6 +4104,7 @@
       }
       if (probeScannerSuppressed(locationSystem)) { cannotProbeScan(); return; }
     }
+    if (tab === "drones" && (docked || inControlSeat)) return;
     if (tab === "systemLocations" && !locationSystem) return;
     if (tab === "capitalNavigation" && (!session?.store.flight.get().status?.shipID || controllingStructure)) return;
     if (tab === "shipConfig" && !cloneHull) return;
@@ -4290,18 +4302,20 @@
       captions = next;
     });
   });
-  let dronesTitle = $state("Drones");
+  const dronesTitle = "Drones";
+  const dronesWindowOpen = $derived(wins.some(win => win.id === "drones"));
   $effect(() => {
-    if (!session) return;
-    const s = session;
-    const show = () => {
-      const d = s.store.drones.get();
-      const out = (d.inSpace ?? []).length, max = d.limits.maxActiveDrones;
-      // DronesWindow's caption is "Drones" (the counts are in its parts' headers)
-      void out; void max;
-      dronesTitle = "Drones";
-    };
-    return s.store.drones.subscribe(show);
+    if (!dronesWindowOpen || !session) return;
+    if (docked || inControlSeat) {
+      untrack(() => closePlayWindow("drones"));
+      return;
+    }
+    const drones = session.store.drones;
+    const shouldClose = droneWindowShouldClose();
+    const interval = setInterval(() => {
+      if (shouldClose(drones.get())) closePlayWindow("drones");
+    }, 1000);
+    return () => clearInterval(interval);
   });
 
   // The logger's action messages (uilog.AddMiningMessage / AddBountyMessage, their words from actionLog/client/
@@ -5195,6 +5209,7 @@
     const DRONE_COMMANDS = ["CmdDronesEngage", "CmdDronesReturnToBay", "CmdDronesReturnAndOrbit", "CmdLaunchFavoriteDrones",
       "CmdReconnectToDrones", "CmdToggleAggressivePassive", "CmdToggleDroneFocusFire"];
     if (DRONE_COMMANDS.includes(cmd)) {
+      if (inControlSeat) return true;
       const snap = s.store.space.get().snapshot;
       const characterID = s.store.character.get().selectedCharacterID;
       const word = (label: string, args: Record<string, unknown>, own: string) => {
@@ -6854,6 +6869,11 @@
       },
       autopilotOn: () => s.flow.autopilotOn.get(),
       controllingStructure: fixed,
+      fightersSelected: () => s.flow.fighters.navigation().ids.length > 0,
+      releaseGunnerSeat: (id) => {
+        if (s === session && controllingStructure && !controllingMetenox && dockedStructureID === id) void changeStructureControl(false);
+      },
+      targetBarInset: () => gunnerBottom,
       runCommand: (cmd) => {
         if (cmd === "ToggleNewHud") {
           setHudSetting("shipHudNew_preview", false);
@@ -7152,7 +7172,7 @@
     if (!fixed()) void s.flow.loadDrones().then(() => {
       if (fixed() || s !== session || view !== v || docked) return;
       const d = s.store.drones.get();
-      if ((d.limits.droneBandwidth ?? 0) > 0 || (d.bay?.length ?? 0) > 0) open("drones");
+      if ((d.limits.droneBandwidth ?? 0) > 0 || (d.bay?.length ?? 0) > 0 || (d.inSpace?.length ?? 0) > 0) open("drones");
     }).catch(() => {});
     (window as unknown as { __play: unknown }).__play = { live: liveFeed, view: v, session: s, audio: uiAudioLog, appView: () => view };
     // Damage numbers: each new entry of the damage log (the client's damage notifications) floats up in space.
@@ -7403,7 +7423,7 @@
         void deployDropped(JSON.parse(items) as InvItemsDragPayload);
       }}></div>
     {#if controllingStructure && !controllingMetenox && planetInMode === null}
-      <section class="gunner-controls" aria-label="Structure control">
+      <section use:measureGunnerControls class="gunner-controls" aria-label="Structure control">
         <div class="gunner-title">
           <span>Structure control</span>
           <strong>{dockedHangarStructure?.name ?? moonRefinery?.name ?? $flight?.structureName ?? "Structure"}</strong>
