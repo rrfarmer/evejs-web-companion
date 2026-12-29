@@ -2,10 +2,11 @@
 # Windows development world. All generated state and credentials stay outside Git.
 [CmdletBinding()]
 param(
-    [ValidateSet('init', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test', 'audit')]
+    [ValidateSet('init', 'wing', 'up', 'status', 'login', 'down', 'dev', 'build', 'doctor', 'prepare', 'assets', 'test', 'audit')]
     [string] $Action = 'up',
     [string] $ServerRoot = $env:EVESHARPER_ROOT,
-    [string] $ClientSource = $env:EVE_CLIENT_SOURCE
+    [string] $ClientSource = $env:EVE_CLIENT_SOURCE,
+    [switch] $Wing
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This script uses Windows credential protection. Run it in PowerShell 7 on Windows.' }
@@ -27,7 +28,8 @@ $local = "$root\_local\threejs"
 $cache = "$root\_local\cached-static-3724492\static.evescache"
 $sde = "$root\_local\sde\eve-online-static-data-3720952-jsonl"
 $world = "$local\player.store"
-$login = "$local\login.xml"
+if ($Wing -and $Action -ne 'login') { throw 'Use wing to add the second pilot or login -Wing to see that login.' }
+$login = if ($Wing -or $Action -eq 'wing') { "$local\wing-login.xml" } else { "$local\login.xml" }
 $hostDll = 'src\EveSharper.Host\bin\Debug\net10.0\EveSharper.Host.dll'
 $toolDll = 'src\EveSharper.Tools\bin\Debug\net10.0\EveSharper.Tools.dll'
 $site = 'http://127.0.0.1:26500'
@@ -37,6 +39,26 @@ New-Item -ItemType Directory -Force -Path $local | Out-Null
 function Invoke-WorldTool {
     & dotnet $toolDll @args
     if ($LASTEXITCODE) { throw "EveSharper.Tools $($args[0]) failed." }
+}
+
+function New-DevelopmentPilot([string] $UserName, [string] $Email, [string] $PilotName) {
+    if (!(Test-Path -LiteralPath $login)) {
+        $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(12)) + 'a!5'
+        $credential = [pscredential]::new($UserName, (ConvertTo-SecureString $secret -AsPlainText -Force))
+        $credential | Export-Clixml -LiteralPath $login -NoClobber
+    }
+    $credential = Import-Clixml -LiteralPath $login
+    if ($credential.UserName -cne $UserName) { throw "Unexpected account in $login." }
+    $saved = $env:EVESHARPER_PASSWORD
+    try {
+        $env:EVESHARPER_PASSWORD = $credential.GetNetworkCredential().Password
+        Invoke-WorldTool create-account $world $Email $UserName
+    } finally {
+        $env:EVESHARPER_PASSWORD = $saved
+    }
+    Invoke-WorldTool set-identity-operator $world $Email grant
+    Invoke-WorldTool add-roster-pilot $world $UserName $PilotName $cache 0 1373 1 1 1000009 60008494 601
+    Invoke-WorldTool list-world-roster $world
 }
 
 function Get-ManagedService([string] $Name) {
@@ -109,7 +131,7 @@ try {
         return
     }
     if ($Action -eq 'login') {
-        if (!(Test-Path $login)) { throw 'No local login yet. Run init first.' }
+        if (!(Test-Path $login)) { throw 'No local credential yet. Create the primary pilot with init or the second pilot with wing.' }
         $credential = Import-Clixml $login
         Write-Host $credential.UserName
         Write-Host $credential.GetNetworkCredential().Password
@@ -165,21 +187,18 @@ try {
     & "$root\tools\postgres.ps1" up
     if ($Action -eq 'init') {
         if (Test-Path $world) { throw "World already exists at $world. Use up." }
-        if (!(Test-Path $login)) {
-            $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(12)) + 'a!5'
-            $credential = [pscredential]::new('local-pilot', (ConvertTo-SecureString $secret -AsPlainText -Force))
-            $credential | Export-Clixml $login -NoClobber
-        }
-        $env:EVESHARPER_PASSWORD = (Import-Clixml $login).GetNetworkCredential().Password
-        try { Invoke-WorldTool create-account $world 'pilot@example.invalid' local-pilot }
-        finally { Remove-Item Env:EVESHARPER_PASSWORD }
-        # This is the dedicated test identity in the local development world.
-        Invoke-WorldTool set-identity-operator $world 'pilot@example.invalid' grant
-        Invoke-WorldTool add-roster-pilot $world local-pilot 'Local Pilot' $cache 0 1373 1 1 1000009 60008494 601
-        Invoke-WorldTool list-world-roster $world
+        New-DevelopmentPilot 'local-pilot' 'pilot@example.invalid' 'Local Pilot'
         return
     }
     if (!(Test-Path $world)) { throw 'Create a development world with init first.' }
+    if ($Action -eq 'wing') {
+        if (Get-ManagedService 'world') { throw 'Use down before adding a second pilot.' }
+        $roster = @(Invoke-WorldTool list-world-roster $world | ConvertFrom-Json)
+        if ('local-pilot' -cnotin $roster.Username) { throw 'Expected the local-pilot development world.' }
+        if ('local-wing' -cin $roster.Username) { throw 'The second account already exists. Use login -Wing.' }
+        New-DevelopmentPilot 'local-wing' 'wing@example.invalid' 'Local Wing'
+        return
+    }
     if (!(Test-Path "$web\public\dist\index.html")) { throw 'Run build first.' }
     if (!(Get-ManagedService 'world')) {
         if (Test-LocalPort 26000) { throw 'Another game server owns port 26000.' }

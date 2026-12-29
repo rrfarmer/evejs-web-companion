@@ -10,6 +10,8 @@ Run these from the Web Companion root in PowerShell.
 | --- | --- |
 | `.\ThreeJS.cmd up` | Bring up PostgreSQL, the saved world and the bridge, then check the page. Safe to repeat. |
 | `.\ThreeJS.cmd login` | Show the local account name and password in this terminal. Keep the output private. |
+| `.\ThreeJS.cmd wing` | Add the optional second Operator and its own Ibis to a stopped development world. |
+| `.\ThreeJS.cmd login -Wing` | Show the second login in this terminal. Keep the output private. |
 | `.\ThreeJS.cmd status` | Check the database, loopback listeners, game port and built page. |
 | `.\ThreeJS.cmd doctor` | Check the resource folder, generated indexes, export version and game port greeting. |
 | `.\ThreeJS.cmd test` | Run the flight, station, transport, clock and offline profile tests. |
@@ -33,7 +35,9 @@ The browser's Network tab should show only 127.0.0.1, including the image servic
 
 `init` grants the local account EveSharper’s in-game Operator role. This is a personal test world. Leave the operator account and its Windows-protected credential on this machine. The grant does not change Windows permissions.
 
-On a fresh world, enter `/setallskills` in the local command input for the test pilot. Use `/create 34317 1` for a Confessor, then assemble and board it in station. The first command changes the pilot’s skill levels. The second creates another hull each time. These changes persist in the save and are separate from normal sign-in.
+For two-pilot tests, close the flight pages, run `.\ThreeJS.cmd down`, then `.\ThreeJS.cmd wing` and `.\ThreeJS.cmd up`. This provisions `local-wing` with **Local Wing** in Amarr. Open two independent browser profiles to keep the accounts' cookies and the pilots' sessions separate. Both should connect only to the local companion. The second credential lives in `_local\threejs\wing-login.xml` beside `login.xml` in EveSharper. After replacing a disposable world, run `wing` after `init` to reuse it.
+
+On a fresh world, enter `/setallskills` in the local command input for each test pilot. Use `/giveisk 10000000` to fund a new wallet. Use `/create 34317 1` for a Confessor, then assemble and board it in station. The grant and create commands add funds and items each time. These changes persist in the save and are separate from normal sign-in.
 
 When an upstream baseline refuses an old world, stop the world and check which PostgreSQL database belongs to its `player.store`. Keep the credential separate. Only recreate a disposable world after confirming the reset. The Docker volume may contain other worlds.
 
