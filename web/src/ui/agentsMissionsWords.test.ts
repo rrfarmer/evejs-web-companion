@@ -14,6 +14,7 @@ register("./svelteSsrHook.ts", import.meta.url);
 
 const { render } = await import("svelte/server");
 const { createClientStore } = await import("../store/clientStore.ts");
+const { createSignal } = await import("../store/signals.ts");
 const { filetimeOf } = await import("../bridge/journalWords.ts");
 const { decodeObjectives } = await import("../bridge/missionObjectives.ts");
 const { PANE_LABELS } = await import("../bridge/missionObjectivePane.ts");
@@ -37,7 +38,11 @@ function atFrozenClock<T>(body: () => T): T {
 }
 
 function fakeFlow(): unknown {
-  return new Proxy({}, { get: () => async () => {} });
+  const stores = new Map<PropertyKey, unknown>([
+    ["imageServer", createSignal(null)],
+    ["ownerLogos", createSignal(null)],
+  ]);
+  return new Proxy({}, { get: (_, key) => stores.get(key) ?? (async () => {}) });
 }
 
 const TEMPLATES: Record<string, string | null> = {
@@ -180,7 +185,8 @@ function panel(options: {
     // Asked for, and the client has no text for any of it.
     store.apply({ type: "words/loaded", available: true, templates: Object.fromEntries(Object.keys(TEMPLATES).map((key) => [key, null])) });
   }
-  return atFrozenClock(() => render(Panel as never, { props: { store, flow: fakeFlow() } } as never).body);
+  // Ignore scoped stylesheet hashes while checking the window's own classes.
+  return atFrozenClock(() => render(Panel as never, { props: { store, flow: fakeFlow() } } as never).body).replace(/\s+svelte-[a-z0-9]+(?=\s|")/g, "");
 }
 
 /** The text of each journal line, in order. */
@@ -277,7 +283,7 @@ test("the mission's time is written under what the agent says, in the client's w
   const accepted = panel({ words: true, talking: true, times: { declineTime: null, expirationTime: when } });
   assert.equal(timeOf(accepted), "Gone at 2026.10.15 23:54");
   // It comes straight after what the agent says.
-  assert.match(accepted, /class="agent-says"[^>]*>[^<]*<\/p>\s*(<!--[^>]*-->\s*)*<p class="note mission-time">/);
+  assert.match(accepted, /class="agent-says"[^>]*>[\s\S]*?<\/div>\s*(<!--[^>]*-->\s*)*<p class="note mission-time">/);
 });
 
 test("no line for a mission's time where the client shows none", () => {
@@ -325,7 +331,15 @@ const PANE_TEMPLATES: Record<string, string> = {
   "#57212": "A Fight",
   "#115502": "Go to {[location]dungeonLocationID.name} and end it.",
 };
-const text = (html: string): string => html.replace(/<!--[^>]*-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+// Check the words a pilot reads. Picture placeholders are decorative and
+// LabelText splits inline links and punctuation between separate spans.
+const text = (html: string): string => html
+  .replace(/<!--[^>]*-->/g, "")
+  .replace(/<span class="owner-picture-tile" aria-hidden="true">[^<]*<\/span>/g, "")
+  .replace(/<[^>]+>/g, " ")
+  .replace(/\s+/g, " ")
+  .replace(/ ([.,])/g, "$1")
+  .trim();
 
 const { PAGE_LABELS, PAGE_MESSAGES } = await import("../bridge/missionPage.ts");
 const PAGE_TEMPLATES: Record<string, string> = {
@@ -417,11 +431,11 @@ test("a dungeon that is over is struck through, with what became of it; a missio
   const pane = paneOf(panel({ words: true, paneWords: true, talking: true, buttons: [6], objectives: over })) as string;
   assert.match(pane, /<p class="note mission-cheated">[^<]+<\/p>/);
   assert.match(pane, /<h2 class="mission-objectives-title complete">A Fight: done<\/h2>/);
-  assert.match(pane, /<s>Destroy them\.<\/s>\s*<span class="mission-outcome">Won<\/span>/);
+  assert.match(pane, /<div style="text-decoration: line-through;">[\s\S]*?Destroy them\.[\s\S]*?<span class="mission-outcome">Won<\/span>/);
   assert.match(pane, /<span class="mission-mark done" title="done">✓<\/span>/);
   // Not over: no strike, no note.
   const open = paneOf(panel({ words: true, paneWords: true, talking: true, buttons: [6], objectives: decodeObjectives(ENCOUNTER_OFFERED_GATEWAY) })) as string;
-  assert.doesNotMatch(open, /<s>|mission-cheated|mission-outcome/);
+  assert.doesNotMatch(open, /line-through|mission-cheated|mission-outcome/);
 });
 
 test("without the client's words for the pane, a courier keeps this page's own table, and nothing else has a pane", () => {
@@ -491,7 +505,7 @@ test("a mission's page is drawn from what is held, in the client's order and wor
     // The journal's own label, with this page's short form of the time left.
     "Goes in 5h",
     // What the agent says on offering, filled with the mission's keywords and the agent, tidied, and plain.
-    "What it is Bring it to Muvolailen,Antaken Kamola says. Soon.",
+    "What it is Bring it to Muvolailen, Antaken Kamola says. Soon.",
     "To do Carry these:",
     "○ Load 1 x type 2595 (0.1 m3)",
     "○ From station 60000004",
@@ -502,7 +516,7 @@ test("a mission's page is drawn from what is held, in the client's order and wor
   ].join(" "));
   // The state is coloured by what it is, and the briefing keeps its line break.
   assert.match(page, /<span class="mission-page-state offered">On offer now<\/span>/);
-  assert.match(page, /Antaken Kamola says\.\nSoon\./);
+  assert.match(page, /Antaken Kamola<\/span>[^]*? says\.<\/span>[^]*?<\/div>[^]*?<div class="label-line"[^>]*>[^]*?Soon\./);
   // The agent's window is not opened by reading a mission's details.
   assert.doesNotMatch(body, /Conversation ·/);
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   // The standings: the pilot's (the Character Sheet's Standings panel, charsheet/standingsPanel/standingsPanel.py,
   // toID the pilot) and its corporation's (the Corporation window's NPC Standings panel, the same panel toID the
   // corporation). Each lists the owners that stand toward it as the client's list does (ui/standingsList.ts): its
@@ -90,6 +91,7 @@
     /** The panels shown: the pilot's and its corporation's, or one alone (the Character Sheet's Interactions has the pilot's). */
     scopes?: readonly ("char" | "corp")[];
   } = $props();
+  const startDialogue = agentDialogue();
 
   // svelte-ignore state_referenced_locally
   const standings = store.standings;
@@ -373,7 +375,7 @@
         });
         continue;
       }
-      const open = actionID === 10 || actionID === 6 ? () => void flow.openConversation(ownerID) : actionID === 5 ? null : showOwner;
+      const open = actionID === 10 || actionID === 6 ? () => void startDialogue(flow, ownerID) : actionID === 5 ? null : showOwner;
       actions.push({
         key: String(actionID),
         icon: `res:/UI/Texture/Classes/Standings/Actions/${action.icon}.png`,
@@ -880,7 +882,7 @@
           <span class="standings-detail-name">{entry ? plainText(entry.ownerName) : entityName(ownerID)}</span>
           {#if ownerID >= 3_000_000 && ownerID < 4_000_000}
             <!-- AgentConversationIcon. -->
-            <button type="button" class="standings-talk" title={word("UI/Chat/StartConversationAgent")} onclick={() => void flow.openConversation(ownerID)}>💬</button>
+            <button type="button" class="standings-talk" title={word("UI/Chat/StartConversationAgent")} onclick={() => void startDialogue(flow, ownerID)}>💬</button>
           {/if}
           {#if entry}<span class="standings-detail-standing">{entry.standingText}</span>{/if}
           {#if entry && scope === "char" && isNpc(ownerID)}

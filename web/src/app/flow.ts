@@ -4269,6 +4269,8 @@ export interface AppFlow {
   lobbyAgentSections(stationID: number): Promise<{ readonly interest: readonly number[]; readonly available: readonly number[]; readonly unavailable: readonly number[] } | null>;
   /** Open a conversation with an agent (bound DoAction(None)). */
   openConversation(agentID: number): Promise<void>;
+  /** Attach a flight conversation. Its cleanup closes only that instance. */
+  trackAgentWindow(agentID: number): () => void;
   /**
    * Take a conversation action (DoAction on the bound agent): request / accept /
    * decline. Accepting a courier refreshes the briefing + journal; declining
@@ -4316,7 +4318,7 @@ export interface AppFlow {
    * goods the player may already hold. Goes through the verifying
    * /api/bridge/inventory/transfer and raises if nothing actually moved.
    */
-  loadPackageIntoShip(cargoTypeID: number, cargoQuantity: number): Promise<void>;
+  loadPackageIntoShip(cargoTypeID: number, cargoQuantity: number, agentID?: number): Promise<void>;
   /**
    * Set the browser autopilot to the mission dropoff (a station): reuses the
    * R5b route solver + decide-loop via startRoute(dropoffStationID).
@@ -8062,6 +8064,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     directTrades.reset();
     duelInvitationSignal.set(null);
     requestGeneration++;
+    openAgentWindows.clear();
     cancelCorporationCEOChoice();
     cancelCorporationAward();
     recoveryGeneration++;
@@ -9464,7 +9467,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     // agentDialogueWindow.OnSessionChanged: another station, or none, and the window talks to its agent
     // again, since what an agent will do depends on where the pilot is.
     if (sessionNames?.includes("stationid")) {
-      talkToOpenAgentAgain();
+      refreshAgentWindows();
       // The docked agents panel lists the agents of the session's station, none where there is none
       // (dockedUI/agents.py get_agents_in_current_station). Where the page's list was read, it follows the pilot's
       // station: read again once the page has its new place, or emptied in space.
@@ -30410,9 +30413,22 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   }
 
   /** The agents whose window is talking to them now (agentDialogueWindow.isLoading, a window to an agent). */
-  const agentsBeingTalkedTo = new Set<number>();
+  const agentsBeingTalkedTo = new Map<number, Promise<void>>();
+  const openAgentWindows = new Map<number, symbol>();
   /** The agents whose window was closed under a conversation that was still out (the window's `destroyed`). */
   const agentWindowsClosedWhileTalking = new Set<number>();
+  function closeAgentWindow(agentID: number): void {
+    openAgentWindows.delete(agentID);
+    if (agentsBeingTalkedTo.has(agentID)) agentWindowsClosedWhileTalking.add(agentID);
+    store.apply({ type: "agents/conversation-closed", agentID });
+  }
+  function trackAgentWindow(agentID: number): () => void {
+    const window = Symbol();
+    openAgentWindows.set(agentID, window);
+    return () => {
+      if (openAgentWindows.get(agentID) === window) closeAgentWindow(agentID);
+    };
+  }
 
   /**
    * agentDialogueWindow.InteractWithAgent: one conversation with an agent at a time. Asked to talk to
@@ -30422,9 +30438,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (agentsBeingTalkedTo.has(agentID)) {
       return;
     }
-    agentsBeingTalkedTo.add(agentID);
+    const interaction = runAgentAction(talk, agentID);
+    agentsBeingTalkedTo.set(agentID, interaction);
     try {
-      await runAgentAction(talk, agentID);
+      await interaction;
     } finally {
       agentsBeingTalkedTo.delete(agentID);
       agentWindowsClosedWhileTalking.delete(agentID);
@@ -30448,8 +30465,17 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
    * it presses that at once.
    */
   async function talkToAgent(agentID: number, ofItsOwnAccord = false): Promise<void> {
+    // A freshly mounted window can replace one whose first DoAction is still out.
+    // Let that turn drain, then ask again only if the new owner is still mounted.
+    const owner = openAgentWindows.get(agentID);
+    if (owner && !ofItsOwnAccord && agentWindowsClosedWhileTalking.has(agentID)) {
+      await agentsBeingTalkedTo.get(agentID);
+      if (owner !== openAgentWindows.get(agentID)) return;
+    }
     await interactWithAgent(agentID, async () => {
-      let conversation = ofItsOwnAccord ? await whenThePilotIsFree(() => agentSays(agentID, null)) : await agentSays(agentID, null);
+      let conversation = ofItsOwnAccord
+        ? await whenThePilotIsFree(() => agentWindowsClosedWhileTalking.has(agentID) ? Promise.resolve(null) : agentSays(agentID, null))
+        : await agentSays(agentID, null);
       if (conversation === null) {
         return;
       }
@@ -30468,13 +30494,12 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     });
   }
 
-  /** The window that is open talks to its agent again, from the top, as the client's does when it is told to. */
-  function talkToOpenAgentAgain(): void {
-    const agentID = store.agents.get().activeAgentID;
-    if (agentID !== null) {
-      // Nobody is waiting on this: what goes wrong is shown where the conversation is, and a lost session has already been acted on.
-      void talkToAgent(agentID, true).catch(() => {});
-    }
+  /** A station change refreshes every open dialogue, a mission change just its agent. */
+  function refreshAgentWindows(changedID?: number): void {
+    const targets = new Set(openAgentWindows.keys());
+    const active = store.agents.get().activeAgentID;
+    if (active !== null) targets.add(active);
+    for (const id of targets) if (changedID === undefined || id === changedID) void talkToAgent(id, true).catch(() => {});
   }
 
   let journalBeingRead = false;
@@ -30512,15 +30537,10 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
   /** OnAgentMissionChange(action, agentID), as each of the client's listeners takes it. */
   function onMissionChange(change: MissionChange): void {
     journalMissionChanged.set(change);
-    const what = windowOnMissionChange(change, store.agents.get().activeAgentID);
-    // A window that is still opening, or has a press out, is a window too: closed, its answer is not laid out when it comes.
-    if (change.agentID !== null && agentsBeingTalkedTo.has(change.agentID) && windowOnMissionChange(change, change.agentID) === "close") {
-      agentWindowsClosedWhileTalking.add(change.agentID);
-    }
-    if (change.agentID !== null && windowOnMissionChange(change, change.agentID) === "close") {
-      store.apply({ type: "agents/conversation-closed", agentID: change.agentID });
-    } else if (what === "again") {
-      talkToOpenAgentAgain();
+    if (change.agentID !== null) {
+      const outcome = windowOnMissionChange(change, change.agentID);
+      if (outcome === "close") closeAgentWindow(change.agentID);
+      if (outcome === "again") refreshAgentWindows(change.agentID);
     }
     missionPageOnChange(change);
     trackerOnMissionChange(change);
@@ -30662,18 +30682,51 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     if (store.agents.get().journal === null) await loadJournal();
     updateAllMissions(trackedJournalMissions().map((mission) => mission.agentID!));
   }
-  /** OnItemsChanged's items (each a row of the item's columns): the missions waiting on any one's type, where it came. */
+  // The dialogue keeps its issued action IDs. Re-read only the objective when
+  // matching cargo moves, since the server also counts the drop-off hangar.
+  const courierReads = new Map<number, symbol>();
+  async function refreshCourierObjectives(types: ReadonlySet<number>): Promise<void> {
+    if (!types.size || !openAgentWindows.size) return;
+    const snapshot = store.agents.get();
+    const reads: Promise<void>[] = [];
+    for (const [agentID, owner] of openAgentWindows) {
+      const layout = snapshot.conversationLayouts[agentID];
+      const shown = layout?.objectives;
+      if (!layout || !shown || (shown.missionState !== null && shown.missionState !== AGENT_MISSION_STATE.ACCEPTED)) continue;
+      if (!shown.objectives.some(o => o.kind === "transport" && o.cargo?.typeID != null && types.has(o.cargo.typeID))) continue;
+      const ticket = Symbol();
+      courierReads.set(agentID, ticket);
+      reads.push((async () => {
+        try {
+          const objectives = decodeObjectives((await api.loadMissionObjectives(agentID, callOptions)) ?? undefined);
+          if (courierReads.get(agentID) !== ticket || openAgentWindows.get(agentID) !== owner ||
+              store.agents.get().conversationLayouts[agentID] !== layout || !objectives ||
+              objectives.contentID !== shown.contentID || objectives.missionState !== shown.missionState) return;
+          store.apply({ type: "agents/conversation-layout", agentID, layout: { ...layout, objectives } });
+        } finally {
+          if (courierReads.get(agentID) === ticket) courierReads.delete(agentID);
+        }
+      })());
+    }
+    // A later item notification can retry a failed objective read. The move has already settled.
+    await Promise.allSettled(reads);
+  }
+
   function trackerOnItemsArrived(items: readonly unknown[]): void {
-    if (waitingForTypes.size === 0) return;
+    if (waitingForTypes.size === 0 && openAgentWindows.size === 0) return;
     const docked = store.flight.get().status?.docked === true;
     const agents = new Set<number>();
+    const types = new Set<number>();
     for (const item of items) {
       const fields = (item as { readonly fields?: Readonly<Record<string, unknown>> } | null)?.fields;
       const typeID = Number(fields?.typeID);
       const flagID = Number(fields?.flagID);
-      if (!Number.isSafeInteger(typeID) || !isArrivalFlag(flagID, docked)) continue;
+      if (!Number.isSafeInteger(typeID)) continue;
+      types.add(typeID);
+      if (!isArrivalFlag(flagID, docked)) continue;
       for (const agentID of waitingForTypes.get(typeID) ?? []) agents.add(agentID);
     }
+    void refreshCourierObjectives(types);
     updateAllMissions([...agents]);
   }
   /** session.locationid before and after: the missions waiting on either. */
@@ -45640,6 +45693,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     },
 
     openConversation: (agentID) => talkToAgent(agentID),
+    trackAgentWindow,
 
     async answerQuestion(questionID, answer) {
       try {
@@ -45794,7 +45848,7 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
     loadEmploymentHistory,
     characterEmploymentHistory,
 
-    async loadPackageIntoShip(cargoTypeID, cargoQuantity) {
+    async loadPackageIntoShip(cargoTypeID, cargoQuantity, agentID) {
       await runAgentAction(async () => {
         // Find the accepted courier's package in the station hangar and move it
         // into the active ship's cargo hold.
@@ -45850,7 +45904,8 @@ export function createAppFlow(store: ClientStore, options: AppFlowOptions = {}):
               : "The mission package did not move into the ship.",
           );
         }
-      });
+        await refreshCourierObjectives(new Set([cargoTypeID]));
+      }, agentID);
     },
 
     async setAutopilotToDropoff(dropoffStationID) {

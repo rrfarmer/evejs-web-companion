@@ -6,9 +6,11 @@
   import { resolvedName } from "../store/names.ts";
   import { ContextMenu } from "../play/contextMenu.ts";
   import { showInfo } from "./showInfo.ts";
-  import type { ContextEntry } from "../play/contextMenu.ts";
+  import { agentDialogue } from "./agentDialogue.ts";
+  import { agentInAddressBook, agentMenu, agentMenuLabels } from "../play/agentMenu.ts";
 
   let { store, flow, showAgents }: { store: ClientStore; flow: AppFlow; showAgents?: () => void } = $props();
+  const startDialogue = agentDialogue();
   const agents = $derived(store.agents);
   const flight = $derived(store.flight);
   const names = $derived(store.names);
@@ -24,13 +26,6 @@
     ["UI/Common/Location", "Location"],
   ] as const;
   const emptyLabel = "UI/Agents/Research/NoResearchBeingPerformed";
-  const infoLabel = "UI/Commands/ShowInfo";
-  const talkLabel = "UI/Chat/StartConversationAgent";
-  const addBookLabel = "UI/PeopleAndPlaces/AddToAddressbook";
-  const removeBookLabel = "UI/PeopleAndPlaces/RemoveFromAddressbook";
-  const destinationLabel = "UI/Inflight/SetDestination";
-  const addWaypointLabel = "UI/Inflight/AddWaypoint";
-  const removeWaypointLabel = "UI/Inflight/RemoveWaypoint";
   const pointFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const word = (label: string, fallback: string) => $words.templates[label] || fallback;
   let selected = $state<number | null>(null);
@@ -39,10 +34,11 @@
   let sortColumn = $state(0);
   let descending = $state(false);
   const menu = new ContextMenu();
-  onDestroy(() => menu.close());
+  let menuRequest = 0;
+  onDestroy(() => { menuRequest++; menu.close(); });
 
   $effect(() => {
-    flow.requestWords([...headers.map(([label]) => label), emptyLabel, infoLabel, talkLabel, addBookLabel, removeBookLabel, destinationLabel, addWaypointLabel, removeWaypointLabel]);
+    flow.requestWords([...headers.map(([label]) => label), emptyLabel, ...agentMenuLabels]);
   });
   $effect(() => {
     void place;
@@ -86,40 +82,28 @@
     sortColumn = index;
   }
 
-  /**
-   * ResearchEntry.GetMenu: menusvc.CharacterMenu(agentID) - for an NPC agent (menucheckers/characterCheckers.py) Show
-   * Info, Start Conversation (OfferStartConversationAgent), Add to Address Book or, where the agent is in it, Remove
-   * from Address Book (OfferAddToAddressBook / OfferRemoveFromAddressbook), then a line and the agent's location's map
-   * menu (OfferMapMenu, _MapMenu: Set Destination where offered, Remove Waypoint or else Add Waypoint, Bookmark
-   * Location), and the closing line. The address book is read as the menu opens.
-   */
+  // ResearchEntry.GetMenu opens the NPC agent's character menu.
   async function openAgentMenu(event: MouseEvent | KeyboardEvent, row: JournalResearch) {
     event.preventDefault();
     const agentID = row.agentID;
     selected = agentID;
-    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const origin = event.currentTarget as HTMLElement;
+    const bounds = origin.getBoundingClientRect();
     const mouse = event instanceof MouseEvent;
     const x = mouse ? event.clientX : bounds.left, y = mouse ? event.clientY : bounds.bottom;
-    const inBook = await flow.addressBook("contact").then((book) => book.agents.some((agent) => agent.agentID === agentID), () => false);
-    // MapChecker: Set Destination unless the place is the station or structure docked at; Remove Waypoint where it is
-    // one, else Add Waypoint.
-    const online = store.station.get().online;
-    const agentPlace = row.stationID;
-    const route = { setDestination: agentPlace !== (online?.stationID ?? null) && agentPlace !== (online?.structureID ?? null), removeWaypoint: flow.waypoints.get().includes(agentPlace) };
-    const entries: (ContextEntry | null)[] = [
-      { label: word(infoLabel, "Show Info"), path: infoLabel, info: true, run: () => showInfo({ kind: "character", characterID: agentID }) },
-      { label: word(talkLabel, "Start Conversation"), path: talkLabel, run: () => {
-        void flow.openConversation(agentID).then(() => showAgents?.(), () => showAgents?.());
-      } },
-      inBook
-        ? { label: word(removeBookLabel, "Remove from Address Book"), path: removeBookLabel, run: () => { void flow.deleteContacts([agentID]).catch(() => {}); } }
-        : { label: word(addBookLabel, "Add to Address Book"), path: addBookLabel, run: () => { void flow.addAgentToAddressBook(agentID).catch(() => {}); } },
-      null,
-    ];
-    if (route.setDestination) entries.push({ label: word(destinationLabel, "Set Destination"), path: destinationLabel, run: () => flow.setDestination(agentPlace) });
-    if (route.removeWaypoint) entries.push({ label: word(removeWaypointLabel, "Remove Waypoint"), path: removeWaypointLabel, run: () => flow.clearWaypoints(agentPlace) });
-    else entries.push({ label: word(addWaypointLabel, "Add Waypoint"), path: addWaypointLabel, run: () => flow.addWaypoint(agentPlace) });
-    menu.open(x, y, entries);
+    const owner = flow;
+    const request = ++menuRequest;
+    menu.close();
+    const inBook = await agentInAddressBook(flow, agentID);
+    if (request !== menuRequest || !origin.isConnected || selected !== agentID || flow !== owner) return;
+    const here = store.flight.get().status;
+    menu.open(x, y, agentMenu({
+      flow, agentID, stationID: row.stationID,
+      currentStation: here ? here.stationID ?? null : store.station.get().online?.stationID ?? null,
+      inBook, waypoint: flow.waypoints.get().includes(row.stationID), word,
+      show: () => showInfo({ kind: "character", characterID: agentID }),
+      talk: () => { void startDialogue(flow, agentID, showAgents).catch(() => showAgents?.()); },
+    }));
   }
 </script>
 

@@ -379,6 +379,29 @@ const offerClient = {
   extra: { ...KEYWORDS, agentID: 3008416 },
 };
 
+test("an agent offer resolves a nested briefing and all of its destination and item names", () => {
+  const label = "UI/Agents/DefaultMessages/MissionOffer1";
+  const message = { label, parameters: { type: "dict", entries: [["missionBriefingText", 129932], ["days", 2]] }, text: null };
+  const client = { ...offerClient, templates: { ...offerClient.templates, [label]: "Briefing ({[numeric]days} days) {missionBriefingText}" } };
+  assert.deepEqual(wordsLabels([message]), [label, "#129932"]);
+  assert.equal(questionText(message, offerNames, client), "Briefing (2 days) Take 1 Reports from Muvolailen to Hirtamon.");
+  assert.deepEqual(wordsNameRefs([message], client), wordsNameRefs([OFFER], offerClient));
+  assert.equal(questionText(message, offerNames, { templates: { [label]: "{missionBriefingText}" } }), "");
+});
+
+test("nested agent labels work with tuples or arrays, leaving ordinary IDs and plain strings alone", () => {
+  const label = "UI/Agents/StandardMission/Response";
+  const nested = "UI/Agents/StandardMission/More";
+  const pair = [nested, { type: "dict", entries: [["locationString", 1010]] }];
+  const templates = { [label]: "{line} {missionOfferText} {count}", [nested]: "Go to {locationString}.", "#1010": "Kehour" };
+  for (const line of [pair, { type: "tuple", items: pair }]) {
+    const message = { label, parameters: { type: "dict", entries: [["line", line], ["missionOfferText", "Time left"], ["count", 11]] }, text: null };
+    assert.deepEqual(wordsLabels([message]), [label, nested, "#1010"]);
+    assert.equal(questionText(message, offerNames, { templates }), "Go to Kehour. Time left 11");
+    assert.deepEqual(wordsLabels([{ ...message, label: "UI/Common/Other" }]), ["UI/Common/Other"]);
+  }
+});
+
 test("words are kept under their label, or under # and their message's number", () => {
   assert.equal(wordsKey({ label: "UI/A/B", parameters: null, text: null }), "UI/A/B");
   assert.equal(wordsKey(OFFER), "#129932");

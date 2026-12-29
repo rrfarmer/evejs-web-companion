@@ -946,7 +946,7 @@ interface PushSource {
 async function listening(
   answers: Record<string, ReturnType<typeof conversationWith>>,
   /** `routes` answers a path before anything here does: [status, body], or undefined to leave it to what is here. */
-  options: { journal?: boolean; routes?: (path: string, body: Record<string, unknown>) => Promise<[number, unknown] | undefined> | [number, unknown] | undefined } = {},
+  options: { journalAtLogin?: "read" | "failed"; routes?: (path: string, body: Record<string, unknown>) => Promise<[number, unknown] | undefined> | [number, unknown] | undefined } = {},
 ) {
   const store = createClientStore();
   const requests: Recorded[] = [];
@@ -961,7 +961,7 @@ async function listening(
     /** How many more DoActions the BFF refuses because the pilot is busy, and with which of its two refusals. */
     busyFor: number;
     busyCode: "SESSION_CHANGE_IN_PROGRESS" | "CHARACTER_IN_USE";
-  } = { hold: null, holdAction: null, journalHold: null, failAction: false, sessionGone: false, failJournal: false, busyFor: 0, busyCode: "SESSION_CHANGE_IN_PROGRESS" };
+  } = { hold: null, holdAction: null, journalHold: null, failAction: false, sessionGone: false, failJournal: options.journalAtLogin === "failed", busyFor: 0, busyCode: "SESSION_CHANGE_IN_PROGRESS" };
   const fetchImpl = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
     const sent = init && typeof init.body === "string" ? JSON.parse(init.body) : {};
     const { path: named, body, called } = asAgentRoute(String(input), sent);
@@ -1026,7 +1026,7 @@ async function listening(
   assert.ok(source, "coming online opens the live channel");
   source.onopen?.();
   await flow.loadAgents();
-  if (options.journal !== false) await flow.loadJournal();
+  if (!options.journalAtLogin) await flow.loadJournal();
   requests.length = 0;
   let sequence = 0;
   /** The server pushes a notification, and what it sets going is given time to finish. */
@@ -1124,12 +1124,14 @@ test("the offer taken away, the mission reset, or the talk done: the window on t
   }
 });
 
-test("with no window open a mission change is the journal's alone, and a journal never read is not read", async () => {
-  const read = await listening({ null: ACCEPTED });
+test("mission tracking primes the journal at login and changes only refresh a previously successful read", async () => {
+  const read = await listening({ null: ACCEPTED }, { journalAtLogin: "read" });
+  assert.ok(read.store.agents.get().journal);
   await read.push("OnAgentMissionChange", ["modified", 3008416]);
   assert.deepEqual(read.asked(), ["journal"]);
 
-  const unread = await listening({ null: ACCEPTED }, { journal: false });
+  const unread = await listening({ null: ACCEPTED }, { journalAtLogin: "failed" });
+  assert.equal(unread.store.agents.get().journal, null);
   await unread.push("OnAgentMissionChange", ["modified", 3008416]);
   await unread.push("OnAgentMissionChange", ["reset", null]);
   assert.deepEqual(unread.asked(), []);
@@ -1192,6 +1194,124 @@ test("changes that come while the journal is being read are answered by one more
   // And the next change after that is read for as usual.
   await push("OnAgentMissionChange", ["quit", OTHER_AGENT]);
   assert.deepEqual(asked(), ["journal", "journal", "journal"]);
+});
+
+function transportReady(ready: boolean, contentID = 1382) {
+  return {
+    type: "dict", entries: [
+      ["contentID", contentID], ["missionState", 2],
+      ["objectives", { type: "list", items: [["transport", [1000002, null, 1000002, null,
+        { type: "dict", entries: [["typeID", 2620], ["quantity", 3], ["hasCargo", ready]] }]]] }],
+    ],
+  };
+}
+
+test("item notices refresh cargo readiness without obtaining another set of agent actions", async () => {
+  const { flow, store, requests, asked, push } = await listening({ null: ACCEPTED }, {
+    routes: path => {
+      if (path.endsWith("/briefing")) return [200, { ...BRIEFING_RESPONSE, objective: transportReady(false) }];
+      if (path.endsWith("/mission-objectives")) return [200, { ok: true, objective: transportReady(true) }];
+    },
+  });
+  const close = flow.trackAgentWindow(3008416);
+  await flow.openConversation(3008416);
+  const entry = () => store.agents.get().conversationLayouts[3008416]!;
+  const ready = () => {
+    const objective = entry().objectives?.objectives[0];
+    return objective?.kind === "transport" && objective.cargo?.hasCargo;
+  };
+  const choices = entry().conversation;
+  assert.equal(ready(), false);
+  requests.length = 0;
+  const changed = (typeID: number) => ({ type: "packedrow", fields: { typeID, flagID: 5 } });
+  await push("OnItemChange", [changed(222)]);
+  assert.deepEqual(asked(), []);
+  await push("OnItemsChanged", [[changed(2620), changed(2620)]]);
+  assert.deepEqual(asked(), ["mission-objectives"]);
+  assert.equal(ready(), true);
+  assert.equal(entry().conversation, choices);
+  close();
+  await push("OnItemChange", [changed(2620)]);
+  assert.deepEqual(asked(), ["mission-objectives"]);
+});
+
+test("a different mission from the same agent cannot replace a displayed cargo objective", async () => {
+  const { flow, store, push, requests, asked } = await listening({ null: ACCEPTED }, {
+    routes: path => {
+      if (path.endsWith("/briefing")) return [200, { ...BRIEFING_RESPONSE, objective: transportReady(false) }];
+      if (path.endsWith("/mission-objectives")) return [200, { ok: true, objective: transportReady(true, 2680) }];
+    },
+  });
+  const close = flow.trackAgentWindow(3008416);
+  await flow.openConversation(3008416);
+  const shown = store.agents.get().conversationLayouts[3008416];
+  requests.length = 0;
+  await push("OnItemChange", [{ type: "packedrow", fields: { typeID: 2620, flagID: 4 } }]);
+  assert.deepEqual(asked(), ["mission-objectives"]);
+  assert.equal(store.agents.get().conversationLayouts[3008416], shown);
+  close();
+});
+
+test("closing a flight conversation detaches only that agent from station and mission updates", async () => {
+  const { store, flow, requests, push, asked } = await listening({ null: ACCEPTED });
+  const first = flow.trackAgentWindow(3008416);
+  await flow.openConversation(3008416);
+  const second = flow.trackAgentWindow(OTHER_AGENT);
+  await flow.openConversation(OTHER_AGENT);
+  requests.length = 0;
+  await push("OnSessionChanged", [{ stationid: [60000004, null] }], "sessionchange");
+  assert.deepEqual(asked(), ["3008416:action:null", "3008417:action:null", "briefing", "briefing"]);
+  requests.length = 0;
+  await push("OnAgentMissionChange", ["modified", 3008416]);
+  assert.deepEqual(asked(), ["3008416:action:null", "briefing", "journal"]);
+  first();
+  assert.equal(store.agents.get().conversationLayouts[3008416], undefined);
+  assert.ok(store.agents.get().conversationLayouts[OTHER_AGENT]);
+  requests.length = 0;
+  await push("OnSessionChanged", [{ stationid: [null, 60000004] }], "sessionchange");
+  assert.deepEqual(asked(), ["3008417:action:null", "briefing"]);
+  second();
+  assert.equal(store.agents.get().activeAgentID, null);
+  requests.length = 0;
+  await push("OnSessionChanged", [{ stationid: [60000004, null] }], "sessionchange");
+  assert.deepEqual(asked(), []);
+});
+
+test("a replacement conversation waits for the previous turn and ignores a stale window cleanup", async () => {
+  const { store, flow, state, asked } = await listening({ null: ACCEPTED });
+  let release!: () => void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+  const first = flow.trackAgentWindow(3008416);
+  const old = flow.openConversation(3008416);
+  await until(() => asked().length === 1);
+  first();
+  const second = flow.trackAgentWindow(3008416);
+  const live = flow.openConversation(3008416);
+  first();
+  assert.deepEqual(asked(), ["3008416:action:null"]);
+  release();
+  await Promise.all([old, live]);
+  assert.deepEqual(asked(), ["3008416:action:null", "3008416:action:null", "briefing"]);
+  assert.ok(store.agents.get().conversationLayouts[3008416]);
+  second();
+  assert.equal(store.agents.get().activeAgentID, null);
+});
+
+test("closing the queued replacement does not send a new agent action", async () => {
+  const { store, flow, state, asked } = await listening({ null: ACCEPTED });
+  let release!: () => void;
+  state.hold = new Promise<void>(resolve => { release = resolve; });
+  const first = flow.trackAgentWindow(3008416);
+  const old = flow.openConversation(3008416);
+  await until(() => asked().length === 1);
+  first();
+  const second = flow.trackAgentWindow(3008416);
+  const queued = flow.openConversation(3008416);
+  second();
+  release();
+  await Promise.all([old, queued]);
+  assert.deepEqual(asked(), ["3008416:action:null"]);
+  assert.equal(store.agents.get().activeAgentID, null);
 });
 
 test("the pilot changes station, and the open window talks to its agent again", async () => {
@@ -1601,11 +1721,13 @@ test("Read Details opens the mission's page: one read of the agent's object, the
   assert.ok(held);
   // What the journal's line said, kept as the job is made from it.
   assert.deepEqual({ ...held, objectives: null, record: null }, {
-    agentID: 3008416, contentID: 1382, missionState: 2, important: false, expirationTime: "134295222004640000", missionTitleID: 58607, missionTitle: null, objectives: null, record: null,
+    agentID: 3008416, contentID: 1382, missionState: 2, important: false, acceptTime: null, expirationTime: "134295222004640000", missionTitleID: 58607, missionTitle: null, objectives: null, record: null,
   });
   assert.equal(held.objectives?.contentID, 1382);
   assert.equal(held.objectives?.loyaltyPoints, 49);
-  assert.deepEqual(held.record, { nameID: 900260, messages: { "messages.mission.briefing": 900954 } });
+  assert.deepEqual(held.record, { nameID: 900260, messages: { "messages.mission.briefing": 900954 },
+    contentTagIDs: ["feature_agent_missions", "career_path_industrialist", "activity_hauling"],
+  });
   assert.deepEqual(store.agents.get().missionKeywords["3008416:1382"], { objectiveQuantity: 1 });
   assert.equal(store.agents.get().actionError, null);
   // The agent's window is another thing, and stays shut.

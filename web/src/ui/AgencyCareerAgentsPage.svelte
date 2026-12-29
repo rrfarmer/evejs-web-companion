@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   // agencyNew/ui/contentPages/contentPageCareerAgents.ContentPageCareerAgents (a SingleColumnContentPage): the scroll
   // section (CONTENTCARD_WIDTH + 31) its "Showing X results" header and the career agents' cards
   // (CareerAgentContentCard: the portrait, the division's name, the agent's name over its location, its corporation,
@@ -19,6 +20,7 @@
   import type { AgencyCareerAgent } from "../bridge/agencyAgents.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  const startDialogue = agentDialogue();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -70,7 +72,7 @@
     if (busy || action === "destinationSet") return;
     busy = true;
     try {
-      if (action === "talk") await flow.openConversation(a.agentID);
+      if (action === "talk") await startDialogue(flow, a.agentID);
       else if (action === "undock") await flow.undock();
       else if (action === "dock" && a.stationID !== null) await flow.dockAt(a.stationID);
       else if (action === "setDestination") flow.setDestination(a.stationID ?? a.solarSystemID);
@@ -83,7 +85,7 @@
     <h3>{agents?.length ? word("UI/Agency/ShowingXResults", { numResults: agents.length }) : agents === undefined ? "…" : word("UI/Inflight/Scanner/FilteredResults")}</h3>
     <div class="acp-cards">
       {#each agents ?? [] as a (a.agentID)}
-        <button type="button" class="acp-card" class:on={chosen === a.agentID} onclick={() => (chosen = a.agentID)} ondblclick={() => void flow.openConversation(a.agentID)}>
+        <button type="button" class="acp-card" class:on={chosen === a.agentID} onclick={() => (chosen = a.agentID)} ondblclick={() => void startDialogue(flow, a.agentID)}>
           <img class="acp-portrait" alt="" src={portraitUrl($imageServer, a.agentID, 76) ?? clientTexture(portraitDefaultPath(76))} />
           <span class="acp-text">
             <b>{a.divisionNameID ? word(`#${a.divisionNameID}`) : ""}</b>

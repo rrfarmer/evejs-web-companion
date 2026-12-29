@@ -2008,8 +2008,9 @@ export function createClientStore(): ClientStore {
         const current = agents.get();
         const id = event.agentID ?? current.activeAgentID;
         const layouts = { ...current.conversationLayouts };
-        if (id !== null) delete layouts[id];
-        agents.set({ ...current, conversationLayouts: layouts, ...(id === current.activeAgentID ? {
+        const errors = { ...current.conversationErrors };
+        if (id !== null) { delete layouts[id]; delete errors[id]; }
+        agents.set({ ...current, conversationLayouts: layouts, conversationErrors: errors, ...(id === current.activeAgentID ? {
           activeAgentID: null, conversation: null, briefing: null, objectives: null, missionTimes: null, agentLocation: null,
         } : {}) });
         break;

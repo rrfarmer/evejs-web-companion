@@ -154,7 +154,7 @@
   });
   const saysName = (kind: NameRef["kind"], id: number): string => resolvedName($names.resolved, kind, id, `${kind} ${id}`);
   const importantItemName = (id: number) => missionItemName($names.resolved, id);
-  const saysMarkup = $derived(conversation?.contentID != null && conversation.agentSaysWords?.messageID != null
+  const saysMarkup = $derived(conversation?.contentID != null && conversation.agentSaysWords != null
     ? questionMarkup(conversation.agentSaysWords, saysName, { ...saysClient, importantItemName })
     : null);
   /** A balance of loyalty points (a bigint-safe decimal string) with its thousands grouped; anything else as it came. */
@@ -330,8 +330,9 @@
   onMount(() => {
     if (conversationAgentID !== null) {
       const id = conversationAgentID;
+      const stop = flow.trackAgentWindow(id);
       void run(() => flow.openConversation(id));
-      return;
+      return stop;
     }
     void run(async () => {
       await flow.loadAgents();
@@ -874,14 +875,15 @@
             <p class="controls">
               <button
                 type="button"
-                disabled={busy || transport.cargo?.typeID == null}
-                onclick={() => run(() => flow.loadPackageIntoShip(transport.cargo!.typeID as number, transport.cargo!.quantity ?? 1))}
+                disabled={busy || transport.cargo?.typeID == null || transport.cargo.hasCargo || !docked ||
+                  (transport.pickup?.locationID != null && place.locationID !== transport.pickup.locationID)}
+                onclick={() => run(() => flow.loadPackageIntoShip(transport.cargo!.typeID as number, transport.cargo!.quantity ?? 1, conversationAgentID ?? undefined))}
               >
-                Load package into ship
+                {transport.cargo?.hasCargo ? (objectives?.completionStatus === 1 ? "Package ready" : "Package in cargo") : "Load package into ship"}
               </button>
               <button
                 type="button"
-                disabled={busy || transport.dropoff?.locationID == null}
+                disabled={busy || transport.dropoff?.locationID == null || place.locationID === transport.dropoff.locationID}
                 onclick={() => run(() => flow.setAutopilotToDropoff(transport.dropoff!.locationID as number))}
               >
                 Set autopilot to dropoff

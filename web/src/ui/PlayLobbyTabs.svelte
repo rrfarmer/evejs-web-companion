@@ -4,6 +4,8 @@
   // (agentMgr.GetAgents, flow.loadAgents) and the corporations with an office here (flow.loadStationOffices), each
   // read as its tab is first opened. Names through the app's name cache. An agent opens the app's conversation.
   import { onDestroy, onMount } from "svelte";
+  import { agentDialogue } from "./agentDialogue.ts";
+  import { agentInAddressBook, agentMenu, agentMenuLabels } from "../play/agentMenu.ts";
   import type { Session } from "../app/sessions.ts";
   import { formatTemplate, plainText } from "../bridge/clientWords.ts";
   import { ContextMenu, type ContextEntry } from "../play/contextMenu.ts";
@@ -23,10 +25,9 @@
   import StationOfficeActions from "./StationOfficeActions.svelte";
   import StationPanel from "./StationPanel.svelte";
 
-  let { session, guestMenu, onOpenAgents, onOpenInventory, onReprocess }: {
+  let { session, guestMenu, onOpenInventory, onReprocess }: {
     session: Session;
     guestMenu: (guests: readonly StationGuest[]) => Promise<readonly (ContextEntry | null)[]>;
-    onOpenAgents: () => void;
     onOpenInventory: () => void;
     onReprocess?: (itemIDs: readonly number[]) => void;
   } = $props();
@@ -55,14 +56,16 @@
   const HANGARS_HINT_TITLE = "Tooltips/StationServices/Hangars";
   let tab = $state<Tab>(keptTab());
   onMount(() => { const first = tab; asked.delete(first); choose(first); });
-  const guestContext = new ContextMenu();
-  let guestMenuRequest = 0;
+  const rosterMenu = new ContextMenu();
+  let rosterMenuRequest = 0;
+  const startConversation = agentDialogue();
+  let selectedAgent = $state<number | null>(null);
   const asked = new Set<Tab>();
   function choose(next: Tab) {
     tab = next;
     try { localStorage.setItem(LOBBY_TAB_KEY, next); } catch { /* kept for this window only */ }
-    ++guestMenuRequest;
-    guestContext.close();
+    ++rosterMenuRequest;
+    rosterMenu.close();
     guestSettingsOpen = false;
     if (asked.has(next)) return;
     asked.add(next);
@@ -80,8 +83,8 @@
   );
   const guestPortraitFallback = clientTexture(portraitDefaultPath(32));
   let guestSettingsOpen = $state(false);
-  let guestSettingsRoot: HTMLDivElement;
-  let guestSettingsButton: HTMLButtonElement;
+  let guestSettingsRoot = $state<HTMLDivElement>();
+  let guestSettingsButton = $state<HTMLButtonElement>();
   let compactGuests = $state(false);
   $effect(() => {
     const key = guestSettingsKey;
@@ -100,13 +103,13 @@
     if (!guestSettingsOpen || event.key !== "Escape") return;
     event.stopPropagation();
     guestSettingsOpen = false;
-    guestSettingsButton.focus();
+    guestSettingsButton?.focus();
   }
   let guestSearch = $state("");
   let guestFilter = $state("");
   let selectedGuests = $state.raw<ReadonlySet<number>>(new Set());
   let guestAnchor = $state<number | null>(null);
-  let guestSearchInput: HTMLInputElement;
+  let guestSearchInput = $state<HTMLInputElement>();
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   const guestRows = $derived(guests
     .map(guest => ({ ...guest, pilot: resolvedName($names.resolved, "character", guest.characterID, "") }))
@@ -125,7 +128,7 @@
     clearTimeout(filterTimer);
     filterTimer = undefined;
     guestFilter = guestSearch.toLowerCase();
-    ++guestMenuRequest;
+    ++rosterMenuRequest;
     selectedGuests = new Set();
     guestAnchor = null;
   }
@@ -138,7 +141,7 @@
   function clearGuestFilter() {
     guestSearch = "";
     applyGuestFilter();
-    guestSearchInput.focus();
+    guestSearchInput?.focus();
   }
 
   function selectGuest(event: MouseEvent, id: number) {
@@ -160,22 +163,22 @@
   async function openGuestMenu(event: MouseEvent | KeyboardEvent, guest: StationGuest) {
     event.preventDefault();
     event.stopPropagation();
-    const request = ++guestMenuRequest;
+    const request = ++rosterMenuRequest;
     const origin = event.currentTarget as HTMLElement;
     const row = origin.getBoundingClientRect();
     const pointed = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
     const x = pointed ? event.clientX : row.left;
     const y = pointed ? event.clientY : row.bottom;
-    guestContext.close();
+    rosterMenu.close();
     if (!selectedGuests.has(guest.characterID)) {
       selectedGuests = new Set([guest.characterID]);
       guestAnchor = guest.characterID;
     }
     const chosen = guestRows.filter(row => selectedGuests.has(row.characterID));
     const entries = await guestMenu(chosen);
-    if (request !== guestMenuRequest || !origin.isConnected || tab !== "guests" || !entries.length ||
+    if (request !== rosterMenuRequest || !origin.isConnected || tab !== "guests" || !entries.length ||
         !chosen.every(row => guestRows.some(current => current.characterID === row.characterID))) return;
-    guestContext.open(x, y, entries);
+    rosterMenu.open(x, y, entries);
   }
 
   function guestKey(event: KeyboardEvent, guest: StationGuest) {
@@ -187,9 +190,9 @@
   }
 
   onDestroy(() => {
-    ++guestMenuRequest;
+    ++rosterMenuRequest;
     clearTimeout(filterTimer);
-    guestContext.close();
+    rosterMenu.close();
   });
   const lobbyFlight = $derived(session.store.flight);
   // the session's station (session.stationid): the flight read's where it has one (it follows a move - a GM /tr into a structure
@@ -205,7 +208,7 @@
       void session.flow.loadStationOffices().catch(() => {});
     }
   });
-  const agentRows = $derived(($agents?.agents ?? []).filter((a) => stationID === null || a.stationID === stationID));
+  const agentRows = $derived(($agents?.agents ?? []).filter((a) => stationID !== null && a.stationID === stationID));
   const officeIDs = $derived($station?.offices?.corporationIDs ?? []);
   const officeRows = $derived(officeIDs.map(id => ({ id, name: name("corporation", id) }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id));
@@ -280,14 +283,21 @@
   const agentJournal = $derived($agents?.journal);
   const AGENT_SECTION_WORDS = ["UI/Station/Lobby/AgentsOfInterest", "UI/Station/Lobby/AvailableToYou", "UI/Station/Lobby/NotAvailableToYou"];
   $effect(() => {
-    // (docked at no station - a structure - there are no station agents: the last station's sections are not kept)
-    if (stationID === null) { agentSections = null; return; }
-    if (tab !== "agents") return;
-    void agentJournal;
+    void stationID;
+    selectedAgent = null;
+    agentSections = null;
+  });
+  $effect(() => {
     const id = stationID;
-    session.flow.requestWords(AGENT_SECTION_WORDS);
-    // (a read that comes after the pilot left that station is not shown)
-    void session.flow.lobbyAgentSections(id).then((read) => { if (stationID === id) agentSections = read; }).catch(() => {});
+    if (tab !== "agents" || id === null) return;
+    void agentJournal;
+    const flow = session.flow;
+    flow.requestWords([...AGENT_SECTION_WORDS, ...agentMenuLabels]);
+    let current = true;
+    void flow.lobbyAgentSections(id).then(read => {
+      if (current && stationID === id) agentSections = read;
+    }).catch(() => {});
+    return () => { current = false; };
   });
   const agentPortraitFallback = clientTexture(portraitDefaultPath(64));
   // whether the list scrolls (its rows narrowed 16 then, as the client's clipper with its Scrollbar beside)
@@ -365,14 +375,50 @@
   });
   const byName = (ids: readonly number[]) => [...ids].sort((a, b) => name("agent", a).localeCompare(name("agent", b)));
   const rowOf = (agentID: number) => ($agents?.agents ?? []).find((a) => a.agentID === agentID) ?? null;
-  async function talk(agentID: number) {
-    try { await session.flow.openConversation(agentID); } catch { /* the conversation says why */ }
-    onOpenAgents();
+  function selectAgent(agentID: number) {
+    ++rosterMenuRequest;
+    rosterMenu.close();
+    selectedAgent = agentID;
+  }
+  function talk(agentID: number) {
+    selectAgent(agentID);
+    void startConversation(session.flow, agentID).catch(() => {});
+  }
+  async function openAgentMenu(event: MouseEvent | KeyboardEvent, agentID: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    selectAgent(agentID);
+    const origin = event.currentTarget as HTMLElement;
+    const rect = origin.getBoundingClientRect();
+    const pointed = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+    const x = pointed ? event.clientX : rect.left, y = pointed ? event.clientY : rect.bottom;
+    const currentStation = stationID;
+    const flow = session.flow, request = rosterMenuRequest;
+    const inBook = await agentInAddressBook(flow, agentID);
+    if (request !== rosterMenuRequest || tab !== "agents" || !origin.isConnected || flow !== session.flow || stationID !== currentStation) return;
+    const place = $agents?.agentRecords?.[agentID]?.stationID ?? rowOf(agentID)?.stationID ?? null;
+    rosterMenu.open(x, y, agentMenu({
+      agentID, flow, stationID: place, currentStation, inBook,
+      waypoint: place !== null && flow.waypoints.get().includes(place),
+      word: (label, fallback) => plainText(word(label)) || fallback,
+      show: () => showInfo({ kind: "character", characterID: agentID }), talk: () => talk(agentID),
+    }));
+  }
+  function agentKey(event: KeyboardEvent, agentID: number) {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) void openAgentMenu(event, agentID);
+    else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        if (event.key === "Enter") talk(agentID);
+        else selectAgent(agentID);
+      }
+    }
   }
 </script>
 
 <svelte:window onpointerdown={(event) => {
-  if (guestSettingsOpen && !guestSettingsRoot.contains(event.target as Node)) guestSettingsOpen = false;
+  if (guestSettingsOpen && !guestSettingsRoot?.contains(event.target as Node)) guestSettingsOpen = false;
 }} />
 
 <div class="lobby-tabs" role="tablist">
@@ -432,40 +478,40 @@
       </button>
     {:else}<div class="dim">{guestFilter ? "No matching guests." : "No guests."}</div>{/each}
   {:else if tab === "agents"}
+    {#snippet agentEntry(agentID: number)}
+      {@const a = rowOf(agentID)}
+      {@const rec = $agents?.agentRecords?.[agentID] ?? null}
+      {@const pic = portraitUrl($imageServer, agentID, 64)}
+      <div class="agent-entry">
+        <button type="button" class="lobby-row agent" data-agent-row={agentID} aria-pressed={selectedAgent === agentID}
+          aria-haspopup="menu" oncontextmenu={event => openAgentMenu(event, agentID)} onkeydown={event => agentKey(event, agentID)}
+          onclick={event => event.detail === 0 ? talk(agentID) : selectAgent(agentID)} ondblclick={() => talk(agentID)}>
+          <span class="agent-pic"><OwnerPicture name={name("agent", agentID)} urls={pic ? [pic, agentPortraitFallback] : [agentPortraitFallback]} /></span>
+          <span class="agent-text">
+            <span class="agent-name">{#each agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null) as run, r (r)}<span style:color={run.color}>{run.text}</span>{/each}</span>
+            <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
+            {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
+            <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : plainText(word(a?.missionTypeLabel ?? null))}</span>
+            <!-- AgentEntry reserves the mission label's width when laying out the agent name. -->
+            {#if missionStateOf(agentID)}{@const ms = missionStateOf(agentID)!}<span class="agent-mission" data-agent-mission style:color={ms.color}>{ms.text}</span>{/if}
+          </span>
+        </button>
+        <button class="agent-chat" type="button" class:unavailable={agentSections?.unavailable.includes(agentID)}
+          aria-label={(plainText(word("UI/Chat/StartConversationAgent")) || "Start Conversation") + " · " + name("agent", agentID)}
+          title={plainText(word("UI/Chat/StartConversationAgent")) || "Start Conversation"}
+          onclick={event => { if (event.detail < 2) talk(agentID); }}
+          style:--icon={`url(${clientTexture("res:/UI/Texture/eveicon/system_icons/chat_bubble_16px.png")})`}></button>
+      </div>
+    {/snippet}
     {#if agentSections}
       {#each [["UI/Station/Lobby/AgentsOfInterest", "Agents of Interest", agentSections.interest], ["UI/Station/Lobby/AvailableToYou", "Available to You", agentSections.available], ["UI/Station/Lobby/NotAvailableToYou", "Not Available to You", agentSections.unavailable]] as const as [label, own, ids] (label)}
         {#if ids.length}
           <div class="lobby-section" data-agent-section={own}>{word(label) || own}</div>
-          {#each byName(ids) as agentID (agentID)}
-            {@const a = rowOf(agentID)}
-            {@const rec = $agents?.agentRecords?.[agentID] ?? null}
-            {@const pic = portraitUrl($imageServer, agentID, 64)}
-            <!-- userentry.AgentEntry (40 high): the portrait in a 50 wide container at 1, the text 6 after it and 4 down - the
-                 name line AgentNameAndLevel, 14 below it the agent's division (get_division_name: levelName is never set) -->
-            <button class="lobby-row agent agent-entry" data-agent-row={agentID} ondblclick={() => talk(agentID)} onclick={() => talk(agentID)}>
-              <span class="agent-pic"><OwnerPicture name={name("agent", agentID)} urls={pic ? [pic, agentPortraitFallback] : [agentPortraitFallback]} /></span>
-              <span class="agent-text">
-                <span class="agent-name">{#each agentNameAndLevel(agentID, a?.level ?? rec?.level ?? null) as run, r (r)}<span style:color={run.color}>{run.text}</span>{/each}</span>
-                <!-- GetAgentInfo: an agent at another station - GetAgentLocationText (solar_system_with_security_and_jumps), above the division -->
-                {#if rec?.stationID && rec.stationID !== stationID && agentLocationText(rec.solarSystemID ?? null)}<span class="agent-line">{agentLocationText(rec.solarSystemID ?? null)}</span>{/if}
-                <span class="agent-line">{rec?.divisionNameID ? plainText(word(`#${rec.divisionNameID}`)) : ""}</span>
-                <!-- AgentEntry reserves the mission label's width when laying out the agent name. -->
-                {#if missionStateOf(agentID)}{@const ms = missionStateOf(agentID)!}<span class="agent-mission" data-agent-mission style:color={ms.color}>{ms.text}</span>{/if}
-              </span>
-              <!-- AgentConversationIcon: a 24 ButtonIcon (eveicon.chat_bubble) at the row's bottom right, DANGER_RED where the agent is
-                   not available to the pilot; its hint UI/Chat/StartConversationAgent; a click opens the conversation -->
-              <span class="agent-chat" class:unavailable={agentSections.unavailable.includes(agentID)} title={plainText(word("UI/Chat/StartConversationAgent")) || undefined}
-                style:--icon={`url(${clientTexture("res:/UI/Texture/eveicon/system_icons/chat_bubble_16px.png")})`}></span>
-            </button>
-          {/each}
+          {#each byName(ids) as agentID (agentID)}{@render agentEntry(agentID)}{/each}
         {/if}
       {/each}
     {:else}
-      {#each agentRows as a (a.agentID)}
-        <button class="lobby-row agent" onclick={() => talk(a.agentID)}>
-          <span class="who">{name("agent", a.agentID)}</span>
-          <span class="dim">{a.level ? `Level ${a.level}` : ""}{word(a.missionTypeLabel) ? ` · ${word(a.missionTypeLabel)}` : ""}</span>
-        </button>
+      {#each agentRows as a (a.agentID)}{@render agentEntry(a.agentID)}
       {:else}<div class="dim">{$agents?.loaded ? "No agents here." : "Reading the agents…"}</div>{/each}
     {/if}
   {:else}
@@ -581,17 +627,19 @@
   .office-row .office-info { flex: none; width: 16px; height: 16px; min-height: 0; margin: 5px 5px 0 0; padding: 0; }
   .office-logo :global(.corp-logo) { width: 64px; height: 64px; }
   .office-row .office-info img { display: block; width: 16px; height: 16px; }
-  .lobby-row.agent:hover { background: rgba(255, 255, 255, 0.07); }
-  .lobby-row.agent-entry { justify-content: flex-start; gap: 0; height: 51px; min-height: 51px; padding: 0; box-sizing: border-box; text-align: left; }
-  .lobby-row.agent-entry { position: relative; }
-  .agent-entry .agent-chat { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background-color: rgba(255, 255, 255, 0.75);
+  .agent-entry:hover .agent { background: rgba(255, 255, 255, 0.07); }
+  .agent-entry .agent { justify-content: flex-start; gap: 0; height: 51px; min-height: 51px; padding: 0; box-sizing: border-box; text-align: left; }
+  .agent-entry { position: relative; }
+  .agent-entry .agent[aria-pressed="true"] { background: rgba(124, 194, 220, 0.23); }
+  .agent-entry .agent-chat { padding: 0; border: none; cursor: pointer; background: transparent; position: absolute; right: 0; bottom: 0; height: 24px; width: 24px; }
+  .agent-entry .agent-chat::before { content: ""; position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; background-color: rgba(255, 255, 255, 0.75);
     -webkit-mask: var(--icon) center / 16px 16px no-repeat; mask: var(--icon) center / 16px 16px no-repeat; }
-  .agent-entry:hover .agent-chat { background-color: rgba(255, 255, 255, 0.9); }
-  .agent-entry .agent-chat.unavailable { background-color: #ff454b; }
+  .agent-entry:hover .agent-chat::before { background-color: rgba(255, 255, 255, 0.9); }
+  .agent-entry .agent-chat.unavailable::before { background-color: #ff454b; }
   .agent-entry .agent-pic { flex: none; width: 50px; height: 51px; margin-left: 1px; overflow: hidden; }
   .agent-entry .agent-pic :global(img) { width: 50px; height: 51px; object-fit: cover; }
   .agent-entry .agent-text { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-rows: 14px;
-    column-gap: 1px; padding: 4px 6px 0; overflow: hidden; }
+    column-gap: 1px; padding: 4px 25px 0; overflow: hidden; }
   .agent-entry .agent-name { grid-column: 1; grid-row: 1; }
   .agent-entry .agent-mission { grid-column: 2; grid-row: 1; height: 18px; font-size: 14px; line-height: 18px; white-space: nowrap; }
   .agent-entry .agent-line { grid-column: 1 / -1; }
@@ -605,9 +653,7 @@
   .lobby-list button.guest-row:hover:not(:disabled) { background: linear-gradient(color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent), color-mix(in srgb, var(--theme-focus-dark, #305665) 20%, transparent)) top / 100% calc(100% - 1px) no-repeat; }
   .guest-row[aria-pressed="true"] { background: rgba(124, 194, 220, 0.23); }
   .guest-row.compact { height: 18px; padding: 0 4px 0 16px; }
-  .guest-row .dim { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
   .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dim { color: #8d918c; white-space: nowrap; }
-  .free { margin: 0 4px 4px; }
   .office-info { color: inherit; line-height: 1; background: transparent; border: 0; cursor: pointer; padding: 1px 4px; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   // The Contacts window (the client's People & Places, AddressBookWindow: addressBookWindow.py), its Contacts tab
   // (ContactsForm, neocom/addressBook/contactsForm.py): the pilot's own contacts and blocked owners, as the client's
   // address book keeps them (charMgr.GetContactList; app/flow.ts addressBook).
@@ -109,6 +110,7 @@
   import type { ContactAction } from "./contactAction.ts";
 
   let { store, flow, showAgents, openMail, openWatchlist, contactType = "contact", contactAction, onActionDone, assertActionCurrent }: { store: ClientStore; flow: AppFlow; showAgents?: () => void; openMail?: () => void; openWatchlist?: () => void; contactType?: ContactScope; contactAction?: ContactAction; onActionDone?: (book: NamedAddressBook | null) => void; assertActionCurrent?: () => void } = $props();
+  const startDialogue = agentDialogue();
   const organization = $derived(contactType !== "contact");
   const alliance = $derived(contactType === "alliancecontact");
   // svelte-ignore state_referenced_locally
@@ -1692,8 +1694,7 @@
     agentMenuFor = null;
     notes = [];
     void run(async () => {
-      await flow.openConversation(agentID);
-      showAgents?.();
+      await startDialogue(flow, agentID, showAgents);
     });
   }
 

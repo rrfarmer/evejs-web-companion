@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   // agencyNew/ui/contentPages/contentPageStorylineAgents.ContentPageStorylineAgents (a DoubleColumnContentPage with no
   // left column, its scroll section LAYOUT_CONTAINER_WIDTH / 2): the header (iconStorylineMissions_Large, 64, and
   // UI/Agency/StorylineAgentsHeaderText, 240 wide, 10 below), "Showing X results", the storyline agents' cards one under
@@ -19,6 +20,7 @@
   import type { AgencyStorylineAgent } from "../bridge/agencyAgents.ts";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
+  const startDialogue = agentDialogue();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -85,7 +87,7 @@
     if (busy || action === "destinationSet") return;
     busy = true;
     try {
-      if (action === "talk") await flow.openConversation(a.agentID);
+      if (action === "talk") await startDialogue(flow, a.agentID);
       else if (action === "undock") await flow.undock();
       else if (action === "dock" && a.stationID !== null) await flow.dockAt(a.stationID);
       else if (action === "setDestination") flow.setDestination(a.stationID ?? a.solarSystemID);
@@ -101,7 +103,7 @@
       {#each agents ?? [] as a (a.agentID)}
         {@const e = expiry(a)}
         <div class="asp-item">
-          <button type="button" class="asp-card" class:on={chosen === a.agentID} onclick={() => (chosen = a.agentID)} ondblclick={() => void flow.openConversation(a.agentID)}>
+          <button type="button" class="asp-card" class:on={chosen === a.agentID} onclick={() => (chosen = a.agentID)} ondblclick={() => void startDialogue(flow, a.agentID)}>
             <img class="asp-portrait" alt="" src={portraitUrl($imageServer, a.agentID, 76) ?? clientTexture(portraitDefaultPath(76))} />
             <span class="asp-text">
               <b>{resolvedName($names.resolved, "agent", a.agentID, "")}</b>

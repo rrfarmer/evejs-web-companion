@@ -68,13 +68,14 @@ function harness(metres: number) {
 }
 
 const order = (method: string, args: readonly unknown[]) => ({ service: "beyonce", method, args, kwargs: null, pilot: true, confirm: true });
+const dungeonCheck = { service: "keeper", method: "GetCurrentDungeonForCharacter", args: [], kwargs: null, pilot: true };
 
 test("the autopilot warps to a far gate by the client's autopilot's own call, and by no other", async () => {
   for (const metres of [5_000_000_000, 163_000, 162_500]) {
     const pilot = harness(metres);
     const outcome = await pilot.firstOrder();
     assert.equal(outcome.started, true, JSON.stringify(outcome));
-    assert.deepEqual(pilot.asked, [order("CmdWarpToStuffAutopilot", [GATE])], `${metres} m off the gate`);
+    assert.deepEqual(pilot.asked, [dungeonCheck, order("CmdWarpToStuffAutopilot", [GATE])], `${metres} m off the gate`);
     // The pilot's flight was read before the order, and no route of a warp's was asked.
     assert.ok(pilot.paths.indexOf("/api/bridge/flight/status") < pilot.paths.indexOf("/api/bridge/call"));
     assert.deepEqual(pilot.paths.filter((path) => path.startsWith("/api/bridge/flight/warp")), []);
@@ -86,6 +87,6 @@ test("nearer than this server takes that warp from, the autopilot opens the thro
   for (const metres of [30_000, 149_000, 155_000, 160_000, 162_499]) {
     const pilot = harness(metres);
     await pilot.firstOrder();
-    assert.deepEqual(pilot.asked, [order("CmdSetSpeedFraction", [1]), order("CmdFollowBall", [GATE, 0])], `${metres} m off the gate`);
+    assert.deepEqual(pilot.asked, [dungeonCheck, order("CmdSetSpeedFraction", [1]), order("CmdFollowBall", [GATE, 0])], `${metres} m off the gate`);
   }
 });

@@ -7,7 +7,7 @@
   // Arc"): the name (EveCaptionMedium), the flavor line at half opacity, NumMissionsCompleted, the chapters
   // (EpicArcChapters), and the primary button (as an agent's: Start
   // Conversation in the agent's station or where the arc cannot be started, else Undock / Dock / Set Destination).
-  import { getContext } from "svelte";
+  import { agentDialogue } from "./agentDialogue.ts";
   import type { ClientStore } from "../store/clientStore.ts";
   import type { AppFlow, AgencyEpicArc } from "../app/flow.ts";
   import { formatTemplate, plainText, type TemplateArguments } from "../bridge/clientWords.ts";
@@ -18,7 +18,7 @@
   import EpicArcChapters from "./EpicArcChapters.svelte";
 
   let { store, flow }: { store: ClientStore; flow: AppFlow } = $props();
-  const openConversationWindow = getContext<((flow: AppFlow, id: number) => void) | undefined>("openJournalConversation");
+  const startDialogue = agentDialogue();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -91,7 +91,7 @@
     if (busy || action === null || action === "destinationSet") return;
     busy = true;
     try {
-      if (action === "talk") await flow.openConversation(a.arc.activeAgentID!);
+      if (action === "talk") await startDialogue(flow, a.arc.activeAgentID!);
       else if (action === "undock") await flow.undock();
       else if (action === "dock" && a.stationID !== null) await flow.dockAt(a.stationID);
       else if (action === "setDestination") flow.setDestination(a.stationID ?? a.solarSystemID!);
@@ -125,7 +125,7 @@
       {#if EPIC_ARC_LOOKS[a.arc.epicArcID]}<p class="aea-flavor">{word(EPIC_ARC_LOOKS[a.arc.epicArcID]!.tagLine)}</p>{/if}
       <p class="aea-count">{word("UI/Agency/NumMissionsCompleted", { numCompleted: a.arc.missionsCompleted, numMissions: a.arc.missions })}</p>
       <div class="aea-chapters">
-        <EpicArcChapters {store} {flow} arc={a.arc} onTalk={id => openConversationWindow ? openConversationWindow(flow, id) : flow.openConversation(id)} />
+        <EpicArcChapters {store} {flow} arc={a.arc} onTalk={id => startDialogue(flow, id)} />
       </div>
       {#if action}<div class="aea-buttons"><button type="button" disabled={busy || action === "destinationSet"} onclick={() => void act(a)}>{word(LABEL[action])}</button></div>{/if}
     </section>

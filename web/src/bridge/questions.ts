@@ -282,8 +282,41 @@ function wordingContext(client: ClientWording, nameOf: NameOf): TypedContext {
   };
 }
 
-function argumentsFor(words: QuestionWords, client: ClientWording, nameOf: NameOf): TemplateArguments {
+// agents.ProcessMessage resolves these values as messages before formatting the
+// outer label. Other numbers here can be quantities, amounts, or owner IDs.
+const agentTextFields = new Set(["missionCompletionText", "missionOfferText", "missionBriefingText", "declineMessageText", "locationString"]);
+const maxMessageDepth = 12;
+function nestedMessages(words: QuestionWords, depth: number, given = parametersOf(words.parameters)): [string, QuestionWords][] {
+  if (depth >= maxMessageDepth || words.dialog || !words.label?.startsWith("UI/Agents/")) return [];
+  const children: [string, QuestionWords][] = [];
+  for (const [field, value] of Object.entries(given)) {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && agentTextFields.has(field)) {
+      children.push([field, { label: null, messageID: value, parameters: null, text: null }]);
+      continue;
+    }
+    // A bound game-port tuple can also be decoded as an ordinary array.
+    const record = value && typeof value === "object" ? value as { type?: unknown; items?: unknown } : null;
+    const pair = Array.isArray(value) ? value : record?.type === "tuple" ? record.items : null;
+    if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && pair[0].startsWith("UI/")) {
+      children.push([field, { label: pair[0], parameters: pair[1], text: null }]);
+    }
+  }
+  return children;
+}
+
+function* messageTree(all: ReadonlyArray<QuestionWords | null | undefined>, depth = 0): Generator<QuestionWords> {
+  for (const words of all) {
+    if (!words) continue;
+    yield words;
+    for (const [, nested] of nestedMessages(words, depth)) yield* messageTree([nested], depth + 1);
+  }
+}
+
+function argumentsFor(words: QuestionWords, client: ClientWording, nameOf: NameOf, depth = 0): TemplateArguments {
   const given = parametersOf(words.parameters);
+  for (const [field, child] of nestedMessages(words, depth, given)) {
+    given[field] = renderMessage(child, nameOf, client, depth + 1) ?? "";
+  }
   // A dialog's typed values worded as the client prepares them (cfg.__prepdict), with the same writers.
   const sent = typeof words.dialog === "string" ? prepareArguments(given, wordingContext(client, nameOf)) : given;
   return { ...(client.extra ?? {}), ...sent };
@@ -295,9 +328,13 @@ function argumentsFor(words: QuestionWords, client: ClientWording, nameOf: NameO
  * tidies before drawing it. Plain text has no markup and is not answered here.
  */
 export function questionMarkup(words: QuestionWords, nameOf: NameOf, client: ClientWording): string | null {
+  return renderMessage(words, nameOf, client, 0);
+}
+
+function renderMessage(words: QuestionWords, nameOf: NameOf, client: ClientWording, depth: number): string | null {
   const key = wordsKey(words);
   const template = key !== null ? client.templates[key] : null;
-  return typeof template === "string" ? formatTemplate(template, argumentsFor(words, client, nameOf), wordingContext(client, nameOf)) : null;
+  return typeof template === "string" ? formatTemplate(template, argumentsFor(words, client, nameOf, depth), wordingContext(client, nameOf)) : null;
 }
 
 /** The labels a dialog's numeric values are written with: a distance's units, and ISK's (ISK_LABELS). */
@@ -351,9 +388,9 @@ export function questionText(words: QuestionWords, nameOf: NameOf = nameByID, cl
  */
 export function wordsLabels(all: ReadonlyArray<QuestionWords | null | undefined>): string[] {
   const keys: string[] = [];
-  for (const words of all) {
-    const key = words ? wordsKey(words) : null;
-    const more = words && typeof words.dialog === "string" ? typedLabels(parametersOf(words.parameters)) : [];
+  for (const words of messageTree(all)) {
+    const key = wordsKey(words);
+    const more = typeof words.dialog === "string" ? typedLabels(parametersOf(words.parameters)) : [];
     for (const each of key === null ? more : [key, ...more]) {
       if (!keys.includes(each)) {
         keys.push(each);
@@ -366,10 +403,7 @@ export function wordsLabels(all: ReadonlyArray<QuestionWords | null | undefined>
 /** The names some words need, whichever way they end up worded, for the page's name cache to fetch. */
 export function wordsNameRefs(all: ReadonlyArray<QuestionWords | null | undefined>, client: ClientWording | null = null): NameRef[] {
   const refs: NameRef[] = [];
-  for (const words of all) {
-    if (!words) {
-      continue;
-    }
+  for (const words of messageTree(all)) {
     const key = wordsKey(words);
     const template = client && key !== null ? client.templates[key] : null;
     if (typeof template === "string") {

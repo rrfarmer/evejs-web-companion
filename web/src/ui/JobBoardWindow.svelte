@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   import { filetimeToUnixMs } from "../bridge/activity.ts";
   // jobboard ui/job_board_window.JobBoardWindow (OpenJobBoardWindow, Alt-J; caption UI/Opportunities/WindowTitle,
   // 720 x 960): the header's tabs - the browse page (WindowTitle), Active (TabNameActive, with its count) and Unclaimed
@@ -86,6 +87,7 @@
     store: ClientStore; flow: AppFlow; openCorporation?: () => void; showAgents?: () => void; onShowSystem?: (systemID: number) => void;
     onShowMapBrowser?: (systemID: number) => void; openOmegaUpsell?: () => void;
   } = $props();
+  const startDialogue = agentDialogue();
   // svelte-ignore state_referenced_locally
   const words = store.words;
   // svelte-ignore state_referenced_locally
@@ -691,8 +693,7 @@
     open = null;
   }
   async function talkToEpicAgent(agentID: number): Promise<void> {
-    await flow.openConversation(agentID);
-    showAgents?.();
+    await startDialogue(flow, agentID, showAgents);
   }
   onMount(() => {
     flow.requestWords(LABELS);

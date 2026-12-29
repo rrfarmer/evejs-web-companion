@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentDialogue } from "./agentDialogue.ts";
   import { untrack } from "svelte";
   // The client's job board's tracker (InfoPanelJobBoard, "Opportunities"; jobboard agent_missions info_panel_entry.py,
   // AgentMissionInfoPanelEntry): each accepted mission it tracks, which is every one while the pilot has chosen none
@@ -59,6 +60,7 @@
     store: ClientStore; flow: AppFlow; showAgents?: () => void; embedded?: boolean; onCount?: (n: number) => void;
     onShowSystem?: (id: number) => void; onShowMapBrowser?: (id: number) => void;
   } = $props();
+  const startDialogue = agentDialogue();
   // svelte-ignore state_referenced_locally
   const warpDistance = flow.warpDistance;
   // svelte-ignore state_referenced_locally
@@ -382,12 +384,10 @@
           if (bookmark !== null) await flow.approachMissionBookmark(bookmark);
           break;
         case "startConversation":
-          showAgents?.();
-          await flow.openConversation(agentID);
+          await startDialogue(flow, agentID, showAgents);
           break;
         case "completeReferral":
-          showAgents?.();
-          if (objective.targetAgentID !== null) await flow.openConversation(objective.targetAgentID);
+          if (objective.targetAgentID !== null) await startDialogue(flow, objective.targetAgentID, showAgents);
           break;
         case "readDetails":
           showAgents?.();

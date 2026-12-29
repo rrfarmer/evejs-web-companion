@@ -646,11 +646,10 @@
     const template = $journalWords?.templates[JOURNAL_CAPTION];
     return template ? plainText(formatTemplate(template, { agentID }, { nameOf: () => name })) : `Mission Journal with ${name}`;
   }
-  setContext("openJournalConversation", (flow: AppFlow, agentID: number) => {
+  function openAgentDialogue(flow: AppFlow, agentID: number) {
     if (session?.flow !== flow) return;
     const existing = journalConversations.find(window => window.agentID === agentID);
     if (existing) {
-      existing.serial++;
       existing.minimized = false;
       focusJournal(existing);
       return;
@@ -665,7 +664,11 @@
     flow.requestNames([{ kind: "agent", id: agentID }, { kind: "localizedAgent", id: agentID }]);
     flow.requestAgentRecord(agentID);
     flow.requestWords([CONVERSATION_CAPTION, CONVERSATION_AGENT_NAME]);
-  });
+  }
+  setContext("openJournalConversation", openAgentDialogue);
+  async function talkToAgent(agentID: number) {
+    if (session) openAgentDialogue(session.flow, agentID);
+  }
   function closeMissionDetailsPopup(popup: MissionDetailsPopup): void {
     popup.stop();
     missionDetailsPopups = missionDetailsPopups.filter(window => window.id !== popup.id);
@@ -1286,12 +1289,7 @@
       previous = change;
       const popup = journalConversations.find(window => window.agentID === change.agentID);
       if (!popup) return;
-      const outcome = windowOnMissionChange(change, popup.agentID);
-      if (outcome === "close") closeJournalConversation(popup);
-      // The flow already refreshes its own selected agent.
-      else if (outcome === "again" && pilot.store.agents.get().activeAgentID !== popup.agentID) {
-        void pilot.flow.openConversation(popup.agentID).catch(() => {});
-      }
+      if (windowOnMissionChange(change, popup.agentID) === "close") closeJournalConversation(popup);
     });
   });
   function openFittedRestrictions(listID: number, nameID: number | null): void {
@@ -7481,7 +7479,7 @@
             </button>
           {/if}
           {#if error}<div class="error lobby-error">{error}</div>{/if}
-          <PlayLobbyTabs {session} onOpenAgents={() => open("agents")} onOpenInventory={() => open("inventory")}
+          <PlayLobbyTabs {session} onOpenInventory={() => open("inventory")}
             guestMenu={(guests) => lobbyGuestMenu(session, guests)}
             onReprocess={reprocessingAvailable ? reprocessSelection : undefined} />
         </div>
@@ -7540,7 +7538,7 @@
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
           onOpenArc={openEpicArcJob}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-          onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+          onTalk={talkToAgent} />
       </DesktopWindow>
     {/each}
     {#each dungeonPopups as popup (popup.id)}
@@ -7558,7 +7556,7 @@
               daily={dailyDetailRelated} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
               onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
               onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-              onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+              onTalk={talkToAgent} />
           {/snippet}
         </DungeonPage>
       </DesktopWindow>
@@ -7580,7 +7578,7 @@
                 daily={dailyDetailRelated} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
                 onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
                 onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-                onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+                onTalk={talkToAgent} />
             {/snippet}
           </MercenaryOperationPage>
         {:else}
@@ -7600,7 +7598,7 @@
           onClaim={goalID => claimDailyFromPopup(popup, goalID)}
           onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
           onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-          onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+          onTalk={talkToAgent} />
         {#if popup.claimFailed}<p role="alert">{plainText($journalWords?.templates[dailyClaimError] ?? "") || "Unable to claim this reward."}</p>{/if}
       </DesktopWindow>
     {/each}
@@ -7619,7 +7617,7 @@
               arcs={[]} featureTag={null} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
               onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
               onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-              onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+              onTalk={talkToAgent} />
           {/snippet}
         </CorporationGoalPage>
       </DesktopWindow>
@@ -7643,7 +7641,7 @@
               arcs={[]} featureTag={null} corporation={detachedCorporationRelated} freelance={detachedFreelanceRelated}
               onOpenArc={openEpicArcJob} onShowSystem={showSystemOnMap} onShowMapBrowser={showSystemInMapBrowser}
               onViewMission={(agentID, separate) => separate ? void openSeparateMissionDetails(session!.flow, agentID) : openAgentMissionJob(agentID)}
-              onTalk={async agentID => { await session!.flow.openConversation(agentID); open("agents"); }} />
+              onTalk={talkToAgent} />
           {/snippet}
         </FreelanceJobPage>
         {#if popup.notice}<p role="alert">{plainText($journalWords?.templates[popup.notice] ?? "")}</p>{/if}
