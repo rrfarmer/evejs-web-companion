@@ -32,6 +32,7 @@
     slotFlagOf,
     slotsOfFamily,
   } from "../bridge/fitting.ts";
+  import { rackReloadClock } from "./rackAmmo.ts";
   import { CLIENT_GAUGES, CLIENT_GAUGE_LINE, clientGaugePath, type ClientGauge } from "./fittingGeometry.ts";
   import { CLIENT_BASE, CLIENT_GROUP_FLAGS, CLIENT_SLOT_HEIGHT, CLIENT_SLOT_WIDTH, OUTER_RADIUS_PERCENT, clientSlotPlacement, countByFamily, placeFamily } from "./fittingGeometry.ts";
   import { getContext } from "svelte";
@@ -339,6 +340,22 @@
       }).catch(() => {});
     }
   });
+  // Reload notifications use wall time. A bank can already hold rounds while it is still busy.
+  const liveReloads = $derived(retail && !simulation ? $fitting.reloads : null);
+  let secondsLeft = $state.raw<Record<number, number>>({});
+  $effect(() => {
+    const reloads = liveReloads;
+    if (!reloads) { secondsLeft = {}; return; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function update() {
+      const clock = rackReloadClock(reloads!, Date.now());
+      secondsLeft = clock.seconds;
+      if (clock.nextMs !== null) timer = setTimeout(update, clock.nextMs);
+    }
+    update();
+    return () => clearTimeout(timer);
+  });
+
   function chargeStep(slot: FittingSlot): number | null {
     const module = slot.module;
     if (!module) return null;
@@ -3064,6 +3081,7 @@
   function clientSlotHint(slot: FittingSlot): string {
     const module = slot.module;
     if (!module) {
+      if (slot.family === "service") return socketDescription(slot);
       return fitWord(`UI/Fitting/Empty${{ high: "HighPower", mid: "MediumPower", low: "LowPower", rig: "Rig", subsystem: "Subsystem" }[slot.family]}Slot`);
     }
     const name = moduleName(module.typeID);
@@ -4363,6 +4381,8 @@
 
               {#each sockets as socket (`${socket.slot.family}:${socket.slot.index}`)}
                 {@const slot = socket.slot}
+                {@const remaining = slot.module && !simulation ? secondsLeft[slot.module.itemID] : undefined}
+                {@const reloadHint = remaining ? `Reloading, ${remaining} s` : undefined}
                 <button
                   type="button"
                   class="fit-socket family-{slot.family}"
@@ -4378,8 +4398,9 @@
                   class:sim-overheated={simulatedState(slot) === 3}
                   style={`left: ${socket.xPercent}%; top: ${socket.yPercent}%${socket.angle !== undefined ? `; --turn: ${socket.angle}deg` : ""}${slotWarningColor(slotFlagOf(slot.family, slot.index)) ? `; --slot-warning: ${slotWarningColor(slotFlagOf(slot.family, slot.index))}` : ""}`}
                   class:warning={slotWarningColor(slotFlagOf(slot.family, slot.index)) !== null}
-                  title={retail ? clientSlotHint(slot) : simulation && slot.module ? `${slotName(slot)}, ${moduleName(slot.module.typeID)}. ${simulationWord("UI/Fitting/FittingWindow/ModuleMode")}: ${simulatedStateText(slot) ?? ""}. ${simulationWord("UI/Fitting/FittingWindow/ModuleModeHint")} Right-click takes it out.` : socketDescription(slot)}
+                  title={reloadHint ? `${clientSlotHint(slot)}\n${reloadHint}` : retail ? clientSlotHint(slot) : simulation && slot.module ? `${slotName(slot)}, ${moduleName(slot.module.typeID)}. ${simulationWord("UI/Fitting/FittingWindow/ModuleMode")}: ${simulatedStateText(slot) ?? ""}. ${simulationWord("UI/Fitting/FittingWindow/ModuleModeHint")} Right-click takes it out.` : socketDescription(slot)}
                   aria-label={simulation ? simulatedSocketDescription(slot) : socketDescription(slot)}
+                  aria-description={reloadHint}
                   data-fit-slot={slotKey(slot)}
                   aria-pressed={isSelected(slot)}
                   disabled={busy}
@@ -4416,6 +4437,7 @@
                     {@const step = chargeStep(slot)}
                     {#if fill}<span class="fit-slot-fill" aria-hidden="true" style={`--tex: url('${fill}')`}></span>{/if}
                     {#if step !== null}<span class="fit-charge" aria-hidden="true"><img alt="" src="/client-res/ui/texture/icons/81_64_2.png" style={`top: ${(-10 * step / 7) * 100}%`} /></span>{/if}
+                    {#if remaining}<span class="fit-reload" aria-hidden="true">{remaining}s</span>{/if}
                   {/if}
                 </button>
               {/each}
@@ -5463,6 +5485,11 @@
   .fit-client { --accent: var(--theme-focus, #58a7bf); --accent-dark: var(--theme-focus-dark, #305665); position: absolute; inset: 0; z-index: 1; pointer-events: none;
     font-size: 14px; line-height: 1.2; color: rgba(255, 255, 255, 0.75); }
   .fit-client > * { pointer-events: auto; }
+  .fit-reload {
+    position: absolute; pointer-events: none; z-index: 1; transform: rotate(calc(-1 * var(--turn, 0deg)));
+    background: rgba(6, 17, 25, 0.9); color: #caf4ff; border-bottom: 2px solid #69c9e0;
+    padding: 1px 3px; font-size: 15px; line-height: 16px; font-variant-numeric: tabular-nums;
+  }
   .fit-client button { min-height: 0; min-width: 0; letter-spacing: 0; text-transform: none; }
   .fit-client button:not(:global(.client-btn)) { border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
   .fit-client button:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }

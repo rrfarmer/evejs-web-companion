@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import {
   ammoChoices,
   rackChargeBadge,
+  rackReloadClock,
   rackReloadPercent,
   rackReloading,
   rackSlotAction,
@@ -154,6 +155,17 @@ test("a reload runs from its announcement for the reload time it gave", () => {
   assert.equal(rackReloading(reload, 11000), false);
   assert.equal(rackReloadPercent(reload, 11000), null);
   assert.equal(rackReloading(undefined, 0), false);
+});
+
+test("fitting counts down each bank on its own reload and stops at the last expiry", () => {
+  const first = { chargeTypeID: SCOURGE, startedAtMs: 1000, durationMs: 10000 };
+  const reloads = { 11: first, 12: { ...first, startedAtMs: 1750, durationMs: 3000 }, 13: { ...first, durationMs: 0 } };
+  assert.deepEqual(rackReloadClock(reloads, 1800), { seconds: { 11: 10, 12: 3 }, nextMs: 200 });
+  assert.deepEqual(rackReloadClock(reloads, 2000), { seconds: { 11: 9, 12: 3 }, nextMs: 750 });
+  assert.deepEqual(rackReloadClock(reloads, 4749), { seconds: { 11: 7, 12: 1 }, nextMs: 1 });
+  assert.deepEqual(rackReloadClock(reloads, 4750), { seconds: { 11: 7 }, nextMs: 250 });
+  assert.deepEqual(rackReloadClock(reloads, 11000), { seconds: {}, nextMs: null });
+  assert.deepEqual(rackReloadClock({}, 0), { seconds: {}, nextMs: null });
 });
 
 test("OnChargeBeingLoadedToModule decodes in either list shape", () => {

@@ -46,6 +46,20 @@ export function rackReloadPercent(reload: ModuleReload | undefined, nowMs: numbe
   return Math.max(0, Math.min(100, Math.round((elapsed / reload.durationMs) * 100)));
 }
 
+/** Time the next visible second across all the modules with one local timer. */
+export function rackReloadClock(reloads: Readonly<Record<number, ModuleReload>>, nowMs: number) {
+  const seconds: Record<number, number> = {};
+  let nextMs: number | null = null;
+  for (const [id, reload] of Object.entries(reloads)) {
+    if (!(reload.durationMs > 0) || !rackReloading(reload, nowMs)) continue;
+    const left = reload.startedAtMs + reload.durationMs - nowMs;
+    const shown = Math.ceil(left / 1000);
+    seconds[Number(id)] = shown;
+    nextMs = Math.min(nextMs ?? 1000, left - (shown - 1) * 1000);
+  }
+  return { seconds, nextMs };
+}
+
 /** What a tap on a slot means once reloading is in the picture. */
 export type RackSlotAction = "activate" | "deactivate" | "load" | null;
 
