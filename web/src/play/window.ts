@@ -96,6 +96,10 @@ export class PlayWindow {
     // (the light background on)
     const activate = () => this.activate();
     this.root.addEventListener("pointerdown", activate, { capture: true });
+    this.root.addEventListener("companion:restore-window", () => {
+      if (this.minimized) this.toggleMinimized();
+      this.activate();
+    });
     // (a window that opens is the active one)
     queueMicrotask(() => { if (this.root.isConnected && this.root.style.display !== "none") activate(); });
     this.head.querySelector(".pw-min")!.addEventListener("click", () => this.toggleMinimized());

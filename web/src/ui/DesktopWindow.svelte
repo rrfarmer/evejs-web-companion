@@ -20,6 +20,10 @@
     onResize,
     onResizeRect,
     onGeometryCommit,
+    onStackDrag,
+    stackTabs,
+    stackHidden = false,
+    stackTarget = false,
     titleActions,
     headerActions,
     loading = false,
@@ -55,6 +59,10 @@
     /** Update size and origin together when an edge moves. */
     onResizeRect?: (rect: WindowRect) => void;
     onGeometryCommit?: () => void;
+    onStackDrag?: (x: number, y: number, phase: "move" | "drop" | "cancel") => void;
+    stackTabs?: Snippet;
+    stackHidden?: boolean;
+    stackTarget?: boolean;
     /** Small buttons straight after the title (DefaultWindowHeader.extra_content). */
     titleActions?: Snippet;
     headerActions?: Snippet;
@@ -96,19 +104,29 @@
     const originY = win.y;
     const target = ev.currentTarget as HTMLElement;
     capturePointer(target, ev.pointerId);
+    let dragging = false;
     const move = (e: PointerEvent): void => {
+      if (e.pointerId !== ev.pointerId) return;
+      dragging ||= Math.hypot(e.clientX - startX, e.clientY - startY) >= 6;
+      if (dragging) onStackDrag?.(e.clientX, e.clientY, "move");
       const nx = originX + (e.clientX - startX);
       const ny = originY + (e.clientY - startY);
       onMove(clamp(nx, 0, Math.max(0, rect.width - 48)), clamp(ny, 0, Math.max(0, rect.height - 30)));
     };
-    const up = (): void => {
-      releasePointer(target, ev.pointerId);
+    const up = (e: PointerEvent): void => {
+      if (e.pointerId !== ev.pointerId) return;
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      target.removeEventListener("lostpointercapture", up);
+      releasePointer(target, ev.pointerId);
+      if (dragging) onStackDrag?.(e.clientX, e.clientY, e.type === "pointerup" ? "drop" : "cancel");
       onGeometryCommit?.();
     };
     target.addEventListener("pointermove", move);
     target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+    target.addEventListener("lostpointercapture", up);
   }
 
   const resizeEdges: readonly ResizeEdge[] = ["e", "s", "se"];
@@ -134,10 +152,11 @@
   bind:this={el}
   class="win"
   data-win={win.id}
+  data-stack-target={stackTarget || undefined}
   data-frame={frame}
   class:focused
   class:ship-tree-window={win.id === "shipTree"}
-  style:display={win.minimized ? "none" : undefined}
+  style:display={win.minimized || stackHidden ? "none" : undefined}
   style:min-width={onResizeRect ? `${minWidth}px` : undefined}
   style="left:{win.x}px; top:{win.y}px; width:{win.w}px; height:{win.h}px; z-index:{win.z};"
   onpointerdown={onFocus}
@@ -149,7 +168,8 @@
     It is the same gesture on the same target; what it does now is the thing
     that survived — see the note on the buttons below.
   -->
-  <header class="win-bar" onpointerdown={startDrag} ondblclick={onToggleMinimize}>
+  <header class="win-bar" onpointerdown={startDrag} ondblclick={onToggleMinimize}
+    title={onStackDrag ? "Drag onto another title bar to stack windows" : undefined}>
     {#if icon}<img class="win-icon" src={icon} alt="" />{/if}<span class="win-title" class:beside-actions={!!titleActions} data-title={caption ?? title} title={titleHint ?? undefined}>{#if showTitle}{title}{/if}</span>
     {#if titleActions}{@render titleActions()}{/if}
     {#if headerActions}{@render headerActions()}{/if}
@@ -185,6 +205,7 @@
     </span>
   </header>
 
+  {#if stackTabs}{@render stackTabs()}{/if}
   <div class="win-body" inert={loading} aria-busy={loading}>
     {@render children()}
   </div>
@@ -197,6 +218,11 @@
 </section>
 
 <style>
+  section.win[data-stack-target] > .win-bar {
+    background: #17435c;
+    box-shadow: inset 0 0 0 2px #85def3;
+  }
+  section.win[data-stack-target] { outline: 2px solid #85def3; }
   /* The scrollable graph can extend under the title bar during a pan. */
   .ship-tree-window > .win-bar { position: relative; z-index: 1; }
   .ship-tree-window > .win-body { position: relative; isolation: isolate; }

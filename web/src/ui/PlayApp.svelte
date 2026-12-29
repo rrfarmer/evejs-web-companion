@@ -199,7 +199,9 @@
   import { sendMusicEvent, securitySwitch, combatSwitch } from "../play/music.ts";
   import { gfx, onGfx, setGfx } from "../play/gfxSettings.ts";
   import ErrorBoundary from "./ErrorBoundary.svelte";
-  import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
+  import { MIN_H, MIN_W, openWindow, closeWindow, focusWindow, focusedId as frontWindow, moveWindow, placeOnDesktop, toggleMinimize, type RegisteredPlace, type WinState } from "./desktop.ts";
+  import { joinStacks, members, parseStacks, placeStack, splitStack, stackable, stackMinimum, stackRect, stackViews, stepStack, type WindowStacks } from "../play/windowStacks.ts";
+  import WindowStackTabs from "./WindowStackTabs.svelte";
   import type { WindowRect } from "./windowResize.ts";
   import { hasSecurityOffice } from "../bridge/securityOffice.ts";
   import { npcStationLpIssuers } from "../bridge/stationLpStore.ts";
@@ -1524,7 +1526,7 @@
     }));
   }
   let reprocessingInput = $state<readonly number[] | null>(null);
-  const focusedId = $derived(wins.length ? wins.reduce((a, b) => (b.z > a.z ? b : a)).id : null);
+  const focusedId = $derived(frontWindow(wins));
   // uicore.registry's one active window (Window.active, its header's caption HIGHLIGHT): the window pressed last of
   // every kind - a desktop window, a bay or container window (by its data-win), or a PlayWindow (none of these then);
   // a window opened or raised becomes it, and a press outside every window leaves none
@@ -2751,7 +2753,7 @@
       const tab = NEOCOM_TABS[id];
       const win = tab ? wins.find((w) => w.id === tab) : undefined;
       if (!tab || !win) return null;
-      return { minimized: win.minimized, toggle: () => { wins = toggleMinimize(wins, tab); }, close: () => { wins = closeWindow(wins, tab); } };
+      return { minimized: win.minimized, toggle: () => minimizePlayWindow(tab), close: () => closePlayWindow(tab) };
     };
     session.flow.requestWords(["/Carbon/UI/Controls/Window/Minimize", "/Carbon/UI/Controls/Window/Maximize", "/Carbon/UI/Common/Close",
       "/Carbon/UI/Commands/CmdCloseAllWindows", COMBAT_REPORT_LABEL]);
@@ -3633,14 +3635,108 @@
     const h = Math.min(desktop.h, collapsed ? 550 : restore);
     wins = wins.map((w) => (w.id === "industry" ? { ...w, h } : w));
   }
+  const stackKey = $derived($station?.online?.characterID ? `companion-play-stacks:${$station.online.characterID}` : null);
+  let stacks = $state.raw<WindowStacks>([]);
+  let stackTarget = $state<TabID | null>(null);
+  const stackById = $derived(stackViews(stacks, wins));
+  $effect(() => {
+    stackTarget = null;
+    try { stacks = parseStacks(stackKey ? localStorage.getItem(stackKey) : null); }
+    catch { stacks = []; }
+  });
+
+  function rememberStacks(next: WindowStacks): void {
+    stacks = next;
+    try { if (stackKey) localStorage.setItem(stackKey, JSON.stringify(stacks)); } catch { /* session only */ }
+  }
+
+  function keepStackPlaces(id: TabID): void {
+    const group = members(stacks, id);
+    for (const win of wins) if (group.includes(win.id)) keepPlace(win);
+  }
+
+  function showPlayWindow(id: TabID): void {
+    if (!wins.some(w => w.id === id)) return;
+    wins = openFly(wins, id);
+    raiseApp(id);
+    activeWinKey = id;
+  }
+
+  function minimizePlayWindow(id: TabID): void {
+    const group = members(stacks, id);
+    if (wins.some(w => w.id === id && w.minimized)) { showPlayWindow(id); return; }
+    wins = wins.map(w => group.includes(w.id) ? { ...w, minimized: true } : w);
+    if (activeWinKey && group.some(tab => tab === activeWinKey)) activeWinKey = null;
+  }
+
+  function stackHidden(id: TabID): boolean {
+    const view = stackById.get(id);
+    return !!view && view.active !== id;
+  }
+
+  function fitOpenStack(list: WinState[], id: TabID, anchor: WinState): WinState[] {
+    const group = members(stacks, id);
+    const open = list.filter(w => group.includes(w.id));
+    if (open.length < 2) return list;
+    const desktop = flightDesktopSize();
+    const min = stackMinimum(open.map(w => w.id), flightWindowMinimum, desktop);
+    return placeStack(list.map(w => group.includes(w.id) && w.minimized ? { ...w, minimized: false } : w),
+      group, stackRect(anchor, min, desktop));
+  }
+
+  function stackUnderPointer(source: TabID, x: number, y: number): TabID | null {
+    const group = members(stacks, source);
+    for (const hit of document.elementsFromPoint(x, y)) {
+      const section = hit.closest<HTMLElement>("section.win, section.pw");
+      if (!section || section.parentElement !== windowsEl) continue;
+      const id = section.dataset.win;
+      if (id === source) continue;
+      if (!stackable(id) || group.includes(id) || section.matches(".win-locked, .win-collapsed") ||
+        !hit.closest(".win-bar") || !wins.some(w => w.id === id && !w.minimized)) return null;
+      return id;
+    }
+    return null;
+  }
+
+  function dragPlayWindow(id: TabID, x: number, y: number, phase: "move" | "drop" | "cancel"): void {
+    const target = phase === "cancel" ? null : stackUnderPointer(id, x, y);
+    stackTarget = phase === "move" ? target : null;
+    if (!target || phase !== "drop") return;
+    const anchor = wins.find(w => w.id === target);
+    if (!anchor || !wins.some(w => w.id === id)) return;
+    rememberStacks(joinStacks(stacks, id, target));
+    wins = fitOpenStack(wins, id, anchor);
+    raiseApp(id);
+    activeWinKey = id;
+  }
+
+  function detachPlayWindow(id: TabID): void {
+    const win = wins.find(w => w.id === id);
+    if (!win) return;
+    rememberStacks(splitStack(stacks, id));
+    const desktop = flightDesktopSize();
+    const x = win.x + win.w + 32 <= desktop.w ? win.x + 32 : Math.max(0, win.x - 32);
+    const y = win.y + win.h + 32 <= desktop.h ? win.y + 32 : Math.max(0, win.y - 32);
+    wins = moveWindow(wins, id, x, y);
+    keepStackPlaces(id);
+    raiseApp(id);
+  }
+
+  function movePlayWindow(win: WinState, x: number, y: number): void {
+    wins = placeStack(wins, members(stacks, win.id), { ...win, x: Math.round(x), y: Math.round(y) });
+  }
+
   function resizeFlightWindow(id: TabID, rect: WindowRect): void {
-    wins = wins.map(win => win.id === id ? { ...win, ...rect } : win);
+    wins = placeStack(wins, members(stacks, id), rect);
   }
   /** openWindow for the play page: its own sizes, and a new window moved off the Neocom. */
   function openFly(list: readonly WinState[], tab: TabID): WinState[] {
     const had = list.some((w) => w.id === tab);
     const defaultPlace = had ? null : flyPlace(tab);
     const next = openWindow(list, tab, FLY_SIZES[tab], defaultPlace);
+    const group = members(stacks, tab);
+    const peer = list.find(w => w.id !== tab && group.includes(w.id));
+    if (peer && next.some(w => w.id === tab)) return fitOpenStack(next, tab, peer);
     if (had) return next;
     const saved = keptPlace(tab);
     if (!saved) return next.map(w => w.id === tab ? offNeocom(w) : w);
@@ -3761,7 +3857,7 @@
       return rect.width > 0 && rect.height > 0 && rect.left < bounds.right && rect.right > bounds.left &&
         rect.top < bounds.bottom && rect.bottom > bounds.top;
     });
-    if (existing.minimized || obscured) {
+    if (existing.minimized || stackHidden(tab) || obscured) {
       open(tab);
       activeWinKey = tab;
     } else {
@@ -4275,7 +4371,7 @@
     }
     const tab = NEOCOM_TABS[id];
     if ((tab === "shipTree" || tab === "marketOrders" || tab === "help" || tab === "newEdenStore" || tab === "omegaUpsell" || tab === "projectDiscovery") &&
-        wins.some(win => win.id === tab && !win.minimized)) wins = closeWindow(wins, tab);
+        wins.some(win => win.id === tab && !win.minimized) && !stackHidden(tab)) closePlayWindow(tab);
     else if (tab) open(tab);
   }
   function toggleBountyOffice() {
@@ -4518,9 +4614,91 @@
    * every drone). True where the command was one of these.
    */
   const spaceWindows = (): HTMLElement[] => [...(windowsEl?.querySelectorAll<HTMLElement>(":scope > section.pw") ?? [])];
+  type WindowChoice = { label: string; z: number; select: () => void };
+  let switchList = $state.raw<WindowChoice[]>([]);
+  let switchIndex = $state(0);
+  function cycleWindows(direction: 1 | -1): void {
+    if (switchList.length) {
+      switchIndex = (switchIndex + direction + switchList.length) % switchList.length;
+      return;
+    }
+    const list = wins.map(({ id, z }) => ({ label: tabLabel(id), z, select: () => showPlayWindow(id) }));
+    const floating = spaceWindows().filter(w => w.style.display !== "none");
+    for (const el of floating) {
+      const label = el.querySelector(".pw-caption")?.textContent?.trim();
+      if (!label) continue;
+      list.push({ label, z: Number(el.style.zIndex) || 0, select() {
+        if (!el.isConnected) return;
+        windowLayer.raise(el);
+        el.dispatchEvent(new Event("companion:restore-window"));
+      } });
+    }
+    list.sort((a, b) => b.z - a.z);
+    if (!list.length) return;
+    const open = wins.some(w => !w.minimized) || floating.some(w => !w.classList.contains("minimized"));
+    list.push({ label: open ? "Minimize all windows" : "Restore all windows", z: 0,
+      select: () => { playWindowCommand("CmdToggleMinimizeMaximizeAllWindows"); } });
+    switchList = list;
+    switchIndex = direction < 0 ? list.length - 1 : open && list.length > 2 ? 1 : 0;
+  }
+  function chooseWindow(index: number) {
+    const choice = switchList[index];
+    switchList = [];
+    if (stage === "game" && !systemMenu && !document.querySelector('.client-dialog, [aria-modal="true"]')) choice?.select();
+  }
+  function releaseShortcut(e: KeyboardEvent) {
+    dismissPointerOverlay();
+    if (e.key === "Control" && switchList.length) chooseWindow(switchIndex);
+  }
+  function cancelWindowChoice() {
+    switchList = [];
+    dismissPointerOverlay();
+  }
+
   function playWindowCommand(cmd: string): boolean {
     const s = session;
     if (!s || planetInMode) return false;
+    if (cmd === "CmdPrevStackedWindow" || cmd === "CmdNextStackedWindow") {
+      const view = stackable(activeWinKey) ? stackById.get(activeWinKey) : undefined;
+      if (!view || view.active !== activeWinKey) return false;
+      const next = stepStack(view, cmd === "CmdNextStackedWindow" ? 1 : -1);
+      if (next) showPlayWindow(next);
+      return true;
+    }
+    if (cmd === "CmdBack" || cmd === "CmdForward") {
+      if (activeWinKey !== "inventory" || stackHidden("inventory")) return false;
+      dispatchEvent(new CustomEvent(cmd === "CmdBack" ? "companion:cmd-back" : "companion:cmd-forward"));
+      return true;
+    }
+    // CmdToggleCollapseAllWindows: registry.ToggleCollapseAllWindows - with none remembered, every floating window not
+    // collapsed collapsed and remembered (windowToggleState), and where none was, every collapsed one expanded; with some
+    // remembered, those still collapsed expanded and the memory cleared. (A window's collapse here is its minimize: the
+    // space windows' Collapse / Expand, the page's own windows' put-away.)
+    if (cmd === "CmdToggleCollapseAllWindows") {
+      const spaceWins = spaceWindows();
+      if (collapseToggleState.length) {
+        const keep = new Set(collapseToggleState);
+        wins = wins.map((w) => (keep.has(w.id) && w.minimized ? { ...w, minimized: false } : w));
+        for (const w of spaceWins) if (keep.has(w) && w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
+        collapseToggleState = [];
+        return true;
+      }
+      const state: (string | HTMLElement)[] = [];
+      wins = wins.map((w) => { if (w.minimized) return w; state.push(w.id); return { ...w, minimized: true }; });
+      for (const w of spaceWins) if (!w.classList.contains("minimized")) { state.push(w); w.querySelector<HTMLElement>(".pw-min")?.click(); }
+      if (!state.length) {
+        wins = wins.map((w) => (w.minimized ? { ...w, minimized: false } : w));
+        for (const w of spaceWins) if (w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
+      }
+      collapseToggleState = state;
+      return true;
+    }
+    if (cmd === "CmdToggleMinimizeMaximizeAllWindows") {
+      const anyOpen = wins.some((w) => !w.minimized) || spaceWindows().some((w) => !w.classList.contains("minimized"));
+      wins = wins.map((w) => ({ ...w, minimized: anyOpen }));
+      for (const w of spaceWindows()) if (w.classList.contains("minimized") !== anyOpen) w.querySelector<HTMLElement>(".pw-min")?.click();
+      return true;
+    }
     if (s.flow.fighters.command(cmd)) return true;
     const inventory = dockedInventoryCommand(cmd);
     if (inventory) { dockedWindow(inventory); return true; }
@@ -4546,7 +4724,7 @@
       if (active) {
         if (close) { if (active.id !== "drones" && active.id !== "chat") closePlayWindow(active.id, true); }
         // (Window.Minimize: SetFocus(None) - none active after)
-        else { wins = toggleMinimize(wins, active.id); activeWinKey = null; }
+        else minimizePlayWindow(active.id);
         return true;
       }
       const saleOpen = session?.flow.assetSaleAsked.get();
@@ -4712,35 +4890,6 @@
     if (cmd === "CmdReloadAmmo") {
       const reloading = new Set(Object.keys(s.store.fitting.get().reloads ?? {}).map(Number));
       void s.flow.reloadAll(reloading).catch(say("Reload all"));
-      return true;
-    }
-    // CmdToggleCollapseAllWindows: registry.ToggleCollapseAllWindows - with none remembered, every floating window not
-    // collapsed collapsed and remembered (windowToggleState), and where none was, every collapsed one expanded; with some
-    // remembered, those still collapsed expanded and the memory cleared. (A window's collapse here is its minimize: the
-    // space windows' Collapse / Expand, the page's own windows' put-away.)
-    if (cmd === "CmdToggleCollapseAllWindows") {
-      const spaceWins = spaceWindows();
-      if (collapseToggleState.length) {
-        const keep = new Set(collapseToggleState);
-        wins = wins.map((w) => (keep.has(w.id) && w.minimized ? { ...w, minimized: false } : w));
-        for (const w of spaceWins) if (keep.has(w) && w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
-        collapseToggleState = [];
-        return true;
-      }
-      const state: (string | HTMLElement)[] = [];
-      wins = wins.map((w) => { if (w.minimized) return w; state.push(w.id); return { ...w, minimized: true }; });
-      for (const w of spaceWins) if (!w.classList.contains("minimized")) { state.push(w); w.querySelector<HTMLElement>(".pw-min")?.click(); }
-      if (!state.length) {
-        wins = wins.map((w) => (w.minimized ? { ...w, minimized: false } : w));
-        for (const w of spaceWins) if (w.classList.contains("minimized")) w.querySelector<HTMLElement>(".pw-min")?.click();
-      }
-      collapseToggleState = state;
-      return true;
-    }
-    if (cmd === "CmdToggleMinimizeMaximizeAllWindows") {
-      const anyOpen = wins.some((w) => !w.minimized) || spaceWindows().some((w) => !w.classList.contains("minimized"));
-      wins = wins.map((w) => ({ ...w, minimized: anyOpen }));
-      for (const w of spaceWindows()) if (w.classList.contains("minimized") !== anyOpen) w.querySelector<HTMLElement>(".pw-min")?.click();
       return true;
     }
     // CmdHideUI (Ctrl-F9): uiSvc.ToggleUiVisible - every UI layer hidden (UI_LAYER_NAMES: main, shipui, bracket, target,
@@ -4972,6 +5121,21 @@
     // (Escape closes the system menu from any of its settings: the menu opens with the first of them focused)
     const leavesMenu = cmd === "OnEsc" && systemMenu;
     if (t && !leavesMenu && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (switchList.length && (cmd === "OnEsc" || e.key === "Enter")) {
+      e.preventDefault();
+      if (cmd === "OnEsc") cancelWindowChoice();
+      else chooseWindow(switchIndex);
+      return;
+    }
+    // A browser may reserve Ctrl+Tab. Ctrl+` cycles the same list if that key is free.
+    const alternate = cmd === null && e.ctrlKey && !e.altKey && !e.metaKey && e.code === "Backquote";
+    if (cmd === "OnCtrlTab" || cmd === "OnCtrlShiftTab" || alternate) {
+      if (systemMenu || e.defaultPrevented || planetInMode || document.querySelector('.client-dialog, [aria-modal="true"]')) return;
+      e.preventDefault();
+      cycleWindows(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (switchList.length) return;
     if (cmd === UI_POINTER_COMMAND && session && !systemMenu && !e.defaultPrevented) {
       e.preventDefault();
       if (!e.repeat) pointerOverlaySession = session.id;
@@ -6886,7 +7050,16 @@
 </script>
 
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={onKey}
-  onkeyup={dismissPointerOverlay} onblur={dismissPointerOverlay} />
+  onkeyup={releaseShortcut} onblur={cancelWindowChoice} />
+
+{#if switchList.length}
+  <div class="window-switcher" role="group" aria-label="Switch windows">
+    {#each switchList as entry, i}
+      <button type="button" class:chosen={switchIndex === i} aria-pressed={switchIndex === i}
+        onpointerenter={() => (switchIndex = i)} onclick={() => chooseWindow(i)}>{entry.label}</button>
+    {/each}
+  </div>
+{/if}
 
 {#if stage === "login"}
   <div class="screen"><form class="login-box" onsubmit={signIn}>
@@ -7320,7 +7493,8 @@
     {#snippet marketOrderTabs()}{#if session}<MarketOrdersHeader part="tabs" id="marketOrders" store={session.store} flow={session.flow} offers={windowActions("marketOrders")} />{/if}{/snippet}
     {#each wins as win (win.id)}
       <ErrorBoundary name={tabLabel(win.id)}>
-        {@const minimum = flightWindowMinimum(win.id)}
+        {@const stack = stackById.get(win.id)}
+        {@const minimum = stack ? stackMinimum(stack.tabs, flightWindowMinimum, flightDesktopSize()) : flightWindowMinimum(win.id)}
         {@const sheetCollapsed = win.id === "characterSheet" && !characterSheetExpanded}
         {@const collapsedWidth = Math.min(396, flightDesktopSize().w)}
         <DesktopWindow
@@ -7339,11 +7513,19 @@
           focused={win.id === activeWinKey}
           onFocus={() => { wins = focusWindow(wins, win.id); raiseApp(win.id); }}
           onClose={() => closePlayWindow(win.id)}
-          onToggleMinimize={() => { const was = win.minimized; wins = toggleMinimize(wins, win.id); if (!was && activeWinKey === win.id) activeWinKey = null; }}
-          onMove={(x, y) => (wins = moveWindow(wins, win.id, x, y))}
+          stackHidden={stackHidden(win.id)}
+          stackTarget={stackTarget === win.id}
+          onStackDrag={stackable(win.id) ? (x, y, phase) => dragPlayWindow(win.id, x, y, phase) : undefined}
+          onToggleMinimize={() => minimizePlayWindow(win.id)}
+          onMove={(x, y) => movePlayWindow(win, x, y)}
           onResizeRect={(rect) => resizeFlightWindow(win.id, sheetCollapsed ? { ...rect, w: win.w } : rect)}
-          onGeometryCommit={() => { const placed = wins.find(w => w.id === win.id); if (placed) keepPlace(placed); }}
+          onGeometryCommit={() => keepStackPlaces(win.id)}
         >
+          {#snippet stackTabs()}
+            {#if stack?.active === win.id}
+              <WindowStackTabs view={stack} select={showPlayWindow} detach={() => detachPlayWindow(win.id)} />
+            {/if}
+          {/snippet}
           {#snippet headerActions()}
             {#if win.id === "log"}<GameLogActions store={session.store} flow={session.flow} />{/if}
             {#if win.id === "fleet"}<FleetWindowActions store={session.store} flow={session.flow} flat={fleetRosterFlat}
@@ -7551,6 +7733,12 @@
 {/if}
 
 <style>
+  .window-switcher { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -40%); z-index: 200000;
+    max-height: 70vh; overflow: auto; width: min(560px, 90vw); display: grid; gap: 4px;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); padding: 12px;
+    background: #0a141df7; border: 1px solid #88abb974; box-shadow: 0 12px 60px #0009; }
+  .window-switcher button { padding: 10px; background: #405c702d; color: #bcdae6; border: 1px solid transparent; }
+  .window-switcher .chosen { background: #21445c; color: #fff; border-color: #84d7fb; }
   .security-status-details { box-sizing: border-box; height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .security-status-details-body { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
   .security-status-details footer { display: flex; justify-content: center; padding: 4px; }

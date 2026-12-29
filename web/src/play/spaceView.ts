@@ -2062,16 +2062,6 @@ export class SpaceView {
     // opens that object's own radial menu
     const radialFor = (e: Event) => { const d = (e as CustomEvent<{ itemID: number; x: number; y: number; entry?: HTMLElement | null }>).detail; if (d) this.openRadial(d.itemID, d.x, d.y, 0, d.entry ?? null); };
     addEventListener("companion:open-space-radial", radialFor);
-    // CmdBack / CmdForward (Mouse 4 / Mouse 5, commandSvc: the active window's OnBack / OnForward): to the windows; the
-    // browser's own back / forward on those buttons kept from leaving the page
-    const mouseCmd = (e: MouseEvent) => {
-      if (e.button !== 3 && e.button !== 4) return;
-      e.preventDefault();
-      if (e.type === "mouseup") dispatchEvent(new CustomEvent(e.button === 3 ? "companion:cmd-back" : "companion:cmd-forward"));
-    };
-    addEventListener("mousedown", mouseCmd);
-    addEventListener("mouseup", mouseCmd);
-    this.unhold.push(() => { removeEventListener("mousedown", mouseCmd); removeEventListener("mouseup", mouseCmd); });
     this.unhold.push(() => removeEventListener("companion:open-space-radial", radialFor));
     // and its context menu: DroneInSpaceEntry.GetMenu - the window's own entries (Move Drone) with CelestialMenu over the
     // drone, the window's merged into the drone group by menuHierarchy
@@ -4169,7 +4159,7 @@ export class SpaceView {
     // of it is selected
     if (cmd === "CmdPrevTab" || cmd === "CmdNextTab") {
       const wnd = document.querySelector<HTMLElement>(".pw.pw-active, .fly-windows .win.focused");
-      const first = wnd?.querySelector<HTMLElement>(".ov-tab, [role=tab]");
+      const first = wnd?.querySelector<HTMLElement>(".ov-tab, [role=tab]:not([data-stack-tab])");
       const tabs = first?.parentElement ? [...first.parentElement.children].filter((t): t is HTMLElement => t instanceof HTMLElement && (t.matches(".ov-tab, [role=tab]")) && t.offsetParent !== null) : [];
       const at = tabs.findIndex((t) => t.classList.contains("active") || t.getAttribute("aria-selected") === "true");
       if (at < 0) return;
