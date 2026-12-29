@@ -87,3 +87,20 @@ test("a war ally is filtered unless the native current-war test has precedence",
   assert.equal(overviewRowWanted(ship, ship.groupID, targets, { ...pilot, wars: [allied] }), false);
   assert.equal(overviewRowWanted(ship, ship.groupID, targets, { ...pilot, wars: [allied, opposing] }), true);
 });
+
+test("No Standing resolves shared owner numbers using pilot data or the owner's type group", () => {
+  const mask = { ...targets, filteredStates: [48] };
+  const seen = (ownerID: number, group: string | null, characterID: number | null = null) => overviewRowWanted(
+    { ...ship, ownerID, characterID }, ship.groupID, mask, { ...pilot, ownerGroup: () => group },
+  );
+  assert.equal(seen(140_000_002, null, 140_000_002), false);
+  assert.equal(seen(140_000_002, "Character"), false);
+  assert.equal(seen(140_000_002, "Corporation"), true);
+  assert.equal(seen(140_000_002, "Alliance"), true);
+  assert.equal(seen(1_990_000_000, null), true);
+  assert.equal(seen(3_000_001, null), false);
+  assert.equal(seen(97_999_999, null), false);
+  assert.equal(seen(98_000_002, null), true);
+  assert.equal(seen(2_129_999_999, null), false);
+  assert.equal(seen(2_130_000_000, "Character"), true);
+});

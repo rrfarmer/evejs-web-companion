@@ -2,7 +2,7 @@ import type { CorpWar } from "../bridge/corpWars.ts";
 import { isViewedWreck } from "./viewedWrecks.ts";
 import { isNpcOwner } from "../bridge/mail.ts";
 import { militiaFactionID } from "../bridge/militiaEnlistment.ts";
-import { isNpcCorporation } from "../bridge/ownerInfo.ts";
+import { isCharacterOwner, isNpcCorporation } from "../bridge/ownerInfo.ts";
 import type { ContactStandings } from "../bridge/standingsReads.ts";
 
 export interface PresetMask {
@@ -12,6 +12,8 @@ export interface PresetMask {
 }
 
 export interface OverviewRelationships {
+  /** The cached owner group for an ambiguous owner without a matching pilot on the grid. */
+  readonly ownerGroup?: (id: number) => string | null;
   readonly corporationID: number | null;
   readonly allianceID: number | null;
   readonly warFactionID: number | null;
@@ -152,8 +154,11 @@ function isUpdateItem(category: number, group: number): boolean {
 /** factionWarfare's combat enemies (IsMyCombatEnemyFaction): Caldari and Gallente, Amarr and Minmatar, Guristas and Angels. */
 const FW_ENEMIES: Readonly<Record<number, number>> = { 500001: 500004, 500004: 500001, 500003: 500002, 500002: 500003, 500010: 500011, 500011: 500010 };
 const OUTLAW_SECURITY_STATUS = -5;
-/** idCheckers.IsCharacter as EveJS numbers them: a player character (90,000,000 and above, below the corporation and alliance ranges) or one of EveJS's own (140,000,000 and above). */
-const isCharacter = (id: number | null | undefined): boolean => typeof id === "number" && ((id >= 90_000_000 && id < 98_000_000) || id >= 100_000_000);
+function isCharacter(item: OverviewItem, relations?: OverviewRelationships): boolean {
+  const id = item.ownerID;
+  if (id == null || id === item.corporationID || id === item.allianceID) return false;
+  return isCharacterOwner(id, owner => owner === item.characterID ? "Character" : relations?.ownerGroup?.(owner) ?? null);
+}
 
 /** war_cso.GetRelationship's warRelationshipAtWarCanFight: a war under way between the two, either side, or an ally's. */
 function atWarCanFight(other: number, relations: OverviewRelationships): boolean {
@@ -209,7 +214,7 @@ function flagHolds(flag: number, item: OverviewItem, group: number, category: nu
     }
     // CheckSameNpcCorp: the pilot in an NPC corporation, the thing's slim corpID the same, of a state-filtered category
     case 66: return !!relations && relations.corporationID !== null && isNpcCorporation(relations.corporationID) && item.corporationID === relations.corporationID && filtered;
-    case 48: return (!relations || standingsWith(item, relations).length === 0) && isCharacter(item.ownerID) && filtered;
+    case 48: return (!relations || standingsWith(item, relations).length === 0) && filtered && isCharacter(item, relations);
     // CheckSuspect / CheckCriminal / CheckLimitedEngagement: crimewatchSvc of the ship's pilot
     case 50: return charID !== null && !!relations?.suspects?.has(charID);
     case 51: return charID !== null && !!relations?.criminals?.has(charID);

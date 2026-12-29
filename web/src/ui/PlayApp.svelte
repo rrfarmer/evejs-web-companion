@@ -1799,7 +1799,7 @@
     dockedHangarStructure = null;
     if (id === null || !flow) return;
     let stale = false;
-    // EveJS may allocate a removed structure's ID again. Read the type once on each docking entry.
+    // Refresh the docked structure's type and owner on every docking entry.
     void flow.structureInfo(id, true).catch(() => null).then(info => {
       if (stale) return;
       if (info?.solarSystemID != null) flow.requestSystemSecurity([info.solarSystemID]);
@@ -5759,6 +5759,11 @@
         now: BigInt(Date.now()) * 10000n + 116444736000000000n,
         // crimewatchSvc: the system's criminals and suspects and this pilot's limited engagements (its client states)
         ...crimewatchSets(),
+        ownerGroup: id => {
+          const group = s.store.names.get().resolved[nameKey("ownerGroup", id)];
+          if (group === undefined) s.flow.requestNames([{ kind: "ownerGroup", id }]);
+          return group ?? null;
+        },
         ...bountySets,
         homeStationID: homeStationNow(),
       };

@@ -7,8 +7,9 @@
 import "../app/importPreferences.ts";
 import "./play.css";
 import {
-  login, readRosterCharacters, selectCharacter, markDroneRecoveryReady, getFlightStatus, bridgeDo,
+  login, loadCharacterSelectionDetails, readRosterCharacters, selectCharacter, markDroneRecoveryReady, getFlightStatus, bridgeDo,
 } from "../app/api.ts";
+import { flightImageServer, portraitUrl } from "../ui/ownerImages.ts";
 import { getSessionToken as token } from "../app/sessionToken.ts";
 import { getSessionToken, withSessionTokenQuery } from "../app/sessionToken.ts";
 import { decodeCharacterSelectionData } from "../bridge/characterSelection.ts";
@@ -67,15 +68,19 @@ async function showSelect(): Promise<void> {
   let characters: readonly CharacterSummary[];
   try { characters = decodeCharacterSelectionData(await readRosterCharacters()).characters; }
   catch (err) { showLogin((err as Error).message); return; }
+  const images = await loadCharacterSelectionDetails({ shipTypeIDs: [], skillTypeIDs: [], corporationIDs: [], stations: [] })
+    .then(details => flightImageServer(details.imageServer), () => null);
   const list = app.querySelector(".select")!;
   list.innerHTML = "";
   for (const c of characters) {
     const card = document.createElement("div");
     card.className = "char-card";
     card.innerHTML = `<img alt=""><div class="who"><div class="name"></div><div class="where"></div></div>`;
-    // The EveJS image server, as the app's own portraits (ui/ownerImages.ts portraitUrl).
-    (card.querySelector("img") as HTMLImageElement).src = `http://127.0.0.1:26001/Character/${c.characterID}_256.jpg`;
-    (card.querySelector("img") as HTMLImageElement).onerror = function () { (this as HTMLImageElement).style.visibility = "hidden"; };
+    const img = card.querySelector("img")!;
+    const url = portraitUrl(images, c.characterID, 256);
+    img.onerror = () => { img.style.visibility = "hidden"; };
+    if (url) img.src = url;
+    else img.style.visibility = "hidden";
     card.querySelector(".name")!.textContent = c.characterName;
     card.querySelector(".where")!.textContent = c.shipName ?? "";
     card.addEventListener("click", () => void enter(c));

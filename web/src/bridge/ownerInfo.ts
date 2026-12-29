@@ -25,15 +25,15 @@ export function isNpcCorporation(ownerID: number): boolean {
 }
 
 /**
- * Whether an owner is a character (the info window asks its type's group: cfg.eveowners.Get(id).typeID in
- * groupCharacter). By its number, as idCheckers.IsCharacter takes it: an NPC character (minAgent 3000000 to maxAgent
- * 3999999) or a player's (90000000 to 97999999, 2100000000 to 2129999999); in 100000000 to 2099999999, where the client
- * asks the owner's type, EveJS keeps its pilots and no corporation or alliance.
+ * idCheckers.IsCharacter. Numbers shared with other owners need the owner's type group.
+ * Callers that have already identified the owner as a pilot can omit the group lookup.
  */
-export function isCharacterOwner(ownerID: number): boolean {
+export function isCharacterOwner(ownerID: number, groupOf?: (id: number) => string | null): boolean {
+  if (!Number.isSafeInteger(ownerID)) return false;
+  if (ownerID >= 100_000_000 && ownerID <= 2_099_999_999) return !groupOf || groupOf(ownerID) === "Character";
   return (ownerID >= 3_000_000 && ownerID <= 3_999_999)
     || (ownerID >= 90_000_000 && ownerID <= 97_999_999)
-    || (ownerID >= 100_000_000 && ownerID <= 2_129_999_999);
+    || (ownerID >= 2_100_000_000 && ownerID <= 2_129_999_999);
 }
 
 /** corpmgr.GetPublicInfo, as the info window reads it. */
